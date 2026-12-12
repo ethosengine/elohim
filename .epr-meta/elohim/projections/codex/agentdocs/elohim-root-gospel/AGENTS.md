@@ -474,7 +474,7 @@ When using `finishing-a-development-branch`, invoke `story-harvest` between Step
 
 ### Story-Graph Maintainer (every agent, mid-flight)
 
-Every agent working inside a value chain (a2o chapters, valueflow commitments, spec gaps) also maintains the chain itself. A seam discovered mid-flight — one assertion that proves to be a pipeline of truths, or an unnamed precondition between two nodes — is a **missing node between named atoms**, not prose for a report. Capture it at discovery in mintable shape: `chain / between A→C / missing node B: <assertion + probe> / current state`. Depth and scaffolding: the `story-harvest` skill ("The Maintainer Role — Atom Perspective" — station decomposition keeps the finish-line assertion untouched and adds stations before it). Minted nodes become measured nodes automatically (`epr flow project` re-mints commitments from the recipes).
+Every agent working inside a value chain (a2o chapters, valueflow commitments, spec gaps) also maintains the chain itself. A seam discovered mid-flight — one assertion that proves to be a pipeline of truths, or an unnamed precondition between two nodes — is a **missing station between two named stations**, not prose for a report. Declare it at discovery with the `station-keeping` skill (`epr flow station add`, or `split`, with `After:` edges), in the shape `chain / between A→C / missing station B: <assertion + probe> / current state`. Depth and scaffolding: the `story-harvest` skill ("The Maintainer Role — Atom Perspective" — the finish-line assertion stays untouched and the new stations come before it).
 
 ### P2P Design Gate (MANDATORY)
 

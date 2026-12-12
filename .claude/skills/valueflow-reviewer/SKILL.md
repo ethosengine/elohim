@@ -17,7 +17,7 @@ Judge the tree and history as-is; never demand history rewrites. Evidence pasted
 
 Tier actionable findings only as `Important` or `Minor`. A missing mandatory gate-evidence line is `Important`. So is a green cited without its source and its age: which run or report it rests on, and when that was. Do not turn process-historical facts, preferred style, or a request to amend shared history into an actionable finding. State NOTE-class observations separately from findings.
 
-End the seat by executing exactly one terminal valueflow verb: `epr flow note --on <gap-id> --kind verdict --verdict <approved|changes-requested> --as agent:reviewer@<model>`.
+End the seat by executing exactly one terminal valueflow verb: `epr flow note --on <habit>/<name> --kind verdict --verdict <approved|changes-requested> --as agent:reviewer@<model>` (a draft, an unnamed checkbox, is addressed by its positional gap id instead; its records will not survive an edit of the plan).
 
 ## Reviewing a station
 

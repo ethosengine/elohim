@@ -13,6 +13,20 @@ substrate does X, doorway just caches"), that is a signal the design already exi
 yet — research / `systematic-debugging` first. Brainstorm only when the user is genuinely in exploration mode
 ("I'm not sure how this should work") or when both prior-art lenses below return empty.
 
+## Scope judgment (run FIRST, before any ceremony step)
+
+**Judge scope before loading the full ceremony.** If the change is one file, one short script, or a config edit
+with no architectural implications — present the design inline, get verbal approval, implement, done. Skip
+Steps 6–9 (spec doc, self-review, user reviews, writing-plans). Mark any spec/plan brainstorming tasks as
+`deleted`, not `completed`.
+
+Full ceremony (spec doc → `genesis/docs/superpowers/specs/`, writing-plans handoff) is reserved for substantive
+features: new service, new pillar surface, multi-component refactor, or anything requiring cross-session
+coordination.
+
+The `superpowers:brainstorming` skill itself notes "The design can be short (a few sentences for truly simple
+projects)" — this rule extends that latitude to skipping the artifact entirely for genuinely minor changes.
+
 ## Step 1 — PRE: deterministic prior-art + scope preload (cheap, always run)
 
 ```bash
@@ -121,10 +135,9 @@ drop it either (a dropped discovery is a dump). **Capture it**: write a one-line
 rung, so it plays nice with whatever brainstorm → spec → plan → sprint actually executes. The genuine task stays
 *one thing*; the complementary work becomes a future roadmap entry, not a tangent that derails this one.
 
-**Staleness guard (mirror of Step 1b §4.4):** both maps are regenerated each ceremony, not live. If the
-roadmap body is stale against today's `epr flow report placement --ledger` / `--focus`, or MAP's stanza predates the
-last seed that landed, treat the orientation as **degraded — trust the ledger/focus numbers over the prose**
-and say so. Never let a stale ranking wave through a rebuild of verified work or a pick of a HELD item.
+**Staleness guard (mirror of Step 1b §4.4):** both maps are regenerated each ceremony, not live. If the roadmap body is stale against today's station state (`epr flow context`, `epr flow stations --arrival`) or
+`epr flow report placement --focus`, or MAP's stanza predates the last seed that landed, treat the orientation
+as **degraded — trust the live station state over the prose** and say so. Never let a stale ranking wave through a rebuild of verified work or a pick of a HELD item.
 
 See the compaction-loop spec
 (`genesis/docs/superpowers/specs/2026-06-02-spec-plan-compaction-loop-design.md`, §4): MAP-PATH and
@@ -179,7 +192,7 @@ informed-by: [<process gospel/seed — NOT an architecture seed>]
 ---
 ```
 
-`epr flow project` (the BACK gate) re-reads `class:`, reconciles `provisional`, and fails loud if the residue
+The BACK fire point re-reads `class:`, reconciles `provisional`, and fails loud if the residue
 contradicts the stamp (e.g. `domain: D#` + all-`.claude/` targets — the mis-class the gate catches).
 
 **BORN LINKED (§4.3):** `cites:` is **not** a retroactive afterthought — it is **front-loaded** from the seeds
@@ -202,21 +215,16 @@ If `--seal` flags `N cite(s) on the title-default desc`, author the relationship
 target is AND why THIS spec points at it) — `epr flow cites describe <doc> --slug <ref> --desc '<hint>'`. The cite-seal
 postHook nudges if you skip this; the seal is what makes the spec a stable, relocatable cite target.
 
-Then re-audit so the new artifact shows up in the budget immediately:
+Then refresh the prior-art index so the new artifact shows up immediately:
 
 ```bash
 python3 .epr-meta/elohim/lenses/prior-art/spec-coherence-index.py   # refresh prior-art index with the new spec
-python3 epr flow report placement --ledger | head -20
 ```
 
-**Decompose into gap-items** — run:
-
-```bash
-python3 epr flow project <new-spec-path>
-```
-
-It writes `.eprfs/status/gap-items/<slug>.json` — the bounded, cited gap list the next `/plan`
-targets (**OPEN** = implement, **CLAIMED** = verify; a checked box is a claim, never trusted as done). If it
-reports "needs AGENT decomposition" (a prose design spec with no checkboxes/requirements), extract the
-spec's components yourself: 5–15 bounded items, each citing a spec line, `OPEN` unless already
-implemented-and-verified. Then `epr flow report placement --ledger` shows the gaps rolled into the budget.
+**Name the work as stations.** Named work in the spec is a station of a habit's process, declared in that
+habit's `.stations.md` (the `station-keeping` skill holds the verbs): `epr flow station add <habit>/<Name>
+--title <text>` for each, or `epr flow station adopt <plan>` once a plan exists for a habit that has no stations
+file yet. The next `/plan` carries one reference line per station. A prose spec with no named work yet needs no
+stations: say what the first station would be and stop. Unnamed `**Step N:**` checkboxes stay as the author's
+drafts. A problem or ask that is not a stage of any habit's process is a backlog row
+(`genesis/data/timeline/backlog/`; a new row gets a new number, never renumbered).

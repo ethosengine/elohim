@@ -65,7 +65,8 @@ says which seam a concern belongs to. `genesis/docs/PLACEMENT.md` is the placeme
 documents. Declared homes: specs, plans and sprint results under `genesis/docs/superpowers/`;
 protocol canon under `genesis/docs/content/elohim-protocol/`; backlog, chronicle and roadmap under
 `genesis/data/timeline/`; research under `genesis/research/`; rendered Kubernetes desired state
-under `genesis/orchestrator/manifests/`; planning-layer declarations under `genesis/manifests/`.
+under `genesis/orchestrator/manifests/`; planning-layer declarations under `genesis/manifests/`;
+a habit's named work (its stations) under `<dir>/.epr-meta/<habit>.stations.md`, beside the habit's atom.
 
 ## The verification duty
 

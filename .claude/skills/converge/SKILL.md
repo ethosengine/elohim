@@ -28,13 +28,13 @@ python3 .claude/scripts/converge/converge-apply.py    # Phase 3: operator-approv
 # Phase 4: session-start UX reads the produced next-actions.md
 ```
 
-1. **Theme detection** (deterministic, `converge-scan.py`) — clusters BACKLOG items, dedupe pairs, plan-status cooling items, sprint-digest themes, and path-rename clusters by shared theme keywords (extracted from active plan filenames + filtered through stopwords + multi-source-type requirement). Outputs `.eprfs/status/lenses/<TODAY>/convergence-themes.md` with each theme's contributing items and a candidate canonical plan.
+1. **Theme detection** (deterministic, `converge-scan.py`) — clusters BACKLOG items (by the heads `epr flow backlog` reads), dedupe pairs, plan-status cooling items, sprint-digest themes, and path-rename clusters by shared theme keywords (extracted from active plan filenames + filtered through stopwords + multi-source-type requirement). Outputs `.eprfs/status/lenses/<TODAY>/convergence-themes.md` with each theme's contributing items and a candidate canonical plan.
 
 2. **Synthesis** (LLM judgment, subagent dispatch) — when this skill is invoked after a fresh scan, dispatch a `general-purpose` subagent (opus) with the prompt below. Set `effort` as a second dial alongside model tier (both the `Agent` tool and workflow `agent()` accept it): this synthesis dispatch is a judgment leg — vision × readiness scoring plus the memorial-tier safeguards — so it warrants high effort, while any helper dispatch that only gathers evidence (the per-theme `git log` / sprint-result / dev-intent reads in PER-THEME WORK steps 1-5) is a `low`/`medium` leg. Use the cheaper settings liberally wherever quality holds. Produces:
-   - Per-theme proposals at `.eprfs/status/lenses/<TODAY>/converge/<theme>-proposal.md` with structured edit blocks (mark-done, add-as-outstanding, merge-redundant, remove-obsolete, surface-question) — each operator-reviewable via `- [x] Accept` checkboxes.
+   - Per-theme proposals at `.eprfs/status/lenses/<TODAY>/converge/<theme>-proposal.md` with structured edit blocks (station-add, station-retire, merge-redundant, remove-obsolete, surface-question) — each operator-reviewable via `- [x] Accept` checkboxes.
    - The **next-actions menu** at `.eprfs/status/lenses/<TODAY>/next-actions.md` — top 3-5 ranked recommendations with vision × readiness scoring and pre-authored Objectives.
 
-3. **Apply** (deterministic, `converge-apply.py`) — for each accepted edit, performs the plan modification. v1 supports `mark-done` (`- [ ]` → `- [x]` with evidence comment) and `add-as-outstanding` (insert new `- [ ]` after named anchor); other kinds are operator-manual edits in v1.
+3. **Apply** (deterministic, `converge-apply.py`) — no edit kind writes a plan checkbox any more: fulfilment is recorded only by `epr flow fulfill`, and what work exists is declared by the `station-keeping` verbs. An accepted `station-add` or `station-retire` is a proposal handed to the operator (or a seat they name) to run with `epr flow station add|retire`; the other kinds stay operator-manual edits.
 
 4. **Session-start UX** — when a human says "what's next?", read the latest `next-actions.md`, present conversationally, hand off to `/shift` or `/deliver` with the chosen pre-authored Objective. No new skill needed; this is a convention.
 
@@ -89,20 +89,21 @@ with structured edit blocks. Each edit block has form:
   **Plan**: `<canonical-plan-path>`
   **Edit**:
   ```edit
-  target: <text of the existing checkbox to mark done>
+  target: <station address <habit>/<name>, or the plan line a proposal names>
   evidence: <citation: file paths, commit hashes, scenarios>
   ```
   - [ ] Accept  <!-- id: <plan-path>:<edit-id> -->
 
 Edit kinds:
-  mark-done — checkbox in plan should be checked (target = checkbox text; evidence = citation)
-  add-as-outstanding — new outstanding item should be added (anchor = section heading; new_item = text)
+  station-add — a stage of a habit's process is missing (target = `<habit>/<Name>`; new_item = title and `After:`; cite the source). The proposal carries the `epr flow station add` command; it is not run here.
+  station-retire — a station is done for good or folded into another (target = `<habit>/<name>`; evidence = citation; `--into` where it folds). The proposal carries the `epr flow station retire` command.
   merge-redundant — sections to collapse (manual review in v1; describe in proposal)
   remove-obsolete — task no longer relevant (manual; describe + cite)
   surface-question — open question to add to plan (manual; cite source)
 
-Be conservative on mark-done: only mark when the deliverable is unambiguous
-(file exists at expected path; scenario passing; commit message references the task).
+Be conservative on station-retire: only propose it when the deliverable is unambiguous (file exists at the expected
+path; scenario passing; commit message references the task) or a ruling says so. Never propose a tick: a box is
+ticked only by `epr flow fulfill`.
 
 Keep each proposal as long as its edit blocks require and no longer — a theme with
 two real edits gets a two-edit proposal. Do not pad with filler sections, restated
@@ -136,9 +137,9 @@ YES/SOMEWHAT/NO/TANGENTIAL for whether the plan's deliverables advance it.
 READINESS (0-10) — how close is this plan to "an agent ships in 1-2 cycles"?
 
   Signals (additive):
-    Worktree exists with partial work: +3
+    Worktree exists with partial work, or a claimed station of the plan: +3
     All blockers explicitly resolved or absent: +3
-    Open items well-scoped + ordered (mechanical work, not design): +2
+    Unclaimed, unwaiting stations well-scoped + ordered (mechanical work, not design): +2
     Recent commit activity in adjacent area: +1
     No pending operator decisions: +1
     Plan has clear next step at top of unfinished list: +1
@@ -146,7 +147,7 @@ READINESS (0-10) — how close is this plan to "an agent ships in 1-2 cycles"?
   Subtractive:
     Has unresolved design questions in Open Questions section: -2
     Requires external dependency (review, vendor, governance): -2
-    Plan has no checkbox structure (narrative-only): -3
+    Plan names no stations (narrative-only, nothing claimable): -3
 
 RECOMMENDATION = vision × readiness, sorted descending.
 
@@ -185,7 +186,7 @@ Total length: ≤80 lines for top recommendation, ≤30 lines per other entry.
 When done, print: counts of themes synthesized, proposals written, plans surfaced
 in the menu, and the path of next-actions.md.
 
-MEMORY-DAMAGE SAFEGUARDS (read before proposing any mark-done, merge, or remove)
+MEMORY-DAMAGE SAFEGUARDS (read before proposing any station-retire, merge, or remove)
 ================================================================================
 
 The biggest failure mode of this skill is *aggressive consolidation that loses gold*.
@@ -195,8 +196,8 @@ not action.
 
 Concrete safeguards:
 
-1. **Memorial-tier check before any mark-done or remove.** Before proposing to
-   mark a checkbox done OR remove an item as obsolete, search for citations of
+1. **Memorial-tier check before any station-retire or remove.** Before proposing to
+   retire a station OR remove an item as obsolete, search for citations of
    that item or its theme in:
    - genesis/docs/content/elohim-protocol/ (manifesto, epics, constitution)
    - The latest two manifesto-tier MEMORY entries
@@ -231,7 +232,7 @@ Concrete safeguards:
 
 5. **Self-aware uncertainty disclosure.** For any proposal where you are not
    confident (mixed evidence, ambiguous deliverable status, principle-level
-   work that doesn't fit checkboxes), use OPERATOR-CALL with explicit
+   work that doesn't fit a station), use OPERATOR-CALL with explicit
    reasoning. Do not force a verdict to fill the proposal slot. Empty
    proposals are better than wrong proposals; the operator can always run
    another cycle.
@@ -240,7 +241,7 @@ Concrete safeguards:
    regardless of recency or frequency — formative experiences, foundational
    relationships, things that shaped who they are. The protocol equivalents
    are manifesto principles, vision statements, and explicitly memorialized
-   work. These should NEVER be merged, archived, or marked-done by automatic
+   work. These should NEVER be merged, archived, or retired by automatic
    logic — only by explicit operator action with reviewer pass. If you find
    yourself proposing changes to manifesto-tier content, STOP and reframe as
    OPERATOR-CALL with maximum caution.
@@ -253,7 +254,7 @@ Concrete safeguards:
    ambiguous, propose nothing rather than propose merge. Empty per-theme
    proposals are valid output.
 
-These safeguards apply across all five edit kinds (mark-done, add-as-outstanding,
+These safeguards apply across all five edit kinds (station-add, station-retire,
 merge-redundant, remove-obsolete, surface-question). The skill exists to make
 the corpus more legible, not to compress it for compression's sake. Be
 conservative; the operator can always tell you to be more aggressive next cycle.
@@ -283,8 +284,8 @@ conservative; the operator can always tell you to be more aggressive next cycle.
 
 ## Boundary
 
-- Only modifies plans (after operator approval). Never edits specs, memory entries, sprint-results, or skills.
-- Never invents tasks — every add-as-outstanding cites a source.
+- Reads station state (`epr flow context`) and proposes; modifies plans only by operator-approved manual edit, and never ticks a box. Never edits specs, memory entries, sprint-results, or skills.
+- Never invents tasks — every station-add cites a source.
 - Reads from `.eprfs/status/lenses/<date>/` (the shared lens report dropoff) and writes its own outputs there. The output directory naming is legacy from when converge lived inside memory-kit; rename is follow-up scope.
 - Hands off via the `next-actions.md` convention to `/shift` or `/deliver`. Not autonomous.
 

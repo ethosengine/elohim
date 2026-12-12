@@ -27,30 +27,17 @@ Objective, path scope, original native intent and commitment, original scope CID
 served habit, baseline revision/evidence, verification commands, and absolute UTC
 deadline. The objective ceiling is 2,400 minutes; downtime never extends it.
 
-Register the implementer before claiming acceptance-capable work:
-
-```bash
-epr actor claim --as <actor> --session <session>
-epr flow claim --on <gap> --session <session> --brief <brief> --serves <habit>
-```
-
-Omit `--as` from the flow claim: explicit named attribution takes precedence over
-`--session` and does not pin the registered actor claim. It remains valid for
-legacy named attribution, but that name alone cannot support appointed acceptance.
-Inspect `epr flow context <original-scope-cid> --json`; readiness must resolve the
-exact commitment's native actor binding to the registered claim and original
-provider before baseline or agent dispatch. Missing native support or an absent,
-corrupt, or conflicting binding refuses. Preserve the returned intent, commitment
-and actor-claim CIDs. Never substitute a sprint or conversation ID for the intent's
-existing scope CID.
-
-For an existing unbound commitment, use only the explicit native `--bind-actor`
-ruling described in `genesis/agentic/SHIFT.md`, with the same original provider and
-exact registered claim. It adds attribution evidence without rewriting the
-commitment or fulfillment, creating a replacement promise, or granting acceptance.
-A fresh independent appointment must pin that ruling; an earlier invalid
-appointment cannot become valid retroactively. Private execution records stay in
-the existing shift convention, never a second acceptance or stock ledger.
+Register the implementer and claim the station by the sequence in `valueflow-authoring` ("Actor binding for
+appointed acceptance"), with the claim made against a station address (`--on <habit>/<name>`) and without `--as`.
+The next work is the station the arrival line names (`epr flow stations --arrival`); what stations exist and
+how they are reshaped is `station-keeping`. Inspect `epr flow context <original-scope-cid> --json`; readiness
+must resolve the exact commitment's native actor binding to the registered claim and original provider before
+baseline or agent dispatch. Missing native support or an absent, corrupt, or conflicting binding refuses.
+Preserve the returned intent, commitment and actor-claim CIDs. Never substitute a sprint or conversation ID for
+the intent's existing scope CID. For an existing unbound commitment, use only the explicit `--bind-actor`
+ruling described in `valueflow-authoring` and `genesis/agentic/SHIFT.md`; a fresh independent appointment must
+pin that ruling, and an earlier invalid appointment cannot become valid retroactively. Private execution
+records stay in the existing shift convention, never a second acceptance or stock ledger.
 
 The launcher checks tools, actual runtime authentication, Linux PID namespaces,
 resource leases, manifest-selected gates, the measured baseline, and successful

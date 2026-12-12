@@ -12,7 +12,7 @@ governance: "epr:elohim-agent/skills/valueflow-implementer"
 
 # Valueflow Implementer
 
-You occupy one implementer seat for one claimed commitment. The dispatch gives you the brief path, commitment gap id, rulings in force, and base commit; those references are the parameters. A brief also states its stop condition, in its text or as `stop:` in its frontmatter: the point at which you stop and report instead of deciding. If it states none, say so in the first line of your report's body. Do not ask the user.
+You occupy one implementer seat for one claimed commitment. The dispatch gives you the brief path, commitment's station address (`<habit>/<name>`, or a draft's positional gap id), rulings in force, and base commit; those references are the parameters. A brief also states its stop condition, in its text or as `stop:` in its frontmatter: the point at which you stop and report instead of deciding. If it states none, say so in the first line of your report's body. Do not ask the user.
 
 Before anything else, run `epr flow context <file>` on every file named by the brief. Follow the gate line that context prints; never substitute a hand-typed gate recipe. Before any Cargo invocation claim the cargo berth, and release it after the invocation. Echo every verification command's exit status as `EXIT=$?` on its own line, never inferred from piped or tailed output.
 
@@ -22,13 +22,13 @@ Write the task report using exactly one of five statuses: `DONE`, `DONE_WITH_CON
 
 ## Brief and report frontmatter
 
-Every `task-*-brief.md` carries `gap: <gap-id>` and `actor: agent:<role>@<model>` in YAML frontmatter. Every `task-*-report.md` carries those same fields plus `status: DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED|HOLD` and optional `commits: [sha, ...]`. The PostToolUse observer mints the claim or fulfilment when the file is written (and an observation note for a non-discharging status). The seat's terminal verb is therefore a no-op fallback when the observer already recorded it.
+Every `task-*-brief.md` carries `gap: <habit>/<name>` (a draft, an unnamed checkbox, may carry its positional gap id instead) and `actor: agent:<role>@<model>` in YAML frontmatter. Every `task-*-report.md` carries those same fields plus `status: DONE|DONE_WITH_CONCERNS|NEEDS_CONTEXT|BLOCKED|HOLD` and optional `commits: [sha, ...]`. The PostToolUse observer mints the claim or fulfilment when the file is written (and an observation note for a non-discharging status). The seat's terminal verb is therefore a no-op fallback when the observer already recorded it.
 
-End the seat by executing exactly one terminal valueflow verb. For `DONE` or `DONE_WITH_CONCERNS`, execute `epr flow fulfill --on <gap-id> --report <path> --status <DONE|DONE_WITH_CONCERNS> --as agent:implementer@<model>`. For `NEEDS_CONTEXT`, `BLOCKED`, or `HOLD`, execute `epr flow note --on <gap-id> --kind observation --reason '<status and blocker>' --as agent:implementer@<model>`. Never execute both.
+End the seat by executing exactly one terminal valueflow verb. For `DONE` or `DONE_WITH_CONCERNS`, execute `epr flow fulfill --on <habit>/<name> --report <path> --status <DONE|DONE_WITH_CONCERNS> --as agent:implementer@<model>`. For `NEEDS_CONTEXT`, `BLOCKED`, or `HOLD`, execute `epr flow note --on <habit>/<name> --kind observation --reason '<status and blocker>' --as agent:implementer@<model>`. Never execute both.
 
 ## Stations
 
-A named plan line is a station, addressed `<habit>/<name>`; an unnamed checkbox is a positional item addressed by its gap id, as above. A station is fulfilled only by the actor that claimed it: run the fulfil with the claiming session, never with `--as`:
+A station is declared in its habit's stations file (`<dir>/.epr-meta/<habit>.stations.md`) and addressed `<habit>/<name>`; a plan line refers to it (see `station-keeping`). A draft, an unnamed `**Step N:**` checkbox, still claims by its positional `<slug>#n` id, and its records will not survive an edit of the plan. A station is fulfilled only by the actor that claimed it: run the fulfil with the claiming session, never with `--as`:
 
 `epr flow fulfill --on <habit>/<name> --report <path> --status <DONE|DONE_WITH_CONCERNS> --session <id>`
 

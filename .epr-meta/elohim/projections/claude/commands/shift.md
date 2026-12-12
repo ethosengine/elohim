@@ -22,14 +22,12 @@ Freeze scope, original intent/commitment/scope CID, and the absolute deadline be
 execution. Resume never renews the deadline; runtime switches start a fresh
 conversation over the same durable evidence. Never resume a "latest" session.
 
-Before a new acceptance-capable commitment, register the actor with
-`epr actor claim --as <actor> --session <session>`, then use
-`epr flow claim --on <gap> --session <session> --brief <brief> --serves <habit>`
-without `--as`. Named `--as` attribution overrides session attribution and does
-not pin the actor claim. Readiness requires the exact native binding to the
-original provider. For an existing unbound commitment, follow SHIFT.md's explicit
-`--bind-actor` ruling and fresh appointment path; never rewrite or replace the
-original promise to conceal missing attribution.
+Before a new acceptance-capable commitment, bind the actor by the sequence in `valueflow-authoring`
+("Actor binding for appointed acceptance"): register the session's actor, then claim the station
+(`epr flow claim --on <habit>/<name> …`) without `--as`. Readiness requires the exact native binding to the
+original provider; never rewrite or replace the original promise to conceal missing attribution. The next work
+is the station the arrival line names (`epr flow stations --arrival`); an existing unbound commitment follows
+SHIFT.md's `--bind-actor` path.
 
 The host owns publication and household lifecycle. Native appointed independent
 acceptance, exact-revision gate/household evidence and authorized publication are

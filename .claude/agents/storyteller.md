@@ -24,7 +24,7 @@ Your graduate / memorialize / hold authority IS the admission gate that keeps me
 Nothing earns a place in the curated store (or `_retired/`) without your disposition:
 
 ```bash
-python3 epr flow report placement --ledger   # the pressure queue: candidates for graduation vs forgetting
+epr flow report placement --ledger   # the pressure queue: candidates for graduation vs forgetting
 ```
 
 **Broad goal:** keep the surface high-signal. `_retired/` holds ONLY verified-stable work; raw/abandoned

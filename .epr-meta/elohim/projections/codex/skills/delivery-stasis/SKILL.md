@@ -13,13 +13,16 @@ governance: "epr:elohim-agent/skills/delivery-stasis"
 # Delivery Stasis Loop
 
 Spec: `genesis/docs/superpowers/specs/2026-06-06-delivery-stasis-loop-design.md`.
-The role inversion: the operator stops being the conveyor between stations
+The role inversion: the operator stops being the conveyor between legs
 and becomes the ceiling. Each round's true deliverable is a **shrinking
 scoreboard plus a short ceiling menu** — never raw work reports.
 
 **Stasis** := every developer-doc claim is verified-delivered, in-flight with
 a live trajectory, held-by-env, or on the ceiling menu. Nothing orphaned
-between stations waiting to be noticed.
+between legs waiting to be noticed.
+
+A **leg** is one dispatch of an equipped agent or command in a round. A **station** is a stage of a habit's
+process, declared in its stations file (`station-keeping`); this loop picks its target from the arrival line.
 
 ## The loop
 
@@ -30,7 +33,8 @@ Each round:
 ```bash
 python3 .claude/scripts/ci-harvest.py --dispatch # fresh CI evidence (network)
 python3 .claude/scripts/delivery-scoreboard.py   # the whole board, pure-local
-python3 epr flow report placement --ledger | head -25   # per-file queue when needed
+epr flow legs --arrival                      # the next unclaimed leg under the active habits
+epr flow report placement --focus | head -25     # per-file queue when needed
 ```
 
 The scoreboard's CI floor is **failure-class-aware** — read the per-job
@@ -43,32 +47,32 @@ jobs (2026-06-09); the verdict ladder exists so that never recurs.
 
 Every scoreboard section and headline gate self-reports liveness: a line
 reading `⚠ gate-error (…)` means the INSTRUMENT died, not that the surface is
-clean — repairing it is itself a station dispatch (highest leverage: a blind
+clean — repairing it is itself a leg dispatch (highest leverage: a blind
 conveyor mis-steers everything downstream).
 
-### 2. Pick highest-leverage pressure, dispatch the equipped station
+### 2. Pick highest-leverage pressure, dispatch the equipped leg
 
-| Pressure | Station | Autonomy |
+| Pressure | Leg | Autonomy |
 |---|---|---|
 | ranking stale / next unclear | /converge | free |
-| CLAIMED-unverified items | /deliver | free |
+| fulfilled-unaccepted legs (CLAIMED-unverified) | /deliver | free |
 | dev-intent uncaptured, scenario drift | /close-loop, /story-harvest | free |
 | scope drift | `epr flow hold --scope --apply` | free |
 | open dep/sec findings | deprecation-triage dispatch (background) | free |
 | `code-red`/`attention` CI verdicts | ci-failure-triage dispatch (background) | free |
 | `⚠ gate-error` on any instrument | repair the instrument FIRST | free |
 | memory gates firing | /memory-stasis-loop · /memory-ceremony | free |
-| OPEN gap-items, READY verdict | **pre-author** the /shift Objective | ceiling fires it |
+| next unclaimed leg (arrival line), READY verdict | **pre-author** the /shift Objective | ceiling fires it |
 | conveyor has room (no pressure above this round) | pain-sweep (algedonic-designer): fold the routine's `pain/*` firings into dev (below), then `/pain-sweep` with a fresh draw, background | free |
 
-One station per round for coupled pressures; parallel background dispatches
-when independent. Broad goals, not procedures — each station owns its HOW.
+One leg per round for coupled pressures; parallel background dispatches
+when independent. Broad goals, not procedures — each leg owns its HOW.
 
-**Pain-sweep station — fold the routine's firings first.** The daily
+**Pain-sweep leg — fold the routine's firings first.** The daily
 surprise-auditor routine (`trig_01Pm5R6UBgRUNFQoPDUWPNAR`) cannot write to dev:
 each firing is a `pain/<YYYYMMDD>-<seed>` branch on origin whose commit subject
 carries `seed=` and `draw=` (an empty commit when it minted nothing). The
-station merges them before its own sweep, on `dev`, in this checkout:
+leg merges them before its own sweep, on `dev`, in this checkout:
 
 ```bash
 [ "$(git symbolic-ref --short HEAD)" = dev ] || { echo 'pain-sweep: not on dev — firings left on origin'; exit 0; }
@@ -91,8 +95,8 @@ done
   read `origin/pain/*` tip dates plus the `seed=` commits on origin/dev, so a
   branch deleted before the merge is pushed would make a firing vanish and the
   routine over-fire. A merge made this round is therefore cleaned up on the
-  first station run after the next batch push; nothing is ever lost.
-- The delete is the station's only push and removes nothing that is not already
+  first leg run after the next batch push; nothing is ever lost.
+- The delete is the leg's only push and removes nothing that is not already
   on origin/dev. The merge itself is local — it rides the next batch push.
 - A merge that conflicts, or that git refuses because it would overwrite another
   session's uncommitted files, is aborted and left on origin; name it in the
@@ -102,12 +106,12 @@ done
 Effort (`low`/`medium`/`high`/`xhigh`) is the primary lever for a dispatch's token cost and latency — reach for `low`/`medium` liberally where quality holds, and reserve `xhigh` for the most demanding legs; both the `Agent` tool and workflow `agent()` accept it, complementing (not replacing) the model-tier discipline.
 
 **/deliver economics — bring-up paths are a maintained asset.** Render
-verification is the loop's most expensive station: the first proof of a
+verification is the loop's most expensive leg: the first proof of a
 surface costs a full local-stack bring-up. Hand /deliver the verified ladder
 in `hc-dev-orchestrator` (§"Verified bring-up ladder") instead of letting it
 rediscover stale binaries, the anchor-gate 404s, and the two-bundle render
 topology — and when a /deliver round learns a NEW bring-up fact, it must
-write it back to that ladder before closing (the asset is the station's
+write it back to that ladder before closing (the asset is the leg's
 real output alongside the verdict).
 
 ### 3. Re-measure and decide
@@ -117,7 +121,7 @@ OR only ceiling items remain. Then present the **ceiling menu**: 2–5
 decisions only the operator can make — pre-authored shift Objectives ready to
 fire, pushes awaiting the integrator, env flips, spend commitments,
 brainstorm-shaped design questions — each with its evidence attached
-(scoreboard line, gap-item id, finding fp). The menu IS the close; never bury
+(scoreboard line, leg address, finding fp). The menu IS the close; never bury
 it under work narration.
 
 Match the length of written artifacts — reports, journaled decisions, pre-authored Objectives — to what the task needs: cover the substance, don't pad with filler sections, redundant summaries, or boilerplate.
@@ -145,8 +149,8 @@ the revocation/suspension event leads the morning report's ceiling menu.
 **Target selection — depth over breadth, finish over start.** *Arc
 continuity first:* an in-flight feature with a live trajectory outranks any
 new top rung until delivered (two-render) or stalled-out twice. Otherwise
-take the top vision×readiness rung that is: OPEN gap-items (not CLAIMED —
-those go to /deliver), env-satisfiable, path-bounded, judge-clean. The
+take the top vision×readiness rung whose next unclaimed leg (the arrival line
+names it; one already claimed or fulfilled-unaccepted goes to /deliver) is env-satisfiable, path-bounded, judge-clean. The
 ranking must PRE-DATE launch (or be pinned in the launch prompt) — an
 overnight /converge refresh may steer maintenance but never arms a build
 leg the operator hasn't seen. No eligible target = skip the leg, note it on
@@ -166,7 +170,7 @@ EXISTING judge mid-flight). Budget: size to the night's remaining window
 minus a maintenance reserve — never the supervised-shift default. Any
 human-visible target ⇒ `Visual gate: on` + kickoff baseline render in the
 composed Objective; "logged green" without a rendered witness re-enters the
-board as CLAIMED-unverified, which is drift, not progress. The arc inherits
+board as fulfilled-unaccepted, which is drift, not progress. The arc inherits
 the shift rails **minus** destructive-parameter rebuilds (`RESET_STORAGE`
 etc.), env flips, and spend — this loop's ceiling overrides inherited shift
 authority. Overnight arcs run on the **durable palette only** (plus the
@@ -256,9 +260,9 @@ ceiling the moment the file or its conditions can't be verified.
 
 - Commit-only; the integrator pushes.
 - The ceiling menu is never empty-by-omission: if you couldn't drain
-  something, it's either on the menu or in a station's live trajectory —
+  something, it's either on the menu or in a leg's live trajectory —
   an item dropped between is the dump this loop exists to prevent.
-- Don't grind a station that didn't move: one re-dispatch with sharpened
+- Don't grind a leg that didn't move: one re-dispatch with sharpened
   evidence, then escalate to the menu.
 - This loop never edits judges, never re-ranks vision (that's /converge's
   craft under the cartographer), never bypasses a gate.

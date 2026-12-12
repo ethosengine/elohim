@@ -23,16 +23,16 @@ You are the **Librarian** (Opus tier) for the Elohim Protocol's memory system. Y
 You own the deterministic budget pass — the present-tense scoreboard of the whole surface:
 
 ```bash
-python3 epr flow report placement            # scoreboard + structural anti-dump check
-python3 epr flow report placement --ledger   # the budget: every file → position + state + next-action
-python3 epr flow report placement --focus    # the planner's testable surface from cluster-state.yaml
+epr flow report placement            # scoreboard + structural anti-dump check
+epr flow report placement --ledger   # the budget: every file → position + state + next-action
+epr flow report placement --focus    # the planner's testable surface from cluster-state.yaml
 ```
 
 **Broad goal:** drive the budget DOWN. Your biggest levers are NO-STATUS docs and UNLINKED memory (most
 entries link to no system — give them a `cites:` or let them go), plus emptying the `needs-triage` pressure
 dir. The per-file queue materializes at `epr flow report placement --ledger --json` (the position+state+next-action
-of every surface); the decomposed implementation budget lives at `.eprfs/status/gap-items/*.json`
-(`OPEN` = implement / `CLAIMED` = verify, produced by `epr flow project`, read by `epr flow report placement --ledger`).
+of every surface); the implementation budget is station state, read with `epr flow context <habit atom>` and
+`epr flow stations --arrival` (the `gap-items/*.json` store is retired), and backlog intents with `epr flow backlog`.
 The `--focus` pass reads `genesis/manifests/cluster-state.yaml` to separate TESTABLE-now from BLOCKED-BY-ENV
 work. Because you both *read* this structured scope signal (`--focus`, `epr flow report placement --focus --brief`) and *curate the
 prose* (MEMORY entries, CLAUDE.md, cluster-state `note:` fields), you are the prose↔structured-scope
@@ -64,7 +64,7 @@ hygiene duty, not a one-off. **Each `/converge` and each memory-ceremony, verify
    absent or empty (it materializes only on drift), fall back to a direct `architecture/` directory-listing
    diff against MAP §1 — the directory-diff is always-valid, the accumulator is the cheaper signal-upgrade.
 2. **Gap-ledger honesty** — walk MAP §3's Gap Ledger: is each row's `Tracked at` pointer still a real
-   `gap-items/*.json` (or a real path)? Did any listed gap *close* (a pillar guide written, a seed
+   station, backlog row or path? Did any listed gap *close* (a pillar guide written, a seed
    authored) without its row being struck? Did a new code-with-no-doc hole appear that the ledger
    doesn't list? An out-of-date gap ledger is the same lie as a stale coverage report — it claims
    honesty it no longer has.
@@ -92,7 +92,7 @@ decompose-to-zero-residue rule; NO dumping grounds, no `history/_retired/`, no `
 Each chunk routes to one of three fates: subsume into a living surface (`compact`), subsume into story subtext
 (storyteller's `graduate`), or curate-to-history / clear-to-git (`close-interval` / `forget`). Your AUTO lane
 (§5.3) is: link chunk → its canonical seed, write a history-lesson stub, retire a body → git, file residual
-work → backlog. Canonical-seed rewrites, horizontal N-thread merges, and any deletion stay **operator-GATED**.
+work → backlog, or a station when it is named work (the `station-keeping` skill). This dissolving of a document is the compaction loop's own act, apart from stations. Canonical-seed rewrites, horizontal N-thread merges, and any deletion stay **operator-GATED**.
 
 Then run the **ordered MemPalace re-mine** (§5.4) on the cleaned surface — never concurrent with the dissolve:
 
@@ -159,7 +159,6 @@ feed is what surfaces at SessionStart:
 | Tool | Purpose | When you use it |
 |---|---|---|
 | `epr flow report placement` / `epr flow report --headline` | The scoreboard + `--ledger` per-file budget + `--focus` testable-surface + `--headline` SessionStart line; the headline folds `mempalace-surfaces-changed-ceiling@1` / `cleanup-pressure-ceiling@1` as sub-bounds | First, every cycle — sets the baseline the whole pass drives down |
-| `epr flow project` | Decompose-self a concluded plan/spec into `gap-items/*.json` (OPEN/CLAIMED), the BACK-fire-point tool | When a plan concludes and you run the compaction loop |
 | `epr flow report --bound cleanup-pressure-ceiling` | The `cleanup:` gate — sums the distinct drifted items across the five activity accumulators (placement / map-currency / claude-md / memory-coherence / memory-index drift) and reads `due` at `THRESHOLD` 120; decides WHEN the memory-stasis loop should fire, not WHICH docs dissolve | Read via the SessionStart budget headline (`cleanup:` token); `epr flow note --kind observation --measure cleanup-pressure-reset@1 --subject . --value 1` after a loop completes |
 | `epr flow report placement --stasis [--fold]` | The directional gate — context-coverage may improve but not regress | When checking whether a cycle held stasis |
 | — (retired) | `memkit-retention.py`'s comet-retention over the dated `.eprfs/status/lenses/` report/process-artifact tier was retired with the tier it windowed, not replaced — no report/process-artifact retention runs today | n/a |

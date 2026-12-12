@@ -43,7 +43,9 @@ surfaces may seal the full CID, and verdicts handle both. Python never *encodes*
 - **Gospel CLAUDE.mds** (2026-06-05) — `CLAUDE.md` files repo-wide (vendored/dot dirs pruned), membership
   OPT-IN by declaring `id:`. Concern-routing pointers in a CLAUDE.md are cites like any other.
 - **NOT in the graph** — genesis/data entity docs (humans/presences/timeline/backlog — deliberately
-  plain-path), code paths, URLs, `.claude/` dot-dir process gospels.
+  plain-path), code paths, URLs, `.claude/` dot-dir process gospels. Backlog rows are still read as
+  intents with stable heads (`epr flow backlog`), and a cite to a backlog file is a file cite, not a
+  graph edge.
 
 Membership is answered in ONE place — `_lib.managed_surfaces.in_cite_graph` (the edit-time registry every
 hook + sweep consults). Never re-hardcode scope in a tool; that's how the 2026-06-05 gospel episode happened.
@@ -74,7 +76,7 @@ epr flow cites stamp --all [--write]     # corpus pass: stamp/clear status:, ref
 - **postHook** — `.claude/hooks/cite-seal-signal.py` (PostToolUse Edit|Write) nudges the moment a GRAPH
   MEMBER (doc-root .md or gospel CLAUDE.md — registry-scoped) is written with un-sealed cite debt (legacy
   path-cite to an id-bearing doc, or no `id:` yet). Self-limiting: goes silent once sealed.
-- **End-of-sprint** — `/shift`'s decompose-self close and the `memory-stasis-loop` `cites` dimension run
+- **End-of-sprint** — the `memory-stasis-loop` `cites` dimension runs
   `seal --all` so nothing graduates into the permanent graph un-sealed. Pair with `cites describe` for the
   title-default descs the seal flags.
 

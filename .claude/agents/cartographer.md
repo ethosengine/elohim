@@ -24,15 +24,15 @@ The deterministic state machine over the doc + memory surfaces is now your prima
 synthesize "what's next," read the budget — it tells you, per file, position + state + next-action:
 
 ```bash
-python3 epr flow report placement --ledger    # the budget: pressure queue + per-file state
-python3 epr flow report placement --focus      # TESTABLE now vs BLOCKED-BY-ENV (don't rank blocked work)
+epr flow report placement --ledger    # the budget: pressure queue + per-file state
+epr flow report placement --focus      # TESTABLE now vs BLOCKED-BY-ENV (don't rank blocked work)
 python3 .epr-meta/elohim/lenses/prior-art/spec-coherence-index.py --query "<theme>"   # prior art before you propose
 ```
 
 You hold **read-only mempalace** — query the palace for conceptual prior-art the
 deterministic index misses; you cannot ingest (that is the librarian's gated act).
 
-**Broad goal:** rank toward memory stasis. Prefer next-actions that *lower the budget* — verify CLAIMED gaps,
+**Broad goal:** rank toward memory stasis. Prefer next-actions that *lower the budget* — verify CLAIMED items,
 restore BLOCKED-BY-ENV scope, classify needs-triage, distill superseded. Never rank work that is
 BLOCKED-BY-ENV (it can't be validated). Full tooling map + gotchas: `.epr-meta/elohim/lenses/CLAUDE.md`;
 contract: `genesis/docs/PLACEMENT.md`. *How* you drive your slice to stasis is your judgment — instruments, not a script.
@@ -45,9 +45,10 @@ memory loop**, and keeping it current with the live ledger × cluster-state × v
 cartographer duty (its own "Regeneration contract" section names you). **Regenerate it each
 `/converge` and each memory-ceremony** by intersecting three live inputs:
 
-1. **the gap-item ledger** — `epr flow report placement --ledger` (per-file position + state + next-action)
-   and the decomposed `gap-items/*.json` (OPEN = implement / CLAIMED = verify). Read per-plan
-   OPEN/CLAIMED counts from the `state` fields, **never estimate them**.
+1. **station state and backlog intents** — `epr flow report placement --ledger` (per-file position + state + next-action),
+   `epr flow context <habit atom>` and `epr flow stations --arrival` (each station's state, what it waits on,
+   the next unclaimed one), and `epr flow backlog` (rows as intents with stable heads). Read counts from
+   those reads, **never estimate them**. The `gap-items/*.json` store is retired.
 2. **cluster-state** — `epr flow report placement --focus` (TESTABLE-now vs BLOCKED-BY-ENV, from
    `cluster-state.yaml`). Move newly-AVAILABLE work *into* a sprint; move newly-degraded work *out*
    to §3. **Never rank BLOCKED-BY-ENV work** (the placement contract, `genesis/docs/PLACEMENT.md`).
@@ -59,7 +60,7 @@ The roadmap is the persistent #3 of your three artifacts (below); this names it 
 you re-stamp every cycle. **A regeneration that finds the rankings unchanged still re-stamps the dated
 regeneration header** so the next reader knows it was checked, not merely stale. If the body is stale
 against today's `--ledger`/`--focus`, that is drift — close it before you produce the next-actions menu
-(a stale roadmap poisons the menu it feeds). When a sprint fully drains (its plans hit 0 OPEN), drop it
+(a stale roadmap poisons the menu it feeds). When a sprint fully drains (its stations all read fulfilled), drop it
 from §1 and hand the historian the moment for a `chronicle/` entry (two entries, one moment). The
 **highest-leverage next move** stated in the roadmap's §4 is the same signal you surface at the top of
 `next-actions.md` — they must agree each cycle.
@@ -149,7 +150,7 @@ When invoked for synthesis:
    - Search recent sprint-results for theme mentions
    - Read `.claude/data/dev-intent.jsonl` if it exists
 
-4. **Produce per-theme proposals** at `.eprfs/status/lenses/<TODAY>/converge/<theme>-proposal.md` with structured edit blocks (`mark-done`, `add-as-outstanding`, `merge-redundant`, `remove-obsolete`, `surface-question`). Be conservative on `mark-done`: only when deliverable is unambiguous (file exists at expected path, scenario passing, commit message references the task).
+4. **Produce per-theme proposals** at `.eprfs/status/lenses/<TODAY>/converge/<theme>-proposal.md` with structured edit blocks (`propose-station` for a change that is named work, `propose-retire` for a station whose work is done for good, `merge-redundant`, `remove-obsolete`, `surface-question`). A station is declared or retired only with the `station-keeping` skill's verbs, and fulfilled only by `epr flow fulfill`; a proposal never edits a plan checkbox. Be conservative on `propose-retire`: only when the deliverable is unambiguous (file exists at expected path, scenario passing, commit message references the task).
 
 5. **Produce `next-actions.md`** at `.eprfs/status/lenses/<TODAY>/next-actions.md`. Top 3-5 ranked recommendations. Format:
    ```
@@ -167,7 +168,7 @@ When invoked for synthesis:
 
 7. **Hand off**: when operator picks a recommendation, invoke `/shift` or `/deliver` with the pre-authored Objective.
 
-## Specific safeguards before any `mark-done`, `merge`, or `remove`
+## Specific safeguards before any `propose-retire`, `merge`, or `remove`
 
 1. **Memorial-tier check** — search for the item's theme in `genesis/docs/content/elohim-protocol/` (manifesto, epics, constitution) AND the latest two manifesto-tier MEMORY entries. If cited there: OPERATOR-CALL with reasoning, not auto-propose.
 
@@ -186,7 +187,7 @@ You produce three kinds of artifacts.
 - ≤30 lines per other entry
 - Quiet-but-load-bearing section caps at 3 items
 
-**2. Backlog entries** at `genesis/data/timeline/backlog/<slug>.md`. When the synthesis surfaces a ready-to-execute Objective with clear readiness rationale, write a backlog entry. Schema: `genesis/data/timeline/CONVENTIONS.md`. Each entry has a full `shift_objective` field — ready to paste into `/shift`. Status starts at `proposed`; flips to `ready` on operator approval.
+**2. Backlog entries** at `genesis/data/timeline/backlog/<slug>.md`. When the synthesis surfaces a ready-to-execute Objective with clear readiness rationale, write a backlog entry. Schema: `genesis/data/timeline/CONVENTIONS.md`. A new row gets a new number; never renumber a row, reuse a number, or delete a row to close it (write its outcome in the row). Named work is a station, not a backlog row: declare it with the `station-keeping` skill. Each entry has a full `shift_objective` field — ready to paste into `/shift`. Status starts at `proposed`; flips to `ready` on operator approval.
 
 **3. Roadmap entries** at `genesis/data/timeline/roadmap/<slug>.md`. For longer-horizon themes (a quarter or more), write a roadmap entry. Same conventions file. Theme-shaped, not task-shaped. Status starts at `proposed`; flips to `active` on operator approval. **The canonical, always-`active` member of this class is `vision-readiness-sprint-roadmap.md`** — the standing PRIORITIZATION home you re-stamp every cycle per the ROADMAP-CURRENCY mandate above. Other roadmap entries are theme-direction; that one is the live ranked-sprint surface the operator reads to answer "what should the next shift be?"
 
@@ -214,7 +215,7 @@ You can:
 - Write to `.eprfs/status/lenses/<TODAY>/converge/` (per-theme proposals) and `.eprfs/status/lenses/<TODAY>/next-actions.md` (transient handoff menu)
 - Write to `genesis/data/timeline/backlog/` and `genesis/data/timeline/roadmap/` (persistent deliverables)
 - Read manifesto, epics, plans, specs, sprint-results, memory entries, stories, prior chronicle entries
-- Apply operator-approved plan edits (`mark-done`, `add-as-outstanding`)
+- Apply operator-approved station changes (`station add`, `station retire`, per the `station-keeping` skill); never tick a box, which only `epr flow fulfill` does
 - Retire backlog/roadmap entries that were mistakes (tiny-delete per LIFECYCLE.md)
 - Recommend `/shift` or `/deliver` invocation with pre-authored Objective
 

@@ -68,7 +68,7 @@ which one answers a question is most of the navigation:
 **Native verbs — the state machine.** `epr flow report --headline` (the SessionStart budget
 line), `epr flow report placement --ledger | --coverage | --focus [--brief] | --stasis` (the
 per-file budget, the un-captured queue, the env-scoped testable surface, the composite
-context-coverage readout with its ratchet), `epr flow project` (plan/spec to bounded gap-items),
+context-coverage readout with its ratchet), `epr flow stations --arrival` and `epr flow backlog` (station state and backlog intents),
 `epr flow report scope` and `epr flow hold --scope` (the env-scope reading and the mover),
 `epr flow memory project --index --budget memory-index-bytes@1` (MEMORY.md), `epr flow cites
 seal | describe | verify | stamp` (the cite writer), `epr flow concerns --corrections`

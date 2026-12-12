@@ -324,6 +324,20 @@ counted on purpose, exactly as a reasoned `never:` is. And a habit's `checks:` s
 `@concern:` tag that is the `check_id` in a sprint report: composing declaration must never
 fragment that namespace, so concern ids stay globally unique even though declaration is local.
 
+### Stations — the third atom (2026-12)
+
+A habit whose process has **named work** declares it as a third atom beside the habit and the manifest:
+
+    <dir>/.epr-meta/<id>.stations.md      frontmatter + one `- **Name** — title` item per station
+
+It sits in the same governance package as `<id>.habit.md`, so it has the same scope and cascade; a
+habit with no named work has no stations file. A station is addressed `<habit>/<name>`; its optional
+typed paragraphs are `After:`, `Checks:`, `Was:` and `Verify:`, and retired ones sit under `## Retired`
+(grammar: spec `2026-12-10-station-is-a-stage-of-its-habits-process-design.md` §3). The file declares
+what work exists and never state: claims and fulfilments live in the ledger. The verbs write it
+(`epr flow station add|adopt|rename|split|merge|retire`), including `Was:` and `## Retired`; do not
+hand-edit those, and use the `station-keeping` skill for the whole procedure.
+
 ## The cascade (governance composes up the tree)
 
 Resolution walks **up** from the target — `.gitignore`/`.editorconfig`-style — collecting `.epr-meta`
@@ -416,8 +430,8 @@ epr-meta-version: 1
 id: superpowers-docs-governance
 root: true                                   # the cascade stops here
 purpose: >
-  Specs and plans — the authored design surface. Born-linked, decomposes to gaps,
-  graduates to history; never parked.
+  Specs and plans — the authored design surface. Born-linked, its named work declared
+  as stations, graduates to history; never parked.
 rules:
   - id: doc-frontmatter-at-birth
     class: deny

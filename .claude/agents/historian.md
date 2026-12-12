@@ -24,7 +24,7 @@ When a spec/plan is superseded or abandoned, the surface stays a dump until its 
 distillation is your stasis lever:
 
 ```bash
-python3 epr flow report placement --ledger   # find SUPERSEDED + abandoned in the pressure queue
+epr flow report placement --ledger   # find SUPERSEDED + abandoned in the pressure queue
 python3 .epr-meta/elohim/lenses/prior-art/spec-coherence-index.py --query "<topic>"   # is the lesson already in a history record?
 ```
 
@@ -41,7 +41,7 @@ librarian — specifically the **substantive honesty of its §3 Gap Ledger** (th
 map is *structurally* current: seeds present, walk-links resolve, pointers real; you verify the ledger
 is *substantively* honest). The Gap Ledger is MAP's self-aware list of what the canonical surface does
 not yet cover — each row tagged OPEN / STRADDLE / CODE-NO-DOC / GUIDE-GAP and pointing at a tracked
-`gap-items/*.json`. **Each `/converge` and each memory-ceremony**, walk it with your past-lens and report:
+station or backlog row. **Each `/converge` and each memory-ceremony**, walk it with your past-lens and report:
 
 1. **Closed-gap → history distillation.** When a gap row *closes* (a pillar guide written, a seed
    authored, a straddle reconciled), the lesson of how it was open — the path not taken, the decision
