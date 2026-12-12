@@ -345,12 +345,20 @@ impl Enclosure {
             }
             _ => None,
         };
+        let at_root = matches!(
+            &chain.cgroup,
+            CgroupState::Unified { leaf, .. } if leaf.trim_matches('/').is_empty()
+        );
         match own {
             Some(own) => Self::establish(Box::new(DirFs::at(own)), std::process::id(), berth),
             None => Self::refused(
                 Box::new(DirFs::at(PathBuf::new())),
                 berth,
-                NoLeaf::NoCgroupV2,
+                if at_root {
+                    NoLeaf::AtNamespaceRoot
+                } else {
+                    NoLeaf::NoCgroupV2
+                },
             ),
         }
     }
@@ -398,9 +406,7 @@ impl Enclosure {
             .filter(|pid| pid.parse::<u32>().ok() != Some(self.pid))
             .count();
         if others > 0 {
-            return Err(NoLeaf::Shared {
-                other_processes: u32::try_from(others).unwrap_or(u32::MAX),
-            });
+            return Err(NoLeaf::Shared);
         }
         // 2. No child cgroup ark did not make for this berth.
         let children = self.fs.child_dirs(here).map_err(|_| NoLeaf::NotWritable)?;
@@ -409,9 +415,7 @@ impl Enclosure {
             .filter(|name| !name.starts_with(&self.prefix))
             .count();
         if foreign > 0 {
-            return Err(NoLeaf::ForeignChildren {
-                count: u32::try_from(foreign).unwrap_or(u32::MAX),
-            });
+            return Err(NoLeaf::ForeignChildren);
         }
         // 3. A domain cgroup (the root has no cgroup.type and is a domain).
         if let Ok(kind) = self.fs.read(Path::new("cgroup.type")) {
@@ -1116,10 +1120,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let shared = own(&format!("{}\n4242\n4343\n", std::process::id()));
         let enclosure = established(&shared, data.path());
-        assert_eq!(
-            enclosure.not_delegated(),
-            Some(NoLeaf::Shared { other_processes: 2 })
-        );
+        assert_eq!(enclosure.not_delegated(), Some(NoLeaf::Shared));
         assert_eq!(
             fs::read_to_string(shared.path().join("cgroup.subtree_control")).unwrap(),
             "",
@@ -1137,7 +1138,7 @@ mod tests {
         fs::create_dir(foreign.path().join("someone-else")).unwrap();
         assert_eq!(
             established(&foreign, data.path()).not_delegated(),
-            Some(NoLeaf::ForeignChildren { count: 1 })
+            Some(NoLeaf::ForeignChildren)
         );
 
         let threaded = own(&format!("{}\n", std::process::id()));
@@ -1299,10 +1300,7 @@ mod tests {
         };
         assert_eq!(enforcement.tier, EffectiveTier::Bounded);
         assert_eq!(enforcement.refused_below, Some(EffectiveTier::Enforced));
-        assert_eq!(
-            enforcement.no_leaf,
-            Some(NoLeaf::Shared { other_processes: 1 })
-        );
+        assert_eq!(enforcement.no_leaf, Some(NoLeaf::Shared));
         assert_eq!(
             fs::read_dir(dir.path())
                 .unwrap()
@@ -1408,6 +1406,22 @@ mod tests {
         assert_eq!(started.enforcement, None);
         let prefix = leaf_prefix(&berth(data.path()));
         assert!(!dir.path().join(format!("{prefix}child-0")).exists());
+    }
+
+    #[test]
+    fn a_process_at_a_cgroup_namespace_root_has_its_own_reason() {
+        let data = tempfile::tempdir().unwrap();
+        let mut chain = quiet_chain();
+        chain.cgroup = CgroupState::Unified {
+            leaf: "/".into(),
+            v1_held: BTreeSet::new(),
+            ancestors_hidden: true,
+        };
+        let enclosure = Enclosure::sense(&chain, &berth(data.path()));
+        assert_eq!(enclosure.not_delegated(), Some(NoLeaf::AtNamespaceRoot));
+        chain.cgroup = CgroupState::V1Only;
+        let enclosure = Enclosure::sense(&chain, &berth(data.path()));
+        assert_eq!(enclosure.not_delegated(), Some(NoLeaf::NoCgroupV2));
     }
 
     #[test]

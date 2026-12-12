@@ -426,7 +426,7 @@ fn bounded_where_the_cgroup_is_shared() {
     let berth = berth_for(&manifest, data.path().to_path_buf());
     let before = procs_of(&own).len();
     let driver = BoundingDriver::sense(&berth, None);
-    let Some(NoLeaf::Shared { .. }) = driver.not_delegated() else {
+    let Some(NoLeaf::Shared) = driver.not_delegated() else {
         panic!(
             "a shared cgroup must be left alone: {:?}",
             driver.not_delegated()
@@ -453,7 +453,7 @@ fn bounded_where_the_cgroup_is_shared() {
         );
         let enforcement = entry.enforcement.unwrap();
         println!("{}: {}", entry.name, enforcement.summary());
-        assert!(matches!(enforcement.no_leaf, Some(NoLeaf::Shared { .. })));
+        assert!(matches!(enforcement.no_leaf, Some(NoLeaf::Shared)));
     }
     // Nothing moved, nothing made.
     assert!(procs_of(&own).len() >= before.saturating_sub(2));

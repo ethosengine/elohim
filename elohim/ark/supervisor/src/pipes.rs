@@ -28,6 +28,52 @@ impl StreamTap {
     }
 }
 
+/// The longest line kept, in bytes. A child that writes more without a newline gets its line cut
+/// here and marked, and the rest of that line is read and dropped, so one runaway line can never
+/// make ark buffer without bound.
+pub const MAX_LINE_BYTES: usize = 64 * 1024;
+
+/// Appended to a line cut at [`MAX_LINE_BYTES`].
+pub const TRUNCATED_MARKER: &str = " [ark: line truncated]";
+
+/// Read one line into `bytes`, keeping at most [`MAX_LINE_BYTES`] of it. `Ok(None)` at end of
+/// stream; `Ok(Some(true))` when the line was cut.
+fn read_capped_line<R: BufRead>(
+    reader: &mut R,
+    bytes: &mut Vec<u8>,
+) -> std::io::Result<Option<bool>> {
+    let limit = u64::try_from(MAX_LINE_BYTES).unwrap_or(u64::MAX);
+    let read = reader.by_ref().take(limit).read_until(b'\n', bytes)?;
+    if read == 0 {
+        return Ok(None);
+    }
+    if bytes.last() == Some(&b'\n') || read < MAX_LINE_BYTES {
+        return Ok(Some(false));
+    }
+    // The cap was reached: drop the rest of this line without keeping it. A line of exactly the
+    // cap (its newline or the end of the stream next) is not cut.
+    let mut dropped = false;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            break;
+        }
+        match available.iter().position(|byte| *byte == b'\n') {
+            Some(at) => {
+                dropped |= at > 0;
+                reader.consume(at + 1);
+                break;
+            }
+            None => {
+                dropped = true;
+                let len = available.len();
+                reader.consume(len);
+            }
+        }
+    }
+    Ok(Some(dropped))
+}
+
 /// Starts one plain operating-system thread that fans a byte stream into a ring, optional
 /// append log, and readiness-needle matches.
 pub fn spawn_line_reader<R: Read + Send + 'static>(
@@ -48,18 +94,20 @@ pub fn spawn_line_reader<R: Read + Send + 'static>(
             let mut bytes = Vec::new();
             loop {
                 bytes.clear();
-                match reader.read_until(b'\n', &mut bytes) {
-                    Ok(0) => break,
-                    Ok(_) => {}
-                    Err(_) => break,
-                }
+                let cut = match read_capped_line(&mut reader, &mut bytes) {
+                    Ok(Some(cut)) => cut,
+                    Ok(None) | Err(_) => break,
+                };
                 if bytes.last() == Some(&b'\n') {
                     bytes.pop();
                     if bytes.last() == Some(&b'\r') {
                         bytes.pop();
                     }
                 }
-                let line = String::from_utf8_lossy(&bytes).into_owned();
+                let mut line = String::from_utf8_lossy(&bytes).into_owned();
+                if cut {
+                    line.push_str(TRUNCATED_MARKER);
+                }
 
                 thread_ring
                     .lock()
@@ -134,6 +182,34 @@ mod tests {
         assert_eq!(
             fs::read_to_string(log_path).unwrap(),
             "a\nConductor ready.\nb\n"
+        );
+    }
+
+    #[test]
+    fn a_line_longer_than_the_cap_is_truncated_with_a_marker_and_reading_continues() {
+        let long = "x".repeat(MAX_LINE_BYTES * 3);
+        let tap = spawn_line_reader(
+            "stdout",
+            Cursor::new(format!("{long}\nConductor ready.\n")),
+            10,
+            None,
+            vec!["Conductor ready.".to_string()],
+        );
+
+        tap.join().unwrap();
+
+        let lines = tap.ring.lock().unwrap().last_n(10);
+        assert_eq!(
+            lines.len(),
+            2,
+            "the rest of the long line is not a line of its own"
+        );
+        assert_eq!(lines[0].len(), MAX_LINE_BYTES + TRUNCATED_MARKER.len());
+        assert!(lines[0].ends_with(TRUNCATED_MARKER));
+        assert_eq!(lines[1], "Conductor ready.");
+        assert_eq!(
+            *tap.matched.lock().unwrap(),
+            vec!["Conductor ready.".to_string()]
         );
     }
 
