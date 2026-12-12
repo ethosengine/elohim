@@ -18,11 +18,10 @@ import {
   accessSync, chmodSync, closeSync, constants, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync,
   renameSync, rmSync, statSync, writeFileSync,
 } from 'fs';
-import { isAbsolute, join, relative, resolve } from 'path';
+import { isAbsolute, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { attestationStep } from './gate-evidence.mjs';
-import { SUITE_LIST, blobAt, copyClosure, git, linksOutside, materialise, packageClosure, suiteInventory } from './suite-inventory.mjs';
-import { expectationDiffers, verifyViewPackages } from './suite-run.mjs';
+import { SUITE_LIST, blobAt, copyClosure, git, linksOutside, materialise, packageClosure, suiteInventory, expectationDiffers, verifyViewPackages } from './suite-inventory.mjs';
 
 /** The projects a Task runs for when GATE_TASK is unset: the proving gate only. */
 export const TASK_DEFAULT_PROJECTS = ['orchestrator'];
@@ -154,7 +153,10 @@ export function prepareTask(project, {
   if (!evidence?.material) return { why: `no closure material (evidence ${evidence?.line || 'unavailable'})` };
   const ark = resolveArk({ root, env, spawn });
   if (ark.why) return { why: ark.why };
-  const tasks = resolve(root, '.eprfs/status/ark/tasks');
+  // A native run holds a second set of build manifests. Keep those outside
+  // manifest discovery, including while capture and restore are in progress.
+  const native = project.name === 'orchestrator' && sourceViewMode(env) === 'on';
+  const tasks = resolve(root, native ? 'genesis/local-dev/ark/tasks' : '.eprfs/status/ark/tasks');
   const dir = join(tasks, `${new Date(now()).toISOString().replace(/[-:.]/g, '')}-${project.name}-${process.pid}`);
   mkdirSync(dir, { recursive: true });
   prune(tasks);
@@ -166,7 +168,6 @@ export function prepareTask(project, {
     reuse: join(dir, 'reuse.json'),
     status: join(dir, 'status.jsonl'),
   };
-  const native = project.name === 'orchestrator' && sourceViewMode(env) === 'on';
   let input = ['--material', files.material];
   let taskArgs = args;
   let runOptions = ['--status', files.status, '--reuse', files.reuse, '--repo', root, '--data-root', root];
@@ -349,9 +350,15 @@ export function sourceViewCandidate({ root, commit = 'HEAD', ark, deadline, scra
       const differences = expectationDiffers({ source: 'head', commit: sha, inventory, ...verified, node: process.version }, suite);
       if (differences.length) throw new Error(differences.join(', '));
       files.length = 0;
-      for (const entry of readdirSync(checkout, { recursive: true, withFileTypes: true })) {
-        if (!entry.isDirectory()) files.push(relative(checkout, join(entry.parentPath, entry.name)));
-      }
+      // Record pnpm links literally. Recursive readdir can descend through them.
+      const walk = prefix => {
+        for (const entry of readdirSync(join(checkout, prefix), { withFileTypes: true })) {
+          const path = join(prefix, entry.name);
+          if (entry.isDirectory()) walk(path);
+          else files.push(path);
+        }
+      };
+      walk('');
       files.sort();
     }
     const list = join(scratch, 'files.json');

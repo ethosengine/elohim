@@ -423,6 +423,19 @@ export function checkLockVersions(closure, lockText, { root }) {
   }
 }
 
+/** What differs between the view the builder made and the key's expectation, one line each. */
+export function expectationDiffers(built, expected) {
+  if (built.source !== 'head') return [`the view holds working-tree bytes (${built.dirty.length} path(s) differ from HEAD)`];
+  return ['commit', 'inventory', 'packages', 'node'].filter(field => built[field] !== expected[field])
+    .map(field => `${field}: view ${String(built[field]).slice(0, 12)}, key ${String(expected[field]).slice(0, 12)}`);
+}
+
+export function verifyViewPackages(view, modules, lockText) {
+  const installed = packageClosure(view, modules);
+  checkLockVersions(installed, lockText, { root: view });
+  return { packages: closureDigest(installed, view), packageCount: installed.packages.length };
+}
+
 /** Every symlink under `root` that resolves outside it, as `link -> target`. */
 export function linksOutside(root) {
   const top = resolve(root);

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -231,10 +231,15 @@ test('native suite binds the committed checkout to the spec and restores it with
       copyFileSync(join(ROOT, orchestrator.dir, name), join(dir, name));
     }
   }
-  const listText = JSON.stringify({ groups: [{ runner: 'node', files: [{ file: 'sample.test.mjs', reads: [] }] }] });
+  const modules = { '.': ['sample'] };
+  const pkg = join(root, 'node_modules/.pnpm/sample@1.0.0/node_modules/sample');
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, 'package.json'), '{"name":"sample","version":"1.0.0"}');
+  symlinkSync('.pnpm/sample@1.0.0/node_modules/sample', join(root, 'node_modules/sample'));
+  const listText = JSON.stringify({ modules, groups: [{ runner: 'node', files: [{ file: 'sample.test.mjs', reads: [] }] }] });
   writeFileSync(join(dir, 'suite-reads.json'), listText);
   writeFileSync(join(dir, 'sample.test.mjs'), "console.log('restored test ran');");
-  writeFileSync(join(root, 'pnpm-lock.yaml'), 'packages: {}');
+  writeFileSync(join(root, 'pnpm-lock.yaml'), 'packages:\n  sample@1.0.0:\n');
   const git = (...args) => {
     const result = spawnSync('git', args, { cwd: root, encoding: 'utf8',
       env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
@@ -246,7 +251,7 @@ test('native suite binds the committed checkout to the spec and restores it with
   git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'fixture');
   const commit = git('rev-parse', 'HEAD');
   const suite = { commit, inventory: suiteInventory({ root, commit, listText }).digest,
-    packages: closureDigest(packageClosure(root), root), node: process.version };
+    packages: closureDigest(packageClosure(root, modules), root), node: process.version };
   writeFileSync(join(dir, 'sample.test.mjs'), "throw Error('outer test ran');");
   const ark = process.env.F1R_TEST_ARK;
   const resultDir = scratch(t);
@@ -257,7 +262,12 @@ test('native suite binds the committed checkout to the spec and restores it with
     evidence: { material: '{}', suite }, reuse: { commit, dirty: false },
   };
   if (!ark) options.spawn = (bin, args) => {
-    if (args[1] === 'source-root') return { status: 0, stdout: JSON.stringify({ captured: 'cid', projected: 'cid' }) };
+    if (args[1] === 'source-root') {
+      const paths = JSON.parse(readFileSync(args[args.indexOf('--files') + 1], 'utf8'));
+      assert.ok(paths.includes('node_modules/sample'));
+      assert.ok(!paths.includes('node_modules/sample/package.json'));
+      return { status: 0, stdout: JSON.stringify({ captured: 'cid', projected: 'cid' }) };
+    }
     assert.equal(args[1], 'spec');
     assert.ok(args.includes('--store'));
     return { status: 0, stdout: JSON.stringify({ spec: {}, derivation: { input: 'cid' } }) };

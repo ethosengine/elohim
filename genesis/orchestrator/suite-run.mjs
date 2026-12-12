@@ -72,7 +72,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  SUITE_DIR, SUITE_EXPECT_ENV, SUITE_LIST, SUITE_RESULT_ENV, blobAt, decodeExpectation, checkLockVersions, closureDigest, copyClosure, copyWorkingTree,
+  SUITE_DIR, SUITE_EXPECT_ENV, SUITE_LIST, SUITE_RESULT_ENV, blobAt, decodeExpectation, expectationDiffers, verifyViewPackages, copyClosure, copyWorkingTree,
   dirtyInView, git, gitEnv, linksOutside, writeResult, materialise, packageClosure, suiteInventory, viewMatcher,
 } from './suite-inventory.mjs';
 import { namedEnv, treeEnvelope } from './suite-env.mjs';
@@ -82,7 +82,7 @@ const ROOT = resolve(HERE, '../..');
 const DAY_MS = 24 * 3600 * 1000;
 const EXPECT_ENV = SUITE_EXPECT_ENV;
 
-export { viewMatcher, dirtyInView };
+export { viewMatcher, dirtyInView, expectationDiffers, verifyViewPackages };
 
 export function loadSuite(text = readFileSync(join(HERE, 'suite-reads.json'), 'utf8')) {
   return JSON.parse(text);
@@ -142,13 +142,6 @@ export function skipFindings(steps, allowed, { dir }) {
     }
   }
   return findings;
-}
-
-/** What differs between the view the builder made and the key's expectation, one line each. */
-export function expectationDiffers(built, expected) {
-  if (built.source !== 'head') return [`the view holds working-tree bytes (${built.dirty.length} path(s) differ from HEAD)`];
-  return ['commit', 'inventory', 'packages', 'node'].filter(field => built[field] !== expected[field])
-    .map(field => `${field}: view ${String(built[field]).slice(0, 12)}, key ${String(expected[field]).slice(0, 12)}`);
 }
 
 /**
@@ -256,12 +249,6 @@ export function buildView(view, { root = ROOT, env = gitEnv() } = {}) {
   if (outside.length) throw new Error(`suite-run: ${outside.length} link(s) in the view resolve outside it: ${outside.slice(0, 3).join(', ')}`);
   // Verify the package versions and links from the same materialized tree the child runs.
   return { ...built, dirty, suite, ...verifyViewPackages(view, suite.modules, built.lockText), node: process.version };
-}
-
-export function verifyViewPackages(view, modules, lockText) {
-  const installed = packageClosure(view, modules);
-  checkLockVersions(installed, lockText, { root: view });
-  return { packages: closureDigest(installed, view), packageCount: installed.packages.length };
 }
 
 // Ark verifies the captured tree before launch. Isolate the test copy from
