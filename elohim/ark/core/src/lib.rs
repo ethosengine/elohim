@@ -16,6 +16,7 @@ pub mod passport;
 pub mod rea;
 pub mod ring;
 pub mod sample;
+pub mod share;
 pub mod sink;
 pub mod tally;
 pub mod task;
