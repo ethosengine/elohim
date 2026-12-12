@@ -402,6 +402,19 @@ mod tests {
     #[test]
     fn the_running_host_answers_without_panicking() {
         let chain = sense();
-        assert!(chain.hard.memory_bytes.is_some() || chain.governing.memory.is_none());
+        // What the fold guarantees on any host: an unknown machine number never yields an answer
+        // presented as complete.
+        if chain.hard.memory_bytes.is_none() {
+            assert!(chain
+                .governing
+                .memory
+                .is_none_or(|memory| memory.unseen.machine));
+        }
+        if chain.hard.cores.is_none() {
+            assert!(chain
+                .governing
+                .cpu_millis
+                .is_none_or(|cpu| cpu.unseen.machine));
+        }
     }
 }

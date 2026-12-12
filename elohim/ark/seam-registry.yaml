@@ -331,8 +331,9 @@ decisionPoints:
     file: core/src/limits.rs
     modulePath: ark_core::limits
   summary: Folds the machine's reported limits and every cgroup-v2 level from the process's own leaf to the
-    root into one chain; per resource the tightest known limit governs, and an unreadable level marks the answer
-    incomplete rather than guessing.
+    root into one chain; per resource the tightest known limit governs, and anything that may hide a tighter limit
+    (an unknown machine number, an unreadable level, a virtual machine, hidden ancestors, a v1-held controller)
+    marks the answer incomplete, with its reason, rather than guessing.
   concernIds:
   - id: C0
     status: answered
@@ -343,8 +344,10 @@ decisionPoints:
     justification: The fold selects no head and crowns no authority.
   - id: C4
     status: answered
-    justification: A missing, unreadable or malformed file is Unknown and contributes no number; cgroup v1 is
-      reported as V1Only, never parsed or guessed.
+    justification: A missing, unreadable or malformed file is Unknown and contributes no number, never zero; an
+      answer chosen while any level, the machine's own number, or the levels above a namespace root went unseen
+      is marked incomplete with the reason, so the tightest known limit is never presented as the tightest; cgroup
+      v1 is reported as V1Only, never parsed or guessed.
   - id: C7
     status: answered
     justification: Sensing is not enforcement; EffectiveTier stays None and the fold advertises no quota service.
@@ -357,4 +360,13 @@ decisionPoints:
     kind: unit
   - path: elohim/ark/core/src/limits.rs
     testName: the_chain_has_no_path_off_the_device
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: hard_unknown_boundary_known_is_incomplete
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: a_namespace_root_without_limit_files_under_container_markers_hides_its_ancestors
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: a_cpu_list_whose_span_overflows_is_unknown_never_zero
     kind: unit

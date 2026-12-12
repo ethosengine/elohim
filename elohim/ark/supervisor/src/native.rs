@@ -82,6 +82,10 @@ impl Driver for NativeDriver {
         Fingerprint {
             hostname: proc_line("/proc/sys/kernel/hostname"),
             kernel: proc_line("/proc/sys/kernel/osrelease"),
+            // Writable leaf is necessary, not sufficient, for the enforcement slice: under cgroup
+            // v2's no-internal-process rule a level that holds processes cannot enable controllers
+            // for children, so the envelope must first move itself into a child cgroup of its leaf
+            // before it can delegate limits there.
             cgroup_v2_delegated: limits.leaf_writable(),
             effective_tier: EffectiveTier::None,
             limits,
