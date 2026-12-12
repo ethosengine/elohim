@@ -51,3 +51,5 @@ DELTA 2026-12-09 (station C, ethosengine): brit 0.3.22 (tag 66ce8e7392, crates p
 DELTA 2026-12-12 (F6-k1, ethosengine): At `dd66ee9c3`, the storage gate passed in 1,205 s. The reanchor sweep left locally marked attestations for their issuer, and a duplicate create reached readback without polling an update when the conductor already held the issuer's entry. Receipt `bafyreid2gxxoaoiomkv5jt74lum25hgkr7hybes3z7ssn7ostrflop47ea`. Counting attestations by principal is still open.
 
 DELTA 2026-12-12b (F6-k1, Ethosengine): Following Shem's review, 4,972 storage unit tests passed. A mixed registration kept its ordinary rows in the inline root batch, issuer-held dead attestations stayed pending without triggering the stuck detector, and a conflicting signed anchor left the declared body and anchor intact.
+
+DELTA 2026-12-12c (F6-k1, Ethosengine). The staged-attestation regression passed in the storage gate with 4,973 unit tests passing. A successful staged write kept the elected body, reach and anchor. Repair still required the requested anchor. The household refused the serving test on its existing hosted-agent counts.

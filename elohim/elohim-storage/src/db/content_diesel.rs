@@ -1571,13 +1571,53 @@ pub fn upsert_with_anchor(
     dht_anchor_hash: &str,
     election: HeadElection,
 ) -> Result<(), StorageError> {
+    project_committed_anchor(conn, ctx, id, patch, dht_anchor_hash, election, None)?
+        .require_applied(id, dht_anchor_hash)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AnchorProjection {
+    Applied,
+    KeptDeclaredAttestation,
+}
+
+impl AnchorProjection {
+    pub(crate) fn require_applied(self, id: &str, action: &str) -> Result<(), StorageError> {
+        match self {
+            Self::Applied => Ok(()),
+            Self::KeptDeclaredAttestation => Err(StorageError::Validation(format!(
+                "cannot project attestation anchor {action} over a different declared head for {id}"
+            ))),
+        }
+    }
+}
+
+/// Project a committed version. A staged attestation can be a successful
+/// conductor write while the SQL row continues to serve its elected version.
+pub(crate) fn project_committed_anchor(
+    conn: &mut SqliteConnection,
+    ctx: &AppContext,
+    id: &str,
+    patch: ContentProjectionPatch,
+    dht_anchor_hash: &str,
+    election: HeadElection,
+    mirror_reach: Option<&str>,
+) -> Result<AnchorProjection, StorageError> {
     // Keep the declaration read and serving-field writes in one transaction.
     // A concurrent declaration cannot land between the guard and the patch.
     // Read-then-write: take the write lock up front (see
     // `read_then_write_transaction`) so a concurrent writer makes this wait
     // under the busy timeout instead of failing the lock upgrade at once.
     super::read_then_write_transaction(conn, |conn| {
-        upsert_with_anchor_transaction(conn, ctx, id, patch, dht_anchor_hash, election)
+        upsert_with_anchor_transaction(
+            conn,
+            ctx,
+            id,
+            patch,
+            dht_anchor_hash,
+            election,
+            mirror_reach,
+        )
     })
 }
 
@@ -1588,7 +1628,8 @@ fn upsert_with_anchor_transaction(
     mut patch: ContentProjectionPatch,
     dht_anchor_hash: &str,
     election: HeadElection,
-) -> Result<(), StorageError> {
+    mirror_reach: Option<&str>,
+) -> Result<AnchorProjection, StorageError> {
     use diesel::dsl::sql;
     use diesel::sql_types::Text;
 
@@ -1614,9 +1655,7 @@ fn upsert_with_anchor_transaction(
                     .as_deref()
                     .is_some_and(|t| t.starts_with(ATTESTATION_KIND_PREFIX))
             {
-                return Err(StorageError::Validation(format!(
-                    "cannot project attestation anchor {dht_anchor_hash} over a different declared head for {id}"
-                )));
+                return Ok(AnchorProjection::KeptDeclaredAttestation);
             }
             // A late local snapshot is provenance, not permission to choose a
             // different browser or server executable under the preserved head.
@@ -1629,6 +1668,10 @@ fn upsert_with_anchor_transaction(
             patch.content_format = None;
             patch.tags = None;
             patch.relationships = None;
+        }
+        if let Some(reach) = mirror_reach {
+            // Stamp edges at the committed reach only when this version projects.
+            mirror_committed_reach(conn, ctx, id, reach)?;
         }
         // Build a single UPDATE that touches anchor + whichever patch fields
         // are present. Diesel doesn't generate dynamic SET clauses cleanly,
@@ -1773,7 +1816,7 @@ fn upsert_with_anchor_transaction(
     // already-anchored recovery fixed on the NULL arm).
     mark_anchor_state(conn, ctx, &[id.to_string()], AnchorState::Live)?;
 
-    Ok(())
+    Ok(AnchorProjection::Applied)
 }
 
 /// The `content_type` prefix every attestation kind is minted under

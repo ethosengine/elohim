@@ -933,10 +933,12 @@ impl ContentService {
         };
         // A version admitted only as the STAGING CANDIDATE beneath an elected
         // head must not become the local projected head: the row keeps the
-        // winner's declaration (and its version fields), the anchor still
-        // records the authored action, and the later canonical-head declare of
+        // winner's declaration (and its version fields). An ordinary anchor
+        // records the authored action; an attestation keeps the winner's anchor.
+        // The later canonical-head declare of
         // the winner is an idempotent same-head refresh instead of a B->A move
         // at equal ordering.
+        let staged = matches!(author_election, AuthorElection::StagedBeneath);
         let (election, author_election) = match author_election {
             AuthorElection::StagedBeneath => (
                 content_diesel::HeadElection::PreserveExistingDeclaration,
@@ -956,9 +958,9 @@ impl ContentService {
             &output.content.reach,
             &existing.content.reach,
         );
-        {
+        let projection = {
             let mut pooled = self.conn()?;
-            project_own_commit(
+            let projection = project_own_commit(
                 &mut pooled,
                 &self.ctx,
                 id,
@@ -968,18 +970,24 @@ impl ContentService {
                 author_election,
                 mirror_reach.as_deref(),
             )?;
+            if !staged {
+                projection.require_applied(id, &action_hash_str)?;
+            }
             // The own conductor just committed this row: this peer now holds a
             // chain for it, so a later heal of it (dead / ghost anchor) is its
             // own to make. Non-fatal — a lost mark only holds that heal.
-            if let Err(e) = content_diesel::mark_locally_authored(
-                &mut pooled,
-                &self.ctx,
-                &[id.to_string()],
-                content_diesel::AUTHORED_VIA_OWN_COMMIT,
-            ) {
-                tracing::warn!(content_id = %id, error = %e, "could not mark the own commit locally authored");
+            if projection == content_diesel::AnchorProjection::Applied {
+                if let Err(e) = content_diesel::mark_locally_authored(
+                    &mut pooled,
+                    &self.ctx,
+                    &[id.to_string()],
+                    content_diesel::AUTHORED_VIA_OWN_COMMIT,
+                ) {
+                    tracing::warn!(content_id = %id, error = %e, "could not mark the own commit locally authored");
+                }
             }
-        }
+            projection
+        };
 
         // Tags, type and authored edges ride `committed_projection_patch` (the
         // eager projection above), exactly as every adopting peer projects them.
@@ -1000,8 +1008,10 @@ impl ContentService {
             })?
         };
 
-        self.events
-            .emit(StorageEvent::ContentUpdated { id: id.to_string() });
+        if projection == content_diesel::AnchorProjection::Applied {
+            self.events
+                .emit(StorageEvent::ContentUpdated { id: id.to_string() });
+        }
         Ok(updated)
     }
 
@@ -1216,15 +1226,23 @@ pub(crate) fn project_own_commit(
     election: content_diesel::HeadElection,
     author_election: Option<(content_diesel::CanonicalOrdering, i64)>,
     mirror_reach: Option<&str>,
-) -> Result<(), StorageError> {
+) -> Result<content_diesel::AnchorProjection, StorageError> {
     // Read-then-write (the stamp and the upsert both read the row first):
     // take the write lock up front so a concurrent projection makes this wait
     // under the busy timeout rather than fail the lock upgrade at once.
     crate::db::read_then_write_transaction::<_, StorageError, _>(conn, |conn| {
-        if let Some(reach) = mirror_reach {
-            content_diesel::mirror_committed_reach(conn, ctx, id, reach)?;
+        let projection = content_diesel::project_committed_anchor(
+            conn,
+            ctx,
+            id,
+            patch,
+            action_hash,
+            election,
+            mirror_reach,
+        )?;
+        if projection == content_diesel::AnchorProjection::KeptDeclaredAttestation {
+            return Ok(projection);
         }
-        content_diesel::upsert_with_anchor(conn, ctx, id, patch, action_hash, election)?;
         if let Some((ordering, declared_at)) = author_election {
             let outcome = content_diesel::stamp_declared_head_mode(
                 conn,
@@ -1244,7 +1262,7 @@ pub(crate) fn project_own_commit(
                 );
             }
         }
-        Ok(())
+        Ok(projection)
     })
 }
 
@@ -2030,6 +2048,56 @@ mod tests {
             ],
             "every edge of the atom narrowed with it, in the same commit"
         );
+    }
+
+    #[test]
+    fn a_staged_attestation_commit_succeeds_with_the_elected_projection_intact() {
+        let pool = crate::test_util::test_pool();
+        let ctx = AppContext::default_lamad();
+        let mut conn = pool.get().unwrap();
+        let mut elected = committed_entry("witness", "signed body");
+        elected.content_type = "attestation:humanness".into();
+        elected.reach = "community".into();
+        content_diesel::upsert_with_anchor(
+            &mut conn,
+            &ctx,
+            "witness",
+            committed_projection_patch(&elected),
+            "winner",
+            content_diesel::HeadElection::Declare,
+        )
+        .unwrap();
+
+        let mut staged = elected.clone();
+        staged.content = "staged body".into();
+        staged.reach = "intimate".into();
+        let projection = project_own_commit(
+            &mut conn,
+            &ctx,
+            "witness",
+            committed_projection_patch(&staged),
+            "candidate",
+            content_diesel::HeadElection::PreserveExistingDeclaration,
+            None,
+            Some(&staged.reach),
+        )
+        .unwrap();
+        assert_eq!(
+            projection,
+            content_diesel::AnchorProjection::KeptDeclaredAttestation
+        );
+        let row = content_diesel::get_content(
+            &mut conn,
+            &ctx,
+            "witness",
+            content_diesel::MinTrust::Invisible,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(row.content_body.as_deref(), Some("signed body"));
+        assert_eq!(row.dht_anchor_hash.as_deref(), Some("winner"));
+        assert_eq!(row.declared_head_action_hash.as_deref(), Some("winner"));
+        assert_eq!(row.reach, "community");
     }
 
     // ── Receiver guard: only a local author mints a content root ────────────

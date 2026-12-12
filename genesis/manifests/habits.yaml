@@ -2509,10 +2509,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-12b (F6-k1, Ethosengine): Following Shem's review, 4,972 storage unit tests passed. A mixed registration kept its ordinary rows in the inline root batch, issuer-held dead attestations stayed pending without triggering the stuck detector, and a conflicting signed anchor left the declared body and anchor intact.
-    evidence-fingerprint: sha256:84bb5b3e47eca25e
-    evidence-bytes: 4512
-    evidence-entries: 8
+      DELTA 2026-12-12c (F6-k1, Ethosengine). The staged-attestation regression passed in the storage gate with 4,973 unit tests passing. A successful staged write kept the elected body, reach and anchor. Repair still required the requested anchor. The household refused the serving test on its existing hosted-agent counts.
+    evidence-fingerprint: sha256:3bcc13386213c59d
+    evidence-bytes: 4832
+    evidence-entries: 9
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
