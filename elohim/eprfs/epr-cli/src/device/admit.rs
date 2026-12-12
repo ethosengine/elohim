@@ -11,8 +11,12 @@
 //! request reserves nothing, so two runs told "fits" together can jointly exceed the limit.
 //!
 //! The default output names each level by its kind and enforcer, never by its cgroup path.
-//! Memory in use is the working set: reclaimable file cache is not counted, so a run the kernel
-//! would make room for is not refused for the cache it would drop.
+//! Memory in use is read by one of two different measures, and each is labelled as what it is:
+//! at a cgroup level, "in use (working set)", `memory.current` less the inactive file cache; when
+//! the machine governs, "in use (MemTotal less MemAvailable)", where `MemAvailable` is the
+//! kernel's own estimate of what it could make available. Both leave some reclaimable cache out,
+//! so a run the kernel would make room for is less often refused for cache it would drop, but they
+//! are not the same measure and their figures are not comparable.
 //!
 //! What carried work already uses is passed as UNKNOWN, never as zero. Carried runs (a gate drawn
 //! for a sibling) already run on this device today without being attributed to carried work, so
@@ -261,15 +265,23 @@ fn owner_words(chain: &LimitChain, owner: &Owner) -> String {
     }
 }
 
-fn use_words(resource: Resource, in_use: Option<u64>) -> String {
-    match (resource, in_use) {
-        (Resource::Cpu, _) => "load not compared".to_owned(),
-        // Reclaimable file cache is not counted, at the machine (MemAvailable) or a cgroup level.
-        (Resource::Memory, Some(used)) => {
+fn use_words(resource: Resource, owner: &Owner, in_use: Option<u64>) -> String {
+    match (resource, owner, in_use) {
+        (Resource::Cpu, _, _) => "load not compared".to_owned(),
+        // The two memory measures differ; each figure says which it is.
+        (Resource::Memory, Owner::Governing(of), Some(used)) if of.at == Level::Machine => format!(
+            "in use (MemTotal less MemAvailable) {}",
+            amount(resource, used)
+        ),
+        (Resource::Memory, Owner::Governing(_), Some(used)) => {
             format!("in use (working set) {}", amount(resource, used))
         }
-        (_, Some(used)) => format!("in use {}", amount(resource, used)),
-        (_, None) => "in use unknown".to_owned(),
+        // Against a share, the figure is what carried work uses.
+        (_, Owner::Share { .. }, Some(used)) => {
+            format!("in use by carried work {}", amount(resource, used))
+        }
+        (_, _, Some(used)) => format!("in use {}", amount(resource, used)),
+        (_, _, None) => "in use unknown".to_owned(),
     }
 }
 
@@ -285,7 +297,7 @@ fn sizing_line(chain: &LimitChain, resource: Resource, sizing: &Sizing) -> Strin
             "{name}: fits — limit {} ({}); {}{}",
             amount(resource, *limit),
             owner_words(chain, owner),
-            use_words(resource, *in_use),
+            use_words(resource, owner, *in_use),
             if *incomplete {
                 "; a tighter limit may exist unseen"
             } else {
@@ -332,7 +344,7 @@ fn refusal_line(chain: &LimitChain, refusal: &Refusal) -> String {
             .limit
             .map_or("unknown".to_owned(), |value| amount(resource, value)),
         owner_words(chain, &refusal.owner),
-        use_words(resource, refusal.in_use)
+        use_words(resource, &refusal.owner, refusal.in_use)
     )
 }
 
@@ -463,6 +475,37 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("limit allows"), "{text}");
+    }
+
+    /// The machine's figure and a cgroup's are different measures and are labelled apart.
+    #[test]
+    fn the_machines_memory_in_use_is_not_called_a_working_set() {
+        let chain = machine_chain();
+        let request = Request {
+            memory_bytes: Some(1 << 20),
+            ..Request::default()
+        };
+        let in_use = InUse {
+            device: Usage {
+                memory_bytes: Some(4096),
+                pids: None,
+            },
+            carried: Usage::default(),
+        };
+        let offer = ark_core::share::offer(&chain.governing, None);
+        let answer = admit(
+            &chain.governing,
+            &offer,
+            &in_use,
+            Origin::StewardsOwn,
+            &request,
+        );
+        let text = render(&chain, Origin::StewardsOwn, &answer, None).join("\n");
+        assert!(
+            text.contains("in use (MemTotal less MemAvailable) 4096 bytes"),
+            "{text}"
+        );
+        assert!(!text.contains("working set"), "{text}");
     }
 
     #[test]
