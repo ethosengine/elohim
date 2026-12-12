@@ -478,6 +478,9 @@ decisionPoints:
     testName: a_run_that_declares_nothing_is_own_work_unsized_and_never_carried
   - path: elohim/ark/core/src/admission.rs
     testName: use_is_read_from_meminfo_and_current_files_or_is_unknown
+  - path: elohim/ark/core/src/admission.rs
+    testName: cgroup_memory_in_use_is_current_less_inactive_file_or_unknown
+    kind: unit
 - name: enforce::decide_tier
   kind: pure-decision-predicate
   sourceLocation:

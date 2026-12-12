@@ -8,8 +8,10 @@
 //! `cgroup.controllers`, and whether the level and its `cgroup.subtree_control` are writable).
 //!
 //! [`sense_use_with`] reads what is in use at the level that governs each resource, for admission
-//! (`ark_core::admission`): `memory.current` and `pids.current` at the governing boundary, or
-//! `MemTotal - MemAvailable` when the machine governs memory. Processes are never governed by the
+//! (`ark_core::admission`): at the governing boundary the memory working set (`memory.current`
+//! less the `inactive_file` of `memory.stat`, so reclaimable cache counts no more than it does in
+//! `MemAvailable`) and `pids.current`, or `MemTotal - MemAvailable` when the machine governs
+//! memory. Processes are never governed by the
 //! machine (there is no machine-wide `pids.max`), so their use is read only at a boundary.
 //! Anything unreadable is unknown, never zero.
 //!
@@ -24,7 +26,7 @@ use std::{
 };
 
 use ark_core::{
-    admission::{machine_memory_in_use, parse_current, Usage},
+    admission::{cgroup_memory_in_use, machine_memory_in_use, parse_current, Usage},
     limits::{
         fold, parse_membership, parse_mount_root, CgroupObservation, FileText, Level,
         LevelObservation, LimitChain, MachineObservation, Markers,
@@ -96,7 +98,12 @@ pub fn sense_use_with(probe: &Probe<'_>, chain: &LimitChain) -> Usage {
         Level::Machine => {
             text(probe.root.join("proc/meminfo")).and_then(|text| machine_memory_in_use(&text))
         }
-        at => current(at, "memory.current"),
+        // The working set at the governing level: both files from the same directory.
+        Level::Boundary(index) => chain.boundaries.get(index).and_then(|boundary| {
+            let current = text(boundary.source.join("memory.current"))?;
+            let stat = text(boundary.source.join("memory.stat"))?;
+            cgroup_memory_in_use(&current, &stat)
+        }),
     });
     // No machine-wide pid count: pids are only ever governed at a boundary.
     let pids = chain
@@ -545,6 +552,11 @@ mod tests {
         );
         text(
             &tree,
+            &format!("sys/fs/cgroup{workload}/memory.stat"),
+            "anon 1073741824\ninactive_file 0\n",
+        );
+        text(
+            &tree,
             &format!("sys/fs/cgroup{workload}/pids.current"),
             "17\n",
         );
@@ -674,6 +686,95 @@ mod tests {
         fs::remove_file(host.0.path().join("proc/self/cgroup")).unwrap();
         let chain = host.sense(&no_env);
         assert_eq!(use_of(&host, &chain), Usage::default());
+    }
+
+    /// A container whose own leaf governs memory at 8 GiB, with `memory.current` and, when given,
+    /// `memory.stat` at that leaf.
+    fn governed_leaf(current: &str, stat: Option<&str>) -> (Tree, LimitChain) {
+        let leaf = "/system.slice/docker-ab12.scope";
+        let tree = Tree::new(32 * 1024 * 1024, 8, "fpu", &format!("0::{leaf}\n"));
+        tree.level("", &[("cgroup.controllers", "cpu memory pids\n")]);
+        tree.level("/system.slice", UNLIMITED);
+        let limit = format!("{}\n", 8 * GIB);
+        tree.level(
+            leaf,
+            &[
+                UNLIMITED[0],
+                ("memory.max", limit.as_str()),
+                ("pids.max", "4096\n"),
+            ],
+        );
+        text(
+            &tree,
+            &format!("sys/fs/cgroup{leaf}/memory.current"),
+            current,
+        );
+        if let Some(stat) = stat {
+            text(&tree, &format!("sys/fs/cgroup{leaf}/memory.stat"), stat);
+        }
+        let chain = tree.sense(&no_env);
+        assert_eq!(chain.governing.memory.unwrap().value, 8 * GIB);
+        assert!(matches!(
+            chain.governing.memory.unwrap().at,
+            Level::Boundary(_)
+        ));
+        (tree, chain)
+    }
+
+    #[test]
+    fn use_under_a_cgroup_limit_is_the_working_set_not_the_page_cache() {
+        // 7 GiB charged, 6 GiB of it inactive file cache the kernel reclaims before refusing.
+        let stat = format!(
+            "anon 1048576\nfile {}\nactive_file 0\ninactive_file {}\nunevictable 0\n",
+            6 * GIB,
+            6 * GIB
+        );
+        let (tree, chain) = governed_leaf(&format!("{}\n", 7 * GIB), Some(&stat));
+        let device = use_of(&tree, &chain);
+        assert_eq!(
+            device.memory_bytes,
+            Some(GIB),
+            "memory.current - inactive_file"
+        );
+        // `memory.current` alone left 1 GiB free and refused 4 GiB; the working set admits it.
+        let offer = ark_core::share::offer(&chain.governing, None);
+        let request = ark_core::admission::Request {
+            memory_bytes: Some(4 * GIB),
+            ..ark_core::admission::Request::default()
+        };
+        let in_use = ark_core::admission::InUse {
+            device,
+            carried: Usage::default(),
+        };
+        assert!(matches!(
+            ark_core::admission::admit(
+                &chain.governing,
+                &offer,
+                &in_use,
+                ark_core::admission::Origin::Own,
+                &request
+            ),
+            ark_core::admission::Answer::Admitted(_)
+        ));
+    }
+
+    #[test]
+    fn an_unreadable_or_incomplete_memory_stat_leaves_use_unknown() {
+        for stat in [None, Some("anon 5\nfile 7\n"), Some("inactive_file lots\n")] {
+            let (tree, chain) = governed_leaf("1073741824\n", stat);
+            assert_eq!(
+                use_of(&tree, &chain).memory_bytes,
+                None,
+                "{stat:?}: never memory.current alone"
+            );
+        }
+    }
+
+    #[test]
+    fn inactive_file_above_current_is_no_use_never_a_wrap() {
+        // The two files are read one after the other; a racing reading saturates at zero.
+        let (tree, chain) = governed_leaf("100\n", Some("inactive_file 4096\n"));
+        assert_eq!(use_of(&tree, &chain).memory_bytes, Some(0));
     }
 
     #[test]

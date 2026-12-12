@@ -6,6 +6,8 @@
 //! request reserves nothing, so two runs told "fits" together can jointly exceed the limit.
 //!
 //! The default output names each level by its kind and enforcer, never by its cgroup path.
+//! Memory in use is the working set: reclaimable file cache is not counted, so a run the kernel
+//! would make room for is not refused for the cache it would drop.
 //!
 //! What carried work already uses is passed as UNKNOWN, never as zero. Carried runs (a gate drawn
 //! for a sibling) already run on this device today without being attributed to carried work, so
@@ -231,6 +233,10 @@ fn owner_words(chain: &LimitChain, owner: &Owner) -> String {
 fn use_words(resource: Resource, in_use: Option<u64>) -> String {
     match (resource, in_use) {
         (Resource::Cpu, _) => "load not compared".to_owned(),
+        // Reclaimable file cache is not counted, at the machine (MemAvailable) or a cgroup level.
+        (Resource::Memory, Some(used)) => {
+            format!("in use (working set) {}", amount(resource, used))
+        }
         (_, Some(used)) => format!("in use {}", amount(resource, used)),
         (_, None) => "in use unknown".to_owned(),
     }
