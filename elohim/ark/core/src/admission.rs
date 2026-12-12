@@ -502,6 +502,33 @@ fn carried(
     request: &Request,
     resource: Resource,
 ) -> Result<Sizing, Refusal> {
+    let offered = offered(offer, resource);
+    let governed = governed(governing, resource);
+    debug_assert!(
+        offered.is_some() == governed.is_some(),
+        "a non-zero share offers exactly where a limit governs"
+    );
+    debug_assert!(
+        offered
+            .zip(governed)
+            .is_none_or(|(offered, (limit, _, incomplete))| {
+                offered.value <= limit && offered.incomplete == incomplete
+            }),
+        "an offer is never larger than its limit and is incomplete exactly when it is"
+    );
+    carried_checked(governing, offer, in_use, request, resource)
+}
+
+/// [`carried`] without its debug assertions: what a release build answers. An offer that breaks
+/// the invariants those assertions state is refused as an unknown limit, never admitted, so a
+/// release build never admits more than a debug build.
+fn carried_checked(
+    governing: &Governing,
+    offer: &Offer,
+    in_use: &InUse,
+    request: &Request,
+    resource: Resource,
+) -> Result<Sizing, Refusal> {
     let Some(requested) = request.get(resource) else {
         return Ok(Sizing::Unsized(Unsized::NotRequested));
     };
@@ -521,11 +548,7 @@ fn carried(
     };
     let (offered, (limit, of, incomplete)) = match (offered, governed(governing, resource)) {
         (Some(offered), Some(governed)) => (offered, governed),
-        (offered, governed) => {
-            debug_assert!(
-                offered.is_none() && governed.is_none(),
-                "a non-zero share offers exactly where a limit governs"
-            );
+        _ => {
             return Err(refuse(
                 RefusalKind::Unknown(UnknownWhat::Limit),
                 share_owner,
@@ -534,12 +557,18 @@ fn carried(
             ));
         }
     };
-    debug_assert!(
-        offered.value <= limit && offered.incomplete == incomplete,
-        "an offer is never larger than its limit and is incomplete exactly when it is"
-    );
     let governing_owner = Owner::Governing(of);
     let device_use = in_use.device.get(resource);
+    if offered.value > limit || offered.incomplete != incomplete {
+        // The offer is not what a share of this limit can be: what governs carried work here is
+        // not known, so nothing is admitted on it, in any build.
+        return Err(refuse(
+            RefusalKind::Unknown(UnknownWhat::Limit),
+            governing_owner,
+            Some(limit),
+            device_use,
+        ));
+    }
     let share_refusal = |kind, used| refuse(kind, share_owner, Some(offered.value), used);
     if requested > offered.value {
         return Err(share_refusal(RefusalKind::NeverFits, carried_use));
@@ -968,6 +997,51 @@ mod tests {
         assert_eq!(refused.first().kind, RefusalKind::NeverFits);
         assert_eq!(refused.first().limit, Some(CPU));
         assert_eq!(refused.first().in_use, None);
+    }
+
+    /// An offer that breaks the share invariants (larger than its limit, incomplete where the limit
+    /// is not, or present with no limit) is refused as an unknown limit by what a release build
+    /// runs, never admitted: the debug assertions are not the only guard.
+    #[test]
+    fn an_offer_that_breaks_its_invariants_is_refused_in_a_release_build() {
+        let governing = governing();
+        let of = limit_ref(&governing, Resource::Memory);
+        let offer_of = |value, incomplete| Offer {
+            share: half(),
+            memory_bytes: Some(Offered {
+                value,
+                incomplete,
+                of: Some(of),
+            }),
+            cpu_millis: None,
+            pids: None,
+        };
+        let ask = request(Resource::Memory, 300);
+        // Larger than its limit, and incomplete where the limit is complete: both would admit
+        // 300 bytes in a release build that only asserted.
+        for offer in [offer_of(MEM.0 * 2, false), offer_of(MEM.0 / 2, true)] {
+            let refusal =
+                carried_checked(&governing, &offer, &in_use(), &ask, Resource::Memory).unwrap_err();
+            assert_eq!(refusal.kind, RefusalKind::Unknown(UnknownWhat::Limit));
+            assert_eq!(refusal.owner, Owner::Governing(of), "{refusal:?}");
+            assert_eq!(refusal.limit, Some(MEM.0));
+            assert_eq!(refusal.requested, Some(300));
+        }
+        // An offer with no governing limit at all.
+        let ungoverned = Governing {
+            memory: None,
+            ..governing
+        };
+        let refusal = carried_checked(
+            &ungoverned,
+            &offer_of(500, false),
+            &in_use(),
+            &ask,
+            Resource::Memory,
+        )
+        .unwrap_err();
+        assert_eq!(refusal.kind, RefusalKind::Unknown(UnknownWhat::Limit));
+        assert_eq!(refusal.limit, None);
     }
 
     #[test]
