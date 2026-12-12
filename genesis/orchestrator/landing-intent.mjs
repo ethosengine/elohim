@@ -144,6 +144,9 @@ function prepareOrdinary({ change, head, base, existing, liveRows, siblingView, 
   // Only upgrade an earlier unkeyed ordinary raise while its exact candidate owns the resume ref.
   const upgrade = existing && recorded.length === 0 && selected.length > 0;
   if (upgrade && previous !== head) return { intent: existing.intent, reason: 'unkeyed intent has no matching resume point' };
+  if (git(['rev-parse', '--verify', 'HEAD']) !== head) {
+    return { intent: null, reason: 'checked-out HEAD differs from the candidate whose inputs were keyed' };
+  }
   const raised = JSON.parse(checked(spawn, epr, [
     'flow', 'intend', '--change', change, '--tree', tree, '--base', baseTree,
     ...selected.flatMap(([project, key]) => ['--closure', `${project}=${key}`]),
@@ -190,6 +193,7 @@ export function rebaseOrdinary({ root, head, from, base, change, intent, project
   const tree = git(['rev-parse', head + '^{tree}']);
   const baseTree = git(['rev-parse', base + '^{tree}']);
   const closures = selectedKeys(projects, head, { root, env, spawn });
+  if (git(['rev-parse', '--verify', 'HEAD']) !== head) throw new Error('checkout moved while rebase inputs were keyed');
   const regated = seconds + (prior.rebase?.regatedS || 0);
   if (!Number.isSafeInteger(regated)) throw new Error('invalid accumulated recheck time');
   const raised = JSON.parse(checked(spawn, epr, ['flow', 'intend', '--change', change, '--tree', tree, '--base', baseTree,

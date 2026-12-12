@@ -160,6 +160,14 @@ export function pickLandingBase({
   }
 
   const baseTrees = git.baseTrees([...rows, ...malformedRows].map(row => row?.base));
+  const unresolved = rows.find(row => !baseTrees.has(row.base));
+  if (unresolved) {
+    line(`base of ${unresolved.intent.slice(0, 8)} is unavailable; gating on the dev base`);
+    return baseResult(dev, {
+      degraded: true, skipped, landedObserved, lines,
+      stopped: { at: unresolved.intent, why: 'unresolved intent base' },
+    });
+  }
   let predicted = dev.tree;
   let prevCommit = dev.commit;
   const chain = [];

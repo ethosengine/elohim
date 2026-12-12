@@ -2805,10 +2805,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-12 (F3, landing after dev moves). With two admitted fixture devices and a private bare remote, an empty upstream commit preserved the intent and cost zero seconds of rechecking. An app change superseded the original intent and ran the app check once more. Both retries landed the rebased commit without running the check again. The receiving device independently folded the producer’s moved settlement and read the same commit and recheck time. The two acceptance scenarios passed all 28 steps. Evidence in the moved-intents worktree is in `genesis/a2o/reports/recovery/f3-ordinary/sibling-{empty,changed}.log` and `f3-moved/moved-stories-final.log` under the same recovery directory. Blind-reader round one found one ambiguous intent reference. Round two found one correctness issue with the timed check and one ambiguity in the base tree. All three were resolved. Round three returned READY, with one preference to name the fixture advancing the remote.
-    evidence-fingerprint: sha256:b6e9e9bba9635474
-    evidence-bytes: 99134
-    evidence-entries: 100
+      DELTA 2026-12-12 (F3, unreadable predecessor and moving checkout). Shem's review prompted a missing-object probe and an unsuccessful object-database read. Both returned an unexplained end of the queue. The selector now reports the unresolved predecessor and checks the advertised dev base, including when another row can be resolved. A checkout that moves during input key calculation produces no owned intent or resume ref. All 56 selector, intent and landing-hook checks passed. Evidence in the moved-intents worktree is under `genesis/a2o/reports/recovery/f3-moved/` in `unresolved-base-output.log`, `unresolved-red.log` and `base-and-head-final.log`.
+    evidence-fingerprint: sha256:4d3c452eb79cc987
+    evidence-bytes: 99790
+    evidence-entries: 101
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

@@ -332,6 +332,29 @@ test('git oracle real repo', async function git_oracle_real_repo(t) {
   assert.equal(o.isAncestor(commit, commit), true);
   assert.equal(o.ownLive({}), null);
 });
+test('unresolved live predecessor bases keep selection on dev and report the gap', () => {
+  const unknown = row({ base: O('f') });
+  const known = row();
+  const rows = [unknown, known];
+  for (const reply of [
+    { status: 0, stdout: unknown.base + '^{tree} missing\n' + DEV.tree + ' tree\n' },
+    { status: 1, stdout: DEV.tree + ' tree\n' + DEV.tree + ' tree\n' },
+  ]) {
+    const git = oracle(rows);
+    git.baseTrees = gitOracle('.', (command, args) => {
+      assert.equal(command, 'git');
+      assert.equal(args[0], 'cat-file');
+      return reply;
+    }).baseTrees;
+    const result = pick(rows, { git });
+    assert.deepEqual(result.base, DEV);
+    assert.deepEqual(result.chain, []);
+    assert.equal(result.degraded, true);
+    assert.equal(result.stopped.why, 'unresolved intent base');
+    assert.match(result.lines.at(-1), /gating on the dev base/);
+  }
+});
+
 test('pick cli reads heads policy and device', async function pick_cli_reads_heads_policy_and_device(t) {
   const dir = mkdtempSync(join(tmpdir(), 'landing-cli-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

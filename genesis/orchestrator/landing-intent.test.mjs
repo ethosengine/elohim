@@ -144,7 +144,7 @@ const BASE = 'c'.repeat(40);
 const TREE = 'd'.repeat(40);
 const BASE_TREE = 'e'.repeat(40);
 
-function prepare({ intents = [], misses = [], priorRef = null, raisedState = 'live', base = BASE,
+function prepare({ intents = [], misses = [], priorRef = null, raisedState = 'live', base = BASE, checkedOut = () => HEAD,
   baseTrees = {}, projects = [], keysFor } = {}) {
   const fx = fixture({ intents, misses });
   const calls = [];
@@ -159,6 +159,7 @@ function prepare({ intents = [], misses = [], priorRef = null, raisedState = 'li
           return tree ? tree + ' tree' : query + ' missing';
         }).join('\n'));
       }
+      if (args.join(' ') === 'rev-parse --verify HEAD') return ok(checkedOut());
       if (args[0] === 'merge-base') return ok(BASE);
       if (args[0] === 'diff') return ok('app/change.txt\n');
       if (args[0] === 'rev-parse' && args[1] === HEAD + '^{tree}') return ok(TREE);
@@ -223,6 +224,17 @@ test('a selected gate without a resolvable key leaves no partial ordinary intent
   const { result, calls } = prepare({ projects: ['app'], keysFor() { throw new Error('app closure unavailable'); } });
   assert.match(result.reason, /app closure unavailable/);
   assert.equal(result.intent, null);
+  assert.ok(calls.every(args => !['flow', 'update-ref'].includes(args[0])));
+});
+
+test('the checkout moves while ordinary inputs are keyed, so no intent or resume ref is written', () => {
+  let current = HEAD;
+  const { result, calls } = prepare({
+    projects: ['app'], checkedOut: () => current,
+    keysFor: () => { current = BASE; return { app: '3'.repeat(64) }; },
+  });
+  assert.equal(result.intent, null);
+  assert.match(result.reason, /checked-out HEAD differs/);
   assert.ok(calls.every(args => !['flow', 'update-ref'].includes(args[0])));
 });
 
