@@ -186,22 +186,38 @@ fn test_budget(name: &str, default: Duration) -> Duration {
 /// Status owns one two-second budget for statvfs, proc reads, PATH checks and the role record.
 /// Synchronous filesystem calls cannot be cancelled, so an expired worker is detached and its
 /// late answer is discarded; the status reader itself returns at the deadline.
+///
+/// The limit chain is carried in its path-free summary form unless `detail` asks for the full
+/// chain with each level's source path (only `epr device status --limits` does): `Capacity` is
+/// `Serialize`, so a caller that forgets to reduce it must not publish a cgroup path.
 pub(super) fn observe_bounded(
     layout: Option<&DeviceLayout>,
     toolchain: &ToolchainFact,
+    detail: LimitsDetail,
 ) -> Capacity {
     observe_bounded_for(
         layout,
         toolchain,
+        detail,
         status_budget(),
         #[cfg(test)]
         None,
     )
 }
 
+/// Whether status carries the limit chain's per-level detail, cgroup paths included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LimitsDetail {
+    /// The path-free summary: where each limit sits by kind and enforcer only. The default.
+    Summary,
+    /// The full chain with each level's source path: device-local diagnostic detail.
+    WithPaths,
+}
+
 fn observe_bounded_for(
     layout: Option<&DeviceLayout>,
     toolchain: &ToolchainFact,
+    detail: LimitsDetail,
     budget: Duration,
     #[cfg(test)] stall_at: Option<&'static str>,
 ) -> Capacity {
@@ -242,6 +258,7 @@ fn observe_bounded_for(
                 &toolchain,
                 host_root.as_deref(),
                 path.as_deref(),
+                detail,
                 &set_stage,
             );
             let _ = send.send(capacity);
@@ -299,6 +316,7 @@ fn observe(
         toolchain,
         host_root(env).as_deref(),
         env("PATH").as_deref(),
+        LimitsDetail::WithPaths,
         &|_| {},
     )
 }
@@ -308,6 +326,7 @@ fn observe_values(
     toolchain: &ToolchainFact,
     host_root: Option<&str>,
     path: Option<&str>,
+    detail: LimitsDetail,
     stage: &dyn Fn(&'static str),
 ) -> Capacity {
     let cargo_pool = layout
@@ -339,8 +358,12 @@ fn observe_values(
         .cores()
         .and_then(|cores| usize::try_from(cores).ok());
     let memory_bytes = chain.governing.memory.map(|memory| memory.value);
-    // The detailed form; `epr device status` reduces it to the summary unless `--limits`.
-    let limits = Some(super::limits_view::LimitsView::from(&chain));
+    // Path-free unless the caller asked for the chain's detail (`--limits`).
+    let view = super::limits_view::LimitsView::from(&chain);
+    let limits = Some(match detail {
+        LimitsDetail::Summary => view.into_summary(),
+        LimitsDetail::WithPaths => view,
+    });
 
     stage("PATH checks");
     let container_runtime = path.and_then(runtime_on_path);
@@ -954,6 +977,7 @@ mod tests {
                 location: None,
                 why_unknown: None,
             },
+            LimitsDetail::Summary,
             Duration::from_millis(5),
             Some("PATH checks"),
         );
