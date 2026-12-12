@@ -33,6 +33,7 @@ mod capacity;
 pub(crate) use capacity::{build_role_path, follow_build_role, BuildRole};
 pub(crate) mod declaration;
 mod layout;
+mod limits_view;
 pub(crate) mod supervise;
 pub use arrival::{status, Check, State};
 

@@ -2364,6 +2364,12 @@ pub(super) fn run(args: &[String], arrive: bool) -> Result<ExitCode, crate::erro
     } else {
         for check in &checks {
             println!("{check}");
+            // The limit chain under the capacity line: hard, each boundary, governing.
+            if let Some(limits) = check.capacity.as_ref().and_then(|c| c.limits.as_ref()) {
+                for line in limits.lines() {
+                    println!("{line}");
+                }
+            }
         }
         for line in would_lines.into_iter().flatten() {
             println!("{line}");
