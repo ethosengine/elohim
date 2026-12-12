@@ -156,6 +156,8 @@ const SUBCOMMANDS: &[&str] = &[
     "note",
     #[cfg(feature = "peer")]
     "gate-produce",
+    #[cfg(feature = "peer")]
+    "gate-use",
     "enrich",
     "report",
     "stocks",
@@ -311,6 +313,21 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
             } else {
                 return Err(FlowError::InvalidArguments(
                     "gate-produce takes a JSON receipt on stdin".into(),
+                ));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        #[cfg(feature = "peer")]
+        "gate-use" => {
+            let (opts, rest) = parse_global(&args[1..])?;
+            if wants_help(&rest) {
+                println!("usage: epr flow gate-use --root DIR < draw.json");
+            } else if rest.is_empty() {
+                let cid = crate::artifact::gate_use::record(&opts.root, std::io::stdin().lock())?;
+                println!("{cid}");
+            } else {
+                return Err(FlowError::InvalidArguments(
+                    "gate-use takes a JSON request on stdin".into(),
                 ));
             }
             Ok(ExitCode::SUCCESS)
@@ -3396,6 +3413,7 @@ fn usage() -> String {
      so --on is refused alongside --measure; --subject . names the repository itself for a \
      repository-wide bound. `epr flow note --help` prints the full per-flag contract)\n  \
      | gate-produce [--root DIR] (record a verified native gate receipt from stdin)\n  \
+     | gate-use [--root DIR] (record one draw on a verified sibling gate Produce, from stdin)\n  \
      | enrich (--verdict <cid> | --project <p> --closure <key> [--from-device <did>]) \
      [--resolve-only | --kind re-executed --outcome green|red|not-comparable --method <text> \
      [--reason <text>] [--run <cid>] [--seconds <n>]] [--json] [--root DIR] \

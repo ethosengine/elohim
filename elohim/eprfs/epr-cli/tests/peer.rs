@@ -1830,6 +1830,252 @@ fn peer_verdicts_carries_a_typed_produce_derivation_and_leaves_legacy_rows_uncha
     }
 }
 
+const REAL_PRODUCE: &str = "bafyreibixmazygouqpmcn3fkn7khrfwctcsughr55htaunuecc7j4c22ye";
+const REAL_OUTPUT: &str = "bafyreiepmk3ibsexkx5fwmbtw5usa2y76olpeddovcdzs742qghc4spy4y";
+const REAL_CLOSURE: &str = "44abca5ba58ab67a8c17453ffd8da44650807bdd895c10d98be8af9d185bd84a";
+const REAL_COMMIT: &str = "fbac5e8a8a0f47e61abee09f35d0693c9621cc80";
+
+/// `epr flow gate-use --root <device's checkout>` with `body` on stdin.
+fn gate_use(device: &Device, body: &str) -> Output {
+    use std::io::Write;
+    let mut child = device
+        .command()
+        .args(["flow", "gate-use", "--root", device.root()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("epr runs");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(body.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn draw_request(produce: &str, project: &str, closure: &str, commit: &str) -> String {
+    serde_json::json!({
+        "produce": produce,
+        "project": project,
+        "closure": closure,
+        "commit": commit,
+    })
+    .to_string()
+}
+
+/// The `gate-use@1` events in `root`'s flow store, with their CIDs.
+fn draws(root: &Path) -> Vec<(cid::Cid, FlowEvent)> {
+    SidecarFlowStore::open(root)
+        .unwrap()
+        .events()
+        .unwrap()
+        .into_iter()
+        .filter(|(_, event)| {
+            event
+                .classified_as
+                .iter()
+                .any(|slot| slot == "measure:gate-use@1")
+        })
+        .collect()
+}
+
+fn flow_log(device: &Device) -> Vec<u8> {
+    std::fs::read(device.checkout.path().join(".eprfs/status/flows.jsonl")).unwrap_or_default()
+}
+
+/// The repository's own crossing allow-list: the one `epr peer serve` loads by default.
+fn checked_in_allow_list() -> CrossingAllowList {
+    // gate-reads: genesis/agentic/pool-policy.json
+    let policy = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|dir| dir.join("genesis/agentic/pool-policy.json"))
+        .find(|path| path.is_file())
+        .expect("the repository's pool-policy.json");
+    CrossingAllowList::from_policy_file(&policy).unwrap()
+}
+
+/// Catches: a writer that trusts or omits any of the fields the brief names (each is asserted),
+/// one that dates the draw by the producer's commit or by now, one that takes the quantity from
+/// anywhere but the verified record, one that is idempotent (a second draw must be a second
+/// record), and a `gate-use@1` record the checked-in allow-list would let cross.
+#[test]
+fn flow_gate_use_records_one_draw_per_call_on_a_verified_sibling_produce() {
+    let (_keys, a, b) = household();
+    let a_did = a.key.did_key();
+    append(
+        b.checkout.path(),
+        [
+            real_verdict("legacy-cite-fbac5e8a8.folded.json", &a_did),
+            real_verdict("produce-fbac5e8a8.folded.json", &a_did),
+        ],
+    );
+    let drawer_commit = git_stdout(b.checkout.path(), &["rev-parse", "HEAD"]);
+    assert_ne!(drawer_commit, REAL_COMMIT);
+    let request = draw_request(REAL_PRODUCE, "orchestrator", REAL_CLOSURE, &drawer_commit);
+    let before = chrono::Utc::now();
+    let out = gate_use(&b, &request);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let printed = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    let recorded = draws(b.checkout.path());
+    assert_eq!(recorded.len(), 1, "{recorded:#?}");
+    let (cid, event) = &recorded[0];
+    assert_eq!(printed, cid.to_string());
+    assert_eq!(*cid, atom_cid(event).unwrap());
+    assert_eq!(event.action, ReaVerb::Use);
+    assert_eq!(event.provider, AgentRef(format!("human:{HANDLE}")));
+    assert_eq!(event.receiver, event.provider);
+    assert_eq!(event.resource.to_string(), REAL_OUTPUT);
+    assert_eq!(
+        event.quantity,
+        Magnitude::Count {
+            value: 252.564,
+            unit: "wall-s".into()
+        }
+    );
+    assert_eq!(
+        event.in_scope_of,
+        elohim_epr_cli::flow::repository_scope(b.checkout.path()).unwrap()
+    );
+    let author_date = git_stdout(b.checkout.path(), &["show", "-s", "--format=%aI", "HEAD"]);
+    let author_date = chrono::DateTime::parse_from_rfc3339(&author_date)
+        .unwrap()
+        .with_timezone(&chrono::Utc)
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    assert_eq!(event.occurred_at, author_date);
+    let observed = event.classified_as.last().unwrap();
+    let observed = observed.strip_prefix("env:observedAt=").unwrap();
+    let observed = chrono::DateTime::parse_from_rfc3339(observed).unwrap();
+    assert!(observed.offset().local_minus_utc() == 0 && observed >= before);
+    assert_eq!(
+        event.classified_as[..event.classified_as.len() - 1],
+        [
+            "run:observation".to_string(),
+            ".".into(),
+            "reason:use".into(),
+            "measure:gate-use@1".into(),
+            "value:1".into(),
+            "unit:uses".into(),
+            "env:project=orchestrator".into(),
+            format!("env:commit={drawer_commit}"),
+            format!("env:closure={REAL_CLOSURE}"),
+            format!("env:produce={REAL_PRODUCE}"),
+            format!("env:from={a_did}"),
+            format!("env:producedCommit={REAL_COMMIT}"),
+        ]
+    );
+
+    // The draw stays on this device: the allow-list `epr peer serve` projects the channel with
+    // does not admit it, while it does admit the Produce it drew on (as its author wrote it).
+    let allow = checked_in_allow_list();
+    assert!(!allow.admits(event));
+    let mut authored = real_verdict("produce-fbac5e8a8.folded.json", &a_did);
+    authored.classified_as.pop();
+    assert!(allow.admits(&authored));
+
+    // A second call is a second draw.
+    let again = gate_use(&b, &request);
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    let recorded = draws(b.checkout.path());
+    assert_eq!(recorded.len(), 2);
+    assert_ne!(recorded[0].0, recorded[1].0);
+    assert_eq!(
+        String::from_utf8(again.stdout).unwrap().trim(),
+        recorded[1].0.to_string()
+    );
+}
+
+/// Each refusal exits non-zero, names its cause and leaves the flow log byte-identical.
+/// Catches: matching a Produce by anything but its verified origin CID (wrong CID), ignoring the
+/// project or closure, reading a record folded from an unadmitted device or this device's own
+/// (both present at once, so dropping either rule lets the draw through), drawing on a record
+/// whose derivation is refused, and accepting malformed or widened stdin.
+#[test]
+fn flow_gate_use_refuses_without_one_admitted_verified_produce_and_appends_nothing() {
+    let (keys, a, b) = household();
+    let a_did = a.key.did_key();
+    let stranger = Device::new(&keys, "stranger-draw");
+    let commit = git_stdout(b.checkout.path(), &["rev-parse", "HEAD"]);
+    let refuses = |body: &str, cause: &str| {
+        let before = flow_log(&b);
+        let out = gate_use(&b, body);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{body}: accepted");
+        assert!(stderr.contains(cause), "{body}: {stderr}");
+        assert!(out.stdout.is_empty(), "{body}");
+        assert_eq!(flow_log(&b), before, "{body}: the flow log changed");
+        assert!(draws(b.checkout.path()).is_empty());
+    };
+    let real = |via: &str| real_verdict("produce-fbac5e8a8.folded.json", via);
+
+    // The real record, but folded from a device the roster does not admit and from this device.
+    let mut authored_here = real(&b.key.did_key());
+    authored_here.classified_as.pop();
+    append(
+        b.checkout.path(),
+        [
+            real(&stranger.key.did_key()),
+            real(&b.key.did_key()),
+            authored_here,
+        ],
+    );
+    let request = draw_request(REAL_PRODUCE, "orchestrator", REAL_CLOSURE, &commit);
+    refuses(&request, "no-verified-produce");
+
+    // From the admitted sibling, but its derivation does not hold.
+    let mut tampered = real(&a_did);
+    set_env_slot(&mut tampered, "derivationMethod", REAL_OUTPUT);
+    let mut tampered_authored = tampered.clone();
+    tampered_authored.classified_as.pop();
+    let tampered_produce = atom_cid(&tampered_authored).unwrap().to_string();
+    append(b.checkout.path(), [tampered]);
+    refuses(
+        &draw_request(&tampered_produce, "orchestrator", REAL_CLOSURE, &commit),
+        "method-mismatch",
+    );
+    refuses(&request, "no-verified-produce");
+
+    // The real record from the admitted sibling: only the exact request draws on it.
+    append(b.checkout.path(), [real(&a_did)]);
+    for wrong in [
+        draw_request(REAL_OUTPUT, "orchestrator", REAL_CLOSURE, &commit),
+        draw_request(&tampered_produce, "orchestrator", REAL_CLOSURE, &commit),
+        draw_request(REAL_PRODUCE, "eprfs", REAL_CLOSURE, &commit),
+        draw_request(REAL_PRODUCE, "orchestrator", &"0".repeat(64), &commit),
+    ] {
+        refuses(&wrong, "no-verified-produce");
+    }
+    let mut widened: serde_json::Value = serde_json::from_str(&request).unwrap();
+    widened["from"] = serde_json::Value::String(a_did.clone());
+    refuses(&widened.to_string(), "unknown field");
+    let mut narrowed: serde_json::Value = serde_json::from_str(&request).unwrap();
+    narrowed.as_object_mut().unwrap().remove("commit");
+    refuses(&narrowed.to_string(), "missing field");
+    refuses("{\"produce\":", "EOF");
+    refuses(
+        &draw_request(REAL_PRODUCE, "orchestrator", REAL_CLOSURE, &commit[..12]),
+        "full commit",
+    );
+
+    // The same store, the exact request: it draws, so each refusal above was its own cause.
+    let out = gate_use(&b, &request);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(draws(b.checkout.path()).len(), 1);
+}
+
 #[test]
 fn peer_leases_says_whether_this_devices_daemon_is_serving() {
     let (keys, _a, b) = household();

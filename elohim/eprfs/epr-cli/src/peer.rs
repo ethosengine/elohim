@@ -95,7 +95,7 @@ fn withheld_crossings(root: &Path, allow: &CrossingAllowList) -> PeerResult<Vec<
 
 /// One line per withheld measure and kind, naming the policy file that omits it and the cure.
 mod follow_status;
-mod verdict_derivation;
+pub(crate) mod verdict_derivation;
 
 fn withheld_lines(withheld: &[WithheldCrossing], policy: &Path) -> Vec<String> {
     withheld
@@ -2080,12 +2080,12 @@ mod lease_line_tests {
 /// One completed gate verdict folded from an admitted sibling device.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct GateVerdict {
-    device: String,
+pub(crate) struct GateVerdict {
+    pub(crate) device: String,
     project: String,
     closure: String,
-    commit: String,
-    success: bool,
+    pub(crate) commit: String,
+    pub(crate) success: bool,
     seconds: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     attestation_id: Option<String>,
@@ -2102,11 +2102,11 @@ struct GateVerdict {
     /// A typed gate Produce's derivation, verified offline from the record
     /// ([`verdict_derivation::judge`]). Absent for a legacy verdict and for a refused one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    derivation: Option<Box<verdict_derivation::VerifiedDerivation>>,
+    pub(crate) derivation: Option<Box<verdict_derivation::VerifiedDerivation>>,
     /// Why a typed record's derivation was refused (`<cause>[: detail]`). The row stays, so the
     /// caller can name the cause; it is never a verified derivation.
     #[serde(skip_serializing_if = "Option::is_none")]
-    derivation_refused: Option<String>,
+    pub(crate) derivation_refused: Option<String>,
 }
 
 fn one_slot<'a>(event: &'a FlowEvent, prefix: &str) -> Option<&'a str> {
@@ -2168,27 +2168,27 @@ fn verdict_from_event(
     })
 }
 
-/// `epr peer verdicts`: matching verdicts folded from admitted devices other than this one.
-fn verdicts(options: &Options) -> PeerResult<ExitCode> {
-    let project = options
-        .project
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| {
-            PeerCliError::InvalidArguments(format!("--project needs a value\n{}", usage()))
-        })?;
-    let closure = options
-        .closure
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| {
-            PeerCliError::InvalidArguments(format!("--closure needs a value\n{}", usage()))
-        })?;
+/// The gate verdicts for `project` and `closure` folded from admitted sibling devices into the
+/// flow store this device's daemon serves (recorded in its head table, else `root`), in flow
+/// order, each with the folded record it was read from. This device's own records and records
+/// from a device the roster does not admit are never read. `epr peer verdicts` prints these rows;
+/// `epr flow gate-use` draws on one of them, so both apply one admission rule.
+///
+/// # Errors
+///
+/// When this workspace is no admitted device of its steward, the recorded store is gone, or the
+/// flow store cannot be read.
+pub(crate) fn sibling_verdicts(
+    root: &Path,
+    handle: Option<&str>,
+    project: &str,
+    closure: &str,
+) -> PeerResult<Vec<(FlowEvent, GateVerdict)>> {
     let table = HeadTable::load(&peer_dir()?)?;
     let root = table
         .store
         .as_ref()
-        .map_or_else(|| options.root.clone(), |place| place.root.clone());
+        .map_or_else(|| root.to_path_buf(), |place| place.root.clone());
     if let Some(place) = table.store.as_ref().filter(|place| !place.log.is_file()) {
         return Err(PeerCliError::InvalidArguments(format!(
             "the channel store `{}` that epr peer serve recorded is gone; restart epr peer serve \
@@ -2196,7 +2196,7 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
             place.log.display()
         )));
     }
-    let (device, admission) = match standing(&root, options.handle.as_deref())? {
+    let (device, admission) = match standing(&root, handle)? {
         Standing::Device(device) => *device,
         Standing::NotADevice(why) => return Err(PeerCliError::InvalidArguments(why)),
         Standing::Revoked(did) => {
@@ -2220,14 +2220,38 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
     }
     let store = elohim_epr_rea::SidecarFlowStore::open(&root)
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?;
-    let rows: Vec<_> = store
+    Ok(store
         .events()
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?
         .into_iter()
         .filter_map(|(_, event)| {
             verdict_from_event(&event, &did, project, closure, &admission, &table)
+                .map(|row| (event, row))
         })
-        .collect();
+        .collect())
+}
+
+/// `epr peer verdicts`: matching verdicts folded from admitted devices other than this one.
+fn verdicts(options: &Options) -> PeerResult<ExitCode> {
+    let project = options
+        .project
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            PeerCliError::InvalidArguments(format!("--project needs a value\n{}", usage()))
+        })?;
+    let closure = options
+        .closure
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            PeerCliError::InvalidArguments(format!("--closure needs a value\n{}", usage()))
+        })?;
+    let rows: Vec<GateVerdict> =
+        sibling_verdicts(&options.root, options.handle.as_deref(), project, closure)?
+            .into_iter()
+            .map(|(_, row)| row)
+            .collect();
     if options.json {
         println!("{}", serde_json::to_string_pretty(&rows)?);
     } else if rows.is_empty() {
