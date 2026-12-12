@@ -57,7 +57,7 @@ function pick(rows = [], options = {}) {
       ...options.queue,
     },
     me: options.me || ME,
-    settlement: SETTLEMENT,
+    settlement: options.settlement || SETTLEMENT,
     heads: options.heads || new Map(),
     now: options.now || 2_000,
     git,
@@ -126,6 +126,18 @@ test('fork tiebreak is order free', async function fork_tiebreak_is_order_free(t
     }).chain[0],
     a.intent,
   );
+});
+test('three intents across overlapping skew windows choose the same fork from every arrival order', () => {
+  const early = row({ raisedAt: 0, intent: 'bafyz' });
+  const middle = row({ raisedAt: 4000, intent: 'bafym' });
+  const late = row({ raisedAt: 8000, intent: 'bafya' });
+  const settlement = { ...SETTLEMENT, max_skew_s: 5 };
+  for (const order of [
+    [early, middle, late], [early, late, middle], [middle, early, late],
+    [middle, late, early], [late, early, middle], [late, middle, early],
+  ]) {
+    assert.deepEqual(pick(order, { settlement }).chain, [early.intent]);
+  }
 });
 test('fork_presort_is_code_unit_not_locale', async function fork_presort_is_code_unit_not_locale(t) {
   const upperB = row({ raisedAt: 40_000, device: 'did:key:z6MkB' });

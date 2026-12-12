@@ -3,7 +3,7 @@ Feature: The landing queue — each change is checked once, against the dev it w
   As a developer whose workspaces and agent sessions all land their work on one shared dev branch
   I want each push checked before it takes the shared landing lock, against the dev it will actually land on
   So that these things hold:
-    - the lock on dev is held for the landing alone, for seconds, never for the length of the checks;
+    - when the hook acquires the lock on dev, it holds it only for the seconds needed to land;
     - a change already checked against the dev it lands on is not checked again: when dev moves under
       it, the push is refused once with "push again", and the second push lands with no check;
     - when something ahead of a change in the queue changes, only the checks whose inputs changed run
@@ -37,8 +37,9 @@ Feature: The landing queue — each change is checked once, against the dev it w
     story is said of reuse-enabled projects only.
   - The repository also lists paths that CI ignores (here everything under "docs/"). A push that
     touches only such paths, or only files no project owns, selects no check at all.
-  - The PRE-PUSH HOOK runs when a session pushes to dev. It is the only thing in this story that
-    checks, queues or lands.
+  - The PRE-PUSH HOOK runs when a session pushes to dev. It queues the change, runs any checks
+    needed during that push, and arranges the landing. A sibling may run a check separately and
+    offer its verdict to the pushing session.
 
   The queue
 
@@ -62,11 +63,14 @@ Feature: The landing queue — each change is checked once, against the dev it w
     lands: the tree of the last intent in the chain, each intent's tree already holding the ones
     beneath it. A push checks its change on top of its predicted base, so a green chain lands one by one,
     each as a fast-forward (dev moves to the pushed commit, with nothing merged in between).
-  - Ties: two live intents on one base are ordered by the time each was raised, as stamped by its
-    own device, when they were raised more than the policy's skew window apart (5 seconds here).
-    Inside the window they are ordered by device, then by the lower CID (compared as text). One device has one
-    identity, so two worktrees of one device are always ordered by CID inside the window. This is
-    the queue's rule; the lock below has its own.
+  - At a fork, the queue chooses one live intent on the current base. For a pair raised more
+    than the policy's skew window apart (5 seconds here), the earlier one wins. Within the
+    window, the lower device identifier wins, then the lower CID on the same device.
+    For three or more, compare in ascending device and CID text order. Keep the winner of
+    each pair to compare with the next candidate. For example, on one device let the intents
+    at 0, 4 and 8 seconds have CIDs ordered highest, middle and lowest. Start with the 8-second
+    intent. It wins against the 4-second intent by CID, then loses to the 0-second intent by
+    time. The chain follows the 0-second intent. The other two still name the old base.
   - The queue never waits behind an intent of class GOVERNANCE (a change to the hook or the checks
     themselves, see below) and never behind an intent whose commit this device does not have; the
     chain ends just before such an intent. A chain also stops after 4 intents, and the push checks
@@ -74,7 +78,7 @@ Feature: The landing queue — each change is checked once, against the dev it w
 
   The two phases of a push
 
-  - PHASE V is the checks. It holds nothing: it raises the push's intent, computes the chain and
+  - PHASE V runs the checks without acquiring a landing lease. It raises the push's intent, computes the chain and
     the predicted base, and runs the checks. When every check passes it prints
     "PRE-PUSH GATE: ALL CLEAR", the line that ends Phase V.
   - PHASE L is the landing. Only here does the push claim "dev-integration", the lock every
@@ -83,9 +87,11 @@ Feature: The landing queue — each change is checked once, against the dev it w
     is still the predicted base and then lets the push through to the server. The hook prints when
     it claimed the lock and how many seconds it held it, from the claim to the hook's exit. A
     separate background step of the hook gives the lock back once git's transfer has finished and
-    records whether the change landed; it is observed only through the lock being free and the
-    landed record appearing.
-  - When Phase L finds that dev moved after Phase V (something else landed first), the hook rebases the change onto the
+    records whether the change landed. When the pushing session already holds the lock, Phase L
+    renews its original claim and leaves release to that session. The observer still checks dev
+    on the server before recording a landing.
+  - When Phase L finds that dev moved after Phase V (something else landed first), it first releases
+    the lease it acquired for this push. Outside that claim, the hook rebases the change onto the
     new dev in place, checks it again only where a key changed, raises its new intent, and REFUSES
     the push with "candidate moved to" the rebased commit and "push again". The hook cannot change
     which commit git is sending, so this one refusal is owed. The second push finds its own intent
@@ -203,7 +209,6 @@ Feature: The landing queue — each change is checked once, against the dev it w
         | "no epr tool is reachable from the push"                | "epr is required"          |
         | "the device's flow store is moved aside for the push"  | "flow store is unreachable" |
 
-    @wip
     Scenario: A push alone raises its intent first, is checked against dev, and holds the lock only to land
       When session "claude-1" pushes a change to "app/change.txt" to dev
       Then the first queue line of the push raises a landing intent for the commit's Change-Id on dev's current tip, with a chain of 0, before any check line
@@ -213,7 +218,6 @@ Feature: The landing queue — each change is checked once, against the dev it w
       And dev on the server is the pushed commit
       And the change's resume point is gone, and no session holds "dev-integration"
 
-    @wip
     Scenario Outline: A push that selects no check still takes the landing
       When session "claude-1" pushes a change to <path> to dev
       Then no check runs, because <why>
@@ -225,7 +229,24 @@ Feature: The landing queue — each change is checked once, against the dev it w
         | "README.md"    | "no checked project owns that file"                           |
         | "docs/note.md" | "the repository marks every file in the push as one CI ignores" |
 
-    @wip
+    Scenario: A session that already holds the landing lease records its fast-forward and keeps the lease
+      Given session "claude-1" is moored on device A and holds "dev-integration" for 120 seconds
+      When session "claude-1" pushes a change to "README.md" to dev
+      Then within 15 seconds of the push exiting, device A records the intent as landed "ff", with 0 seconds checked again
+      And dev on the server is the pushed commit
+      And session "claude-1" renews its original "dev-integration" claim to a later expiry without a release or replacement
+
+    Scenario: A server rejection leaves the session's pre-existing lease and the dev tip in place
+      Given session "claude-1" is moored on device A and holds "dev-integration" for 120 seconds
+      And the server refuses the next push to dev
+      When session "claude-1" pushes a change to "README.md" to dev
+      Then the push exits non-zero
+      And the observer finishes without confirming the pushed commit on dev
+      And dev on the server has not moved
+      And device A has no landed record for the intent
+      And the change's resume point is still there, and the intent is still live in device A's queue
+      And session "claude-1" renews its original "dev-integration" claim to a later expiry without a release or replacement
+
     Scenario: A push the server rejects is never recorded as landed
       Given the server refuses the next push to dev
       When session "claude-1" pushes a change to "app/change.txt" to dev
@@ -241,6 +262,7 @@ Feature: The landing queue — each change is checked once, against the dev it w
       And while that push waits for "dev-integration", another commit changing "app/other.txt" lands on dev on the server
       And session "holder-1" releases "dev-integration"
       Then the push rebases the change onto the new dev in place, checks "app" once more, and is refused with "candidate moved to" the rebased commit and "push again"
+      And the hook released its landing claim before starting the rebase and repeating the "app" check
       When session "claude-1" pushes again
       Then the second push finds its own intent and raises no other, and device A's queue lists the intent once
       And "app" is not checked again
@@ -311,14 +333,14 @@ Feature: The landing queue — each change is checked once, against the dev it w
       Given session "holder-1" is moored on device A and holds "dev-integration" for 600 seconds
       And session "claude-1" has pushed a change to "app/a.txt" from "wt-a", whose push waits for "dev-integration" with its intent live
       And session "claude-2" has pushed a change to "app/b.txt" from "wt-b", whose intent chains on wt-a's and whose check of "app" ran with wt-a's change beneath it
-      When wt-a's intent <fate>
+      When wt-a's push <fate> the release of "dev-integration" by "holder-1"
       And session "claude-2" pushes from "wt-b" until its change lands
       Then "app" was checked <times> more for wt-b's change, because <why>
 
       Examples:
         | fate                 | times        | why                                                          |
-        | "is withdrawn"       | "once"       | "the dev it lands on is no longer the one it was checked on" |
-        | "lands as predicted" | "zero times" | "the dev it lands on is exactly the one it was checked on"   |
+        | "is withdrawn before"     | "once"       | "the dev it lands on is no longer the one it was checked on" |
+        | "lands as predicted after" | "zero times" | "the dev it lands on is exactly the one it was checked on"   |
 
     @wip
     Scenario Outline: Two intents raised on the same dev are put in the same order in both worktrees

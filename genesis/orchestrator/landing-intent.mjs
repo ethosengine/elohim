@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// Resolve the open landing intent carried by a pushed dev head. This is a read-only hint for the
-// gate carrier: every failure is rendered as a reason and leaves the gates to run here.
+// Resolve a carrier hint, or prepare the device’s own ordinary fast-forward landing.
 
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseChangeId } from './commit-tag-parser.mjs';
+import { CHANGE_ID_RE, parseChangeId } from './commit-tag-parser.mjs';
 import { deviceEprResolution } from './device-epr.mjs';
+import { changeClass } from './gate-change-class.mjs';
+import { MARKERS } from './gate-landing-markers.mjs';
 import { deviceRoot, resolveBin } from './gate-evidence.mjs';
 
 const DEFAULT_TIMEOUT_S = 5;
@@ -47,17 +48,86 @@ function uniqueIntents(rows) {
   return [...new Set(rows)].sort();
 }
 
+const OID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const CID = /^bafy[a-z2-7]+$/;
+
+function deviceCommand(env) {
+  const resolved = deviceEprResolution({ env, warn: () => {} });
+  return resolved.source === 'head' ? resolved.command : resolveBin('epr', ['EPR_BIN'], env);
+}
+
+function checked(spawn, command, args, context) {
+  const result = run(spawn, command, args, context);
+  if (result.error) throw new Error(result.error);
+  return result.stdout.trim();
+}
+
+// Only announce the base actually checked. A queued predecessor needs its tree materialized
+// before a gate could attest it. Existing hand-over hints may still be carried in that case.
+function prepareOrdinary({ change, head, base, existing, liveCount, siblingView, epr, store, spawn, context }) {
+  if (!OID.test(head) || !OID.test(base) || /^0+$/.test(base)) return { intent: null, reason: 'dev base unavailable' };
+  const { root } = context;
+  const git = args => checked(spawn, 'git', args, context);
+  const tree = git(['rev-parse', head + '^{tree}']);
+  const baseTree = git(['rev-parse', base + '^{tree}']);
+  if (!OID.test(tree) || !OID.test(baseTree)) throw new Error('tree unavailable');
+  const judged = changeClass({ root, head, integrationTip: base, spawn });
+  if (judged.base !== base) return { intent: null, reason: 'advertised dev differs from the classification base' };
+
+  const ref = 'refs/landing/' + change;
+  if (existing && (!existing.own || existing.tree !== tree || existing.base !== baseTree ||
+      existing.chainLen !== 0 || existing.moved || Object.keys(existing.closures ?? {}).length)) {
+    return { intent: existing.intent, reason: 'carrying existing intent without settling it' };
+  }
+  if (!existing && liveCount !== 0) {
+    return { intent: null, reason: 'live queue requires a predecessor decision' };
+  }
+
+  // A resume point belongs to a single immutable candidate, including on retries.
+  // Never change a ref owned by a different push of the same Change-Id.
+  const current = run(spawn, 'git', ['show-ref', '--verify', '--hash', ref], context);
+  const previous = current.stdout?.trim();
+  if (previous && previous !== head) return { intent: null, reason: 'another candidate owns the resume point' };
+  const raised = JSON.parse(checked(spawn, epr, [
+    'flow', 'intend', '--change', change, '--tree', tree, '--base', baseTree,
+    '--class', judged.class, '--chain-len', '0', '--predicted-base', 'dev', '--root', store, '--json',
+  ], context));
+  if (!CID.test(raised.intent) || raised.change !== change || raised.state !== 'live') {
+    throw new Error('native raise did not return a live own intent for this change');
+  }
+  if (previous !== head) git(['update-ref', ref, head, '0'.repeat(head.length)]);
+  return { intent: raised.intent, ownChange: change,
+    reason: raised.appended ? 'ordinary landing' : 'resuming ordinary landing',
+    marker: MARKERS.intent.format(raised.intent, change, base.slice(0, 12), 0,
+      siblingView === false ? 'dev (sibling queue unavailable)' : 'dev') };
+}
+
+function settleOrdinary({ root, head, change, intent, env = process.env, spawn = spawnSync }) {
+  if (!OID.test(head) || !CID.test(intent) || !CHANGE_ID_RE.test(change)) throw new Error('invalid settlement tuple');
+  const context = { root, env, timeout: timeoutMs(env) };
+  const store = deviceRoot(root, spawn);
+  const epr = deviceCommand(env);
+  if (!epr) throw new Error('no executable device epr');
+  const ref = 'refs/landing/' + change;
+  const git = args => checked(spawn, 'git', args, context);
+  if (git(['rev-parse', '--verify', ref]) !== head) throw new Error('resume point changed');
+  const queue = JSON.parse(checked(spawn, epr, ['peer', 'intents', '--all', '--json', '--root', store], context));
+  const tree = git(['rev-parse', head + '^{tree}']);
+  const row = queue.intents.find(r => r.intent === intent && r.own && r.change === change && r.tree === tree);
+  if (queue.error || !row || !['live', 'landed'].includes(row.state)) throw new Error('own landing intent unavailable');
+  checked(spawn, epr, ['flow', 'intend', '--land', intent, '--tip', head, '--commit', head,
+    '--landed-as', 'ff', '--regated-s', '0', '--root', store, '--json'], context);
+  git(['update-ref', '-d', ref, head]);
+}
+
 /**
  * Find the one live intent associated with `head`, preferring an exact open-miss commit match over
  * the commit's Change-Id. The device projection is read once and failures never escape.
  */
-export function findLandingIntent({ head, root, env = process.env, spawn = spawnSync }) {
+export function findLandingIntent({ head, root, base, env = process.env, spawn = spawnSync }) {
   try {
     const timeout = timeoutMs(env);
-    const resolution = deviceEprResolution({ env, warn: () => {} });
-    const epr = resolution.source === 'head'
-      ? resolution.command
-      : resolveBin('epr', ['EPR_BIN'], env);
+    const epr = deviceCommand(env);
     if (!epr) return { intent: null, reason: 'no executable device-head or fallback epr' };
 
     const store = deviceRoot(root, spawn);
@@ -100,6 +170,11 @@ export function findLandingIntent({ head, root, env = process.env, spawn = spawn
     const byChange = uniqueIntents([...live.values()]
       .filter(row => row.change === change.id)
       .map(row => row.intent));
+    if (base && (byChange.length === 0 || (byChange.length === 1 && live.get(byChange[0]).own))) {
+      return prepareOrdinary({ change: change.id, head, base, existing: live.get(byChange[0]),
+        liveCount: live.size, siblingView: output.siblingsRead, epr, store, spawn,
+        context: { root, env, timeout } });
+    }
     if (byChange.length === 1) {
       return { intent: byChange[0], reason: `matched Change-Id ${change.id}` };
     }
@@ -113,18 +188,25 @@ export function findLandingIntent({ head, root, env = process.env, spawn = spawn
 }
 
 function cli(argv) {
-  let head = null;
-  let root = null;
-  for (let index = 0; index < argv.length; index += 1) {
-    if (argv[index] === '--head') head = argv[++index] ?? null;
-    else if (argv[index] === '--root') root = argv[++index] ?? null;
+  const option = name => argv.includes(name) ? argv[argv.indexOf(name) + 1] : null;
+  const head = option('--head');
+  const root = option('--root');
+  if (!head || !root) return { reason: 'usage requires --head <sha> --root <checkout>' };
+  if (argv.includes('--settle')) {
+    settleOrdinary({ head, root: resolve(root), intent: option('--settle'), change: option('--change') });
+    return { reason: 'recorded ordinary landing ' + head.slice(0, 12) };
   }
-  if (!head || !root) return { intent: null, reason: 'usage requires --head <sha> --root <checkout>' };
-  return findLandingIntent({ head, root: resolve(root) });
+  return findLandingIntent({ head, root: resolve(root), base: option('--base') });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const found = cli(process.argv.slice(2));
-  if (found.intent) process.stdout.write(`${found.intent}\n`);
-  process.stderr.write(`[pre-push] landing intent: ${oneLine(found.reason, 'not found')}\n`);
+  try {
+    const found = cli(process.argv.slice(2));
+    if (found.intent) console.log([found.intent, found.ownChange].filter(Boolean).join(' '));
+    if (found.marker) console.error(found.marker);
+    console.error('[pre-push] landing intent: ' + oneLine(found.reason, 'not found'));
+  } catch (error) {
+    console.error('[pre-push] landing intent: ' + oneLine(error.message, 'unavailable'));
+    process.exitCode = 1;
+  }
 }

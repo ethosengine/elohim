@@ -475,7 +475,7 @@ test("a dev landing exports its resolved intent to every gate-runner child", t =
     STUB_LANDING_INTENT: cid,
   });
   assert.equal(r.status, 1, r.out);
-  assert.match(r.log, new RegExp(`^LANDING_INTENT --head ${fx.one} --root ${fx.dir}$`, "m"));
+  assert.match(r.log, new RegExp(`^LANDING_INTENT --head ${fx.one} --root ${fx.dir} --base ${fx.base}$`, "m"));
   assert.deepEqual(r.log.match(/^GATE_INTENT .*$/gm), [`GATE_INTENT ${cid}`, `GATE_INTENT ${cid}`]);
 });
 

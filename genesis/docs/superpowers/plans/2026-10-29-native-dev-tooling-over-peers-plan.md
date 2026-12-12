@@ -504,6 +504,17 @@ raised before the first gate and settled after the transfer. The command output 
 in `genesis/a2o/reports/recovery/lane-f-ready-ordinary-landing-installed.log` in
 Ethosengine's F5 worktree.
 
+On December 12 the ordinary fast-forward, both no-check examples, rejection and both
+transfer outcomes under an already-held lease passed as regular host scenarios (6 scenarios,
+59 steps). The
+push raised an own intent for the checked candidate before its gate. The observer
+read the landed commit on the private remote before recording settlement. Rejection
+kept the intent and its resume ref. The held-lease cases observed a renewal with a later expiry on the original claim.
+The transcript is `genesis/a2o/reports/recovery/f3-ordinary/six-final.log` in
+Ethosengine's F3 worktree. These cases exercised an empty queue. Predecessor
+materialization, per-project closure keys on ordinary intents and the peer-held
+compare-and-set remain open.
+
 - [ ] **F4 — carrying is the one offload path: a peer carries a job from a projected view, and `just measure` runs on that path** (serves measure-runs-on-a-peer)
 
 State, 2026-11-25: carrying a gate is in use for landings (F4-probe, F4-ask), `just measure` does not run on that path. `measure.sh --on adam` refuses and names the operator items. It waits on A, E

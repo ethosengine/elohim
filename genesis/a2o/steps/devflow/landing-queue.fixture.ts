@@ -298,10 +298,13 @@ export function gateCalls(d: Device): { ns: bigint; tree: string; cwd: string }[
     });
 }
 
-export function intents(d: Device): LandingIntentView {
+export function intents(d: Device, { all = false } = {}): LandingIntentView {
   return JSON.parse(
     must(
-      runSync([EPR, 'peer', 'intents', '--json'], { cwd: d.repo, env: env(d) }),
+      runSync([EPR, 'peer', 'intents', '--json', ...(all ? ['--all'] : [])], {
+        cwd: d.repo,
+        env: env(d),
+      }),
       `read landing intents on ${d.label}`
     ).stdout
   ) as LandingIntentView;

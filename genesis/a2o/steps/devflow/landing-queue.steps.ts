@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -56,6 +56,7 @@ interface State {
   last?: Awaited<Pending['outcome']>;
   pending?: Pending;
   beforeCalls: number;
+  holdBound?: number;
   pushed?: string;
   baseBefore?: string;
   intent?: string;
@@ -65,6 +66,13 @@ interface State {
   worktrees: Record<string, string>;
   pushes: Record<string, Awaited<Pending['outcome']>>;
   callMarks: Record<string, number>;
+  heldClaim?: {
+    session: string;
+    resource: string;
+    offset: number;
+    stamp: number;
+    expiresAt: number;
+  };
   values: Record<string, unknown>;
 }
 
@@ -91,7 +99,9 @@ function last(s: State) {
 }
 
 function hasMarker(s: State, name: string): RegExpMatchArray {
-  const match = MARKERS[name].re.exec(text(last(s)));
+  const match = last(s)
+    .lines.map(line => MARKERS[name].re.exec(line.text))
+    .find(Boolean);
   assert.ok(match, `push has no ${name} marker:\n${text(last(s))}`);
   return match;
 }
@@ -253,6 +263,7 @@ Given('{string}', function (condition: string) {
 
 When(
   'session {string} pushes a change to {string} to dev',
+  { timeout: 120_000 },
   async function (session: string, path: string) {
     const s = state(this);
     const label = session === 'codex-1' ? 'B' : 'A';
@@ -294,7 +305,10 @@ Then(
     assert.ok(firstQueue >= 0 && (firstGate < 0 || firstQueue < firstGate), text(last(s)));
     const match = MARKERS.intent.re.exec(lines[firstQueue].text);
     assert.equal(match?.[2], s.intent);
+    assert.equal(match?.[3], s.baseBefore?.slice(0, 12));
     assert.equal(match?.[4], '0');
+    const atom = landingRows(device(s, 'A'), 'atom').find(row => row.cid === match?.[1]);
+    assert.ok(atom, 'queue line identifies a local intent atom');
   }
 );
 
@@ -315,7 +329,9 @@ Then(
   'the push reports {string} held for less than {int} seconds, a generous bound for a loaded test host',
   async function (lock: string, bound: number) {
     assert.equal(lock, DEV);
-    assert.ok((await holdSeconds(last(state(this)))) < bound);
+    const s = state(this);
+    assert.ok((await holdSeconds(last(s))) < bound);
+    s.holdBound = bound;
   }
 );
 
@@ -328,7 +344,15 @@ Then(
       seconds * 1000,
       () => landingRows(device(s, 'A'), 'landed').length > 0
     );
-    const slots = landingRows(device(s, 'A'), 'landed').at(-1)?.record.classifiedAs ?? [];
+    const landed = landingRows(device(s, 'A'), 'landed').at(-1)?.record;
+    const cid = hasMarker(s, 'intent')[1];
+    const row = intents(device(s, 'A'), { all: true }).intents.find(
+      intent => intent.intent === cid
+    );
+    assert.equal(row?.change, s.intent);
+    assert.equal(row?.state, 'landed');
+    const slots = landed?.classifiedAs ?? [];
+    assert.ok(slots.includes(`env:commit=${s.pushed}`));
     assert.ok(slots.includes(`env:landed_as=${landedAs}`));
     assert.ok(slots.includes(`env:regated_s=${regated}`));
   }
@@ -347,6 +371,22 @@ Then("the change's resume point is gone, and no session holds {string}", functio
       runSync(['git', 'show-ref', '--verify', `refs/landing/${s.intent}`], { cwd: s.cwd })
         .status !== 0
   );
+  if (s.holdBound !== undefined) {
+    const rows = ledger(device(s, 'A')).filter(row => row.resource === lock);
+    const claim = rows.find(
+      row => row.kind === 'claim' && String(row.session).startsWith('pre-push-')
+    );
+    assert.ok(claim && typeof claim.claimed_at === 'number');
+    const release = rows.find(
+      row =>
+        row.kind === 'release' &&
+        row.session === claim.session &&
+        row.claimed_at === claim.claimed_at
+    );
+    assert.ok(release && typeof release.at === 'number');
+    const held = release.at - claim.claimed_at;
+    assert.ok(held >= 0 && held < s.holdBound, `actual claim-to-release hold: ${held}s`);
+  }
   assert.equal(holds(device(s, 'A'), DEV, s.session), false);
 });
 
@@ -400,6 +440,50 @@ Then(
   }
 );
 
+Then(
+  'session {string} renews its original {string} claim to a later expiry without a release or replacement',
+  function (session: string, resource: string) {
+    const s = state(this);
+    const d = device(s, 'A');
+    const claim = s.heldClaim;
+    assert.ok(claim?.session === session && claim.resource === resource);
+    assert.ok(holds(d, resource, session));
+    const rows = ledger(d);
+    const renew = rows
+      .slice(claim.offset)
+      .find(
+        row =>
+          row.kind === 'renew' &&
+          row.resource === resource &&
+          row.session === session &&
+          row.claimed_at === claim.stamp &&
+          typeof row.expires_at === 'number' &&
+          row.expires_at > claim.expiresAt
+      );
+    assert.ok(renew, 'the original lease has a recorded renewal with a later expiry');
+    assert.deepEqual(
+      rows
+        .slice(claim.offset)
+        .filter(
+          row => row.resource === resource && (row.kind === 'release' || row.kind === 'claim')
+        ),
+      []
+    );
+  }
+);
+
+Then('the observer finishes without confirming the pushed commit on dev', async function () {
+  const s = state(this);
+  const path = join(device(s, 'A').repo, '.git/landing/settle.log');
+  await waitFor(
+    'observer finishes after server rejection',
+    15_000,
+    () =>
+      existsSync(path) &&
+      readFileSync(path, 'utf8').includes(`could not confirm ${s.pushed} on remote dev`)
+  );
+});
+
 Then('device A has no landed record for the intent', function () {
   assert.equal(landingRows(device(state(this), 'A'), 'landed').length, 0);
 });
@@ -427,6 +511,26 @@ Given(
       await berth(device(s, 'A'), ['claim', resource, '--session', session, '--ttl', String(ttl)]),
       'holder claim'
     );
+    const rows = ledger(device(s, 'A'));
+    const claim = rows
+      .filter(row => row.kind === 'claim' && row.session === session && row.resource === resource)
+      .at(-1);
+    assert.ok(
+      claim && typeof claim.claimed_at === 'number' && typeof claim.expires_at === 'number'
+    );
+    if (session !== s.session) {
+      s.faultEnv = {
+        ...s.faultEnv,
+        GIT_TRACE2_EVENT: join(device(s, 'A').dir, 'push-trace.jsonl'),
+      };
+    }
+    s.heldClaim = {
+      session,
+      resource,
+      offset: rows.length,
+      stamp: claim.claimed_at,
+      expiresAt: claim.expires_at,
+    };
   }
 );
 
@@ -455,6 +559,44 @@ Then(
     assert.deepEqual([moved, again], ['candidate moved to', 'push again']);
     hasMarker(s, 'moved');
     assert.equal(gateCalls(device(s, 'A')).length - s.beforeCalls, 1);
+  }
+);
+
+Then(
+  'the hook released its landing claim before starting the rebase and repeating the {string} check',
+  function (project: string) {
+    assert.equal(project, 'app');
+    const s = state(this);
+    const d = device(s, 'A');
+    const rerun = gateCalls(d).slice(s.beforeCalls).at(-1);
+    assert.ok(rerun);
+    const trace = s.faultEnv?.GIT_TRACE2_EVENT;
+    assert.ok(trace);
+    const events = readFileSync(trace, 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line) as { event?: string; time: string; argv?: string[] });
+    const rebase = events.find(event => event.event === 'start' && event.argv?.[1] === 'rebase');
+    assert.ok(rebase, 'the push invoked git rebase');
+    const rebaseMs = Date.parse(rebase.time);
+    assert.ok(BigInt(rebaseMs) * 1_000_000n < rerun.ns);
+    const changes = ledger(d).filter(
+      row =>
+        row.resource === DEV &&
+        (row.kind === 'claim' || row.kind === 'release') &&
+        typeof row.at === 'number'
+    );
+    const release = changes.filter(row => Number(row.at) * 1000 < rebaseMs).at(-1);
+    assert.ok(release?.kind === 'release');
+    assert.match(String(release.session), /^pre-push-/);
+    assert.ok(
+      changes.every(
+        row =>
+          row === release ||
+          Number(row.at) <= Number(release.at) ||
+          BigInt(Math.round(Number(row.at) * 1000)) * 1_000_000n > rerun.ns
+      )
+    );
   }
 );
 
@@ -737,23 +879,23 @@ Given(
   }
 );
 
-When("wt-a's intent {string}", async function (fate: string) {
-  const s = state(this);
-  if (fate === 'is withdrawn') {
-    assert.ok(s.intent);
-    must(
-      runSync([EPR, 'flow', 'intend', '--withdraw', s.intent, '--root', device(s, 'A').repo], {
-        cwd: device(s, 'A').repo,
-        env: env(device(s, 'A')),
-      }),
-      'withdraw intent'
-    );
-  } else {
-    assert.equal(fate, 'lands as predicted');
-    must(await berth(device(s, 'A'), ['release', DEV, '--session', 'holder-1']), 'release holder');
-    await finishPush(s, 'claude-1');
+When(
+  "wt-a's push {string} the release of {string} by {string}",
+  async function (fate: string, resource: string, holder: string) {
+    const s = state(this);
+    assert.equal(resource, DEV);
+    if (fate === 'is withdrawn before') {
+      assert.ok(s.pending?.child.pid);
+      process.kill(-s.pending.child.pid, 'SIGINT');
+      await finishPush(s, 'claude-1');
+      assert.ok(landingRows(device(s, 'A'), 'withdraw').length > 0);
+    } else {
+      assert.equal(fate, 'lands as predicted after');
+    }
+    must(await berth(device(s, 'A'), ['release', resource, '--session', holder]), 'release holder');
+    if (fate === 'lands as predicted after') await finishPush(s, 'claude-1');
   }
-});
+);
 
 When(
   'session {string} pushes from {string} until its change lands',

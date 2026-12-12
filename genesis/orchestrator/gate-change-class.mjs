@@ -57,6 +57,7 @@ export const GOVERNANCE_PATHS = Object.freeze([
   'genesis/agentic/bin/pool-lib.sh',
   'genesis/agentic/bin/cargo-pool',
   'genesis/agentic/bin/berth',
+  'genesis/orchestrator/landing-intent.mjs',
   'genesis/orchestrator/commit-tag-parser.mjs',
   '.claude/epr-meta/measures.yaml',
   'elohim/eprfs/epr-cli/src/peer.rs',
@@ -292,10 +293,10 @@ export function classifyChange({ paths, poolPolicy, projectsOn } = {}) {
   };
 }
 
-export function changeClass({ root, head = 'HEAD', spawn = spawnSync }) {
+export function changeClass({ root, head = 'HEAD', integrationTip, spawn = spawnSync }) {
   const git = args => spawn('git', args, { cwd: root, encoding: 'utf8' });
-  let base = git(['merge-base', 'origin/dev', head]);
-  if (base.status !== 0) base = git(['merge-base', 'dev', head]);
+  let base = git(['merge-base', integrationTip || 'origin/dev', head]);
+  if (!integrationTip && base.status !== 0) base = git(['merge-base', 'dev', head]);
   if (base.status !== 0 || !base.stdout.trim()) {
     return {
       class: 'governance',
