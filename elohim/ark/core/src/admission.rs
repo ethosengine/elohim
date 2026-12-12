@@ -1273,17 +1273,20 @@ mod tests {
         impl<T: From<bool>> Probe<T> {
             const FROM_BOOL: bool = true;
         }
-        assert!(
-            !<Probe<Origin>>::DEFAULT,
-            "Origin must not implement Default"
-        );
-        assert!(
-            !<Probe<Origin>>::FROM_BOOL,
-            "Origin must not convert from a flag"
-        );
-        // The probe itself sees types that do have them.
-        assert!(<Probe<Request>>::DEFAULT);
-        assert!(<Probe<bool>>::FROM_BOOL);
+        // Checked at compile time: a constant assertion in a const item fails the build.
+        const _: () = {
+            assert!(
+                !<Probe<Origin>>::DEFAULT,
+                "Origin must not implement Default"
+            );
+            assert!(
+                !<Probe<Origin>>::FROM_BOOL,
+                "Origin must not convert from a flag"
+            );
+            // The probe itself sees types that do have them.
+            assert!(<Probe<Request>>::DEFAULT);
+            assert!(<Probe<bool>>::FROM_BOOL);
+        };
         let own = Origin::StewardsOwn;
         let carried = Origin::CarriedForOthers;
         assert_ne!(own, carried);
