@@ -624,7 +624,8 @@ fn carried_checked(
 }
 
 /// Memory in use on a machine that governs memory itself: `MemTotal - MemAvailable` from
-/// `/proc/meminfo`. `None` when either is absent or unparsable, or `MemAvailable` exceeds
+/// `/proc/meminfo`, labelled as that and never as a working set ([`cgroup_memory_in_use`] is the
+/// other, different measure). `None` when either is absent or unparsable, or `MemAvailable` exceeds
 /// `MemTotal`.
 pub fn machine_memory_in_use(meminfo: &str) -> Option<u64> {
     let field = |name: &str| {
@@ -646,10 +647,16 @@ pub fn parse_current(text: &str) -> Option<u64> {
 /// the `inactive_file` line of `memory.stat` read at the same level.
 ///
 /// `memory.current` counts page cache the kernel reclaims before it refuses an allocation, so it
-/// would refuse a run the kernel would make room for. The machine's own measure
-/// ([`machine_memory_in_use`], `MemTotal - MemAvailable`) already leaves reclaimable cache out;
-/// this keeps the two levels measuring the same thing. Inactive file pages are the cache the
+/// would refuse a run the kernel would make room for. Inactive file pages are the cache the
 /// kernel reclaims first; active file pages are counted as in use, which errs toward refusing.
+///
+/// This is not the machine's measure ([`machine_memory_in_use`], `MemTotal - MemAvailable`).
+/// `MemAvailable` is the kernel's estimate of what it could make available without swapping:
+/// free memory less its reserves, plus the part of all file cache and reclaimable slab it expects
+/// to reclaim. The working set subtracts inactive file pages only. Both leave some reclaimable
+/// cache out; they are different measures, and a figure from one is not comparable with the
+/// other. A reader labels the cgroup figure "in use (working set)" and the machine's "in use
+/// (MemTotal less MemAvailable)".
 ///
 /// `None` when either file is unparsable or `memory.stat` has no `inactive_file`: unknown, never
 /// `memory.current` alone. The two files are read one after the other, so an `inactive_file`

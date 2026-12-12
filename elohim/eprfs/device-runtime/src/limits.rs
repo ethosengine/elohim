@@ -9,9 +9,9 @@
 //!
 //! [`sense_use_with`] reads what is in use at the level that governs each resource, for admission
 //! (`ark_core::admission`): at the governing boundary the memory working set (`memory.current`
-//! less the `inactive_file` of `memory.stat`, so reclaimable cache counts no more than it does in
-//! `MemAvailable`) and `pids.current`, or `MemTotal - MemAvailable` when the machine governs
-//! memory. Processes are never governed by the
+//! less the `inactive_file` of `memory.stat`) and `pids.current`, or `MemTotal - MemAvailable`
+//! when the machine governs memory. The two memory figures are different measures (both leave
+//! some reclaimable cache out, by different rules) and are not comparable. Processes are never governed by the
 //! machine (there is no machine-wide `pids.max`), so their use is read only at a boundary.
 //! Anything unreadable is unknown, never zero.
 //!
