@@ -44,6 +44,7 @@ fn isolated_native_run() {
         run_dir: root.join("run"),
         artifact: std::env::current_exe().expect("artifact"),
         device: None,
+        record_for: None,
     })
     .expect("native result");
     std::process::exit(i32::from(code));

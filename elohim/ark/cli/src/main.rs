@@ -158,40 +158,46 @@ enum TaskCommand {
         view: Vec<String>,
     },
     /// Validate, place, look up and run a task; append its status lines to --status.
-    Run {
-        /// Path to the TaskSpec JSON (`ark task spec`).
-        #[arg(long, conflicts_with = "request", required_unless_present = "request")]
-        spec: Option<PathBuf>,
-        #[arg(long, requires_all = ["root", "store", "run_dir"])]
-        request: Option<PathBuf>,
-        /// Path to the closure material the spec's input root addresses.
-        #[arg(long, conflicts_with_all = ["root", "store", "run_dir", "request"], required_unless_present = "store")]
-        material: Option<PathBuf>,
-        #[arg(long, requires_all = ["store", "run_dir"], conflicts_with_all = ["reuse", "repo", "data_root"])]
-        root: Option<String>,
-        #[arg(long, requires = "run_dir", conflicts_with_all = ["reuse", "repo", "data_root"])]
-        store: Option<PathBuf>,
-        #[arg(long, requires = "store", conflicts_with_all = ["reuse", "repo", "data_root", "status"])]
-        run_dir: Option<PathBuf>,
-        /// The local file the child's pinned artifact resolves to.
-        #[arg(long)]
-        artifact: PathBuf,
-        /// Where PendingStatus JSON lines are appended.
-        #[arg(long, required_unless_present = "run_dir")]
-        status: Option<PathBuf>,
-        /// The reuse context JSON (mode, enabled, selfId, dirty, commit); absent reuses nothing.
-        #[arg(long)]
-        reuse: Option<PathBuf>,
-        /// The repository brit attests in (default: the current directory).
-        #[arg(long)]
-        repo: Option<PathBuf>,
-        /// The berth's data root, the child's working directory (default: the repository).
-        #[arg(long)]
-        data_root: Option<PathBuf>,
-        /// The device's agent key, named in a local completion.
-        #[arg(long)]
-        device: Option<String>,
-    },
+    Run(Box<TaskRunArgs>),
+}
+
+#[derive(clap::Args, Debug)]
+struct TaskRunArgs {
+    /// Path to the TaskSpec JSON (`ark task spec`).
+    #[arg(long, conflicts_with = "request", required_unless_present = "request")]
+    spec: Option<PathBuf>,
+    #[arg(long, requires_all = ["root", "store", "run_dir"])]
+    request: Option<PathBuf>,
+    /// Path to the closure material the spec's input root addresses.
+    #[arg(long, conflicts_with_all = ["root", "store", "run_dir", "request"], required_unless_present = "store")]
+    material: Option<PathBuf>,
+    #[arg(long, requires_all = ["store", "run_dir"], conflicts_with_all = ["reuse", "repo", "data_root"])]
+    root: Option<String>,
+    #[arg(long, requires = "run_dir", conflicts_with_all = ["reuse", "repo", "data_root"])]
+    store: Option<PathBuf>,
+    #[arg(long, requires = "store", conflicts_with_all = ["reuse", "repo", "data_root", "status"])]
+    run_dir: Option<PathBuf>,
+    /// The local file the child's pinned artifact resolves to.
+    #[arg(long)]
+    artifact: PathBuf,
+    /// Where PendingStatus JSON lines are appended.
+    #[arg(long, required_unless_present = "run_dir")]
+    status: Option<PathBuf>,
+    /// The reuse context JSON (mode, enabled, selfId, dirty, commit); absent reuses nothing.
+    #[arg(long)]
+    reuse: Option<PathBuf>,
+    /// The repository brit attests in (default: the current directory).
+    #[arg(long)]
+    repo: Option<PathBuf>,
+    /// The berth's data root, the child's working directory (default: the repository).
+    #[arg(long)]
+    data_root: Option<PathBuf>,
+    /// The device's agent key, named in a local completion.
+    #[arg(long)]
+    device: Option<String>,
+    /// Append a signed derivation for a successful native output to this device's Brit ref.
+    #[arg(long, requires_all = ["store", "device"])]
+    record_for: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -331,20 +337,22 @@ fn execute(command: Command) -> Result<u8, Failure> {
                 store,
                 view,
             } => source_view::source_root(&checkout, &files, &store, &view),
-            TaskCommand::Run {
-                spec,
-                request,
-                material,
-                root,
-                store,
-                run_dir,
-                artifact,
-                status,
-                reuse,
-                repo,
-                data_root,
-                device,
-            } => {
+            TaskCommand::Run(args) => {
+                let TaskRunArgs {
+                    spec,
+                    request,
+                    material,
+                    root,
+                    store,
+                    run_dir,
+                    artifact,
+                    status,
+                    reuse,
+                    repo,
+                    data_root,
+                    device,
+                    record_for,
+                } = *args;
                 if let (Some(store), Some(run_dir)) = (store, run_dir) {
                     return task_native::run(task_native::RunArgs {
                         spec,
@@ -354,6 +362,7 @@ fn execute(command: Command) -> Result<u8, Failure> {
                         run_dir,
                         artifact,
                         device,
+                        record_for,
                     });
                 }
                 let repo = match repo {

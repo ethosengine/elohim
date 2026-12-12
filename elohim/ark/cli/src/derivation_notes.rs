@@ -7,18 +7,88 @@
 //! looked up (so a substituted method or input never verifies), and the signer is the record's
 //! `computedBy` (K == computedBy). The device in the ref name is a locator, never trusted.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "station C3 lands the reader and its vectors; admission into gate reuse is the next station's, and this expectation fails once it is wired"
-    )
-)]
-
+use std::io::Write;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
-use eprfs_core::{BlobCid, DerivationKey, DerivationRecord, EprRef, Witness};
+use eprfs_core::{BlobCid, DerivationBasis, DerivationKey, DerivationRecord, EprRef, Witness};
 use serde::Deserialize;
+
+use crate::brit_index::{resolve_build_ref, signer, Signer};
+
+/// Only the existing repository signer may attest a local computation. The
+/// ref's DID locates the note, while the signature identifies the producer.
+pub fn record_local(
+    did: &str,
+    agent: &str,
+    key: &DerivationKey,
+    output: &BlobCid,
+) -> Result<DerivationRecord, String> {
+    let bin = resolve_build_ref().ok_or("brit-build-ref unavailable")?;
+    let repo = std::env::current_dir().map_err(|e| e.to_string())?;
+    if !matches!(signer(&bin, &repo)?, Signer::Known(Some(id)) if id == agent) {
+        return Err("task device differs from the repository signer".into());
+    }
+    put_verified(&bin, &repo, did, agent, key, output)
+}
+
+fn put_verified(
+    bin: &Path,
+    repo: &Path,
+    did: &str,
+    agent: &str,
+    key: &DerivationKey,
+    output: &BlobCid,
+) -> Result<DerivationRecord, String> {
+    let record = DerivationRecord {
+        key: key.clone(),
+        output: output.clone(),
+        computed_by: agent.to_owned(),
+        basis: DerivationBasis::Computed,
+        deterministic: true,
+        witness: Witness::Signature { sig: String::new() },
+    };
+    let body = record.canonical_body().map_err(|e| e.to_string())?;
+    let mut child = Command::new(bin)
+        .arg("--repo")
+        .arg(repo)
+        .args([
+            "derivation",
+            "put",
+            "--json",
+            "--device",
+            did,
+            "--key",
+            &key_cid(key)?,
+            "--body-file",
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let written = child
+        .stdin
+        .take()
+        .ok_or("missing brit stdin")?
+        .write_all(&body);
+    let reply = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !reply.status.success() {
+        return Err(String::from_utf8_lossy(&reply.stderr).trim().to_string());
+    }
+    written.map_err(|e| e.to_string())?;
+    #[derive(Deserialize)]
+    struct Put {
+        cid: String,
+    }
+    let put: Put = serde_json::from_slice(&reply.stdout).map_err(|e| e.to_string())?;
+    let verified = read(bin, repo, did, key, &put.cid)?;
+    if verified.canonical_body().map_err(|e| e.to_string())? != body {
+        return Err("verified derivation differs from the local computation".into());
+    }
+    Ok(verified)
+}
 
 /// The CID a derivation key is filed under: the byte-profile CID of its JSON encoding (a struct of
 /// fixed field order holding CIDs, so the bytes are a function of the key).
@@ -121,7 +191,7 @@ pub fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eprfs_core::{DerivationBasis, KeyInput};
+    use eprfs_core::KeyInput;
 
     const AGENT: &str = "6d65aa";
     const MULTIKEY: &str = "ed016d65aa";
@@ -268,5 +338,9 @@ mod tests {
         let good = put(&body(&k, &agent));
         let record = read(&bin, repo.path(), device, &k, good["cid"].as_str().unwrap()).unwrap();
         assert_eq!(record.computed_by, agent);
+        let output = BlobCid::compute_raw(b"native result");
+        let stored = put_verified(&bin, repo.path(), device, &agent, &k, &output).unwrap();
+        assert_eq!(stored.output, output);
+        assert_eq!(stored.basis, DerivationBasis::Computed);
     }
 }

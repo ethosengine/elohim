@@ -284,12 +284,41 @@ test('native suite binds the committed checkout to the spec and restores it with
     const run = spawnSync(task.bin, task.argv, { cwd: root, encoding: 'utf8' });
     assert.equal(run.status, 0, run.stdout + run.stderr);
     assert.match(run.stderr, /restored test ran/);
-    assert.equal(readResult(task.nativeRun)?.bytes, 'key');
+    assert.equal(readResult(join(task.nativeRun, 'output'))?.bytes, 'key');
+    assert.ok(JSON.parse(run.stdout).output);
+    assert.equal(JSON.parse(run.stdout).record, null);
     assert.ok(existsSync(join(task.nativeRun, 'reads.jsonl')));
     options.childEnv.GATE_SUITE_RESULT = scratch(t);
     options.childEnv.GATE_DEVICE_EPR_READS = join(scratch(t), 'reads.jsonl');
     assert.deepEqual(prepareTask(orchestrator, options).derivation, task.derivation);
     assert.ok(taskAnswer(readTaskStatus(task.status), run.status).answered);
+    const brit = process.env.BRIT_BUILD_REF_DERIVATION_BIN;
+    if (brit) {
+      // Seed only this temporary repository's signer. The probe is never a gate result.
+      const recordFor = 'did:key:z6MkArkTest';
+      const probe = spawnSync(brit, ['--repo', root, 'derivation', 'put', '--json',
+        '--device', recordFor, '--key', task.derivation.input, '--body-file', '-'],
+      { input: 'probe', encoding: 'utf8' });
+      assert.equal(probe.status, 0, probe.stderr);
+      const agent = JSON.parse(probe.stdout).signerKey.slice(4);
+      for (const device of ['0'.repeat(64), agent]) {
+        const next = prepareTask(orchestrator, { ...options, device, recordFor });
+        assert.deepEqual(next.derivation, task.derivation);
+        const signed = spawnSync(next.bin, next.argv, { cwd: root, encoding: 'utf8',
+          env: { ...process.env, BRIT_BUILD_REF_BIN: brit } });
+        assert.equal(signed.status, 0, signed.stdout + signed.stderr);
+        const { record, output } = JSON.parse(signed.stdout);
+        if (device !== agent) {
+          assert.equal(record, null);
+          assert.match(signed.stderr, /differs from the repository signer/);
+        } else {
+          assert.ok(record, signed.stderr);
+          assert.equal(record.computedBy, agent);
+          assert.deepEqual(record.output, output);
+          assert.match(JSON.stringify(record.witness), /brit-derivation:/);
+        }
+      }
+    }
   }
   options.evidence.suite = { ...suite, inventory: 'wrong' };
   assert.match(prepareTask(orchestrator, options).why, /inventory/);

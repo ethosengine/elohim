@@ -288,6 +288,9 @@ function runNamed({ spawn = spawnSync, keep = false, only = null, expected = rea
     }
     result.why = expected ? expectationDiffers(built, expected) : ['no expectation was handed'];
     result.bytes = result.why.length === 0 ? 'key' : 'other';
+    if (restored && (!result.full || result.bytes !== 'key')) {
+      throw new Error('suite-run: native output requires the full keyed suite');
+    }
     if (result.bytes === 'other') process.stdout.write(`[suite] named: these are not the key's bytes (${result.why.join('; ')}): the tests run, and nothing is recorded for them\n`);
     const missing = missingTools(built.suite.tools, testEnv);
     if (missing.length) {

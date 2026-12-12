@@ -147,7 +147,7 @@ function prune(dir) {
  * for gateSpawn, or `{ why }` when the Task cannot be prepared.
  */
 export function prepareTask(project, {
-  root, env, childEnv, args, evidence, reuse, device, spawn = spawnSync, now = Date.now,
+  root, env, childEnv, args, evidence, reuse, device, recordFor, spawn = spawnSync, now = Date.now,
   write = text => process.stdout.write(text),
 }) {
   if (!evidence?.material) return { why: `no closure material (evidence ${evidence?.line || 'unavailable'})` };
@@ -190,13 +190,18 @@ export function prepareTask(project, {
     // to ark templates so random attempt directories never change that CID.
     Object.assign(declared, {
       GATE_ARK_INPUT: '{input}', HOME: '{data_root}/home', PATH: childEnv.PATH,
-      GATE_SUITE_RESULT: '{data_root}', GATE_DEVICE_EPR_READS: '{data_root}/reads.jsonl',
+      GATE_SUITE_RESULT: '{output}', GATE_DEVICE_EPR_READS: '{data_root}/reads.jsonl',
     });
   } else {
     writeFileSync(files.material, evidence.material);
     writeFileSync(files.reuse, JSON.stringify(reuse));
   }
-  writeFileSync(files.request, JSON.stringify(taskRequest(project, taskArgs, { root, env: declared })));
+  const request = taskRequest(project, taskArgs, { root, env: declared });
+  if (native) {
+    request.outputs = ['result.json'];
+    if (device && recordFor) runOptions.push('--record-for', recordFor);
+  }
+  writeFileSync(files.request, JSON.stringify(request));
   const made = spawn(ark.bin, ['task', 'spec', '--request', files.request, ...input],
     { cwd: root, encoding: 'utf8' });
   if (made.status !== 0) {

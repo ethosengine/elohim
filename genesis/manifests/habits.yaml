@@ -2509,10 +2509,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-12 (F1r producer, UNWIRED): GATE_SOURCE_VIEW=on ran a committed orchestrator fixture through ark source-root, native spec and run with a poisoned outer test and no Git checkout inside the restored input. The suite reported key bytes and a changed inventory was refused. Focused gate-task, suite-list and suite-inventory tests passed 40/40. The two-device signed reuse receipt remains open.
-    evidence-fingerprint: sha256:aac7fb88003be974
-    evidence-bytes: 4189
-    evidence-entries: 7
+      DELTA 2026-12-12 (F1r producer, UNWIRED): With Brit 0.3.23 and a temporary repository, the restored native suite captured result.json, returned a verified Computed record for the repository signer and returned no record for a mismatched signer. Focused orchestrator tests passed 54/54. A sibling Use remains unmeasured.
+    evidence-fingerprint: sha256:a2eb995206eff48a
+    evidence-bytes: 4510
+    evidence-entries: 8
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;

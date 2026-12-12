@@ -44,7 +44,7 @@ import { DEVICE_EPR_READS_ENV, storeOf } from './device-epr.mjs';
 import { crateKeys, EPRFS_RECIPE_STEP_COVERAGE } from './crate-keys.mjs';
 import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, outlook, resolveSession, selfOwner, stopRequested } from './gate-live.mjs';
 import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
-import { prepareTask, readTaskStatus, taskAnswer, taskEnabled } from './gate-task.mjs';
+import { prepareTask, readTaskStatus, sourceViewMode, taskAnswer, taskEnabled } from './gate-task.mjs';
 import { SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
 import { ENVELOPE_LISTS, ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, TREE_ENV_MARKER, gateEnvelope } from './suite-env.mjs';
 
@@ -2490,8 +2490,18 @@ export function runProject(project, printOnly, namesOnly, {
     // and would lose its TMPDIR, TZ, tool directory and slot token, so it never runs as a Task.
     write(`gate-task: ${project.name} runs in its declared envelope (suite-env.mjs), which a Task child would not receive whole (TMPDIR, TZ, its tool directory, the slot token) — ran direct\n`);
   } else if (taskOn) {
+    let recordFor;
+    if (recording && !carried && evidence.key && evidence.buildRefBin && selfId && suiteNamed && sourceViewMode(env) === 'on') {
+      const main = deviceRoot(root, spawn);
+      const current = spawn(deviceEpr({ env }), ['actor', 'current', '--device', '--json', '--root', main],
+        { cwd: main, encoding: 'utf8', timeout: 5000 });
+      try {
+        if (current.status === 0) recordFor = JSON.parse(current.stdout)?.standing?.device;
+      } catch { /* missing device standing leaves the gate unsigned */ }
+      if (!recordFor) write('gate-task: no device standing for a signed derivation\n');
+    }
     task = prepareTask(project, {
-      root, env, childEnv, args: slotAttempt.argv, evidence, spawn, device: selfId,
+      root, env, childEnv, args: slotAttempt.argv, evidence, spawn, device: selfId, recordFor,
       // gate-runner made the reuse decision; the Task is asked to run, never to reuse.
       reuse: { mode: null, enabled: false, selfId: null, dirty: evidence.dirty ?? null, commit: gateCommit },
     });
@@ -2525,7 +2535,7 @@ export function runProject(project, printOnly, namesOnly, {
       // (it is reported below, once the step-times scratch is cleared).
       answer = ran.tapped?.stopped ? {} : taskAnswer(readTaskStatus(task.status), ran.result.status);
       if (task.nativeRun) {
-        suiteResult = readResult(task.nativeRun);
+        suiteResult = readResult(join(task.nativeRun, 'output'));
         if (resultDir) rmSync(resultDir, { recursive: true, force: true });
       } else {
         collect(resultDir);

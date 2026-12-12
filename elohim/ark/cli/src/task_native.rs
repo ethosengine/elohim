@@ -1,4 +1,4 @@
-//! Private whole-tree input adapter for `task`: no Git lookup and no reusable derivation.
+//! Whole-tree input adapter for `task`. Reuse remains the caller's decision.
 //! Canonical tree verification/capture stays EPRFS-owned; admission and process execution
 //! stay in the existing Ark task path. Runtime substitutions never edit the checked spec.
 
@@ -35,6 +35,7 @@ pub(crate) struct RunArgs {
     pub run_dir: PathBuf,
     pub artifact: PathBuf,
     pub device: Option<String>,
+    pub record_for: Option<String>,
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Failure> {
@@ -183,14 +184,26 @@ pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
             };
         }
     };
+    #[cfg(test)]
+    tests::before_answer(&run);
+    let record = match (&args.record_for, &args.device, &output) {
+        (Some(did), Some(agent), Some(root))
+            if task::interruption().is_none()
+                && task::exit_code(&exit) == 0
+                && spec.method().deterministic =>
+        {
+            crate::derivation_notes::record_local(did, agent, &key, root)
+                .map_err(|why| eprintln!("ark: derivation not recorded: {why}"))
+                .ok()
+        }
+        _ => None,
+    };
     let completion = TaskCompletion::Local {
         device: args.device.unwrap_or_else(|| UNIDENTIFIED_AGENT.into()),
         at: task::epoch_secs(),
     };
     let outcome =
-        TaskOutcome::new(task_id, key, exit, output, None, completion).map_err(failure)?;
-    #[cfg(test)]
-    tests::before_answer(&run);
+        TaskOutcome::new(task_id, key, exit, output, record, completion).map_err(failure)?;
     // Check after capture and outcome construction, immediately before committing the
     // terminal answer. Never append an answered row and then retract it as interrupted.
     if let Some(signal) = task::interruption() {
