@@ -265,6 +265,10 @@ pub trait CgroupFs: Send + Sync {
     fn writable(&self, rel: &Path) -> bool;
     /// Open a `cgroup.procs` for the pre-exec join, close-on-exec.
     fn open_for_join(&self, rel: &Path) -> io::Result<OwnedFd>;
+    /// The cgroup a process is in, as `/proc/<pid>/cgroup` shows it; `None` when unreadable.
+    fn membership(&self, pid: u32) -> Option<String> {
+        cgroup_of(pid)
+    }
 }
 
 /// A [`CgroupFs`] rooted at a directory: `<own>` on the cgroup2 mount, or a fixture tree.
@@ -727,15 +731,23 @@ impl Enclosure {
         if made {
             self.fs.mkdir(leaf).map_err(|_| NoLeaf::SelfMoveFailed)?;
         }
-        let moved = self
+        let wrote = self
             .fs
             .write(&leaf.join("cgroup.procs"), &self.pid.to_string())
-            .is_ok()
-            && self
-                .fs
-                .read(&leaf.join("cgroup.procs"))
-                .map(|text| text.split_whitespace().any(|p| p == self.pid.to_string()))
-                .unwrap_or(false);
+            .is_ok();
+        // Where ark now is, from its own `/proc/<pid>/cgroup`: the authority when the leaf's
+        // `cgroup.procs` cannot be read back after a write that took.
+        let landed = || {
+            self.fs
+                .membership(self.pid)
+                .and_then(|now| own_path_from(&now, &supervisor))
+                .is_some()
+        };
+        let moved = wrote
+            && match self.fs.read(&leaf.join("cgroup.procs")) {
+                Ok(text) => text.split_whitespace().any(|p| p == self.pid.to_string()),
+                Err(_) => landed(),
+            };
         if !moved {
             // A leaf this attempt made and could not move into is removed, not left behind.
             if made {
@@ -744,7 +756,10 @@ impl Enclosure {
             return Err(NoLeaf::SelfMoveFailed);
         }
         self.supervisor = Some(supervisor.clone());
-        self.own = cgroup_of(self.pid).and_then(|now| own_path_from(&now, &supervisor));
+        self.own = self
+            .fs
+            .membership(self.pid)
+            .and_then(|now| own_path_from(&now, &supervisor));
         // Enable what the parent offers us, remembering what was on already: release turns off
         // only the difference, never a controller that was on when ark arrived.
         // `None` when it cannot be read: ark then does not know what it turned on, and release
@@ -2337,6 +2352,73 @@ mod tests {
             left.is_empty(),
             "the supervisor leaf it made is gone: {left:?}"
         );
+    }
+
+    /// The self-move's write took but its read-back failed: ark asks where it now is, and keeps
+    /// the supervisor leaf when it is in it; when it is not there, the move failed as before.
+    #[test]
+    fn a_self_move_whose_read_back_failed_is_judged_by_where_ark_now_is() {
+        struct ReadBackFails(DirFs, bool);
+        impl CgroupFs for ReadBackFails {
+            fn read(&self, rel: &Path) -> io::Result<String> {
+                if rel.ends_with("cgroup.procs") && rel != Path::new("cgroup.procs") {
+                    return Err(io::Error::from_raw_os_error(libc::EIO));
+                }
+                self.0.read(rel)
+            }
+            fn write(&self, rel: &Path, value: &str) -> io::Result<()> {
+                self.0.write(rel, value)
+            }
+            fn mkdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.mkdir(rel)
+            }
+            fn rmdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.rmdir(rel)
+            }
+            fn child_dirs(&self, rel: &Path) -> io::Result<Vec<String>> {
+                self.0.child_dirs(rel)
+            }
+            fn writable(&self, rel: &Path) -> bool {
+                self.0.writable(rel)
+            }
+            fn open_for_join(&self, rel: &Path) -> io::Result<OwnedFd> {
+                self.0.open_for_join(rel)
+            }
+            fn membership(&self, _pid: u32) -> Option<String> {
+                // In the supervisor leaf the write made, or (the second case) still where it was.
+                let supervisor = self
+                    .0
+                    .child_dirs(Path::new(""))
+                    .ok()?
+                    .into_iter()
+                    .find(|name| name.ends_with("supervisor"))?;
+                Some(if self.1 {
+                    format!("/fixture-own/{supervisor}")
+                } else {
+                    "/fixture-own".to_string()
+                })
+            }
+        }
+        for arrived in [true, false] {
+            let dir = own(&format!("{}\n", std::process::id()));
+            let data = tempfile::tempdir().unwrap();
+            let enclosure = Enclosure::establish(
+                Box::new(ReadBackFails(
+                    DirFs::fixture(dir.path().to_path_buf()),
+                    arrived,
+                )),
+                std::process::id(),
+                &berth(data.path()),
+                berth_lock(data.path()),
+            );
+            if arrived {
+                assert_eq!(enclosure.not_delegated(), None);
+                assert_eq!(enclosure.own.as_deref(), Some("/fixture-own"));
+            } else {
+                assert_eq!(enclosure.not_delegated(), Some(NoLeaf::SelfMoveFailed));
+            }
+            drop(enclosure);
+        }
     }
 
     #[test]
