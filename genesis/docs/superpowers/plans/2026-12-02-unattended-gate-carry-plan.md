@@ -1284,6 +1284,47 @@ The orchestrator's ruling names the next rungs in order: whole-tree named execut
 
 The team rung is not designed in this plan. Its grantor is a collective, and the charter that says who may issue, bound and revoke a team's grant, and how pooled compute is held in common, is the steward's and the team's to write. This plan records only the constraint above, that every slice's envelope declaration and grant check name a signer and a scope and assume neither the steward's own device nor a single human, so that rung can be reached without replacing what the device and household rungs build. An experience story for that rung is owed, under the story floor.
 
+### The device's limit, sensed once: a sprint of four slices, opened 2026-12-12
+
+Opened by the steward on 2026-12-12. Slices S1 to S4 below deliver three unstarted stations of the epic (`genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md`): F4-capacity-sensed, F4-capacity-offered and F4-limits-answerable, and one admission answer that the epic's market table lists as missing ("not yet one admission answer"). Nothing in it is ticked. The slice before them, S0, is this text, the spec clarification, the habit and the story.
+
+**Why.** Three findings of 2026-12-12 meet in one gap.
+
+- Three shem-only guards (ram-guard, io-guard, durability-guard) were registered in the shared `.claude/settings.json` and crashed on every device without `/projects`. That is leak 8 of the table above, of the same kind as the first seven: a fix local to one peer that leaked everywhere because it named context that should not have travelled with the repository. The stopgap moves them to shem's local settings. The durable fix is that sensing and bounding resources belong to the envelope a run executes in, and that the device declares it.
+- ark records an envelope and enforces nothing: "Declaration is not enforcement" (`elohim/ark/core/src/manifest.rs:129`), and `EffectiveTier` is fixed at `None`.
+- Three tools sense memory three ways and disagree inside a pod: ram-guard reads its own cgroup leaf, `epr device` capacity reads the host's `/proc/meminfo`, and elohim-storage reads the cgroup root.
+- Admission is ad hoc. It is seat counts, then ram-guard state, then io-guard state. Nothing compares what a run needs with what the device has.
+
+**Order, and the reason for it: sense, declare a share, admit by requests, enforce with an honest tier.** Sensing comes first because every later step sizes by it and it ends the three readers disagreeing. The declared share follows because it is cheap and admission needs something to measure against. Admission comes before enforcement because it refuses before a run starts, which is what both a peer offering capacity and a thin peer asking for a build need first; today the seat hook counts processes and ram-guard sheds after the fact. Enforcement is last because it is the only slice that needs privilege on the device. This is the order the steward's orchestrator-peer ranked for the epic, and it differs from the tevah spec's sequence, which puts PID 1 (its S2) and quota (its S3) first.
+
+| slice | what it delivers | epic station |
+|---|---|---|
+| S1 | One limit chain per device, sensed once: the hard limit as the kernel reports it, each enclosing virtual boundary, and per resource the governing limit and who enforces it. `epr device` capacity prints it. | F4-capacity-sensed |
+| S2 | The device declares a share of its governing limit that it offers to carried work, and whether it is always on or sometimes on. Offered capacity fills the manifest envelope and the placement posture. | F4-capacity-offered |
+| S3 | One admission answer: a run's requests are compared with the offer before it starts, and a refusal names whose limit it honoured. | not a named epic station; the market table's missing "one admission answer" |
+| S4 | ark enforces the bound where it can and says honestly which tier it achieved. A run that exceeds its bound is stopped and the stop is witnessed, naming the runner and its steward. | F4-limits-answerable |
+
+**First consumer.** The orchestrator gate Task, which runs through `ark task run` on every push on each device. Today it sends no envelope; after S3 it declares its requests, and a request larger than the offer is refused before it starts with the cure line the Task interrupt already prints. A carried gate and a Jenkins pod reuse the same answer afterwards.
+
+**The design-gate result** (the `p2p-design-gate` skill, run 2026-12-12; nothing here is notarized):
+
+- *The limit chain* is ephemeral and device-private. It is rebuilt by sensing, never persisted, and never crosses to a peer: its cgroup paths carry a user id and session names.
+- *The device declaration* (the share, and availability) is private to the device. It is one file in the device's config directory, beside `build-role.json`, written only by the device's own `epr device` verb. Only its effect crosses, as offered capacity in the placement posture.
+- *`admit(offered, in_use, request)`* is a pure decision point, registered in `elohim/ark/seam-registry.yaml`. One function computes both the offer and the admission answer. Four rules bind it:
+  - An unknown limit stays unknown. The device's own work is admitted and marked unsized; carried work is refused.
+  - A request reserves nothing.
+  - An outer enforcer's limit is honoured as governing, and the tier then reads Delegated.
+  - Every refusal names the owner of the limit it honoured. With no share declared, nothing is offered to carried work, and the device's own work still runs.
+
+**Out of scope.** PID 1 (tevah's S2), the sandbox driver, `io.max` (which needs root), reading the limit back from Kubernetes, F4-node-carries (a cluster node enrolling as a device and carrying), and the team rung. ram-guard and io-guard keep running for processes ark does not own.
+
+**The steward's two rulings of 2026-12-12.**
+
+1. The laptop builds the whole sprint if it starts from a clean checkout and enough free space; building by strength, with stable devices building and the laptop drawing artifacts, is the fallback.
+2. A sometimes-on device is held to advisory acknowledgement: only always-on devices must acknowledge a lane claim, and a sometimes-on device still exchanges and is told, but its silence or stall never blocks a sibling. This is ruled and not built here. Building it must come from a designed peer-to-peer presence API, and that design is outside this sprint. S2 only declares availability locally, so the presence design has a declared fact to read; the lease view and the roster are not touched, and until the presence API exists a stalled laptop daemon is cured as today, by restarting the supervised `steward-peer`.
+
+The story is `genesis/a2o/features/devflow/device-answers-to-one-limit.feature`; the habit is `device-answers-to-one-limit` in `elohim/eprfs/.epr-meta/`, declared `unwired`. S4 amends the invariant of `device-supervises-its-manifest`, which says supervision "enforces no resource bounds".
+
 ## Join 8, the landing lane and the closing rulings, 2026-12-06 (18:22Z to 21:31Z)
 
 Sources: the flow notes on this gap from 18:22Z onward, the receipts under `genesis/local-dev/carry-1203/receipts/`, the four landing logs `genesis/local-dev/carry-1203/logs/land-join8{,b,c,d}.log`, and `.git/landing/settle.log`. Where a note and a log differ, the log's figure is written here.

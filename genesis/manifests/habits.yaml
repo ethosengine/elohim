@@ -1813,6 +1813,41 @@ habits:
       every address constructor in the tree is the kernel's and the lane has read zero
       legacy-spelling refusals for a quarter
 
+  - id: device-answers-to-one-limit
+    declared: elohim/eprfs/.epr-meta/device-answers-to-one-limit.habit.md
+    invariant: >
+      A device senses one governing limit per resource, from its own cgroup chain upward and never
+      from the filesystem root, and marks what it cannot see as unknown. Its steward declares a share
+      of that limit, which is all the device offers to carried work. A run is admitted by its
+      requests against that share, before it starts, and a refusal names the owner of the limit it
+      honoured. The device states the tier that enforces the bound (Enforced, Delegated, Bounded or
+      None), and a run that exceeds its bound is stopped and the stop is witnessed naming the runner
+      and its steward. A device with no declared share offers nothing to carried work and still runs
+      its own.
+    status: unwired
+    active: false
+    evidence: >
+      DELTA 2026-12-12: Declared, unwired. No runnable check exists yet: nothing senses the limit chain, `EffectiveTier` is fixed at `None`, and the share and availability are undeclared. The envelope-station sprint (S0 to S4) has opened; slice S1 (the sensed chain) is the first check and moves this to red. The a2o scenario is written and carries `@wip` until its steps are wired; `checks:` stay undeclared until S1 gives a check that can run (see `first_move`).
+    evidence-fingerprint: sha256:3ff5549748239a32
+    evidence-bytes: 458
+    evidence-entries: 1
+    first_move: >
+      Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
+      and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then
+      declare checks: `just gate elohim-ark`, `just gate eprfs`, and the a2o tag
+      @concern:device-answers-to-one-limit on
+      genesis/a2o/features/devflow/device-answers-to-one-limit.feature (already scaffolded @wip).
+    refs:
+      - genesis/a2o/features/devflow/device-answers-to-one-limit.feature
+      - genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md
+      - genesis/docs/superpowers/specs/2026-09-02-compute-envelope-tevah-design.md
+      - genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md
+    retire-when: >
+      when the limit chain, the declared share, the admission answer and the effective tier are all
+      read from one implementation by the orchestrator gate Task, a carried gate and a Jenkins pod,
+      the a2o scenario runs against a real device in a required gate, and ram-guard and io-guard no
+      longer decide admission
+
   - id: device-supervises-its-manifest
     declared: elohim/eprfs/.epr-meta/device-supervises-its-manifest.habit.md
     invariant: >-
