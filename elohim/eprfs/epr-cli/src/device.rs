@@ -91,7 +91,9 @@ pub fn usage() -> &'static str {
      epr device pending [--node <this node URL>]\n  \
      epr device approve '<link | number | key fingerprint>' [--only <act>]... [--yes] [--node <this node URL>]\n  \
      epr device approve <number | key fingerprint> --decline\n  \
-     epr device status [--json] [--root <path>] [--would <commit> [--target <ref>]]\n  \
+     epr device status [--json] [--limits] [--root <path>] [--would <commit> [--target <ref>]]\n    \
+     (--limits adds the whole limit chain with its cgroup paths: device-local diagnostic \
+     detail, not for notes that leave the device)\n  \
      epr device arrive [--strict]\n  \
      epr device build-role builder --until <RFC3339> | carrier | neither\n    \
      (builder is a standing commitment; carrier eligibility is activated separately by the \

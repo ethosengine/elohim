@@ -42,6 +42,8 @@ fn epr_with_env(base: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Outpu
         .env("EPR_UNDER_TEST", "1")
         .env_remove("EPR_WOULD_TIMEOUT_MS")
         .env("EPR_PROC_ROOT", base.join("proc"))
+        // The limit chain is sensed under this root: its proc/ and sys/fs/cgroup/ are the fixture's.
+        .env("EPR_HOST_ROOT", base)
         .env_remove("ELOHIM_SESSION_OWNER_PID")
         .env_remove("EPR_SESSION_LAZY")
         .env("EPR_STORE", base.join("store/epr"))
@@ -100,6 +102,33 @@ fn install_push_changed_files(base: &Path) {
     )
     .unwrap();
 }
+/// A user-scope cgroup chain under `base`: the scope caps memory at 1 MiB and cpu at one core,
+/// and the user slice caps pids at 500, all tighter than the 4 MiB, two-core machine.
+fn write_cgroup_fixture(base: &Path) {
+    let leaf = "user.slice/user-1000.slice/work.scope";
+    fs::create_dir_all(base.join("proc/self")).unwrap();
+    fs::write(base.join("proc/self/cgroup"), format!("0::/{leaf}\n")).unwrap();
+    let cgroup = base.join("sys/fs/cgroup");
+    fs::create_dir_all(cgroup.join(leaf)).unwrap();
+    fs::write(cgroup.join("cgroup.controllers"), "cpu memory pids\n").unwrap();
+    for (level, memory, cpu, pids) in [
+        ("user.slice", "max", "max 100000", "max"),
+        ("user.slice/user-1000.slice", "max", "max 100000", "500"),
+        (leaf, "1048576", "100000 100000", "max"),
+    ] {
+        let dir = cgroup.join(level);
+        for (name, text) in [
+            ("cgroup.controllers", "cpu memory pids"),
+            ("memory.max", memory),
+            ("memory.high", "max"),
+            ("cpu.max", cpu),
+            ("pids.max", pids),
+        ] {
+            fs::write(dir.join(name), format!("{text}\n")).unwrap();
+        }
+    }
+}
+
 fn fixture() -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     fs::create_dir(temp.path().join("repo")).unwrap();
@@ -111,6 +140,7 @@ fn fixture() -> tempfile::TempDir {
     )
     .unwrap();
     fs::write(temp.path().join("proc/meminfo"), "MemTotal: 4096 kB\n").unwrap();
+    write_cgroup_fixture(temp.path());
     assert!(Command::new("git")
         .args(["init", "-q"])
         .current_dir(temp.path().join("repo"))
@@ -235,8 +265,23 @@ fn status_keeps_dependency_order_and_does_not_mint_a_key() {
     assert_eq!(capacity["state"], "ok");
     assert_eq!(capacity["capacity"]["cargoPoolPresent"], true);
     assert!(capacity["capacity"]["cargoPoolFreeBytes"].is_u64());
-    assert!(capacity["capacity"]["cores"].is_u64());
-    assert!(capacity["capacity"]["memoryBytes"].is_u64());
+    // Admission reads the governing limits; the machine's own numbers stay visible as hard.
+    assert_eq!(capacity["capacity"]["cores"], 1);
+    assert_eq!(capacity["capacity"]["memoryBytes"], 1_048_576);
+    let limits = &capacity["capacity"]["limits"];
+    assert_eq!(limits["hard"]["memoryBytes"], 4096 * 1024);
+    assert_eq!(limits["hard"]["cores"], 2);
+    assert_eq!(
+        limits["governing"]["memory"]["level"],
+        "service-manager-scope"
+    );
+    assert_eq!(limits["governing"]["cpuMillis"]["value"], 1000);
+    assert_eq!(limits["governing"]["pids"]["value"], 500);
+    assert_eq!(
+        limits["governing"]["pids"]["level"],
+        "service-manager-slice"
+    );
+    assert_eq!(limits["boundaryCount"], 3);
     assert!(capacity["detail"]
         .as_str()
         .unwrap()
@@ -1022,4 +1067,49 @@ fn roster_bound_is_ok_with_a_warning_for_a_set_aside_row() {
     }
     assert_eq!(output.status.code(), without_output.status.code());
     assert_eq!(stderr_lines(&output, "warning: refused: ").len(), 1);
+}
+
+/// Cgroup paths carry a uid and session names, and status output is pasted into notes that
+/// leave the device: default status names where each limit sits by kind only, and the full chain
+/// with its paths appears only under `--limits`.
+#[test]
+fn status_shows_cgroup_paths_only_under_the_limits_flag() {
+    let temp = fixture();
+    let base = temp.path();
+    let leaks = |text: &str| text.contains("sys/fs/cgroup/") || text.contains("user-1000");
+
+    let human = epr(base, &["device", "status"]);
+    let human = String::from_utf8_lossy(&human.stdout);
+    assert!(
+        !leaks(&human),
+        "default status names a cgroup path:\n{human}"
+    );
+    assert!(
+        human.contains("pids 500 at a service-manager slice"),
+        "{human}"
+    );
+    let json = epr(base, &["device", "status", "--json"]);
+    let json = String::from_utf8_lossy(&json.stdout);
+    assert!(!leaks(&json), "default --json names a cgroup path:\n{json}");
+
+    let human = epr(base, &["device", "status", "--limits"]);
+    let human = String::from_utf8_lossy(&human.stdout);
+    assert!(
+        human.contains("sys/fs/cgroup/user.slice/user-1000.slice/work.scope"),
+        "{human}"
+    );
+    let json = epr(base, &["device", "status", "--json", "--limits"]);
+    let checks: Vec<Value> = serde_json::from_slice(&json.stdout).unwrap();
+    let capacity = checks
+        .iter()
+        .find(|check| check["name"] == "device capacity")
+        .unwrap();
+    let boundaries = capacity["capacity"]["limits"]["boundaries"]
+        .as_array()
+        .unwrap();
+    assert_eq!(boundaries.len(), 3);
+    assert!(boundaries[0]["source"]
+        .as_str()
+        .unwrap()
+        .ends_with("sys/fs/cgroup/user.slice/user-1000.slice/work.scope"));
 }

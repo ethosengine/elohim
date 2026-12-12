@@ -2289,6 +2289,7 @@ pub(crate) fn repository_check(root: &Path) -> Check {
 pub(super) fn run(args: &[String], arrive: bool) -> Result<ExitCode, crate::error::Error> {
     let mut root = None;
     let mut json = false;
+    let mut limits = false;
     let mut strict = false;
     let mut worker = false;
     let mut would = None;
@@ -2302,6 +2303,7 @@ pub(super) fn run(args: &[String], arrive: bool) -> Result<ExitCode, crate::erro
                 })?))
             }
             "--json" => json = true,
+            "--limits" => limits = true,
             "--would" if !arrive => {
                 would = Some(iter.next().ok_or_else(|| {
                     crate::error::Error::InvalidArguments("--would needs a commit".into())
@@ -2349,7 +2351,17 @@ pub(super) fn run(args: &[String], arrive: bool) -> Result<ExitCode, crate::erro
             return Ok(ExitCode::SUCCESS);
         }
     }
-    let checks = status_at(&root, arrive);
+    use super::limits_view::LimitsView;
+    let mut checks = status_at(&root, arrive);
+    if !limits {
+        // Default output is pasted into notes that leave the device: no cgroup path in it.
+        for capacity in checks
+            .iter_mut()
+            .filter_map(|check| check.capacity.as_mut())
+        {
+            capacity.limits = capacity.limits.take().map(LimitsView::into_summary);
+        }
+    }
     let would_lines = would.map(|commit| {
         let capacity = checks.iter().find_map(|check| check.capacity.as_ref());
         super::capacity::would_run(
@@ -2364,7 +2376,7 @@ pub(super) fn run(args: &[String], arrive: bool) -> Result<ExitCode, crate::erro
     } else {
         for check in &checks {
             println!("{check}");
-            // The limit chain under the capacity line: hard, each boundary, governing.
+            // Under the capacity line: one summary line, or the whole chain under `--limits`.
             if let Some(limits) = check.capacity.as_ref().and_then(|c| c.limits.as_ref()) {
                 for line in limits.lines() {
                     println!("{line}");
