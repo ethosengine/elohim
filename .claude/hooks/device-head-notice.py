@@ -36,7 +36,7 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 bin_store = os.environ.get("BIN_STORE")
 if not bin_store:
-    layout_spec = importlib.util.spec_from_file_location("device_layout", root / "genesis/agentic/bin/device_layout.py")
+    layout_spec = importlib.util.spec_from_file_location("device_layout", root / "genesis/agentic/bin/device-layout.py")
     layout = importlib.util.module_from_spec(layout_spec)
     layout_spec.loader.exec_module(layout)
     bin_store = layout.field("binStore")
