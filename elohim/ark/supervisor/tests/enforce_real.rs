@@ -1,4 +1,4 @@
-//! The bounding driver against the kernel's own cgroups (feature `enforce`).
+//! The bounding driver against the kernel's own cgroups (Linux).
 //!
 //! Two legs, each of which runs only where it can be measured honestly:
 //!
@@ -13,7 +13,7 @@
 //!
 //! Figures are small on purpose: a 32 MiB ceiling, a child that asks for 48 MiB in one read,
 //! swap closed for the leaf so the kill is prompt, and four processes for the pids ceiling.
-#![cfg(feature = "enforce")]
+#![cfg(target_os = "linux")]
 
 use std::{
     collections::BTreeMap,

@@ -314,6 +314,10 @@ pub enum NotApplied {
     ProcessRlimitIsPerUser,
     /// No rlimit expresses a processor ceiling per second (`RLIMIT_CPU` is total seconds).
     NoRlimitForCpuCeiling,
+    /// This platform has no cgroups, and the driver applies no fallback there.
+    NoCgroupOnThisPlatform,
+    /// The driver that started the child bounds nothing (the native driver).
+    NoBoundingDriver,
 }
 
 /// How one declared resource is held.
@@ -454,6 +458,27 @@ impl Enforcement {
             line.push_str(&format!("; refused: requires {required:?}"));
         }
         line
+    }
+}
+
+/// What a driver that bounds nothing achieved for a bound: every declared resource not applied,
+/// for `why`, and tier `None`. A child that declares nothing gets an empty record at `None`.
+pub fn unbounded(bound: &ChildBound, why: NotApplied) -> Enforcement {
+    Enforcement {
+        tier: EffectiveTier::None,
+        resources: bound
+            .resources()
+            .into_iter()
+            .map(|resource| ResourceEnforcement {
+                resource,
+                declared: bound.declared(resource),
+                applied: Applied::NotApplied { why },
+                leaf_refused: None,
+            })
+            .collect(),
+        leaf: false,
+        no_leaf: None,
+        refused_below: None,
     }
 }
 
