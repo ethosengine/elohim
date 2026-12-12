@@ -171,6 +171,9 @@ pub enum DriverError {
     /// Never weaker in silence: the achieved tier and why are carried for the record.
     #[error("not started: {}", .0.summary())]
     TierRefused(Box<Enforcement>),
+    /// A declared figure the kernel cannot hold; the child is not started.
+    #[error("not started: {0}")]
+    Unexpressible(String),
 }
 
 /// The one requirement check every driver makes before it launches anything: `Ok` with the

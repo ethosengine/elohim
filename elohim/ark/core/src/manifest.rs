@@ -597,6 +597,18 @@ impl RuntimeManifest {
                     process.name
                 )));
             }
+            if let Some(ceiling) = process
+                .quota
+                .as_ref()
+                .and_then(|quota| quota.cpu_max_millis)
+                .filter(|ceiling| *ceiling < crate::enforce::CPU_CEILING_MIN_MILLIS)
+            {
+                return Err(ManifestError::Invalid(format!(
+                    "process {} cpu_max_millis {ceiling} is below the smallest ceiling the kernel can hold, {}",
+                    process.name,
+                    crate::enforce::CPU_CEILING_MIN_MILLIS
+                )));
+            }
             if let Some(required) = process
                 .quota
                 .as_ref()
@@ -1087,6 +1099,17 @@ mod tests {
             RuntimeManifest::from_json(&at_three),
             Err(ManifestError::Schema(_))
         ));
+    }
+
+    #[test]
+    fn a_cpu_ceiling_below_the_kernel_minimum_is_invalid_and_names_the_child() {
+        let Err(ManifestError::Invalid(why)) =
+            RuntimeManifest::from_json(&with_quota(r#"{"cpu_max_millis": 5}"#))
+        else {
+            panic!("an unexpressible ceiling was accepted");
+        };
+        assert!(why.contains("conductor") && why.contains("10"), "{why}");
+        RuntimeManifest::from_json(&with_quota(r#"{"cpu_max_millis": 10}"#)).unwrap();
     }
 
     #[test]
