@@ -135,9 +135,9 @@ drop it either (a dropped discovery is a dump). **Capture it**: write a one-line
 rung, so it plays nice with whatever brainstorm → spec → plan → sprint actually executes. The genuine task stays
 *one thing*; the complementary work becomes a future roadmap entry, not a tangent that derails this one.
 
-**Staleness guard (mirror of Step 1b §4.4):** both maps are regenerated each ceremony, not live. If the roadmap body is stale against today's station state (`epr flow context`, `epr flow stations --arrival`) or
+**Staleness guard (mirror of Step 1b §4.4):** both maps are regenerated each ceremony, not live. If the roadmap body is stale against the current station state (`epr flow context <habit atom>`) or
 `epr flow report placement --focus`, or MAP's stanza predates the last seed that landed, treat the orientation
-as **degraded — trust the live station state over the prose** and say so. Never let a stale ranking wave through a rebuild of verified work or a pick of a HELD item.
+as **degraded — trust the current station state over the prose** and say so. The arrival line (`epr flow stations --arrival`) is a cached reading that prints its age: use it to find a candidate, then confirm it with `epr flow context`. Never let a stale ranking wave through a rebuild of verified work or a pick of a HELD item.
 
 See the compaction-loop spec
 (`genesis/docs/superpowers/specs/2026-06-02-spec-plan-compaction-loop-design.md`, §4): MAP-PATH and

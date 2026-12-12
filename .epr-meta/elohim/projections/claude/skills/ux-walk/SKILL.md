@@ -35,9 +35,13 @@ Tag each finding with ONE heuristic: H1 system status · H2 real-world language 
 ## Output: one backlog file and one walk doc per view
 
 **Findings are backlog rows.** Write one row per finding in a backlog file for the walked surface,
-`genesis/data/timeline/backlog/<date>-walk-<view-slug>.md`, in the row form the backlog conventions give. Each
-row has a stable head that `epr flow backlog` reads as an intent, so never renumber, reuse or delete a row to
-close it: write its outcome in the row. Order the first walk's rows BLOCKS, then CONFUSES, then POLISH; later
+`genesis/data/timeline/backlog/<YYYY-MM-DD>-walk-<view-slug>.md`. A walk file is not a declared row ledger
+(`genesis/data/timeline/backlog/.epr-meta/timeline-backlog.ledgers.md`), so a `#` table there declares no row.
+Declare each finding as a heading `## Row <N> — <one-line title>` (N counts from 1 within the file; no other
+heading form declares a row: `## Row N, delta` and `## Row N detail` add to row N), or as a table whose header's
+first cell is `Row`, and put the finding's facts under it. `epr flow backlog` then reads the row as the intent
+`backlog:<file-stem>/row-<N>`, its stable head, so never renumber, reuse or delete a row to close it: write its
+outcome in the row. A number declared twice names no row. Order the first walk's rows BLOCKS, then CONFUSES, then POLISH; later
 walks append.
 
 **The walk doc is the evidence.** `genesis/a2o/walks/<view-slug>.md`, in a flat directory, holds the
@@ -61,7 +65,7 @@ recheck: cd genesis/a2o && pnpm -s probe <url> [--as X] --out recheck-<view-slug
 
 ## Findings
 
-### <row head> · <SEVERITY>·<Hn> <one-line imperative title of the fix>
+### backlog:<file-stem>/row-<N> · <SEVERITY>·<Hn> <one-line imperative title of the fix>
 - Persona / route: …
 - Repro: numbered steps from a cold load
 - Expected (as persona): …
@@ -81,7 +85,7 @@ the layer, and its findings are investigations with a concrete first probe.
 Screenshots are expensive scratch, never the record. Before reporting done, the walker:
 1. writes or appends the walk doc(s) in text: every observed fact in words, never "see screenshot";
 2. deletes its own capture directories (`genesis/a2o/reports/{probe,look}/<its slugs>*`) and verifies with `ls … | grep <slug>` returning nothing;
-3. reports the doc paths, station counts by severity, and the coverage it did not reach (the next charter).
+3. reports the doc paths, finding counts by severity, and the coverage it did not reach (the next charter).
 A walk that leaves image directories behind, or hands a parent "go look at these shots", is unfinished.
 
 If the harness refuses a subagent's file write, the walker returns each doc's full text under `=== FILE: <path>` lines and the dispatcher places them. It never routes around the refusal with shell redirects.

@@ -5,12 +5,14 @@ Phase 3 of /converge: apply operator-approved per-theme proposals to canonical p
 Reads per-theme proposal files at .eprfs/status/lenses/<date>/converge/<theme>-proposal.md.
 For each entry marked `- [x] Accept`, performs the indicated edit on the canonical plan.
 
-v1 supports two edit kinds:
-  - mark-done: change `- [ ] <text>` to `- [x] <text>` in the plan; append evidence comment
-  - add-as-outstanding: insert a new `- [ ] <text>` after a named anchor section
-
-Other edit kinds (merge-redundant, remove-obsolete, surface-question) are handled
-manually by the operator in v1 — flagged as "manual" in the proposal.
+No edit kind writes a plan checkbox. Work is declared and reshaped by the `station-keeping`
+verbs (`epr flow station add|retire`) and recorded as done only by `epr flow fulfill` (then a review,
+via `valueflow-authoring`). Per accepted block:
+  - station-add / station-retire: NOT executed here; the exact `epr flow station ...` command is
+    printed for the operator (or a seat they name) to run.
+  - propose-fulfil: not executed; the fulfil-then-review route is printed for the claimant.
+  - mark-done / add-as-outstanding (retired): REFUSED, exit non-zero, with the verbs to use instead.
+  - merge-redundant, remove-obsolete, surface-question: manual edits by the operator.
 
 Usage:
     converge-apply.py [proposals-date]
@@ -50,7 +52,7 @@ EDIT_PATTERN = re.compile(
     r"\*\*Edit\*\*:.*?```(?:diff|edit)?\n(.+?)\n```",
     re.DOTALL,
 )
-KIND_PATTERN = re.compile(r"###\s+\d+\.\s+`?(mark-done|add-as-outstanding|merge-redundant|remove-obsolete|surface-question)`?")
+KIND_PATTERN = re.compile(r"###\s+\d+\.\s+`?(station-add|station-retire|propose-fulfil|mark-done|add-as-outstanding|merge-redundant|remove-obsolete|surface-question)`?")
 
 
 def find_section_around_accept(text: str, accept_pos: int) -> str:
@@ -64,47 +66,49 @@ def find_section_around_accept(text: str, accept_pos: int) -> str:
     return text[section_start:section_end]
 
 
-def apply_mark_done(plan_path: Path, target_text: str, evidence: str) -> tuple[bool, str]:
-    """Find `- [ ] <target_text>` in plan and change to `- [x] <target_text>` with evidence."""
-    if not plan_path.exists():
-        return False, f"plan missing: {plan_path}"
-    content = plan_path.read_text(encoding="utf-8")
-    # Be flexible — match the target text after `- [ ]` or `* [ ]`, possibly with leading whitespace
-    pattern = re.compile(
-        r"^([\t ]*[-*])\s*\[ \]\s*" + re.escape(target_text.strip()) + r"\s*$",
-        re.MULTILINE,
-    )
-    if not pattern.search(content):
-        return False, f"checkbox not found in {plan_path.name}: {target_text[:60]}"
-    new_content = pattern.sub(
-        r"\1 [x] " + target_text.strip() + (f"  <!-- converge: {evidence} -->" if evidence else ""),
-        content,
-        count=1,
-    )
-    plan_path.write_text(new_content, encoding="utf-8")
-    return True, f"marked done in {plan_path.name}: {target_text[:60]}"
+REFUSAL = (
+    "refused: '{kind}' wrote plan checkboxes and is retired. Name work with `epr flow station add|retire` "
+    "(skill `station-keeping`); record it done only with `epr flow fulfill` by its claimant, then a review "
+    "(skill `valueflow-authoring`)."
+)
 
 
-def apply_add_outstanding(plan_path: Path, anchor: str, new_item: str) -> tuple[bool, str]:
-    """Insert `- [ ] <new_item>` immediately after the line matching anchor (typically a heading)."""
-    if not plan_path.exists():
-        return False, f"plan missing: {plan_path}"
-    content = plan_path.read_text(encoding="utf-8")
-    lines = content.splitlines()
-    anchor_idx = -1
-    for i, line in enumerate(lines):
-        if anchor.strip() in line:
-            anchor_idx = i
-            break
-    if anchor_idx < 0:
-        return False, f"anchor not found in {plan_path.name}: {anchor[:60]}"
-    # Insert after anchor (and skip any blank line that follows)
-    insert_at = anchor_idx + 1
-    while insert_at < len(lines) and not lines[insert_at].strip():
-        insert_at += 1
-    lines.insert(insert_at, f"- [ ] {new_item}  <!-- converge: added-as-outstanding -->")
-    plan_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return True, f"added to {plan_path.name}: {new_item[:60]}"
+def _q(text: str) -> str:
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def station_add_command(fields: dict[str, str]) -> str | None:
+    target = fields.get("target", "").strip()
+    title = (fields.get("title") or fields.get("new_item") or "").strip()
+    if not target or not title:
+        return None
+    cmd = f"epr flow station add {target} --title {_q(title.splitlines()[0])}"
+    after = fields.get("after", "").strip()
+    if after:
+        cmd += f" --after {after.replace(' ', '')}"
+    return cmd
+
+
+def station_retire_command(fields: dict[str, str]) -> str | None:
+    target = fields.get("target", "").strip()
+    reason = (fields.get("reason") or fields.get("evidence") or "").strip()
+    if not target or not reason:
+        return None
+    cmd = f"epr flow station retire {target} --reason {_q(reason.splitlines()[0])}"
+    into = fields.get("into", "").strip()
+    if into:
+        cmd += f" --into {into}"
+    return cmd
+
+
+def fulfil_route(fields: dict[str, str]) -> str | None:
+    target = fields.get("target", "").strip()
+    if not target:
+        return None
+    return (
+        f"claimant runs `epr flow fulfill --on {target} --report <path> --status DONE --session <id>`, "
+        "then another session reviews (valueflow-authoring)"
+    )
 
 
 def parse_edit_block(section_text: str) -> dict[str, str] | None:
@@ -149,13 +153,12 @@ def main() -> int:
         print(f"no proposal files in {converge_dir}")
         return 0
 
-    success = 0
+    proposed = 0
     skip = 0
     fail = 0
     for prop_file in proposal_files:
         text = prop_file.read_text(encoding="utf-8")
         for accept_match in ACCEPT_PATTERN.finditer(text):
-            plan_path_str = accept_match.group(1)
             edit_id = accept_match.group(2)
             section = find_section_around_accept(text, accept_match.start())
 
@@ -166,42 +169,40 @@ def main() -> int:
                 continue
             kind = kind_m.group(1)
 
-            plan_path = REPO_ROOT / plan_path_str
             fields = parse_edit_block(section) or {}
 
-            if kind == "mark-done":
-                target = fields.get("target", "")
-                evidence = fields.get("evidence", "")
-                if not target:
-                    print(f"  skip [{prop_file.name}:{edit_id}]: mark-done missing target")
-                    skip += 1
-                    continue
-                ok, msg = apply_mark_done(plan_path, target, evidence)
-            elif kind == "add-as-outstanding":
-                anchor = fields.get("anchor", "")
-                new_item = fields.get("new_item") or fields.get("text", "")
-                if not anchor or not new_item:
-                    print(f"  skip [{prop_file.name}:{edit_id}]: add-as-outstanding needs anchor + new_item")
-                    skip += 1
-                    continue
-                ok, msg = apply_add_outstanding(plan_path, anchor, new_item)
-            else:
-                print(f"  skip [{prop_file.name}:{edit_id}]: kind '{kind}' is manual in v1")
-                skip += 1
-                continue
-
-            print("  " + ("✓ " if ok else "✗ ") + msg)
-            if ok:
-                success += 1
-            else:
+            if kind in ("mark-done", "add-as-outstanding"):
+                print(f"  ✗ [{prop_file.name}:{edit_id}] " + REFUSAL.format(kind=kind))
                 fail += 1
+                continue
+            if kind in ("station-add", "station-retire"):
+                cmd = (station_add_command if kind == "station-add" else station_retire_command)(fields)
+                if not cmd:
+                    print(f"  skip [{prop_file.name}:{edit_id}]: {kind} needs target and its title/evidence")
+                    skip += 1
+                    continue
+                print(f"  → [{prop_file.name}:{edit_id}] not run here; operator runs: {cmd}")
+                proposed += 1
+                continue
+            if kind == "propose-fulfil":
+                route = fulfil_route(fields)
+                if not route:
+                    print(f"  skip [{prop_file.name}:{edit_id}]: propose-fulfil needs a target")
+                    skip += 1
+                    continue
+                print(f"  → [{prop_file.name}:{edit_id}] not run here; {route}")
+                proposed += 1
+                continue
+            print(f"  skip [{prop_file.name}:{edit_id}]: kind '{kind}' is manual")
+            skip += 1
+            continue
 
     print()
-    print(f"applied: {success}")
+    print(f"proposed (commands printed, nothing run): {proposed}")
     if skip:
         print(f"skipped: {skip}")
     if fail:
-        print(f"failed: {fail}")
+        print(f"refused: {fail}")
         return 2
     return 0
 

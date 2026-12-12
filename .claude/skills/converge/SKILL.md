@@ -28,13 +28,13 @@ python3 .claude/scripts/converge/converge-apply.py    # Phase 3: operator-approv
 # Phase 4: session-start UX reads the produced next-actions.md
 ```
 
-1. **Theme detection** (deterministic, `converge-scan.py`) — clusters BACKLOG items (by the heads `epr flow backlog` reads), dedupe pairs, plan-status cooling items, sprint-digest themes, and path-rename clusters by shared theme keywords (extracted from active plan filenames + filtered through stopwords + multi-source-type requirement). Outputs `.eprfs/status/lenses/<TODAY>/convergence-themes.md` with each theme's contributing items and a candidate canonical plan.
+1. **Theme detection** (deterministic, `converge-scan.py`) — clusters the unfinished items the latest `cleanup-backlog-refresh.md` lens report lists (it does not read backlog rows or their heads), dedupe pairs, plan-status cooling items, sprint-digest themes, and path-rename clusters by shared theme keywords (extracted from active plan filenames + filtered through stopwords + multi-source-type requirement). Outputs `.eprfs/status/lenses/<TODAY>/convergence-themes.md` with each theme's contributing items and a candidate canonical plan.
 
 2. **Synthesis** (LLM judgment, subagent dispatch) — when this skill is invoked after a fresh scan, dispatch a `general-purpose` subagent (opus) with the prompt below. Set `effort` as a second dial alongside model tier (both the `Agent` tool and workflow `agent()` accept it): this synthesis dispatch is a judgment leg — vision × readiness scoring plus the memorial-tier safeguards — so it warrants high effort, while any helper dispatch that only gathers evidence (the per-theme `git log` / sprint-result / dev-intent reads in PER-THEME WORK steps 1-5) is a `low`/`medium` leg. Use the cheaper settings liberally wherever quality holds. Produces:
-   - Per-theme proposals at `.eprfs/status/lenses/<TODAY>/converge/<theme>-proposal.md` with structured edit blocks (station-add, station-retire, merge-redundant, remove-obsolete, surface-question) — each operator-reviewable via `- [x] Accept` checkboxes.
+   - Per-theme proposals at `.eprfs/status/lenses/<TODAY>/converge/<theme>-proposal.md` with structured edit blocks (station-add, station-retire, propose-fulfil, merge-redundant, remove-obsolete, surface-question) — each operator-reviewable via `- [x] Accept` checkboxes.
    - The **next-actions menu** at `.eprfs/status/lenses/<TODAY>/next-actions.md` — top 3-5 ranked recommendations with vision × readiness scoring and pre-authored Objectives.
 
-3. **Apply** (deterministic, `converge-apply.py`) — no edit kind writes a plan checkbox any more: fulfilment is recorded only by `epr flow fulfill`, and what work exists is declared by the `station-keeping` verbs. An accepted `station-add` or `station-retire` is a proposal handed to the operator (or a seat they name) to run with `epr flow station add|retire`; the other kinds stay operator-manual edits.
+3. **Apply** (deterministic, `converge-apply.py`) — no edit kind writes a plan checkbox any more: fulfilment is recorded only by `epr flow fulfill`, and what work exists is declared by the `station-keeping` verbs. The script executes none of the station kinds: for an accepted `station-add` or `station-retire` it prints the exact `epr flow station add|retire` command for the operator (or a seat they name) to run, and for `propose-fulfil` the fulfil-then-review route; `mark-done` and `add-as-outstanding` are refused (non-zero exit) with the verbs to use instead. The other kinds stay operator-manual edits.
 
 4. **Session-start UX** — when a human says "what's next?", read the latest `next-actions.md`, present conversationally, hand off to `/shift` or `/deliver` with the chosen pre-authored Objective. No new skill needed; this is a convention.
 
@@ -96,14 +96,16 @@ with structured edit blocks. Each edit block has form:
 
 Edit kinds:
   station-add — a stage of a habit's process is missing (target = `<habit>/<Name>`; new_item = title and `After:`; cite the source). The proposal carries the `epr flow station add` command; it is not run here.
-  station-retire — a station is done for good or folded into another (target = `<habit>/<name>`; evidence = citation; `--into` where it folds). The proposal carries the `epr flow station retire` command.
+  station-retire — a station is withdrawn or folded into another (target = `<habit>/<name>`; evidence = citation; `--into` where it folds). Never for completed work. The proposal carries the `epr flow station retire` command.
+  propose-fulfil — a station's deliverable looks done (target = `<habit>/<name>`; evidence = citation). Handed to the station's claimant: `epr flow fulfill`, then a review by another session (`valueflow-authoring`).
   merge-redundant — sections to collapse (manual review in v1; describe in proposal)
   remove-obsolete — task no longer relevant (manual; describe + cite)
   surface-question — open question to add to plan (manual; cite source)
 
-Be conservative on station-retire: only propose it when the deliverable is unambiguous (file exists at the expected
-path; scenario passing; commit message references the task) or a ruling says so. Never propose a tick: a box is
-ticked only by `epr flow fulfill`.
+Completed work is not retired. When a station's deliverable looks done (file exists at the expected path; scenario
+passing; commit message references the task), propose `propose-fulfil`: the claimant fulfils it and a review follows
+(`valueflow-authoring`). Propose station-retire only for work withdrawn or folded into another station, or when a
+ruling says so. Never propose a tick: a box is ticked only by `epr flow fulfill`.
 
 Keep each proposal as long as its edit blocks require and no longer — a theme with
 two real edits gets a two-edit proposal. Do not pad with filler sections, restated
@@ -254,8 +256,8 @@ Concrete safeguards:
    ambiguous, propose nothing rather than propose merge. Empty per-theme
    proposals are valid output.
 
-These safeguards apply across all five edit kinds (station-add, station-retire,
-merge-redundant, remove-obsolete, surface-question). The skill exists to make
+These safeguards apply across all six edit kinds (station-add, station-retire,
+propose-fulfil, merge-redundant, remove-obsolete, surface-question). The skill exists to make
 the corpus more legible, not to compress it for compression's sake. Be
 conservative; the operator can always tell you to be more aggressive next cycle.
 ```

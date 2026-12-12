@@ -1,6 +1,6 @@
 ---
 name: delivery-stasis
-description: "Drives the whole development cycle to stasis against the developer docs in one loop — the operator-as-conveyor role, formalized. Each round reads the class-aware delivery scoreboard (per-job CI verdicts, env-red≠code-red, ledgers), dispatches the equipped station for the highest-leverage pressure (/converge, /deliver, /close-loop, scope-reconcile, triage, memory loops; pre-authors /shift Objectives), re-measures until only ceiling items remain — then presents the ceiling menu (the 2-5 decisions only the operator can make). Under explicit launch-time BUILD authorization (overnight /loop), each cycle adds a build leg: fires the top vision-ranked OPEN Objective as an agentic-developer arc under an evidence-gated push lease. Use when \"drive the dev cycle to stasis\", \"delivery stasis pass\", \"run the conveyor\", at session boundaries, or looped overnight with build mode granted. NOT for a single station's work (invoke it directly) or memory-only hygiene (use /memory-stasis-loop)."
+description: "Drives the whole development cycle to stasis against the developer docs in one loop — the operator-as-conveyor role, formalized. Each round reads the class-aware delivery scoreboard (per-job CI verdicts, env-red≠code-red, ledgers), dispatches the equipped leg for the highest-leverage pressure (/converge, /deliver, /close-loop, scope-reconcile, triage, memory loops; pre-authors /shift Objectives), re-measures until only ceiling items remain — then presents the ceiling menu (the 2-5 decisions only the operator can make). Under explicit launch-time BUILD authorization (overnight /loop), each cycle adds a build leg: fires the top vision-ranked OPEN Objective as an agentic-developer arc under an evidence-gated push lease. Use when \"drive the dev cycle to stasis\", \"delivery stasis pass\", \"run the conveyor\", at session boundaries, or looped overnight with build mode granted. NOT for a single leg's work (invoke it directly) or memory-only hygiene (use /memory-stasis-loop)."
 metadata:
   runtime: antigravity
   sourceRuntime: claude
@@ -21,8 +21,9 @@ scoreboard plus a short ceiling menu** — never raw work reports.
 a live trajectory, held-by-env, or on the ceiling menu. Nothing orphaned
 between legs waiting to be noticed.
 
-A **leg** is one dispatch of an equipped agent or command in a round. A **station** is a stage of a habit's
-process, declared in its stations file (`station-keeping`); this loop picks its target from the arrival line.
+A **leg** is one dispatch of an equipped agent or command in a round: this loop's own unit. A **station** is a
+stage of a habit's process, declared in its stations file (`station-keeping`); command names, the arrival line
+and habit stations keep that word, and this loop picks its target from the arrival line.
 
 ## The loop
 
@@ -33,7 +34,7 @@ Each round:
 ```bash
 python3 .claude/scripts/ci-harvest.py --dispatch # fresh CI evidence (network)
 python3 .claude/scripts/delivery-scoreboard.py   # the whole board, pure-local
-epr flow legs --arrival                      # the next unclaimed leg under the active habits
+epr flow stations --arrival                  # the next unclaimed station under the active habits
 epr flow report placement --focus | head -25     # per-file queue when needed
 ```
 
@@ -55,14 +56,14 @@ conveyor mis-steers everything downstream).
 | Pressure | Leg | Autonomy |
 |---|---|---|
 | ranking stale / next unclear | /converge | free |
-| fulfilled-unaccepted legs (CLAIMED-unverified) | /deliver | free |
+| fulfilled-unaccepted stations (CLAIMED-unverified) | /deliver | free |
 | dev-intent uncaptured, scenario drift | /close-loop, /story-harvest | free |
 | scope drift | `epr flow hold --scope --apply` | free |
 | open dep/sec findings | deprecation-triage dispatch (background) | free |
 | `code-red`/`attention` CI verdicts | ci-failure-triage dispatch (background) | free |
 | `⚠ gate-error` on any instrument | repair the instrument FIRST | free |
 | memory gates firing | /memory-stasis-loop · /memory-ceremony | free |
-| next unclaimed leg (arrival line), READY verdict | **pre-author** the /shift Objective | ceiling fires it |
+| next unclaimed station (arrival line), READY verdict | **pre-author** the /shift Objective | ceiling fires it |
 | conveyor has room (no pressure above this round) | pain-sweep (algedonic-designer): fold the routine's `pain/*` firings into dev (below), then `/pain-sweep` with a fresh draw, background | free |
 
 One leg per round for coupled pressures; parallel background dispatches
@@ -121,7 +122,7 @@ OR only ceiling items remain. Then present the **ceiling menu**: 2–5
 decisions only the operator can make — pre-authored shift Objectives ready to
 fire, pushes awaiting the integrator, env flips, spend commitments,
 brainstorm-shaped design questions — each with its evidence attached
-(scoreboard line, leg address, finding fp). The menu IS the close; never bury
+(scoreboard line, station address, finding fp). The menu IS the close; never bury
 it under work narration.
 
 Match the length of written artifacts — reports, journaled decisions, pre-authored Objectives — to what the task needs: cover the substance, don't pad with filler sections, redundant summaries, or boilerplate.
@@ -149,7 +150,7 @@ the revocation/suspension event leads the morning report's ceiling menu.
 **Target selection — depth over breadth, finish over start.** *Arc
 continuity first:* an in-flight feature with a live trajectory outranks any
 new top rung until delivered (two-render) or stalled-out twice. Otherwise
-take the top vision×readiness rung whose next unclaimed leg (the arrival line
+take the top vision×readiness rung whose next unclaimed station (the arrival line
 names it; one already claimed or fulfilled-unaccepted goes to /deliver) is env-satisfiable, path-bounded, judge-clean. The
 ranking must PRE-DATE launch (or be pinned in the launch prompt) — an
 overnight /converge refresh may steer maintenance but never arms a build

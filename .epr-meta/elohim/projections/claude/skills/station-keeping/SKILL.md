@@ -39,18 +39,25 @@ runs in. Never type a tick; the tick guard warns on a tick with no fulfilment be
 - `epr flow context <dir>/.epr-meta/<habit>.habit.md`: the habit's stations with state, checks, lineage,
   what each waits on, the plans that refer to it, and positional records mapped to it.
 - `epr flow stations --arrival --session <id>`: what this session holds and the next unclaimed station
-  under the active habits. The SessionStart STATIONS block prints the same.
+  under the active habits, **as of the last SessionStart pass** (the line prints its age); rerunning it does
+  not refresh it. Confirm a candidate's current state with `context` before acting on it.
 - `epr flow backlog` (with `--help` for its filters): backlog rows as intents, each with its head.
 
 ## Declare
 
 - A new station: `epr flow station add <habit>/<Name> --title <text> [--after <name,…>] [--checks <id,…>]
   [--verify <text>] [--requires <cap>]`. Then write the reference line in the plan that tells its story.
+- **Commit every declaration change before anyone claims against it**: a claim on an uncommitted stations
+  file is refused ("commit the stations file first").
 - A habit whose stations still live in plan lines: `epr flow station adopt <plan>`. It **edits files**
-  (it creates or extends the stations file, and leaves each plan line as a reference) and stops. It is per
-  habit and whole or nothing: it takes that habit's stations from **every** plan in the tree, and refuses
-  the habit, printing each reason, for two plan lines with one name, a name already declared with other
-  words, a broken `**`, or a station from a `held/` plan with no requirement (§8). Fix the plans, rerun.
+  (it creates or extends the stations file, and leaves each plan line as a reference) and stops. It acts on
+  **every habit the plan names**, not one you choose, and per habit it is whole or nothing:
+  - a habit with no stations file yet is created with its stations from **every** plan in the tree;
+  - a habit that has a file gains only this plan's proposals for it.
+
+  It refuses a habit, printing each reason, for two plan lines with one name, a name already declared with
+  other words, a broken `**`, or a station from a `held/` plan with no requirement (§8). Fix the plans,
+  rerun.
 - Commit the adoption, then `epr flow station adopt <plan> --seal --session <id> --root <main checkout>`:
   it clears the stale reading adoption would otherwise give standing claims, one ruling per claim, and
   lists accepted commitments for another session to clear.
@@ -70,11 +77,16 @@ runs in. Never type a tick; the tick guard warns on a tick with no fulfilment be
 | drop | `station retire <habit>/P --reason …` | P retired with its reason |
 
 - The verbs refuse while **any** stations file differs from HEAD: one verb, then commit, then the next.
+  The verbs (and `add`, `adopt`) raise the file's `version` themselves. A hand edit that changes the
+  process (an `After:` or `Checks:` paragraph, a requirement tag) must raise `version` by one, or
+  `station check` refuses it.
 - They write `Was:`; never edit `Was:` or a `## Retired` line by hand. `epr flow station check
   <base>..<tip>` refuses a file the verbs would not have written.
-- A rename or a reword changes the wording digest, so the station's claims read `stale: revalidate`. The
-  claimant or a reviewer clears it after reading the new words: `epr flow note --on <exact commitment
-  cid> --kind ruling --wording <digest> --session <id> --reason '…'`.
+- A rename or a reword changes the wording digest, so the station's claims read `stale: revalidate`. A
+  registered session that has read the new words clears it: `epr flow note --on <exact commitment cid>
+  --kind ruling --wording <digest> --session <id> --reason '…'`. For an **accepted** commitment that
+  session must not be the one that reworded the station, and the clearing is refused when the rewording
+  seat cannot be established.
 - Removing a station that another names in `After:` is refused, except an in-file rename, which rewrites
   the `After:` edge.
 
@@ -116,15 +128,20 @@ earlier one's result.
 
 ## Catch up one habit's scope
 
-The unit of a repository catch-up is one habit: adoption already gathers every plan's lines for it, so
-two seats on two habits never touch the same stations file.
+The unit of a repository catch-up is one **scope**: a set of habits and the plans that declare their
+stations, closed under "a plan names this habit" and "this habit is named by a plan". Adoption acts on
+every habit a plan names, so only seats on disjoint scopes never touch the same stations file; the
+coordinator computes the scopes before dispatching.
 
-- **Inputs:** a habit id and a fresh worktree of its own, prepared, on the current `dev`.
+- **Inputs:** a scope (its habits and plans) and a fresh worktree of its own, prepared, on the current
+  `dev`.
 - **Do:** read `context` for the habit atom and for each plan that serves it; `adopt`; commit; resolve
   every refusal by editing plan lines (never by dropping a station); add `After:` edges the plans' order
-  of attack already states; retire a station only when its plan or a ruling says it is done for good.
-- **Do not:** touch another habit's file, sign a mapping, tick a box, or reword a station to tidy it.
-- **Report** `genesis/local-dev/station-catch-up/<habit>-report.md`: stations adopted (count and names);
+  of attack already states (raising `version`); retire a station only when it was withdrawn or folded into
+another. Work that looks done is not retired: it is fulfilled and reviewed through `valueflow-authoring`.
+- **Do not:** touch a habit outside the scope (if `adopt` does, stop and report the plan that joins it),
+  sign a mapping, tick a box, or reword a station to tidy it.
+- **Report** `genesis/local-dev/station-catch-up/<scope>-report.md`: stations adopted (count and names);
   each refusal and how it was resolved; unplaced lines that look like this habit's work, each with its
   plan and line, as proposals for the author; edges added; retirements proposed, with their evidence;
   backlog rows each station answers, as proposals; positional records the habit atom shows mapped,

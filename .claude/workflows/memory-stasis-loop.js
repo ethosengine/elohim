@@ -78,7 +78,7 @@ while (round < ROUND_CAP) {
   // 1. MEASURE (deterministic, cheap) — an agent runs the tools and returns the FULL scoreboard
   const m = await agent(
     `Run, from /projects/elohim, and return the numbers as the schema. Edit NOTHING.\n` +
-    `  ${AUDIT} --ledger --json   -> pressure_total = sum of rows whose state is one of NEEDS-TRIAGE, MEM-UNLINKED, CLAIMED-ONLY, REGRESSED, SUPERSEDED, UNKNOWN-STATUS; dominant = the largest of those classes ('none' if pressure_total is 0); open_gaps/claimed_gaps only if the report prints them (the `gap-items/*.json` store is retired; station state is read with `epr flow stations --arrival` and `epr flow context <habit atom>`).\n` +
+    `  ${AUDIT} --ledger --json   -> pressure_total = sum of rows whose state is one of NEEDS-TRIAGE, MEM-UNLINKED, CLAIMED-ONLY, REGRESSED, SUPERSEDED, UNKNOWN-STATUS; dominant = the largest of those classes ('none' if pressure_total is 0); open_gaps/claimed_gaps only if the report prints them (the \`gap-items/*.json\` store is retired; station state is read with \`epr flow stations --arrival\` and \`epr flow context <habit atom>\`).\n` +
     `  ${AUDIT} --coverage --json -> uncaptured.\n` +
     `  ${HEADLINE}                -> fold_behind = true ONLY for a real lag a fold can drain: the \`index:\` line reports \`N files behind the fold\` and does not end \`✅\` (past the hard bound, or \`⚠ last fold degraded\`). Every other reading is NOT behind: \`index: skipped — no fold\` (nothing folded; a first-fold decision for the operator), \`index: skipped — fold unusable (…)\`, \`index: skipped — fold status unreadable …\` and \`index: ⚠ last fold failed (…)\` — a fold dispatched into those would fail the same way. For those four, set index_attention = the \`index:\` line verbatim (else '') so the loop REPORTS it instead of draining it. There is no \`mempalace:\` dimension any more: the palace is the declared visitor and its mine left the headline 2026-09-24. There is no \`memkit:\` dimension any more: the report tier it bounded was removed 2026-09-11 and its bound is \`status: superseded\`, so the headline prints \`memkit: retired\` and nothing reads it.\n` +
     `  ${AUDIT} --ledger --json   -> decompose_due = the count of rows whose state is SUPERSEDED or REGRESSED in an ACTIVE home (the \`decompose:\` number); roadmap_stale / path_drift come from the same payload's \`gaps\` and the map-currency bound (\`${EPR} flow report --bound map-currency-drift-ceiling --json\` -> contributingFolds).\n` +
@@ -132,7 +132,7 @@ while (round < ROUND_CAP) {
   log(`round ${round}: dispatching ${d.agentType} for "${which}" (highest-leverage drain).`)
   await agent(
     `${d.goal}\n\nYou are draining the unified memory-stasis budget toward 0; this is round ${round}. Use the deterministic tools ` +
-    `(\`${AUDIT} --ledger / --coverage / --focus / --stasis\`, \`${HEADLINE}\`, \`${EPR} flow project\`, ` +
+    `(\`${AUDIT} --ledger / --coverage / --focus / --stasis\`, \`${HEADLINE}\`, ` +
     `\`.epr-meta/elohim/lenses/prior-art/spec-coherence-index.py\`) per ` +
     `.epr-meta/elohim/lenses/LIFECYCLE.md, genesis/docs/PLACEMENT.md, and the compaction-loop spec ` +
     `(genesis/docs/superpowers/specs/2026-06-02-spec-plan-compaction-loop-design.md). Lower YOUR pressure number; how is your judgment. ` +
