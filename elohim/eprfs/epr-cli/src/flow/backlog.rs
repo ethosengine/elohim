@@ -7,10 +7,22 @@
 //! `atom_cid(PinnedRef { id: "backlog:<slug>", version: 1 })`, exactly as a station's intent is a
 //! function of `(habit, name)`. Rewording an item never moves its CID.
 //!
-//! A row is either a `## Row <N>` heading, or a table row whose first cell is a number in a table
-//! whose header's first cell is `#` or `Row`. A number that appears twice in one file names no
-//! row: neither occurrence is derived, as the station design derives neither of two lines that
-//! declare one name, and the reader reports it.
+//! A row is declared in one of three ways, and nothing else in a file is a row (design §2, as
+//! settled by the integration pass of 2026-12-12 over the 816 files at dev):
+//!
+//! - a heading `## Row <N>` followed by nothing or by a title separator (` —`, ` –`, ` -`, `:`,
+//!   `.`). `## Row <N>, delta …` and `## Row <N> detail …` add to row N and declare nothing;
+//! - a table row whose first cell is a number, in a table whose header's first cell is `Row`;
+//! - the same in a table whose header's first cell is `#`, only in a file the backlog directory
+//!   declares a row ledger, in its governance package
+//!   (`genesis/data/timeline/backlog/.epr-meta/timeline-backlog.ledgers.md`, [`LEDGERS_FILE`]). A
+//!   `#` column numbers measurements, chain links and call sites as often as it numbers work, and
+//!   an intent once minted is never withdrawn, so the directory says which files are ledgers.
+//!
+//! A heading that repeats a table row's number is that row's detail section, the same row. A
+//! number declared twice by headings, or twice by table rows, names no row: neither occurrence
+//! is derived, as the station design derives neither of two lines that declare one name, and the
+//! reader reports it. `CLUSTERS.md` is the directory's map (its `.epr-meta`) and not an item.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -18,7 +30,7 @@ use std::path::{Path, PathBuf};
 use cid::Cid;
 use elohim_epr_rea::{atom_cid, AgentRef, Intent, PinnedRef, ReaVerb, ResourceSpec};
 
-use super::FlowResult;
+use super::{FlowError, FlowResult};
 
 /// Where backlog files live, from the repository root.
 pub const BACKLOG_DIR: &str = "genesis/data/timeline/backlog";
@@ -26,6 +38,90 @@ pub const BACKLOG_DIR: &str = "genesis/data/timeline/backlog";
 pub const ITEM_TAG: &str = "backlog-item";
 /// Slot 0 of a row's `classified_as`.
 pub const ROW_TAG: &str = "backlog-row";
+/// The backlog directory's declaration of which files are row ledgers, beside its manifest.
+pub const LEDGERS_FILE: &str =
+    "genesis/data/timeline/backlog/.epr-meta/timeline-backlog.ledgers.md";
+/// The one format of [`LEDGERS_FILE`] this reader knows (`epr-ledgers-version`).
+pub const LEDGERS_VERSION: &str = "1";
+
+/// Which backlog files are row ledgers: file-name patterns, from [`LEDGERS_FILE`].
+#[derive(Debug, Clone, Default)]
+pub struct Ledgers {
+    patterns: Vec<glob::Pattern>,
+}
+
+impl Ledgers {
+    /// Patterns as written, for a declaration read from elsewhere (tests).
+    pub fn of(patterns: &[&str]) -> FlowResult<Self> {
+        let mut out = Vec::new();
+        for p in patterns {
+            out.push(glob::Pattern::new(p).map_err(|e| {
+                FlowError::InvalidArguments(format!("ledger pattern `{p}` is not a glob: {e}"))
+            })?);
+        }
+        Ok(Self { patterns: out })
+    }
+
+    /// Whether the file named `file_name` (`<slug>.md`) is declared a row ledger.
+    pub fn declares(&self, file_name: &str) -> bool {
+        self.patterns.iter().any(|p| p.matches(file_name))
+    }
+
+    /// Read [`LEDGERS_FILE`] under `root`. An absent file declares no ledger. A file this reader
+    /// cannot read as version 1 with a non-empty `ledgers:` list of file-name globs is refused by
+    /// name: reading every `#` table instead would mint rows no one declared, and they could not
+    /// be taken back.
+    pub fn load(root: &Path) -> FlowResult<Self> {
+        let path = root.join(LEDGERS_FILE);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e.into()),
+        };
+        let refuse = |why: String| FlowError::Read {
+            path: path.clone(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{why}; no row is read from a `#` table until it is fixed"),
+            ),
+        };
+        let fm = super::parse_frontmatter(&text);
+        match fm
+            .get("epr-ledgers-version")
+            .map(|v| v.trim().trim_matches('"'))
+        {
+            Some(LEDGERS_VERSION) => {}
+            Some(other) => {
+                return Err(refuse(format!(
+                    "`epr-ledgers-version: {other}` is not a format this reader knows; it knows \
+                     {LEDGERS_VERSION}"
+                )))
+            }
+            None => return Err(refuse("it has no `epr-ledgers-version`".into())),
+        }
+        if fm.get("ledgers").is_some() {
+            return Err(refuse(
+                "`ledgers:` must be a list of file-name globs, one `- <glob>` per line".into(),
+            ));
+        }
+        let patterns = fm.list("ledgers");
+        if patterns.is_empty() {
+            return Err(refuse("it declares no `ledgers:` list".into()));
+        }
+        for p in patterns {
+            if p.is_empty() || p.contains('/') || !p.ends_with(".md") {
+                return Err(refuse(format!(
+                    "ledger `{p}` is not a file-name glob ending in `.md` (no directory part)"
+                )));
+            }
+        }
+        let refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
+        Self::of(&refs).map_err(|e| refuse(e.to_string()))
+    }
+}
+/// Files in the backlog directory that are not items: `CLUSTERS.md` is the map of the cluster
+/// ledgers ("the map, never the content", the directory's `.epr-meta`).
+pub const NOT_ITEMS: [&str; 1] = ["CLUSTERS.md"];
 /// Who raises a backlog intent: the projector reading the tree, as `tool:decompose` raises a
 /// station's.
 pub const RAISED_BY: &str = "tool:backlog";
@@ -104,7 +200,11 @@ fn heading_row(line: &str) -> Option<u32> {
     let rest = line.strip_prefix("## Row ")?;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     let after = &rest[digits.len()..];
-    if digits.is_empty() || !(after.is_empty() || after.starts_with([' ', '—', '-', ':', '.'])) {
+    let declares = after.is_empty()
+        || [" —", " –", " -", "—", ":", "."]
+            .iter()
+            .any(|sep| after.starts_with(sep));
+    if digits.is_empty() || !declares {
         return None;
     }
     digits.parse().ok()
@@ -129,11 +229,14 @@ fn is_separator(line: &str) -> bool {
     })
 }
 
-/// Find the rows of a backlog file's text.
-pub fn rows(text: &str) -> Rows {
+/// Find the rows of a backlog file's text. `ledger` says whether the directory declares the file a
+/// row ledger ([`Ledgers`]): with it, a `#`-headed table is a ledger as a `Row`-headed one always
+/// is.
+pub fn rows(text: &str, ledger: bool) -> Rows {
     let lines: Vec<&str> = text.lines().collect();
-    let mut found: Vec<Row> = Vec::new();
-    // Whether the current table is a row ledger: its header's first cell is `#` or `Row`.
+    // Each declaration with whether it is a heading.
+    let mut found: Vec<(Row, bool)> = Vec::new();
+    // Whether the current table is a row ledger (see the module documentation).
     let mut ledger_table = false;
     let mut in_fence = false;
     for (i, line) in lines.iter().enumerate() {
@@ -145,11 +248,14 @@ pub fn rows(text: &str) -> Rows {
             continue;
         }
         if let Some(n) = heading_row(line) {
-            found.push(Row {
-                number: n,
-                line: i + 1,
-                text: line.to_string(),
-            });
+            found.push((
+                Row {
+                    number: n,
+                    line: i + 1,
+                    text: line.to_string(),
+                },
+                true,
+            ));
             continue;
         }
         let Some(c) = cells(line) else {
@@ -157,7 +263,11 @@ pub fn rows(text: &str) -> Rows {
             continue;
         };
         if lines.get(i + 1).is_some_and(|next| is_separator(next)) {
-            ledger_table = matches!(c.first().copied(), Some("#") | Some("Row"));
+            ledger_table = match c.first().copied() {
+                Some("Row") => true,
+                Some("#") => ledger,
+                _ => false,
+            };
             continue;
         }
         if !ledger_table || is_separator(line) {
@@ -168,27 +278,39 @@ pub fn rows(text: &str) -> Rows {
             .filter(|f| !f.is_empty() && f.chars().all(|ch| ch.is_ascii_digit()))
             .map(|f| f.parse::<u32>())
         {
-            found.push(Row {
-                number: n,
-                line: i + 1,
-                text: line.to_string(),
-            });
+            found.push((
+                Row {
+                    number: n,
+                    line: i + 1,
+                    text: line.to_string(),
+                },
+                false,
+            ));
         }
     }
-    let mut count: BTreeMap<u32, usize> = BTreeMap::new();
-    for r in &found {
-        *count.entry(r.number).or_default() += 1;
+    // Per number: how many headings and how many table rows declare it.
+    let mut count: BTreeMap<u32, (usize, usize)> = BTreeMap::new();
+    for (r, heading) in &found {
+        let entry = count.entry(r.number).or_default();
+        if *heading {
+            entry.0 += 1;
+        } else {
+            entry.1 += 1;
+        }
     }
     let duplicated: Vec<u32> = count
         .iter()
-        .filter(|(_, c)| **c > 1)
+        .filter(|(_, (h, t))| *h > 1 || *t > 1)
         .map(|(n, _)| *n)
         .collect();
-    found.retain(|r| count[&r.number] == 1);
-    Rows {
-        rows: found,
-        duplicated,
+    // One row per number, read at its first declaration in the file.
+    let mut rows: Vec<Row> = Vec::new();
+    for (r, _) in found {
+        if !duplicated.contains(&r.number) && !rows.iter().any(|seen| seen.number == r.number) {
+            rows.push(r);
+        }
     }
+    Rows { rows, duplicated }
 }
 
 /// One backlog file, read.
@@ -201,8 +323,10 @@ pub struct File {
     pub rows: Rows,
 }
 
-/// Every backlog file under the root, sorted by slug.
+/// Every backlog file under the root, sorted by slug, read against the directory's declared row
+/// ledgers. A ledgers declaration this reader cannot read refuses the whole read.
 pub fn files(root: &Path) -> FlowResult<Vec<File>> {
+    let ledgers = Ledgers::load(root)?;
     let dir = root.join(BACKLOG_DIR);
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Ok(Vec::new());
@@ -211,7 +335,12 @@ pub fn files(root: &Path) -> FlowResult<Vec<File>> {
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("md") {
+        if path.extension().and_then(|e| e.to_str()) != Some("md")
+            || path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| NOT_ITEMS.contains(&n))
+        {
             continue;
         }
         let Some(slug) = path
@@ -228,11 +357,12 @@ pub fn files(root: &Path) -> FlowResult<Vec<File>> {
             .get("status")
             .map(|s| s.trim().trim_matches('"').to_string())
             .filter(|s| !s.is_empty());
+        let ledger = ledgers.declares(&format!("{slug}.md"));
         out.push(File {
             slug,
             path,
             declared,
-            rows: rows(&text),
+            rows: rows(&text, ledger),
         });
     }
     out.sort_by(|a, b| a.slug.cmp(&b.slug));
@@ -265,26 +395,56 @@ pub struct Report {
     pub declared_files: BTreeMap<String, usize>,
     /// `<slug>: <number>` for every row number used more than once, which names no row.
     pub duplicated_rows: Vec<String>,
-    /// Whether the ledger could be read. When not, every state reads `unread` and nothing is
-    /// claimed about it.
+    /// Backlog intents in the ledger whose address this tree no longer declares (a row number now
+    /// used twice, a row or file removed): listed with their state, never dropped (design §5).
+    pub unaddressed: Vec<Unaddressed>,
+    /// `read`, `absent` (no ledger yet: nothing is claimed, so every item is `open`), or
+    /// `unreadable: <why>`, when every state reads `unread` and nothing is claimed about it.
     pub ledger: String,
+}
+
+/// A backlog intent of the ledger that no item of this tree carries.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Unaddressed {
+    pub address: String,
+    pub intent: String,
+    pub state: String,
+}
+
+/// Folded state -> count, and file `status:` -> count, over `items`.
+fn tally(items: &[Reading]) -> (BTreeMap<String, usize>, BTreeMap<String, usize>) {
+    let mut by_state: BTreeMap<String, usize> = BTreeMap::new();
+    let mut declared_files: BTreeMap<String, usize> = BTreeMap::new();
+    for item in items {
+        *by_state.entry(item.state.clone()).or_default() += 1;
+        if item.line.is_none() {
+            *declared_files
+                .entry(item.declared.clone().unwrap_or_else(|| "(none)".into()))
+                .or_default() += 1;
+        }
+    }
+    (by_state, declared_files)
+}
+
+/// The ledger's records, without creating a ledger that is absent (a read verb writes nothing).
+fn ledger_records(root: &Path) -> (Option<Vec<(Cid, elohim_epr_rea::FlowRecord)>>, String) {
+    use elohim_epr_rea::{FlowStore, SidecarFlowStore};
+    if !root.join(".eprfs/status/flows.jsonl").exists() {
+        return (Some(Vec::new()), "absent".to_string());
+    }
+    match SidecarFlowStore::open(root).and_then(|s| s.records()) {
+        Ok(r) => (Some(r), "read".to_string()),
+        Err(e) => (None, format!("unreadable: {e}")),
+    }
 }
 
 /// Read every backlog item and fold its state from this checkout's ledger.
 pub fn report(root: &Path) -> FlowResult<Report> {
-    use elohim_epr_rea::{FlowStore, SidecarFlowStore};
-    let (records, ledger) = match SidecarFlowStore::open(root).and_then(|s| s.records()) {
-        Ok(r) => (Some(r), "read".to_string()),
-        Err(e) => (None, format!("unreadable: {e}")),
-    };
+    let (records, ledger) = ledger_records(root);
     let mut items = Vec::new();
     let mut duplicated_rows = Vec::new();
-    let mut declared_files: BTreeMap<String, usize> = BTreeMap::new();
     for file in files(root)? {
         let rel = super::rel_to_root(root, &file.path);
-        *declared_files
-            .entry(file.declared.clone().unwrap_or_else(|| "(none)".into()))
-            .or_default() += 1;
         for n in &file.rows.duplicated {
             duplicated_rows.push(format!("{}: {n}", file.slug));
         }
@@ -313,21 +473,61 @@ pub fn report(root: &Path) -> FlowResult<Report> {
             });
         }
     }
-    let mut by_state: BTreeMap<String, usize> = BTreeMap::new();
-    for item in &items {
-        *by_state.entry(item.state.clone()).or_default() += 1;
+    let mut unaddressed = Vec::new();
+    if let Some(records) = &records {
+        let named: std::collections::BTreeSet<&str> =
+            items.iter().map(|i| i.intent.as_str()).collect();
+        let mut seen = std::collections::BTreeSet::new();
+        for (cid, record) in records {
+            let elohim_epr_rea::FlowRecord::Intent(intent) = record else {
+                continue;
+            };
+            let Some(address) = address_of(intent) else {
+                continue;
+            };
+            let id = cid.to_string();
+            if named.contains(id.as_str()) || !seen.insert(id.clone()) {
+                continue;
+            }
+            unaddressed.push(Unaddressed {
+                address: format!("backlog:{address}"),
+                state: super::reconciliation::station_state(root, records, cid).to_string(),
+                intent: id,
+            });
+        }
     }
+    let (by_state, declared_files) = tally(&items);
     Ok(Report {
         items,
         by_state,
         declared_files,
         duplicated_rows,
+        unaddressed,
         ledger,
     })
 }
 
 impl Report {
-    /// Print the summary, then every item whose fold is not `open` (or every item, with `all`).
+    /// The report narrowed to one address, every count taken over what remains (an item, or a
+    /// ledger intent the tree no longer declares). `None` when neither carries the address.
+    pub fn only(mut self, address: &str) -> Option<Report> {
+        self.items.retain(|r| r.address == address);
+        self.unaddressed.retain(|u| u.address == address);
+        if self.items.is_empty() && self.unaddressed.is_empty() {
+            return None;
+        }
+        let slug = parse_address(address).map(|(slug, _)| slug)?;
+        let row = parse_address(address).and_then(|(_, row)| row);
+        self.duplicated_rows
+            .retain(|d| row.is_none() && d.split_once(": ").is_some_and(|(s, _)| s == slug));
+        let (by_state, declared_files) = tally(&self.items);
+        self.by_state = by_state;
+        self.declared_files = declared_files;
+        Some(self)
+    }
+
+    /// Print the summary, then every item whose fold is not `open` (or every item, with `all`),
+    /// each with its declared text beside it, shown and never folded.
     pub fn render(&self, all: bool) {
         let files = self.items.iter().filter(|i| i.line.is_none()).count();
         println!(
@@ -352,6 +552,21 @@ impl Report {
                 self.duplicated_rows.join(", ")
             );
         }
+        if !self.unaddressed.is_empty() {
+            println!(
+                "  in the ledger, no longer declared by this tree ({}):",
+                self.unaddressed.len()
+            );
+            for u in &self.unaddressed {
+                println!("    {:26} {}", u.state, u.address);
+            }
+        }
+        if self.ledger.starts_with("unreadable") && !all {
+            println!(
+                "  the ledger could not be read, so no state is claimed; `--all` lists every item"
+            );
+            return;
+        }
         let shown: Vec<&Reading> = self
             .items
             .iter()
@@ -364,8 +579,21 @@ impl Report {
         for i in shown {
             let at = i.line.map_or(String::new(), |l| format!(":{l}"));
             println!("  {:26} {}  ({}{at})", i.state, i.address, i.path);
+            if let Some(declared) = &i.declared {
+                println!("    declared: {}", clip(declared, 96));
+            }
         }
     }
+}
+
+/// `text` cut to at most `max` characters, marked with `…` when cut.
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max - 1).collect();
+    out.push('…');
+    out
 }
 
 #[cfg(test)]
@@ -427,10 +655,10 @@ text
 
 ## Rowan is not a row
 
-| # | Item |
-|---|------|
-| 3 | three |
-| 4 | four |
+| Row | What | State |
+|---|---|---|
+| 3 | three | open |
+| 4 | four | open |
 
 | Step | Count |
 |---|---|
@@ -440,7 +668,7 @@ text
 ## Row 9 in a fence
 ```
 ";
-        let r = rows(text);
+        let r = rows(text, false);
         assert_eq!(
             r.rows.iter().map(|r| r.number).collect::<Vec<_>>(),
             vec![1, 2, 3, 4]
@@ -449,19 +677,195 @@ text
         assert!(r.duplicated.is_empty());
     }
 
+    /// The 18 measurement samples of `self-heal-alpha-ssr-post-bundle-swap-cold-fetch-stall` and
+    /// the 8 chain links of `security-html5-app-iframe-same-origin-reads-session-token`: a `#`
+    /// column in a file that does not declare a ledger numbers no rows.
+    #[test]
+    fn a_hash_table_is_a_ledger_only_where_the_file_declares_one() {
+        let text = "\
+| # | time (UTC) | `wall_ms` |
+|---|---|---|
+| 1 | 10:00 | 812 |
+| 2 | 10:01 | 790 |
+";
+        assert!(rows(text, false).rows.is_empty());
+        assert_eq!(
+            rows(text, true)
+                .rows
+                .iter()
+                .map(|r| r.number)
+                .collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+    }
+
+    /// `arch-frontend-bundle-seams-backlog`'s row 1 (table) and `## Row 1 detail — …`, and
+    /// `arch-device-recognition-backlog`'s table of 28 with `## Row 1 — …` to `## Row 22 — …`
+    /// sections: a heading that repeats a table row is that row, read at the table row.
+    #[test]
+    fn a_heading_that_repeats_a_table_row_is_the_same_row() {
+        let text = "\
+| # | Item |
+|---|---|
+| 1 | one |
+| 2 | two |
+| 3 | three |
+
+## Row 0 — a row of its own
+
+## Row 1 detail — candidate resolutions
+
+## Row 2 — two, in full
+
+## Row 3, delta (2026-11-21): an addition
+";
+        let r = rows(text, true);
+        assert!(r.duplicated.is_empty(), "{:?}", r.duplicated);
+        let numbers: Vec<u32> = r.rows.iter().map(|r| r.number).collect();
+        assert_eq!(numbers, vec![1, 2, 3, 0]);
+        assert_eq!(r.rows[0].line, 3, "row 1 reads at its table row");
+        assert_eq!(r.rows[1].text, "| 2 | two |");
+    }
+
+    /// `steward-device-arrival-open-items`' 79 addenda (`## Row 43, delta …`, `## Row 18,
+    /// addition …`) and `## Row 16 pickup agenda`: they add to a row and declare none.
+    #[test]
+    fn an_addendum_heading_declares_no_row() {
+        for line in [
+            "## Row 43, delta (2026-11-21): ruled, built",
+            "## Row 16 pickup agenda (brainstorm handoff)",
+            "## Row 1 detail — candidate resolutions",
+            "## Rows 3 and 4",
+        ] {
+            assert_eq!(heading_row(line), None, "{line}");
+        }
+        for (line, n) in [
+            ("## Row 224 — lane-ready", 224),
+            ("## Row 7", 7),
+            ("## Row 2: second", 2),
+            ("## Row 5 - five", 5),
+            ("## Row 6. six", 6),
+        ] {
+            assert_eq!(heading_row(line), Some(n), "{line}");
+        }
+    }
+
     #[test]
     fn a_number_used_twice_names_no_row() {
         let text = "## Row 1 — a\n\n## Row 1 — b\n\n## Row 2 — c\n";
-        let r = rows(text);
+        let r = rows(text, false);
+        assert_eq!(r.rows.iter().map(|r| r.number).collect::<Vec<_>>(), vec![2]);
+        assert_eq!(r.duplicated, vec![1]);
+        // Two ledger tables of one file numbered from 1 each (the algedonic cluster's case).
+        let tables = "\
+| # | Item |
+|---|---|
+| 1 | a |
+| 2 | b |
+
+| # | Item |
+|---|---|
+| 1 | c |
+";
+        let r = rows(tables, true);
         assert_eq!(r.rows.iter().map(|r| r.number).collect::<Vec<_>>(), vec![2]);
         assert_eq!(r.duplicated, vec![1]);
     }
 
+    /// Rewording a row, its declared status included, leaves its number and so its intent: read
+    /// through [`files`], as the projector and the reader do.
     #[test]
     fn rewording_a_row_does_not_move_its_cid() {
-        let before = rows("## Row 7 — old words\n");
-        let after = rows("## Row 7 — new words, reworded (LANDED)\n");
-        let cid = |r: &Rows| intent_for("s", Some(r.rows[0].number)).unwrap().0;
-        assert_eq!(cid(&before), cid(&after));
+        let dir = tempfile::tempdir().unwrap();
+        let backlog = dir.path().join(BACKLOG_DIR);
+        std::fs::create_dir_all(&backlog).unwrap();
+        let read = |body: &str| {
+            std::fs::write(backlog.join("s.md"), body).unwrap();
+            let file = files(dir.path()).unwrap().remove(0);
+            let row = file.rows.rows[0].clone();
+            (
+                row.number,
+                intent_for(&file.slug, Some(row.number)).unwrap().0,
+            )
+        };
+        let before = read("## Row 7 — old words (OPEN)\n");
+        let after = read("# moved down\n\n## Row 7 — new words, reworded (LANDED)\n");
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn the_map_is_not_an_item() {
+        let dir = tempfile::tempdir().unwrap();
+        let backlog = dir.path().join(BACKLOG_DIR);
+        std::fs::create_dir_all(&backlog).unwrap();
+        std::fs::write(
+            backlog.join("CLUSTERS.md"),
+            "| # | x |\n|---|---|\n| 1 | y |\n",
+        )
+        .unwrap();
+        std::fs::write(backlog.join("a.md"), "---\nstatus: backlog\n---\n").unwrap();
+        let slugs: Vec<String> = files(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|f| f.slug)
+            .collect();
+        assert_eq!(slugs, vec!["a".to_string()]);
+    }
+
+    fn with_ledgers(atom: Option<&str>) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(BACKLOG_DIR).join(".epr-meta")).unwrap();
+        if let Some(atom) = atom {
+            std::fs::write(dir.path().join(LEDGERS_FILE), atom).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn the_ledger_set_is_read_from_the_directory_declaration() {
+        let dir = with_ledgers(Some(
+            "---\nepr-ledgers-version: 1\nledgers:\n  - \"*-backlog.md\"\n  - named.md\n---\n# why\n",
+        ));
+        let ledgers = Ledgers::load(dir.path()).unwrap();
+        assert!(ledgers.declares("arch-x-backlog.md"));
+        assert!(ledgers.declares("named.md"));
+        assert!(!ledgers.declares("self-heal-samples.md"));
+        // No declaration: no file is a ledger, and `Row` tables and headings still read.
+        let none = Ledgers::load(with_ledgers(None).path()).unwrap();
+        assert!(!none.declares("arch-x-backlog.md"));
+    }
+
+    /// An unknown format or a malformed list is refused by name, never read as "every `#` table".
+    #[test]
+    fn a_ledgers_declaration_this_reader_cannot_read_is_refused_by_name() {
+        for (atom, says) in [
+            (
+                "---\nepr-ledgers-version: 2\nledgers:\n  - a.md\n---\n",
+                "`epr-ledgers-version: 2` is not a format this reader knows",
+            ),
+            ("---\nledgers:\n  - a.md\n---\n", "no `epr-ledgers-version`"),
+            (
+                "---\nepr-ledgers-version: 1\nledgers: \"*-backlog.md\"\n---\n",
+                "must be a list",
+            ),
+            (
+                "---\nepr-ledgers-version: 1\n---\n",
+                "declares no `ledgers:` list",
+            ),
+            (
+                "---\nepr-ledgers-version: 1\nledgers:\n  - sub/a.md\n---\n",
+                "not a file-name glob",
+            ),
+            (
+                "---\nepr-ledgers-version: 1\nledgers:\n  - \"[.md\"\n---\n",
+                "not a glob",
+            ),
+        ] {
+            let dir = with_ledgers(Some(atom));
+            let err = Ledgers::load(dir.path()).unwrap_err().to_string();
+            assert!(err.contains(LEDGERS_FILE), "{err}");
+            assert!(err.contains(says), "{atom}: {err}");
+            assert!(files(dir.path()).is_err(), "the whole read refuses");
+        }
     }
 }

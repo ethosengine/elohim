@@ -42,10 +42,12 @@ through one function from the first day.
   Verify: the CIDs of section 2's worked example are pinned by test; a second run stages nothing new;
   rewording a row leaves its CID.
 
-- [ ] **BL-read** — `epr flow context backlog:<slug>[/row-<N>]` and `epr flow report backlog` read items by folded state
+- [ ] **BL-read** — `epr flow backlog [--all] [--item backlog:<slug>[/row-<N>]]` reads items by folded state
 
   Verify: on dev, the report lists every open item once, groups by fold state, and prints the
-  `declared:` text beside it.
+  `declared:` text beside it. `backlog` is the verb family §5 of the design already names for
+  `backlog check`; `epr flow context backlog:<slug>` follows once station landing 6's context
+  order has landed.
 
 - [ ] **BL-check** — `epr flow backlog check` refuses a reused row number and a removed slug that has commitments, from the preflight
 
@@ -58,7 +60,7 @@ through one function from the first day.
 
 - [ ] **BL-catalog** — every open backlog item is placed under a habit or marked as wanting one, with the steward's rulings
 
-  Verify: `epr flow report backlog --unplaced` reads zero or lists only items the steward left
+  Verify: `epr flow backlog --unplaced` reads zero or lists only items the steward left
   unplaced on purpose.
 
 - [ ] **BL-board** — avodah's declared view renders the backlog fold as a board with habits as swimlanes
@@ -78,3 +80,17 @@ through one function from the first day.
   `Satisfies:` yet, and finds 30 row numbers used twice in four ledgers
   (`arch-device-recognition-backlog` numbers both headings and table rows 1 to 22), which name no
   row until renumbered. 37 spellings of `status:` across the files, shown and never folded.
+- 2026-12-12: integration pass onto dev `3d03d883ec`. The row rule is settled (design §2): a `#`
+  table is a ledger only in a file the backlog directory declares one, in
+  `backlog/.epr-meta/timeline-backlog.ledgers.md` (`*-backlog.md` and four named files: the
+  algedonic cluster and three files whose rows are cited by number); a heading that repeats a
+  table row is that row, and an addendum heading declares nothing. The declaration is the
+  directory's, not each file's frontmatter, because the ledgers have many authors and change
+  daily (coordinator's ruling); the directory's `.epr-meta` took the package form for it, in a
+  commit of its own that changes nothing the resolver reads.
+  Over dev: 1,430 items (815 files, 615 rows), 6 numbers used twice, all in the algedonic cluster,
+  whose two tables both count from 1. The 30 of the first rule fall to 6; 18 samples, 8 chain links
+  and `CLUSTERS.md` are no longer items. The reader lists ledger intents the tree no longer
+  declares, narrows its counts with `--item`, prints each item's declared text, and creates no
+  ledger. BL-fold is the branch's last commit, held for the next deliberate fleet roll; until then
+  `reconciliation.rs` keeps its own copy of the rule.

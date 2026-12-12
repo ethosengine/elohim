@@ -992,12 +992,11 @@ pub fn adopt_gap_items(root: &Path, source: &Path) -> FlowResult<AdoptSummary> {
     Ok(summary)
 }
 
-/// Every declared station → its Intent (station-identity design §4, §8).
+/// Every backlog file and every declared ledger row → its Intent (design 2026-12-12 §2).
 ///
-/// The intent is a pure function of `(habit, name)`, so a re-run, an edit anywhere else in the plan,
-/// a tick or a move to `held/` re-stages the same CID and the dedupe in [`project`] appends nothing.
-/// No commitment is minted for a ticked station: a tool may raise an intent, never a promise (D7).
-/// A colliding or unplaceable line mints no station; `epr flow context` names it.
+/// The intent is a function of the file's slug and the row's number only, so rewording an item,
+/// or a re-run, re-stages the same CID and the dedupe in [`project`] appends nothing. No document
+/// is edited, and a row number declared twice in one file stages neither occurrence.
 fn derive_backlog(root: &Path, deriv: &mut Derivation) -> FlowResult<()> {
     for file in crate::flow::backlog::files(root)? {
         let head = crate::flow::backlog::head(&file.slug)?;
@@ -1018,6 +1017,12 @@ fn derive_backlog(root: &Path, deriv: &mut Derivation) -> FlowResult<()> {
     Ok(())
 }
 
+/// Every declared station → its Intent (station-identity design §4, §8).
+///
+/// The intent is a pure function of `(habit, name)`, so a re-run, an edit anywhere else in the plan,
+/// a tick or a move to `held/` re-stages the same CID and the dedupe in [`project`] appends nothing.
+/// No commitment is minted for a ticked station: a tool may raise an intent, never a promise (D7).
+/// A colliding or unplaceable line mints no station; `epr flow context` names it.
 fn derive_stations(
     declared: &crate::flow::stations::Declared,
     deriv: &mut Derivation,

@@ -3307,16 +3307,6 @@ fn resolve_session_origin(
     (from_env, inferred)
 }
 
-/// `epr flow stocks` — the only leg whose EXIT CODE is a verdict rather than a status.
-///
-/// Two things about the argument handling are deliberate. First, `--window` and `--per` are
-/// **refused when absent** rather than defaulted: `Window` declares its denominator on purpose
-/// (`stock.rs:70-73`), and any default this leg invented would either be a wall-clock read — on
-/// a path whose whole discipline is history-derived time — or a hidden claim about what counts
-/// as "now". Second, `--check` is the only flag that can make this leg exit non-zero, and when
-/// it does, it does so **fail-closed**: a refused fold, an empty window, or a filling stock all
-/// exit non-zero, because "we cannot see the drain" and "the drain is adequate" must never share
-/// an exit code.
 /// `epr flow backlog [--all] [--item backlog:<slug>[/row-<N>]] [--json]` — every backlog item and
 /// ledger row with the state the card fold reads from this checkout's ledger (design 2026-12-12).
 /// The declared `status:` is printed beside it and never folded.
@@ -3354,12 +3344,12 @@ fn run_backlog(args: &[String]) -> FlowResult<ExitCode> {
     }
     let mut report = backlog::report(&opts.root)?;
     if let Some(address) = &item {
-        report.items.retain(|r| &r.address == address);
-        if report.items.is_empty() {
-            return Err(FlowError::InvalidArguments(format!(
-                "no backlog item `{address}` in this tree"
-            )));
-        }
+        // Every count is taken over the one item, not the whole tree (review S4).
+        report = report.only(address).ok_or_else(|| {
+            FlowError::InvalidArguments(format!(
+                "no backlog item `{address}` in this tree or its ledger"
+            ))
+        })?;
         all = true;
     }
     if opts.json {
@@ -3370,6 +3360,16 @@ fn run_backlog(args: &[String]) -> FlowResult<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `epr flow stocks` — the only leg whose EXIT CODE is a verdict rather than a status.
+///
+/// Two things about the argument handling are deliberate. First, `--window` and `--per` are
+/// **refused when absent** rather than defaulted: `Window` declares its denominator on purpose
+/// (`stock.rs:70-73`), and any default this leg invented would either be a wall-clock read — on
+/// a path whose whole discipline is history-derived time — or a hidden claim about what counts
+/// as "now". Second, `--check` is the only flag that can make this leg exit non-zero, and when
+/// it does, it does so **fail-closed**: a refused fold, an empty window, or a filling stock all
+/// exit non-zero, because "we cannot see the drain" and "the drain is adequate" must never share
+/// an exit code.
 fn run_stocks(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, rest) = parse_global(args)?;
     let check = rest.iter().any(|a| a == "--check");

@@ -61,12 +61,32 @@ never of its text.
 | Work done | `FlowEvent` from `epr flow fulfill`, then acceptance | unchanged |
 
 A row ledger is itself an item as well as the holder of its rows, so its own status can be
-answered. A row is a `## Row <N>` heading, or a table row whose first cell is a number in a table
-whose header's first cell is `#` or `Row`; headings inside a code fence are not rows. A number used
-twice in one file names no row, and neither occurrence is derived. `action` is `Produce` and `raised_by` is `tool:backlog`, as stations use `tool:decompose`. `<slug>`
-is the file name without `.md`; the frontmatter `id` is not used because 36 open files have none
-and the slug is what rows are cited by. No type is added to `elohim/epr-rea` and none is changed:
-`Commitment.satisfies` is already a list.
+answered. A row is declared in one of three ways, and nothing else in a file is a row:
+
+- a heading `## Row <N>` followed by nothing or a title separator (` —`, ` –`, ` -`, `:`, `.`).
+  An addendum such as `## Row <N>, delta …` or `## Row <N> detail …` adds to row N and declares
+  nothing;
+- a table row whose first cell is a number, in a table whose header's first cell is `Row`;
+- the same in a table whose header's first cell is `#`, only in a file the backlog directory
+  declares a row ledger, in its governance package:
+  `genesis/data/timeline/backlog/.epr-meta/timeline-backlog.ledgers.md`, a list of file-name globs
+  (`epr-ledgers-version: 1`) whose body says why each entry is there. A reader that cannot read
+  that declaration refuses by name, and reads no `#` table.
+
+A `#` column numbers measurement samples, the links of an attack chain and call sites as often as
+it numbers work, and an intent once minted is never withdrawn, so the directory says which files
+are ledgers: an undeclared row can be minted later, a false row cannot be taken back. The
+declaration sits in the directory's governance and not in each file's frontmatter, because the
+ledgers belong to many authors and change daily, and §7a already gives a backlog directory its
+own `.epr-meta` declarations. A heading that repeats a
+table row's number is that row's detail section and the same row, read at its first declaration.
+A number declared twice by headings, or twice by table rows, names no row, and neither occurrence
+is derived. Headings inside a code fence are not rows. `CLUSTERS.md` is the directory's map
+(its `.epr-meta`: "the map, never the content") and not an item. `action` is `Produce` and
+`raised_by` is `tool:backlog`, as stations use `tool:decompose`. `<slug>` is the file name without
+`.md`; the frontmatter `id` is not used because 36 open files have none and the slug is what rows
+are cited by. No record type is added to `elohim/epr-rea` and none is changed: `Commitment.satisfies`
+is already a list (the fold of §6 adds functions and a judge trait, not records).
 
 **Worked example.** Computed with `elohim-epr-rea` at `1db0d186` from a throwaway example, twice,
 with the same bytes:
@@ -94,9 +114,13 @@ Entries are `backlog:<slug>` or `backlog:<slug>/row-<N>`, separated by commas. L
 `Satisfies:` is outside the `ProcessSpec` and outside the wording digest: it says what the work is
 for, not what was promised. Adding the paragraph to the grammar is a change to the file format, so
 it is `epr-stations-version: 2`; a file at version 1 reads exactly as today. `epr flow claim`
-copies each entry's intent CID into the commitment's `satisfies` after the station's own. A station
-born by a split or merge (station design §7) starts with no `Satisfies:` of its own; the lineage
-verbs copy the predecessor's entries into each child, and the author removes what does not apply.
+copies each entry's intent CID into the commitment's `satisfies` after the station's own. A rename
+carries the paragraph with the station's block, as it carries every paragraph but `Was:`. A station
+born by a split or merge (station design §7) starts with no `Satisfies:` of its own: the lineage
+verbs write each child as `add` writes one, and the author adds the entries that apply. The
+predecessor's claims stay in the ledger and keep the item's state until a child's claim is newer.
+A retired station takes none. The verbs' exact check of what they wrote (lineage L9) learns the
+paragraph with the version-2 reader.
 
 ## 4. State, and what is not imported
 
@@ -115,7 +139,9 @@ else changes its state.
 - **A slug is used once.** A backlog file removed while an intent on its head has a commitment is
   refused; it is moved to a closed state instead.
 
-Both are called from the pre-push preflight beside `doc-cut`, as the station check is.
+Both are called from the pre-push preflight beside `doc-cut`, as the station check is. Until they
+are, `epr flow backlog` lists every backlog intent in the ledger whose address the tree no longer
+declares, with its state, so a claimed row whose number is reused does not vanish from the report.
 
 ## 6. Primitives first
 
@@ -186,7 +212,8 @@ its next work from the records, not from a person's memory of which backlog file
 - **Identity**: a slug head (`backlog:<slug>`, `<slug>/row-<N>`), justified as a station address
   is: the item must be nameable across every rewording, and commits already name it that way.
 - **Head-plane cost**: about 1,700 intents once (760 open files and about 940 rows), then a few a
-  week. No DHT head.
+  week. Under the row rule of §2, at dev `3d03d883ec` with the ledgers declaration of
+  `*-backlog.md` and four named files: 1,430 intents (815 files, 615 rows). No DHT head.
 - **Zome, DNA hash, route**: none.
 
 ## 9. For the steward
