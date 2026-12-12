@@ -19,7 +19,7 @@ import { filterChanged } from './ci-ignore.mjs';
 import { COST_FIELDS, classifyFailure, recordCycle, subjectFor } from './gate-cycle.mjs';
 import { CI_BRANCH_PATTERN, costOf, deferDecision, formatExpectation, readCycleUnion } from './gate-cost.mjs';
 import {
-  ageOf, attestedOutputParses, buildRefBinOf, deviceRoot, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
+  ageOf, attestedOutputParses, buildRefBinOf, computedBinding, deviceRoot, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
   selfAgentId, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
   deviceEprRow,
 } from './gate-evidence.mjs';
@@ -253,7 +253,7 @@ export function projectsForChanges(root, changedFiles, opts = {}) {
  */
 export function decideReuse(project, evidence, reuseContext, {
   root = ROOT, env = process.env, spawn = spawnSync, observe = null,
-  carryAdmit = carryAdmitMode(env), admitSibling = null, admitOwn = null,
+  carryAdmit = carryAdmitMode(env), admitSibling = null, admitOwn = null, expectDerivation = null,
 } = {}) {
   let candidates = [];
   let governance = { changed: false };
@@ -274,6 +274,9 @@ export function decideReuse(project, evidence, reuseContext, {
     // only when governance did not change.
     admitCandidate: candidate => candidate.source === 'sibling' && (candidate.success !== true || !governance.changed),
     governanceWhy: governance.changed ? governance.why : null,
+    // A typed sibling row is bound to this gate's own derivation key, asked for at most once and
+    // only when such a row is a candidate (F1r consumer; computedBinding in gate-evidence.mjs).
+    bindDerivation: candidate => computedBinding(candidate, expectDerivation ? expectDerivation() : null),
   });
   if (decision.reuse && decision.independence === 'sibling') {
     return admitGreen(project, evidence, decision, {
@@ -2233,8 +2236,33 @@ export function runProject(project, printOnly, namesOnly, {
   };
   const admitSibling = asker(false);
   const admitOwn = asker(true);
+  // What this device's own native Task for this gate would be keyed on: the pair a sibling's signed
+  // derivation must name before it stands in as Computed. Asked only when a typed row is a
+  // candidate, once; it prepares a Task spec (a source view and `ark task spec`) and runs nothing.
+  let expectedDerivation;
+  const expectDerivation = () => {
+    if (expectedDerivation !== undefined) return expectedDerivation;
+    if (!taskOn || sourceViewMode(env) !== 'on') {
+      expectedDerivation = { why: 'this gate does not run as a native source-view Task here' };
+      return expectedDerivation;
+    }
+    try {
+      const prepared = prepareTask(project, {
+        root, env, childEnv: {}, args, evidence, spawn, device: selfId, write: () => {},
+        reuse: { mode: null, enabled: false, selfId: null, dirty: evidence.dirty ?? null, commit: gateCommit },
+      });
+      const pair = prepared?.derivation;
+      expectedDerivation = prepared?.why ? { why: prepared.why }
+        : prepared?.nativeRun && typeof pair?.method === 'string' && typeof pair?.input === 'string'
+          ? { method: pair.method, input: pair.input }
+          : { why: 'the prepared Task is not a native source-view Task' };
+    } catch (error) {
+      expectedDerivation = { why: String(error?.message || error) };
+    }
+    return expectedDerivation;
+  };
   const decision = decideReuse(project, evidence, reuseContext, {
-    root, env, spawn, carryAdmit, admitSibling, admitOwn, ...((gradeOn || fenceScopeOn)
+    root, env, spawn, carryAdmit, admitSibling, admitOwn, expectDerivation, ...((gradeOn || fenceScopeOn)
       ? { observe: read => { observedSiblings = read; } } : {}),
   });
   // The reason a reuse was declined, said the moment it is decided and under the evidence line's
@@ -2413,8 +2441,10 @@ export function runProject(project, printOnly, namesOnly, {
   if (decision.reuse) {
     const row = decision.row;
     const sibling = decision.independence === 'sibling';
+    const computed = sibling && decision.basis === 'computed';
     const signer = sibling
-      ? `signer sibling ${shortDid(row.device)}, independence: sibling`
+      ? `signer sibling ${shortDid(row.device)}, independence: sibling${computed
+        ? `, basis: Computed (${row.derivation.signerBinding}, output ${String(row.derivation.output).slice(0, 16)}…)` : ''}`
       : 'signer this workspace';
     // A sibling row's `at` is the author time of the HEAD of the checkout `epr flow note` wrote
     // from (the device's main checkout), not a clock reading, so no age is derived from it; the
@@ -2423,6 +2453,8 @@ export function runProject(project, printOnly, namesOnly, {
       ? `in ${Math.round(Number(row.seconds) || 0)} s on the sibling`
       : ageOf(row.attestation.builtAt);
     write(`[gate] ${project.name} reused: green ${when} at ${String(row.commit).slice(0, 9)} (${signer})\n`);
+    // The draw is recorded once the reuse is decided and said; it is never a gate.
+    if (computed && recording) emitGateUse(project, evidence.key, { row, commit: gateCommit, root, env, spawn, warn: write });
     const seconds = Number(clock() - started) / 1e9;
     if (recordCycleTime) recordCycle(project, seconds, 0, {
       ...cycleEnv, GATE_RUN_KIND: sibling ? 'sibling-reused' : 'reused',

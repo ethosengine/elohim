@@ -689,3 +689,18 @@ side.
   and contextual-authority designs that would supply it failed review. F6 cannot start until standing
   is redrafted. That redraft is a Claude-ruled integrity design.
 - **The sibling device has been silent about 30 h** (`epr peer status`). F1r needs both workspaces up.
+- **A crossed record's place in its sender's channel cannot be checked after the fold** (found
+  building F1r's consumer, 2026-12-12). The fold verifies the spine when a head arrives
+  (`eprfs-peer/src/proof.rs`) and keeps the sequence, root CID, acknowledgements and counters in
+  `heads.json`. It keeps no head signature and no channel tree nodes. So F1r's reader names a
+  Produce's sender from the `via:` slot the fold added, and a process that can write this device's
+  flows sidecar can forge that slot (`epr flow note --env` cannot). What the reader does check with
+  nothing but the record: Brit's signature over the derivation note, that the note's `computedBy` and
+  the record's one `env:agentId` are that signer, and that the signed output tree is the one the
+  crossed `result.json` bytes make. Brit's signer is a different key from the device's channel key,
+  so the reader reports `signerBinding: channel-claim`; a signed binding of signer to device is
+  F6's. The missing node, between "a sibling's typed Produce is folded here" and "a reader verifies
+  that Produce offline": the fold keeps, for each crossed record, the signed head it arrived under
+  and the record's inclusion proof, and `epr peer verdicts` checks both. Probe: a `via:` slot forged
+  in a copy of the flows sidecar is refused by the reader. Current state: not built; F1r is
+  delivered without it, and says so on the station's evidence.

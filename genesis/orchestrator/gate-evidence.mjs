@@ -1147,9 +1147,56 @@ export function attestedOutputParses(row) {
   return length !== null && length > 0 && bytes.length - at === length;
 }
 
-/** A green older than a red is not a reusable verdict, even if the report shows it. */
+/** A sibling row that makes a typed claim: `epr peer verdicts` verified it or refused it by name. */
+export function typedCandidate(candidate) {
+  return candidate?.derivation != null || candidate?.derivationRefused != null;
+}
+
+/**
+ * Whether a typed sibling row stands in as a Computed verdict for THIS gate (station F1r, consumer
+ * half). `epr peer verdicts` has already checked what the record proves by itself (the signed
+ * note, its signer, the output tree made from the exact result bytes); this binds it to the gate:
+ * the signed key is the method and projected input this device's own Task would be keyed on
+ * (`expected`, from gate-task.mjs prepareTask; `{ why }` when it has none), and the signed result
+ * is the full keyed pass on the commit the row names, the reading gate_produce.rs made before it
+ * wrote the record. Returns `{ ok: true }` or `{ ok: false, why }`; a row that is not bound is a
+ * miss for that row and is never read again as an unsigned success.
+ */
+export function computedBinding(candidate, expected) {
+  if (candidate?.derivationRefused != null) return { ok: false, why: `derivation refused: ${candidate.derivationRefused}` };
+  const derivation = candidate?.derivation;
+  if (!derivation || typeof derivation !== 'object') return { ok: false, why: 'no derivation on the row' };
+  if (derivation.basis !== 'computed') return { ok: false, why: `basis ${derivation.basis} is not computed` };
+  if (derivation.deterministic !== true) return { ok: false, why: 'the record is not deterministic' };
+  if (derivation.inputForm !== 'projected') return { ok: false, why: `input form ${derivation.inputForm} is not projected` };
+  if (derivation.signerBinding !== 'device-key' && derivation.signerBinding !== 'channel-claim') {
+    return { ok: false, why: `signer binding ${derivation.signerBinding} is not one this reader knows` };
+  }
+  const result = derivation.result;
+  if (!result || typeof result !== 'object' || result.v !== 1 || result.verdict !== 'pass'
+    || result.full !== true || result.bytes !== 'key' || result.commit !== candidate.commit) {
+    return { ok: false, why: 'the signed result is not a full keyed pass on the row\'s commit' };
+  }
+  if (!expected || typeof expected.method !== 'string' || typeof expected.input !== 'string') {
+    return { ok: false, why: `no local derivation to compare (${expected?.why || 'this gate has no native Task here'})` };
+  }
+  if (derivation.method !== expected.method) return { ok: false, why: `method differs (sibling ${String(derivation.method).slice(0, 16)}…, here ${expected.method.slice(0, 16)}…)` };
+  if (derivation.input !== expected.input) return { ok: false, why: `input differs (sibling ${String(derivation.input).slice(0, 16)}…, here ${expected.input.slice(0, 16)}…)` };
+  return { ok: true };
+}
+
+/**
+ * A green older than a red is not a reusable verdict, even if the report shows it.
+ *
+ * Sibling rows come in two kinds. A legacy row keeps the policy it had. A typed row (a Produce
+ * with a signed derivation) is reused only when `bindDerivation(row)` answers `{ ok: true }`, and
+ * the decision then says `basis: 'computed'`. A typed row the native reader refused is a miss for
+ * the closure with its cause; one that is not bound to this gate is skipped with its cause. Neither
+ * is ever reused as if it were a legacy row.
+ */
 export function reusableHit(evidence, {
   selfId, enabled, mode, selectorCheck, candidates = [], admitCandidate = () => false, governanceWhy = null,
+  bindDerivation = candidate => computedBinding(candidate, null),
 }) {
   if (mode !== 'reuse') return { reuse: false, why: 'report-only' };
   if (!enabled) return { reuse: false, why: 'project not enabled for reuse' };
@@ -1191,10 +1238,30 @@ export function reusableHit(evidence, {
     return { reuse: false, why: 'local attestation is red' };
   }
   if (evidence.dirty !== false) return { reuse: false, why: evidence.dirty === true ? 'declared inputs dirty' : 'working tree state unknown' };
-  const candidate = siblings[0];
+  const refused = siblings.find(candidate => candidate.derivationRefused != null);
+  if (refused) return { reuse: false, why: `sibling derivation refused: ${refused.derivationRefused}` };
+  let candidate = null;
+  let basis = null;
+  let unbound = null;
+  for (const typed of siblings.filter(typedCandidate)) {
+    let bound;
+    try {
+      bound = bindDerivation(typed);
+    } catch (error) {
+      bound = { ok: false, why: `binding unreadable (${String(error?.message || error)})` };
+    }
+    if (bound?.ok === true) {
+      candidate = typed;
+      basis = 'computed';
+      break;
+    }
+    unbound ||= bound?.why || 'not bound';
+  }
+  candidate ||= siblings.find(row => !typedCandidate(row)) || null;
+  if (!candidate) return { reuse: false, why: `sibling computed verdict not bound to this gate: ${unbound}` };
   const selected = selectorCheck(candidate.commit);
   if (!selected.ok) return { reuse: false, why: selected.message };
-  return { reuse: true, row: candidate, independence: 'sibling' };
+  return { reuse: true, row: candidate, independence: 'sibling', ...(basis ? { basis } : {}) };
 }
 
 /**
@@ -1596,6 +1663,42 @@ export function recordEvidence(project, key, { success, seconds, cost, commit, b
   return refusal
     ? { ...r, status: 1, refused: refusal.kind, stderr: `expected refusal (${refusal.kind}), not a failure: ${refusal.line}` }
     : r;
+}
+
+/**
+ * Record one draw on a sibling's verified Produce (station F1r, consumer half): after a gate
+ * reused a Computed sibling verdict, the device's head epr writes a `Use` event naming the
+ * original Produce. `epr flow gate-use` finds and judges the folded record itself; only the
+ * Produce's CID, the gate, its closure and the commit gated here are handed to it. Never a gate:
+ * a refusal, an epr that predates the verb, a timeout or a throw is one line and `null`. Returns
+ * the Use record's CID when it was written.
+ */
+export function emitGateUse(project, key, {
+  row, commit, root, env = process.env, spawn = spawnSync, warn = line => process.stderr.write(line),
+}) {
+  const said = why => {
+    warn(`[gate] ${project.name} Use not recorded: ${why}\n`);
+    return null;
+  };
+  try {
+    const produce = row?.derivation?.produce;
+    if (typeof produce !== 'string' || !produce) return said('the reused row names no Produce');
+    const device = deviceRoot(root, spawn);
+    const sha = gitRead(root, ['rev-parse', '--verify', `${commit}^{commit}`], spawn)?.trim();
+    if (!sha) return said(`commit ${commit} does not resolve`);
+    const used = spawn(deviceEpr({ env }), ['flow', 'gate-use', '--root', device], {
+      cwd: device, encoding: 'utf8', timeout: 30_000,
+      input: JSON.stringify({ produce, project: project.name, closure: key, commit: sha }),
+    });
+    if (used?.status === 0 && String(used.stdout || '').trim()) {
+      const cid = String(used.stdout).trim().split('\n').pop();
+      warn(`[gate] ${project.name} Use ${cid} (of Produce ${produce})\n`);
+      return cid;
+    }
+    return said(used?.error?.message || String(used?.stderr || '').trim().split('\n')[0] || `gate-use exit ${used?.status}`);
+  } catch (error) {
+    return said(String(error?.message || error));
+  }
 }
 
 function buildPutIdentity(stdout) {

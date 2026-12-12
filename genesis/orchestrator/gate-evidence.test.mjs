@@ -29,6 +29,9 @@ import {
   attestationStep,
   attestedOutputParses,
   carryExecutionEnv,
+  computedBinding,
+  emitGateUse,
+  typedCandidate,
   closureKey,
   describeEvidence,
   deviceRoot,
@@ -1630,6 +1633,147 @@ test('a selector-changing sibling commit forces a run', () => {
 
 const modifiedFileDiff = path => `:100644 100644 ${'1'.repeat(40)} ${'2'.repeat(40)} M\0${path}\0`;
 
+// F1r consumer: a typed sibling row (a Produce with a signed derivation, as `epr peer verdicts`
+// prints it after its own checks) and what this device's own Task would be keyed on.
+const expectedPair = { method: 'bafyreimethod0000000000000000', input: 'bafyreiinput00000000000000000' };
+const typedGreen = {
+  ...siblingGreen, commit: 'typedcommit1', agentId: 'ab'.repeat(32),
+  derivation: {
+    produce: 'bafyreiproduce000000000000000', output: 'bafyreioutput0000000000000000',
+    method: expectedPair.method, input: expectedPair.input, inputForm: 'projected',
+    note: 'bafyreinote00000000000000000000', signer: `ed01${'ab'.repeat(32)}`, signerBinding: 'channel-claim',
+    basis: 'computed', deterministic: true,
+    result: { v: 1, commit: 'typedcommit1', bytes: 'key', full: true, verdict: 'pass', findings: [] },
+  },
+};
+const withDerivation = change => ({ ...typedGreen, derivation: { ...typedGreen.derivation, ...change } });
+const withResult = change => withDerivation({ result: { ...typedGreen.derivation.result, ...change } });
+const typedSiblingEvidence = { rows: [], key: 'closure', project: project.name, dirty: false };
+
+test('typedCandidate tells a typed row, verified or refused, from a legacy row', () => {
+  assert.equal(typedCandidate(siblingGreen), false);
+  assert.equal(typedCandidate(typedGreen), true);
+  assert.equal(typedCandidate({ ...siblingGreen, derivationRefused: 'signature-invalid' }), true);
+});
+
+test('computedBinding binds a verified row to this gate only on the same method, input and a full keyed pass', () => {
+  assert.deepEqual(computedBinding(typedGreen, expectedPair), { ok: true });
+  assert.deepEqual(computedBinding(withDerivation({ signerBinding: 'device-key' }), expectedPair), { ok: true });
+  const notPass = "the signed result is not a full keyed pass on the row's commit";
+  const refusals = [
+    [{ ...siblingGreen, derivationRefused: 'signature-invalid' }, expectedPair, 'derivation refused: signature-invalid'],
+    [siblingGreen, expectedPair, 'no derivation on the row'],
+    [withDerivation({ basis: 'under-grant' }), expectedPair, 'basis under-grant is not computed'],
+    [withDerivation({ deterministic: false }), expectedPair, 'the record is not deterministic'],
+    [withDerivation({ inputForm: 'raw' }), expectedPair, 'input form raw is not projected'],
+    [withDerivation({ signerBinding: 'self-asserted' }), expectedPair, 'signer binding self-asserted is not one this reader knows'],
+    [withResult({ verdict: 'fail' }), expectedPair, notPass],
+    [withResult({ full: false }), expectedPair, notPass],
+    [withResult({ bytes: 'working-tree' }), expectedPair, notPass],
+    [withResult({ v: 2 }), expectedPair, notPass],
+    [withResult({ commit: 'anothercommit' }), expectedPair, notPass],
+    [withDerivation({ result: null }), expectedPair, notPass],
+    [typedGreen, null, 'no local derivation to compare (this gate has no native Task here)'],
+    [typedGreen, { why: 'ark unavailable' }, 'no local derivation to compare (ark unavailable)'],
+    [typedGreen, { ...expectedPair, method: 'bafyreiothermethod00000000000' }, 'method differs (sibling bafyreimethod000…, here bafyreiothermeth…)'],
+    [typedGreen, { ...expectedPair, input: 'bafyreiotherinput000000000000' }, 'input differs (sibling bafyreiinput0000…, here bafyreiotherinpu…)'],
+  ];
+  for (const [row, expected, why] of refusals) {
+    assert.deepEqual(computedBinding(row, expected), { ok: false, why });
+  }
+});
+
+test('reusableHit reuses a bound typed sibling row and says its basis is computed', () => {
+  const asked = [];
+  assert.deepEqual(reusableHit(typedSiblingEvidence, {
+    ...reuseContext, candidates: [siblingGreen, typedGreen], admitCandidate: () => true,
+    bindDerivation: row => { asked.push(row); return computedBinding(row, expectedPair); },
+  }), { reuse: true, row: typedGreen, independence: 'sibling', basis: 'computed' });
+  assert.deepEqual(asked, [typedGreen], 'only the typed row is bound; the legacy row beside it is never asked about');
+});
+
+test('a legacy sibling row keeps its decision exactly, and its binder is never asked', () => {
+  assert.deepEqual(reusableHit(typedSiblingEvidence, {
+    ...reuseContext, candidates: [siblingGreen], admitCandidate: () => true,
+    bindDerivation: () => { throw new Error('a legacy row is not bound'); },
+  }), { reuse: true, row: siblingGreen, independence: 'sibling' });
+});
+
+test('a typed row the native reader refused is a miss with its cause, even beside a legacy green', () => {
+  const refused = { ...siblingGreen, commit: 'typedcommit1', derivationRefused: 'output-not-result: the result bytes make tree x, signed y' };
+  assert.deepEqual(reusableHit(typedSiblingEvidence, {
+    ...reuseContext, candidates: [siblingGreen, refused], admitCandidate: () => true, selectorCheck: unexpectedSelector,
+    bindDerivation: () => ({ ok: true }),
+  }), { reuse: false, why: 'sibling derivation refused: output-not-result: the result bytes make tree x, signed y' });
+});
+
+test('a typed row that is not bound is never reused as a legacy success', () => {
+  const unbound = { ...expectedPair, method: 'bafyreiothermethod00000000000' };
+  assert.deepEqual(reusableHit(typedSiblingEvidence, {
+    ...reuseContext, candidates: [typedGreen], admitCandidate: () => true, selectorCheck: unexpectedSelector,
+    bindDerivation: row => computedBinding(row, unbound),
+  }), { reuse: false, why: 'sibling computed verdict not bound to this gate: method differs (sibling bafyreimethod000…, here bafyreiothermeth…)' });
+  // With no binder at all (a caller that predates the typed row) a typed row is still never reused.
+  assert.deepEqual(reusableHit(typedSiblingEvidence, {
+    ...reuseContext, candidates: [typedGreen], admitCandidate: () => true, selectorCheck: unexpectedSelector,
+  }), { reuse: false, why: 'sibling computed verdict not bound to this gate: no local derivation to compare (this gate has no native Task here)' });
+  assert.deepEqual(reusableHit(typedSiblingEvidence, {
+    ...reuseContext, candidates: [typedGreen], admitCandidate: () => true, selectorCheck: unexpectedSelector,
+    bindDerivation: () => { throw new Error('ark went away'); },
+  }), { reuse: false, why: 'sibling computed verdict not bound to this gate: binding unreadable (ark went away)' });
+  // A separate, genuinely legacy row keeps its own policy and label: it is the row reused, with no basis.
+  assert.deepEqual(reusableHit(typedSiblingEvidence, {
+    ...reuseContext, candidates: [typedGreen, siblingGreen], admitCandidate: () => true,
+    bindDerivation: row => computedBinding(row, unbound),
+  }), { reuse: true, row: siblingGreen, independence: 'sibling' });
+});
+
+test('a typed sibling red still forces a local run before any binding is asked', () => {
+  assert.deepEqual(reusableHit(typedSiblingEvidence, {
+    ...reuseContext, candidates: [typedGreen, { ...typedGreen, success: false }], admitCandidate: () => true,
+    selectorCheck: unexpectedSelector, bindDerivation: () => { throw new Error('a red is never bound'); },
+  }), { reuse: false, why: 'sibling verdict is red' });
+});
+
+test('emitGateUse hands the device epr only the Produce, the gate, its closure and the gated commit', () => {
+  const sha = 'c'.repeat(40);
+  const lines = [];
+  const table = reply => fakeSpawn([
+    [(bin, args) => bin === 'git' && args.includes('--git-common-dir'), { status: 0, stdout: '/repo/.git\n' }],
+    [(bin, args) => bin === 'git' && args.includes('--verify'), { status: 0, stdout: `${sha}\n` }],
+    [(_, args) => args[0] === 'flow' && args[1] === 'gate-use', reply],
+  ]);
+  const emit = (row, fake) => emitGateUse(project, 'closure', {
+    row, commit: 'HEAD', root: '/repo', env: {}, spawn: fake.spawn, warn: line => lines.push(line),
+  });
+  let fake = table({ status: 0, stdout: 'bafyreiuse0000\n', stderr: '' });
+  assert.equal(emit(typedGreen, fake), 'bafyreiuse0000');
+  const call = fake.calls.find(c => c.args[1] === 'gate-use');
+  assert.deepEqual(call.args, ['flow', 'gate-use', '--root', '/repo']);
+  assert.deepEqual(JSON.parse(call.opts.input), {
+    produce: typedGreen.derivation.produce, project: project.name, closure: 'closure', commit: sha,
+  });
+  assert.deepEqual(lines, [`[gate] ${project.name} Use bafyreiuse0000 (of Produce ${typedGreen.derivation.produce})\n`]);
+
+  // A refusal, an old epr, an empty answer and a thrown spawn are each one line and null: never a gate.
+  for (const [reply, why] of [
+    [{ status: 2, stdout: '', stderr: 'epr flow: invalid arguments: unknown flow subcommand `gate-use`\nusage…' }, 'epr flow: invalid arguments: unknown flow subcommand `gate-use`'],
+    [{ status: 1, stdout: '', stderr: 'gate-use: no verified Produce folded from an admitted device\n' }, 'gate-use: no verified Produce folded from an admitted device'],
+    [{ status: 0, stdout: '\n', stderr: '' }, 'gate-use exit 0'],
+    [() => { throw new Error('spawn EAGAIN'); }, 'spawn EAGAIN'],
+  ]) {
+    lines.length = 0;
+    fake = table(reply);
+    assert.equal(emit(typedGreen, fake), null);
+    assert.deepEqual(lines, [`[gate] ${project.name} Use not recorded: ${why}\n`]);
+  }
+  lines.length = 0;
+  fake = table({ status: 0, stdout: 'never\n' });
+  assert.equal(emit(siblingGreen, fake), null);
+  assert.equal(fake.calls.length, 0, 'a row that names no Produce spawns nothing');
+  assert.deepEqual(lines, [`[gate] ${project.name} Use not recorded: the reused row names no Produce\n`]);
+});
+
 test('the sibling governance class is data-driven and fails closed', function sibling_governance_class_fails_closed() {
   for (const path of [
     'genesis/orchestrator/gate-evidence.mjs',
@@ -2623,6 +2767,23 @@ test('own green plus a sibling red for the same closure does not reuse, on the T
   assert.equal(decideReuse(project, evidence, context, { root: '/r', env: {}, spawn: () => ({ status: 0, stdout: '[]' }) }).reuse, true);
 });
 
+test('a gate with no native Task runs rather than reuse a typed sibling row, and says why on both lines', async t => {
+  const { runProject } = await import('./gate-runner.mjs');
+  const f = taskSiblingFixture(t, { sibling: typedGreen });
+  assert.equal(f.status(runProject), 0);
+  assert.equal(f.taskRuns(), 1, f.lines.join('\n'));
+  const why = 'sibling computed verdict not bound to this gate: no local derivation to compare (this gate does not run as a native source-view Task here)';
+  assert.ok(f.lines.some(line => line.includes(`evidence: not reused: ${why}`)), f.lines.join('\n'));
+  assert.ok(f.lines.some(line => line.includes(` not reused: ${why}`) && !line.includes('evidence:')), f.lines.join('\n'));
+  assert.ok(!f.lines.some(line => / reused: green/.test(line)), 'a typed row is never reused as a legacy success');
+  assert.ok(!f.calls.some(c => c.args?.[1] === 'gate-use'), 'no Use is recorded for a gate that ran');
+  // A typed row the native reader refused is the same miss, with the reader's own cause.
+  const refused = taskSiblingFixture(t, { sibling: { ...siblingGreen, derivationRefused: 'signature-invalid' } });
+  assert.equal(refused.status(runProject), 0);
+  assert.equal(refused.taskRuns(), 1, refused.lines.join('\n'));
+  assert.ok(refused.lines.some(line => line.includes('not reused: sibling derivation refused: signature-invalid')), refused.lines.join('\n'));
+});
+
 // The lander's grant check (GATE_CARRY_ADMIT, gate-grant.mjs), at the one reuse decision.
 const admitReply = (admit, reason, status = admit ? 0 : 1) => ({
   status, stdout: JSON.stringify({ admit, reason, grant: null, clause: null, asOf: null, checks: admit ? [] : ['a check'] }),
@@ -2642,6 +2803,44 @@ const siblingReuseSpawn = (admit = null) => {
 };
 const siblingEvidence = { project: project.name, key: 'k', rows: [], dirty: false, unverifiable: [] };
 const siblingContext = { mode: 'reuse', enabled: true, selfId: publicKey, selectorCheck: () => ({ ok: true }) };
+
+test('decideReuse binds a typed sibling row to this gate\'s own derivation, and asks for it only for a typed row', async () => {
+  const { decideReuse } = await import('./gate-runner.mjs');
+  clearSiblingGovernanceCache();
+  const typed = { ...typedGreen, closure: 'k' };
+  const legacy = { ...siblingGreen, closure: 'k' };
+  const reply = rows => (bin, args) => {
+    if (isPeerVerdicts(bin, args)) return { status: 0, stdout: JSON.stringify(rows) };
+    if (isRevParse(bin, args) && args.includes('--verify')) return { status: 0, stdout: 'headsha\n' };
+    if (isMergeBase(bin, args)) return { status: 0, stdout: 'base\n' };
+    if (bin === 'git' && args[0] === 'diff') return { status: 0, stdout: '' };
+    return { status: 1, stdout: '' };
+  };
+  let asked = 0;
+  const here = pair => () => { asked++; return pair; };
+  const decide = (rows, expectDerivation) => decideReuse(project, siblingEvidence, siblingContext, {
+    root: '/r', env: {}, carryAdmit: 'off', spawn: reply(rows), ...(expectDerivation ? { expectDerivation } : {}),
+  });
+
+  assert.deepEqual(decide([typed], here(expectedPair)),
+    { reuse: true, row: { source: 'sibling', ...typed }, independence: 'sibling', basis: 'computed' });
+  assert.equal(asked, 1);
+
+  // A legacy row never asks for the local derivation at all, and its decision is what it was.
+  asked = 0;
+  assert.deepEqual(decide([legacy], here(expectedPair)), { reuse: true, row: { source: 'sibling', ...legacy }, independence: 'sibling' });
+  assert.equal(asked, 0);
+
+  // Another method here: the typed row is a miss with the cause, and nothing stands in for it.
+  assert.deepEqual(decide([typed], here({ ...expectedPair, method: 'bafyreiothermethod00000000000' })),
+    { reuse: false, why: 'sibling computed verdict not bound to this gate: method differs (sibling bafyreimethod000…, here bafyreiothermeth…)' });
+  // A gate with no native Task here says so; a caller that passes no expectation gets the same miss.
+  assert.deepEqual(decide([typed], here({ why: 'this gate does not run as a native source-view Task here' })),
+    { reuse: false, why: 'sibling computed verdict not bound to this gate: no local derivation to compare (this gate does not run as a native source-view Task here)' });
+  assert.deepEqual(decide([typed], null),
+    { reuse: false, why: 'sibling computed verdict not bound to this gate: no local derivation to compare (this gate has no native Task here)' });
+});
+
 
 test('decideReuse asks the grant check only for an accepted sibling green, and only on enforces it', async () => {
   const { decideReuse } = await import('./gate-runner.mjs');
