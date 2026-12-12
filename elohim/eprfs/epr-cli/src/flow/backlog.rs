@@ -239,6 +239,135 @@ pub fn files(root: &Path) -> FlowResult<Vec<File>> {
     Ok(out)
 }
 
+/// One item as read: where it is, what its frontmatter or heading declares, and what the ledger
+/// folds it to.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Reading {
+    pub address: String,
+    pub intent: String,
+    /// The card fold over the commitments that satisfy this item (design §4).
+    pub state: String,
+    /// The file's `status:` or the row's heading text, shown and never folded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declared: Option<String>,
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
+}
+
+/// Every backlog item under the root with its folded state.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Report {
+    pub items: Vec<Reading>,
+    /// Folded state -> count.
+    pub by_state: BTreeMap<String, usize>,
+    /// For file items: the `status:` spellings and how many files carry each.
+    pub declared_files: BTreeMap<String, usize>,
+    /// `<slug>: <number>` for every row number used more than once, which names no row.
+    pub duplicated_rows: Vec<String>,
+    /// Whether the ledger could be read. When not, every state reads `unread` and nothing is
+    /// claimed about it.
+    pub ledger: String,
+}
+
+/// Read every backlog item and fold its state from this checkout's ledger.
+pub fn report(root: &Path) -> FlowResult<Report> {
+    use elohim_epr_rea::{FlowStore, SidecarFlowStore};
+    let (records, ledger) = match SidecarFlowStore::open(root).and_then(|s| s.records()) {
+        Ok(r) => (Some(r), "read".to_string()),
+        Err(e) => (None, format!("unreadable: {e}")),
+    };
+    let mut items = Vec::new();
+    let mut duplicated_rows = Vec::new();
+    let mut declared_files: BTreeMap<String, usize> = BTreeMap::new();
+    for file in files(root)? {
+        let rel = super::rel_to_root(root, &file.path);
+        *declared_files
+            .entry(file.declared.clone().unwrap_or_else(|| "(none)".into()))
+            .or_default() += 1;
+        for n in &file.rows.duplicated {
+            duplicated_rows.push(format!("{}: {n}", file.slug));
+        }
+        let entries = std::iter::once((None, None, file.declared.clone())).chain(
+            file.rows.rows.iter().map(|r| {
+                (
+                    Some(r.number),
+                    Some(r.line),
+                    Some(r.text.trim().to_string()),
+                )
+            }),
+        );
+        for (row, line, declared) in entries {
+            let (cid, _) = intent_for(&file.slug, row)?;
+            let state = match &records {
+                Some(records) => super::reconciliation::station_state(root, records, &cid),
+                None => "unread",
+            };
+            items.push(Reading {
+                address: format!("backlog:{}", address(&file.slug, row)),
+                intent: cid.to_string(),
+                state: state.to_string(),
+                declared,
+                path: rel.clone(),
+                line,
+            });
+        }
+    }
+    let mut by_state: BTreeMap<String, usize> = BTreeMap::new();
+    for item in &items {
+        *by_state.entry(item.state.clone()).or_default() += 1;
+    }
+    Ok(Report {
+        items,
+        by_state,
+        declared_files,
+        duplicated_rows,
+        ledger,
+    })
+}
+
+impl Report {
+    /// Print the summary, then every item whose fold is not `open` (or every item, with `all`).
+    pub fn render(&self, all: bool) {
+        let files = self.items.iter().filter(|i| i.line.is_none()).count();
+        println!(
+            "epr flow backlog — {} items ({} files, {} rows); ledger {}",
+            self.items.len(),
+            files,
+            self.items.len() - files,
+            self.ledger
+        );
+        println!("  by folded state:");
+        for (state, n) in &self.by_state {
+            println!("    {state:26} {n:>5}");
+        }
+        println!("  files by declared status (shown, never folded):");
+        for (status, n) in &self.declared_files {
+            println!("    {status:26} {n:>5}");
+        }
+        if !self.duplicated_rows.is_empty() {
+            println!(
+                "  row numbers used twice, which name no row ({}): {}",
+                self.duplicated_rows.len(),
+                self.duplicated_rows.join(", ")
+            );
+        }
+        let shown: Vec<&Reading> = self
+            .items
+            .iter()
+            .filter(|i| all || i.state != "open")
+            .collect();
+        if shown.is_empty() {
+            println!("  no item has a commitment yet; `--all` lists every item");
+            return;
+        }
+        for i in shown {
+            let at = i.line.map_or(String::new(), |l| format!(":{l}"));
+            println!("  {:26} {}  ({}{at})", i.state, i.address, i.path);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

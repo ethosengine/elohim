@@ -142,8 +142,9 @@ fn flag_hint(word: &str, own: &[&str]) -> String {
 }
 
 /// Every flow subcommand, as a person types it.
-const SUBCOMMANDS: [&str; 25] = [
+const SUBCOMMANDS: [&str; 26] = [
     "project",
+    "backlog",
     "walk",
     "status",
     "seal",
@@ -302,6 +303,7 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "report" => run_report(&args[1..]),
         "reading" => run_reading(&args[1..]),
         "stocks" => run_stocks(&args[1..]),
+        "backlog" => run_backlog(&args[1..]),
         "concerns" => run_concerns(&args[1..]),
         "memory" => memory::run(&args[1..]),
         "cites" => run_cites(&args[1..]),
@@ -3158,6 +3160,59 @@ fn resolve_session_origin(
 /// it does, it does so **fail-closed**: a refused fold, an empty window, or a filling stock all
 /// exit non-zero, because "we cannot see the drain" and "the drain is adequate" must never share
 /// an exit code.
+/// `epr flow backlog [--all] [--item backlog:<slug>[/row-<N>]] [--json]` — every backlog item and
+/// ledger row with the state the card fold reads from this checkout's ledger (design 2026-12-12).
+/// The declared `status:` is printed beside it and never folded.
+fn run_backlog(args: &[String]) -> FlowResult<ExitCode> {
+    let (opts, rest) = parse_global(args)?;
+    let mut all = false;
+    let mut item: Option<String> = None;
+    let mut i = 0;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--all" => {
+                all = true;
+                i += 1;
+            }
+            "--item" => {
+                let value = rest.get(i + 1).ok_or_else(|| {
+                    FlowError::InvalidArguments("--item needs backlog:<slug>[/row-<N>]".into())
+                })?;
+                if backlog::parse_address(value).is_none() {
+                    return Err(FlowError::InvalidArguments(format!(
+                        "`{value}` is not a backlog address; write backlog:<slug> or \
+                         backlog:<slug>/row-<N>"
+                    )));
+                }
+                item = Some(value.trim().to_string());
+                i += 2;
+            }
+            other => {
+                return Err(FlowError::InvalidArguments(format!(
+                    "unknown backlog argument `{other}`{}",
+                    flag_hint(other, &["--all", "--item"])
+                )))
+            }
+        }
+    }
+    let mut report = backlog::report(&opts.root)?;
+    if let Some(address) = &item {
+        report.items.retain(|r| &r.address == address);
+        if report.items.is_empty() {
+            return Err(FlowError::InvalidArguments(format!(
+                "no backlog item `{address}` in this tree"
+            )));
+        }
+        all = true;
+    }
+    if opts.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        report.render(all);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn run_stocks(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, rest) = parse_global(args)?;
     let check = rest.iter().any(|a| a == "--check");
@@ -3443,6 +3498,8 @@ fn usage() -> String {
      BLOCKED-BY-ENV against the same manifest)\n  \
      | memory collective|pin|contribute|project|feedback|graduate [--input PATH] [--session ID] [--json] [--root DIR] \
      (collective explains local declaration and strict input contracts; no network publication)\n  \
+     | backlog [--all] [--item backlog:<slug>[/row-<N>]] [--json] [--root DIR] \
+     (every backlog file and ledger row with its folded state; declared status shown, never folded)\n  \
      | stocks --window START..END --per <second|minute|hour|day|week> \
      [--stock commitments|active-habits|red-mass] [--check] [--json] [--root DIR] \
      (--check exits non-zero when a stock is filling, when a bounded stock is over its limit, \

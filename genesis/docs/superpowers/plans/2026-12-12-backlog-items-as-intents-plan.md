@@ -70,3 +70,9 @@ through one function from the first day.
   (project files `backlog-catalog/2026-12-12-habits-and-backlogs.md`): 71 habits (43 red, 19 green,
   9 unwired), 760 open backlog files of which 558 name no habit, 42 row ledgers. The mention
   heuristic is what `BL-catalog` replaces.
+- 2026-12-12: BL-fold and BL-heads written on `claude/project-thread-5q8j84`. `epr flow project` on
+  the full tree (shallow cloud clone) staged 1,472 backlog intents (816 files, 656 rows); a second
+  run staged none. `epr flow backlog` reads all 1,472 as `open`, because no station declares
+  `Satisfies:` yet, and finds 30 row numbers used twice in four ledgers
+  (`arch-device-recognition-backlog` numbers both headings and table rows 1 to 22), which name no
+  row until renumbered. 37 spellings of `status:` across the files, shown and never folded.
