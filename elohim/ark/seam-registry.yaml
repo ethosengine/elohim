@@ -346,8 +346,10 @@ decisionPoints:
     status: answered
     justification: A missing, unreadable or malformed file is Unknown and contributes no number, never zero; an
       answer chosen while any level, the machine's own number, or the levels above a namespace root went unseen
-      is marked incomplete with the reason, so the tightest known limit is never presented as the tightest; cgroup
-      v1 is reported as V1Only, never parsed or guessed.
+      is marked incomplete with the reason, so the tightest known limit is never presented as the tightest; a
+      cgroup2 mount whose root is a subtree hides the levels above it whatever the leaf and markers say, and an
+      unreadable mountinfo is unknown, never read as nothing hidden; cgroup v1 is reported as V1Only, never parsed
+      or guessed.
   - id: C7
     status: answered
     justification: Sensing is not enforcement; EffectiveTier stays None and the fold advertises no quota service.
@@ -369,6 +371,12 @@ decisionPoints:
     kind: unit
   - path: elohim/ark/core/src/limits.rs
     testName: a_cpu_list_whose_span_overflows_is_unknown_never_zero
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: a_subtree_mount_hides_ancestors_whatever_the_leaf_and_the_markers_say
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: the_cgroup2_mount_root_is_read_at_the_mount_point_the_reader_used
     kind: unit
 # Slice S2 of the envelope sprint: the offer. A pure share of the governing limit; the declaration it
 # reads stays device-private and only its effect may cross, through the placement posture.
