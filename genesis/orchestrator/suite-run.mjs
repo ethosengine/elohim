@@ -65,7 +65,7 @@
 import { spawnSync } from 'node:child_process';
 import { runHcFixture } from './hc-shell-fixture.mjs';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
+  chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
   rmSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -155,9 +155,9 @@ export function expectationDiffers(built, expected) {
  * The directory views are made in: the OS temporary directory, refused when it lies inside a
  * checkout of this repository. Views older than a day there are removed first.
  */
-export function scratchBase({ root = ROOT, env = gitEnv(), now = Date.now() } = {}) {
+export function scratchBase({ root = ROOT, env = gitEnv(), now = Date.now(), restored = false } = {}) {
   const base = realpathSync(tmpdir());
-  const listed = git(['worktree', 'list', '--porcelain'], { cwd: root, env }).split('\n')
+  const listed = restored ? [] : git(['worktree', 'list', '--porcelain'], { cwd: root, env }).split('\n')
     .filter(line => line.startsWith('worktree ')).map(line => resolve(line.slice(9)));
   const owner = [root, ...listed].find(dir => base === dir || base.startsWith(`${dir}${sep}`));
   if (owner) throw new Error(`suite-run: the temporary directory ${base} is inside the checkout ${owner}; set TMPDIR outside it`);
@@ -255,14 +255,32 @@ export function buildView(view, { root = ROOT, env = gitEnv() } = {}) {
   const outside = linksOutside(view);
   if (outside.length) throw new Error(`suite-run: ${outside.length} link(s) in the view resolve outside it: ${outside.slice(0, 3).join(', ')}`);
   // Verify the package versions and links from the same materialized tree the child runs.
-  const installed = packageClosure(view, suite.modules || {});
-  checkLockVersions(installed, built.lockText, { root: view });
-  return { ...built, dirty, suite, packages: closureDigest(installed, view), packageCount: installed.packages.length, node: process.version };
+  return { ...built, dirty, suite, ...verifyViewPackages(view, suite.modules, built.lockText), node: process.version };
+}
+
+export function verifyViewPackages(view, modules, lockText) {
+  const installed = packageClosure(view, modules);
+  checkLockVersions(installed, lockText, { root: view });
+  return { packages: closureDigest(installed, view), packageCount: installed.packages.length };
+}
+
+// Ark verifies the captured tree before launch. Isolate the test copy from
+// the enclosing checkout's node_modules and keep the restored input immutable.
+export function restoredView(root, view, expected) {
+  if (!expected) throw new Error('suite-run: missing restored suite expectation');
+  if (linksOutside(root).length) throw new Error('suite-run: restored input contains an escaping link');
+  cpSync(root, view, { recursive: true, verbatimSymlinks: true });
+  const suite = loadSuite(readFileSync(join(view, SUITE_LIST), 'utf8'));
+  const lock = readFileSync(join(view, 'pnpm-lock.yaml'), 'utf8');
+  const verified = verifyViewPackages(view, suite.modules, lock);
+  const files = readdirSync(view, { recursive: true, withFileTypes: true }).filter(entry => !entry.isDirectory()).length;
+  return { source: 'head', commit: expected.commit, inventory: expected.inventory, dirty: [], files, suite, ...verified, node: process.version };
 }
 
 function runNamed({ spawn = spawnSync, keep = false, only = null, expected = readExpected(), result }) {
   const env = gitEnv();
-  const base = scratchBase({ env });
+  const restored = process.env.GATE_ARK_INPUT === ROOT;
+  const base = scratchBase({ env, restored });
   const scratch = mkdtempSync(join(base, 'orchestrator-view-'));
   try {
     chmodSync(scratch, 0o755);
@@ -273,7 +291,7 @@ function runNamed({ spawn = spawnSync, keep = false, only = null, expected = rea
     chmodSync(testEnv.TMPDIR, 0o1777);
     mkdirSync(join(scratch, 'skips'));
     const started = process.hrtime.bigint();
-    const built = buildView(view, { env });
+    const built = restored ? restoredView(ROOT, view, expected) : buildView(view, { env });
     Object.assign(result, { commit: built.commit, inventory: built.inventory, packages: built.packages, node: built.node });
     const mb = (sizeOf(view) / 1e6).toFixed(1);
     process.stdout.write(`[suite] named: view of ${built.commit.slice(0, 9)}: ${built.files} files, ${built.packageCount} packages, ${mb} MB, built in ${seconds(started)} s at ${view} (inventory ${String(built.inventory || 'working tree').slice(0, 12)}, packages ${built.packages.slice(0, 12)})\n`);

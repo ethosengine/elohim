@@ -1915,6 +1915,7 @@ export function runProject(project, printOnly, namesOnly, {
     write(`${costDecision.line}\n`);
   }
   const childEnv = gateRunEnv();
+  delete childEnv.GATE_ARK_INPUT; // Only the native Task supplies a restored input.
   let started = clock();
   const cycleEnv = { ...env, ...cargoEnvOf(childEnv) };
   const cycleDeps = {

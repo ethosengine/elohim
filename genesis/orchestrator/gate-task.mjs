@@ -1,6 +1,7 @@
 // A gate run as a placement Task under ark (`ark task spec` / `ark task run`).
 //
-// The gate's closure material (gate-evidence.mjs `closureMaterial`, the bytes `closureKey`
+// GATE_SOURCE_VIEW=on captures the clean named suite and packages for native execution.
+// By default the gate's closure material (gate-evidence.mjs `closureMaterial`, the bytes `closureKey`
 // hashes) becomes the Task's input, and ark computes every CID from it: the input root, the
 // method CID and the exec binding. Reuse is decided before a Task exists, by gate-runner.mjs's
 // `decideReuse`, the same decision the direct path makes; the Task is handed reuse mode null, so
@@ -17,10 +18,11 @@ import {
   accessSync, chmodSync, closeSync, constants, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync,
   renameSync, rmSync, statSync, writeFileSync,
 } from 'fs';
-import { isAbsolute, join, resolve } from 'path';
+import { isAbsolute, join, relative, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { attestationStep } from './gate-evidence.mjs';
-import { SUITE_LIST, blobAt, git, materialise, suiteInventory } from './suite-inventory.mjs';
+import { SUITE_LIST, blobAt, copyClosure, git, linksOutside, materialise, packageClosure, suiteInventory } from './suite-inventory.mjs';
+import { expectationDiffers, verifyViewPackages } from './suite-run.mjs';
 
 /** The projects a Task runs for when GATE_TASK is unset: the proving gate only. */
 export const TASK_DEFAULT_PROJECTS = ['orchestrator'];
@@ -164,10 +166,32 @@ export function prepareTask(project, {
     reuse: join(dir, 'reuse.json'),
     status: join(dir, 'status.jsonl'),
   };
-  writeFileSync(files.material, evidence.material);
-  writeFileSync(files.request, JSON.stringify(taskRequest(project, args, { root, env: declared })));
-  writeFileSync(files.reuse, JSON.stringify(reuse));
-  const made = spawn(ark.bin, ['task', 'spec', '--request', files.request, '--material', files.material],
+  const native = project.name === 'orchestrator' && sourceViewMode(env) === 'on';
+  let input = ['--material', files.material];
+  let taskArgs = args;
+  let runOptions = ['--status', files.status, '--reuse', files.reuse, '--repo', root, '--data-root', root];
+  if (native) {
+    if (!evidence.suite || reuse?.dirty !== false || args[0] !== root || !childEnv.PATH || /[{}]/.test(childEnv.PATH)) {
+      return { why: 'native suite needs clean keyed inputs, checkout root and PATH' };
+    }
+    try {
+      const source = sourceViewCandidate({ root, commit: evidence.suite.commit, ark: ark.bin,
+        scratch: dir, spawn, suite: evidence.suite });
+      input = ['--root', source.candidate, '--store', join(dir, 'store')];
+    } catch (error) {
+      return { why: 'native suite capture failed: ' + oneLine(error.message) };
+    }
+    const run = join(dir, 'run');
+    files.status = join(run, 'status.jsonl');
+    runOptions = ['--run-dir', run];
+    taskArgs = ['{input}', ...args.slice(1)];
+    Object.assign(declared, { GATE_ARK_INPUT: '{input}', HOME: '{data_root}/home', PATH: childEnv.PATH });
+  } else {
+    writeFileSync(files.material, evidence.material);
+    writeFileSync(files.reuse, JSON.stringify(reuse));
+  }
+  writeFileSync(files.request, JSON.stringify(taskRequest(project, taskArgs, { root, env: declared })));
+  const made = spawn(ark.bin, ['task', 'spec', '--request', files.request, ...input],
     { cwd: root, encoding: 'utf8' });
   if (made.status !== 0) {
     return { why: `ark task spec refused: ${String(made.stderr || '').trim().split('\n').pop() || `exit ${made.status}`}` };
@@ -190,9 +214,9 @@ export function prepareTask(project, {
     }
   }
   const argv = [
-    'task', 'run', '--spec', files.spec, '--material', files.material,
+    'task', 'run', '--spec', files.spec, ...input,
     '--artifact', resolve(root, 'genesis/orchestrator/run-local-gate.sh'),
-    '--status', files.status, '--reuse', files.reuse, '--repo', root, '--data-root', root,
+    ...runOptions,
     ...(device ? ['--device', device] : []),
   ];
   return { bin: ark.bin, argv, status: files.status, derivation: spec.derivation, dropped };
@@ -243,11 +267,12 @@ export const SOURCE_VIEW_BUDGET_MS = 20_000;
 export const SOURCE_VIEW_SWEEP_MS = 10 * 60_000;
 
 /**
- * GATE_SOURCE_VIEW=shadow|off; unset is off. The shadow runs synchronously before the Task and
+ * GATE_SOURCE_VIEW=on|shadow|off; unset is off. The shadow runs synchronously before the Task and
  * gate-runner.mjs counts that time in the gate's seconds, so it is opt-in.
  */
 export function sourceViewMode(env = process.env) {
-  return (env?.GATE_SOURCE_VIEW || '').trim() === 'shadow' ? 'shadow' : 'off';
+  const mode = (env?.GATE_SOURCE_VIEW || '').trim();
+  return ['on', 'shadow'].includes(mode) ? mode : 'off';
 }
 
 /** Where the shadow's scratch run directories live: the checkout's own volume (see below). */
@@ -298,7 +323,7 @@ export function sourceViewFiles({ root, commit, dest }) {
  * Runs in the child the parent spawns under SOURCE_VIEW_BUDGET_MS: resolves the commit, builds the
  * scratch checkout and asks ark for the projected root. Returns `{ commit, candidate, files }`.
  */
-export function sourceViewCandidate({ root, commit = 'HEAD', ark, deadline, scratch, scratchBase, spawn = spawnSync }) {
+export function sourceViewCandidate({ root, commit = 'HEAD', ark, deadline, scratch, scratchBase, spawn = spawnSync, suite }) {
   const sha = git(['rev-parse', '--verify', `${commit}^{commit}`], { cwd: root }).trim();
   // The scratch checkout and store sit on the checkout's own filesystem by default: capture syncs
   // every object, and on this workspace's overlay /tmp that alone outran the budget (23 s for 810
@@ -314,7 +339,21 @@ export function sourceViewCandidate({ root, commit = 'HEAD', ark, deadline, scra
   try {
     const checkout = join(scratch, 'checkout');
     mkdirSync(checkout);
-    const { files } = sourceViewFiles({ root, commit: sha, dest: checkout });
+    const { files, inventory } = sourceViewFiles({ root, commit: sha, dest: checkout });
+    if (suite) {
+      const { modules } = JSON.parse(readFileSync(join(checkout, SUITE_LIST), 'utf8'));
+      copyClosure(packageClosure(root, modules), checkout, { root });
+      if (linksOutside(checkout).length) throw new Error('source tree has escaping links');
+      const lock = readFileSync(join(checkout, 'pnpm-lock.yaml'), 'utf8');
+      const verified = verifyViewPackages(checkout, modules, lock);
+      const differences = expectationDiffers({ source: 'head', commit: sha, inventory, ...verified, node: process.version }, suite);
+      if (differences.length) throw new Error(differences.join(', '));
+      files.length = 0;
+      for (const entry of readdirSync(checkout, { recursive: true, withFileTypes: true })) {
+        if (!entry.isDirectory()) files.push(relative(checkout, join(entry.parentPath, entry.name)));
+      }
+      files.sort();
+    }
     const list = join(scratch, 'files.json');
     writeFileSync(list, JSON.stringify(files));
     const timeout = Math.max(1000, (deadline ?? Date.now() + SOURCE_VIEW_BUDGET_MS) - Date.now());
@@ -325,6 +364,7 @@ export function sourceViewCandidate({ root, commit = 'HEAD', ark, deadline, scra
     }
     const printed = JSON.parse(made.stdout);
     if (typeof printed?.projected !== 'string') throw new Error('ark task source-root printed no projected root');
+    if (suite && printed.captured !== printed.projected) throw new Error('native suite requires the whole captured tree');
     return { commit: sha, candidate: printed.projected, files: files.length };
   } finally {
     // A scratch handed in by the parent holds the parent's output files; the parent removes it.

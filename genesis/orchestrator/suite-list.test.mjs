@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isReadPattern } from './gate-input-audit.mjs';
-import { dirtyInView, loadSuite, missingTools, namedEnv, plan, runSteps, skipFindings, treeEnv, unexpectedSkips, viewMatcher } from './suite-run.mjs';
+import { dirtyInView, loadSuite, missingTools, namedEnv, plan, runSteps, skipFindings, treeEnv, unexpectedSkips, verifyViewPackages, viewMatcher } from './suite-run.mjs';
 import { checkLockVersions, closureDigest, copyClosure, decodeExpectation, encodeExpectation, linksOutside, materialise, packageClosure, readResult, suiteDecision, suiteInventory, writeBlobs, writeResult } from './suite-inventory.mjs';
 import { gateChildEnv } from './gate-runner.mjs';
 import { createHash } from 'node:crypto';
@@ -144,11 +144,17 @@ test('the package closure is the named packages and their links, copied into the
   assert.ok(!existsSync(join(dest, 'node_modules/unused')), 'an unnamed package is absent');
   assert.equal(readlinkSync(join(dest, 'node_modules/@x/w')), '../../libs/w', 'a workspace link points into the view');
   assert.ok(!existsSync(join(dest, 'node_modules/@x/w/package.json')), 'and resolves only when the source is in the view');
+  pkg(join(dest, 'libs/w'), '@x/w', '0.0.0');
+  const modules = { '.': ['a', '@x/w'] };
+  assert.deepEqual(verifyViewPackages(dest, modules, lock), { packages: closureDigest(closure, src), packageCount: 2 });
   assert.equal(closureDigest(closure, dest), closureDigest(closure, src), 'the copy hashes as the install does');
   writeFileSync(join(store, 'b@1.0.0/node_modules/b/index.js'), 'module.exports = 2;\n');
   assert.notEqual(closureDigest(closure, src), closureDigest(closure, dest), 'an edited package file moves the digest');
   assert.throws(() => checkLockVersions(closure, 'packages:\n\n  a@1.0.0:\n', { root: src }), /b@1\.0\.0 .* is not what pnpm-lock\.yaml records/);
   assert.throws(() => packageClosure(src, { '.': ['missing'] }), /not installed in \./);
+  writeFileSync(join(a, 'package.json'), JSON.stringify({ name: 'a', version: '2.0.0' }));
+  assert.throws(() => verifyViewPackages(dest, modules, lock), /a@2\.0\.0 .* is not what pnpm-lock\.yaml records/);
+  assert.doesNotThrow(() => verifyViewPackages(src, modules, lock));
 });
 
 test('a link that resolves outside the view is named; links inside it are not', t => {

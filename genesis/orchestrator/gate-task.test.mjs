@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { closureKey, closureMaterial } from './gate-evidence.mjs';
 import { closeRun, appendEvent, openRun, readRun } from './gate-live.mjs';
 import { spawnSync } from 'node:child_process';
+import { closureDigest, encodeExpectation, packageClosure, readResult, suiteInventory } from './suite-inventory.mjs';
 import {
   EXIT_NOT_CARRIED, SOURCE_VIEW_BUDGET_MS, SOURCE_VIEW_SWEEP_MS, TASK_ENV, prepareTask, readShadowState, readTaskStatus,
   resolveArk, sourceViewBase, sourceViewCandidate, sourceViewComparison, sourceViewFiles, sourceViewMode, sourceViewShadow,
@@ -166,11 +167,11 @@ function shadowFixture(t) {
   return { dir, ark, prepare };
 }
 
-test('GATE_SOURCE_VIEW is off unless set to shadow, and off calls nothing', t => {
+test('GATE_SOURCE_VIEW is off unless set to shadow or on, and off calls nothing', t => {
   assert.equal(sourceViewMode({}), 'off');
   assert.equal(sourceViewMode({ GATE_SOURCE_VIEW: 'shadow' }), 'shadow');
   assert.equal(sourceViewMode({ GATE_SOURCE_VIEW: 'off' }), 'off');
-  assert.equal(sourceViewMode({ GATE_SOURCE_VIEW: 'on' }), 'off');
+  assert.equal(sourceViewMode({ GATE_SOURCE_VIEW: 'on' }), 'on');
   const f = shadowFixture(t);
   for (const env of [{}, { GATE_SOURCE_VIEW: 'off' }]) {
     const { task, calls, lines } = f.prepare(env, () => { throw new Error('must not be called'); });
@@ -219,6 +220,65 @@ test('the shadow line names project, commit, legacy, candidate, files and ms, th
   assert.match(run(`${cid.slice(0, -1)}d`, 'c'.repeat(64)), / legacy:changed candidate:changed agree$/);
   assert.match(sourceViewShadow({ name: 'elohim-ark' }, { root: dir, evidence: { key: 'k' } }), /unmeasured \(no concrete source list for elohim-ark\)$/);
   assert.equal(sourceViewComparison(null, {}), 'vs=none');
+});
+
+test('native suite binds the committed checkout to the spec and restores it without Git', t => {
+  const root = scratch(t);
+  const dir = join(root, orchestrator.dir);
+  mkdirSync(dir, { recursive: true });
+  for (const name of readdirSync(join(ROOT, orchestrator.dir))) {
+    if ((name.endsWith('.mjs') && !name.endsWith('.test.mjs')) || ['justfile', 'run-local-gate.sh'].includes(name)) {
+      copyFileSync(join(ROOT, orchestrator.dir, name), join(dir, name));
+    }
+  }
+  const listText = JSON.stringify({ groups: [{ runner: 'node', files: [{ file: 'sample.test.mjs', reads: [] }] }] });
+  writeFileSync(join(dir, 'suite-reads.json'), listText);
+  writeFileSync(join(dir, 'sample.test.mjs'), "console.log('restored test ran');");
+  writeFileSync(join(root, 'pnpm-lock.yaml'), 'packages: {}');
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: root, encoding: 'utf8',
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git('init', '-q');
+  git('add', 'genesis/orchestrator', 'pnpm-lock.yaml');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'fixture');
+  const commit = git('rev-parse', 'HEAD');
+  const suite = { commit, inventory: suiteInventory({ root, commit, listText }).digest,
+    packages: closureDigest(packageClosure(root), root), node: process.version };
+  writeFileSync(join(dir, 'sample.test.mjs'), "throw Error('outer test ran');");
+  const ark = process.env.F1R_TEST_ARK;
+  const resultDir = scratch(t);
+  const options = {
+    root, env: { ARK_BIN: ark || process.execPath, GATE_SOURCE_VIEW: 'on' },
+    childEnv: { PATH: process.env.PATH, GATE_SUITE_EXPECT: encodeExpectation(suite), GATE_SUITE_RESULT: resultDir },
+    args: [root, orchestrator.name, orchestrator.dir, 'just', 'gate'],
+    evidence: { material: '{}', suite }, reuse: { commit, dirty: false },
+  };
+  if (!ark) options.spawn = (bin, args) => {
+    if (args[1] === 'source-root') return { status: 0, stdout: JSON.stringify({ captured: 'cid', projected: 'cid' }) };
+    assert.equal(args[1], 'spec');
+    assert.ok(args.includes('--store'));
+    return { status: 0, stdout: JSON.stringify({ spec: {}, derivation: { input: 'cid' } }) };
+  };
+  const task = prepareTask(orchestrator, options);
+  assert.equal(task.why, undefined);
+  assert.equal(task.argv[task.argv.indexOf('--root') + 1], task.derivation.input);
+  assert.ok(task.argv.includes('--run-dir'));
+  assert.ok(!task.argv.includes('--material'));
+  const capture = join(dirname(task.status), '../checkout');
+  assert.ok(!existsSync(join(capture, '.git')));
+  assert.match(readFileSync(join(capture, orchestrator.dir, 'sample.test.mjs'), 'utf8'), /restored test ran/);
+  if (ark) {
+    const run = spawnSync(task.bin, task.argv, { cwd: root, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.match(run.stderr, /restored test ran/);
+    assert.equal(readResult(resultDir)?.bytes, 'key');
+    assert.ok(taskAnswer(readTaskStatus(task.status), run.status).answered);
+  }
+  options.evidence.suite = { ...suite, inventory: 'wrong' };
+  assert.match(prepareTask(orchestrator, options).why, /inventory/);
 });
 
 test('the candidate captures the inventory\'s files materialised at the gated commit, not the working tree', t => {
