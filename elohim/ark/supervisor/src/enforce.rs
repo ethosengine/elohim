@@ -1744,10 +1744,55 @@ mod tests {
 
     #[test]
     fn without_proof_of_this_berths_lock_nothing_is_touched() {
-        let dir = own(&format!("{}\n", std::process::id()));
         let data = tempfile::tempdir().unwrap();
         let elsewhere = tempfile::tempdir().unwrap();
+        let prefix = leaf_prefix(&berth(data.path()));
+        // A populated leaf a dead ark of this berth left, which establishment under the lock
+        // would kill and remove.
+        let stale = format!("{prefix}0123456789ab-child-0");
+        let seed = |dir: &Path| {
+            DirFs::fixture(dir.to_path_buf())
+                .mkdir(Path::new(&stale))
+                .unwrap();
+            fs::write(dir.join(&stale).join("cgroup.procs"), "4242\n").unwrap();
+            fs::write(
+                dir.join(&stale).join("cgroup.events"),
+                "populated 1\nfrozen 0\n",
+            )
+            .unwrap();
+        };
+        let untouched = |dir: &Path| {
+            assert!(dir.join(&stale).is_dir(), "the stale leaf was removed");
+            assert_eq!(
+                fs::read_to_string(dir.join(&stale).join("cgroup.kill")).unwrap(),
+                "",
+                "the stale leaf was killed"
+            );
+            assert_eq!(
+                fs::read_to_string(dir.join(&stale).join("cgroup.procs")).unwrap(),
+                "4242\n"
+            );
+            assert_eq!(
+                fs::read_to_string(dir.join("cgroup.subtree_control")).unwrap(),
+                ""
+            );
+            assert_eq!(
+                fs::read_to_string(dir.join("cgroup.procs")).unwrap(),
+                format!("{}\n", std::process::id()),
+                "nobody was moved"
+            );
+            let dirs: Vec<String> = fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .filter(|entry| entry.path().is_dir())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(dirs, vec![stale.clone()], "no leaf was made");
+        };
+
         // A lock, but another berth's.
+        let dir = own(&format!("{}\n", std::process::id()));
+        seed(dir.path());
         let enclosure = Enclosure::establish(
             Box::new(DirFs::fixture(dir.path().to_path_buf())),
             std::process::id(),
@@ -1755,27 +1800,56 @@ mod tests {
             berth_lock(elsewhere.path()),
         );
         assert_eq!(enclosure.not_delegated(), Some(NoLeaf::NoBerthLock));
-        assert_eq!(
-            fs::read_to_string(dir.path().join("cgroup.subtree_control")).unwrap(),
-            ""
-        );
-        assert_eq!(
-            fs::read_dir(dir.path())
-                .unwrap()
-                .filter(|e| e.as_ref().unwrap().path().is_dir())
-                .count(),
-            0
-        );
+        drop(enclosure);
+        untouched(dir.path());
+
         // While one holder has this berth's lock, a second cannot take it.
         let held = berth_lock(data.path());
         assert!(BerthLock::take(&berth(data.path())).unwrap().is_none());
         drop(held);
-        // No lock at all: the sensed enclosure refuses the same way, whatever its cgroup.
-        let chain = quiet_chain();
-        assert_ne!(
-            Enclosure::sense(&chain, &berth(data.path()), None).not_delegated(),
-            None
+
+        // No lock at all, on a unified chain whose own level IS the seeded cgroup: the only thing
+        // missing is the lock, and nothing is touched.
+        let root = tempfile::tempdir().unwrap();
+        let own_dir = root.path().join("x.slice").join("ark-own.scope");
+        fs::create_dir_all(&own_dir).unwrap();
+        for (file, text) in [
+            ("cgroup.procs", format!("{}\n", std::process::id())),
+            (
+                "cgroup.controllers",
+                "cpuset cpu io memory pids\n".to_string(),
+            ),
+            ("cgroup.subtree_control", String::new()),
+            ("cgroup.type", "domain\n".to_string()),
+        ] {
+            fs::write(own_dir.join(file), text).unwrap();
+        }
+        seed(&own_dir);
+        let mut chain = quiet_chain();
+        chain.cgroup = CgroupState::Unified {
+            leaf: "/x.slice/ark-own.scope".into(),
+            v1_held: BTreeSet::new(),
+            ancestors_hidden: false,
+        };
+        chain.boundaries.push(Boundary {
+            kind: BoundaryKind::ClusterWorkload,
+            enforcer: Enforcer::Unknown,
+            source: own_dir.clone(),
+            writable: Some(true),
+            memory_max: Reading::NoLimit,
+            memory_high: Reading::NoLimit,
+            cpu_quota_millis: Reading::NoLimit,
+            cpuset_cpus: Reading::NoLimit,
+            pids_max: Reading::NoLimit,
+        });
+        let sensed = Enclosure::sense(&chain, &berth(data.path()), None);
+        assert_eq!(
+            sensed.not_delegated(),
+            Some(NoLeaf::NoBerthLock),
+            "the chain resolved to the seeded cgroup; only the lock was missing"
         );
+        drop(sensed);
+        untouched(&own_dir);
     }
 
     #[test]
