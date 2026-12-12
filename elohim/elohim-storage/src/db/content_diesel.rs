@@ -3618,11 +3618,10 @@ pub fn count_content(
 }
 
 /// Get unique tag count for an app
-#[allow(deprecated)]
 pub fn tag_count(conn: &mut SqliteConnection, ctx: &AppContext) -> Result<i64, StorageError> {
     content_tags::table
         .filter(content_tags::h_app_id.eq(&ctx.h_app_id))
-        .select(diesel::dsl::count_distinct(content_tags::tag))
+        .select(diesel::dsl::count(content_tags::tag).aggregate_distinct())
         .first(conn)
         .map_err(|e| StorageError::Internal(format!("Count query failed: {}", e)))
 }
