@@ -784,6 +784,138 @@ fn fixture_git(base: &Path, args: &[&str]) {
     );
 }
 /// The fixture's device becomes its person's first device: the chain root of a roster here.
+/// The device's own verb declares a share of its governing limit and its availability, and
+/// status shows the role, the share, the availability and the exact offered capacity on the
+/// capacity line: the fixture governs memory at 1 MiB, cpu at one core and pids at 500, so a
+/// share of 333 per thousand offers 349175 bytes, 333 millis and 166 pids (rounded down).
+#[test]
+fn a_declared_share_shows_its_offer_on_the_capacity_line() {
+    let temp = fixture();
+    let base = temp.path();
+    first_device(base);
+    let capacity = |base: &Path| line(base, "device capacity");
+
+    let undeclared = capacity(base);
+    let detail = undeclared["detail"].as_str().unwrap().to_owned();
+    assert!(detail.contains("role undeclared"), "{detail}");
+    assert!(
+        detail.contains("share undeclared; offers nothing to carried work"),
+        "{detail}"
+    );
+    assert!(detail.contains("availability undeclared"), "{detail}");
+    assert_eq!(undeclared["capacity"]["sharePerMille"], Value::Null);
+
+    let declared = epr(
+        base,
+        &[
+            "device",
+            "build-role",
+            "carrier",
+            "--share",
+            "333",
+            "--availability",
+            "always-on",
+        ],
+    );
+    assert!(
+        declared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&declared.stderr)
+    );
+    let record: Value =
+        serde_json::from_slice(&fs::read(base.join("device/build-role.json")).unwrap()).unwrap();
+    assert_eq!(
+        record,
+        json!({"version": 2, "role": "carrier", "sharePerMille": 333, "availability": "always-on"})
+    );
+
+    let check = capacity(base);
+    let detail = check["detail"].as_str().unwrap();
+    assert!(detail.contains("role carrier"), "{detail}");
+    assert!(
+        detail.contains(
+            "share 333/1000 offers memory 349175 bytes, cpu 333 millis, pids 166 to carried work"
+        ),
+        "{detail}"
+    );
+    assert!(detail.contains("· always-on"), "{detail}");
+    let json = &check["capacity"];
+    assert_eq!(json["sharePerMille"], 333);
+    assert_eq!(json["availability"], "always-on");
+    assert_eq!(json["offer"]["memoryBytes"], 349_175);
+    assert_eq!(json["offer"]["cpuMillis"], 333);
+    assert_eq!(json["offer"]["pids"], 166);
+
+    // Human output: the offer on the capacity line, at most one more line, and no cgroup path.
+    let human = epr(base, &["device", "status"]);
+    let human = String::from_utf8_lossy(&human.stdout);
+    let at = human
+        .lines()
+        .position(|line| line.contains("device capacity:"))
+        .unwrap();
+    let lines: Vec<&str> = human.lines().collect();
+    assert!(
+        lines[at].contains("offers memory 349175 bytes, cpu 333 millis, pids 166"),
+        "{human}"
+    );
+    assert!(
+        lines[at + 1].starts_with("  "),
+        "the one limits line follows"
+    );
+    assert!(
+        !lines.get(at + 2).is_some_and(|line| line.starts_with("  ")),
+        "{human}"
+    );
+    assert!(!human.contains("/sys/fs/cgroup"), "{human}");
+
+    // Re-declaring the role keeps the share and availability; a declared zero offers nothing.
+    let zero = epr(
+        base,
+        &[
+            "device",
+            "build-role",
+            "neither",
+            "--share",
+            "0",
+            "--availability",
+            "sometimes-on",
+        ],
+    );
+    assert!(zero.status.success());
+    let detail = capacity(base)["detail"].as_str().unwrap().to_owned();
+    assert!(
+        detail.contains("share 0/1000; offers nothing to carried work"),
+        "{detail}"
+    );
+    assert!(detail.contains("· sometimes-on"), "{detail}");
+    assert!(epr(base, &["device", "build-role", "carrier"])
+        .status
+        .success());
+    let record: Value =
+        serde_json::from_slice(&fs::read(base.join("device/build-role.json")).unwrap()).unwrap();
+    assert_eq!(record["sharePerMille"], 0, "{record}");
+    assert_eq!(record["availability"], "sometimes-on", "{record}");
+
+    // Refused on write: out of range, an unknown availability, and a share with no role yet
+    // never reach the record.
+    for args in [
+        &["device", "build-role", "carrier", "--share", "1001"][..],
+        &[
+            "device",
+            "build-role",
+            "carrier",
+            "--availability",
+            "often-on",
+        ][..],
+    ] {
+        let refused = epr(base, args);
+        assert!(!refused.status.success(), "{args:?}");
+    }
+    let record: Value =
+        serde_json::from_slice(&fs::read(base.join("device/build-role.json")).unwrap()).unwrap();
+    assert_eq!(record["sharePerMille"], 0, "{record}");
+}
+
 fn first_device(base: &Path) {
     assert!(epr(base, &["device", "trust", "."]).status.success());
     fs::write(base.join("repo/README.md"), "# fixture\n").unwrap();
