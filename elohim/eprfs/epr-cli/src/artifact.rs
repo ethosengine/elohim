@@ -155,7 +155,7 @@ pub fn usage() -> String {
      document is read from the payload store or a --documents DIR (files named by CID) and \
      verified against its own CID; every differing method field and ordered input line, - a, + b, \
      classed byte-affecting | key-only | unresolved with its reason, order-only moves shown as \
-     such; --fetch draws a sibling's missing input document through epr peer serve; a document \
+     such; --fetch draws missing sibling method and input documents through epr peer serve; a document \
      not held refuses naming its cure, --partial compares what is held; \
      exits 0 identical, 1 different, 3 refused/unavailable)\n  \
      | holders (--key CID | --output CID | --family CID) [--min N] [--json] [--repo ROOT] [--handle H]\n  \
@@ -1916,6 +1916,7 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
     let request = FetchRequest {
         nonce: FetchRequest::fresh_nonce(),
         inputs_only: false,
+        document: None,
         authority: authority.clone(),
         output: selection.output.clone(),
         expect_output: options.expect_output.clone(),

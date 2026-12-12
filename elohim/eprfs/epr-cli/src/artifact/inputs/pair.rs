@@ -14,7 +14,7 @@ use super::*;
 pub(super) struct PairFlags {
     /// Directories holding documents by CID file name; each is verified before use.
     pub documents: Vec<PathBuf>,
-    /// Ask this device's `epr peer serve` for a sibling's missing input document.
+    /// Ask this device's `epr peer serve` for a sibling's missing method or input document.
     pub fetch: bool,
     /// Compare whatever is held when a document is missing, still exiting 3.
     pub partial: bool,
@@ -241,9 +241,9 @@ fn missing(side: &Side<'_>, kind: &str, cid: &BlobCid, store_dir: &Path) -> Stri
             side.row.device, side.key
         ),
         (false, _) => format!(
-            "no read path draws a method document from a sibling today (its tier serves one only \
-             as a member of a record, and no requester asks for it); copy {cid} from the \
-             producing device's payload store into a directory and pass --documents DIR"
+            "rerun with --fetch to draw the method from {} under the recorded artifact grant, or \
+             pass --documents DIR holding {cid}",
+            side.row.device
         ),
     };
     format!("{at}; cure: {cure}")
@@ -377,24 +377,21 @@ pub(super) fn diff_keys(
         ..peer::Options::default()
     })?;
     // A failed draw is kept with its side: with --partial the rest is still compared.
-    let mut fetch_failed: Vec<(&'static str, String)> = Vec::new();
+    let mut fetch_failed = std::collections::BTreeMap::new();
     if flags.fetch {
-        for side in [&a, &b] {
-            if side.own {
-                continue;
-            }
-            let runtime = runtime()?;
-            let local = open_store(&store_dir, &runtime)?;
-            let input = side.derivation.input.cid();
-            if held(local.as_ref(), &flags.documents, input, &runtime)?.is_none() {
+        for side in [&a, &b].into_iter().filter(|side| !side.own) {
+            for cid in [&side.derivation.method, side.derivation.input.cid()] {
+                let runtime = runtime()?;
+                let local = open_store(&store_dir, &runtime)?;
+                if held(local.as_ref(), &flags.documents, cid, &runtime)?.is_some() {
+                    continue;
+                }
                 drop(local);
-                if let Err(error) =
-                    draw_input_document(options, &side.row.device, side.row, &side.derivation)
-                {
+                if let Err(error) = draw_key_document(options, side.row, &side.derivation, cid) {
                     if !flags.partial {
                         return Err(error);
                     }
-                    fetch_failed.push((side.name, error.to_string()));
+                    fetch_failed.insert((side.name, cid), error.to_string());
                 }
             }
         }
@@ -412,10 +409,7 @@ pub(super) fn diff_keys(
             let document = held(local.as_ref(), &flags.documents, cid, &runtime)?;
             if document.is_none() {
                 let mut gap = missing(side, kind, cid, &store_dir);
-                if let Some((_, why)) = fetch_failed
-                    .iter()
-                    .find(|(name, _)| kind == "input" && *name == side.name)
-                {
+                if let Some(why) = fetch_failed.get(&(side.name, cid)) {
                     gap.push_str(&format!("; --fetch did not draw it: {why}"));
                 }
                 gaps.push(gap);

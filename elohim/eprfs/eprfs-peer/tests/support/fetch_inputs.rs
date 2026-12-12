@@ -84,6 +84,29 @@ async fn daemon_fetches_only_input_document_and_filters_unadmitted_holders() {
         .await
         .unwrap();
     assert_eq!(fetched.bytes, lines.as_bytes());
+    request.nonce = eprfs_peer::FetchRequest::fresh_nonce();
+    request.document = Some(key.method.clone());
+    assert!(matches!(
+        queue_and_wait(&c_side.queue(), &request).await,
+        eprfs_peer::FetchDone::InputDocument { cid, .. } if cid == key.method
+    ));
+    let method = c_side
+        .store()
+        .fetch_blob(&key.method, eprfs_core::FetchPolicy::LocalOnly)
+        .await
+        .unwrap();
+    assert!(key.method.verifies(&method.bytes));
+
+    request.nonce = eprfs_peer::FetchRequest::fresh_nonce();
+    request.document = Some(put.manifest.chunks[0].cid.clone());
+    assert!(matches!(
+        queue_and_wait(&c_side.queue(), &request).await,
+        eprfs_peer::FetchDone::Gap {
+            gap: FetchGap::ManifestRejected { .. },
+            ..
+        }
+    ));
+    request.document = Some(key.method.clone());
     assert!(c_side
         .store()
         .fetch_blob(
