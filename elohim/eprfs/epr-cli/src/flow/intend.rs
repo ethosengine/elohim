@@ -110,15 +110,37 @@ impl VerifiedRebase {
         }
     }
 
-    pub(crate) fn from_env(env: &BTreeMap<&str, &str>) -> Option<Self> {
+    pub(crate) fn from_env(env: &BTreeMap<&str, &str>) -> FlowResult<Option<Self>> {
+        let seconds = env
+            .get("regated_s")
+            .map(|value| value.parse::<u64>())
+            .transpose()
+            .map_err(|_| {
+                FlowError::InvalidArguments("invalid recheck seconds on verified intent".into())
+            })?;
         Self::parse(
-            Some(env.get("rebased_from")?.to_string()),
-            Some(env.get("commit")?.to_string()),
-            Some(env.get("regated_s")?.parse().ok()?),
+            env.get("rebased_from").map(|v| (*v).to_owned()),
+            env.get("commit").map(|v| (*v).to_owned()),
+            seconds,
         )
-        .ok()
-        .flatten()
     }
+}
+
+#[test]
+fn malformed_rebase_is_never_an_ordinary_verification() {
+    let from = "a".repeat(40);
+    let head = "b".repeat(40);
+    let mut slots = BTreeMap::new();
+    assert_eq!(VerifiedRebase::from_env(&slots).unwrap(), None);
+    slots.insert("rebased_from", from.as_str());
+    slots.insert("commit", head.as_str());
+    assert!(VerifiedRebase::from_env(&slots).is_err());
+    slots.insert("regated_s", "malformed");
+    assert!(VerifiedRebase::from_env(&slots).is_err());
+    slots.insert("regated_s", "0");
+    assert!(VerifiedRebase::from_env(&slots).unwrap().is_some());
+    slots.remove("rebased_from");
+    assert!(VerifiedRebase::from_env(&slots).is_err());
 }
 
 pub struct MissesRequest<'a> {
@@ -655,7 +677,9 @@ fn rebase(
     if own_state(&records, &previous) != OwnState::Live {
         let replay = result.superseded.as_deref() == request.supersedes
             && latest_verification(&records, &current)
-                .and_then(|event| VerifiedRebase::from_env(&event_env(event)))
+                .map(|event| VerifiedRebase::from_env(&event_env(event)))
+                .transpose()?
+                .flatten()
                 .as_ref()
                 == Some(movement);
         if !replay {
@@ -664,7 +688,9 @@ fn rebase(
             ));
         }
     } else if let Some(prior) = latest_verification(&records, &previous)
-        .and_then(|event| VerifiedRebase::from_env(&event_env(event)))
+        .map(|event| VerifiedRebase::from_env(&event_env(event)))
+        .transpose()?
+        .flatten()
     {
         if movement.regated_s < prior.regated_s {
             return Err(FlowError::InvalidArguments(
@@ -729,7 +755,7 @@ fn verified(
     })?;
     let latest = latest_verification(records, &intent);
     if let Some(existing) = latest {
-        let previous = VerifiedRebase::from_env(&event_env(existing));
+        let previous = VerifiedRebase::from_env(&event_env(existing))?;
         if let (Some(prior), Some(next)) = (&previous, &request.rebase) {
             if prior != next && prior.commit != next.from {
                 return Err(FlowError::InvalidArguments(format!(
@@ -904,7 +930,9 @@ fn land(
     let (intent, data) = target(records, request.intent)?;
     let mut env = settlement_env(records, &data.change);
     if let Some(movement) = latest_verification(records, &intent)
-        .and_then(|event| VerifiedRebase::from_env(&event_env(event)))
+        .map(|event| VerifiedRebase::from_env(&event_env(event)))
+        .transpose()?
+        .flatten()
     {
         if request.commit != movement.commit
             || request.landed_as != "moved"

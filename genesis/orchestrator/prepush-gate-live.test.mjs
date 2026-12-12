@@ -301,6 +301,22 @@ test("live_run_real_cli_retries_an_unwritable_close_then_warns_without_changing_
   assert.match(warnings[0], /was not closed \(failed\): \[gate-live\] could not close /);
 });
 
+test("only a clean selected-project path prepares the landing after all pre-gate legs", () => {
+  const prepare = slice("prepare_landing_intent() {", "# Live gate events:");
+  const call = 'prepare_landing_intent "$PROJECTS"';
+  const receipt = HOOK.lastIndexOf('leg_red t2-receipt');
+  assert.ok(receipt > 0 && HOOK.indexOf(call) > receipt, "intent preparation precedes the receipt verdict");
+  assert.equal(HOOK.indexOf(call), HOOK.lastIndexOf(call));
+  for (const failed of ["preflight", "t2-receipt", ""]) {
+    const result = spawnSync("bash", ["-c", [
+      prepare, 'unset GATE_LANDING_INTENT', 'LIVE_DEV_SHA=abc', 'PROJECTS=app',
+      'node() { echo "intent change"; }', call, 'echo "$GATE_LANDING_INTENT $LANDING_OWN_CHANGE"',
+    ].join("\n")], { encoding: "utf8", env: { PATH: process.env.PATH, PREGATE_FAILED: failed } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), failed ? "" : "intent change");
+  }
+});
+
 test("a pre-gate red is live at once, the push continues, and an early pass still refuses", (t) => {
   const dir = fixture(t);
   writeFileSync(join(dir, "genesis/orchestrator/gate-preflight.mjs"), "process.stdout.write('continue\\n');\n");

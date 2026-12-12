@@ -238,19 +238,22 @@ export function findLandingIntent({ head, root, base, projects = [], keysFor = s
     const read = run(spawn, epr, ['peer', 'intents', '--json', '--root', store], {
       root, env, timeout, maxBuffer: QUEUE_MAX_BYTES,
     });
-    if (read.error) return { intent: null, reason: `intent read failed: ${read.error}` };
+    const unreadable = reason => ({
+      intent: null, reason, ...(base ? { marker: MARKERS.degraded.format(reason) } : {}),
+    });
+    if (read.error) return unreadable(`intent read failed: ${read.error}`);
 
     let output;
     try {
       output = JSON.parse(read.stdout);
     } catch {
-      return { intent: null, reason: 'intent read returned unparseable JSON' };
+      return unreadable('intent read returned unparseable JSON');
     }
     if (!output || typeof output !== 'object' || !Array.isArray(output.intents) || !Array.isArray(output.misses)) {
-      return { intent: null, reason: 'intent read returned an unrecognized JSON shape' };
+      return unreadable('intent read returned an unrecognized JSON shape');
     }
     if (typeof output.error === 'string' && output.error.trim()) {
-      return { intent: null, reason: `intent read failed: ${oneLine(output.error, 'unknown error')}` };
+      return unreadable(`intent read failed: ${oneLine(output.error, 'unknown error')}`);
     }
 
     const live = new Map(output.intents

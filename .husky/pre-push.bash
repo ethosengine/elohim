@@ -603,6 +603,20 @@ if [ -n "$BERTH_TARGETS" ]; then
     echo "[pre-push] REFUSED: epr is required before any gate — run: epr device arrive, or set EPR_BIN=<path>"
     exit 1
   fi
+  # Check before the lane probe or gate recording can recreate a missing device log.
+  if [ -f "$BERTH_DEVICE_KEY" ] && [[ " $BERTH_TARGETS " == *" dev "* ]]; then
+    CHANNEL_COMMON=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
+    CHANNEL_ROOT=$HOOK_WORK_TREE
+    if [ "${CHANNEL_COMMON##*/}" = .git ]; then CHANNEL_ROOT=${CHANNEL_COMMON%/.git}; fi
+    CHANNEL_LOG="$CHANNEL_ROOT/.eprfs/status/flows.jsonl"
+    if [ ! -f "$CHANNEL_LOG" ] || [ ! -r "$CHANNEL_LOG" ]; then
+      # The device may serve another checkout. The native lease reader follows that binding.
+      if ! "$BERTH_EPR" peer leases --root "$CHANNEL_ROOT" --json >/dev/null; then
+        echo "[pre-push] REFUSED: the device's flow store $CHANNEL_LOG is unreachable — run: epr peer status, restore the served log and restart epr peer serve"
+        exit 1
+      fi
+    fi
+  fi
   [ -n "$PUSH_IS_HANDOVER" ] || berth_lane_probe
   # The orchestrator's own tag grammar (genesis/orchestrator/commit-tag-parser.mjs): [build:a,b-c].
   if grep -qiE '\[build:([a-z,-]*,)?(edge|all)(,[a-z,-]*)?\]' <<<"$BERTH_MESSAGES"; then
@@ -2662,7 +2676,6 @@ PROJECTS=$ORDINARY
 PROJECTS=$(echo "$PROJECTS" | sed 's/^ //')
 attested_decide
 attested_pins_gated
-prepare_landing_intent "$PROJECTS"
 
 unset GATE_RUST_STYLE_SHADOW_REPORT
 if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 && -n "$GATE_COMMIT" ]] && command -v node >/dev/null 2>&1; then
@@ -2977,6 +2990,8 @@ gate_step_reading "$T2_STATUS" t2-receipt ran \
   "$((SECONDS - READING_STARTED_S))" "$READING_STARTED_AT" "$READING_ENDED_AT"
 T2_STATUS=$?
 [ "$T2_STATUS" -eq 0 ] || leg_red t2-receipt "household serving receipt refused (exit $T2_STATUS, above)"
+
+prepare_landing_intent "$PROJECTS"
 
 # ── Hand-over lane: every seconds check above has run ────────────
 # What follows is long: PVC reclamation, the project gate recipes, the household epr landing (dev
