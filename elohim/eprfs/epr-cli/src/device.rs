@@ -95,9 +95,13 @@ pub fn usage() -> &'static str {
      (--limits adds the whole limit chain with its cgroup paths: device-local diagnostic \
      detail, not for notes that leave the device)\n  \
      epr device arrive [--strict]\n  \
-     epr device build-role [builder --until <RFC3339> | carrier | neither] [--share <0-1000|undeclared>] [--availability always-on|sometimes-on|undeclared]\n    \
+     epr device build-role builder --until <RFC3339> | carrier | neither\n    \
      (builder is a standing commitment; carrier eligibility is activated separately by the \
      expiring carry switch; neither declares that this device does not build)\n  \
+     epr device offer [--share <0-1000|undeclared>] [--availability always-on|sometimes-on|undeclared]\n    \
+     (what this device offers to carried work, in its own device-private file; a call keeps \
+     what it does not name, no argument prints the declaration, and it never changes whether \
+     this device builds)\n  \
      epr device follow <channel> [--mode observe|canary|apply] [--pin <cid>] | --unfollow \
      [--base <manifest.json> [--replace-processes]]\n  \
      epr device run <tool> [--name <process>] [--env KEY=VALUE]... [--ready-line <text>] \
@@ -132,7 +136,7 @@ const FLAGS: [&str; 7] = [
 ];
 
 /// The device commands, as a person types them.
-const COMMANDS: [&str; 12] = [
+const COMMANDS: [&str; 13] = [
     "join",
     "ask",
     "redeem",
@@ -140,6 +144,7 @@ const COMMANDS: [&str; 12] = [
     "approve",
     "status",
     "build-role",
+    "offer",
     "arrive",
     "trust",
     "approvals",
@@ -173,6 +178,7 @@ pub fn run(args: &[String]) -> Outcome<ExitCode> {
     match args.first().map(String::as_str) {
         Some("follow" | "run" | "show" | "apply") => declaration::run(args),
         Some("build-role") => capacity::run_build_role(&args[1..]),
+        Some("offer") => capacity::run_offer(&args[1..]),
         Some("supervise") => supervise::run(&args[1..]),
         Some("layout") => layout::run(&args[1..]),
         Some("join") => join(&args[1..]),
