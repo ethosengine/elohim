@@ -9,9 +9,11 @@
 //!
 //! - **Undeclared is not zero, but both offer nothing.** With no share declared the offer is
 //!   nothing and [`Offer::share`] is `None`; a share declared 0 also offers nothing, and says so.
-//!   The device's own work is not sized by the offer at all.
-//! - **An unknown stays unknown.** A resource whose governing limit is unknown is offered as
-//!   unknown (`None`), never zero and never the machine's number.
+//!   Zero of anything is zero: both offer a certain 0 for every resource, even one whose governing
+//!   limit is unknown, and that 0 is never incomplete. The device's own work is not sized by the
+//!   offer at all.
+//! - **An unknown stays unknown.** A non-zero share of a resource whose governing limit is unknown
+//!   is offered as unknown (`None`), never zero and never the machine's number.
 //! - **An incomplete limit gives an incomplete offer.** When a tighter limit may exist unseen,
 //!   the offer is still computed and carries [`Offered::incomplete`], so a later reader can refuse
 //!   carried work on it.
@@ -81,20 +83,29 @@ impl std::fmt::Display for ShareOutOfRange {
 
 impl std::error::Error for ShareOutOfRange {}
 
+/// The governing limit an offer is a share of: who enforces it, which kernel file stated it, and
+/// where in the chain it sits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LimitRef {
+    /// Who enforces the limit.
+    pub enforcer: Enforcer,
+    /// Which kernel file stated it.
+    pub knob: Knob,
+    /// Where in the chain it sits.
+    pub at: Level,
+}
+
 /// The capacity offered for one resource, and the limit it is a share of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Offered<T> {
     /// The amount offered to carried work.
     pub value: T,
     /// True when the governing limit may hide a tighter one unseen; a reader may refuse carried
-    /// work on it.
+    /// work on it. Never true for a zero offer of a zero share: zero of anything is zero.
     pub incomplete: bool,
-    /// Who enforces the limit this is a share of.
-    pub enforcer: Enforcer,
-    /// Which kernel file stated that limit.
-    pub knob: Knob,
-    /// Where in the chain that limit sits.
-    pub at: Level,
+    /// The limit this is a share of; `None` only for the certain zero of a zero or undeclared
+    /// share over an unknown governing limit.
+    pub of: Option<LimitRef>,
 }
 
 /// What this device offers to carried work, per resource. `None` for a resource is unknown,
@@ -132,35 +143,53 @@ impl Offer {
 
 /// The capacity a device offers to carried work: `share` of each governing limit, rounded down.
 ///
-/// An undeclared share offers nothing (each known resource offers 0, and [`Offer::share`] is
-/// `None`); an unknown governing limit is offered as unknown; an incomplete one is offered and
-/// marked incomplete.
+/// An undeclared share and a declared zero both offer a certain 0 for every resource, known limit
+/// or not ([`Offer::share`] tells them apart); a non-zero share of an unknown governing limit is
+/// offered as unknown; a non-zero share of an incomplete one is offered and marked incomplete.
 pub fn offer(governing: &Governing, share: Option<Share>) -> Offer {
     let take = share.unwrap_or(Share(0));
+    let zero = take.get() == 0;
     Offer {
         share,
-        memory_bytes: governing
-            .memory
-            .map(|limit| offered(limit, take.of(limit.value))),
-        cpu_millis: governing.cpu_millis.map(|limit| {
-            let value = u32::try_from(take.of(u64::from(limit.value))).unwrap_or(limit.value);
-            offered(limit, value)
-        }),
-        pids: governing.pids.map(|limit| {
-            let value = u32::try_from(take.of(u64::from(limit.value))).unwrap_or(limit.value);
-            offered(limit, value)
-        }),
+        memory_bytes: offered(governing.memory, zero, |limit| take.of(limit), 0),
+        cpu_millis: offered(
+            governing.cpu_millis,
+            zero,
+            |limit| u32::try_from(take.of(u64::from(limit))).unwrap_or(limit),
+            0,
+        ),
+        pids: offered(
+            governing.pids,
+            zero,
+            |limit| u32::try_from(take.of(u64::from(limit))).unwrap_or(limit),
+            0,
+        ),
     }
 }
 
-fn offered<T, U>(limit: Governed<T>, value: U) -> Offered<U> {
-    Offered {
-        value,
-        incomplete: limit.incomplete,
+fn offered<T: Copy, U>(
+    limit: Option<Governed<T>>,
+    zero: bool,
+    scale: impl Fn(T) -> U,
+    nothing: U,
+) -> Option<Offered<U>> {
+    let of = limit.map(|limit| LimitRef {
         enforcer: limit.enforcer,
         knob: limit.knob,
         at: limit.at,
+    });
+    if zero {
+        return Some(Offered {
+            value: nothing,
+            incomplete: false,
+            of,
+        });
     }
+    limit.map(|limit| Offered {
+        value: scale(limit.value),
+        incomplete: limit.incomplete,
+        of,
+    })
 }
 
 #[cfg(test)]
@@ -230,6 +259,7 @@ mod tests {
 
     #[test]
     fn an_unknown_governing_limit_is_offered_as_unknown_never_zero() {
+        // A non-zero share of an unknown limit is unknown; zero of anything is zero.
         for (governing, which) in [
             (
                 Governing {
@@ -253,19 +283,45 @@ mod tests {
                 "pids",
             ),
         ] {
-            for declared in [None, share(0), share(1000)] {
-                let made = offer(&governing, declared);
-                let (memory, cpu, pids) = values(&made);
-                match which {
-                    "memory" => {
-                        assert_eq!((memory, cpu.is_some(), pids.is_some()), (None, true, true))
-                    }
-                    "cpu" => {
-                        assert_eq!((cpu, memory.is_some(), pids.is_some()), (None, true, true))
-                    }
-                    _ => assert_eq!((pids, memory.is_some(), cpu.is_some()), (None, true, true)),
-                }
+            for declared in [share(1000), share(1)] {
+                let (memory, cpu, pids) = values(&offer(&governing, declared));
+                let (unknown, rest) = match which {
+                    "memory" => (memory, [cpu, pids]),
+                    "cpu" => (cpu.map(u64::from), [memory.map(|_| 0), pids]),
+                    _ => (pids.map(u64::from), [memory.map(|_| 0), cpu]),
+                };
+                assert_eq!(unknown, None, "{which} under {declared:?}");
+                assert!(
+                    rest.iter().all(Option::is_some),
+                    "{which} under {declared:?}"
+                );
             }
+        }
+    }
+
+    #[test]
+    fn zero_of_an_unknown_limit_is_a_certain_zero() {
+        let unknown = Governing {
+            memory: None,
+            cpu_millis: None,
+            pids: None,
+        };
+        for declared in [None, share(0)] {
+            let made = offer(&unknown, declared);
+            assert_eq!(values(&made), (Some(0), Some(0), Some(0)), "{declared:?}");
+            assert_eq!(made.share, declared, "undeclared stays apart from zero");
+            assert!(!made.incomplete(), "a zero is certain");
+            assert_eq!(made.memory_bytes.unwrap().of, None, "no limit to name");
+        }
+        // A zero of a known but incomplete limit is certain too, and names that limit.
+        let incomplete = Governing {
+            memory: Some(governed(2_000, true)),
+            ..all_known()
+        };
+        for declared in [None, share(0)] {
+            let made = offer(&incomplete, declared);
+            assert!(!made.incomplete(), "{declared:?}");
+            assert!(made.memory_bytes.unwrap().of.is_some());
         }
     }
 
@@ -312,12 +368,12 @@ mod tests {
         let made = offer(&all_known(), share(500));
         let memory = made.memory_bytes.unwrap();
         assert_eq!(
-            (memory.enforcer, memory.knob, memory.at),
-            (
-                Enforcer::ServiceManager,
-                Knob::MemoryMax,
-                Level::Boundary(0)
-            )
+            memory.of,
+            Some(LimitRef {
+                enforcer: Enforcer::ServiceManager,
+                knob: Knob::MemoryMax,
+                at: Level::Boundary(0),
+            })
         );
     }
 
