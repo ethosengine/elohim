@@ -425,6 +425,42 @@ fn enforced_in_a_delegated_cgroup() {
                 Drift::LeftLeaf
             ]
         );
+
+        // 5. A child that walked out of its leaf is still killed by ark's kill: cgroup.kill on
+        //    the (now empty) leaf does not reach it, so the pid is sent SIGKILL as well.
+        fs::remove_file(&marker).unwrap();
+        berth
+            .artifacts
+            .insert("escaper".to_string(), PathBuf::from(SHELL));
+        let escaper = tree(
+            "escaper",
+            "d=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup); \
+             s=\"$(dirname \"$d\")/$(basename \"$d\" | cut -d- -f1,2)-supervisor\"; \
+             echo $$ > \"$s/cgroup.procs\"; echo $$ > MARKER; exec sleep 30",
+        );
+        let started = driver.start(&escaper, &berth).unwrap();
+        assert_eq!(wait_for_pid(&marker) as u32, started.pid);
+        driver.signal(started.pid, libc::SIGKILL).unwrap();
+        let dead = gone_within(started.pid as i32, Duration::from_secs(10));
+        if !dead {
+            // SAFETY: plain integers; this test's own child. Never leave it running.
+            unsafe { libc::kill(started.pid as libc::pid_t, libc::SIGKILL) };
+        }
+        let (class, _) = reap_with_rusage(started.pid).unwrap();
+        let settled = driver.settle(started.pid, class);
+        println!(
+            "escaper: left its leaf, then ark's kill: dead within 10 s: {dead}; {:?}; drift={:?}",
+            settled.class,
+            settled.breach.as_ref().map(|b| b.drift.clone())
+        );
+        assert!(dead, "a child outside its leaf survived ark's kill");
+        assert_eq!(
+            settled.class,
+            ExitClass::Signaled {
+                signal: 9,
+                core_dumped: false
+            }
+        );
     }
 
     // 3. Through the supervisor: one child within its bound, one over it.

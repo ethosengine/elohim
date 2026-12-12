@@ -35,9 +35,11 @@
 //! # Stopping and death take the whole leaf
 //!
 //! A SIGKILL for a child with a leaf is a write of `1` to the leaf's `cgroup.kill`, which no
-//! process of the leaf escapes by forking or by leaving the process group. Any other signal (a
-//! stop's first signal) goes to the child's process group; the supervisor's SIGKILL after the
-//! grace period then reaches the leaf. When the child itself has exited, anything still in its
+//! process of the leaf escapes by forking or by leaving the process group, AND a SIGKILL to the
+//! child's pid, because a child that walked out of its leaf is not in it. Any other signal (a
+//! stop's first signal) goes to the child's process group while the child still leads it; a
+//! child that left its group is signalled directly (and the group it left, if any remains). The
+//! supervisor's SIGKILL after the grace period then reaches the leaf and the pid. When the child itself has exited, anything still in its
 //! leaf is killed with `cgroup.kill` before the leaf is removed, and the witness's `breach`
 //! carries how many remained (`remained`). Draining a leaf never holds the enclosure's lock.
 //! [`Enclosure::release`] disables nothing and moves nothing while any leaf of this berth holds a
@@ -1417,18 +1419,26 @@ impl Driver for BoundingDriver {
                 }
             }
         };
+        let group = libc::pid_t::try_from(pid).unwrap_or(libc::pid_t::MAX);
         if signal == libc::SIGKILL {
             if let Some(leaf) = leaf {
                 let fs = Arc::clone(&lock(&self.enclosure).fs);
-                if fs.write(&Path::new(&leaf).join("cgroup.kill"), "1").is_ok() {
-                    return Ok(());
-                }
+                // The leaf takes every process still in it. A child that walked out of its leaf
+                // is not among them, so the pid itself is always sent the kill as well (harmless
+                // when it is already dead and unreaped).
+                let _ = fs.write(&Path::new(&leaf).join("cgroup.kill"), "1");
             }
-        }
-        let group = libc::pid_t::try_from(pid).unwrap_or(libc::pid_t::MAX);
-        // SAFETY: killpg takes plain integers and has no memory effects.
-        if unsafe { libc::killpg(group, signal) } == 0 {
-            return Ok(());
+        } else {
+            // SAFETY: getpgid takes a plain integer and has no memory effects.
+            let in_own_group = unsafe { libc::getpgid(group) } == group;
+            // SAFETY: killpg takes plain integers and has no memory effects.
+            if in_own_group && unsafe { libc::killpg(group, signal) } == 0 {
+                return Ok(());
+            }
+            // The child left its own process group (or it is gone): the group, if it still
+            // exists, holds only what the child left behind; the child is signalled directly.
+            // SAFETY: as above.
+            unsafe { libc::killpg(group, signal) };
         }
         self.native.signal(pid, signal)
     }
@@ -1886,8 +1896,9 @@ mod tests {
         fs::write(leaf.join("cgroup.procs"), "").unwrap();
         driver.settle(started.pid, class);
 
-        // Kill: written to the leaf's cgroup.kill (the fixture leaf holds no real process, so the
-        // child itself is then killed by the test as the kernel would have).
+        // Kill: written to the leaf's cgroup.kill AND sent to the child itself. The fixture leaf
+        // holds no real process, which is exactly a child that left its leaf: the kill must still
+        // reach it.
         fs::remove_file(&marker).unwrap();
         let started = driver.start(&tree, &berth(data.path())).unwrap();
         let grandchild = wait_for_pid(&marker);
@@ -1895,11 +1906,24 @@ mod tests {
         fs::write(leaf.join("cgroup.events"), "populated 1\nfrozen 0\n").unwrap();
         driver.signal(started.pid, libc::SIGKILL).unwrap();
         assert_eq!(fs::read_to_string(leaf.join("cgroup.kill")).unwrap(), "1");
-        // SAFETY: plain integers; the test's own children.
+        let dead = gone_within(started.pid as i32, Duration::from_secs(10));
+        // SAFETY: plain integers; the test's own children. Never leave them running.
         unsafe {
             libc::killpg(started.pid as libc::pid_t, libc::SIGKILL);
+            libc::kill(started.pid as libc::pid_t, libc::SIGKILL);
         }
         let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        assert!(
+            dead,
+            "a kill that reached only the leaf left the child running"
+        );
+        assert_eq!(
+            class,
+            ExitClass::Signaled {
+                signal: 9,
+                core_dumped: false
+            }
+        );
         assert!(gone_within(grandchild, Duration::from_secs(10)));
         let settled = driver.settle(started.pid, class);
         assert_eq!(
@@ -1971,6 +1995,50 @@ mod tests {
         let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
         fs::write(leaf_of(&dir, data.path(), 1).join("cgroup.procs"), "").unwrap();
         assert_eq!(driver.settle(started.pid, class).breach, None);
+    }
+
+    #[test]
+    fn a_stop_reaches_a_child_that_left_its_own_process_group() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let marker = data.path().join("moved.pid");
+        // SAFETY: getpgrp takes nothing and cannot fail.
+        let ours = unsafe { libc::getpgrp() };
+        let mut child = spec(Some(ProcessQuota {
+            pids_max: Some(16),
+            ..ProcessQuota::default()
+        }));
+        // A grandchild keeps the child's own group alive; the child then joins this test's group.
+        child.argv = vec![
+            "{artifact}".into(),
+            "-c".into(),
+            format!(
+                "sleep 30 & exec python3 -c 'import os,time; os.setpgid(0, {ours}); \
+                 open(\"{m}\", \"w\").write(str(os.getpid())); time.sleep(30)'",
+                m = marker.display()
+            ),
+        ];
+        let started = driver.start(&child, &berth(data.path())).unwrap();
+        assert_eq!(wait_for_pid(&marker) as u32, started.pid);
+        driver.signal(started.pid, libc::SIGTERM).unwrap();
+        let dead = gone_within(started.pid as i32, Duration::from_secs(10));
+        // SAFETY: plain integers; the test's own children. Never leave them running.
+        unsafe {
+            libc::killpg(started.pid as libc::pid_t, libc::SIGKILL);
+            libc::kill(started.pid as libc::pid_t, libc::SIGKILL);
+        }
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        assert!(
+            dead,
+            "the stop reached the group the child left, not the child"
+        );
+        assert!(
+            matches!(class, ExitClass::Signaled { signal: 15, .. }),
+            "{class:?}"
+        );
+        fs::write(leaf_of(&dir, data.path(), 0).join("cgroup.procs"), "").unwrap();
+        driver.settle(started.pid, class);
     }
 
     fn wait_for_pid(marker: &Path) -> i32 {
