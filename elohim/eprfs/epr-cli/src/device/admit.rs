@@ -1,0 +1,381 @@
+//! `epr device admit`: ask, read-only, whether one run's request fits this device now.
+//!
+//! It senses the limit chain and what is in use through the one reader
+//! (`elohim_device_runtime::limits`), reads the device's declared offer, and prints
+//! `ark_core::admission::admit`'s answer. It writes nothing and holds nothing for the run: a
+//! request reserves nothing, so two runs told "fits" together can jointly exceed the limit.
+//!
+//! The default output names each level by its kind and enforcer, never by its cgroup path.
+//!
+//! What carried work already uses is passed as UNKNOWN, never as zero. Carried runs (a gate drawn
+//! for a sibling) already run on this device today without being attributed to carried work, so
+//! "zero in use by carried work" would be a claim nothing measured. Carried memory and pids
+//! requests are therefore refused as unknown until that use is sensed; a carried processor
+//! request, never measured against use, can be admitted.
+
+use std::{path::Path, process::ExitCode};
+
+use ark_core::{
+    admission::{
+        admit, Answer, InUse, Origin, Owner, Refusal, RefusalKind, Request, Sizing, UnknownWhat,
+        Unsized, Usage,
+    },
+    limits::{Level, LimitChain, Resource},
+    share::{LimitRef, Share},
+};
+
+use super::{capacity, limits_view};
+
+/// What one call asks.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Asking {
+    carried: bool,
+    request: Request,
+}
+
+fn parse(args: &[String]) -> Result<Asking, String> {
+    let mut asking = Asking::default();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let mut value = |what: &str| -> Result<u64, String> {
+            let text = iter.next().ok_or_else(|| format!("{arg} needs {what}"))?;
+            text.parse::<u64>()
+                .map_err(|_| format!("{arg} {text} is not a whole number of {what}"))
+        };
+        match arg.as_str() {
+            "--carried" => asking.carried = true,
+            "--memory" => asking.request.memory_bytes = Some(value("bytes")?),
+            "--cpu" => {
+                asking.request.cpu_millis = Some(
+                    u32::try_from(value("thousandths of a core")?)
+                        .map_err(|_| "--cpu is too large".to_owned())?,
+                )
+            }
+            "--pids" => {
+                asking.request.pids = Some(
+                    u32::try_from(value("processes")?)
+                        .map_err(|_| "--pids is too large".to_owned())?,
+                )
+            }
+            other => {
+                return Err(format!(
+                    "unexpected admit argument {other}; admit takes [--carried] [--memory <bytes>] \
+                     [--cpu <millis>] [--pids <n>]"
+                ))
+            }
+        }
+    }
+    Ok(asking)
+}
+
+/// Answer the request on this device. Exit 0 when admitted, 1 when refused.
+pub(super) fn run(args: &[String]) -> Result<ExitCode, String> {
+    let asking = parse(args)?;
+    let env = |name: &str| std::env::var(name).ok();
+    let root = capacity::host_root(&env);
+    let probe = elohim_device_runtime::limits::Probe {
+        root: Path::new(root.as_deref().unwrap_or("/")),
+        env: &|name| match &root {
+            // Under a fixture root the real environment's markers do not apply.
+            Some(_) => None,
+            None => std::env::var_os(name),
+        },
+        parallelism: match &root {
+            Some(_) => None,
+            None => std::thread::available_parallelism()
+                .ok()
+                .and_then(|count| u32::try_from(count.get()).ok()),
+        },
+    };
+    let chain = elohim_device_runtime::limits::sense_with(&probe);
+    let device = elohim_device_runtime::limits::sense_use_with(&probe, &chain);
+
+    let (share, offer_note) = match elohim_device_runtime::layout::resolve()
+        .ok()
+        .and_then(|layout| layout.config_dir().ok().map(Path::to_owned))
+    {
+        Some(config_dir) => match capacity::read_offer(&config_dir) {
+            Ok(declared) => (
+                declared
+                    .and_then(|declared| declared.share_per_mille)
+                    .and_then(|share| Share::try_from(share).ok()),
+                None,
+            ),
+            Err(_) => (
+                None,
+                Some("offer: device-offer.json is unreadable; read as nothing offered (see epr device status)"),
+            ),
+        },
+        None => (None, None),
+    };
+    let offer = ark_core::share::offer(&chain.governing, share);
+    let in_use = InUse {
+        device,
+        // Unknown, never zero: see the module documentation.
+        carried: Usage::default(),
+    };
+    let origin = if asking.carried {
+        Origin::Carried
+    } else {
+        Origin::Own
+    };
+    let answer = admit(&chain.governing, &offer, &in_use, origin, &asking.request);
+    for line in render(&chain, origin, &answer, offer_note) {
+        println!("{line}");
+    }
+    Ok(match answer {
+        Answer::Admitted(_) => ExitCode::SUCCESS,
+        Answer::Refused(_) => ExitCode::from(1),
+    })
+}
+
+fn render(
+    chain: &LimitChain,
+    origin: Origin,
+    answer: &Answer,
+    offer_note: Option<&str>,
+) -> Vec<String> {
+    let whose = match origin {
+        Origin::Own => "own",
+        Origin::Carried => "carried",
+    };
+    let mut lines = Vec::new();
+    match answer {
+        Answer::Admitted(admitted) => {
+            lines.push(format!("admit: {whose} run — admitted"));
+            for (resource, sizing) in [
+                (Resource::Memory, admitted.memory),
+                (Resource::Cpu, admitted.cpu),
+                (Resource::Pids, admitted.pids),
+            ] {
+                lines.push(format!("  {}", sizing_line(chain, resource, &sizing)));
+            }
+        }
+        Answer::Refused(refusals) => {
+            lines.push(format!("admit: {whose} run — refused"));
+            for refusal in refusals.iter() {
+                lines.push(format!("  {}", refusal_line(chain, refusal)));
+            }
+        }
+    }
+    if let Some(note) = offer_note {
+        lines.push(format!("  {note}"));
+    }
+    lines.push(
+        "  nothing is reserved: runs admitted together can jointly exceed the limit".to_owned(),
+    );
+    lines.push(format!("plain: {}", plain(answer)));
+    lines
+}
+
+fn resource_name(resource: Resource) -> &'static str {
+    match resource {
+        Resource::Memory => "memory",
+        Resource::Cpu => "cpu",
+        Resource::Pids => "pids",
+    }
+}
+
+fn amount(resource: Resource, value: u64) -> String {
+    match resource {
+        Resource::Memory => format!("{value} bytes"),
+        Resource::Cpu => format!("{value} millis"),
+        Resource::Pids => format!("{value} pids"),
+    }
+}
+
+fn level(chain: &LimitChain, at: Level) -> &'static str {
+    match at {
+        Level::Machine => "the machine",
+        Level::Boundary(index) => chain
+            .boundaries
+            .get(index)
+            .map_or("a boundary", |boundary| limits_view::kind(boundary.kind)),
+    }
+}
+
+fn limit_words(chain: &LimitChain, of: &LimitRef) -> String {
+    format!(
+        "{} by {} at {}",
+        limits_view::knob(of.knob),
+        limits_view::enforcer(of.enforcer),
+        level(chain, of.at)
+    )
+}
+
+fn owner_words(chain: &LimitChain, owner: &Owner) -> String {
+    match owner {
+        Owner::Governing(of) => limit_words(chain, of),
+        Owner::Share { share: None, .. } => "no share declared".to_owned(),
+        Owner::Share {
+            share: Some(share), ..
+        } if share.get() == 0 => "the declared share is 0/1000".to_owned(),
+        Owner::Share {
+            share: Some(share),
+            of: Some(of),
+        } => format!(
+            "this device's share {}/1000 of {}",
+            share.get(),
+            limit_words(chain, of)
+        ),
+        Owner::Share {
+            share: Some(share),
+            of: None,
+        } => format!(
+            "this device's share {}/1000 of an unknown limit",
+            share.get()
+        ),
+    }
+}
+
+fn use_words(resource: Resource, in_use: Option<u64>) -> String {
+    match (resource, in_use) {
+        (Resource::Cpu, _) => "load not compared".to_owned(),
+        (_, Some(used)) => format!("in use {}", amount(resource, used)),
+        (_, None) => "in use unknown".to_owned(),
+    }
+}
+
+fn sizing_line(chain: &LimitChain, resource: Resource, sizing: &Sizing) -> String {
+    let name = resource_name(resource);
+    match sizing {
+        Sizing::Sized {
+            limit,
+            owner,
+            in_use,
+            incomplete,
+        } => format!(
+            "{name}: fits — limit {} ({}); {}{}",
+            amount(resource, *limit),
+            owner_words(chain, owner),
+            use_words(resource, *in_use),
+            if *incomplete {
+                "; a tighter limit may exist unseen"
+            } else {
+                ""
+            }
+        ),
+        Sizing::Unsized(Unsized::NotRequested) => format!("{name}: not requested"),
+        Sizing::Unsized(Unsized::LimitUnknown) => {
+            format!("{name}: admitted unsized — the limit is unknown")
+        }
+        Sizing::Unsized(Unsized::UseUnknown { limit, owner }) => format!(
+            "{name}: admitted unsized — limit {} ({}); in use unknown",
+            amount(resource, *limit),
+            owner_words(chain, owner)
+        ),
+    }
+}
+
+fn kind_words(kind: RefusalKind) -> &'static str {
+    match kind {
+        RefusalKind::NeverFits => "never fits",
+        RefusalKind::DoesNotFitNow => "does not fit now",
+        RefusalKind::NothingOffered => "nothing offered",
+        RefusalKind::Unknown(UnknownWhat::Limit) => "unknown: the limit",
+        RefusalKind::Unknown(UnknownWhat::Incomplete) => {
+            "unknown: a tighter limit may exist unseen"
+        }
+        RefusalKind::Unknown(UnknownWhat::Use) => "unknown: what is in use",
+        RefusalKind::Unknown(UnknownWhat::CarriedUse) => "unknown: what carried work already uses",
+        RefusalKind::Unknown(UnknownWhat::Request) => "unknown: the run requests nothing",
+    }
+}
+
+fn refusal_line(chain: &LimitChain, refusal: &Refusal) -> String {
+    let resource = refusal.resource;
+    format!(
+        "{}: {} — requested {}; limit {} ({}); {}",
+        resource_name(resource),
+        kind_words(refusal.kind),
+        refusal
+            .requested
+            .map_or("nothing".to_owned(), |value| amount(resource, value)),
+        refusal
+            .limit
+            .map_or("unknown".to_owned(), |value| amount(resource, value)),
+        owner_words(chain, &refusal.owner),
+        use_words(resource, refusal.in_use)
+    )
+}
+
+/// One sentence for a person.
+fn plain(answer: &Answer) -> String {
+    let refusal = match answer {
+        Answer::Admitted(_) => {
+            return "This run fits now. Nothing is held for it, so another run started at the \
+                    same moment could take the same room."
+                .to_owned()
+        }
+        Answer::Refused(refusals) => refusals.first(),
+    };
+    let name = resource_name(refusal.resource);
+    match (refusal.kind, refusal.owner) {
+        (RefusalKind::NeverFits, Owner::Governing(_)) => format!(
+            "This run asks for more {name} than this device's limit allows, so it will never fit \
+             here."
+        ),
+        (RefusalKind::NeverFits, Owner::Share { .. }) => format!(
+            "This run asks for more {name} than this device offers to work carried for others."
+        ),
+        (RefusalKind::DoesNotFitNow, _) => {
+            format!("Not enough {name} is free right now; it may fit later.")
+        }
+        (RefusalKind::NothingOffered, Owner::Share { share: None, .. }) => {
+            "This device offers nothing to work carried for others: no share is declared \
+             (epr device offer --share)."
+                .to_owned()
+        }
+        (RefusalKind::NothingOffered, _) => {
+            "This device offers nothing to work carried for others: its declared share is zero."
+                .to_owned()
+        }
+        (RefusalKind::Unknown(what), _) => format!(
+            "This device cannot tell {}, so it does not carry others' work on a guess.",
+            match what {
+                UnknownWhat::Limit => format!("its {name} limit"),
+                UnknownWhat::Incomplete => format!("whether a tighter {name} limit is hidden"),
+                UnknownWhat::Use => format!("how much {name} is in use"),
+                UnknownWhat::CarriedUse => format!("how much {name} carried work already uses"),
+                UnknownWhat::Request => "what the run needs".to_owned(),
+            }
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_request_is_parsed_and_bad_numbers_are_refused() {
+        assert_eq!(
+            parse(&args(&[
+                "--carried",
+                "--memory",
+                "5",
+                "--cpu",
+                "6",
+                "--pids",
+                "7"
+            ])),
+            Ok(Asking {
+                carried: true,
+                request: Request {
+                    memory_bytes: Some(5),
+                    cpu_millis: Some(6),
+                    pids: Some(7),
+                },
+            })
+        );
+        assert_eq!(parse(&args(&[])), Ok(Asking::default()));
+        assert!(parse(&args(&["--memory"])).is_err());
+        assert!(parse(&args(&["--memory", "1G"])).is_err());
+        assert!(parse(&args(&["--cpu", "99999999999"])).is_err());
+        assert!(parse(&args(&["--root", "/"])).is_err());
+    }
+}

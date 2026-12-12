@@ -117,7 +117,7 @@ pub struct LimitsView {
     pub governing: GoverningView,
 }
 
-fn kind(kind: BoundaryKind) -> &'static str {
+pub(super) fn kind(kind: BoundaryKind) -> &'static str {
     match kind {
         BoundaryKind::VirtualMachine => "virtual-machine",
         BoundaryKind::ClusterWorkload => "cluster-workload",
@@ -129,7 +129,7 @@ fn kind(kind: BoundaryKind) -> &'static str {
     }
 }
 
-fn enforcer(enforcer: Enforcer) -> &'static str {
+pub(super) fn enforcer(enforcer: Enforcer) -> &'static str {
     match enforcer {
         Enforcer::Machine => "machine",
         Enforcer::ClusterAgent => "cluster-agent",
@@ -140,7 +140,7 @@ fn enforcer(enforcer: Enforcer) -> &'static str {
     }
 }
 
-fn knob(knob: Knob) -> &'static str {
+pub(super) fn knob(knob: Knob) -> &'static str {
     match knob {
         Knob::MemTotal => "MemTotal",
         Knob::Cores => "cores",
