@@ -403,7 +403,11 @@ const SIGCHLD_PROBE: &str = "LAUNCHER_TEST_SIGCHLD_PROBE";
 #[test]
 fn sigchld_probe_stand_in() {
     use std::io::Write;
-    if std::env::var_os(SIGCHLD_PROBE).is_none() {
+    // Act only when both hold: the variable is set and this process was started with exactly
+    // the probe's arguments. Either alone (a variable left in the outer environment, or an
+    // ordinary run that selects this test) leaves the test a no-op that returns normally.
+    let exact = std::env::args().skip(1).eq(PROBE_ARGS.iter().copied());
+    if std::env::var_os(SIGCHLD_PROBE).is_none() || !exact {
         return;
     }
     let status = fs::read("/proc/self/status").unwrap();
@@ -419,6 +423,28 @@ const PROBE_ARGS: [&str; 4] = [
     "--nocapture",
     "--test-threads=1",
 ];
+
+/// The probe acts only on its exact arguments: with the variable set in the outer environment,
+/// an ordinary run that merely includes the stand-in runs it as a no-op and reports normally,
+/// rather than ending the test binary early with exit 0.
+#[test]
+fn an_ordinary_run_with_the_probe_variable_set_runs_to_its_summary() {
+    let ordinary = Command::new(std::env::current_exe().unwrap())
+        .args(["sigchld_probe_stand_in", "--test-threads=1"])
+        .env(SIGCHLD_PROBE, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&ordinary.stdout);
+    assert!(ordinary.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("test result: ok. 1 passed"),
+        "the run reached libtest's summary: {stdout}"
+    );
+    assert!(
+        !stdout.contains("SigIgn:"),
+        "the probe stayed inert: {stdout}"
+    );
+}
 
 /// A launcher started with SIGCHLD ignored execs its tool with SIGCHLD at its default: the
 /// tool, here the probe that writes its own `/proc/self/status`, reports no SIGCHLD in
