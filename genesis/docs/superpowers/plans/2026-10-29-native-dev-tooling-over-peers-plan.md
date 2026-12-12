@@ -756,9 +756,17 @@ tips across a restart, and suspend mirroring until a merge resolves them.
 The invocation log is `genesis/a2o/reports/recovery/f3-mirror/result.json` in the Ethosengine
 review worktree.
 
-- [ ] **F3-submodules — a fresh worktree checks out submodules from objects this device or a sibling holds** (serves sprint-lands-each-closure-once)
+- [x] **F3-submodules — a fresh worktree checks out submodules from objects this device or a sibling holds** (serves sprint-lands-each-closure-once)
 
 Pre-push refuses without submodules, and `submodule update --init` clones each from GitHub (F3-probe, rung 1b). Next unknown, named by the same session: a commit that selects an attested pin gate with the forge away.
+
+On 2026-12-12 a fresh Ethosengine worktree at `ad8651966` started with all three attested
+submodules absent. With Git restricted to the file protocol, `just dev prep` cloned from this
+device's main checkout and checked out each gitlink with `--no-fetch`. The checkouts
+matched the pins for Brit (`372a3d0c8`), Rakia (`f2c0d3c05`) and Sophia (`631f7f4b8`).
+Preflight passed its submodule and pin checks and found the push hook executable.
+The registered actor's fulfilment is `bafyreidpat5ok2awe54xztcmdjbhnnkttbjrcrim2ipzbpghxaefkb3czm`.
+The pin comparison and command output are in `genesis/a2o/reports/recovery/f3-local-pins/`.
 
 - [ ] **F6-standing-local — an agent's standing is readable on a device that runs no storage node (from its fold or a sibling's), or the refusal names the node it needs** (serves build-earns-reach-by-attestation)
 
