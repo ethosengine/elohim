@@ -15,7 +15,7 @@ shift
 if [[ -n ${EPR_BIN:-} ]] && resolved="$(command -v -- "$EPR_BIN")" && [[ -x $resolved ]]; then
   exec "$resolved" lsp attach "$lang" "$@"
 fi
-bin_store="${BIN_STORE:-$(python3 "$SCRIPT_DIR/device_layout.py" binStore 2>/dev/null || true)}"
+bin_store="${BIN_STORE:-$(python3 "$SCRIPT_DIR/device-layout.py" binStore 2>/dev/null || true)}"
 launcher="${bin_store:+$bin_store/bin/bin-launch}"
 if [[ -n $launcher && -x $launcher ]]; then
   exec "$launcher" epr lsp attach "$lang" "$@"

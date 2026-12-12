@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One field of this device's layout, from `epr device layout show --json`; nothing guessed.
 
-  device_layout.py <field>      prints the absolute path (configDir, binStore, stateDir, cargoPool,
+  device-layout.py <field>      prints the absolute path (configDir, binStore, stateDir, cargoPool,
                                 projectRoot) and exits 0; exits 1 with nothing printed when epr is
                                 absent, too old, slow (LAYOUT_TIMEOUT_S) or does not name it.
 
