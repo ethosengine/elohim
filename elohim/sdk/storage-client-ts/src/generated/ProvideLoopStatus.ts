@@ -132,6 +132,11 @@ reanchorAwaitingChannel: number,
  */
 reanchorDeadHeldNotAuthor: number, 
 /**
+ * Locally marked dead attestations held for the issuer. They remain pending
+ * and are excluded from the stuck detector along with received rows.
+ */
+reanchorDeadHeldForIssuer: number, 
+/**
  * Consecutive re-anchor sweeps that ENDED WITHOUT PUBLISHING a result
  * since the last published one — the sweep's wall-clock budget elapsed
  * and its future was dropped, or it returned an error before its recount.

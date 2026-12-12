@@ -40,14 +40,13 @@ use crate::services::provide_loop_status::{ProvideLoopState, ReanchorSweepResult
 use crate::services::ContentService;
 use crate::StorageError;
 
-/// True when `content_type` is re-authorable through the conductor's
-/// `create_content` — i.e. it would pass `Content::validate()`
+/// True when the vocabulary accepts `content_type` in `Content::validate()`
 /// (`elohim/holochain/dna/elohim/zomes/content_store_integrity/src/healing.rs`),
 /// which checks the FULL extensible vocabulary (`ALL_CONTENT_TYPES`, not the
 /// DNA-notarized-core-only subset — content_type has an extensible tier,
 /// unlike reach) plus the `attestation:`/`governance-action:` discriminator
 /// prefixes that are enumerated separately (`generated_attestation_kinds`),
-/// never in the content-type list itself.
+/// never in the content-type list itself. Authorship is checked separately.
 pub(crate) fn is_canonical_content_type(content_type: &str) -> bool {
     content_type.starts_with(crate::db::content_diesel::ATTESTATION_KIND_PREFIX)
         || content_type.starts_with("governance-action:")
@@ -161,6 +160,8 @@ pub struct ReanchorReport {
     /// never candidates (the selection excludes them), still dead, waiting for
     /// their author's root. Published as `reanchorDeadHeldNotAuthor`.
     pub dead_held_not_author: usize,
+    /// Locally marked NULL and dead rows waiting for their attestation issuer.
+    pub held_for_issuer: (usize, usize),
     /// NULL-arm candidates held (fresh or replayed) because their slug is bound
     /// to a release channel (`HoldBasis::AwaitingChannel`) — not re-anchor work;
     /// they author when the channel adopts. Published as
@@ -248,6 +249,7 @@ impl ReanchorReport {
             dead_settled_by_declaration: self.dead_settled_by_declaration,
             awaiting_channel: self.awaiting_channel,
             dead_held_not_author: self.dead_held_not_author,
+            dead_held_for_issuer: self.held_for_issuer.1,
             failed: self.failed,
             remaining: self.remaining,
             dead_remaining: self.dead_remaining,
@@ -362,13 +364,8 @@ pub async fn run_once(
     // test it applied (present/absent) and skipped these rows as healthy
     // forever while the read surface went on calling them `notarized`.
     //
-    // Both arms run the SAME re-author loop below, and that is the point: for a
-    // dead-anchor row `update_via_conductor`'s empty patch reaches
-    // `call_update_content`, the conductor answers "no Content entry found",
-    // and the EXISTING stale-anchor heal branch re-publishes the full entry via
-    // `create_content` — a re-adoption under the CURRENT key. Fills-never-moves
-    // holds: the row is re-AUTHORED, never silently rewritten to point at
-    // somebody else's action.
+    // Both arms attempt a create-only heal. If the root is already visible,
+    // they recover its signed action by readback.
     let (candidates, dead_candidates): (Vec<ReanchorCandidate>, Vec<ReanchorCandidate>) = {
         let mut conn = pool
             .get()
@@ -424,40 +421,13 @@ pub async fn run_once(
     let candidates: Vec<ReanchorCandidate> =
         candidates.into_iter().chain(dead_candidates).collect();
 
-    if candidates.is_empty() {
-        // Nothing to heal on EITHER arm — caught up. Publish so the card shows
-        // green. (Before the dead arm existed this logged "no NULL-anchor
-        // content — nothing to heal" while a whole dead population sat
-        // untouched; the emptiness test now covers both classes.)
-        //
-        // A result with no residue of this peer's own also RESETS the stuck
-        // detector: a drained dead population is done, not wedged.
-        //
-        // Nothing to heal is not the same as nothing pending. Every row still
-        // unanchored or dead here is a RECEIVED row — the selections above
-        // take this peer's own rows first and found none — and the non-empty
-        // path keeps those in `remaining` / `dead_remaining`. Publishing zeros
-        // here instead read a peer holding only received rows as caught up,
-        // while the same rows beside one own candidate read not caught up.
-        let dead_held_not_author = {
-            let mut conn = pool
-                .get()
-                .map_err(|e| StorageError::Internal(format!("reanchor: db conn: {e}")))?;
-            crate::db::content_diesel::count_dead_anchor_not_locally_authored(&mut conn, &app_ctx)?
-                as usize
-        };
-        report.remaining = held_not_author;
-        report.dead_remaining = dead_held_not_author;
-        report.dead_held_not_author = dead_held_not_author;
-        state.publish_reanchor_sweep(report.sweep_result()).await;
-        return Ok(report);
+    if !candidates.is_empty() {
+        tracing::info!(
+            candidates = report.candidates,
+            dead_candidates = report.dead_candidates,
+            "reanchor_backfill: re-authoring NULL-anchor and DEAD-anchor content via conductor"
+        );
     }
-
-    tracing::info!(
-        candidates = report.candidates,
-        dead_candidates = report.dead_candidates,
-        "reanchor_backfill: re-authoring NULL-anchor and DEAD-anchor content via conductor"
-    );
 
     for (index, (id, reach, content_type)) in candidates.iter().enumerate() {
         // The never-authored arm comes first in the chained list (see above):
@@ -590,8 +560,7 @@ pub async fn run_once(
             AdoptOutcome::Author => None,
             // F5: the declaration holding this row is UNBACKED on this network.
             // The row is not settled — author it exactly as an undeclared row.
-            // For a dead row, `update_via_conductor`'s stale-anchor heal lands
-            // the re-publish and `upsert_with_anchor` revives `dead → live`.
+            // A successful create or signed readback revives its anchor.
             AdoptOutcome::AuthorUnbacked => {
                 report.held_unbacked += 1;
                 None
@@ -677,7 +646,7 @@ pub async fn run_once(
 
         // The write-time receiver guard refused: the row lost its local
         // authority between the selection and the write. A hold, not a failure.
-        if matches!(&reauthor, Err(e) if crate::services::content_service::is_not_local_author_refusal(e))
+        if matches!(&reauthor, Err(e) if crate::services::content_service::is_reauthor_forbidden(e))
         {
             report.held_not_author += 1;
             continue;
@@ -751,6 +720,8 @@ pub async fn run_once(
     // Recount remaining NULL-anchor rows so pending/caughtUp are honest even
     // when a sweep was capped at max_per_sweep or some re-authors failed.
     //
+    // Count even when neither arm selected a row. Attestations wait for their
+    // original signed actions and stay pending.
     // The dead recount counts every dead row, but the dead arm selects only
     // this peer's own: the received ones are recounted apart so the arm that
     // holds them is named on the wire instead of hiding in the stuck residue.
@@ -758,6 +729,7 @@ pub async fn run_once(
         report.remaining,
         report.dead_remaining,
         report.dead_held_not_author,
+        report.held_for_issuer,
     ) = {
         let mut conn = pool
             .get()
@@ -767,6 +739,9 @@ pub async fn run_once(
             crate::db::content_diesel::count_dead_anchor_content(&mut conn, &app_ctx)? as usize,
             crate::db::content_diesel::count_dead_anchor_not_locally_authored(&mut conn, &app_ctx)?
                 as usize,
+            crate::db::content_diesel::count_local_attestations_awaiting_issuer(
+                &mut conn, &app_ctx,
+            )?,
         )
     };
 
@@ -797,6 +772,8 @@ pub async fn run_once(
         awaiting_channel = report.awaiting_channel,
         held_not_author = report.held_not_author,
         dead_held_not_author = report.dead_held_not_author,
+        unanchored_held_for_issuer = report.held_for_issuer.0,
+        dead_held_for_issuer = report.held_for_issuer.1,
         failed = report.failed,
         remaining = report.remaining,
         skipped_reach = report.skipped_reach,

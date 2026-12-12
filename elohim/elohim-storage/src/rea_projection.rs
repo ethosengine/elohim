@@ -1385,13 +1385,14 @@ pub fn handle_rea_signal(
             // reproducing the defect. Declaration is the job of the explicit
             // channels — `ContentHeadDeclared` (the arm directly below), the
             // declare routes, and the adopt-before-author pre-flight.
-            content_diesel::upsert_with_anchor(
+            content_diesel::project_committed_anchor(
                 &mut conn,
                 ctx,
                 &content.id,
                 patch,
                 action_hash.as_str(),
                 content_diesel::HeadElection::PreserveExistingDeclaration,
+                None,
             )?;
         }
         ReaProjectionSignal::ContentHeadDeclared {

@@ -73,20 +73,12 @@
 //! The `attestations` SQL table looks like the obvious source — it carries
 //! `proof_evidence_json` verbatim and is indexed by `subject_cid`. It is NOT
 //! usable as the threshold reader's source because issuer provenance must be
-//! read from the conductor. One defect measured on the household mesh on
-//! 2026-09-01 is still owned by a sibling security atom:
+//! read from the conductor. Older storage versions allowed backfill to re-author
+//! an attestation from a SQL row. On the 2026-09-01 household probe, three
+//! projected attestations on `jessica` named the local issuer. Historical rows
+//! can still carry that attribution after upgrading.
 //!
-//! - **Provenance laundering.** `reanchor_backfill::is_canonical_content_type`
-//!   (`:51`) returns TRUE for `attestation:` prefixes, so
-//!   `p2p::projection_reconcile` feeds peer-discovered attestation rows through
-//!   `reanchor_backfill::run_once` → `ContentService::update_via_conductor` →
-//!   `conductor_writes::call_create_content`, minting a NEW DHT entry authored
-//!   by the LOCAL agent. Correct for ordinary content; for an attestation the
-//!   author IS the claim. Measured: on `jessica`, all three of the probe's
-//!   attestations projected with `issuer_cid = jessica`.
-//!
-//! C1 (exclude the builder) is unanswerable against a laundered issuer column.
-//! So the reader goes to the conductor for BOTH halves and cross-checks them:
+//! The reader goes to the conductor for BOTH halves and cross-checks them:
 //!
 //! 1. `content_store::get_attestations_for_subject(release_cid)` walks the
 //!    `AttestationToSubject` links and yields the AUTHENTICATED `(cid, issuer)`

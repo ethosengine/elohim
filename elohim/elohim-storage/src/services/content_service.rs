@@ -35,6 +35,33 @@ async fn create_or_update_existing_content(
     }
 }
 
+/// A recovery can create an absent root. Only an explicit declaration can
+/// update the version already on the conductor, even when SQL reports a
+/// different type for the same ID.
+async fn write_at_anchor<U>(
+    id: &str,
+    anchored: bool,
+    election: content_diesel::HeadElection,
+    create: impl std::future::Future<Output = Result<Vec<u8>, StorageError>>,
+    update: impl Fn() -> U,
+) -> Result<Vec<u8>, StorageError>
+where
+    U: std::future::Future<Output = Result<Vec<u8>, StorageError>>,
+{
+    if anchored && matches!(election, content_diesel::HeadElection::Declare) {
+        match update().await {
+            Err(e) if is_stale_anchor_error(&e) => {
+                tracing::warn!(
+                    id,
+                    "conductor has no root behind the stored anchor; attempting checked create"
+                );
+            }
+            result => return result,
+        }
+    }
+    create_or_update_existing_content(election, create, update()).await
+}
+
 /// True when `update_content` refused because THIS network holds no Content
 /// root for the id at all — the stale-anchor class `update_via_conductor`
 /// heals by re-publishing the full entry through `create_content`.
@@ -74,11 +101,32 @@ pub(crate) const INLINE_ROOT_PER_CALL_MS: u64 = 4_000;
 /// Prefix of the refusal a heal-class write returns for a row this peer did
 /// not author. Callers pre-filter, so reaching it means a race, not a loop.
 pub(crate) const NOT_LOCAL_AUTHOR_REFUSAL: &str = "not locally authored";
+const ISSUER_REQUIRED: &str = "attestation requires its issuer";
 
-/// True when `err` is the receiver guard's refusal (see
-/// [`NOT_LOCAL_AUTHOR_REFUSAL`]) — a HOLD, never a failure to retry hot.
-pub(crate) fn is_not_local_author_refusal(err: &StorageError) -> bool {
-    matches!(err, StorageError::Forbidden(msg) if msg.starts_with(NOT_LOCAL_AUTHOR_REFUSAL))
+/// A heal lacking authority waits for the authentic record to arrive.
+pub(crate) fn is_reauthor_forbidden(err: &StorageError) -> bool {
+    matches!(err, StorageError::Forbidden(msg) if msg.starts_with(NOT_LOCAL_AUTHOR_REFUSAL) || msg.starts_with(ISSUER_REQUIRED))
+}
+
+/// The snapshot and the proposed type must both permit a background write.
+/// Even a locally marked row cannot supply the issuer's original signed action.
+fn check_heal_content_type(
+    election: content_diesel::HeadElection,
+    stored: &str,
+    proposed: Option<&str>,
+) -> Result<(), StorageError> {
+    if election == content_diesel::HeadElection::Declare {
+        return Ok(());
+    }
+    if let Some(kind) = std::iter::once(stored)
+        .chain(proposed)
+        .find(|kind| kind.starts_with(content_diesel::ATTESTATION_KIND_PREFIX))
+    {
+        return Err(StorageError::Forbidden(format!(
+            "{ISSUER_REQUIRED}: {kind}"
+        )));
+    }
+    Ok(())
 }
 
 /// The receiver guard. A heal-class write (`PreserveExistingDeclaration` —
@@ -117,7 +165,8 @@ pub(crate) fn empty_update_view() -> crate::views::UpdateContentInputView {
 /// without a conductor. Rows are rooted in order while the aggregate `budget`
 /// remains (checked before each call; each call is bounded by
 /// [`INLINE_ROOT_PER_CALL_MS`] and the remaining budget), at most
-/// [`INLINE_ROOT_NOTARIZE_MAX`]. On exhaustion or any error rooting stops and
+/// [`INLINE_ROOT_NOTARIZE_MAX`]. A row held for its author is skipped.
+/// On exhaustion or a conductor error rooting stops and
 /// the rest is left to the backfill (rows stay marked locally authored). The
 /// announcement always happens, exactly once.
 pub(crate) async fn notarize_roots_then_announce<F, Fut>(
@@ -132,6 +181,7 @@ pub(crate) async fn notarize_roots_then_announce<F, Fut>(
     let deadline = tokio::time::Instant::now() + budget;
     let per_call = std::time::Duration::from_millis(INLINE_ROOT_PER_CALL_MS);
     let mut rooted_inline = 0usize;
+    let mut held_for_author = 0usize;
     for id in authored.iter().take(INLINE_ROOT_NOTARIZE_MAX) {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
@@ -146,6 +196,7 @@ pub(crate) async fn notarize_roots_then_announce<F, Fut>(
         };
         match outcome {
             Ok(()) => rooted_inline += 1,
+            Err(e) if is_reauthor_forbidden(&e) => held_for_author += 1,
             Err(e) => {
                 tracing::warn!(
                     content_id = %id, error = %e,
@@ -158,7 +209,8 @@ pub(crate) async fn notarize_roots_then_announce<F, Fut>(
     }
     tracing::info!(
         rooted_inline,
-        left_to_backfill = authored.len() - rooted_inline,
+        held_for_author,
+        left_to_backfill = authored.len() - rooted_inline - held_for_author,
         "bulk create: inline roots done; the re-anchor backfill roots the rest"
     );
     announce();
@@ -450,9 +502,14 @@ impl ContentService {
         let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
         // Only a row born WITHOUT an anchor has a root left to mint; a row the
         // caller stamped with a provenance anchor keeps today's path.
-        let born_unanchored: std::collections::HashSet<String> = items
+        let inline_eligible: std::collections::HashSet<String> = items
             .iter()
-            .filter(|i| i.dht_anchor_hash.is_none())
+            .filter(|i| {
+                i.dht_anchor_hash.is_none()
+                    && !i
+                        .content_type
+                        .starts_with(content_diesel::ATTESTATION_KIND_PREFIX)
+            })
             .map(|i| i.id.clone())
             .collect();
 
@@ -484,7 +541,7 @@ impl ContentService {
         )?;
         let roots = authored
             .into_iter()
-            .filter(|id| born_unanchored.contains(id))
+            .filter(|id| inline_eligible.contains(id))
             .collect();
         Ok((result, ids, roots))
     }
@@ -729,6 +786,12 @@ impl ContentService {
             .ok_or_else(|| StorageError::NotFound(format!("Content not found: {}", id)))?
         };
 
+        check_heal_content_type(
+            election,
+            &existing.content.content_type,
+            view.content_type.as_deref(),
+        )?;
+
         // Refuse a reach change the substrate cannot carry, BEFORE any write —
         // a partial apply followed by a refusal would diverge SQL from the DHT.
         // See `reach_patch_refusal` for why the anchored path cannot honor it.
@@ -823,54 +886,19 @@ impl ContentService {
             new_blob_cid.clone(),
             merged_metadata_json.clone(),
         );
-        let output_bytes = if existing.content.dht_anchor_hash.is_none() {
-            if !may_mint {
-                return Err(root_refusal());
-            }
-            create_or_update_existing_content(
-                election,
-                conductor_writes::call_create_content(hc, &bootstrap),
-                conductor_writes::call_update_content(hc, &patch),
-            )
-            .await?
-        } else {
-            // Standard update: only patched fields cross the wire.
-            // REACH (reach-floor Task 6, landed 2026-08-30): `reach` IS threaded through
-            // this path now — the content_store zome's `update_content` accepts a reach
-            // patch and re-notarizes the entry with it, so a reach change on a
-            // live-anchored entry is a real substrate move (the projection then stamps
-            // the committed grade). `reach_patch_refusal` (called above) only refuses
-            // when the conductor bridge cannot carry the change; on this arm it can.
-            match conductor_writes::call_update_content(hc, &patch).await {
-                Ok(bytes) => bytes,
-                // STALE-ANCHOR HEAL (2026-06-10): the SQL row carries a
-                // dht_anchor_hash but the conductor has no entry behind it —
-                // the anchor predates a conductor/DHT reset (RESET_STORAGE
-                // wiped DHT state while the SQL projection persisted). The
-                // zome's update_content errors "no Content entry found for
-                // id"; re-publish the full entry from the SQL row + patch
-                // (identical to the NULL-anchor bootstrap); the resulting
-                // ContentCommitted projection overwrites the stale anchor.
-                // Without this, every post-reset PATCH 503s forever and the
-                // EPR-routed mounts (the landing a human visits) stay 404.
-                Err(e) if is_stale_anchor_error(&e) => {
-                    if !may_mint {
-                        return Err(root_refusal());
-                    }
-                    tracing::warn!(
-                        id = %id,
-                        "update_via_conductor: stale dht_anchor_hash (no DHT entry behind it) — healing via create_content re-publish"
-                    );
-                    create_or_update_existing_content(
-                        election,
-                        conductor_writes::call_create_content(hc, &bootstrap),
-                        conductor_writes::call_update_content(hc, &patch),
-                    )
-                    .await?
+        let output_bytes = write_at_anchor(
+            id,
+            existing.content.dht_anchor_hash.is_some(),
+            election,
+            async {
+                if !may_mint {
+                    return Err(root_refusal());
                 }
-                Err(e) => return Err(e),
-            }
-        };
+                conductor_writes::call_create_content(hc, &bootstrap).await
+            },
+            || conductor_writes::call_update_content(hc, &patch),
+        )
+        .await?;
 
         // Eagerly project the SQL row from the zome output (Gap-F fix).
         //
@@ -905,10 +933,12 @@ impl ContentService {
         };
         // A version admitted only as the STAGING CANDIDATE beneath an elected
         // head must not become the local projected head: the row keeps the
-        // winner's declaration (and its version fields), the anchor still
-        // records the authored action, and the later canonical-head declare of
+        // winner's declaration (and its version fields). An ordinary anchor
+        // records the authored action; an attestation keeps the winner's anchor.
+        // The later canonical-head declare of
         // the winner is an idempotent same-head refresh instead of a B->A move
         // at equal ordering.
+        let staged = matches!(author_election, AuthorElection::StagedBeneath);
         let (election, author_election) = match author_election {
             AuthorElection::StagedBeneath => (
                 content_diesel::HeadElection::PreserveExistingDeclaration,
@@ -928,9 +958,9 @@ impl ContentService {
             &output.content.reach,
             &existing.content.reach,
         );
-        {
+        let projection = {
             let mut pooled = self.conn()?;
-            project_own_commit(
+            let projection = project_own_commit(
                 &mut pooled,
                 &self.ctx,
                 id,
@@ -940,18 +970,24 @@ impl ContentService {
                 author_election,
                 mirror_reach.as_deref(),
             )?;
+            if !staged {
+                projection.require_applied(id, &action_hash_str)?;
+            }
             // The own conductor just committed this row: this peer now holds a
             // chain for it, so a later heal of it (dead / ghost anchor) is its
             // own to make. Non-fatal — a lost mark only holds that heal.
-            if let Err(e) = content_diesel::mark_locally_authored(
-                &mut pooled,
-                &self.ctx,
-                &[id.to_string()],
-                content_diesel::AUTHORED_VIA_OWN_COMMIT,
-            ) {
-                tracing::warn!(content_id = %id, error = %e, "could not mark the own commit locally authored");
+            if projection == content_diesel::AnchorProjection::Applied {
+                if let Err(e) = content_diesel::mark_locally_authored(
+                    &mut pooled,
+                    &self.ctx,
+                    &[id.to_string()],
+                    content_diesel::AUTHORED_VIA_OWN_COMMIT,
+                ) {
+                    tracing::warn!(content_id = %id, error = %e, "could not mark the own commit locally authored");
+                }
             }
-        }
+            projection
+        };
 
         // Tags, type and authored edges ride `committed_projection_patch` (the
         // eager projection above), exactly as every adopting peer projects them.
@@ -972,8 +1008,10 @@ impl ContentService {
             })?
         };
 
-        self.events
-            .emit(StorageEvent::ContentUpdated { id: id.to_string() });
+        if projection == content_diesel::AnchorProjection::Applied {
+            self.events
+                .emit(StorageEvent::ContentUpdated { id: id.to_string() });
+        }
         Ok(updated)
     }
 
@@ -1188,15 +1226,23 @@ pub(crate) fn project_own_commit(
     election: content_diesel::HeadElection,
     author_election: Option<(content_diesel::CanonicalOrdering, i64)>,
     mirror_reach: Option<&str>,
-) -> Result<(), StorageError> {
+) -> Result<content_diesel::AnchorProjection, StorageError> {
     // Read-then-write (the stamp and the upsert both read the row first):
     // take the write lock up front so a concurrent projection makes this wait
     // under the busy timeout rather than fail the lock upgrade at once.
     crate::db::read_then_write_transaction::<_, StorageError, _>(conn, |conn| {
-        if let Some(reach) = mirror_reach {
-            content_diesel::mirror_committed_reach(conn, ctx, id, reach)?;
+        let projection = content_diesel::project_committed_anchor(
+            conn,
+            ctx,
+            id,
+            patch,
+            action_hash,
+            election,
+            mirror_reach,
+        )?;
+        if projection == content_diesel::AnchorProjection::KeptDeclaredAttestation {
+            return Ok(projection);
         }
-        content_diesel::upsert_with_anchor(conn, ctx, id, patch, action_hash, election)?;
         if let Some((ordering, declared_at)) = author_election {
             let outcome = content_diesel::stamp_declared_head_mode(
                 conn,
@@ -1216,7 +1262,7 @@ pub(crate) fn project_own_commit(
                 );
             }
         }
-        Ok(())
+        Ok(projection)
     })
 }
 
@@ -1522,6 +1568,26 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("root author authorization refused"));
+    }
+
+    #[tokio::test]
+    async fn anchored_heal_leaves_an_existing_issuer_record_to_readback() {
+        use content_diesel::HeadElection::PreserveExistingDeclaration as Heal;
+        // A stale ordinary projection passes the SQL check. The conductor's
+        // checked create sees an existing issuer record and refuses the ID.
+        assert!(check_heal_content_type(Heal, "narrative", None).is_ok());
+        let result = write_at_anchor(
+            "existing-issue",
+            true,
+            Heal,
+            async { Err(StorageError::Conductor(
+                "Content with id 'existing-issue' already exists. Use update_content to modify existing entries.".into()
+            )) },
+            || async { panic!("recovery must never mutate the existing conductor version") },
+        ).await;
+        assert!(super::super::reanchor_backfill::is_already_anchored_error(
+            &result.unwrap_err()
+        ));
     }
 
     #[tokio::test]
@@ -1984,6 +2050,56 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_staged_attestation_commit_succeeds_with_the_elected_projection_intact() {
+        let pool = crate::test_util::test_pool();
+        let ctx = AppContext::default_lamad();
+        let mut conn = pool.get().unwrap();
+        let mut elected = committed_entry("witness", "signed body");
+        elected.content_type = "attestation:humanness".into();
+        elected.reach = "community".into();
+        content_diesel::upsert_with_anchor(
+            &mut conn,
+            &ctx,
+            "witness",
+            committed_projection_patch(&elected),
+            "winner",
+            content_diesel::HeadElection::Declare,
+        )
+        .unwrap();
+
+        let mut staged = elected.clone();
+        staged.content = "staged body".into();
+        staged.reach = "intimate".into();
+        let projection = project_own_commit(
+            &mut conn,
+            &ctx,
+            "witness",
+            committed_projection_patch(&staged),
+            "candidate",
+            content_diesel::HeadElection::PreserveExistingDeclaration,
+            None,
+            Some(&staged.reach),
+        )
+        .unwrap();
+        assert_eq!(
+            projection,
+            content_diesel::AnchorProjection::KeptDeclaredAttestation
+        );
+        let row = content_diesel::get_content(
+            &mut conn,
+            &ctx,
+            "witness",
+            content_diesel::MinTrust::Invisible,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(row.content_body.as_deref(), Some("signed body"));
+        assert_eq!(row.dht_anchor_hash.as_deref(), Some("winner"));
+        assert_eq!(row.declared_head_action_hash.as_deref(), Some("winner"));
+        assert_eq!(row.reach, "community");
+    }
+
     // ── Receiver guard: only a local author mints a content root ────────────
 
     fn registration(id: &str) -> content_diesel::CreateContentInput {
@@ -2050,6 +2166,23 @@ mod tests {
     }
 
     #[test]
+    fn a_mixed_registration_only_schedules_ordinary_roots() {
+        let service = ContentService::new(
+            crate::test_util::test_pool(),
+            AppContext::default_lamad(),
+            Arc::new(EventBus::new()),
+        );
+        let mut attestation = registration("a-first");
+        attestation.content_type = "attestation:humanness".into();
+        let (result, announced, roots) = service
+            .bulk_insert_authored(vec![attestation, registration("b-next")])
+            .unwrap();
+        assert_eq!(result.inserted, 2);
+        assert_eq!(announced, ["a-first", "b-next"]);
+        assert_eq!(roots, ["b-next"]);
+    }
+
+    #[test]
     fn only_a_local_author_or_a_request_borne_write_may_mint_a_root() {
         use content_diesel::HeadElection::{Declare, PreserveExistingDeclaration};
         assert!(
@@ -2065,10 +2198,24 @@ mod tests {
             "a PATCH sent to this peer is the local act"
         );
         let refusal = StorageError::Forbidden(format!("{NOT_LOCAL_AUTHOR_REFUSAL}: x"));
-        assert!(is_not_local_author_refusal(&refusal));
-        assert!(!is_not_local_author_refusal(&StorageError::Forbidden(
-            "x".into()
-        )));
+        assert!(is_reauthor_forbidden(&refusal));
+        assert!(!is_reauthor_forbidden(&StorageError::Forbidden("x".into())));
+    }
+
+    #[test]
+    fn healing_preserves_the_issuer_of_an_attestation() {
+        use content_diesel::HeadElection::{Declare, PreserveExistingDeclaration as Heal};
+        let attestation = "attestation:humanness";
+        for (stored, proposed) in [
+            (attestation, None),
+            (attestation, Some("narrative")),
+            ("narrative", Some(attestation)),
+        ] {
+            let error = check_heal_content_type(Heal, stored, proposed).unwrap_err();
+            assert!(is_reauthor_forbidden(&error));
+        }
+        assert!(check_heal_content_type(Heal, "narrative", None).is_ok());
+        assert!(check_heal_content_type(Declare, attestation, None).is_ok());
     }
 
     /// Author-side ordering: a registration's root is notarized BEFORE the
@@ -2099,6 +2246,30 @@ mod tests {
         )
         .await;
         assert_eq!(*calls.borrow(), vec!["announce"]);
+
+        calls.borrow_mut().clear();
+        notarize_roots_then_announce(
+            &["held".to_string(), "ordinary".to_string()],
+            budget,
+            |id| {
+                calls.borrow_mut().push(format!("root:{id}"));
+                async move {
+                    if id == "held" {
+                        Err(StorageError::Forbidden(format!(
+                            "{ISSUER_REQUIRED}: signed action needed"
+                        )))
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
+            || calls.borrow_mut().push("announce".into()),
+        )
+        .await;
+        assert_eq!(
+            *calls.borrow(),
+            vec!["root:held", "root:ordinary", "announce"]
+        );
 
         calls.borrow_mut().clear();
         let seed: Vec<String> = (0..=INLINE_ROOT_NOTARIZE_MAX)

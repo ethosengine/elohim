@@ -386,6 +386,7 @@ fn p2p_status_fixture() -> P2PStatusInfo {
             dead_settled_by_declaration: 0,
             reanchor_awaiting_channel: 0,
             reanchor_dead_held_not_author: 0,
+            reanchor_dead_held_for_issuer: 0,
             reanchor_sweeps_abandoned: 0,
         }),
         // Dual-stack: exercise the additive irohNodeId serialization against the
@@ -526,6 +527,7 @@ fn p2p_status_view_with_stuck_dead_anchor_population_matches_schema() {
             dead_settled_by_declaration: 0,
             reanchor_awaiting_channel: 0,
             reanchor_dead_held_not_author: 0,
+            reanchor_dead_held_for_issuer: 0,
             reanchor_sweeps_abandoned: 0,
         }),
         iroh_node_id: None,
@@ -578,6 +580,7 @@ fn p2p_status_view_with_per_arm_counts_and_settled_dead_rows_matches_schema() {
         dead_settled_by_declaration: 3,
         reanchor_awaiting_channel: 13,
         reanchor_dead_held_not_author: 8,
+        reanchor_dead_held_for_issuer: 0,
         reanchor_sweeps_abandoned: 2,
     });
     let json = serde_json::to_value(&status).unwrap();
