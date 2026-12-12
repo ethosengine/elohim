@@ -83,6 +83,10 @@ pub struct StationLocation {
     /// their commands, lineage, the plan lines that refer to it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub declaration: Option<Box<stations::FileStation>>,
+    /// The stations its `After:` names, each with its state, and whether it waits on one (design
+    /// 2026-12-10 §6, §15 item 6). `None` when it has no `After:`. Shown, never refused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<super::station_order::Waiting>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -398,6 +402,7 @@ pub fn reconcile_declared(
             requires_env: station.requires_env.clone(),
             wording: station.wording.clone(),
             declaration: station.declaration.clone(),
+            waiting: None,
         });
         if station.declaration.as_ref().is_some_and(|d| d.uncommitted) {
             row.naming = Some(
@@ -416,6 +421,12 @@ pub fn reconcile_declared(
             })
             .unwrap_or_default();
         assertions.push(row);
+    }
+    // What each station waits on, read from the states just computed (§15 item 6).
+    if let (Some(declared), false) = (declared, incomplete) {
+        super::station_order::attach(&mut assertions, declared, |p| {
+            station_state_folded(root, records, p).to_string()
+        });
     }
     // On a habit's atom or its stations file: its retired stations and the names it dropped with
     // no live successor, each with its records, so no record of theirs reads as an orphan (§7).
@@ -1084,7 +1095,7 @@ pub(crate) fn commitment_state_of(
 /// The state of a station, its lineage folded in (design 2026-12-10 §7): what the arrival line
 /// and the placement budget read, as `context` reads it.
 pub fn station_state_folded(
-    root: &Path,
+    root: &(impl acceptance::EvidenceResources + ?Sized),
     records: &[(Cid, FlowRecord)],
     station: &Station,
 ) -> &'static str {
@@ -1400,6 +1411,9 @@ impl Reconciliation {
                 .and_then(|s| s.declaration.as_ref())
             {
                 render_declaration(&mut text, d);
+            }
+            if let Some(waiting) = assertion.station.as_ref().and_then(|s| s.waiting.as_ref()) {
+                let _ = writeln!(text, "      {}", waiting.line());
             }
             for issue in &assertion.issues {
                 let _ = writeln!(text, "      {issue}");

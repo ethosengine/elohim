@@ -52,6 +52,7 @@ pub mod station_check;
 pub mod station_files;
 pub mod station_history;
 pub mod station_lineage;
+pub mod station_order;
 pub mod station_verbs;
 pub mod stations;
 pub mod stations_file;

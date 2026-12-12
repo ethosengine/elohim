@@ -2960,3 +2960,156 @@ fn a_clearing_ruling_with_an_unregistered_actor_claim_clears_nothing() {
         "an unregistered claim clears nothing"
     );
 }
+
+// ── Order in the readers (§15 item 6) ──────────────────────────────────────────────────────
+
+/// A live station block with an `After:` paragraph.
+fn station_after(name: &str, title: &str, after: &str) -> String {
+    format!("- **{name}** — {title}\n\n  After: {after}\n\n")
+}
+
+/// The waiting reading of `address` in a reading's station row.
+fn waiting<'a>(
+    reading: &'a flow::reconciliation::Reconciliation,
+    address: &str,
+) -> Option<&'a flow::station_order::Waiting> {
+    assertion(reading, address)
+        .station
+        .as_ref()
+        .and_then(|s| s.waiting.as_ref())
+}
+
+/// §6, §15 item 6: on the habit's atom and on its stations file, a station names the stations its
+/// `After:` lists with their states and reads waiting until each is fulfilled; the arrival pass
+/// puts the station that waits on nothing first, though it is declared later in the file.
+#[test]
+fn order_a_station_waits_on_its_predecessor_until_it_is_fulfilled() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(
+        FILE,
+        &file(
+            1,
+            &format!(
+                "{}{}",
+                station_after("B", "b comes after a", "A"),
+                station("A", "a comes first")
+            ),
+        ),
+    );
+    fx.commit("declare B after A");
+    for path in [ATOM, FILE] {
+        let reading = fx.reading(path);
+        let b = waiting(&reading, &address("B")).expect("B has an After:");
+        assert!(b.waiting, "{path}: {b:?}");
+        assert_eq!(b.after.len(), 1);
+        assert_eq!(
+            (b.after[0].address.as_str(), b.after[0].state.as_str()),
+            ("alpha/A", "open")
+        );
+        assert!(
+            waiting(&reading, &address("A")).is_none(),
+            "A has no After:"
+        );
+        assert!(
+            fx.text(path)
+                .contains("after alpha/A (open) — waiting on alpha/A"),
+            "{}",
+            fx.text(path)
+        );
+        let json = fx.json(path);
+        let row = json["reconciliation"]["assertions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["gap_id"] == "alpha/B")
+            .unwrap();
+        assert_eq!(row["station"]["waiting"]["waiting"], true, "{row}");
+        assert_eq!(row["station"]["waiting"]["after"][0]["state"], "open");
+    }
+    let next = flow::arrival::pass(&fx.root, 0).unclaimed.next.unwrap();
+    assert_eq!(
+        (next.address.as_str(), next.line),
+        ("alpha/A", 11),
+        "A waits on nothing, so it comes before B, declared first"
+    );
+    assert!(next.waiting_on.is_empty());
+
+    fx.claim(&address("A"));
+    fx.fulfil(&address("A"));
+    let reading = fx.reading(ATOM);
+    assert_eq!(state(&reading, &address("A")), "fulfilled");
+    let b = waiting(&reading, &address("B")).unwrap();
+    assert!(!b.waiting && b.after[0].done, "{b:?}");
+    assert!(fx
+        .text(ATOM)
+        .contains("after alpha/A (fulfilled) — not waiting"));
+    let next = flow::arrival::pass(&fx.root, 0).unclaimed.next.unwrap();
+    assert_eq!(next.address, "alpha/B");
+    assert!(next.waiting_on.is_empty(), "{next:?}");
+}
+
+/// §6: when every open station waits, the waiting one is still named next and says what it waits
+/// on; nothing refuses a claim on it.
+#[test]
+fn order_a_waiting_station_is_named_next_saying_so_and_its_claim_succeeds() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(
+        FILE,
+        &file(
+            1,
+            &format!(
+                "{}{}",
+                station("A", "a comes first"),
+                station_after("B", "b comes after a", "A")
+            ),
+        ),
+    );
+    fx.commit("declare B after A");
+    fx.claim(&address("A"));
+    let pass = flow::arrival::pass(&fx.root, 0);
+    assert_eq!(pass.unclaimed.count, 1);
+    let next = pass.unclaimed.next.clone().unwrap();
+    assert_eq!(next.address, "alpha/B");
+    assert_eq!(next.waiting_on, vec!["alpha/A (claimed)".to_string()]);
+    let lines = flow::arrival::render(
+        Some(Ok(serde_json::to_vec(&pass).unwrap())),
+        "nobody",
+        &flow::arrival::Generation::Live("nobody".into()),
+        0,
+    );
+    assert!(
+        lines.last().unwrap().ends_with(
+            "next: alpha/B — b comes after a; waiting on alpha/A (claimed) (every open station \
+             waits)"
+        ),
+        "{lines:?}"
+    );
+    let claim = fx.claim(&address("B"));
+    assert!(!commitment(&claim).is_empty());
+    let reading = fx.reading(ATOM);
+    assert_eq!(state(&reading, &address("B")), "claimed");
+    assert!(waiting(&reading, &address("B")).unwrap().waiting);
+}
+
+/// §8: a plan-declared station carries no `After:`; it reads as not waiting, and its JSON row
+/// carries no waiting reading.
+#[test]
+fn order_a_plan_declared_station_reads_as_not_waiting() {
+    let fx = Fixture::new(&plan(&[
+        &format!("- [ ] **P** — a plan-declared station (serves {OTHER})"),
+        &format!("- [ ] **Q** — another plan-declared station (serves {OTHER})"),
+    ]));
+    let reading = fx.reading(PLAN);
+    for name in ["P", "Q"] {
+        let row = assertion(&reading, &format!("{OTHER}/{name}"));
+        assert!(row.station.as_ref().unwrap().waiting.is_none());
+    }
+    let json = fx.json(PLAN);
+    for row in json["reconciliation"]["assertions"].as_array().unwrap() {
+        assert!(row["station"].get("waiting").is_none(), "{row}");
+    }
+    assert!(!fx.text(PLAN).contains("waiting on"));
+    let next = flow::arrival::pass(&fx.root, 0).unclaimed.next.unwrap();
+    assert_eq!(next.address, format!("{OTHER}/P"));
+    assert!(next.waiting_on.is_empty());
+}
