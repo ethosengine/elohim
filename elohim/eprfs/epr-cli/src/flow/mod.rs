@@ -51,6 +51,7 @@ pub mod stasis;
 pub mod station_check;
 pub mod station_files;
 pub mod station_history;
+pub mod station_lineage;
 pub mod station_verbs;
 pub mod stations;
 pub mod stations_file;
@@ -2586,14 +2587,24 @@ fn wants_help(args: &[String]) -> bool {
 
 /// `epr flow station check <base>..<tip>`: the ten refusals of §5 of the stations design, over
 /// the first-parent revisions of the range. Exit 0 when nothing is refused, 3 when something is.
-/// `epr flow station add` and `epr flow station adopt [--seal]` edit stations files (§7, §8).
+/// `epr flow station add`, `adopt [--seal]`, `rename`, `split`, `merge` and `retire` edit stations
+/// files (§7, §8).
 fn run_station(args: &[String]) -> FlowResult<ExitCode> {
     const USAGE: &str =
         "usage: epr flow station check <base>..<tip> [--json] [--root DIR]\n       \
          epr flow station add <habit>/<name> --title <text> [--requires <cap>]... \
          [--checks <id,…>] [--after <name,…>] [--verify <text>] [--json] [--root DIR]\n       \
          epr flow station adopt <plan> [--json]\n       \
-         epr flow station adopt <plan> --seal --session <id> [--json] [--root <ledger checkout>]";
+         epr flow station adopt <plan> --seal --session <id> [--json] [--root <ledger checkout>]\n       \
+         epr flow station rename <habit>/<name> <new-name | other-habit/new-name> [--json] [--root DIR]\n       \
+         epr flow station split <habit>/<name> <new-name> <new-name>... --title <text>... \
+         [--requires <cap>]... [--checks <id,…>]... [--after <name,…>]... [--verify <text>]... \
+         [--json] [--root DIR]\n       \
+         epr flow station merge <habit>/<name> <habit>/<name>... --into <new-name | habit/new-name> \
+         --title <text> [--requires <cap>]... [--checks <id,…>] [--after <name,…>] \
+         [--verify <text>] [--json] [--root DIR]\n       \
+         epr flow station retire <habit>/<name> --reason <text> [--into <name | habit/name>] \
+         [--json] [--root DIR]";
     let (opts, rest) = parse_global(args)?;
     if wants_help(&rest) {
         println!("{USAGE}");
@@ -2602,6 +2613,9 @@ fn run_station(args: &[String]) -> FlowResult<ExitCode> {
     match rest.first().map(String::as_str) {
         Some("add") => return run_station_add(&opts, &rest[1..], USAGE),
         Some("adopt") => return run_station_adopt(&opts, &rest[1..], USAGE),
+        Some(verb @ ("rename" | "split" | "merge" | "retire")) => {
+            return run_station_lineage(&opts, verb, &rest[1..], USAGE)
+        }
         _ => {}
     }
     let [verb, range] = rest.as_slice() else {
@@ -2646,6 +2660,7 @@ fn run_station_add(opts: &GlobalOpts, rest: &[String], usage: &str) -> FlowResul
         title: take_opt(rest, "--title")?.unwrap_or_default(),
         requires: take_opts_all(rest, "--requires")?,
         after: comma_list(take_opt(rest, "--after")?),
+        was: Vec::new(),
         checks: comma_list(take_opt(rest, "--checks")?),
         verify: take_opt(rest, "--verify")?
             .map(|v| vec![format!("Verify: {v}")])
@@ -2666,6 +2681,96 @@ fn run_station_add(opts: &GlobalOpts, rest: &[String], usage: &str) -> FlowResul
             },
             outcome.version
         );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The arguments of `rest` that are neither an option nor an option's value.
+fn station_positionals(rest: &[String]) -> Vec<String> {
+    const VALUED: [&str; 7] = [
+        "--title",
+        "--requires",
+        "--checks",
+        "--after",
+        "--verify",
+        "--into",
+        "--reason",
+    ];
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        if VALUED.contains(&rest[i].as_str()) {
+            i += 2;
+            continue;
+        }
+        out.push(rest[i].clone());
+        i += 1;
+    }
+    out
+}
+
+/// `epr flow station rename | split | merge | retire` (§7, §15 landing 5): edit stations files
+/// and print the lineage declared.
+fn run_station_lineage(
+    opts: &GlobalOpts,
+    verb: &str,
+    rest: &[String],
+    usage: &str,
+) -> FlowResult<ExitCode> {
+    let args = station_positionals(rest);
+    if let Some(unknown) = args.iter().find(|a| a.starts_with("--")) {
+        return Err(FlowError::InvalidArguments(format!(
+            "unknown option {unknown}\n{usage}"
+        )));
+    }
+    let options = station_lineage::NewOptions {
+        titles: take_opts_all(rest, "--title")?,
+        requires: take_opts_all(rest, "--requires")?,
+        after: take_opts_all(rest, "--after")?
+            .into_iter()
+            .map(|v| comma_list(Some(v)))
+            .collect(),
+        checks: take_opts_all(rest, "--checks")?
+            .into_iter()
+            .map(|v| comma_list(Some(v)))
+            .collect(),
+        verify: take_opts_all(rest, "--verify")?,
+    };
+    let usage_error = || FlowError::InvalidArguments(usage.into());
+    let outcome = match verb {
+        "rename" => {
+            let [source, target] = args.as_slice() else {
+                return Err(usage_error());
+            };
+            station_lineage::rename(&opts.root, source, target)?
+        }
+        "split" => {
+            let Some((source, names)) = args.split_first() else {
+                return Err(usage_error());
+            };
+            station_lineage::split(&opts.root, source, names, &options)?
+        }
+        "merge" => {
+            let into = take_opt(rest, "--into")?.ok_or_else(usage_error)?;
+            station_lineage::merge(&opts.root, &args, &into, &options)?
+        }
+        _ => {
+            let [source] = args.as_slice() else {
+                return Err(usage_error());
+            };
+            let reason = take_opt(rest, "--reason")?.ok_or_else(|| {
+                FlowError::InvalidArguments(
+                    "retiring a station needs a --reason: what became of its work".into(),
+                )
+            })?;
+            let into = take_opt(rest, "--into")?;
+            station_lineage::retire(&opts.root, source, &reason, into.as_deref())?
+        }
+    };
+    if opts.json {
+        println!("{}", serde_json::to_string_pretty(&outcome)?);
+    } else {
+        print!("{}", outcome.render());
     }
     Ok(ExitCode::SUCCESS)
 }

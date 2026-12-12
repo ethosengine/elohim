@@ -44,6 +44,8 @@
 //!   habits' files differs from HEAD, whether or not it would seal anything.
 //! - V3. `add` and `adopt` raise a file's `version` by one per run, and a file they create is at
 //!   version 1, whatever else the run declares.
+//! - V4 (landing 5, the coordinator's correction 1 of 2026-12-12). `add` writes through
+//!   [`write_all`], the writer `adopt` and the lineage verbs use, and no longer writes directly.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -61,7 +63,7 @@ use super::{FlowError, FlowResult};
 /// The reason every clearing ruling `--seal` records carries (§8).
 pub const SEAL_REASON: &str = "adopted: declaration moved, words unchanged";
 
-fn refuse(message: impl Into<String>) -> FlowError {
+pub(crate) fn refuse(message: impl Into<String>) -> FlowError {
     FlowError::InvalidArguments(message.into())
 }
 
@@ -81,13 +83,16 @@ pub struct NewStation {
     /// The declaring paragraph's lines after the first, as written in the plan.
     pub continuation: Vec<String>,
     pub after: Vec<String>,
+    /// `Was:` entries, written as given (another habit's as `<habit>/<name>`); only the lineage
+    /// verbs set them (`flow/station_lineage.rs`).
+    pub was: Vec<String>,
     pub checks: Vec<String>,
     /// The `Verify:` paragraph's lines, as written in the plan.
     pub verify: Vec<String>,
 }
 
 impl NewStation {
-    fn block(&self) -> String {
+    pub(crate) fn block(&self) -> String {
         let line = match &self.line {
             Some(line) => format!("- {line}"),
             None => {
@@ -104,7 +109,11 @@ impl NewStation {
                 .iter()
                 .map(|l| format!("  {}", l.trim_start())),
         );
-        for (keyword, entries) in [("After:", &self.after), ("Checks:", &self.checks)] {
+        for (keyword, entries) in [
+            ("After:", &self.after),
+            ("Was:", &self.was),
+            ("Checks:", &self.checks),
+        ] {
             if !entries.is_empty() {
                 out.push(String::new());
                 out.push(format!("  {keyword} {}", entries.join(", ")));
@@ -131,26 +140,7 @@ fn new_file(habit: &str, stations: &[NewStation]) -> String {
 /// `text` with `stations` added before `## Retired` (or at the end) and `version` raised by one.
 fn extended_file(text: &str, version: u32, stations: &[NewStation]) -> FlowResult<String> {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let mut fence = 0;
-    let mut raised = false;
-    for line in lines.iter_mut() {
-        if line == "---" {
-            fence += 1;
-            if fence == 2 {
-                break;
-            }
-            continue;
-        }
-        if fence == 1 && line.starts_with("version:") {
-            *line = format!("version: {}", next_version("the stations file", version)?);
-            raised = true;
-        }
-    }
-    if !raised {
-        return Err(refuse(
-            "the stations file's `version:` line could not be found",
-        ));
-    }
+    raise_version(&mut lines, "the stations file", version)?;
     let at = lines
         .iter()
         .position(|l| l == RETIRED_HEADING)
@@ -170,8 +160,36 @@ fn extended_file(text: &str, version: u32, stations: &[NewStation]) -> FlowResul
     Ok(lines.join("\n") + "\n")
 }
 
+/// Every frontmatter `version:` line of `lines` set to the version after `version`, which it
+/// returns; refused when there is none, or when `u32` has no successor.
+pub(crate) fn raise_version(lines: &mut [String], rel: &str, version: u32) -> FlowResult<u32> {
+    let next = next_version(rel, version)?;
+    let mut fence = 0;
+    let mut raised = false;
+    for line in lines.iter_mut() {
+        if line == "---" {
+            fence += 1;
+            if fence == 2 {
+                break;
+            }
+            continue;
+        }
+        if fence == 1 && line.starts_with("version:") {
+            *line = format!("version: {next}");
+            raised = true;
+        }
+    }
+    if raised {
+        Ok(next)
+    } else {
+        Err(refuse(format!(
+            "{rel}'s `version:` line could not be found"
+        )))
+    }
+}
+
 /// The habit's atom path and the stations file path beside it.
-fn paths_of(root: &Path, habit: &str) -> FlowResult<(String, String)> {
+pub(crate) fn paths_of(root: &Path, habit: &str) -> FlowResult<(String, String)> {
     let atom = super::registers::read_habits(root)?
         .into_iter()
         .find(|h| h.id == habit)
@@ -182,7 +200,7 @@ fn paths_of(root: &Path, habit: &str) -> FlowResult<(String, String)> {
 }
 
 /// Parse `text` as `habit`'s file, so nothing that does not parse is ever written.
-fn checked(habit: &str, rel: &str, text: &str) -> FlowResult<()> {
+pub(crate) fn checked(habit: &str, rel: &str, text: &str) -> FlowResult<()> {
     stations_file::parse(habit, text)
         .map(|_| ())
         .map_err(|errors| {
@@ -197,15 +215,10 @@ fn checked(habit: &str, rel: &str, text: &str) -> FlowResult<()> {
         })
 }
 
-/// Write `rel` under `root`, refusing a path that is not plain and relative, or that passes
-/// through a symbolic link anywhere below `root`: a verb writes only inside its checkout.
-fn write(root: &Path, rel: &str, text: &str) -> FlowResult<()> {
-    let path = writable(root, rel)?;
-    std::fs::write(&path, text).map_err(FlowError::Io)
-}
-
-/// The path `write` would write `rel` to, or its refusal; nothing is written (item 6 of the
-/// confirmation review: `adopt` checks every file it will touch before it writes any).
+/// The path [`write_all`] would write `rel` to, or its refusal: a path that is not plain and
+/// relative, or that passes through a symbolic link anywhere below `root`, since a verb writes
+/// only inside its checkout. Nothing is written (item 6 of the confirmation review: a verb checks
+/// every file it will touch before it writes any).
 fn writable(root: &Path, rel: &str) -> FlowResult<PathBuf> {
     let mut path = root.to_path_buf();
     for component in Path::new(rel).components() {
@@ -302,7 +315,7 @@ pub fn add(root: &Path, address: &str, station: NewStation) -> FlowResult<AddOut
         }
     };
     checked(habit, &rel, &text)?;
-    write(root, &rel, &text)?;
+    write_all(root, &[(rel.clone(), text)])?;
     Ok(AddOutcome {
         address: address.to_string(),
         file: rel,
@@ -757,7 +770,7 @@ pub fn adopt(root: &Path, plan: &str) -> FlowResult<AdoptOutcome> {
 /// original's permissions; only then is each renamed into place. If a rename fails, each file
 /// already put in place is restored the same way, from its original's bytes, and a restore that
 /// fails is named: the error then says which files are left changed.
-fn write_all(root: &Path, writes: &[(String, String)]) -> FlowResult<()> {
+pub(crate) fn write_all(root: &Path, writes: &[(String, String)]) -> FlowResult<()> {
     let targets: Vec<PathBuf> = writes
         .iter()
         .map(|(rel, _)| writable(root, rel))

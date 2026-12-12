@@ -440,6 +440,32 @@ pub fn load_from(
 /// Parse a stations file's bytes, given the habit id read from its file name (§3 and the
 /// landing-1 addendum). Returns the declaration, or every error in file order.
 pub fn parse(habit_from_name: &str, text: &str) -> Result<StationsFile, Vec<ParseError>> {
+    parse_layout(habit_from_name, text).map(|(file, _)| file)
+}
+
+/// Where one live station's block and paragraphs sit in the file, as [`parse`] read them: the
+/// lineage verbs (`flow/station_lineage.rs`) edit these exact lines and copy every other byte.
+/// Lines are 1-based, counted as [`parse`] counts them (the text split on `\n`); every range is
+/// `[first, end)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StationLayout {
+    pub name: String,
+    /// The station line.
+    pub line: usize,
+    /// The line after the declaring paragraph.
+    pub declaring_end: usize,
+    /// The line after the block: the next station line, heading, or one past the last line.
+    pub end: usize,
+    /// Each typed paragraph's lines.
+    pub typed: BTreeMap<Typed, (usize, usize)>,
+}
+
+/// [`parse`], with each live station's [`StationLayout`] in file order and the line of
+/// `## Retired` when there is one.
+pub fn parse_layout(
+    habit_from_name: &str,
+    text: &str,
+) -> Result<(StationsFile, Layout), Vec<ParseError>> {
     let mut p = Parser::new(habit_from_name, text);
     p.carriage_returns(text);
     let (header, body_start) = p.frontmatter(text);
@@ -458,14 +484,47 @@ pub fn parse(habit_from_name: &str, text: &str) -> Result<StationsFile, Vec<Pars
             message: "the frontmatter yielded no version".into(),
         }]);
     };
-    Ok(StationsFile {
+    let layout = Layout {
+        stations: p
+            .live
+            .iter()
+            .map(|block| StationLayout {
+                name: block.station.name.clone(),
+                line: block.station.line,
+                declaring_end: block.station.line + block.declaring.len(),
+                end: block.end,
+                typed: block
+                    .typed
+                    .iter()
+                    .map(|(kind, (first, lines))| (*kind, (*first, first + lines.len())))
+                    .collect(),
+            })
+            .collect(),
+        retired_heading: p.retired_at,
+    };
+    let file = StationsFile {
         habit: habit_from_name.to_string(),
         format_version,
         version,
         requires_env: header.requires_env,
         stations: p.live.into_iter().map(LiveBlock::finish).collect(),
         retired: p.retired,
-    })
+    };
+    Ok((file, layout))
+}
+
+/// The layout [`parse_layout`] returns beside the declaration.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Layout {
+    pub stations: Vec<StationLayout>,
+    /// The line of `## Retired`.
+    pub retired_heading: Option<usize>,
+}
+
+impl Layout {
+    pub fn station(&self, name: &str) -> Option<&StationLayout> {
+        self.stations.iter().find(|s| s.name == name)
+    }
 }
 
 #[derive(Default)]
@@ -482,6 +541,8 @@ struct LiveBlock {
     declaring: Vec<String>,
     /// The line each typed kind was first seen at, and its lines as written.
     typed: BTreeMap<Typed, (usize, Vec<String>)>,
+    /// The line after the block, once it has ended.
+    end: usize,
 }
 
 impl LiveBlock {
@@ -733,6 +794,7 @@ impl<'a> Parser<'a> {
             };
             if let Some((rule, message)) = misdeclared {
                 self.close_paragraph();
+                self.end_block(line_no);
                 self.error(line_no, rule, message);
                 self.block = Block::Broken;
                 self.paragraph = Paragraph::Declaring;
@@ -741,6 +803,7 @@ impl<'a> Parser<'a> {
             self.text_line(line_no, raw);
         }
         self.close_paragraph();
+        self.end_block(lines.len() + 1);
     }
 
     /// A line inside a fence, or a fence marker: prose that can open no typed paragraph.
@@ -794,8 +857,16 @@ impl<'a> Parser<'a> {
         self.prose_line(raw);
     }
 
+    /// The block being read ends before `line_no`.
+    fn end_block(&mut self, line_no: usize) {
+        if let Block::Live(i) = self.block {
+            self.live[i].end = line_no;
+        }
+    }
+
     fn heading(&mut self, line_no: usize, raw: &str) {
         self.close_paragraph();
+        self.end_block(line_no);
         self.block = Block::None;
         if raw.trim_end() == RETIRED_HEADING {
             if let Some(first) = self.retired_at {
@@ -826,6 +897,7 @@ impl<'a> Parser<'a> {
 
     fn item(&mut self, line_no: usize, raw: &str) {
         self.close_paragraph();
+        self.end_block(line_no);
         self.paragraph = Paragraph::Declaring;
         if self.retired_at.is_some() {
             match retired_item(raw) {
@@ -860,6 +932,7 @@ impl<'a> Parser<'a> {
                         span: String::new(),
                     },
                     typed: BTreeMap::new(),
+                    end: 0,
                 });
                 self.block = Block::Live(self.live.len() - 1);
             }
@@ -1145,7 +1218,7 @@ fn checkbox_item(raw: &str) -> bool {
 
 /// The typed kind a paragraph's first line opens, if any: after `trim_start` and an optional
 /// leading `**`, `<Keyword>:` or `<Keyword>**:`. Case-sensitive.
-fn opens_typed(line: &str) -> Option<Typed> {
+pub(crate) fn opens_typed(line: &str) -> Option<Typed> {
     let lead = line.trim_start();
     let lead = lead.strip_prefix("**").unwrap_or(lead);
     Typed::ALL.into_iter().find(|kind| {
@@ -1157,7 +1230,7 @@ fn opens_typed(line: &str) -> Option<Typed> {
 
 /// The first line of a typed paragraph after its keyword's colon, and after the closing `**` of a
 /// `**Keyword:**` opening.
-fn typed_rest(line: &str, kind: Typed) -> &str {
+pub(crate) fn typed_rest(line: &str, kind: Typed) -> &str {
     let lead = line.trim_start();
     let (bold, lead) = match lead.strip_prefix("**") {
         Some(rest) => (true, rest),

@@ -1265,3 +1265,21 @@ fn every_fixture_loads_from_its_own_name() {
         assert_eq!(fixture(habit).habit, habit);
     }
 }
+
+/// `parse_layout` (landing 5): each live station's block runs from its line to the next station
+/// line or heading, or past the last line; a fence, a blank line inside it included, does not end
+/// it. The ranges are the lines the parser read, which the lineage verbs edit.
+#[test]
+fn layout_places_each_block_and_paragraph_as_the_parser_read_them() {
+    use elohim_epr_cli::flow::stations_file::{parse_layout, Typed};
+    let text = "---\nepr-stations-version: 1\nhabit: alpha\nversion: 1\n---\n\n- **A** — a\n  more words\n\n  ```\n  fenced\n\n  ```\n\n  Checks: gate:x\n\n## Notes\n\n- **B** — b\n\n  After: A\n";
+    let (file, layout) = parse_layout("alpha", text).unwrap();
+    assert_eq!(file.stations.len(), 2);
+    let a = layout.station("A").unwrap();
+    assert_eq!((a.line, a.declaring_end, a.end), (7, 9, 17));
+    assert_eq!(a.typed.get(&Typed::Checks), Some(&(15, 16)));
+    let b = layout.station("B").unwrap();
+    assert_eq!((b.line, b.declaring_end, b.end), (19, 20, 23));
+    assert_eq!(b.typed.get(&Typed::After), Some(&(21, 22)));
+    assert_eq!(layout.retired_heading, None);
+}
