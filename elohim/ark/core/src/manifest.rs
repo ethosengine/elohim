@@ -203,6 +203,18 @@ pub struct ProcessQuota {
     /// Recipient's shedding contract: requested kernel victim preference.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oom_score_adj: Option<i16>,
+    /// This child's process-count ceiling. Absent on every historical manifest, so no CID moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pids_max: Option<u32>,
+    /// This child's hard CPU ceiling in thousandths of a core (`cpu.max`); a share is not a
+    /// ceiling and stays `cpu_share_millis`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_max_millis: Option<u32>,
+    /// The lowest enforcement tier this child may start at. A child whose achieved tier is below
+    /// it is not started, and the refusal is recorded (`ark_core::enforce`). Absent: the child
+    /// runs at whatever tier is achieved, and the achieved tier is recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_tier: Option<crate::passport::EffectiveTier>,
 }
 
 /// Process execution model.

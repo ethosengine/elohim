@@ -6,6 +6,8 @@
 
 pub mod admission;
 pub mod driver;
+#[cfg(feature = "enforce")]
+pub mod enforce;
 pub mod host;
 pub mod native;
 pub mod pipes;
@@ -16,7 +18,7 @@ pub mod supervisor;
 mod x86;
 
 // Re-exports are uncommented by the task that fills each module.
-pub use driver::{Driver, DriverError, Fingerprint, Started};
+pub use driver::{Driver, DriverError, Fingerprint, Settled, Started};
 pub use native::{sha256_file, NativeDriver};
 pub use pipes::{spawn_line_reader, StreamTap};
 pub use reaper::{

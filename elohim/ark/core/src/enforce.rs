@@ -1,0 +1,1110 @@
+//! Enforcement with an honest tier: the pure half.
+//!
+//! The bounding driver in `ark-supervisor` (feature `enforce`, module `enforce`) puts a child
+//! that declares a bound into its own cgroup leaf, or falls back to rlimit and nice, and then
+//! says how strongly the bound held. Every decision it takes is made here, from what it reports:
+//!
+//! - [`child_bound`]: which figures bound one child, read from its [`ProcessQuota`] and the
+//!   envelope's [`ResourceQuota`]. A figure nobody declared is absent and is never written.
+//! - [`plan_writes`]: the ordered list of cgroup files and values for a bound.
+//! - [`fallback`] and [`outer_for`]: what applies to one resource when no leaf holds it.
+//! - [`decide_tier`]: the tier computed from what was achieved, resource by resource. It is the
+//!   lowest tier any declared resource reached, so it never says more than happened.
+//! - [`classify_exit`]: whether an exit coincides with a breach the leaf's event counters saw.
+//!
+//! Nothing here performs I/O, and nothing here names a cgroup path: every record that leaves
+//! this module says kind, enforcer and tier, because the passport and the death witness that
+//! carry them are serialized and content-addressed.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    exit::ExitClass,
+    limits::{Enforcer, Level, LimitChain},
+    manifest::{ProcessQuota, RuntimeEnvelope},
+    passport::EffectiveTier,
+};
+
+/// The period `cpu.max` is written over, in microseconds (the kernel's default).
+pub const CPU_PERIOD_US: u64 = 100_000;
+
+/// The smallest `cpu.max` quota the kernel accepts, in microseconds.
+const CPU_MIN_QUOTA_US: u64 = 1_000;
+
+/// The cgroup `cpu.weight` the kernel gives a level nobody configured; one core's share maps here.
+const DEFAULT_CPU_WEIGHT: u32 = 100;
+
+/// A resource a child's bound can name.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum BoundResource {
+    /// Memory, in bytes.
+    Memory,
+    /// Processor time: a share (`cpu.weight`, nice) and optionally a hard ceiling (`cpu.max`).
+    Cpu,
+    /// Process count.
+    Pids,
+}
+
+/// The figures that bound one child. Built by [`child_bound`]; a `None` was not declared.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChildBound {
+    /// Memory ceiling in bytes.
+    pub memory_bytes: Option<u64>,
+    /// Processor share in thousandths of a core (proportional, not a ceiling).
+    pub cpu_share_millis: Option<u32>,
+    /// Hard processor ceiling in thousandths of a core.
+    pub cpu_max_millis: Option<u32>,
+    /// Process-count ceiling.
+    pub pids: Option<u32>,
+    /// Whether an out-of-memory kill takes the child's whole tree (default true).
+    pub oom_group: bool,
+    /// The lowest tier the child may start at; `None` runs it at whatever tier is achieved.
+    pub require: Option<EffectiveTier>,
+}
+
+impl ChildBound {
+    /// Whether any figure is declared. A child that declares none is started as before, with no
+    /// leaf, no rlimit and tier `None`.
+    pub fn declares_anything(&self) -> bool {
+        self.memory_bytes.is_some()
+            || self.cpu_share_millis.is_some()
+            || self.cpu_max_millis.is_some()
+            || self.pids.is_some()
+    }
+
+    /// The resources this bound names, in a fixed order.
+    pub fn resources(&self) -> Vec<BoundResource> {
+        let mut out = Vec::with_capacity(3);
+        if self.memory_bytes.is_some() {
+            out.push(BoundResource::Memory);
+        }
+        if self.cpu_share_millis.is_some() || self.cpu_max_millis.is_some() {
+            out.push(BoundResource::Cpu);
+        }
+        if self.pids.is_some() {
+            out.push(BoundResource::Pids);
+        }
+        out
+    }
+
+    /// The declared figure for a resource, as one number for the record: bytes, the hard cpu
+    /// ceiling (else the share) in thousandths of a core, or a process count.
+    pub fn declared(&self, resource: BoundResource) -> u64 {
+        match resource {
+            BoundResource::Memory => self.memory_bytes.unwrap_or_default(),
+            BoundResource::Cpu => u64::from(
+                self.cpu_max_millis
+                    .or(self.cpu_share_millis)
+                    .unwrap_or_default(),
+            ),
+            BoundResource::Pids => u64::from(self.pids.unwrap_or_default()),
+        }
+    }
+}
+
+/// The bound one child runs under.
+///
+/// Each figure is the child's own declaration where it made one, capped by the envelope's
+/// [`ResourceQuota`] (`envelope.bound`): no single child may exceed what the whole envelope
+/// consented to. The envelope figure is applied per child, not to the sum of the children; a
+/// level that bounds the sum is not built here. `cpu_share_millis` comes from the child alone,
+/// because a share is not a ceiling.
+///
+/// [`ResourceQuota`]: crate::manifest::ResourceQuota
+pub fn child_bound(envelope: Option<&RuntimeEnvelope>, quota: Option<&ProcessQuota>) -> ChildBound {
+    let bound = envelope.map(|envelope| &envelope.bound);
+    ChildBound {
+        memory_bytes: tightest(
+            quota.and_then(|quota| quota.memory_max_bytes),
+            bound.and_then(|bound| bound.memory_bytes),
+        ),
+        cpu_share_millis: quota.and_then(|quota| quota.cpu_share_millis),
+        cpu_max_millis: tightest(
+            quota.and_then(|quota| quota.cpu_max_millis),
+            bound.and_then(|bound| bound.cpu_millis),
+        ),
+        pids: tightest(
+            quota.and_then(|quota| quota.pids_max),
+            bound.and_then(|bound| bound.pids),
+        ),
+        oom_group: quota.and_then(|quota| quota.oom_group).unwrap_or(true),
+        require: quota.and_then(|quota| quota.require_tier.clone()),
+    }
+}
+
+fn tightest<T: Ord>(a: Option<T>, b: Option<T>) -> Option<T> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// One cgroup-v2 file the driver writes in a child's leaf.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CgroupKnob {
+    /// `memory.high`: the throttle point, below `memory.max`.
+    MemoryHigh,
+    /// `memory.max`: the hard memory ceiling.
+    MemoryMax,
+    /// `memory.swap.max`: written 0 so the bound cannot be escaped into swap.
+    MemorySwapMax,
+    /// `memory.oom.group`: 1 makes an out-of-memory kill take the whole leaf.
+    MemoryOomGroup,
+    /// `pids.max`.
+    PidsMax,
+    /// `cpu.weight`: the proportional share.
+    CpuWeight,
+    /// `cpu.max`: the hard ceiling, quota over period.
+    CpuMax,
+}
+
+impl CgroupKnob {
+    /// The file name inside a leaf.
+    pub fn file(self) -> &'static str {
+        match self {
+            Self::MemoryHigh => "memory.high",
+            Self::MemoryMax => "memory.max",
+            Self::MemorySwapMax => "memory.swap.max",
+            Self::MemoryOomGroup => "memory.oom.group",
+            Self::PidsMax => "pids.max",
+            Self::CpuWeight => "cpu.weight",
+            Self::CpuMax => "cpu.max",
+        }
+    }
+
+    /// The resource this knob bounds.
+    pub fn resource(self) -> BoundResource {
+        match self {
+            Self::MemoryHigh | Self::MemoryMax | Self::MemorySwapMax | Self::MemoryOomGroup => {
+                BoundResource::Memory
+            }
+            Self::PidsMax => BoundResource::Pids,
+            Self::CpuWeight | Self::CpuMax => BoundResource::Cpu,
+        }
+    }
+
+    /// The cgroup controller that must be enabled for the knob to exist.
+    pub fn controller(self) -> &'static str {
+        match self.resource() {
+            BoundResource::Memory => "memory",
+            BoundResource::Cpu => "cpu",
+            BoundResource::Pids => "pids",
+        }
+    }
+}
+
+/// One planned write: a knob and the exact text written, which is also the text expected back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnobWrite {
+    /// The file.
+    pub knob: CgroupKnob,
+    /// The value written, already in the form the kernel prints it.
+    pub value: String,
+}
+
+/// The ordered writes for a bound.
+///
+/// Order: `memory.high` (31/32 of the ceiling: reclaim starts just before the kill), `memory.max`,
+/// `memory.swap.max` 0, `memory.oom.group`, `pids.max`, `cpu.weight`, and `cpu.max` only when a
+/// hard figure is declared. Byte figures are rounded DOWN to `page_bytes`, the form the kernel
+/// stores and prints, so a read-back compares equal and the written bound is never looser than
+/// the declared one. A resource not declared contributes no write.
+pub fn plan_writes(bound: &ChildBound, page_bytes: u64) -> Vec<KnobWrite> {
+    let page = page_bytes.max(1);
+    let mut out = Vec::new();
+    let write = |knob, value: String| KnobWrite { knob, value };
+    if let Some(memory) = bound.memory_bytes {
+        let max = (memory / page * page).max(page);
+        // Close under the ceiling, not far under it. With swap closed, memory the child holds
+        // cannot be reclaimed, so a wide gap leaves a child over `memory.high` throttled
+        // indefinitely short of `memory.max` (measured on the Thinkpad: a 48 MiB read under a
+        // 7/8 high stalled in `mem_cgroup_handle_over_high` for 30 s and was never killed).
+        // A thin gap keeps the throttle penalty small, so the child reaches the ceiling and the
+        // kill is prompt and counted.
+        let high = ((max - max / 32) / page * page).max(page);
+        out.push(write(CgroupKnob::MemoryHigh, high.to_string()));
+        out.push(write(CgroupKnob::MemoryMax, max.to_string()));
+        out.push(write(CgroupKnob::MemorySwapMax, "0".to_string()));
+        out.push(write(
+            CgroupKnob::MemoryOomGroup,
+            if bound.oom_group { "1" } else { "0" }.to_string(),
+        ));
+    }
+    if let Some(pids) = bound.pids {
+        out.push(write(CgroupKnob::PidsMax, pids.to_string()));
+    }
+    if let Some(share) = bound.cpu_share_millis {
+        out.push(write(
+            CgroupKnob::CpuWeight,
+            weight_from_millis(share).to_string(),
+        ));
+    }
+    if let Some(ceiling) = bound.cpu_max_millis {
+        let quota = (u64::from(ceiling) * CPU_PERIOD_US / 1000).max(CPU_MIN_QUOTA_US);
+        out.push(write(
+            CgroupKnob::CpuMax,
+            format!("{quota} {CPU_PERIOD_US}"),
+        ));
+    }
+    out
+}
+
+/// The memory ceiling a plan writes, when it writes one: what a breach names as the limit.
+pub fn planned_memory_max(plan: &[KnobWrite]) -> Option<u64> {
+    plan.iter()
+        .find(|write| write.knob == CgroupKnob::MemoryMax)
+        .and_then(|write| write.value.parse().ok())
+}
+
+/// Whether a read-back says what was written. Whitespace around the kernel's text is ignored.
+pub fn read_back_matches(write: &KnobWrite, read: &str) -> bool {
+    read.trim() == write.value
+}
+
+/// A share in thousandths of a core as a `cpu.weight`: one core is the kernel default of 100.
+pub fn weight_from_millis(millis: u32) -> u32 {
+    (millis / 10).clamp(1, 10_000)
+}
+
+/// The kernel's nice-to-weight table (`sched_prio_to_weight`), nice -20 first.
+const NICE_WEIGHTS: [u32; 40] = [
+    88761, 71755, 56483, 46273, 36291, 29154, 23254, 18705, 14949, 11916, 9548, 7620, 6100, 4904,
+    3906, 3121, 2501, 1991, 1586, 1277, 1024, 820, 655, 526, 423, 335, 272, 215, 172, 137, 110, 87,
+    70, 56, 45, 36, 29, 23, 18, 15,
+];
+
+/// The nice value whose kernel CPU weight is closest to a share's `cpu.weight`, never below 0:
+/// an unprivileged process can lower its priority and cannot raise it, and a share above one
+/// core restricts nothing, so it is applied as nice 0.
+pub fn nice_from_millis(millis: u32) -> i32 {
+    let kernel_weight =
+        u64::from(weight_from_millis(millis)) * 1024 / u64::from(DEFAULT_CPU_WEIGHT);
+    let mut best = 0usize;
+    let mut best_gap = u64::MAX;
+    for (index, weight) in NICE_WEIGHTS.iter().enumerate() {
+        let gap = u64::from(*weight).abs_diff(kernel_weight);
+        if gap < best_gap {
+            best = index;
+            best_gap = gap;
+        }
+    }
+    (best as i32 - 20).max(0)
+}
+
+/// Who enforces a limit that holds over the whole group a child runs in, from outside.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OuterEnforcer {
+    /// A cluster agent (a workload or container level it manages).
+    ClusterAgent,
+    /// A container runtime outside any cluster.
+    ContainerRuntime,
+    /// The service manager (a slice, scope or service).
+    ServiceManager,
+}
+
+/// Why a resource is not applied at all.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NotApplied {
+    /// The process-count rlimit counts every process of the user, not the child's: it would
+    /// refuse the child's first fork on a busy account, so it is not used as a child bound.
+    ProcessRlimitIsPerUser,
+    /// No rlimit expresses a processor ceiling per second (`RLIMIT_CPU` is total seconds).
+    NoRlimitForCpuCeiling,
+}
+
+/// How one declared resource is held.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", tag = "by")]
+pub enum Applied {
+    /// Written and read back in the child's own leaf, which the child joined before it ran.
+    Leaf,
+    /// The data-segment rlimit (`RLIMIT_DATA`): private writable memory, not resident memory.
+    Rlimit,
+    /// A nice value derived from the share.
+    Nice {
+        /// The nice value applied.
+        value: i32,
+    },
+    /// Not the child's own bound: a limit over the whole group, held by an outer enforcer.
+    Outer {
+        /// Who holds it.
+        enforcer: OuterEnforcer,
+    },
+    /// Nothing holds it.
+    NotApplied {
+        /// Why.
+        why: NotApplied,
+    },
+}
+
+impl Applied {
+    /// The tier this way of holding a resource reaches.
+    pub fn tier(&self) -> EffectiveTier {
+        match self {
+            Self::Leaf => EffectiveTier::Enforced,
+            Self::Rlimit | Self::Nice { .. } => EffectiveTier::Bounded,
+            Self::Outer { .. } => EffectiveTier::Delegated,
+            Self::NotApplied { .. } => EffectiveTier::None,
+        }
+    }
+}
+
+/// Why no leaf was made for the child, or why a leaf knob did not hold. Kinds only: a reason
+/// never carries a path.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum NoLeaf {
+    /// No cgroup-v2 level of this process was seen.
+    NoCgroupV2,
+    /// This process may not write its own cgroup (it was not delegated).
+    NotWritable,
+    /// The cgroup holds processes the envelope did not start, so it is not the envelope's to
+    /// reorganise.
+    Shared {
+        /// How many such processes.
+        other_processes: u32,
+    },
+    /// The cgroup has child cgroups the envelope did not make.
+    ForeignChildren {
+        /// How many.
+        count: u32,
+    },
+    /// The cgroup is not a domain cgroup (threaded), so it cannot hold domain controllers.
+    NotDomain,
+    /// The envelope could not move itself into its own leaf.
+    SelfMoveFailed,
+    /// The controllers could not be enabled for the envelope's leaves.
+    EnableFailed,
+    /// A controller this child needs is not available to the envelope's leaves.
+    ControllerMissing {
+        /// The resource whose controller is missing.
+        resource: BoundResource,
+    },
+    /// The child's leaf could not be created.
+    LeafCreateFailed,
+    /// A knob was refused on write, or read back a different value.
+    KnobRefused {
+        /// The knob.
+        knob: CgroupKnob,
+    },
+}
+
+/// How one declared resource of a child is held.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub struct ResourceEnforcement {
+    /// The resource.
+    pub resource: BoundResource,
+    /// The declared figure ([`ChildBound::declared`]).
+    pub declared: u64,
+    /// How it is held.
+    pub applied: Applied,
+    /// When the child has a leaf and this resource is nevertheless not held there, why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf_refused: Option<NoLeaf>,
+}
+
+/// What the envelope achieved for one child: the tier and, per declared resource, how it holds.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub struct Enforcement {
+    /// The tier achieved: the lowest any declared resource reached ([`decide_tier`]).
+    pub tier: EffectiveTier,
+    /// Every declared resource.
+    pub resources: Vec<ResourceEnforcement>,
+    /// Whether the child is in a leaf of its own.
+    pub leaf: bool,
+    /// When it is not, why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_leaf: Option<NoLeaf>,
+    /// When the child required a tier this one does not meet: the requirement. Such a child is
+    /// not started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_below: Option<EffectiveTier>,
+}
+
+impl Enforcement {
+    /// One line for what ark prints: the tier and how each resource holds. Never a path.
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        for resource in &self.resources {
+            let how = match &resource.applied {
+                Applied::Leaf => "in its own leaf".to_string(),
+                Applied::Rlimit => "by the data rlimit".to_string(),
+                Applied::Nice { value } => format!("by nice {value}"),
+                Applied::Outer { enforcer } => {
+                    format!("not its own: an outer limit held by {enforcer:?}")
+                }
+                Applied::NotApplied { why } => format!("not applied ({why:?})"),
+            };
+            parts.push(format!(
+                "{:?} {} {how}",
+                resource.resource, resource.declared
+            ));
+        }
+        let mut line = format!("tier {:?}: {}", self.tier, parts.join(", "));
+        if let Some(why) = &self.no_leaf {
+            line.push_str(&format!("; no leaf: {why:?}"));
+        }
+        if let Some(required) = &self.refused_below {
+            line.push_str(&format!("; refused: requires {required:?}"));
+        }
+        line
+    }
+}
+
+/// The rank of a tier on the ladder placement already uses, weakest first:
+/// None < Intrinsic < Delegated < Bounded < Enforced.
+pub fn tier_rank(tier: &EffectiveTier) -> u8 {
+    match tier {
+        EffectiveTier::None => 0,
+        EffectiveTier::Intrinsic => 1,
+        EffectiveTier::Delegated => 2,
+        EffectiveTier::Bounded => 3,
+        EffectiveTier::Enforced => 4,
+    }
+}
+
+/// Whether an achieved tier meets a required one.
+pub fn meets(achieved: &EffectiveTier, required: &EffectiveTier) -> bool {
+    tier_rank(achieved) >= tier_rank(required)
+}
+
+/// The tier achieved: the lowest tier any declared resource reached; `None` when none is declared.
+pub fn decide_tier(resources: &[ResourceEnforcement]) -> EffectiveTier {
+    resources
+        .iter()
+        .map(|resource| resource.applied.tier())
+        .min_by_key(tier_rank)
+        .unwrap_or(EffectiveTier::None)
+}
+
+/// What holds a resource when no leaf of the child's own does. Memory falls to the data rlimit
+/// and a share to nice (both Bounded, the child's own figure); a hard processor ceiling and a
+/// process count have no per-child rlimit, so they are held only by an outer enforcer, if one
+/// governs, and otherwise not at all.
+pub fn fallback(
+    resource: BoundResource,
+    bound: &ChildBound,
+    outer: Option<OuterEnforcer>,
+) -> Applied {
+    let outer_or = |why| match outer {
+        Some(enforcer) => Applied::Outer { enforcer },
+        None => Applied::NotApplied { why },
+    };
+    match resource {
+        BoundResource::Memory => Applied::Rlimit,
+        BoundResource::Cpu => match (bound.cpu_max_millis, bound.cpu_share_millis) {
+            (Some(_), _) => outer_or(NotApplied::NoRlimitForCpuCeiling),
+            (None, share) => Applied::Nice {
+                value: nice_from_millis(share.unwrap_or(1000)),
+            },
+        },
+        BoundResource::Pids => outer_or(NotApplied::ProcessRlimitIsPerUser),
+    }
+}
+
+/// The outer enforcer holding a limit on `resource` over this process's group: the governing
+/// level is a boundary this process may not write, enforced by a cluster agent, a container
+/// runtime or the service manager. The machine's own total is not a group limit.
+pub fn outer_for(chain: &LimitChain, resource: BoundResource) -> Option<OuterEnforcer> {
+    let governing = &chain.governing;
+    let (at, enforcer) = match resource {
+        BoundResource::Memory => governing.memory.map(|g| (g.at, g.enforcer))?,
+        BoundResource::Cpu => governing.cpu_millis.map(|g| (g.at, g.enforcer))?,
+        BoundResource::Pids => governing.pids.map(|g| (g.at, g.enforcer))?,
+    };
+    let Level::Boundary(index) = at else {
+        return None;
+    };
+    if chain.boundaries.get(index)?.writable == Some(true) {
+        return None;
+    }
+    match enforcer {
+        Enforcer::ClusterAgent => Some(OuterEnforcer::ClusterAgent),
+        Enforcer::ContainerRuntime => Some(OuterEnforcer::ContainerRuntime),
+        Enforcer::ServiceManager => Some(OuterEnforcer::ServiceManager),
+        Enforcer::Machine | Enforcer::Envelope | Enforcer::Unknown => None,
+    }
+}
+
+/// A leaf's event counters, as read; `None` is unreadable, never zero.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeafEvents {
+    /// `memory.events` `oom_kill`: processes in the leaf killed by an out-of-memory killer.
+    pub oom_kill: Option<u64>,
+    /// `memory.events` `oom_group_kill`: group kills of the leaf.
+    pub oom_group_kill: Option<u64>,
+    /// `pids.events` `max`: forks refused at `pids.max`.
+    pub pids_max: Option<u64>,
+}
+
+/// Parse a flat-keyed cgroup events file (`key value` per line) for one key.
+pub fn event_count(text: &str, key: &str) -> Option<u64> {
+    text.lines().find_map(|line| {
+        let mut fields = line.split_whitespace();
+        (fields.next() == Some(key))
+            .then(|| fields.next()?.parse().ok())
+            .flatten()
+    })
+}
+
+/// A child killed for exceeding its bound.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub struct QuotaKill {
+    /// The resource exceeded.
+    pub resource: BoundResource,
+    /// The limit written in the child's leaf.
+    pub limit: u64,
+    /// The tier the child ran at.
+    pub tier: EffectiveTier,
+}
+
+/// What a leaf's counters saw over one child's life.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub struct Breach {
+    /// When the child itself was killed for its bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub killed: Option<QuotaKill>,
+    /// Out-of-memory kills of processes in the leaf.
+    pub oom_kills: u64,
+    /// Forks refused at the process-count ceiling.
+    pub pids_max_hits: u64,
+}
+
+/// Classify an exit against the leaf's counters before the child started and after it died.
+///
+/// An exit by SIGKILL that coincides with an out-of-memory kill in the leaf, for a child whose
+/// leaf carries a memory ceiling, is the distinct class [`ExitClass::OomKilled`] and a
+/// [`QuotaKill`] naming the resource, the limit and the tier. Any other counter movement is kept
+/// as a [`Breach`] beside the unchanged class. An unreadable counter moves nothing: a breach is
+/// never guessed.
+pub fn classify_exit(
+    class: ExitClass,
+    before: &LeafEvents,
+    after: &LeafEvents,
+    memory_limit: Option<u64>,
+    tier: &EffectiveTier,
+) -> (ExitClass, Option<Breach>) {
+    let delta = |a: Option<u64>, b: Option<u64>| match (a, b) {
+        (Some(a), Some(b)) => b.saturating_sub(a),
+        _ => 0,
+    };
+    let oom_kills = delta(before.oom_kill, after.oom_kill);
+    let group_kills = delta(before.oom_group_kill, after.oom_group_kill);
+    let pids_max_hits = delta(before.pids_max, after.pids_max);
+    let sigkilled = matches!(class, ExitClass::Signaled { signal: 9, .. });
+    let killed = match memory_limit {
+        Some(limit) if sigkilled && (oom_kills > 0 || group_kills > 0) => Some(QuotaKill {
+            resource: BoundResource::Memory,
+            limit,
+            tier: tier.clone(),
+        }),
+        _ => None,
+    };
+    if killed.is_none() && oom_kills == 0 && pids_max_hits == 0 {
+        return (class, None);
+    }
+    let class = if killed.is_some() {
+        ExitClass::OomKilled
+    } else {
+        class
+    };
+    (
+        class,
+        Some(Breach {
+            killed,
+            oom_kills,
+            pids_max_hits,
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::limits::{
+        Boundary, BoundaryKind, CgroupState, Governed, Governing, Hard, Knob, Reading, Unseen,
+    };
+    use crate::manifest::ResourceQuota;
+
+    const MIB: u64 = 1024 * 1024;
+
+    fn quota() -> ProcessQuota {
+        ProcessQuota::default()
+    }
+
+    fn envelope(bound: ResourceQuota) -> RuntimeEnvelope {
+        RuntimeEnvelope {
+            bound,
+            ..RuntimeEnvelope::default()
+        }
+    }
+
+    #[test]
+    fn a_child_figure_is_capped_by_the_envelope_and_undeclared_stays_absent() {
+        let child = ProcessQuota {
+            memory_max_bytes: Some(64 * MIB),
+            pids_max: Some(100),
+            cpu_share_millis: Some(500),
+            ..quota()
+        };
+        let env = envelope(ResourceQuota {
+            memory_bytes: Some(32 * MIB),
+            pids: Some(200),
+            ..ResourceQuota::default()
+        });
+        let bound = child_bound(Some(&env), Some(&child));
+        assert_eq!(bound.memory_bytes, Some(32 * MIB));
+        assert_eq!(bound.pids, Some(100));
+        assert_eq!(bound.cpu_share_millis, Some(500));
+        assert_eq!(bound.cpu_max_millis, None);
+        assert!(bound.oom_group);
+        assert_eq!(bound.require, None);
+
+        let nothing = child_bound(None, None);
+        assert!(!nothing.declares_anything());
+        assert!(nothing.resources().is_empty());
+        assert!(plan_writes(&nothing, 4096).is_empty());
+
+        let envelope_only = child_bound(
+            Some(&envelope(ResourceQuota {
+                cpu_millis: Some(1500),
+                ..ResourceQuota::default()
+            })),
+            None,
+        );
+        assert_eq!(envelope_only.cpu_max_millis, Some(1500));
+        assert_eq!(envelope_only.resources(), vec![BoundResource::Cpu]);
+    }
+
+    #[test]
+    fn the_plan_writes_in_order_and_only_what_was_declared() {
+        let bound = ChildBound {
+            memory_bytes: Some(32 * MIB + 100),
+            cpu_share_millis: Some(2000),
+            cpu_max_millis: Some(1500),
+            pids: Some(8),
+            oom_group: true,
+            require: None,
+        };
+        let plan = plan_writes(&bound, 4096);
+        let knobs: Vec<_> = plan.iter().map(|write| write.knob).collect();
+        assert_eq!(
+            knobs,
+            vec![
+                CgroupKnob::MemoryHigh,
+                CgroupKnob::MemoryMax,
+                CgroupKnob::MemorySwapMax,
+                CgroupKnob::MemoryOomGroup,
+                CgroupKnob::PidsMax,
+                CgroupKnob::CpuWeight,
+                CgroupKnob::CpuMax,
+            ]
+        );
+        let value = |knob| {
+            plan.iter()
+                .find(|write| write.knob == knob)
+                .unwrap()
+                .value
+                .clone()
+        };
+        // Rounded down to the page: never looser than declared.
+        assert_eq!(value(CgroupKnob::MemoryMax), (32 * MIB).to_string());
+        assert_eq!(value(CgroupKnob::MemoryHigh), (31 * MIB).to_string());
+        assert_eq!(value(CgroupKnob::MemorySwapMax), "0");
+        assert_eq!(value(CgroupKnob::MemoryOomGroup), "1");
+        assert_eq!(value(CgroupKnob::PidsMax), "8");
+        assert_eq!(value(CgroupKnob::CpuWeight), "200");
+        assert_eq!(value(CgroupKnob::CpuMax), "150000 100000");
+        assert_eq!(planned_memory_max(&plan), Some(32 * MIB));
+
+        // Only pids declared: one write. No cpu.max without a hard figure.
+        let pids_only = plan_writes(
+            &ChildBound {
+                pids: Some(4),
+                oom_group: true,
+                ..ChildBound::default()
+            },
+            4096,
+        );
+        assert_eq!(pids_only.len(), 1);
+        let share_only = plan_writes(
+            &ChildBound {
+                cpu_share_millis: Some(500),
+                ..ChildBound::default()
+            },
+            4096,
+        );
+        assert_eq!(share_only.len(), 1);
+        assert_eq!(share_only[0].knob, CgroupKnob::CpuWeight);
+        // An explicit oom_group false is written as 0, not silently overridden.
+        let no_group = plan_writes(
+            &ChildBound {
+                memory_bytes: Some(MIB),
+                oom_group: false,
+                ..ChildBound::default()
+            },
+            4096,
+        );
+        assert!(no_group
+            .iter()
+            .any(|w| w.knob == CgroupKnob::MemoryOomGroup && w.value == "0"));
+        // A ceiling below one page still writes one page; high never exceeds max.
+        let tiny = plan_writes(
+            &ChildBound {
+                memory_bytes: Some(10),
+                oom_group: true,
+                ..ChildBound::default()
+            },
+            4096,
+        );
+        assert_eq!(tiny[1].value, "4096");
+        assert_eq!(tiny[0].value, "4096");
+        // A tiny hard cpu figure is raised to the kernel's minimum quota.
+        let slow = plan_writes(
+            &ChildBound {
+                cpu_max_millis: Some(1),
+                ..ChildBound::default()
+            },
+            4096,
+        );
+        assert_eq!(slow[0].value, "1000 100000");
+    }
+
+    #[test]
+    fn read_back_compares_the_kernels_text() {
+        let write = KnobWrite {
+            knob: CgroupKnob::MemoryMax,
+            value: "4096".into(),
+        };
+        assert!(read_back_matches(&write, "4096\n"));
+        assert!(!read_back_matches(&write, "max\n"));
+        assert!(!read_back_matches(&write, "8192"));
+    }
+
+    #[test]
+    fn share_maps_to_weight_and_nice_never_below_zero() {
+        assert_eq!(weight_from_millis(1000), 100);
+        assert_eq!(weight_from_millis(0), 1);
+        assert_eq!(weight_from_millis(u32::MAX), 10_000);
+        assert_eq!(nice_from_millis(1000), 0);
+        assert_eq!(
+            nice_from_millis(4000),
+            0,
+            "raising priority is not available"
+        );
+        assert_eq!(nice_from_millis(500), 3);
+        assert_eq!(nice_from_millis(10), 19);
+    }
+
+    fn resource(resource: BoundResource, applied: Applied) -> ResourceEnforcement {
+        ResourceEnforcement {
+            resource,
+            declared: 1,
+            applied,
+            leaf_refused: None,
+        }
+    }
+
+    /// The tier decision table, as built.
+    #[test]
+    fn the_tier_is_the_lowest_any_declared_resource_reached() {
+        use BoundResource::{Cpu, Memory, Pids};
+        let outer = Applied::Outer {
+            enforcer: OuterEnforcer::ServiceManager,
+        };
+        let none = Applied::NotApplied {
+            why: NotApplied::ProcessRlimitIsPerUser,
+        };
+        let cases: Vec<(Vec<ResourceEnforcement>, EffectiveTier)> = vec![
+            (vec![], EffectiveTier::None),
+            (
+                vec![resource(Memory, Applied::Leaf)],
+                EffectiveTier::Enforced,
+            ),
+            (
+                vec![
+                    resource(Memory, Applied::Leaf),
+                    resource(Pids, Applied::Leaf),
+                ],
+                EffectiveTier::Enforced,
+            ),
+            (
+                vec![
+                    resource(Memory, Applied::Leaf),
+                    resource(Cpu, Applied::Nice { value: 0 }),
+                ],
+                EffectiveTier::Bounded,
+            ),
+            (
+                vec![resource(Memory, Applied::Rlimit)],
+                EffectiveTier::Bounded,
+            ),
+            (
+                vec![
+                    resource(Memory, Applied::Rlimit),
+                    resource(Pids, outer.clone()),
+                ],
+                EffectiveTier::Delegated,
+            ),
+            (vec![resource(Pids, outer)], EffectiveTier::Delegated),
+            (
+                vec![
+                    resource(Memory, Applied::Rlimit),
+                    resource(Pids, none.clone()),
+                ],
+                EffectiveTier::None,
+            ),
+            (vec![resource(Pids, none)], EffectiveTier::None),
+        ];
+        for (resources, expected) in cases {
+            assert_eq!(decide_tier(&resources), expected, "{resources:?}");
+        }
+    }
+
+    #[test]
+    fn a_requirement_is_met_only_at_or_above_its_rung() {
+        assert!(meets(&EffectiveTier::Enforced, &EffectiveTier::Enforced));
+        assert!(!meets(&EffectiveTier::Bounded, &EffectiveTier::Enforced));
+        assert!(!meets(&EffectiveTier::Delegated, &EffectiveTier::Bounded));
+        assert!(meets(&EffectiveTier::Bounded, &EffectiveTier::Delegated));
+        assert!(meets(&EffectiveTier::None, &EffectiveTier::None));
+        assert!(!meets(&EffectiveTier::None, &EffectiveTier::Intrinsic));
+    }
+
+    #[test]
+    fn without_a_leaf_only_memory_and_a_share_have_a_per_child_rlimit() {
+        let bound = ChildBound {
+            memory_bytes: Some(MIB),
+            cpu_share_millis: Some(500),
+            pids: Some(4),
+            ..ChildBound::default()
+        };
+        assert_eq!(
+            fallback(BoundResource::Memory, &bound, None),
+            Applied::Rlimit
+        );
+        assert_eq!(
+            fallback(BoundResource::Cpu, &bound, None),
+            Applied::Nice { value: 3 }
+        );
+        assert_eq!(
+            fallback(BoundResource::Pids, &bound, None),
+            Applied::NotApplied {
+                why: NotApplied::ProcessRlimitIsPerUser
+            }
+        );
+        assert_eq!(
+            fallback(
+                BoundResource::Pids,
+                &bound,
+                Some(OuterEnforcer::ClusterAgent)
+            ),
+            Applied::Outer {
+                enforcer: OuterEnforcer::ClusterAgent
+            }
+        );
+        let hard = ChildBound {
+            cpu_max_millis: Some(500),
+            cpu_share_millis: Some(500),
+            ..ChildBound::default()
+        };
+        assert_eq!(
+            fallback(BoundResource::Cpu, &hard, None),
+            Applied::NotApplied {
+                why: NotApplied::NoRlimitForCpuCeiling
+            }
+        );
+    }
+
+    fn chain(enforcer: Enforcer, writable: Option<bool>, at: Level) -> LimitChain {
+        let reading = Reading::Limit(MIB);
+        LimitChain {
+            hard: Hard {
+                memory_bytes: Some(8 * MIB),
+                cores: Some(4),
+                cores_source: crate::limits::CoresSource::CpuInfo,
+                virtual_machine: Some(false),
+            },
+            boundaries: vec![Boundary {
+                kind: BoundaryKind::ServiceManagerScope,
+                enforcer,
+                source: "/fixture".into(),
+                writable,
+                memory_max: reading,
+                memory_high: Reading::NoLimit,
+                cpu_quota_millis: Reading::NoLimit,
+                cpuset_cpus: Reading::NoLimit,
+                pids_max: Reading::NoLimit,
+            }],
+            cgroup: CgroupState::Unknown {
+                reason: "fixture".into(),
+            },
+            governing: Governing {
+                memory: Some(Governed {
+                    value: MIB,
+                    at,
+                    enforcer,
+                    knob: Knob::MemoryMax,
+                    incomplete: false,
+                    unseen: Unseen::default(),
+                }),
+                cpu_millis: None,
+                pids: None,
+            },
+        }
+    }
+
+    #[test]
+    fn an_outer_enforcer_is_named_only_for_an_unwritable_group_level() {
+        let outer = chain(Enforcer::ClusterAgent, Some(false), Level::Boundary(0));
+        assert_eq!(
+            outer_for(&outer, BoundResource::Memory),
+            Some(OuterEnforcer::ClusterAgent)
+        );
+        // Not governed for pids: nothing holds it from outside.
+        assert_eq!(outer_for(&outer, BoundResource::Pids), None);
+        // A level this process may write is not an outer enforcer's.
+        let own = chain(Enforcer::ServiceManager, Some(true), Level::Boundary(0));
+        assert_eq!(outer_for(&own, BoundResource::Memory), None);
+        // The machine's total is not a group limit.
+        let machine = chain(Enforcer::Machine, Some(false), Level::Machine);
+        assert_eq!(outer_for(&machine, BoundResource::Memory), None);
+        // Unknown writability is not proof the level is ours.
+        let unasked = chain(Enforcer::ServiceManager, None, Level::Boundary(0));
+        assert_eq!(
+            outer_for(&unasked, BoundResource::Memory),
+            Some(OuterEnforcer::ServiceManager)
+        );
+    }
+
+    #[test]
+    fn event_files_parse_by_key_and_unreadable_is_unknown() {
+        let memory = "low 0\nhigh 12\nmax 30\noom 2\noom_kill 1\noom_group_kill 1\n";
+        assert_eq!(event_count(memory, "oom_kill"), Some(1));
+        assert_eq!(event_count(memory, "oom_group_kill"), Some(1));
+        assert_eq!(event_count(memory, "oom"), Some(2));
+        assert_eq!(event_count("max 3\n", "max"), Some(3));
+        assert_eq!(event_count("max x\n", "max"), None);
+        assert_eq!(event_count("", "max"), None);
+    }
+
+    #[test]
+    fn an_exit_coinciding_with_an_oom_kill_is_a_quota_kill_and_nothing_else_is() {
+        let zero = LeafEvents {
+            oom_kill: Some(0),
+            oom_group_kill: Some(0),
+            pids_max: Some(0),
+        };
+        let killed = LeafEvents {
+            oom_kill: Some(1),
+            oom_group_kill: Some(1),
+            pids_max: Some(0),
+        };
+        let sigkill = ExitClass::Signaled {
+            signal: 9,
+            core_dumped: false,
+        };
+        let tier = EffectiveTier::Enforced;
+
+        let (class, breach) = classify_exit(sigkill, &zero, &killed, Some(32 * MIB), &tier);
+        assert_eq!(class, ExitClass::OomKilled);
+        assert_eq!(
+            breach.unwrap().killed,
+            Some(QuotaKill {
+                resource: BoundResource::Memory,
+                limit: 32 * MIB,
+                tier: EffectiveTier::Enforced,
+            })
+        );
+
+        // A SIGKILL with no counter movement is an ordinary signal death.
+        assert_eq!(
+            classify_exit(sigkill, &zero, &zero, Some(32 * MIB), &tier),
+            (sigkill, None)
+        );
+        // A clean exit after a grandchild's OOM kill is not the child's quota kill.
+        let (class, breach) = classify_exit(
+            ExitClass::Exited { code: 0 },
+            &zero,
+            &killed,
+            Some(MIB),
+            &tier,
+        );
+        assert_eq!(class, ExitClass::Exited { code: 0 });
+        let breach = breach.unwrap();
+        assert_eq!(breach.killed, None);
+        assert_eq!(breach.oom_kills, 1);
+        // Unreadable counters never promote.
+        let unknown = LeafEvents::default();
+        assert_eq!(
+            classify_exit(sigkill, &unknown, &killed, Some(MIB), &tier),
+            (sigkill, None)
+        );
+        // Pids hits are kept beside an unchanged class.
+        let forked = LeafEvents {
+            pids_max: Some(3),
+            ..zero
+        };
+        let (class, breach) =
+            classify_exit(ExitClass::Exited { code: 2 }, &zero, &forked, None, &tier);
+        assert_eq!(class, ExitClass::Exited { code: 2 });
+        assert_eq!(breach.unwrap().pids_max_hits, 3);
+        // No memory ceiling written: an OOM kill is not this child's quota kill.
+        let (class, _) = classify_exit(sigkill, &zero, &killed, None, &tier);
+        assert_eq!(class, sigkill);
+    }
+
+    #[test]
+    fn a_quota_without_the_new_fields_keeps_its_historical_bytes() {
+        let historical = ProcessQuota {
+            memory_max_bytes: Some(1),
+            ..quota()
+        };
+        assert_eq!(
+            serde_json::to_string(&historical).unwrap(),
+            r#"{"memory_max_bytes":1}"#
+        );
+        let required = ProcessQuota {
+            require_tier: Some(EffectiveTier::Enforced),
+            ..quota()
+        };
+        assert_eq!(
+            serde_json::to_string(&required).unwrap(),
+            r#"{"require_tier":"enforced"}"#
+        );
+    }
+
+    #[test]
+    fn records_name_kind_enforcer_and_tier_and_never_a_path() {
+        let enforcement = Enforcement {
+            tier: EffectiveTier::Delegated,
+            resources: vec![ResourceEnforcement {
+                resource: BoundResource::Pids,
+                declared: 8,
+                applied: Applied::Outer {
+                    enforcer: OuterEnforcer::ServiceManager,
+                },
+                leaf_refused: None,
+            }],
+            leaf: false,
+            no_leaf: Some(NoLeaf::Shared { other_processes: 3 }),
+            refused_below: None,
+        };
+        let json = serde_json::to_string(&enforcement).unwrap();
+        assert!(!json.contains('/'), "{json}");
+        assert!(json.contains("service_manager"), "{json}");
+        let summary = enforcement.summary();
+        assert!(!summary.contains('/'), "{summary}");
+        assert!(summary.starts_with("tier Delegated"), "{summary}");
+        let back: Enforcement = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, enforcement);
+    }
+}

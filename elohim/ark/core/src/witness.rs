@@ -66,6 +66,12 @@ pub struct DeathWitness {
     /// Honest absence, never a zero. Same additive discipline as [`Self::bounded_by`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pain: Option<AlgedonicEvidence>,
+    /// What the child's own cgroup leaf counted over its life: a kill for its bound (then `exit`
+    /// is [`ExitClass::OomKilled`]), out-of-memory kills inside the leaf, forks refused at its
+    /// process ceiling. Same additive discipline as [`Self::bounded_by`]: absent when nothing
+    /// was counted or the child had no leaf.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breach: Option<crate::enforce::Breach>,
 }
 
 /// Encoding failure while deriving a witness's canonical identity.
@@ -175,6 +181,7 @@ mod tests {
                 ready: true,
                 effective_tier: EffectiveTier::None,
                 deaths_in_window: 1,
+                enforcement: None,
             }],
             follows: Vec::new(),
             tools: Vec::new(),
@@ -232,6 +239,7 @@ mod tests {
             )),
             bounded_by: None,
             pain: None,
+            breach: None,
         }
     }
 

@@ -452,6 +452,7 @@ impl Supervisor {
                     ready: false,
                     effective_tier: tier.clone(),
                     deaths_in_window: 0,
+                    enforcement: None,
                 })
                 .collect(),
             follows: observation.follows,
@@ -535,6 +536,7 @@ struct PendingDeath {
     died_at_epoch_ms: u64,
     stdout_tail: Vec<String>,
     stderr_tail: Vec<String>,
+    breach: Option<ark_core::enforce::Breach>,
 }
 
 /// The supervision of one declared child.
@@ -734,6 +736,20 @@ impl Worker {
             process: self.spec.name.clone(),
             source,
         })?;
+        // Reaped first, so the child's leaf has stopped counting: a bounding driver reads what
+        // the leaf saw and may promote a kill for the bound to its own class.
+        let settled = self.driver.settle(pid, class);
+        let class = settled.class;
+        if let Some(killed) = settled
+            .breach
+            .as_ref()
+            .and_then(|breach| breach.killed.as_ref())
+        {
+            eprintln!(
+                "ark: {} killed for its {:?} bound of {} at tier {:?}",
+                self.spec.name, killed.resource, killed.limit, killed.tier
+            );
+        }
 
         thread::sleep(PIPE_DRAIN_GRACE);
         let tail = self.spec.listen.tail_lines;
@@ -783,6 +799,7 @@ impl Worker {
             died_at_epoch_ms: self.now_ms(),
             stdout_tail,
             stderr_tail,
+            breach: settled.breach,
         });
         Ok(Some(Event::Died { class }))
     }
@@ -926,13 +943,36 @@ impl Worker {
     /// policy that can give up on a child whose artifact has gone missing) needs `ExitClass` to
     /// grow a never-started `SpawnFailed { errno }` variant, which is S1 work.
     fn spawn(&mut self) -> Result<u32, SupervisorError> {
-        let started = self
-            .driver
-            .start(&self.spec, &self.berth)
-            .map_err(|source| SupervisorError::Driver {
-                process: self.spec.name.clone(),
-                source,
-            })?;
+        let started = match self.driver.start(&self.spec, &self.berth) {
+            Ok(started) => started,
+            Err(DriverError::TierRefused(enforcement)) => {
+                // Never weaker in silence: the refusal, its achieved tier and why, reach the
+                // passport on disk and the operator's terminal before the run fails.
+                eprintln!("ark: {} {}", self.spec.name, enforcement.summary());
+                let record = (*enforcement).clone();
+                self.update_passport(|entry| {
+                    entry.effective_tier = record.tier.clone();
+                    entry.enforcement = Some(record.clone());
+                })?;
+                return Err(SupervisorError::Driver {
+                    process: self.spec.name.clone(),
+                    source: DriverError::TierRefused(enforcement),
+                });
+            }
+            Err(source) => {
+                return Err(SupervisorError::Driver {
+                    process: self.spec.name.clone(),
+                    source,
+                })
+            }
+        };
+        if let Some(enforcement) = &started.enforcement {
+            eprintln!(
+                "ark: {} started at {}",
+                self.spec.name,
+                enforcement.summary()
+            );
+        }
 
         let needles: Vec<String> = self
             .spec
@@ -976,6 +1016,13 @@ impl Worker {
             entry.ready = false;
             entry.artifact_sha256 = started.artifact_sha256.clone();
             entry.artifact_path = started.artifact_path.display().to_string();
+            // Computed from what happened at this start, never from what was asked.
+            entry.effective_tier = started
+                .enforcement
+                .as_ref()
+                .map(|enforcement| enforcement.tier.clone())
+                .unwrap_or_default();
+            entry.enforcement = started.enforcement.clone();
         })?;
         Ok(pid)
     }
@@ -1053,6 +1100,7 @@ impl Worker {
             // absent promise is recorded as absent rather than as a zero.
             bounded_by: None,
             pain: None,
+            breach: death.breach.clone(),
         }
     }
 

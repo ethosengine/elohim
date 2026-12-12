@@ -13,6 +13,8 @@ use std::{
 
 use ark_core::{
     berth::Berth,
+    enforce::{Breach, Enforcement},
+    exit::ExitClass,
     limits::LimitChain,
     manifest::{ChildSpec, ProcessKind},
     passport::EffectiveTier,
@@ -66,6 +68,19 @@ pub struct Started {
     pub artifact_path: PathBuf,
     /// Wall-clock spawn time in milliseconds since the Unix epoch.
     pub started_at_epoch_ms: u64,
+    /// What a bounding driver achieved for this child; `None` when no bound was declared or the
+    /// driver bounds nothing (the native driver).
+    pub enforcement: Option<Enforcement>,
+}
+
+/// What a driver learned about a death after it was reaped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settled {
+    /// The exit class, promoted to [`ExitClass::OomKilled`] when the child's own leaf counted an
+    /// out-of-memory kill at its death.
+    pub class: ExitClass,
+    /// What the child's leaf counted over its life, when anything was counted.
+    pub breach: Option<Breach>,
 }
 
 /// The seam between a declared child and a running one.
@@ -99,6 +114,16 @@ pub trait Driver: Send + Sync {
     /// The caller must still own the unreaped child to prevent PID reuse.
     fn running_artifact_sha256(&self, _pid: u32) -> Option<String> {
         None
+    }
+
+    /// Called once a child's death has been reaped: reads what the child's own leaf counted and
+    /// releases what the driver held for it (the leaf, when it can be removed). The default
+    /// bounds nothing, so it returns the class unchanged.
+    fn settle(&self, _pid: u32, class: ExitClass) -> Settled {
+        Settled {
+            class,
+            breach: None,
+        }
     }
 }
 
@@ -142,4 +167,8 @@ pub enum DriverError {
     /// A signal could not be delivered.
     #[error("signal: {0}")]
     Signal(String),
+    /// The child requires an enforcement tier this host did not achieve, so it was not started.
+    /// Never weaker in silence: the achieved tier and why are carried for the record.
+    #[error("not started: {}", .0.summary())]
+    TierRefused(Box<Enforcement>),
 }
