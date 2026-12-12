@@ -165,7 +165,8 @@ pub(crate) fn empty_update_view() -> crate::views::UpdateContentInputView {
 /// without a conductor. Rows are rooted in order while the aggregate `budget`
 /// remains (checked before each call; each call is bounded by
 /// [`INLINE_ROOT_PER_CALL_MS`] and the remaining budget), at most
-/// [`INLINE_ROOT_NOTARIZE_MAX`]. On exhaustion or any error rooting stops and
+/// [`INLINE_ROOT_NOTARIZE_MAX`]. A row held for its author is skipped.
+/// On exhaustion or a conductor error rooting stops and
 /// the rest is left to the backfill (rows stay marked locally authored). The
 /// announcement always happens, exactly once.
 pub(crate) async fn notarize_roots_then_announce<F, Fut>(
@@ -180,6 +181,7 @@ pub(crate) async fn notarize_roots_then_announce<F, Fut>(
     let deadline = tokio::time::Instant::now() + budget;
     let per_call = std::time::Duration::from_millis(INLINE_ROOT_PER_CALL_MS);
     let mut rooted_inline = 0usize;
+    let mut held_for_author = 0usize;
     for id in authored.iter().take(INLINE_ROOT_NOTARIZE_MAX) {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
@@ -194,6 +196,7 @@ pub(crate) async fn notarize_roots_then_announce<F, Fut>(
         };
         match outcome {
             Ok(()) => rooted_inline += 1,
+            Err(e) if is_reauthor_forbidden(&e) => held_for_author += 1,
             Err(e) => {
                 tracing::warn!(
                     content_id = %id, error = %e,
@@ -206,7 +209,8 @@ pub(crate) async fn notarize_roots_then_announce<F, Fut>(
     }
     tracing::info!(
         rooted_inline,
-        left_to_backfill = authored.len() - rooted_inline,
+        held_for_author,
+        left_to_backfill = authored.len() - rooted_inline - held_for_author,
         "bulk create: inline roots done; the re-anchor backfill roots the rest"
     );
     announce();
@@ -498,9 +502,14 @@ impl ContentService {
         let ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
         // Only a row born WITHOUT an anchor has a root left to mint; a row the
         // caller stamped with a provenance anchor keeps today's path.
-        let born_unanchored: std::collections::HashSet<String> = items
+        let inline_eligible: std::collections::HashSet<String> = items
             .iter()
-            .filter(|i| i.dht_anchor_hash.is_none())
+            .filter(|i| {
+                i.dht_anchor_hash.is_none()
+                    && !i
+                        .content_type
+                        .starts_with(content_diesel::ATTESTATION_KIND_PREFIX)
+            })
             .map(|i| i.id.clone())
             .collect();
 
@@ -532,7 +541,7 @@ impl ContentService {
         )?;
         let roots = authored
             .into_iter()
-            .filter(|id| born_unanchored.contains(id))
+            .filter(|id| inline_eligible.contains(id))
             .collect();
         Ok((result, ids, roots))
     }
@@ -2089,6 +2098,23 @@ mod tests {
     }
 
     #[test]
+    fn a_mixed_registration_only_schedules_ordinary_roots() {
+        let service = ContentService::new(
+            crate::test_util::test_pool(),
+            AppContext::default_lamad(),
+            Arc::new(EventBus::new()),
+        );
+        let mut attestation = registration("a-first");
+        attestation.content_type = "attestation:humanness".into();
+        let (result, announced, roots) = service
+            .bulk_insert_authored(vec![attestation, registration("b-next")])
+            .unwrap();
+        assert_eq!(result.inserted, 2);
+        assert_eq!(announced, ["a-first", "b-next"]);
+        assert_eq!(roots, ["b-next"]);
+    }
+
+    #[test]
     fn only_a_local_author_or_a_request_borne_write_may_mint_a_root() {
         use content_diesel::HeadElection::{Declare, PreserveExistingDeclaration};
         assert!(
@@ -2152,6 +2178,30 @@ mod tests {
         )
         .await;
         assert_eq!(*calls.borrow(), vec!["announce"]);
+
+        calls.borrow_mut().clear();
+        notarize_roots_then_announce(
+            &["held".to_string(), "ordinary".to_string()],
+            budget,
+            |id| {
+                calls.borrow_mut().push(format!("root:{id}"));
+                async move {
+                    if id == "held" {
+                        Err(StorageError::Forbidden(format!(
+                            "{ISSUER_REQUIRED}: signed action needed"
+                        )))
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
+            || calls.borrow_mut().push("announce".into()),
+        )
+        .await;
+        assert_eq!(
+            *calls.borrow(),
+            vec!["root:held", "root:ordinary", "announce"]
+        );
 
         calls.borrow_mut().clear();
         let seed: Vec<String> = (0..=INLINE_ROOT_NOTARIZE_MAX)

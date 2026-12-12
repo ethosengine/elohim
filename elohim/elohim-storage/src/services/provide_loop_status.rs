@@ -144,6 +144,8 @@ pub struct ReanchorSweepResult {
     /// to be adopted. Recounted after the loop. Subtracted for the stuck
     /// detector only — `caughtUp` still counts them.
     pub dead_held_not_author: usize,
+    /// Locally marked dead attestations waiting for the issuer's signed root.
+    pub dead_held_for_issuer: usize,
     /// Rows that errored re-authoring this sweep (retryable).
     pub failed: usize,
     /// NULL-anchor (never-authored) rows remaining after the sweep.
@@ -198,6 +200,7 @@ impl ReanchorSweepResult {
     pub fn stuck_residue(&self) -> usize {
         self.dead_residue()
             .saturating_sub(self.dead_held_not_author())
+            .saturating_sub(self.dead_held_for_issuer)
     }
 
     /// What `caughtUp` reads: never-authored rows NOT awaiting a release
@@ -392,6 +395,11 @@ pub struct ProvideLoopStatus {
     /// them, because no sweep of this peer's can move them.
     #[ts(type = "number")]
     pub reanchor_dead_held_not_author: usize,
+    /// Locally marked dead attestations held for the issuer. They remain pending
+    /// and are excluded from the stuck detector along with received rows.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub reanchor_dead_held_for_issuer: usize,
     /// Consecutive re-anchor sweeps that ENDED WITHOUT PUBLISHING a result
     /// since the last published one — the sweep's wall-clock budget elapsed
     /// and its future was dropped, or it returned an error before its recount.
@@ -424,6 +432,7 @@ impl Default for ProvideLoopStatus {
             dead_settled_by_declaration: 0,
             reanchor_awaiting_channel: 0,
             reanchor_dead_held_not_author: 0,
+            reanchor_dead_held_for_issuer: 0,
             reanchor_sweeps_abandoned: 0,
         }
     }
@@ -514,6 +523,11 @@ impl ProvideLoopState {
         s.dead_settled_by_declaration = result.settled_by_declaration();
         s.reanchor_awaiting_channel = result.awaiting_channel();
         s.reanchor_dead_held_not_author = result.dead_held_not_author();
+        s.reanchor_dead_held_for_issuer = result.dead_held_for_issuer.min(
+            result
+                .dead_residue()
+                .saturating_sub(s.reanchor_dead_held_not_author),
+        );
         s.reanchor_sweeps_abandoned = 0;
     }
 
@@ -895,6 +909,33 @@ mod tests {
         assert!(!snap.dead_remaining_stuck);
         assert_eq!(snap.reanchor_pending, 15);
         assert_eq!(snap.reanchor_awaiting_channel, 13);
+    }
+
+    #[tokio::test]
+    async fn dead_attestations_await_the_issuer_without_wedging_the_sweep() {
+        let state = ProvideLoopState::default();
+        let sweep = ReanchorSweepResult {
+            dead_remaining: 3,
+            dead_held_not_author: 1,
+            dead_held_for_issuer: 2,
+            ..Default::default()
+        };
+        for _ in 0..=DEAD_REMAINING_STUCK_SWEEPS {
+            state.publish_reanchor_sweep(sweep).await;
+        }
+        let snap = state.status().await;
+        assert_eq!(snap.reanchor_pending, 3);
+        assert_eq!(snap.reanchor_dead_held_for_issuer, 2);
+        assert!(!snap.reanchor_caught_up);
+        assert!(!snap.dead_remaining_stuck);
+        assert_eq!(
+            ReanchorSweepResult {
+                dead_remaining: 4,
+                ..sweep
+            }
+            .stuck_residue(),
+            1
+        );
     }
 
     #[tokio::test]

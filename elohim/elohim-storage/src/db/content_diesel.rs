@@ -1595,23 +1595,29 @@ fn upsert_with_anchor_transaction(
     let existing = content::table
         .filter(content::h_app_id.eq(&ctx.h_app_id))
         .filter(content::id.eq(id))
-        .select(diesel::dsl::count_star())
-        .first::<i64>(conn)
-        .map(|c| c > 0)
-        .unwrap_or(false);
+        .select((content::declared_head_action_hash, content::content_type))
+        .first::<(Option<String>, String)>(conn)
+        .optional()
+        .map_err(|e| StorageError::Internal(format!("Read projection for {id}: {e}")))?;
 
-    if existing {
-        let declared: Option<String> = content::table
-            .filter(content::h_app_id.eq(&ctx.h_app_id))
-            .filter(content::id.eq(id))
-            .select(content::declared_head_action_hash)
-            .first(conn)
-            .map_err(|e| StorageError::Internal(format!("Read declaration failed: {e}")))?;
+    if let Some((declared, stored_type)) = existing {
         if election == HeadElection::PreserveExistingDeclaration
             && declared
                 .as_deref()
                 .is_some_and(|head| head != dht_anchor_hash)
         {
+            // A signature backs one version. Stamping a different action as
+            // its live anchor would attach that action to the elected body.
+            if stored_type.starts_with(ATTESTATION_KIND_PREFIX)
+                || patch
+                    .content_type
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with(ATTESTATION_KIND_PREFIX))
+            {
+                return Err(StorageError::Validation(format!(
+                    "cannot project attestation anchor {dht_anchor_hash} over a different declared head for {id}"
+                )));
+            }
             // A late local snapshot is provenance, not permission to choose a
             // different browser or server executable under the preserved head.
             patch.blob_cid = None;
@@ -3883,6 +3889,38 @@ pub fn count_dead_anchor_not_locally_authored(
                 "count_dead_anchor_not_locally_authored failed: {e}"
             ))
         })
+}
+
+/// Locally marked attestations still require the issuer's signed action. Received
+/// rows already have their own hold counter. Return the NULL and dead subsets.
+pub fn count_local_attestations_awaiting_issuer(
+    conn: &mut SqliteConnection,
+    ctx: &AppContext,
+) -> Result<(usize, usize), StorageError> {
+    use diesel::dsl::sql;
+    use diesel::sql_types::BigInt;
+
+    let (unanchored, dead) = content::table
+        .filter(content::h_app_id.eq(&ctx.h_app_id))
+        .filter(content::content_type.like(format!("{ATTESTATION_KIND_PREFIX}%")))
+        .filter(
+            content::id.eq_any(
+                content_local_authorship::table
+                    .filter(content_local_authorship::h_app_id.eq(&ctx.h_app_id))
+                    .select(content_local_authorship::content_id),
+            ),
+        )
+        .select((
+            sql::<BigInt>("COUNT(*) FILTER (WHERE dht_anchor_hash IS NULL)"),
+            sql::<BigInt>(
+                "COUNT(*) FILTER (WHERE dht_anchor_hash IS NOT NULL AND dht_anchor_state = 'dead')",
+            ),
+        ))
+        .get_result::<(i64, i64)>(conn)
+        .map_err(|e| {
+            StorageError::Internal(format!("count local attestations awaiting issuer: {e}"))
+        })?;
+    Ok((unanchored as usize, dead as usize))
 }
 
 /// Drain-loop write: mark a content row as p2p_published at the current time.
@@ -6206,6 +6244,52 @@ mod tests {
         )
         .unwrap();
         assert_eq!(body(&mut conn).as_deref(), Some("elected body, healed"));
+    }
+
+    #[test]
+    fn a_divergent_attestation_anchor_cannot_witness_the_declared_body() {
+        let mut conn = setup_test_db();
+        let ctx = AppContext::new("lamad");
+        for (id, stored, incoming) in [
+            ("ordinary", "concept", "attestation:humanness"),
+            ("attested", "attestation:humanness", "concept"),
+            (
+                "two-actions",
+                "attestation:humanness",
+                "attestation:humanness",
+            ),
+        ] {
+            let patch = |kind: &str, body: &str| ContentProjectionPatch {
+                content_type: Some(kind.into()),
+                content_body: body_from_verified_entry(body, None),
+                ..Default::default()
+            };
+            upsert_with_anchor(
+                &mut conn,
+                &ctx,
+                id,
+                patch(stored, "elected"),
+                "declared",
+                HeadElection::Declare,
+            )
+            .unwrap();
+            let result = upsert_with_anchor(
+                &mut conn,
+                &ctx,
+                id,
+                patch(incoming, "other"),
+                "other",
+                HeadElection::PreserveExistingDeclaration,
+            );
+            assert!(matches!(result, Err(StorageError::Validation(_))));
+            let row = get_content(&mut conn, &ctx, id, MinTrust::Invisible)
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.content_type, stored);
+            assert_eq!(row.content_body.as_deref(), Some("elected"));
+            assert_eq!(row.dht_anchor_hash.as_deref(), Some("declared"));
+            assert_eq!(row.declared_head_action_hash.as_deref(), Some("declared"));
+        }
     }
 
     /// A declared-head stamp (the adoption / heal channel) writes the verified
@@ -8754,6 +8838,19 @@ mod tests {
         );
         assert_eq!(count_unanchored_content(&mut conn, &ctx).unwrap(), 2);
         assert_eq!(count_dead_anchor_content(&mut conn, &ctx).unwrap(), 2);
+        assert_eq!(
+            count_local_attestations_awaiting_issuer(&mut conn, &ctx).unwrap(),
+            (1, 1)
+        );
+        clear_locally_authored(&mut conn, &ctx, "att-dead").unwrap();
+        assert_eq!(
+            count_local_attestations_awaiting_issuer(&mut conn, &ctx).unwrap(),
+            (1, 0)
+        );
+        assert_eq!(
+            count_dead_anchor_not_locally_authored(&mut conn, &ctx).unwrap(),
+            1
+        );
     }
 
     #[test]

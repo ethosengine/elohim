@@ -2509,10 +2509,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-12 (F6-k1, ethosengine): At `dd66ee9c3`, the storage gate passed in 1,205 s. The reanchor sweep left locally marked attestations for their issuer, and a duplicate create reached readback without polling an update when the conductor already held the issuer's entry. Receipt `bafyreid2gxxoaoiomkv5jt74lum25hgkr7hybes3z7ssn7ostrflop47ea`. Counting attestations by principal is still open.
-    evidence-fingerprint: sha256:a96121120adb8e82
-    evidence-bytes: 4185
-    evidence-entries: 7
+      DELTA 2026-12-12b (F6-k1, Ethosengine): Following Shem's review, 4,972 storage unit tests passed. A mixed registration kept its ordinary rows in the inline root batch, issuer-held dead attestations stayed pending without triggering the stuck detector, and a conflicting signed anchor left the declared body and anchor intact.
+    evidence-fingerprint: sha256:84bb5b3e47eca25e
+    evidence-bytes: 4512
+    evidence-entries: 8
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;

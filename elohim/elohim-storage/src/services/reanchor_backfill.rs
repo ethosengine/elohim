@@ -160,6 +160,8 @@ pub struct ReanchorReport {
     /// never candidates (the selection excludes them), still dead, waiting for
     /// their author's root. Published as `reanchorDeadHeldNotAuthor`.
     pub dead_held_not_author: usize,
+    /// Locally marked NULL and dead rows waiting for their attestation issuer.
+    pub held_for_issuer: (usize, usize),
     /// NULL-arm candidates held (fresh or replayed) because their slug is bound
     /// to a release channel (`HoldBasis::AwaitingChannel`) — not re-anchor work;
     /// they author when the channel adopts. Published as
@@ -247,6 +249,7 @@ impl ReanchorReport {
             dead_settled_by_declaration: self.dead_settled_by_declaration,
             awaiting_channel: self.awaiting_channel,
             dead_held_not_author: self.dead_held_not_author,
+            dead_held_for_issuer: self.held_for_issuer.1,
             failed: self.failed,
             remaining: self.remaining,
             dead_remaining: self.dead_remaining,
@@ -361,13 +364,8 @@ pub async fn run_once(
     // test it applied (present/absent) and skipped these rows as healthy
     // forever while the read surface went on calling them `notarized`.
     //
-    // Both arms run the SAME re-author loop below, and that is the point: for a
-    // dead-anchor row `update_via_conductor`'s empty patch reaches
-    // `call_update_content`, the conductor answers "no Content entry found",
-    // and the EXISTING stale-anchor heal branch re-publishes the full entry via
-    // `create_content` — a re-adoption under the CURRENT key. Fills-never-moves
-    // holds: the row is re-AUTHORED, never silently rewritten to point at
-    // somebody else's action.
+    // Both arms attempt a create-only heal. If the root is already visible,
+    // they recover its signed action by readback.
     let (candidates, dead_candidates): (Vec<ReanchorCandidate>, Vec<ReanchorCandidate>) = {
         let mut conn = pool
             .get()
@@ -562,8 +560,7 @@ pub async fn run_once(
             AdoptOutcome::Author => None,
             // F5: the declaration holding this row is UNBACKED on this network.
             // The row is not settled — author it exactly as an undeclared row.
-            // For a dead row, `update_via_conductor`'s stale-anchor heal lands
-            // the re-publish and `upsert_with_anchor` revives `dead → live`.
+            // A successful create or signed readback revives its anchor.
             AdoptOutcome::AuthorUnbacked => {
                 report.held_unbacked += 1;
                 None
@@ -732,6 +729,7 @@ pub async fn run_once(
         report.remaining,
         report.dead_remaining,
         report.dead_held_not_author,
+        report.held_for_issuer,
     ) = {
         let mut conn = pool
             .get()
@@ -741,6 +739,9 @@ pub async fn run_once(
             crate::db::content_diesel::count_dead_anchor_content(&mut conn, &app_ctx)? as usize,
             crate::db::content_diesel::count_dead_anchor_not_locally_authored(&mut conn, &app_ctx)?
                 as usize,
+            crate::db::content_diesel::count_local_attestations_awaiting_issuer(
+                &mut conn, &app_ctx,
+            )?,
         )
     };
 
@@ -771,6 +772,8 @@ pub async fn run_once(
         awaiting_channel = report.awaiting_channel,
         held_not_author = report.held_not_author,
         dead_held_not_author = report.dead_held_not_author,
+        unanchored_held_for_issuer = report.held_for_issuer.0,
+        dead_held_for_issuer = report.held_for_issuer.1,
         failed = report.failed,
         remaining = report.remaining,
         skipped_reach = report.skipped_reach,

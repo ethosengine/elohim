@@ -3640,24 +3640,8 @@ async fn witness_ghost_anchors(
                 } => Some((head_action_hash, carried_record, peer_id)),
             };
 
-            // Empty patch on an ANCHORED row takes `update_via_conductor`'s
-            // update branch; the zome refuses with "no Content entry found"
-            // (there is no local chain), which trips that method's STALE-ANCHOR
-            // HEAL: re-publish the full entry from the SQL row via
-            // `create_content`. Composed, not forked.
-            let empty_patch = crate::views::UpdateContentInputView {
-                title: None,
-                description: None,
-                content_body: None,
-                content_format: None,
-                content_type: None,
-                metadata: None,
-                tags: None,
-                reach: None,
-                blob_cid: None,
-                server_blob_cid: None,
-                p2p_published_at: None,
-            };
+            // Create a missing root. An existing root goes through readback below.
+            let empty_patch = crate::services::content_service::empty_update_view();
             // WHY NOW. This sweep's whole population is rows the own conductor
             // answered EMPTY for, and it re-authors PRESERVING the existing
             // declaration — so nothing here shows that a successful re-author
@@ -3700,7 +3684,8 @@ async fn witness_ghost_anchors(
                     {
                         Ok(true) => already_anchored += 1,
                         Ok(false) => {
-                            held += 1;
+                            failed += 1;
+                            tracing::warn!(content_id = %id, "ghost witness could not read back the existing root");
                             continue;
                         }
                         Err(error) => {
