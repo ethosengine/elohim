@@ -93,6 +93,32 @@ impl Driver for NativeDriver {
     }
 
     fn start(&self, spec: &ChildSpec, berth: &Berth) -> Result<Started, DriverError> {
+        let prepared = self.prepare(spec, berth)?;
+        launch(prepared)
+    }
+
+    fn signal(&self, pid: u32, signal: i32) -> Result<(), DriverError> {
+        let signal = Signal::try_from(signal)
+            .map_err(|error| DriverError::Signal(format!("signal {signal}: {error}")))?;
+        kill(Pid::from_raw(pid as i32), signal)
+            .map_err(|error| DriverError::Signal(format!("kill({pid}): {error}")))
+    }
+
+    fn stats(&self, pid: u32) -> Option<ProcessSample> {
+        proc_status_sample(pid)
+    }
+
+    fn running_artifact_sha256(&self, pid: u32) -> Option<String> {
+        // Open the kernel's executable handle itself. Resolving its symlink and
+        // reopening the target pathname would measure a replacement file after
+        // an atomic artifact swap, while the process still runs the old inode.
+        sha256_file(Path::new(&format!("/proc/{pid}/exe"))).ok()
+    }
+}
+
+impl NativeDriver {
+    /// Verifies the artifact and builds its command, or refuses without spawning anything.
+    pub(crate) fn prepare(&self, spec: &ChildSpec, berth: &Berth) -> Result<Prepared, DriverError> {
         if spec.kind != ProcessKind::Native {
             return Err(DriverError::UnsupportedKind(spec.kind.clone()));
         }
@@ -163,52 +189,14 @@ impl Driver for NativeDriver {
                 None
             }
         };
-
-        let mut child = command
-            .spawn()
-            .map_err(|error| DriverError::Spawn(format!("{}: {error}", path.display())))?;
-        let started_at_epoch_ms = epoch_ms();
-        let pid = child.id();
-
-        match take_handles(&mut child, passphrase.as_deref()) {
-            Ok((stdout, stderr)) => Ok(Started {
-                pid,
-                stdout,
-                stderr,
-                artifact_sha256: actual,
-                artifact_path: path,
-                started_at_epoch_ms,
-            }),
-            Err(error) => {
-                // The child exists but the caller will never hold it: kill and reap it here
-                // rather than return an error that leaks a process nobody supervises.
-                let _ = child.kill();
-                let _ = child.wait();
-                Err(error)
-            }
-        }
+        Ok(Prepared {
+            command,
+            passphrase,
+            artifact_sha256: actual,
+            artifact_path: path,
+        })
     }
 
-    fn signal(&self, pid: u32, signal: i32) -> Result<(), DriverError> {
-        let signal = Signal::try_from(signal)
-            .map_err(|error| DriverError::Signal(format!("signal {signal}: {error}")))?;
-        kill(Pid::from_raw(pid as i32), signal)
-            .map_err(|error| DriverError::Signal(format!("kill({pid}): {error}")))
-    }
-
-    fn stats(&self, pid: u32) -> Option<ProcessSample> {
-        proc_status_sample(pid)
-    }
-
-    fn running_artifact_sha256(&self, pid: u32) -> Option<String> {
-        // Open the kernel's executable handle itself. Resolving its symlink and
-        // reopening the target pathname would measure a replacement file after
-        // an atomic artifact swap, while the process still runs the old inode.
-        sha256_file(Path::new(&format!("/proc/{pid}/exe"))).ok()
-    }
-}
-
-impl NativeDriver {
     /// Builds the command for a verified artifact, resolving every template against the berth.
     fn command(
         &self,
@@ -255,6 +243,51 @@ impl NativeDriver {
             command.current_dir(&berth.data_root);
         }
         Ok(command)
+    }
+}
+
+/// A verified artifact and the command that will execute it, not yet spawned.
+///
+/// A bounding driver adds its pre-exec steps to `command` between [`NativeDriver::prepare`] and
+/// [`launch`]; the native driver adds none, so its spawn is the historical one, byte for byte.
+pub(crate) struct Prepared {
+    pub(crate) command: Command,
+    passphrase: Option<String>,
+    artifact_sha256: String,
+    artifact_path: PathBuf,
+}
+
+/// Spawns a prepared command, hands over the passphrase and takes the output pipes.
+pub(crate) fn launch(prepared: Prepared) -> Result<Started, DriverError> {
+    let Prepared {
+        mut command,
+        passphrase,
+        artifact_sha256,
+        artifact_path,
+    } = prepared;
+    let mut child = command
+        .spawn()
+        .map_err(|error| DriverError::Spawn(format!("{}: {error}", artifact_path.display())))?;
+    let started_at_epoch_ms = epoch_ms();
+    let pid = child.id();
+
+    match take_handles(&mut child, passphrase.as_deref()) {
+        Ok((stdout, stderr)) => Ok(Started {
+            pid,
+            stdout,
+            stderr,
+            artifact_sha256,
+            artifact_path,
+            started_at_epoch_ms,
+            enforcement: None,
+        }),
+        Err(error) => {
+            // The child exists but the caller will never hold it: kill and reap it here
+            // rather than return an error that leaks a process nobody supervises.
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(error)
+        }
     }
 }
 

@@ -28,7 +28,10 @@ on the self-contract, algedonic breach evidence, `Stock`/`Window`. Identity math
 - **CIDs inside records are strings** (base32 `bafy…`); the manifest becomes an `Epr` payload in S1.
 - **Threads, not tokio**; tokio arrives with the admin socket in S2. `tokio::process` is refused —
   children are spawned with `std::process::Command` and reaped by our own reaper.
-- **`Native` driver only**; `effective_tier` is `None` until enforcement lands.
+- **`Native` driver by default**; `effective_tier` is `None` there. The bounding driver
+  (`supervisor/src/enforce.rs`, feature `enforce`) puts each bounded child in its own cgroup leaf
+  and records the tier it achieved per child (`ark_core::enforce`); the CLI does not construct it yet.
+  Its real-cgroup leg runs only under `systemd-run --user --scope -p Delegate=yes -- <test binary>`.
 - **`amber-local` spool only** — a content-addressed LOCAL projection under `<data_root>/ark/` whose
   CIDs the DHT anchors in S1; the sidecar `flows.jsonl` is the same valueflow mechanism `epr flow` reads.
 

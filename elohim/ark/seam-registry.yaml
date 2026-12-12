@@ -478,3 +478,66 @@ decisionPoints:
     testName: a_run_that_declares_nothing_is_own_work_unsized_and_never_carried
   - path: elohim/ark/core/src/admission.rs
     testName: use_is_read_from_meminfo_and_current_files_or_is_unknown
+- name: enforce::decide_tier
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/enforce.rs
+    modulePath: ark_core::enforce
+  summary: Names how strongly one child is bounded, from what happened at its start. Each declared resource
+    reports how it holds (its own leaf, a data rlimit or nice, an outer enforcer's group limit, or nothing) and
+    the tier is the lowest any declared resource reached; a child that declares nothing has no tier. Its
+    siblings in the same module plan the knob writes for a bound (high just under max, max, swap closed, oom
+    group, pids, weight, a cpu ceiling only when declared, each rounded to the page and read back), choose the
+    per-child fallback where no leaf exists, and turn a SIGKILL that coincides with a leaf out-of-memory kill into
+    an out-of-memory exit carrying the resource, ceiling and tier.
+  concernIds:
+  - id: C0
+    status: answered
+    justification: The records it produces (Enforcement on the passport entry, Breach on the death witness) carry
+      kinds, enforcers, figures and tiers only, never a cgroup path; both are additive optional fields, so every
+      historical passport and witness keeps its bytes and CID.
+  - id: C1
+    status: n-a
+    justification: The tier decision selects no head and crowns no authority.
+  - id: C4
+    status: answered
+    justification: Partial application takes the lower tier and lists per resource what applied and why the leaf
+      did not; an unreadable event file is unknown and never counted as zero, so no kill is claimed without a
+      counted out-of-memory kill.
+  - id: C7
+    status: answered
+    justification: The tier is computed from writes read back, never from the declaration; a child requiring a tier
+      it did not reach is not started and the refusal is recorded. The supervisor's bounding driver is behind the
+      `enforce` feature and the CLI does not yet construct it, so the Task path still runs unbounded at None.
+  - id: C14
+    status: answered
+    justification: Every fallback names a typed reason (NoLeaf, NotApplied) and every quota kill names resource,
+      limit and tier; a refused fork is counted, not called a kill.
+  contractTests:
+  - path: elohim/ark/core/src/enforce.rs
+    testName: the_tier_is_the_lowest_any_declared_resource_reached
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: a_requirement_is_met_only_at_or_above_its_rung
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: the_plan_writes_in_order_and_only_what_was_declared
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: without_a_leaf_only_memory_and_a_share_have_a_per_child_rlimit
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: an_outer_enforcer_is_named_only_for_an_unwritable_group_level
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: an_exit_coinciding_with_an_oom_kill_is_a_quota_kill_and_nothing_else_is
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: records_name_kind_enforcer_and_tier_and_never_a_path
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_knob_that_reads_back_wrong_falls_back_and_the_tier_says_so
+    kind: unit
+  - path: elohim/ark/supervisor/tests/enforce_real.rs
+    testName: enforced_in_a_delegated_cgroup
+    kind: integration

@@ -750,6 +750,7 @@ mod tests {
                 ready: false,
                 effective_tier: EffectiveTier::None,
                 deaths_in_window: 2,
+                enforcement: None,
             }],
             follows: Vec::new(),
             tools: Vec::new(),
@@ -784,6 +785,7 @@ mod tests {
             refusal: None,
             bounded_by: None,
             pain: None,
+            breach: None,
         }
     }
 
