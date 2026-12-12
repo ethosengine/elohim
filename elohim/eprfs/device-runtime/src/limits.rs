@@ -7,6 +7,12 @@
 //! visible root (`memory.max`, `memory.high`, `cpu.max`, `cpuset.cpus.effective`, `pids.max`,
 //! `cgroup.controllers`, and whether the level and its `cgroup.subtree_control` are writable).
 //!
+//! [`sense_use_with`] reads what is in use at the level that governs each resource, for admission
+//! (`ark_core::admission`): `memory.current` and `pids.current` at the governing boundary, or
+//! `MemTotal - MemAvailable` when the machine governs memory. Processes are never governed by the
+//! machine (there is no machine-wide `pids.max`), so their use is read only at a boundary.
+//! Anything unreadable is unknown, never zero.
+//!
 //! The chain is device-private and ephemeral: rebuilt on every call, never written to disk, and
 //! never sent to a peer (a cgroup path carries a uid and session names).
 
@@ -17,9 +23,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use ark_core::limits::{
-    fold, parse_membership, parse_mount_root, CgroupObservation, FileText, LevelObservation,
-    LimitChain, MachineObservation, Markers,
+use ark_core::{
+    admission::{machine_memory_in_use, parse_current, Usage},
+    limits::{
+        fold, parse_membership, parse_mount_root, CgroupObservation, FileText, Level,
+        LevelObservation, LimitChain, MachineObservation, Markers,
+    },
 };
 
 /// Where and how to sense. The filesystem root is injectable so tests run on fixture trees.
@@ -63,6 +72,51 @@ pub fn sense_with(probe: &Probe<'_>) -> LimitChain {
             || root.join("run/.containerenv").exists(),
     };
     fold(&machine, &observe_cgroup(root), markers)
+}
+
+/// What is in use at the level that governs each resource in `chain`, read under `probe`.
+///
+/// The level is the governing one, so use and limit are always measured at the same place.
+/// `chain` must have been sensed under the same probe root: a boundary's source is already a
+/// path under it.
+pub fn sense_use_with(probe: &Probe<'_>, chain: &LimitChain) -> Usage {
+    let text = |path: PathBuf| match read(&path) {
+        FileText::Text(text) => Some(text),
+        FileText::Missing | FileText::Unreadable => None,
+    };
+    let current = |level: Level, file: &str| match level {
+        Level::Boundary(index) => chain
+            .boundaries
+            .get(index)
+            .and_then(|boundary| text(boundary.source.join(file)))
+            .and_then(|text| parse_current(&text)),
+        Level::Machine => None,
+    };
+    let memory_bytes = chain.governing.memory.and_then(|memory| match memory.at {
+        Level::Machine => {
+            text(probe.root.join("proc/meminfo")).and_then(|text| machine_memory_in_use(&text))
+        }
+        at => current(at, "memory.current"),
+    });
+    // No machine-wide pid count: pids are only ever governed at a boundary.
+    let pids = chain
+        .governing
+        .pids
+        .and_then(|pids| current(pids.at, "pids.current"))
+        .and_then(|count| u32::try_from(count).ok());
+    Usage { memory_bytes, pids }
+}
+
+/// What is in use on the running host, for a chain [`sense`] returned.
+pub fn sense_use(chain: &LimitChain) -> Usage {
+    sense_use_with(
+        &Probe {
+            root: Path::new("/"),
+            env: &|name| std::env::var_os(name),
+            parallelism: None,
+        },
+        chain,
+    )
 }
 
 fn observe_cgroup(root: &Path) -> CgroupObservation {
@@ -161,7 +215,7 @@ fn read(path: &Path) -> FileText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ark_core::limits::{BoundaryKind, CgroupState, Enforcer, Knob, Level, Reading};
+    use ark_core::limits::{BoundaryKind, CgroupState, Enforcer, Knob, Reading};
     use std::os::unix::fs::PermissionsExt;
 
     const GIB: u64 = 1024 * 1024 * 1024;
@@ -449,6 +503,177 @@ mod tests {
         // container's process below its root hides nothing by that rule.
         let unreadable = namespaced(None);
         assert!(!unreadable.governing.memory.unwrap().incomplete);
+    }
+
+    fn text(tree: &Tree, relative: &str, contents: &str) {
+        tree.write(relative, contents);
+    }
+
+    fn use_of(tree: &Tree, chain: &LimitChain) -> Usage {
+        sense_use_with(
+            &Probe {
+                root: tree.0.path(),
+                env: &no_env,
+                parallelism: Some(1),
+            },
+            chain,
+        )
+    }
+
+    #[test]
+    fn use_is_read_where_a_cluster_workload_governs() {
+        let workload = "/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-podab.slice";
+        let leaf = format!("{workload}/cri-containerd-0f3e.scope");
+        let tree = Tree::new(128 * 1024 * 1024, 32, "fpu", &format!("0::{leaf}\n"));
+        tree.level("", &[("cgroup.controllers", "cpuset cpu memory pids\n")]);
+        tree.level("/kubepods.slice", UNLIMITED);
+        tree.level("/kubepods.slice/kubepods-burstable.slice", UNLIMITED);
+        let workload_limit = format!("{}\n", 30 * GIB);
+        tree.level(
+            workload,
+            &[
+                UNLIMITED[0],
+                ("memory.max", workload_limit.as_str()),
+                ("pids.max", "4096\n"),
+            ],
+        );
+        tree.level(&leaf, UNLIMITED);
+        text(
+            &tree,
+            &format!("sys/fs/cgroup{workload}/memory.current"),
+            "1073741824\n",
+        );
+        text(
+            &tree,
+            &format!("sys/fs/cgroup{workload}/pids.current"),
+            "17\n",
+        );
+        text(&tree, &format!("sys/fs/cgroup{leaf}/memory.current"), "5\n");
+        text(&tree, &format!("sys/fs/cgroup{leaf}/pids.current"), "3\n");
+        text(
+            &tree,
+            "proc/meminfo",
+            "MemTotal: 134217728 kB\nMemAvailable: 1 kB\n",
+        );
+        let chain = tree.sense(&no_env);
+        assert_eq!(chain.governing.memory.unwrap().at, Level::Boundary(1));
+        assert_eq!(chain.governing.pids.unwrap().at, Level::Boundary(1));
+        assert_eq!(
+            use_of(&tree, &chain),
+            Usage {
+                memory_bytes: Some(GIB),
+                pids: Some(17),
+            },
+            "the governing workload level, never the leaf and never the host"
+        );
+    }
+
+    #[test]
+    fn use_is_read_at_the_scope_for_pids_and_from_the_machine_for_memory() {
+        let leaf = "/user.slice/user-1000.slice/user@1000.service/app.slice/vte.scope";
+        let tree = Tree::new(32 * 1024 * 1024, 8, "fpu", &format!("0::{leaf}\n"));
+        tree.level("", &[("cgroup.controllers", "cpu memory pids\n")]);
+        tree.level("/user.slice", UNLIMITED);
+        tree.level("/user.slice/user-1000.slice", UNLIMITED);
+        tree.level("/user.slice/user-1000.slice/user@1000.service", UNLIMITED);
+        tree.level(
+            "/user.slice/user-1000.slice/user@1000.service/app.slice",
+            UNLIMITED,
+        );
+        tree.level(
+            leaf,
+            &[
+                ("cgroup.controllers", "memory pids\n"),
+                ("memory.max", "max\n"),
+                ("pids.max", "37439\n"),
+            ],
+        );
+        text(&tree, &format!("sys/fs/cgroup{leaf}/pids.current"), "212\n");
+        text(
+            &tree,
+            &format!("sys/fs/cgroup{leaf}/memory.current"),
+            "999\n",
+        );
+        text(
+            &tree,
+            "proc/meminfo",
+            "MemTotal:       33554432 kB\nMemFree: 1 kB\nMemAvailable:   16777216 kB\n",
+        );
+        let chain = tree.sense(&no_env);
+        assert_eq!(chain.governing.memory.unwrap().at, Level::Machine);
+        assert_eq!(
+            chain.governing.pids.unwrap().enforcer,
+            Enforcer::ServiceManager
+        );
+        assert_eq!(
+            use_of(&tree, &chain),
+            Usage {
+                memory_bytes: Some(16 * GIB),
+                pids: Some(212),
+            }
+        );
+    }
+
+    #[test]
+    fn a_machine_governed_host_reads_meminfo_and_has_no_machine_pid_count() {
+        let tree = Tree::new(8 * 1024 * 1024, 4, "fpu", "");
+        fs::remove_file(tree.0.path().join("proc/self/cgroup")).unwrap();
+        text(
+            &tree,
+            "proc/meminfo",
+            "MemTotal: 8388608 kB\nMemAvailable: 6291456 kB\n",
+        );
+        let chain = tree.sense(&no_env);
+        assert!(chain.boundaries.is_empty());
+        assert_eq!(chain.governing.memory.unwrap().at, Level::Machine);
+        assert_eq!(chain.governing.pids, None);
+        assert_eq!(
+            use_of(&tree, &chain),
+            Usage {
+                memory_bytes: Some(2 * GIB),
+                pids: None,
+            }
+        );
+    }
+
+    #[test]
+    fn unreadable_use_is_unknown_never_zero() {
+        let workload = "/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-podab.slice";
+        let leaf = format!("{workload}/cri-containerd-0f3e.scope");
+        let tree = Tree::new(128 * 1024 * 1024, 32, "fpu", &format!("0::{leaf}\n"));
+        tree.level("", &[("cgroup.controllers", "cpuset cpu memory pids\n")]);
+        tree.level("/kubepods.slice", UNLIMITED);
+        tree.level("/kubepods.slice/kubepods-burstable.slice", UNLIMITED);
+        tree.level(workload, UNLIMITED);
+        tree.level(
+            &leaf,
+            &[
+                UNLIMITED[0],
+                ("memory.max", "1073741824\n"),
+                ("pids.max", "64\n"),
+            ],
+        );
+        // A directory where the file should be cannot be read; garbage cannot be parsed.
+        fs::create_dir_all(
+            tree.0
+                .path()
+                .join(format!("sys/fs/cgroup{leaf}/memory.current")),
+        )
+        .unwrap();
+        text(
+            &tree,
+            &format!("sys/fs/cgroup{leaf}/pids.current"),
+            "many\n",
+        );
+        let chain = tree.sense(&no_env);
+        assert_eq!(chain.governing.memory.unwrap().at, Level::Boundary(0));
+        assert_eq!(use_of(&tree, &chain), Usage::default());
+
+        // A machine-governed host whose meminfo has no MemAvailable is unknown too.
+        let host = Tree::new(8 * 1024 * 1024, 4, "fpu", "");
+        fs::remove_file(host.0.path().join("proc/self/cgroup")).unwrap();
+        let chain = host.sense(&no_env);
+        assert_eq!(use_of(&host, &chain), Usage::default());
     }
 
     #[test]
