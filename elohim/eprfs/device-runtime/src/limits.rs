@@ -3,7 +3,7 @@
 //! `epr device` capacity and the ark supervisor's fingerprint both read through [`sense`]; the
 //! pure fold and every type live in `ark_core::limits`. This module only collects file text:
 //! `/proc/meminfo`, `/proc/cpuinfo`, the scheduler's parallelism, DMI vendor names,
-//! `/proc/self/cgroup`, and then every cgroup-v2 level from this process's own leaf up to the
+//! `/proc/self/cgroup`, `/proc/self/mountinfo` (the cgroup2 mount's root), and then every cgroup-v2 level from this process's own leaf up to the
 //! visible root (`memory.max`, `memory.high`, `cpu.max`, `cpuset.cpus.effective`, `pids.max`,
 //! `cgroup.controllers`, and whether the level and its `cgroup.subtree_control` are writable).
 //!
@@ -18,8 +18,8 @@ use std::{
 };
 
 use ark_core::limits::{
-    fold, parse_membership, CgroupObservation, FileText, LevelObservation, LimitChain,
-    MachineObservation, Markers,
+    fold, parse_membership, parse_mount_root, CgroupObservation, FileText, LevelObservation,
+    LimitChain, MachineObservation, Markers,
 };
 
 /// Where and how to sense. The filesystem root is injectable so tests run on fixture trees.
@@ -91,10 +91,10 @@ fn observe_cgroup(root: &Path) -> CgroupObservation {
     };
     // A pure unified mount sits at /sys/fs/cgroup; the systemd hybrid layout mounts it at
     // /sys/fs/cgroup/unified beside the v1 hierarchies.
-    let Some(base) = ["sys/fs/cgroup", "sys/fs/cgroup/unified"]
+    let Some((mount_point, base)) = ["sys/fs/cgroup", "sys/fs/cgroup/unified"]
         .iter()
-        .map(|dir| root.join(dir))
-        .find(|dir| dir.join("cgroup.controllers").is_file())
+        .map(|dir| (format!("/{dir}"), root.join(dir)))
+        .find(|(_, dir)| dir.join("cgroup.controllers").is_file())
     else {
         return CgroupObservation::Unknown {
             reason: "no cgroup-v2 mount at /sys/fs/cgroup".into(),
@@ -121,7 +121,13 @@ fn observe_cgroup(root: &Path) -> CgroupObservation {
         }
         levels.push(observe_level(format!("/{relative}"), dir));
     }
-    CgroupObservation::Unified { membership, levels }
+    // The mount's root tells a namespaced or bind-mounted subtree from the whole tree.
+    let mount = parse_mount_root(&read(&root.join("proc/self/mountinfo")), &mount_point);
+    CgroupObservation::Unified {
+        membership,
+        levels,
+        mount,
+    }
 }
 
 fn observe_level(cgroup_path: String, dir: PathBuf) -> LevelObservation {
@@ -397,6 +403,52 @@ mod tests {
         assert!(matches!(chain.cgroup, CgroupState::Unknown { .. }));
         assert_eq!(chain.governing.memory, None);
         assert_eq!(chain.governing.cpu_millis, None);
+    }
+
+    /// A subtree under container markers whose visible root carries no limit files, with the
+    /// process at `/init.scope` below it, read with `mountinfo` as given (or unreadable).
+    fn namespaced(mountinfo: Option<&str>) -> LimitChain {
+        let tree = Tree::new(64 * 1024 * 1024, 16, "fpu", "0::/init.scope\n");
+        tree.level("", &[("cgroup.controllers", "cpu memory pids\n")]);
+        tree.level("/init.scope", UNLIMITED);
+        tree.write(".dockerenv", "");
+        match mountinfo {
+            Some(text) => tree.write("proc/self/mountinfo", text),
+            None => {
+                tree.write("proc/self/mountinfo", "");
+                let path = tree.0.path().join("proc/self/mountinfo");
+                fs::remove_file(&path).unwrap();
+                fs::create_dir(&path).unwrap();
+            }
+        }
+        tree.sense(&no_env)
+    }
+
+    #[test]
+    fn the_cgroup2_mount_root_decides_whether_ancestors_are_hidden() {
+        let whole = namespaced(Some(
+            "35 24 0:30 / /sys/fs/cgroup rw,nosuid shared:9 - cgroup2 cgroup2 rw\n",
+        ));
+        assert!(matches!(
+            whole.cgroup,
+            CgroupState::Unified {
+                ancestors_hidden: false,
+                ..
+            }
+        ));
+        assert!(!whole.governing.memory.unwrap().incomplete);
+
+        let subtree = namespaced(Some(
+            "1500 1490 0:30 /system.slice/docker-ab12.scope /sys/fs/cgroup ro,nosuid - cgroup2 \
+             cgroup rw\n",
+        ));
+        let memory = subtree.governing.memory.unwrap();
+        assert!(memory.incomplete && memory.unseen.hidden_ancestors);
+
+        // Unreadable (a directory where the file should be): the marker rule decides, and a
+        // container's process below its root hides nothing by that rule.
+        let unreadable = namespaced(None);
+        assert!(!unreadable.governing.memory.unwrap().incomplete);
     }
 
     #[test]
