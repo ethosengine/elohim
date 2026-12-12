@@ -165,7 +165,13 @@ export function findLandingIntent({ head, root, base, env = process.env, spawn =
     const message = run(spawn, 'git', ['show', '-s', '--format=%B', head], { root, env, timeout });
     if (message.error) return { intent: null, reason: `commit message unavailable: ${message.error}` };
     const change = parseChangeId(message.stdout);
-    if (!change.id) return { intent: null, reason: `no head-matched intent and ${change.why}` };
+    if (!change.id) {
+      const result = { intent: null, reason: `no head-matched intent and ${change.why}` };
+      if (base && change.why === 'no Change-Id trailer') {
+        result.marker = MARKERS.noChangeId.format(head.slice(0, 12));
+      }
+      return result;
+    }
 
     const byChange = uniqueIntents([...live.values()]
       .filter(row => row.change === change.id)

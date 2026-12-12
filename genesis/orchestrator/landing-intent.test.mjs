@@ -66,6 +66,22 @@ test('no head or Change-Id candidate returns null', () => {
   assert.equal(reason, `no open intent matches pushed head or Change-Id ${CHANGE}`);
 });
 
+test('only an ordinary landing with an absent trailer gets the no-Change-Id recovery line', () => {
+  for (const [message, base, expected] of [
+    ['legacy commit', BASE, true],
+    ['legacy commit', undefined, false],
+    ['subject\n\nChange-Id: invalid', BASE, false],
+    [`subject\n\nChange-Id: ${CHANGE}\nChange-Id: I${'c'.repeat(40)}`, BASE, false],
+  ]) {
+    const fx = fixture({ message });
+    const found = findLandingIntent({ head: HEAD, base, root: '/checkout', env: fx.env, spawn: fx.spawn });
+    assert.equal(found.intent, null);
+    if (expected) assert.match(found.marker, /no Change-Id on a{12} .*git commit --amend$/);
+    else assert.equal(found.marker, undefined);
+    assert.ok(fx.calls.every(call => !['flow', 'update-ref'].includes(call.args[0])));
+  }
+});
+
 test('a timed-out intent read returns null and uses the configured bound', () => {
   const fx = fixture();
   fx.env.LANDING_INTENT_TIMEOUT_S = '2';
