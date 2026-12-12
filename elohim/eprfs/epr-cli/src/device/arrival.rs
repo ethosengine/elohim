@@ -80,14 +80,26 @@ impl fmt::Display for Check {
 
 /// Read this device's arrival conditions; never enroll, install, build or write during a status
 /// read.
+///
+/// What it returns is path-free: the limit chain on the capacity check is its summary form, with
+/// no cgroup path, because `Check` is `Serialize` and a caller may publish it as it is.
 pub fn status() -> Vec<Check> {
     let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    status_at(&git::checkout(&here).unwrap_or(here), false)
+    status_at(
+        &git::checkout(&here).unwrap_or(here),
+        false,
+        super::capacity::LimitsDetail::Summary,
+    )
 }
 
 /// The arrival conditions at `root`. `remember` (only `epr device arrive`) also records this
-/// host's sysroot observation, so a later read can say when it changed.
-pub(crate) fn status_at(root: &Path, remember: bool) -> Vec<Check> {
+/// host's sysroot observation, so a later read can say when it changed. `detail` attaches the
+/// limit chain's per-level source paths; only `--limits` asks for them.
+pub(crate) fn status_at(
+    root: &Path,
+    remember: bool,
+    detail: super::capacity::LimitsDetail,
+) -> Vec<Check> {
     let identity = session::resolve();
     let registry = Registry::discover();
     let env = |key: &str| std::env::var(key).ok();
@@ -134,7 +146,8 @@ pub(crate) fn status_at(root: &Path, remember: bool) -> Vec<Check> {
         });
     let published = published_refs(registry.as_ref().ok());
     let toolchain = toolchain_fact(root, &env);
-    let capacity = super::capacity::observe_bounded(device_layout.as_ref().ok(), &toolchain);
+    let capacity =
+        super::capacity::observe_bounded(device_layout.as_ref().ok(), &toolchain, detail);
     let mut checks = vec![
         binary("epr"),
         binary("brit"),
@@ -2351,17 +2364,14 @@ pub(super) fn run(args: &[String], arrive: bool) -> Result<ExitCode, crate::erro
             return Ok(ExitCode::SUCCESS);
         }
     }
-    use super::limits_view::LimitsView;
-    let mut checks = status_at(&root, arrive);
-    if !limits {
-        // Default output is pasted into notes that leave the device: no cgroup path in it.
-        for capacity in checks
-            .iter_mut()
-            .filter_map(|check| check.capacity.as_mut())
-        {
-            capacity.limits = capacity.limits.take().map(LimitsView::into_summary);
-        }
-    }
+    // Default output is pasted into notes that leave the device: the chain's paths are attached
+    // only when `--limits` asks.
+    let detail = if limits {
+        super::capacity::LimitsDetail::WithPaths
+    } else {
+        super::capacity::LimitsDetail::Summary
+    };
+    let checks = status_at(&root, arrive, detail);
     let would_lines = would.map(|commit| {
         let capacity = checks.iter().find_map(|check| check.capacity.as_ref());
         super::capacity::would_run(
