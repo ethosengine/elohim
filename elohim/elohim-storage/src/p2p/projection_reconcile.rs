@@ -3491,6 +3491,10 @@ async fn witness_ghost_anchors(
     );
 
     let total = ghosts.len();
+    let held_for_issuer = ghosts
+        .iter()
+        .filter(|(_, _, kind)| kind.starts_with(crate::db::content_diesel::ATTESTATION_KIND_PREFIX))
+        .count();
     let ghost_ctx = crate::db::AppContext::default_lamad();
 
     // ── PHASE 1: BATCH-PROBE THE ELECTIONS ───────────────────────────────────
@@ -3511,13 +3515,16 @@ async fn witness_ghost_anchors(
 
     let sweep = async {
         let mut authored = 0usize;
+        let mut already_anchored = 0usize;
         let mut skipped = 0usize;
         let mut failed = 0usize;
         let mut adopted = 0usize;
-        let mut held = 0usize;
+        let mut held = held_for_issuer;
         let mut held_unanswered = 0usize;
         let mut held_unbacked = 0usize;
-        for (id, reach, content_type) in ghosts.iter().take(pacing.witness_max_per_tick as usize) {
+        for (id, reach, content_type) in
+            ghost_repair_candidates(&ghosts, pacing.witness_max_per_tick)
+        {
             // Same guard as the re-anchor path: a reach outside the DNA-notarized
             // vocabulary can never be re-authored, so it would burn a conductor
             // round-trip every sweep forever.
@@ -3662,7 +3669,7 @@ async fn witness_ghost_anchors(
                 "own conductor answered empty for an anchored row",
                 id,
             );
-            match crate::chain_write_gate::as_writer(
+            let result = crate::chain_write_gate::as_writer(
                 crate::chain_write_gate::WriterKind::SweepReauthor,
                 crate::chain_write_gate::with_change(
                     first_reauthor,
@@ -3677,62 +3684,80 @@ async fn witness_ghost_anchors(
                     ),
                 ),
             )
-            .await
-            {
-                Ok(_) => {
-                    authored += 1;
-                    // CHAIN ARRIVAL — release any contest backoff standing
-                    // against this id. The adopt sweep ran EARLIER in this same
-                    // tick and may have just recorded `no_local_chain` for it;
-                    // that verdict is now false, and the next sweep should
-                    // contest rather than wait out the window.
-                    crate::services::contest_backoff::note_local_chain_arrived(id);
-                    // Same fact, the heal leg's ledger: a chain landing
-                    // falsifies any cached conductor-missing verdict, so the
-                    // next heal sweep resolves this id for real.
-                    crate::services::heal_backoff::note_resolved(id);
-                    // AUTHOR-THEN-ADOPT, second half: the conductor now has a
-                    // local chain, so the declaration it refused can land.
-                    if let Some((head_action_hash, carried_record, peer_id)) = pending_adopt {
-                        if crate::chain_write_gate::as_writer(
-                            crate::chain_write_gate::WriterKind::SweepReauthor,
-                            crate::services::head_adoption::finish_author_then_adopt(
-                                hc,
-                                pool,
-                                &ghost_ctx,
-                                id,
-                                &head_action_hash,
-                                carried_record,
-                                &peer_id,
-                            ),
-                        )
-                        .await
-                            == crate::services::head_adoption::AdoptOutcome::Adopted
-                        {
-                            adopted += 1;
+            .await;
+            match result {
+                Ok(_) => authored += 1,
+                Err(e) if crate::services::reanchor_backfill::is_already_anchored_error(&e) => {
+                    match crate::chain_write_gate::as_writer(
+                        crate::chain_write_gate::WriterKind::SweepReauthor,
+                        content_service.project_existing_anchor(
+                            hc,
+                            id,
+                            crate::db::content_diesel::HeadElection::PreserveExistingDeclaration,
+                        ),
+                    )
+                    .await
+                    {
+                        Ok(true) => already_anchored += 1,
+                        Ok(false) => {
+                            held += 1;
+                            continue;
+                        }
+                        Err(error) => {
+                            failed += 1;
+                            tracing::warn!(content_id = %id, %error, "ghost witness could not project the conductor's existing root");
+                            continue;
                         }
                     }
                 }
-                // The write-time receiver guard refused (authority lost in a
-                // race with the partition above): a hold, not a failure.
                 Err(e) if crate::services::content_service::is_reauthor_forbidden(&e) => {
                     held += 1;
+                    continue;
                 }
                 Err(e) => {
                     failed += 1;
                     if let Some(class) = classify_reauthor_failure_class(&e) {
                         crate::metrics::inc_content_witness_reauthor_failed(class);
                     }
-                    tracing::warn!(
-                        content_id = %id,
-                        error = %e,
-                        "projection-reconcile[ghost-witness]: re-author failed (non-fatal, retried next sweep)"
-                    );
+                    tracing::warn!(content_id = %id, error = %e, "ghost re-author failed; retry next sweep");
+                    continue;
+                }
+            }
+            // CHAIN ARRIVAL — release any contest backoff standing
+            // against this id. The adopt sweep ran EARLIER in this same
+            // tick and may have just recorded `no_local_chain` for it;
+            // that verdict is now false, and the next sweep should
+            // contest rather than wait out the window.
+            crate::services::contest_backoff::note_local_chain_arrived(id);
+            // Same fact, the heal leg's ledger: a chain landing
+            // falsifies any cached conductor-missing verdict, so the
+            // next heal sweep resolves this id for real.
+            crate::services::heal_backoff::note_resolved(id);
+            // AUTHOR-THEN-ADOPT, second half: the conductor now has a
+            // local chain, so the declaration it refused can land.
+            if let Some((head_action_hash, carried_record, peer_id)) = pending_adopt {
+                if crate::chain_write_gate::as_writer(
+                    crate::chain_write_gate::WriterKind::SweepReauthor,
+                    crate::services::head_adoption::finish_author_then_adopt(
+                        hc,
+                        pool,
+                        &ghost_ctx,
+                        id,
+                        &head_action_hash,
+                        carried_record,
+                        &peer_id,
+                    ),
+                )
+                .await
+                    == crate::services::head_adoption::AdoptOutcome::Adopted
+                {
+                    adopted += 1;
                 }
             }
         }
         (
             authored,
+            already_anchored,
             skipped,
             failed,
             adopted,
@@ -3743,13 +3768,24 @@ async fn witness_ghost_anchors(
     };
 
     match tokio::time::timeout(pacing.witness_sweep_budget, sweep).await {
-        Ok((authored, skipped, failed, adopted, held, held_unanswered, held_unbacked)) => {
+        Ok((
+            authored,
+            already_anchored,
+            skipped,
+            failed,
+            adopted,
+            held,
+            held_unanswered,
+            held_unbacked,
+        )) => {
             crate::metrics::add_content_witness_authored(authored as u64);
             tracing::warn!(
                 target: "elohim_storage::projection_reconcile",
                 candidates = total,
                 election_probes = probe_ids.len(),
                 authored,
+                already_anchored,
+                held_for_issuer,
                 skipped,
                 failed,
                 adopted,
@@ -3792,15 +3828,26 @@ async fn witness_ghost_anchors(
 /// `witness_max_per_tick` cast the loop does, so the two always agree on the
 /// tick's slice.
 fn ghost_probe_ids(ghosts: &[(String, String, String)], max_per_tick: i64) -> Vec<String> {
-    ghosts
-        .iter()
-        .take(max_per_tick as usize)
+    ghost_repair_candidates(ghosts, max_per_tick)
         .filter(|(_, reach, content_type)| {
             crate::generated_enums::CORE_REACH_LEVELS.contains(&reach.as_str())
                 && crate::services::reanchor_backfill::is_canonical_content_type(content_type)
         })
         .map(|(id, _, _)| id.clone())
         .collect()
+}
+
+/// A known attestation is held for its issuer before it consumes a repair slot.
+fn ghost_repair_candidates(
+    ghosts: &[(String, String, String)],
+    max_per_tick: i64,
+) -> impl Iterator<Item = &(String, String, String)> {
+    ghosts
+        .iter()
+        .filter(|(_, _, kind)| {
+            !kind.starts_with(crate::db::content_diesel::ATTESTATION_KIND_PREFIX)
+        })
+        .take(max_per_tick as usize)
 }
 
 /// How ONE advertised `(id, anchor, state)` triple classifies against the local
@@ -12405,14 +12452,11 @@ mod tests {
             !probed.contains(&"over-cap".to_string()),
             "witness_max_per_tick bounds the batch exactly as it bounds the loop"
         );
-        // An extensible content_type prefix is canonical too — the guard is
-        // composed from `reanchor_backfill`, not re-derived here.
-        let attested = vec![(
-            "att".to_string(),
-            "commons".to_string(),
-            "attestation:mastery".to_string(),
-        )];
-        assert_eq!(ghost_probe_ids(&attested, 200), vec!["att".to_string()]);
+        let attested = vec![
+            ("att".into(), "commons".into(), "attestation:mastery".into()),
+            ghost_row("eligible"),
+        ];
+        assert_eq!(ghost_probe_ids(&attested, 1), vec!["eligible".to_string()]);
     }
 
     /// THE WHOLE POINT. A tick of N ghosts costs ONE batched conductor call, not

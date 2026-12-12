@@ -35,6 +35,33 @@ async fn create_or_update_existing_content(
     }
 }
 
+/// A recovery can create an absent root. Only an explicit declaration can
+/// update the version already on the conductor, even when SQL reports a
+/// different type for the same ID.
+async fn write_at_anchor<U>(
+    id: &str,
+    anchored: bool,
+    election: content_diesel::HeadElection,
+    create: impl std::future::Future<Output = Result<Vec<u8>, StorageError>>,
+    update: impl Fn() -> U,
+) -> Result<Vec<u8>, StorageError>
+where
+    U: std::future::Future<Output = Result<Vec<u8>, StorageError>>,
+{
+    if anchored && matches!(election, content_diesel::HeadElection::Declare) {
+        match update().await {
+            Err(e) if is_stale_anchor_error(&e) => {
+                tracing::warn!(
+                    id,
+                    "conductor has no root behind the stored anchor; attempting checked create"
+                );
+            }
+            result => return result,
+        }
+    }
+    create_or_update_existing_content(election, create, update()).await
+}
+
 /// True when `update_content` refused because THIS network holds no Content
 /// root for the id at all — the stale-anchor class `update_via_conductor`
 /// heals by re-publishing the full entry through `create_content`.
@@ -850,54 +877,19 @@ impl ContentService {
             new_blob_cid.clone(),
             merged_metadata_json.clone(),
         );
-        let output_bytes = if existing.content.dht_anchor_hash.is_none() {
-            if !may_mint {
-                return Err(root_refusal());
-            }
-            create_or_update_existing_content(
-                election,
-                conductor_writes::call_create_content(hc, &bootstrap),
-                conductor_writes::call_update_content(hc, &patch),
-            )
-            .await?
-        } else {
-            // Standard update: only patched fields cross the wire.
-            // REACH (reach-floor Task 6, landed 2026-08-30): `reach` IS threaded through
-            // this path now — the content_store zome's `update_content` accepts a reach
-            // patch and re-notarizes the entry with it, so a reach change on a
-            // live-anchored entry is a real substrate move (the projection then stamps
-            // the committed grade). `reach_patch_refusal` (called above) only refuses
-            // when the conductor bridge cannot carry the change; on this arm it can.
-            match conductor_writes::call_update_content(hc, &patch).await {
-                Ok(bytes) => bytes,
-                // STALE-ANCHOR HEAL (2026-06-10): the SQL row carries a
-                // dht_anchor_hash but the conductor has no entry behind it —
-                // the anchor predates a conductor/DHT reset (RESET_STORAGE
-                // wiped DHT state while the SQL projection persisted). The
-                // zome's update_content errors "no Content entry found for
-                // id"; re-publish the full entry from the SQL row + patch
-                // (identical to the NULL-anchor bootstrap); the resulting
-                // ContentCommitted projection overwrites the stale anchor.
-                // Without this, every post-reset PATCH 503s forever and the
-                // EPR-routed mounts (the landing a human visits) stay 404.
-                Err(e) if is_stale_anchor_error(&e) => {
-                    if !may_mint {
-                        return Err(root_refusal());
-                    }
-                    tracing::warn!(
-                        id = %id,
-                        "update_via_conductor: stale dht_anchor_hash (no DHT entry behind it) — healing via create_content re-publish"
-                    );
-                    create_or_update_existing_content(
-                        election,
-                        conductor_writes::call_create_content(hc, &bootstrap),
-                        conductor_writes::call_update_content(hc, &patch),
-                    )
-                    .await?
+        let output_bytes = write_at_anchor(
+            id,
+            existing.content.dht_anchor_hash.is_some(),
+            election,
+            async {
+                if !may_mint {
+                    return Err(root_refusal());
                 }
-                Err(e) => return Err(e),
-            }
-        };
+                conductor_writes::call_create_content(hc, &bootstrap).await
+            },
+            || conductor_writes::call_update_content(hc, &patch),
+        )
+        .await?;
 
         // Eagerly project the SQL row from the zome output (Gap-F fix).
         //
@@ -1549,6 +1541,26 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("root author authorization refused"));
+    }
+
+    #[tokio::test]
+    async fn anchored_heal_leaves_an_existing_issuer_record_to_readback() {
+        use content_diesel::HeadElection::PreserveExistingDeclaration as Heal;
+        // A stale ordinary projection passes the SQL check. The conductor's
+        // checked create sees an existing issuer record and refuses the ID.
+        assert!(check_heal_content_type(Heal, "narrative", None).is_ok());
+        let result = write_at_anchor(
+            "existing-issue",
+            true,
+            Heal,
+            async { Err(StorageError::Conductor(
+                "Content with id 'existing-issue' already exists. Use update_content to modify existing entries.".into()
+            )) },
+            || async { panic!("recovery must never mutate the existing conductor version") },
+        ).await;
+        assert!(super::super::reanchor_backfill::is_already_anchored_error(
+            &result.unwrap_err()
+        ));
     }
 
     #[tokio::test]
