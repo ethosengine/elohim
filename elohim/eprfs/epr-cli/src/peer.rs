@@ -95,6 +95,7 @@ fn withheld_crossings(root: &Path, allow: &CrossingAllowList) -> PeerResult<Vec<
 
 /// One line per withheld measure and kind, naming the policy file that omits it and the cure.
 mod follow_status;
+mod verdict_derivation;
 
 fn withheld_lines(withheld: &[WithheldCrossing], policy: &Path) -> Vec<String> {
     withheld
@@ -2098,6 +2099,14 @@ struct GateVerdict {
     observed_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     head_seq: Option<u64>,
+    /// A typed gate Produce's derivation, verified offline from the record
+    /// ([`verdict_derivation::judge`]). Absent for a legacy verdict and for a refused one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    derivation: Option<Box<verdict_derivation::VerifiedDerivation>>,
+    /// Why a typed record's derivation was refused (`<cause>[: detail]`). The row stays, so the
+    /// caller can name the cause; it is never a verified derivation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    derivation_refused: Option<String>,
 }
 
 fn one_slot<'a>(event: &'a FlowEvent, prefix: &str) -> Option<&'a str> {
@@ -2137,6 +2146,11 @@ fn verdict_from_event(
     if !seconds.is_finite() || seconds < 0.0 {
         return None;
     }
+    let (derivation, derivation_refused) = match verdict_derivation::judge(event, device) {
+        verdict_derivation::DerivationClaim::None => (None, None),
+        verdict_derivation::DerivationClaim::Verified(verified) => (Some(verified), None),
+        verdict_derivation::DerivationClaim::Refused(cause) => (None, Some(cause)),
+    };
     Some(GateVerdict {
         device: device.to_string(),
         project: project.to_string(),
@@ -2149,6 +2163,8 @@ fn verdict_from_event(
         at: event.occurred_at.clone(),
         observed_at: once("observedAt").map(str::to_string),
         head_seq: heads.devices.get(device).map(|head| head.seq),
+        derivation,
+        derivation_refused,
     })
 }
 
@@ -2219,14 +2235,23 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
     } else {
         for row in rows {
             let observed = row.observed_at.as_deref().unwrap_or("unknown");
+            let derivation = match (&row.derivation, &row.derivation_refused) {
+                (Some(verified), _) => format!(
+                    "  derivation verified ({}, output {})",
+                    verified.signer_binding, verified.output
+                ),
+                (None, Some(cause)) => format!("  derivation refused: {cause}"),
+                (None, None) => String::new(),
+            };
             println!(
-                "{}  {}  judged commit date: {}  observed: {}  {}s  commit {}",
+                "{}  {}  judged commit date: {}  observed: {}  {}s  commit {}{}",
                 short(&row.device),
                 if row.success { "green" } else { "red" },
                 row.at,
                 observed,
                 row.seconds,
-                row.commit
+                row.commit,
+                derivation
             );
         }
     }

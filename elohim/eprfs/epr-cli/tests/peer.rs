@@ -1652,6 +1652,184 @@ fn peer_verdicts_reads_only_matching_folded_admitted_siblings() {
     );
 }
 
+/// A real folded gate-verdict record (`tests/fixtures/<name>`), re-folded as if from `via`.
+fn real_verdict(name: &str, via: &str) -> FlowEvent {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    let value: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let FlowRecord::Event(mut event) = serde_json::from_value(value["record"].clone()).unwrap()
+    else {
+        panic!("{name} is not an event");
+    };
+    let last = event.classified_as.last_mut().unwrap();
+    assert!(last.starts_with("via:"), "{last}");
+    *last = format!("via:{via}");
+    event
+}
+
+fn env_slot<'a>(event: &'a FlowEvent, name: &str) -> &'a str {
+    let prefix = format!("env:{name}=");
+    event
+        .classified_as
+        .iter()
+        .find_map(|slot| slot.strip_prefix(prefix.as_str()))
+        .unwrap()
+}
+
+fn set_env_slot(event: &mut FlowEvent, name: &str, value: &str) {
+    let prefix = format!("env:{name}=");
+    let slot = event
+        .classified_as
+        .iter_mut()
+        .find(|slot| slot.starts_with(&prefix))
+        .unwrap();
+    *slot = format!("{prefix}{value}");
+}
+
+fn position(haystack: &[u8], needle: &[u8]) -> usize {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .unwrap()
+}
+
+/// The real typed record's brit note re-signed by `key` (its `computedBy` and `env:agentId` now
+/// naming `key`), every length unchanged, so the rest of the record still verifies.
+fn resigned_by(mut event: FlowEvent, key: &DeviceKey) -> FlowEvent {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let old_agent = env_slot(&event, "agentId").to_string();
+    let new_agent: String = key
+        .public_key_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let mut note = b64.decode(env_slot(&event, "derivationBytes")).unwrap();
+    let at = position(&note, old_agent.as_bytes());
+    note[at..at + 64].copy_from_slice(new_agent.as_bytes());
+    let multikey = elohim_epr::signature::Multikey::ed25519(&key.public_key_bytes());
+    let at = position(&note, &[0x58, 0x22, 0xed, 0x01]) + 2;
+    note[at..at + 34].copy_from_slice(multikey.as_bytes());
+    let body_at = position(&note, b"\x64body\x59") + 6;
+    let len = usize::from(u16::from_be_bytes([note[body_at], note[body_at + 1]]));
+    let body = note[body_at + 2..body_at + 2 + len].to_vec();
+    let transcript = elohim_epr::signature::signing_transcript(
+        b"brit:derivation@2:",
+        2,
+        0,
+        multikey.as_bytes(),
+        &body,
+    )
+    .unwrap();
+    let sig_at = position(&note, b"\x63sig\x58\x40") + 6;
+    note[sig_at..sig_at + 64].copy_from_slice(&key.sign(&transcript));
+    set_env_slot(&mut event, "derivationBytes", &b64.encode(&note));
+    set_env_slot(
+        &mut event,
+        "derivationNote",
+        &elohim_epr::cid::compute_cid(&note).to_string(),
+    );
+    set_env_slot(&mut event, "agentId", &new_agent);
+    event
+}
+
+#[test]
+fn peer_verdicts_carries_a_typed_produce_derivation_and_leaves_legacy_rows_unchanged() {
+    const CLOSURE: &str = "44abca5ba58ab67a8c17453ffd8da44650807bdd895c10d98be8af9d185bd84a";
+    const OUTPUT: &str = "bafyreiepmk3ibsexkx5fwmbtw5usa2y76olpeddovcdzs742qghc4spy4y";
+    let (_keys, a, b) = household();
+    let a_did = a.key.did_key();
+    let legacy = real_verdict("legacy-cite-fbac5e8a8.folded.json", &a_did);
+    let typed = real_verdict("produce-fbac5e8a8.folded.json", &a_did);
+    let own_key = resigned_by(typed.clone(), &a.key);
+    let mut tampered = typed.clone();
+    set_env_slot(&mut tampered, "derivationMethod", OUTPUT);
+    let mut without_via = own_key.clone();
+    without_via.classified_as.pop();
+    let own_key_produce = atom_cid(&without_via).unwrap().to_string();
+    append(
+        b.checkout.path(),
+        [legacy, typed, own_key.clone(), tampered],
+    );
+    let out = b.epr(&[
+        "peer",
+        "verdicts",
+        "--project",
+        "orchestrator",
+        "--closure",
+        CLOSURE,
+        "--json",
+        "--root",
+        b.root(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 4, "{rows:#?}");
+    // The legacy row is exactly what the reader printed before typed records existed.
+    assert_eq!(
+        rows[0],
+        serde_json::json!({
+            "device": a_did,
+            "project": "orchestrator",
+            "closure": CLOSURE,
+            "commit": "fbac5e8a8a0f47e61abee09f35d0693c9621cc80",
+            "success": true,
+            "seconds": 253.0,
+            "attestationId": "bafyreift64ech5esit34ayduswsqh3w4wr5lixjiql5irh5zbx7twsk7gy",
+            "at": "2026-12-12T05:32:30Z",
+            "observedAt": "2026-12-12T05:37:26Z"
+        })
+    );
+    // The real note, signed by its own brit key and claimed by the record's agentId.
+    let real = &rows[1]["derivation"];
+    assert_eq!(rows[1].get("derivationRefused"), None, "{:#}", rows[1]);
+    assert_eq!(
+        real["produce"],
+        "bafyreibixmazygouqpmcn3fkn7khrfwctcsughr55htaunuecc7j4c22ye"
+    );
+    assert_eq!(real["output"], OUTPUT);
+    assert_eq!(real["signerBinding"], "channel-claim");
+    assert_eq!(
+        real["signer"],
+        "ed011fc315045b0ca83bc916e6d2881838df4d86852607cf6d9ede4f65e778f69077"
+    );
+    assert_eq!(real["inputForm"], "projected");
+    assert_eq!(real["basis"], "computed");
+    assert_eq!(real["deterministic"], true);
+    assert_eq!(
+        real["result"]["commit"],
+        "fbac5e8a8a0f47e61abee09f35d0693c9621cc80"
+    );
+    // Re-signed by the folded-from device's own key.
+    let own = &rows[2]["derivation"];
+    assert_eq!(own["signerBinding"], "device-key", "{:#}", rows[2]);
+    assert_eq!(own["produce"], own_key_produce);
+    assert_eq!(own["note"], env_slot(&own_key, "derivationNote"));
+    // A typed record that does not hold keeps its row and names why, with no derivation.
+    assert_eq!(rows[3].get("derivation"), None, "{:#}", rows[3]);
+    assert!(
+        rows[3]["derivationRefused"]
+            .as_str()
+            .unwrap()
+            .starts_with("method-mismatch"),
+        "{:#}",
+        rows[3]
+    );
+    for row in rows {
+        assert_eq!(
+            row["agentId"].as_str().is_some(),
+            row != &rows[0],
+            "{row:#}"
+        );
+    }
+}
+
 #[test]
 fn peer_leases_says_whether_this_devices_daemon_is_serving() {
     let (keys, _a, b) = household();

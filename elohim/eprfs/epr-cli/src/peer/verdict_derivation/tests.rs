@@ -1,0 +1,437 @@
+//! The judge over the real typed record that crossed from the sibling device (fbac5e8a8), a
+//! re-signed copy of it, and one tamper per check. Every tamper starts from a record that verifies,
+//! so each assertion fails if its check is missing (the record would verify instead).
+use super::*;
+use elohim_epr::AgentKeypair;
+use elohim_epr_rea::atom_cid;
+
+const TYPED: &str = include_str!("../../../tests/fixtures/produce-fbac5e8a8.folded.json");
+const LEGACY: &str = include_str!("../../../tests/fixtures/legacy-cite-fbac5e8a8.folded.json");
+
+/// The record as the sibling wrote it on its own device (the producer's figure).
+const ORIGINAL: &str = "bafyreibixmazygouqpmcn3fkn7khrfwctcsughr55htaunuecc7j4c22ye";
+const OUTPUT: &str = "bafyreiepmk3ibsexkx5fwmbtw5usa2y76olpeddovcdzs742qghc4spy4y";
+const NOTE: &str = "bafyreigmbxcszrebjxy6ndkpks5qbf4oobezoj5mqqgo2jb2hua4ox6elq";
+const METHOD: &str = "bafyreig5h5zjdp7iy7yha6qqpw5y4v33p4mw42rmw5kmqx2b4y5nxgfham";
+const INPUT: &str = "bafyreieqm2oq3fkdejljrj2e3ksknwdy5tmjdn23dqyn7pdwcveskw6mrq";
+const VIA: &str = "did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB";
+const SIGNER: &str = "1fc315045b0ca83bc916e6d2881838df4d86852607cf6d9ede4f65e778f69077";
+
+/// A fixture's event, checked against the folded CID it was saved with.
+fn fixture(text: &str) -> FlowEvent {
+    let value: serde_json::Value = serde_json::from_str(text).expect("fixture JSON");
+    let record: FlowRecord = serde_json::from_value(value["record"].clone()).expect("record");
+    assert_eq!(
+        record.cid().expect("cid").to_string(),
+        value["cid"].as_str().expect("cid field")
+    );
+    match record {
+        FlowRecord::Event(event) => event,
+        other => panic!("not an event: {other:?}"),
+    }
+}
+
+fn slot<'a>(event: &'a FlowEvent, prefix: &str) -> &'a str {
+    slots(event)
+        .find_map(|slot| slot.strip_prefix(prefix))
+        .expect("slot")
+}
+
+/// Replace the value of the one slot starting with `prefix`.
+fn set_slot(event: &mut FlowEvent, prefix: &str, value: &str) {
+    let position = event
+        .classified_as
+        .iter()
+        .position(|slot| slot.starts_with(prefix))
+        .expect("slot to set");
+    event.classified_as[position] = format!("{prefix}{value}");
+}
+
+fn set_via(event: &mut FlowEvent, via: &str) {
+    let last = event.classified_as.last_mut().expect("via slot");
+    assert!(last.starts_with(VIA_SLOT));
+    *last = format!("{VIA_SLOT}{via}");
+}
+
+fn b64() -> base64::engine::GeneralPurpose {
+    base64::engine::general_purpose::STANDARD
+}
+
+fn note_of(event: &FlowEvent) -> SignedNote {
+    let bytes = b64().decode(slot(event, BYTES_SLOT)).expect("note base64");
+    SignedNote::deserialize(elohim_epr::cbor::decode_strict(&bytes).expect("note")).expect("note")
+}
+
+/// CBOR header of `major` with argument `len`, shortest form.
+fn header(major: u8, len: usize, out: &mut Vec<u8>) {
+    match len {
+        0..=23 => out.push((major << 5) | len as u8),
+        24..=0xff => out.extend([(major << 5) | 24, len as u8]),
+        _ => {
+            out.push((major << 5) | 25);
+            out.extend(u16::try_from(len).expect("short").to_be_bytes());
+        }
+    }
+}
+
+/// The note in canonical DAG-CBOR (keys ordered by length, then bytes), with `extra` appended
+/// as one more `name: 1` entry when given.
+fn encode_note(
+    epoch: u16,
+    scheme: u16,
+    key: &[u8],
+    sig: &[u8],
+    body: &[u8],
+    extra: Option<&str>,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    header(5, 5 + usize::from(extra.is_some()), &mut out);
+    for (name, bytes) in [("key", key), ("sig", sig), ("body", body)] {
+        header(3, name.len(), &mut out);
+        out.extend(name.as_bytes());
+        header(2, bytes.len(), &mut out);
+        out.extend(bytes);
+    }
+    for (name, value) in [("epoch", epoch), ("scheme", scheme)] {
+        header(3, name.len(), &mut out);
+        out.extend(name.as_bytes());
+        header(0, usize::from(value), &mut out);
+    }
+    if let Some(name) = extra {
+        header(3, name.len(), &mut out);
+        out.extend(name.as_bytes());
+        out.push(0x01);
+    }
+    out
+}
+
+/// Put `note` on the record, and its CID in `env:derivationNote`, so a check past the CID check is
+/// the one reached.
+fn with_note(event: &mut FlowEvent, note: &[u8]) {
+    set_slot(event, BYTES_SLOT, &b64().encode(note));
+    set_slot(
+        event,
+        NOTE_SLOT,
+        &elohim_epr::cid::compute_cid(note).to_string(),
+    );
+}
+
+fn keypair(seed: u8) -> AgentKeypair {
+    AgentKeypair::from_secret(&[seed; 32]).expect("keypair")
+}
+
+fn did_key(kp: &AgentKeypair) -> String {
+    format!("did:key:{}", Multikey::ed25519(&kp.public_key_bytes()))
+}
+
+/// Replace the first occurrence of `from` in `bytes` with `to` (same length).
+fn splice(bytes: &mut [u8], from: &[u8], to: &[u8]) {
+    assert_eq!(from.len(), to.len());
+    let at = bytes
+        .windows(from.len())
+        .position(|window| window == from)
+        .expect("bytes to splice");
+    bytes[at..at + to.len()].copy_from_slice(to);
+}
+
+/// The real record's body with `computedBy` and `env:agentId` naming `kp`, `edit` applied to the
+/// body, signed by `kp` and folded from `via`.
+fn resigned_with(
+    kp: &AgentKeypair,
+    via: &str,
+    edit: impl FnOnce(&mut Vec<u8>, &mut FlowEvent),
+) -> FlowEvent {
+    let mut event = fixture(TYPED);
+    let note = note_of(&event);
+    let mut body = note.body.0;
+    let agent = hex(&kp.public_key_bytes());
+    splice(&mut body, SIGNER.as_bytes(), agent.as_bytes());
+    edit(&mut body, &mut event);
+    let envelope = SignatureEnvelope::sign_ed25519(kp, DERIVATION_DOMAIN, 2, &body);
+    let bytes = encode_note(2, 0, &envelope.key, &envelope.sig, &body, None);
+    with_note(&mut event, &bytes);
+    set_slot(&mut event, AGENT_SLOT, &agent);
+    set_via(&mut event, via);
+    event
+}
+
+fn resigned(kp: &AgentKeypair, via: &str) -> FlowEvent {
+    resigned_with(kp, via, |_, _| {})
+}
+
+fn refused(event: &FlowEvent, via: &str) -> String {
+    match judge(event, via) {
+        DerivationClaim::Refused(cause) => cause,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+fn verified(event: &FlowEvent, via: &str) -> VerifiedDerivation {
+    match judge(event, via) {
+        DerivationClaim::Verified(verified) => *verified,
+        other => panic!("expected a verified derivation, got {other:?}"),
+    }
+}
+
+fn assert_cause(event: &FlowEvent, via: &str, cause: &str) {
+    let got = refused(event, via);
+    assert!(got.starts_with(cause), "expected {cause}, got {got}");
+}
+
+#[test]
+fn the_real_record_verifies_as_a_channel_claim() {
+    let event = fixture(TYPED);
+    let got = verified(&event, VIA);
+    assert_eq!(got.produce, ORIGINAL);
+    assert_eq!(got.output, OUTPUT);
+    assert_eq!(got.note, NOTE);
+    assert_eq!(got.method, METHOD);
+    assert_eq!(got.input, INPUT);
+    assert_eq!(got.input_form, "projected");
+    assert_eq!(got.signer, format!("ed01{SIGNER}"));
+    assert_eq!(got.signer_binding, SIGNER_IS_CHANNEL_CLAIM);
+    assert_eq!(got.basis, "computed");
+    assert!(got.deterministic);
+    assert_eq!(
+        got.result["commit"],
+        "fbac5e8a8a0f47e61abee09f35d0693c9621cc80"
+    );
+}
+
+#[test]
+fn the_original_cid_is_the_folded_record_without_its_via() {
+    let event = fixture(TYPED);
+    assert_eq!(original_cid(&event, VIA).unwrap(), ORIGINAL);
+    // The same rule the fold uses to know what it folded (eprfs-peer `folded_from`).
+    let mut without = event.clone();
+    without.classified_as.pop();
+    assert_eq!(atom_cid(&without).unwrap().to_string(), ORIGINAL);
+    // A record whose via is not the fold's last slot, or that carries two, is not the fold's.
+    let mut early = event.clone();
+    let via = early.classified_as.pop().unwrap();
+    early.classified_as.insert(2, via);
+    assert_cause(&early, VIA, "via-not-fold-added");
+    let mut twice = event;
+    twice.classified_as.insert(2, format!("{VIA_SLOT}{VIA}"));
+    assert_cause(&twice, VIA, "via-not-fold-added");
+}
+
+#[test]
+fn the_encoder_reproduces_the_real_note_byte_for_byte() {
+    // The tampers below re-encode notes with this test encoder; it must be the stored form.
+    let event = fixture(TYPED);
+    let stored = b64().decode(slot(&event, BYTES_SLOT)).unwrap();
+    let note = note_of(&event);
+    assert_eq!(
+        encode_note(
+            note.epoch,
+            note.scheme,
+            &note.key.0,
+            &note.sig.0,
+            &note.body.0,
+            None
+        ),
+        stored
+    );
+}
+
+#[test]
+fn a_legacy_verdict_claims_nothing() {
+    assert_eq!(judge(&fixture(LEGACY), VIA), DerivationClaim::None);
+}
+
+#[test]
+fn a_signer_that_is_the_device_key_is_bound_as_such() {
+    let kp = keypair(7);
+    let device = did_key(&kp);
+    let got = verified(&resigned(&kp, &device), &device);
+    assert_eq!(got.signer_binding, SIGNER_IS_DEVICE_KEY);
+    assert_eq!(
+        got.signer,
+        hex(Multikey::ed25519(&kp.public_key_bytes()).as_bytes())
+    );
+    // The same signature folded from another device is a channel claim, not a refusal.
+    let got = verified(&resigned(&kp, VIA), VIA);
+    assert_eq!(got.signer_binding, SIGNER_IS_CHANNEL_CLAIM);
+}
+
+#[test]
+fn the_agent_id_must_name_the_signer_exactly_once() {
+    let mut other = fixture(TYPED);
+    set_slot(&mut other, AGENT_SLOT, &hex(&keypair(9).public_key_bytes()));
+    assert_cause(&other, VIA, "agent-id-not-signer");
+    let mut upper = fixture(TYPED);
+    set_slot(&mut upper, AGENT_SLOT, &SIGNER.to_ascii_uppercase());
+    assert_cause(&upper, VIA, "agent-id-not-signer");
+    let mut short = fixture(TYPED);
+    set_slot(&mut short, AGENT_SLOT, "1fc3");
+    assert_cause(&short, VIA, "agent-id-not-signer");
+    let mut missing = fixture(TYPED);
+    missing
+        .classified_as
+        .retain(|slot| !slot.starts_with(AGENT_SLOT));
+    assert_cause(&missing, VIA, "agent-id-missing");
+    let mut twice = fixture(TYPED);
+    twice
+        .classified_as
+        .insert(2, format!("{AGENT_SLOT}{SIGNER}"));
+    assert_cause(&twice, VIA, "agent-id-duplicated");
+}
+
+#[test]
+fn one_changed_result_byte_is_not_the_signed_output() {
+    let mut event = fixture(TYPED);
+    let mut result = b64().decode(slot(&event, RESULT_SLOT)).unwrap();
+    // Still JSON: the commit's first hex digit `f` becomes `e`.
+    splice(&mut result, b"\"fbac5e8a8", b"\"ebac5e8a8");
+    serde_json::from_slice::<serde_json::Value>(&result).expect("still JSON");
+    set_slot(&mut event, RESULT_SLOT, &b64().encode(&result));
+    assert_cause(&event, VIA, "output-not-result");
+}
+
+#[test]
+fn a_changed_body_or_signature_is_an_invalid_signature() {
+    let event = fixture(TYPED);
+    let note = note_of(&event);
+    let mut body = note.body.0.clone();
+    splice(&mut body, b"deterministic\xf5", b"deterministic\xf4");
+    let mut changed = event.clone();
+    with_note(
+        &mut changed,
+        &encode_note(2, 0, &note.key.0, &note.sig.0, &body, None),
+    );
+    assert_cause(&changed, VIA, "signature-invalid");
+    let mut sig = note.sig.0.clone();
+    sig[0] ^= 1;
+    let mut forged = event;
+    with_note(
+        &mut forged,
+        &encode_note(2, 0, &note.key.0, &sig, &note.body.0, None),
+    );
+    assert_cause(&forged, VIA, "signature-invalid");
+}
+
+#[test]
+fn computed_by_must_name_the_signer() {
+    let kp = keypair(7);
+    let other = hex(&keypair(8).public_key_bytes());
+    let event = resigned_with(&kp, VIA, |body, _| {
+        let agent = hex(&kp.public_key_bytes());
+        splice(body, agent.as_bytes(), other.as_bytes());
+    });
+    assert_cause(&event, VIA, "computed-by-not-signer");
+}
+
+#[test]
+fn a_basis_other_than_computed_is_refused() {
+    let kp = keypair(7);
+    // `computed` (a text of 8) becomes an unknown basis of the same length.
+    let event = resigned_with(&kp, VIA, |body, _| {
+        splice(body, b"\x68computed", b"\x68assigned");
+    });
+    assert_cause(&event, VIA, "basis-not-computed");
+}
+
+#[test]
+fn a_changed_note_method_or_input_slot_is_refused() {
+    let mut note = fixture(TYPED);
+    set_slot(&mut note, NOTE_SLOT, OUTPUT);
+    assert_cause(&note, VIA, "note-cid-mismatch");
+    let mut method = fixture(TYPED);
+    set_slot(&mut method, METHOD_SLOT, INPUT);
+    assert_cause(&method, VIA, "method-mismatch");
+    let mut input = fixture(TYPED);
+    set_slot(&mut input, INPUT_SLOT, METHOD);
+    assert_cause(&input, VIA, "input-mismatch");
+}
+
+#[test]
+fn a_changed_resource_is_not_the_signed_output() {
+    let mut event = fixture(TYPED);
+    event.resource = *BlobCid::compute(b"another output").as_cid();
+    assert_cause(&event, VIA, "output-not-resource");
+}
+
+#[test]
+fn a_result_that_is_not_json_is_refused_even_when_signed() {
+    let kp = keypair(7);
+    let bytes = b"not json".to_vec();
+    let tree = result_tree(&bytes).unwrap();
+    let event = resigned_with(&kp, VIA, |body, event| {
+        // The body names CIDs as text (BlobCid's serde form), both the same length here.
+        let signed = event.resource.to_string();
+        splice(body, signed.as_bytes(), tree.to_string().as_bytes());
+        event.resource = *tree.as_cid();
+        set_slot(event, RESULT_SLOT, &b64().encode(&bytes));
+    });
+    assert_cause(&event, VIA, "result-not-json");
+}
+
+#[test]
+fn every_typed_slot_is_required_exactly_once() {
+    for prefix in TYPED_SLOTS {
+        let mut missing = fixture(TYPED);
+        missing
+            .classified_as
+            .retain(|slot| !slot.starts_with(prefix));
+        let cause = refused(&missing, VIA);
+        assert_eq!(
+            cause,
+            format!("slot-missing: {}", prefix.trim_end_matches('=')),
+        );
+        let mut twice = fixture(TYPED);
+        let value = slot(&twice, prefix).to_string();
+        twice.classified_as.insert(2, format!("{prefix}{value}"));
+        let cause = refused(&twice, VIA);
+        assert_eq!(
+            cause,
+            format!("slot-duplicated: {}", prefix.trim_end_matches('=')),
+        );
+    }
+    // A record carrying any one slot is typed, whatever its verb: a Cite with all five is refused.
+    let mut cite = fixture(TYPED);
+    cite.action = ReaVerb::Cite;
+    assert_cause(&cite, VIA, "not-produce");
+    let mut legacy = fixture(LEGACY);
+    let at = legacy.classified_as.len() - 1;
+    legacy
+        .classified_as
+        .insert(at, format!("{METHOD_SLOT}{METHOD}"));
+    assert!(refused(&legacy, VIA).starts_with("slot-missing: env:derivationInput"));
+}
+
+#[test]
+fn an_unknown_epoch_or_scheme_is_held() {
+    let event = fixture(TYPED);
+    let note = note_of(&event);
+    let mut epoch = event.clone();
+    with_note(
+        &mut epoch,
+        &encode_note(3, 0, &note.key.0, &note.sig.0, &note.body.0, None),
+    );
+    assert_cause(&epoch, VIA, "held: note epoch 3");
+    let mut scheme = event;
+    with_note(
+        &mut scheme,
+        &encode_note(2, 1, &note.key.0, &note.sig.0, &note.body.0, None),
+    );
+    assert_cause(&scheme, VIA, "held: signature scheme 1");
+}
+
+#[test]
+fn an_unknown_note_field_or_bad_base64_is_refused() {
+    let event = fixture(TYPED);
+    let note = note_of(&event);
+    let mut extra = event.clone();
+    with_note(
+        &mut extra,
+        &encode_note(2, 0, &note.key.0, &note.sig.0, &note.body.0, Some("zzzzzz")),
+    );
+    assert_cause(&extra, VIA, "note-undecodable");
+    let mut bad = event.clone();
+    set_slot(&mut bad, BYTES_SLOT, "not base64!");
+    assert_cause(&bad, VIA, "note-not-base64");
+    let mut result = event;
+    set_slot(&mut result, RESULT_SLOT, "not base64!");
+    assert_cause(&result, VIA, "result-not-base64");
+}
