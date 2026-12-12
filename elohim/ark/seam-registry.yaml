@@ -494,6 +494,9 @@ decisionPoints:
   - path: elohim/ark/core/src/admission.rs
     testName: origin_is_said_by_the_caller_never_defaulted_or_read_from_a_flag
     kind: unit
+  - path: elohim/ark/core/src/admission.rs
+    testName: a_non_zero_share_offers_exactly_where_a_limit_governs_and_never_more
+    kind: unit
 - name: enforce::decide_tier
   kind: pure-decision-predicate
   sourceLocation:
