@@ -65,6 +65,9 @@ const LIVE_POLL: Duration = Duration::from_millis(250);
 const DYING_POLL: Duration = Duration::from_millis(100);
 /// Granularity at which a backoff sleep re-checks the shutdown flag.
 const SLEEP_TICK: Duration = Duration::from_millis(50);
+/// How long a child started below its required tier, then killed, is waited for before it is
+/// reported unreaped instead of waited on.
+const REFUSED_START_REAP: Duration = Duration::from_secs(10);
 /// Budget for one TCP readiness attempt against a declared local port.
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 /// Grace given to the pipe readers to drain after a child dies, before its tail is read.
@@ -969,15 +972,29 @@ impl Worker {
                     ark_core::enforce::NotApplied::NoBoundingDriver,
                 )
             });
-            if let Err(DriverError::TierRefused(enforcement)) =
+            if let Err(DriverError::TierRefused(mut enforcement)) =
                 crate::driver::require_tier(required, achieved)
             {
+                // The driver started a child below its requirement: it ran, so it is killed
+                // (through the driver, and by pid as a backstop), reaped within a bound, and the
+                // refusal says it ran. A child that cannot be reaped in the bound is reported,
+                // never waited on.
                 let pid = started.pid;
                 drop(started);
                 let _ = self.driver.signal(pid, libc::SIGKILL);
-                if let Ok((class, _)) = reap_with_rusage(pid) {
-                    self.driver.settle(pid, class);
+                // SAFETY: plain integers; `pid` is this supervisor's own child, not yet reaped.
+                unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+                match crate::reaper::reap_within(pid, REFUSED_START_REAP) {
+                    Some(class) => {
+                        self.driver.settle(pid, class);
+                    }
+                    None => eprintln!(
+                        "ark: {} (pid {pid}) was started below its required tier and killed, but was not reaped within {} s",
+                        self.spec.name,
+                        REFUSED_START_REAP.as_secs()
+                    ),
                 }
+                enforcement.started_then_killed = true;
                 return self.refuse(enforcement);
             }
         }

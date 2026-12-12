@@ -524,9 +524,18 @@ pub struct Enforcement {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_leaf: Option<NoLeaf>,
     /// When the child required a tier this one does not meet: the requirement. Such a child is
-    /// not started.
+    /// not started by a driver that refuses it; where a driver started it anyway, the supervisor's
+    /// re-check kills it and [`Enforcement::started_then_killed`] says it ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_below: Option<EffectiveTier>,
+    /// The child refused below its requirement had already been started (a driver that did not
+    /// refuse it, caught by the supervisor's re-check) and was killed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub started_then_killed: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// What a tier holds against. Orthogonal to [`EffectiveTier`]: the tier says how strongly a
@@ -645,6 +654,7 @@ pub fn unbounded(bound: &ChildBound, why: NotApplied) -> Enforcement {
         leaf: false,
         no_leaf: None,
         refused_below: None,
+        started_then_killed: false,
         confinement: Confinement::Cooperative,
     }
 }
@@ -1428,6 +1438,7 @@ mod tests {
             leaf: false,
             no_leaf: None,
             refused_below: None,
+            started_then_killed: false,
             confinement: Confinement::Cooperative,
         }
         .summary()
@@ -1862,6 +1873,7 @@ mod tests {
             leaf: false,
             no_leaf: Some(NoLeaf::Shared),
             refused_below: None,
+            started_then_killed: false,
             confinement: Confinement::Cooperative,
         };
         let json = serde_json::to_string(&enforcement).unwrap();
@@ -1884,6 +1896,7 @@ mod tests {
             leaf: true,
             no_leaf: None,
             refused_below: None,
+            started_then_killed: false,
             confinement: Confinement::Cooperative,
         };
         assert!(
@@ -1911,6 +1924,7 @@ mod tests {
             leaf: true,
             no_leaf: None,
             refused_below: None,
+            started_then_killed: false,
         };
         assert!(!at(EffectiveTier::Enforced, Confinement::Cooperative).admits_guest());
         assert!(!at(EffectiveTier::Bounded, Confinement::Isolated).admits_guest());
