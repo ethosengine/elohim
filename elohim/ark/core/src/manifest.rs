@@ -22,8 +22,14 @@ pub const MANIFEST_KIND: &str = "runtime-manifest";
 /// KEPT rather than projected onto [`elohim_epr_rea::model::ProcessSpec`]: that is the VF
 /// *knowledge-level* recipe — stages and conversion edges, reusable across runs — while this
 /// declares which artifacts occupy one berth on one host. Same word, different level.
+///
+/// Every serialisation (JSON, dag-cbor, and so [`RuntimeManifest::cid`]) goes through
+/// [`EmittedManifest`], which raises `schema` to what the content requires: a manifest whose child
+/// carries `require_tier` is always emitted at schema 2, whatever its `schema` field says, so no
+/// producer can emit it at schema 1 for an older ark to read and drop the requirement silently.
+/// A manifest without the field is emitted exactly as before.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(default, rename_all = "snake_case")]
+#[serde(default, rename_all = "snake_case", into = "EmittedManifest")]
 pub struct RuntimeManifest {
     /// Manifest schema version.
     #[serde(default = "default_manifest_schema")]
@@ -52,6 +58,56 @@ pub struct RuntimeManifest {
     /// Executable registry owned by this declaration.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tools: BTreeMap<String, crate::declaration::ToolSpec>,
+}
+
+/// The serialised form of a [`RuntimeManifest`]: the same fields, in the same order, with `schema`
+/// raised to [`RuntimeManifest::required_schema`]. Private: it exists only so the raise cannot be
+/// skipped.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+struct EmittedManifest {
+    schema: u32,
+    kind: String,
+    supersedes: Option<String>,
+    reach: String,
+    processes: Vec<ChildSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    envelope: Option<RuntimeEnvelope>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archetype: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    follows: Vec<crate::declaration::Follow>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    tools: BTreeMap<String, crate::declaration::ToolSpec>,
+}
+
+impl From<RuntimeManifest> for EmittedManifest {
+    fn from(manifest: RuntimeManifest) -> Self {
+        let schema = manifest.schema.max(manifest.required_schema());
+        // Exhaustive: a field added to the manifest and not here fails to compile.
+        let RuntimeManifest {
+            schema: _,
+            kind,
+            supersedes,
+            reach,
+            processes,
+            envelope,
+            archetype,
+            follows,
+            tools,
+        } = manifest;
+        Self {
+            schema,
+            kind,
+            supersedes,
+            reach,
+            processes,
+            envelope,
+            archetype,
+            follows,
+            tools,
+        }
+    }
 }
 
 impl Default for RuntimeManifest {
@@ -543,13 +599,6 @@ impl RuntimeManifest {
         } else {
             MANIFEST_SCHEMA
         }
-    }
-
-    /// The manifest as it is emitted: its schema raised to what its content requires, never
-    /// lowered. A manifest with no `require_tier` is returned unchanged.
-    pub fn with_required_schema(mut self) -> Self {
-        self.schema = self.schema.max(self.required_schema());
-        self
     }
 
     pub fn validate(&self) -> Result<(), ManifestError> {
@@ -1060,19 +1109,35 @@ mod tests {
         let manifest =
             RuntimeManifest::from_json(&with_quota(r#"{"memory_max_bytes": 33554432}"#)).unwrap();
         assert_eq!(manifest.required_schema(), MANIFEST_SCHEMA);
-        let stamped = manifest.clone().with_required_schema();
-        assert_eq!(stamped.schema, 1);
-        assert_eq!(
-            stamped.canonical_bytes().unwrap(),
-            manifest.canonical_bytes().unwrap()
-        );
-        assert_eq!(stamped.cid().unwrap(), QUOTA_MANIFEST_CID);
-        // The fixture with no quota keeps its historical CID through the stamp.
+        assert_eq!(manifest.cid().unwrap(), QUOTA_MANIFEST_CID);
+        // The fixture with no quota keeps its historical CID.
         let minimal = RuntimeManifest::from_json(&minimal_manifest_json()).unwrap();
-        assert_eq!(
-            minimal.with_required_schema().cid().unwrap(),
-            S0_MANIFEST_CID
-        );
+        assert_eq!(minimal.cid().unwrap(), S0_MANIFEST_CID);
+    }
+
+    #[test]
+    fn every_public_serialisation_of_a_required_tier_says_schema_2() {
+        let json = with_quota(r#"{"memory_max_bytes": 33554432, "require_tier": "enforced"}"#)
+            .replacen("{\n", "{\n \"schema\": 2,\n", 1);
+        let honest = RuntimeManifest::from_json(&json).unwrap();
+        // A producer that forgot: the struct says schema 1 while a child requires a tier.
+        let mut forgot = honest.clone();
+        forgot.schema = MANIFEST_SCHEMA;
+        let emitted: serde_json::Value = serde_json::to_value(&forgot).unwrap();
+        assert_eq!(emitted["schema"], 2, "JSON emitted at schema 1");
+        let decoded: RuntimeManifest =
+            serde_ipld_dagcbor::from_slice(&forgot.canonical_bytes().unwrap()).unwrap();
+        assert_eq!(decoded.schema, 2, "dag-cbor emitted at schema 1");
+        assert_eq!(forgot.cid().unwrap(), honest.cid().unwrap());
+        // Whatever was emitted reads back as a valid manifest.
+        RuntimeManifest::from_json(&serde_json::to_string(&forgot).unwrap()).unwrap();
+        // A requirement-free manifest is emitted exactly as before.
+        let plain =
+            RuntimeManifest::from_json(&with_quota(r#"{"memory_max_bytes": 33554432}"#)).unwrap();
+        assert_eq!(serde_json::to_value(&plain).unwrap()["schema"], 1);
+        assert_eq!(plain.cid().unwrap(), QUOTA_MANIFEST_CID);
+        let minimal = RuntimeManifest::from_json(&minimal_manifest_json()).unwrap();
+        assert_eq!(minimal.cid().unwrap(), S0_MANIFEST_CID);
     }
 
     /// The CID of `with_quota(r#"{"memory_max_bytes": 33554432}"#)` at schema 1.
@@ -1092,7 +1157,7 @@ mod tests {
         // Emitting stamps the schema the content needs.
         let mut emitted = manifest.clone();
         emitted.schema = MANIFEST_SCHEMA;
-        assert_eq!(emitted.with_required_schema().schema, 2);
+        assert_eq!(serde_json::to_value(&emitted).unwrap()["schema"], 2);
         // A schema this ark does not know is refused.
         let at_three = json.replacen("{\n", "{\n \"schema\": 3,\n", 1);
         assert!(matches!(
