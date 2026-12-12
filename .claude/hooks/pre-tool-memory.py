@@ -43,7 +43,7 @@ def memory_dir() -> Path:
 
     Two-tier model (2026-05-13):
       Primary: <CLAUDE_PROJECT_DIR>/.claude/memory/ (team-shareable, git-tracked).
-      Fallback: /projects/.claude-config/projects/<slug>/memory/ (personal slot).
+      Fallback: <CLAUDE_CONFIG_DIR or ~/.claude>/projects/<slug>/memory/ (personal slot).
     The personal slot is typically a symlink to the primary; both resolve
     to the same files. We check the primary first to be explicit about intent.
     """
@@ -57,7 +57,8 @@ def memory_dir() -> Path:
     if primary.is_dir():
         return primary
     slug = "-" + "-".join(Path(project_dir).resolve().parts[1:])
-    return Path(f"/projects/.claude-config/projects/{slug}/memory")
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    return Path(config) / "projects" / slug / "memory"
 
 
 def flag_path(session_id: str) -> Path:

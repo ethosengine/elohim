@@ -912,7 +912,7 @@ elif verb=='unmoor': b.unmoor(session)
 else: b.touch(session,pid=4101)
 """)
             env={**f.env(),'BERTH_SOURCE':str(REPO/'genesis/agentic/bin/berth'),
-                 'RAM_GUARD_SOURCE':str(REPO/'.claude/hooks/ram-guard.py'),
+                 'RAM_GUARD_SOURCE':str(REPO/'.claude/hooks/berth-session.py'),
                  'CLAUDE_SESSION_ID':f.id('claude'), 'HEARTBEAT_REFUSAL':str(f.base/'heartbeat-refused')}
             # A legitimate heartbeat still succeeds through the guard.
             f.run([sys.executable,script,'touch'],extra_env=env)

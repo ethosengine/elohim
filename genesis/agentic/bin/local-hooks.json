@@ -1,0 +1,23 @@
+{
+  "_comment": "Hook sets one workspace installs into its own untracked .claude/settings.local.json with genesis/agentic/bin/local-hooks. Nothing here runs on a device that did not ask for the set: the shared .claude/settings.json never names these hooks.",
+  "sets": {
+    "che-guards": {
+      "why": "The Che workspace on shem: its container OOM-group-kills at memory.max, its PVC carries the I/O budget, and session state survives a pod restart only under /projects. ram-guard sheds builds before the kernel kills the workspace, io-guard holds the write budget, durability-guard checks that transcripts land on the PVC.",
+      "hooks": {
+        "SessionStart": [
+          {"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/durability-guard.py\"", "timeout": 10, "statusMessage": "Session durability guard..."},
+          {"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/ram-guard.py\" --event session", "timeout": 10, "statusMessage": "RAM guard (workspace memory limit)..."}
+        ],
+        "UserPromptSubmit": [
+          {"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/ram-guard.py\" --event prompt", "timeout": 5}
+        ],
+        "PreToolUse:Bash": [
+          {"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/ram-guard.py\" --event pretool", "timeout": 5}
+        ],
+        "PostToolUse:Bash": [
+          {"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/ram-guard.py\" --event posttool", "timeout": 5}
+        ]
+      }
+    }
+  }
+}

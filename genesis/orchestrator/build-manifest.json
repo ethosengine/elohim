@@ -152,6 +152,7 @@
             "genesis/agentic/bin/worktree-retire",
             ".claude/hooks/berth-note-inject.py",
             ".claude/hooks/berth-writes-observe.py",
+            ".claude/hooks/berth-session.py",
             ".claude/hooks/blind-reader-review.py",
             ".claude/hooks/capability-tier-gate.py",
             ".claude/hooks/cargo-disk-guard.py",

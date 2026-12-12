@@ -24,17 +24,18 @@ class AttachTest(unittest.TestCase):
         scripts.mkdir(parents=True)
         for name in ('pool-lib.sh', 'lsp-null.py'):
             shutil.copyfile(BIN / name, scripts / name)
-        self.launcher = self.root / 'bin-launch'
+        self.launcher = self.root / 'bin-store/bin/bin-launch'
         self.attach = scripts / 'lsp-attach'
-        # Isolate the one absolute deployment path; all resolution logic stays unchanged.
-        self.attach.write_text((BIN / 'lsp-attach').read_text().replace(
-            '/projects/.claude-config/tools/bin-store/bin/bin-launch', str(self.launcher)))
+        # The script itself, unchanged: BIN_STORE names the launcher's store (the device layout
+        # answers when it is unset), so the test names no host path.
+        self.attach.write_text((BIN / 'lsp-attach').read_text())
         self.attach.chmod(0o755)
         self.path_bin = self.root / 'path-bin'
         self.path_bin.mkdir()
         self.pool_binary = self.root / 'pool/family/fixture/elohim__eprfs/dev/debug/epr'
         self.env = {**os.environ, 'PATH': f'{self.path_bin}:/usr/bin:/bin',
                     'EPR_BIN': str(self.root / 'override epr'),
+                    'BIN_STORE': str(self.root / 'bin-store'),
                     'CARGO_TARGET_POOL_ROOT': str(self.root / 'pool'),
                     'CARGO_TARGET_POOL_FAMILY': 'fixture'}
 

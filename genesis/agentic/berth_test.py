@@ -273,8 +273,8 @@ class DeclaredWrites(unittest.TestCase):
 
     def test_session_start_guidance_only_after_successful_moor(self):
         # Keep this extension in the allowed test file; ram_guard_session_test.py is out of scope.
-        hook = runpy.run_path(str(REPO / ".claude/hooks/ram-guard.py"))
-        function = hook["io_guard_and_berth_lines"]
+        hook = runpy.run_path(str(REPO / ".claude/hooks/berth-session.py"))
+        function = hook["berth_lines"]
         session = "12345678-1234-1234-1234-123456789012"
         for failure in (None, 3, subprocess.TimeoutExpired("moor", 6)):
             def run(argv, **kwargs):
@@ -2299,7 +2299,7 @@ class ConcurrencyTest(unittest.TestCase):
         self.assertTrue(holder.claim("cargo", "holder", ttl_s=600)[0])
         from importlib.machinery import SourceFileLoader
         from importlib.util import module_from_spec, spec_from_file_location
-        path = str(REPO / ".claude/hooks/ram-guard.py")
+        path = str(REPO / ".claude/hooks/berth-session.py")
         spec = spec_from_file_location("rg_test", path, loader=SourceFileLoader("rg_test", path))
         ram_guard = module_from_spec(spec)
         spec.loader.exec_module(ram_guard)  # the hook's own heartbeat path, not a copy of it
@@ -6326,7 +6326,7 @@ class PresenceReading(unittest.TestCase):
         self.event("turn-ended", 400)
         text = render_status(self.b)
         held = [l.strip() for l in text.splitlines() if " held by " in l or "/" in l.split()[1:2]]
-        self.assertEqual([l for l in held if "presence" in l], [])  # .claude/hooks/ram-guard.py:511
+        self.assertEqual([l for l in held if "presence" in l], [])  # .claude/hooks/berth-session.py (berth_lines)
         self.b.pid_alive = lambda pid: False
         self.moor(pid=1, last_seen=self.now - 99999)
         self.assertNotIn("presence:", render_status(self.b))

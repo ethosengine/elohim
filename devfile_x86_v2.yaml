@@ -95,6 +95,12 @@ parent:
         memoryRequest: 8Gi
         cpuLimit: '8'
         cpuRequest: '2'
+        # Merged by name into the base's env. The base's setup-local-hooks installs these sets into
+        # this checkout's .claude/settings.local.json: the guards for this container's memory
+        # limit, I/O budget and /projects volume, which no other device runs.
+        env:
+          - name: ELOHIM_LOCAL_HOOKS
+            value: che-guards
     # 320Gi = what the live claim holds since 2026-10-09 (the operator expanded the shem-zfs PVC
     # online from 220Gi). A declared size can only grow a claim, never shrink it, so this must
     # never read less than the claim.
