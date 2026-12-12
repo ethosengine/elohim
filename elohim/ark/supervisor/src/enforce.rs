@@ -9,7 +9,7 @@
 //! ```text
 //! <own>                         the cgroup ark was launched in (a delegated scope or service)
 //! ├── ark-<berth>-supervisor    ark itself, moved here first (the no-internal-process rule)
-//! ├── ark-<berth>-<child>-<n>   one leaf per bounded child start, beside the supervisor leaf
+//! ├── ark-<berth>-<run>-<child>-<n>  one leaf per bounded child start, beside the supervisor
 //! └── …
 //! ```
 //!
@@ -17,7 +17,32 @@
 //! children at once. So ark first moves ITSELF into `<own>/ark-<berth>-supervisor`, then enables
 //! the controllers it needs in `<own>/cgroup.subtree_control`, then creates a leaf per child
 //! beside its own. `<berth>` is the first 12 hex of the SHA-256 of the berth's data root, so two
-//! berths never mistake each other's leaves; `<n>` is a per-driver counter.
+//! berths never mistake each other's leaves; `<run>` is 12 hex from the kernel's random source,
+//! fresh per run, so two runs of one berth never share a leaf name; `<n>` is a per-driver counter.
+//!
+//! # The berth's lock
+//!
+//! [`Enclosure::establish`] takes a [`BerthLock`]: an exclusive [`Flock`] on
+//! `<data_root>/ark/enclosure.lock`, which only [`BerthLock::take`] makes. A lock that is not this
+//! berth's (another data root, or another file) touches nothing ([`NoLeaf::NoBerthLock`]), and
+//! [`Enclosure::sense`] without one refuses the same way. The enclosure holds the lock for its
+//! life. Holding it proves no other ark of this berth is alive, so leaves of this berth from an
+//! earlier run are a dead ark's: each is killed (`cgroup.kill`), removed, and counted
+//! ([`Enclosure::stale_killed`], [`Enclosure::stale_removed`], [`Enclosure::stale_left`]). A
+//! process in this berth's supervisor leaf other than this one makes the cgroup
+//! [`NoLeaf::Shared`].
+//!
+//! # Stopping and death take the whole leaf
+//!
+//! A SIGKILL for a child with a leaf is a write of `1` to the leaf's `cgroup.kill`, which no
+//! process of the leaf escapes by forking or by leaving the process group. Any other signal (a
+//! stop's first signal) goes to the child's process group; the supervisor's SIGKILL after the
+//! grace period then reaches the leaf. When the child itself has exited, anything still in its
+//! leaf is killed with `cgroup.kill` before the leaf is removed, and the witness's `breach`
+//! carries how many remained (`remained`). Draining a leaf never holds the enclosure's lock.
+//! [`Enclosure::release`] disables nothing and moves nothing while any leaf of this berth holds a
+//! process, and says how many do; after an enable that failed part-way, it disables exactly the
+//! controllers `cgroup.subtree_control` lists.
 //!
 //! # Dedicated or shared
 //!
@@ -140,12 +165,15 @@ use std::{
     io::{self, Read, Write},
     os::{
         fd::{AsRawFd, OwnedFd},
-        unix::{fs::OpenOptionsExt, process::CommandExt},
+        unix::{
+            fs::{MetadataExt, OpenOptionsExt},
+            process::CommandExt,
+        },
     },
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
     thread,
     time::{Duration, Instant},
@@ -156,8 +184,8 @@ use ark_core::{
     enforce::{
         child_bound, classify_exit, decide_tier, event_count, fallback, outer_for, plan_writes,
         planned_memory_max, read_back_matches, swap_knob_satisfied, unbounded, unexpressible,
-        Applied, BoundResource, CgroupKnob, ChildBound, Enforcement, KnobNote, LeafEvents, NoLeaf,
-        NotApplied, ResourceEnforcement,
+        Applied, BoundResource, Breach, CgroupKnob, ChildBound, Enforcement, KnobNote, LeafEvents,
+        NoLeaf, NotApplied, ResourceEnforcement,
     },
     exit::ExitClass,
     limits::{BoundaryKind, CgroupState, LimitChain},
@@ -165,6 +193,7 @@ use ark_core::{
     passport::EffectiveTier,
     sample::ProcessSample,
 };
+use elohim_device_runtime::flock::Flock;
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -248,6 +277,12 @@ impl CgroupFs for DirFs {
             // The kernel moves a process: it leaves every other cgroup of the tree.
             self.fixture_unlist(&self.root, value.trim())?;
         }
+        if self.fixture && rel.ends_with("cgroup.kill") && value.trim() == "1" {
+            // The kernel kills every process of the cgroup: it empties.
+            let dir = self.root.join(rel.parent().unwrap_or(Path::new("")));
+            fs::write(dir.join("cgroup.procs"), "")?;
+            fs::write(dir.join("cgroup.events"), "populated 0\nfrozen 0\n")?;
+        }
         let mut file = OpenOptions::new()
             .write(true)
             .truncate(true)
@@ -261,6 +296,7 @@ impl CgroupFs for DirFs {
         if self.fixture {
             for (file, text) in [
                 ("cgroup.procs", ""),
+                ("cgroup.kill", ""),
                 ("cgroup.events", "populated 0\nfrozen 0\n"),
                 ("cgroup.type", "domain\n"),
                 (
@@ -332,13 +368,67 @@ impl CgroupFs for DirFs {
 
 /// ark's place in its own cgroup: whether it may make leaves, and with which controllers.
 pub struct Enclosure {
-    fs: Box<dyn CgroupFs>,
+    fs: Arc<dyn CgroupFs>,
     prefix: String,
+    nonce: String,
     supervisor: Option<String>,
     enabled: BTreeSet<String>,
     not_delegated: Option<NoLeaf>,
     pid: u32,
     stale_left: u32,
+    stale_killed: u32,
+    stale_removed: u32,
+    // Held for the enclosure's life: no second ark of this berth establishes beside it.
+    _lock: Option<BerthLock>,
+}
+
+/// Proof that the caller holds this berth's exclusive lock: an exclusive [`Flock`] on
+/// `<data_root>/ark/enclosure.lock`. The only way to make one is [`BerthLock::take`], so holding
+/// one is the proof [`Enclosure::establish`] requires before it touches any cgroup.
+#[derive(Debug)]
+pub struct BerthLock {
+    flock: Flock,
+    data_root: PathBuf,
+}
+
+impl BerthLock {
+    /// The lock file of a berth.
+    pub fn path(berth: &Berth) -> PathBuf {
+        berth.data_root.join("ark").join("enclosure.lock")
+    }
+
+    /// Take this berth's exclusive lock without waiting; `None` when another holder has it.
+    ///
+    /// # Errors
+    ///
+    /// The lock file could not be created or the lock call failed for a reason other than
+    /// contention.
+    pub fn take(berth: &Berth) -> io::Result<Option<Self>> {
+        let path = Self::path(berth);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)?;
+        Ok(Flock::try_exclusive(file)?.ok().map(|flock| Self {
+            flock,
+            data_root: berth.data_root.clone(),
+        }))
+    }
+
+    /// Whether this lock is the one on `berth`'s lock file (same berth, same file on disk).
+    fn proves(&self, berth: &Berth) -> bool {
+        let held = self.flock.file().metadata();
+        let on_disk = fs::metadata(Self::path(berth));
+        self.data_root == berth.data_root
+            && matches!(
+                (held, on_disk),
+                (Ok(held), Ok(on_disk)) if held.dev() == on_disk.dev() && held.ino() == on_disk.ino()
+            )
+    }
 }
 
 impl std::fmt::Debug for Enclosure {
@@ -348,13 +438,16 @@ impl std::fmt::Debug for Enclosure {
             .field("enabled", &self.enabled)
             .field("not_delegated", &self.not_delegated)
             .field("stale_left", &self.stale_left)
+            .field("stale_killed", &self.stale_killed)
+            .field("stale_removed", &self.stale_removed)
             .finish_non_exhaustive()
     }
 }
 
 impl Enclosure {
-    /// Sense this process's own cgroup from its limit chain and establish there.
-    pub fn sense(chain: &LimitChain, berth: &Berth) -> Self {
+    /// Sense this process's own cgroup from its limit chain and establish there, under this
+    /// berth's lock. Without the lock nothing is touched and every child falls back.
+    pub fn sense(chain: &LimitChain, berth: &Berth, lock: Option<BerthLock>) -> Self {
         let own = match (&chain.cgroup, chain.boundaries.first()) {
             // Only the level this process is in: the leaf-most boundary whose directory is the
             // process's own cgroup path (a process at the hierarchy root has no such boundary).
@@ -371,9 +464,16 @@ impl Enclosure {
             &chain.cgroup,
             CgroupState::Unified { leaf, .. } if leaf.trim_matches('/').is_empty()
         );
-        match own {
-            Some(own) => Self::establish(Box::new(DirFs::at(own)), std::process::id(), berth),
-            None => Self::refused(
+        match (own, lock) {
+            (Some(own), Some(lock)) => {
+                Self::establish(Box::new(DirFs::at(own)), std::process::id(), berth, lock)
+            }
+            (Some(_), None) => Self::refused(
+                Box::new(DirFs::at(PathBuf::new())),
+                berth,
+                NoLeaf::NoBerthLock,
+            ),
+            (None, _) => Self::refused(
                 Box::new(DirFs::at(PathBuf::new())),
                 berth,
                 if at_root {
@@ -387,29 +487,44 @@ impl Enclosure {
 
     fn refused(fs: Box<dyn CgroupFs>, berth: &Berth, why: NoLeaf) -> Self {
         Self {
-            fs,
+            fs: Arc::from(fs),
             prefix: leaf_prefix(berth),
+            nonce: run_nonce(),
             supervisor: None,
             enabled: BTreeSet::new(),
             not_delegated: Some(why),
             pid: std::process::id(),
             stale_left: 0,
+            stale_killed: 0,
+            stale_removed: 0,
+            _lock: None,
         }
     }
 
-    /// Establish in the cgroup `fs` is rooted at, as process `pid`: check it is dedicated and
-    /// delegated, move `pid` into its own leaf, enable controllers, and clear this berth's empty
-    /// stale leaves. Any check that fails touches nothing and records why.
-    pub fn establish(fs: Box<dyn CgroupFs>, pid: u32, berth: &Berth) -> Self {
+    /// Establish in the cgroup `fs` is rooted at, as process `pid`, holding `lock` (this berth's
+    /// exclusive lock) for the enclosure's life: check the cgroup is dedicated and delegated,
+    /// move `pid` into its own leaf, enable controllers, and kill and remove the leaves a dead
+    /// ark of this berth left. A lock that is not this berth's touches nothing
+    /// ([`NoLeaf::NoBerthLock`]); any other check that fails touches nothing and records why.
+    pub fn establish(fs: Box<dyn CgroupFs>, pid: u32, berth: &Berth, lock: BerthLock) -> Self {
+        let proven = lock.proves(berth);
         let mut enclosure = Self {
-            fs,
+            fs: Arc::from(fs),
             prefix: leaf_prefix(berth),
+            nonce: run_nonce(),
             supervisor: None,
             enabled: BTreeSet::new(),
             not_delegated: None,
             pid,
             stale_left: 0,
+            stale_killed: 0,
+            stale_removed: 0,
+            _lock: Some(lock),
         };
+        if !proven {
+            enclosure.not_delegated = Some(NoLeaf::NoBerthLock);
+            return enclosure;
+        }
         if let Err(why) = enclosure.try_establish() {
             enclosure.not_delegated = Some(why);
         }
@@ -439,6 +554,21 @@ impl Enclosure {
         if foreign > 0 {
             return Err(NoLeaf::ForeignChildren);
         }
+        // A supervisor leaf of this berth that holds anyone but this process is not ours: the
+        // lock rules out a live ark of this berth, so something else lives there.
+        let supervisor = format!("{}supervisor", self.prefix);
+        if children.contains(&supervisor) {
+            let inside = self
+                .fs
+                .read(&Path::new(&supervisor).join("cgroup.procs"))
+                .map_err(|_| NoLeaf::NotWritable)?;
+            if inside
+                .split_whitespace()
+                .any(|pid| pid.parse::<u32>().ok() != Some(self.pid))
+            {
+                return Err(NoLeaf::Shared);
+            }
+        }
         // 3. A domain cgroup (the root has no cgroup.type and is a domain).
         if let Ok(kind) = self.fs.read(Path::new("cgroup.type")) {
             if kind.trim() != "domain" {
@@ -453,7 +583,6 @@ impl Enclosure {
             return Err(NoLeaf::NotWritable);
         }
         // Move ark into its own leaf first: the no-internal-process rule.
-        let supervisor = format!("{}supervisor", self.prefix);
         let leaf = Path::new(&supervisor);
         if !children.contains(&supervisor) {
             self.fs.mkdir(leaf).map_err(|_| NoLeaf::SelfMoveFailed)?;
@@ -487,9 +616,15 @@ impl Enclosure {
                 .map(|controller| format!("+{controller}"))
                 .collect::<Vec<_>>()
                 .join(" ");
-            self.fs
+            if self
+                .fs
                 .write(Path::new("cgroup.subtree_control"), &line)
-                .map_err(|_| NoLeaf::EnableFailed)?;
+                .is_err()
+            {
+                // A partial enable may have taken: release disables exactly what is listed.
+                self.enabled = self.listed_controllers();
+                return Err(NoLeaf::EnableFailed);
+            }
         }
         self.enabled = self
             .fs
@@ -500,22 +635,46 @@ impl Enclosure {
                     .collect()
             })
             .map_err(|_| NoLeaf::EnableFailed)?;
-        // Leaves a previous ark of this berth left: remove the empty ones, count the rest.
+        // Leaves a dead ark of this berth left (the lock proves it is dead): kill what still runs
+        // in them, remove them, and count both.
         for name in children {
             if name == supervisor {
                 continue;
             }
-            if self.fs.rmdir(Path::new(&name)).is_err() {
+            let leaf = Path::new(&name);
+            if populated(&*self.fs, leaf) != Some(0)
+                && self.fs.write(&leaf.join("cgroup.kill"), "1").is_ok()
+            {
+                self.stale_killed += 1;
+            }
+            if remove_leaf(&*self.fs, &name) {
+                self.stale_removed += 1;
+            } else {
                 self.stale_left += 1;
             }
         }
-        if self.stale_left > 0 {
+        if self.stale_removed + self.stale_left > 0 {
             eprintln!(
-                "ark: {} leaf(s) left by a previous ark of this berth are not empty and were kept",
+                "ark: a previous ark of this berth left {} leaf(s): {} killed, {} removed, {} kept",
+                self.stale_removed + self.stale_left,
+                self.stale_killed,
+                self.stale_removed,
                 self.stale_left
             );
         }
         Ok(())
+    }
+
+    /// The controllers `cgroup.subtree_control` lists now.
+    fn listed_controllers(&self) -> BTreeSet<String> {
+        self.fs
+            .read(Path::new("cgroup.subtree_control"))
+            .map(|text| {
+                text.split_whitespace()
+                    .map(|word| word.trim_start_matches('+').to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Why no leaf can be made, or `None` when the enclosure is established.
@@ -528,17 +687,48 @@ impl Enclosure {
         &self.enabled
     }
 
-    /// Non-empty leaves of a previous ark of this berth that were kept.
+    /// Leaves of a previous ark of this berth that could not be removed and were kept.
     pub fn stale_left(&self) -> u32 {
         self.stale_left
     }
 
+    /// Leaves of a previous ark of this berth whose processes were killed at establishment.
+    pub fn stale_killed(&self) -> u32 {
+        self.stale_killed
+    }
+
+    /// Leaves of a previous ark of this berth removed at establishment.
+    pub fn stale_removed(&self) -> u32 {
+        self.stale_removed
+    }
+
     /// Undo [`Enclosure::establish`]: disable the controllers, move ark back into `<own>` and
-    /// remove its supervisor leaf. Child leaves still present make this fail, and it says so.
+    /// remove its supervisor leaf. While any leaf of this berth still holds a process nothing is
+    /// disabled or moved, and the error says how many leaves are populated.
     pub fn release(&mut self) -> Result<(), String> {
-        let Some(supervisor) = self.supervisor.take() else {
+        let Some(supervisor) = self.supervisor.clone() else {
             return Ok(());
         };
+        let leaves: Vec<String> = self
+            .fs
+            .child_dirs(Path::new(""))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|name| name.starts_with(&self.prefix) && *name != supervisor)
+            .collect();
+        let busy = leaves
+            .iter()
+            .filter(|name| populated(&*self.fs, Path::new(name.as_str())) != Some(0))
+            .count();
+        if busy > 0 {
+            return Err(format!(
+                "{busy} leaf(s) of this berth still hold processes: controllers left enabled"
+            ));
+        }
+        for name in &leaves {
+            let _ = self.fs.rmdir(Path::new(name.as_str()));
+        }
+        self.supervisor = None;
         if !self.enabled.is_empty() {
             let line = self
                 .enabled
@@ -558,6 +748,61 @@ impl Enclosure {
             .rmdir(Path::new(&supervisor))
             .map_err(|error| format!("removing the supervisor leaf: {error}"))
     }
+}
+
+impl Drop for Enclosure {
+    fn drop(&mut self) {
+        if let Err(why) = self.release() {
+            eprintln!("ark: could not release ark's own cgroup: {why}");
+        }
+    }
+}
+
+/// Whether a leaf is populated: `Some(0)` empty, `None` unreadable.
+fn populated(fs: &dyn CgroupFs, leaf: &Path) -> Option<u64> {
+    fs.read(&leaf.join("cgroup.events"))
+        .ok()
+        .and_then(|text| event_count(&text, "populated"))
+}
+
+/// Remove a leaf, waiting up to [`LEAF_DRAIN`] for it to empty. Holds no lock: callers pass the
+/// filesystem handle, never the enclosure guard.
+fn remove_leaf(fs: &dyn CgroupFs, leaf: &str) -> bool {
+    let deadline = Instant::now() + LEAF_DRAIN;
+    loop {
+        if fs.rmdir(Path::new(leaf)).is_ok() {
+            return true;
+        }
+        let populated = populated(fs, Path::new(leaf));
+        if Instant::now() >= deadline || populated == Some(0) && fs.rmdir(Path::new(leaf)).is_err()
+        {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// How many processes a leaf holds now (0 when unreadable).
+fn leaf_procs(fs: &dyn CgroupFs, leaf: &str) -> u64 {
+    fs.read(&Path::new(leaf).join("cgroup.procs"))
+        .map(|text| text.split_whitespace().count() as u64)
+        .unwrap_or(0)
+}
+
+/// Twelve hex digits from the kernel's random source, distinct per run, so two runs of one
+/// berth never share a child leaf name. A clock-and-pid digest stands in if it is unreadable.
+fn run_nonce() -> String {
+    let mut bytes = [0u8; 6];
+    let read = fs::File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut bytes));
+    if read.is_err() {
+        let seed = format!(
+            "{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        );
+        bytes.copy_from_slice(&Sha256::digest(seed.as_bytes())[..6]);
+    }
+    hex::encode(bytes)
 }
 
 /// `ark-<first 12 hex of sha256(data root)>-`: this berth's leaf names begin with it.
@@ -624,9 +869,13 @@ impl std::fmt::Debug for BoundingDriver {
 impl BoundingDriver {
     /// Sense the limit chain, establish in ark's own cgroup, and bound children by the
     /// manifest's envelope and each child's quota.
-    pub fn sense(berth: &Berth, envelope: Option<RuntimeEnvelope>) -> Self {
+    pub fn sense(
+        berth: &Berth,
+        envelope: Option<RuntimeEnvelope>,
+        lock: Option<BerthLock>,
+    ) -> Self {
         let chain = elohim_device_runtime::limits::sense();
-        let enclosure = Enclosure::sense(&chain, berth);
+        let enclosure = Enclosure::sense(&chain, berth, lock);
         match enclosure.not_delegated() {
             None => eprintln!(
                 "ark: children are bounded in leaves of ark's own cgroup ({})",
@@ -690,8 +939,9 @@ impl BoundingDriver {
         // `start` refused an unexpressible figure before getting here.
         let plan = plan_writes(bound, self.page_bytes).unwrap_or_default();
         let name = format!(
-            "{}{}-{}",
+            "{}{}-{}-{}",
             enclosure.prefix,
+            enclosure.nonce,
             leaf_component(&spec.name),
             self.seq.fetch_add(1, Ordering::SeqCst)
         );
@@ -757,8 +1007,8 @@ impl BoundingDriver {
         }
     }
 
-    fn events(enclosure: &Enclosure, leaf: &str) -> LeafEvents {
-        let read = |file: &str| enclosure.fs.read(&Path::new(leaf).join(file)).ok();
+    fn events(fs: &dyn CgroupFs, leaf: &str) -> LeafEvents {
+        let read = |file: &str| fs.read(&Path::new(leaf).join(file)).ok();
         let memory = read("memory.events");
         let count = |key: &str| memory.as_deref().and_then(|text| event_count(text, key));
         LeafEvents {
@@ -772,38 +1022,6 @@ impl BoundingDriver {
             pids_max: read("pids.events")
                 .as_deref()
                 .and_then(|text| event_count(text, "max")),
-        }
-    }
-
-    fn remove_leaf(enclosure: &Enclosure, leaf: &str) -> bool {
-        let deadline = Instant::now() + LEAF_DRAIN;
-        loop {
-            if enclosure.fs.rmdir(Path::new(leaf)).is_ok() {
-                return true;
-            }
-            let populated = enclosure
-                .fs
-                .read(&Path::new(leaf).join("cgroup.events"))
-                .ok()
-                .and_then(|text| event_count(&text, "populated"));
-            if Instant::now() >= deadline
-                || populated == Some(0) && enclosure.fs.rmdir(Path::new(leaf)).is_err()
-            {
-                return false;
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-}
-
-impl Drop for BoundingDriver {
-    fn drop(&mut self) {
-        let mut enclosure = match self.enclosure.lock() {
-            Ok(enclosure) => enclosure,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        if let Err(why) = enclosure.release() {
-            eprintln!("ark: could not release ark's own cgroup: {why}");
         }
     }
 }
@@ -1064,7 +1282,7 @@ impl Driver for BoundingDriver {
         hook.install(&mut prepared.command);
         let before = leaf
             .as_deref()
-            .map(|name| Self::events(&enclosure, name))
+            .map(|name| Self::events(&*enclosure.fs, name))
             .unwrap_or_default();
 
         let started = launch(prepared);
@@ -1073,7 +1291,7 @@ impl Driver for BoundingDriver {
             Ok(started) => started,
             Err(error) => {
                 if let Some(name) = &leaf {
-                    Self::remove_leaf(&enclosure, name);
+                    remove_leaf(&*enclosure.fs, name);
                 }
                 return Err(error);
             }
@@ -1101,11 +1319,35 @@ impl Driver for BoundingDriver {
         Ok(started)
     }
 
+    /// A bounded child is signalled as its whole tree. SIGKILL kills its leaf (`cgroup.kill`),
+    /// which no process of the leaf escapes by forking; any other signal goes to its process
+    /// group (the pre-exec hook made the child a group leader). Without a leaf, or when the
+    /// leaf write fails, the group is signalled, then the child alone.
     fn signal(&self, pid: u32, signal: i32) -> Result<(), DriverError> {
-        if signal == libc::SIGKILL {
-            if let Some(record) = lock(&self.running).get_mut(&pid) {
-                record.ark_killed = true;
+        let leaf = {
+            let mut running = lock(&self.running);
+            match running.get_mut(&pid) {
+                None => return self.native.signal(pid, signal),
+                Some(record) => {
+                    if signal == libc::SIGKILL {
+                        record.ark_killed = true;
+                    }
+                    record.leaf.clone()
+                }
             }
+        };
+        if signal == libc::SIGKILL {
+            if let Some(leaf) = leaf {
+                let fs = Arc::clone(&lock(&self.enclosure).fs);
+                if fs.write(&Path::new(&leaf).join("cgroup.kill"), "1").is_ok() {
+                    return Ok(());
+                }
+            }
+        }
+        let group = libc::pid_t::try_from(pid).unwrap_or(libc::pid_t::MAX);
+        // SAFETY: killpg takes plain integers and has no memory effects.
+        if unsafe { libc::killpg(group, signal) } == 0 {
+            return Ok(());
         }
         self.native.signal(pid, signal)
     }
@@ -1131,9 +1373,15 @@ impl Driver for BoundingDriver {
                 breach: None,
             };
         };
-        let enclosure = lock(&self.enclosure);
-        let after = Self::events(&enclosure, &leaf);
-        let (class, breach) = classify_exit(
+        // The filesystem handle only: draining a leaf never holds the enclosure lock.
+        let fs = Arc::clone(&lock(&self.enclosure).fs);
+        // The child is gone; whatever it left in its leaf goes with it.
+        let remained = leaf_procs(&*fs, &leaf);
+        if remained > 0 {
+            let _ = fs.write(&Path::new(&leaf).join("cgroup.kill"), "1");
+        }
+        let after = Self::events(&*fs, &leaf);
+        let (class, mut breach) = classify_exit(
             class,
             &record.before,
             &after,
@@ -1141,7 +1389,14 @@ impl Driver for BoundingDriver {
             &record.tier,
             record.ark_killed,
         );
-        if !Self::remove_leaf(&enclosure, &leaf) {
+        if remained > 0 {
+            breach.get_or_insert_with(Breach::quiet).remained = remained;
+            eprintln!(
+                "ark: {remained} process(es) remained in the leaf of {} after it exited and were killed with the leaf",
+                record.name
+            );
+        }
+        if !remove_leaf(&*fs, &leaf) {
             eprintln!(
                 "ark: the leaf of {} was not removed: something still runs in it",
                 record.name
@@ -1229,12 +1484,42 @@ mod tests {
         }
     }
 
+    /// This berth's lock, which a test holds as ark would.
+    fn berth_lock(data: &Path) -> BerthLock {
+        BerthLock::take(&berth(data))
+            .unwrap()
+            .expect("the berth lock is free in a fresh data root")
+    }
+
     fn established(dir: &tempfile::TempDir, data: &Path) -> Enclosure {
         Enclosure::establish(
             Box::new(DirFs::fixture(dir.path().to_path_buf())),
             std::process::id(),
             &berth(data),
+            berth_lock(data),
         )
+    }
+
+    /// This berth's child leaves (the supervisor leaf excluded).
+    fn leaves(dir: &tempfile::TempDir, data: &Path) -> Vec<String> {
+        let prefix = leaf_prefix(&berth(data));
+        let mut out: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(&prefix) && !name.ends_with("supervisor"))
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// The leaf of the `n`th child this run started.
+    fn leaf_of(dir: &tempfile::TempDir, data: &Path, n: u64) -> PathBuf {
+        let suffix = format!("-child-{n}");
+        let name = leaves(dir, data)
+            .into_iter()
+            .find(|name| name.ends_with(&suffix))
+            .unwrap_or_else(|| panic!("no leaf for child {n}"));
+        dir.path().join(name)
     }
 
     #[test]
@@ -1271,6 +1556,7 @@ mod tests {
         let shared = own(&format!("{}\n4242\n4343\n", std::process::id()));
         let enclosure = established(&shared, data.path());
         assert_eq!(enclosure.not_delegated(), Some(NoLeaf::Shared));
+        drop(enclosure);
         assert_eq!(
             fs::read_to_string(shared.path().join("cgroup.subtree_control")).unwrap(),
             "",
@@ -1300,27 +1586,289 @@ mod tests {
     }
 
     #[test]
-    fn empty_leaves_of_a_previous_ark_of_this_berth_are_removed_and_others_counted() {
+    fn leaves_of_a_dead_ark_of_this_berth_are_killed_removed_and_counted_under_the_lock() {
         let dir = own(&format!("{}\n", std::process::id()));
         let data = tempfile::tempdir().unwrap();
         let prefix = leaf_prefix(&berth(data.path()));
         let fixture = DirFs::fixture(dir.path().to_path_buf());
         fixture
-            .mkdir(Path::new(&format!("{prefix}child-0")))
+            .mkdir(Path::new(&format!("{prefix}0123456789ab-child-0")))
             .unwrap();
         fixture
-            .mkdir(Path::new(&format!("{prefix}child-1")))
+            .mkdir(Path::new(&format!("{prefix}0123456789ab-child-1")))
+            .unwrap();
+        let busy = dir.path().join(format!("{prefix}0123456789ab-child-1"));
+        fs::write(busy.join("cgroup.procs"), "777\n").unwrap();
+        fs::write(busy.join("cgroup.events"), "populated 1\nfrozen 0\n").unwrap();
+        let enclosure = established(&dir, data.path());
+        assert_eq!(enclosure.not_delegated(), None);
+        assert!(
+            leaves(&dir, data.path()).is_empty(),
+            "both stale leaves removed"
+        );
+        assert_eq!(enclosure.stale_killed(), 1);
+        assert_eq!(enclosure.stale_removed(), 2);
+        assert_eq!(enclosure.stale_left(), 0);
+    }
+
+    #[test]
+    fn without_proof_of_this_berths_lock_nothing_is_touched() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        // A lock, but another berth's.
+        let enclosure = Enclosure::establish(
+            Box::new(DirFs::fixture(dir.path().to_path_buf())),
+            std::process::id(),
+            &berth(data.path()),
+            berth_lock(elsewhere.path()),
+        );
+        assert_eq!(enclosure.not_delegated(), Some(NoLeaf::NoBerthLock));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("cgroup.subtree_control")).unwrap(),
+            ""
+        );
+        assert_eq!(
+            fs::read_dir(dir.path())
+                .unwrap()
+                .filter(|e| e.as_ref().unwrap().path().is_dir())
+                .count(),
+            0
+        );
+        // While one holder has this berth's lock, a second cannot take it.
+        let held = berth_lock(data.path());
+        assert!(BerthLock::take(&berth(data.path())).unwrap().is_none());
+        drop(held);
+        // No lock at all: the sensed enclosure refuses the same way, whatever its cgroup.
+        let chain = quiet_chain();
+        assert_ne!(
+            Enclosure::sense(&chain, &berth(data.path()), None).not_delegated(),
+            None
+        );
+    }
+
+    #[test]
+    fn another_process_in_this_berths_supervisor_leaf_makes_the_cgroup_shared() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let prefix = leaf_prefix(&berth(data.path()));
+        let fixture = DirFs::fixture(dir.path().to_path_buf());
+        fixture
+            .mkdir(Path::new(&format!("{prefix}supervisor")))
             .unwrap();
         fs::write(
-            dir.path().join(format!("{prefix}child-1/cgroup.procs")),
-            "777\n",
+            dir.path().join(format!("{prefix}supervisor/cgroup.procs")),
+            "4242\n",
         )
         .unwrap();
         let enclosure = established(&dir, data.path());
-        assert_eq!(enclosure.not_delegated(), None);
-        assert!(!dir.path().join(format!("{prefix}child-0")).exists());
-        assert!(dir.path().join(format!("{prefix}child-1")).exists());
-        assert_eq!(enclosure.stale_left(), 1);
+        assert_eq!(enclosure.not_delegated(), Some(NoLeaf::Shared));
+        assert_eq!(
+            fs::read_to_string(dir.path().join(format!("{prefix}supervisor/cgroup.procs")))
+                .unwrap(),
+            "4242\n",
+            "nobody was moved"
+        );
+    }
+
+    #[test]
+    fn release_disables_nothing_while_a_leaf_is_populated_and_exactly_what_is_listed_after_a_failed_enable(
+    ) {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let mut enclosure = established(&dir, data.path());
+        let prefix = leaf_prefix(&berth(data.path()));
+        let busy = format!("{prefix}{}-child-9", enclosure.nonce);
+        enclosure.fs.mkdir(Path::new(&busy)).unwrap();
+        fs::write(
+            dir.path().join(&busy).join("cgroup.events"),
+            "populated 1\nfrozen 0\n",
+        )
+        .unwrap();
+        let why = enclosure.release().unwrap_err();
+        assert!(why.contains("1 leaf"), "{why}");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("cgroup.subtree_control")).unwrap(),
+            "+memory +pids +cpu",
+            "nothing disabled while a leaf holds a process"
+        );
+        fs::write(
+            dir.path().join(&busy).join("cgroup.events"),
+            "populated 0\nfrozen 0\n",
+        )
+        .unwrap();
+        enclosure.release().unwrap();
+        drop(enclosure);
+
+        // An enable that fails part-way: release disables exactly what the kernel lists.
+        struct EnableFails(DirFs);
+        impl CgroupFs for EnableFails {
+            fn read(&self, rel: &Path) -> io::Result<String> {
+                self.0.read(rel)
+            }
+            fn write(&self, rel: &Path, value: &str) -> io::Result<()> {
+                if rel == Path::new("cgroup.subtree_control") && value.starts_with('+') {
+                    self.0.write(rel, "+memory")?;
+                    return Err(io::Error::from_raw_os_error(libc::EINVAL));
+                }
+                self.0.write(rel, value)
+            }
+            fn mkdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.mkdir(rel)
+            }
+            fn rmdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.rmdir(rel)
+            }
+            fn child_dirs(&self, rel: &Path) -> io::Result<Vec<String>> {
+                self.0.child_dirs(rel)
+            }
+            fn writable(&self, rel: &Path) -> bool {
+                self.0.writable(rel)
+            }
+            fn open_for_join(&self, rel: &Path) -> io::Result<OwnedFd> {
+                self.0.open_for_join(rel)
+            }
+        }
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let mut enclosure = Enclosure::establish(
+            Box::new(EnableFails(DirFs::fixture(dir.path().to_path_buf()))),
+            std::process::id(),
+            &berth(data.path()),
+            berth_lock(data.path()),
+        );
+        assert_eq!(enclosure.not_delegated(), Some(NoLeaf::EnableFailed));
+        enclosure.release().unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("cgroup.subtree_control")).unwrap(),
+            "-memory"
+        );
+    }
+
+    #[test]
+    fn two_runs_of_one_berth_never_share_a_child_leaf_name() {
+        let data = tempfile::tempdir().unwrap();
+        let first = {
+            let dir = own(&format!("{}\n", std::process::id()));
+            let enclosure = established(&dir, data.path());
+            let nonce = enclosure.nonce.clone();
+            drop(enclosure);
+            drop(dir);
+            nonce
+        };
+        let dir = own(&format!("{}\n", std::process::id()));
+        let second = established(&dir, data.path()).nonce.clone();
+        assert_ne!(first, second);
+        assert_eq!(first.len(), 12);
+    }
+
+    #[test]
+    fn kill_and_stop_take_the_whole_tree_and_leftovers_are_killed_and_counted() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let quota = ProcessQuota {
+            pids_max: Some(16),
+            ..ProcessQuota::default()
+        };
+        let marker = data.path().join("grandchild.pid");
+        let mut tree = spec(Some(quota.clone()));
+        tree.argv = vec![
+            "{artifact}".into(),
+            "-c".into(),
+            format!("sleep 30 & echo $! > {}; wait", marker.display()),
+        ];
+
+        // Stop: the first signal goes to the process group, so the grandchild gets it too.
+        let started = driver.start(&tree, &berth(data.path())).unwrap();
+        let grandchild = wait_for_pid(&marker);
+        driver.signal(started.pid, libc::SIGTERM).unwrap();
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        assert!(
+            matches!(class, ExitClass::Signaled { signal: 15, .. }),
+            "{class:?}"
+        );
+        assert!(
+            gone_within(grandchild, Duration::from_secs(10)),
+            "the grandchild outlived the stop"
+        );
+        let leaf = leaf_of(&dir, data.path(), 0);
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        driver.settle(started.pid, class);
+
+        // Kill: written to the leaf's cgroup.kill (the fixture leaf holds no real process, so the
+        // child itself is then killed by the test as the kernel would have).
+        fs::remove_file(&marker).unwrap();
+        let started = driver.start(&tree, &berth(data.path())).unwrap();
+        let grandchild = wait_for_pid(&marker);
+        let leaf = leaf_of(&dir, data.path(), 1);
+        fs::write(leaf.join("cgroup.events"), "populated 1\nfrozen 0\n").unwrap();
+        driver.signal(started.pid, libc::SIGKILL).unwrap();
+        assert_eq!(fs::read_to_string(leaf.join("cgroup.kill")).unwrap(), "1");
+        // SAFETY: plain integers; the test's own children.
+        unsafe {
+            libc::killpg(started.pid as libc::pid_t, libc::SIGKILL);
+        }
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        assert!(gone_within(grandchild, Duration::from_secs(10)));
+        let settled = driver.settle(started.pid, class);
+        assert_eq!(
+            settled.breach.as_ref().map(|breach| breach.killed.clone()),
+            None,
+            "ark's own kill is no quota kill"
+        );
+
+        // Leftovers: the child exited, two processes still in its leaf are killed and counted.
+        let started = driver
+            .start(&spec(Some(quota)), &berth(data.path()))
+            .unwrap();
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        let leaf = leaf_of(&dir, data.path(), 2);
+        fs::write(leaf.join("cgroup.procs"), "5551\n5552\n").unwrap();
+        let settled = driver.settle(started.pid, class);
+        assert_eq!(settled.class, ExitClass::Exited { code: 0 });
+        assert_eq!(settled.breach.unwrap().remained, 2);
+        assert!(!leaf.exists());
+    }
+
+    fn wait_for_pid(marker: &Path) -> i32 {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(pid) = fs::read_to_string(marker)
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                return pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the child never wrote its grandchild's pid"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn gone_within(pid: i32, patience: Duration) -> bool {
+        let deadline = Instant::now() + patience;
+        loop {
+            // SAFETY: signal 0 only checks existence. A zombie still exists: the grandchild is
+            // reparented to init (or a subreaper), which reaps it.
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                return true;
+            }
+            let state = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            if state
+                .rsplit(") ")
+                .next()
+                .is_some_and(|rest| rest.starts_with('Z'))
+            {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]
@@ -1340,8 +1888,7 @@ mod tests {
         let enforcement = started.enforcement.clone().unwrap();
         assert_eq!(enforcement.tier, EffectiveTier::Enforced, "{enforcement:?}");
         assert!(enforcement.leaf);
-        let prefix = leaf_prefix(&berth(data.path()));
-        let leaf = dir.path().join(format!("{prefix}child-0"));
+        let leaf = leaf_of(&dir, data.path(), 0);
         let read = |file: &str| fs::read_to_string(leaf.join(file)).unwrap();
         assert_eq!(read("memory.max"), (32 * MIB).to_string());
         assert_eq!(read("memory.high"), (31 * MIB).to_string());
@@ -1401,6 +1948,7 @@ mod tests {
             Box::new(SwapRefused(DirFs::fixture(dir.path().to_path_buf()))),
             std::process::id(),
             &berth(data.path()),
+            berth_lock(data.path()),
         );
         let driver =
             BoundingDriver::with(enclosure, None, quiet_chain()).with_swap_total(Some(MIB));
@@ -1408,7 +1956,6 @@ mod tests {
             memory_max_bytes: Some(32 * MIB),
             ..ProcessQuota::default()
         };
-        let prefix = leaf_prefix(&berth(data.path()));
         let sigkill = ExitClass::Signaled {
             signal: 9,
             core_dumped: false,
@@ -1439,7 +1986,7 @@ mod tests {
                 knob: CgroupKnob::MemorySwapMax
             })
         );
-        let leaf = dir.path().join(format!("{prefix}child-0"));
+        let leaf = leaf_of(&dir, data.path(), 0);
         assert_eq!(
             fs::read_to_string(leaf.join("memory.max")).unwrap(),
             (32 * MIB).to_string()
@@ -1465,7 +2012,7 @@ mod tests {
             .unwrap();
         let _ = driver.signal(started.pid, libc::SIGKILL);
         let _ = crate::reaper::reap_with_rusage(started.pid);
-        let leaf = dir.path().join(format!("{prefix}child-1"));
+        let leaf = leaf_of(&dir, data.path(), 1);
         fire(&leaf);
         let settled = driver.settle(started.pid, sigkill);
         assert_eq!(settled.class, sigkill);
@@ -1507,6 +2054,7 @@ mod tests {
             Box::new(Mangling(DirFs::fixture(dir.path().to_path_buf()))),
             std::process::id(),
             &berth(data.path()),
+            berth_lock(data.path()),
         );
         let driver = BoundingDriver::with(enclosure, None, quiet_chain());
         let quota = ProcessQuota {
@@ -1751,6 +2299,7 @@ mod tests {
                 Box::new(NoSwapKnob(DirFs::fixture(dir.path().to_path_buf()))),
                 std::process::id(),
                 &berth(data.path()),
+                berth_lock(data.path()),
             );
             let driver = BoundingDriver::with(enclosure, None, quiet_chain()).with_swap_total(swap);
             let started = driver
@@ -1788,8 +2337,7 @@ mod tests {
             panic!("a figure below one page was raised or started");
         };
         assert!(why.contains("one page"), "{why}");
-        let prefix = leaf_prefix(&berth(data.path()));
-        assert!(!dir.path().join(format!("{prefix}child-0")).exists());
+        assert!(leaves(&dir, data.path()).is_empty());
     }
 
     #[test]
@@ -1799,8 +2347,7 @@ mod tests {
         let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
         let started = driver.start(&spec(None), &berth(data.path())).unwrap();
         assert_eq!(started.enforcement, None);
-        let prefix = leaf_prefix(&berth(data.path()));
-        assert!(!dir.path().join(format!("{prefix}child-0")).exists());
+        assert!(leaves(&dir, data.path()).is_empty());
     }
 
     #[test]
@@ -1812,10 +2359,10 @@ mod tests {
             v1_held: BTreeSet::new(),
             ancestors_hidden: true,
         };
-        let enclosure = Enclosure::sense(&chain, &berth(data.path()));
+        let enclosure = Enclosure::sense(&chain, &berth(data.path()), None);
         assert_eq!(enclosure.not_delegated(), Some(NoLeaf::AtNamespaceRoot));
         chain.cgroup = CgroupState::V1Only;
-        let enclosure = Enclosure::sense(&chain, &berth(data.path()));
+        let enclosure = Enclosure::sense(&chain, &berth(data.path()), None);
         assert_eq!(enclosure.not_delegated(), Some(NoLeaf::NoCgroupV2));
     }
 
