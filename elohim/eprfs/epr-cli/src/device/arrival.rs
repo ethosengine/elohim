@@ -148,6 +148,20 @@ pub(crate) fn status_at(
     let toolchain = toolchain_fact(root, &env);
     let capacity =
         super::capacity::observe_bounded(device_layout.as_ref().ok(), &toolchain, detail);
+    // An unreadable offer is read as nothing offered; it is said here with its cure, and it never
+    // changes whether this device builds.
+    let offer_check = capacity.offer_error.clone().map(|error| {
+        Check::new(
+            "device offer",
+            State::Degraded,
+            format!("{error}; read as nothing offered to carried work"),
+            Some(
+                "epr device offer --share <0-1000|undeclared> --availability \
+                 <always-on|sometimes-on|undeclared>"
+                    .into(),
+            ),
+        )
+    });
     let mut checks = vec![
         binary("epr"),
         binary("brit"),
@@ -194,6 +208,13 @@ pub(crate) fn status_at(
             std::env::var_os(name)
         })),
     ];
+    if let Some(check) = offer_check {
+        let at = checks
+            .iter()
+            .position(|c| c.name == "device capacity")
+            .map_or(checks.len(), |at| at + 1);
+        checks.insert(at, check);
+    }
     // Each admitted sibling that has acknowledged none (or too little) of this device's records,
     // beside the exchange line (arrival backlog row 77, delta 2). Degraded, never refused; the
     // first `sibling exchange` line stays the one the next step reads, so an otherwise arrived
