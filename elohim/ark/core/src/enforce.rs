@@ -508,6 +508,9 @@ pub struct ResourceEnforcement {
 pub struct Enforcement {
     /// The tier achieved: the lowest any declared resource reached ([`decide_tier`]).
     pub tier: EffectiveTier,
+    /// What the tier holds against, orthogonal to it ([`Confinement`]).
+    #[serde(default)]
+    pub confinement: Confinement,
     /// Every declared resource.
     pub resources: Vec<ResourceEnforcement>,
     /// Whether the child is in a leaf of its own.
@@ -521,13 +524,65 @@ pub struct Enforcement {
     pub refused_below: Option<EffectiveTier>,
 }
 
+/// What a tier holds against. Orthogonal to [`EffectiveTier`]: the tier says how strongly a
+/// resource is bounded; confinement says against whom.
+///
+/// - [`Confinement::Cooperative`]: the bound holds against a child that does not try to leave
+///   it. The child runs as ark's own uid and sees the cgroup tree; it can write its own leaf's
+///   files where the kernel lets the leaf's owner, and work it starts through the service
+///   manager or a container runtime (a transient scope, a rootless container, a bus-activated
+///   service) is placed by that manager, outside the leaf, and is not bounded by it. Everything
+///   ark's bounding driver produces is cooperative.
+/// - [`Confinement::Isolated`]: the bound also holds against a child that tries to leave it.
+///   Nothing produces it yet. It needs the child under a different uid, or in a user namespace
+///   plus a cgroup namespace rooted at its leaf with the tree above hidden; a default process
+///   bound; and a private, size-capped tmpfs for its scratch.
+///
+/// A guest (code ark runs on someone else's behalf, which it does not trust to cooperate) is
+/// admitted only at [`EffectiveTier::Enforced`] AND [`Confinement::Isolated`]
+/// ([`Enforcement::admits_guest`]).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Confinement {
+    /// Holds against a child that does not try to leave its bound.
+    #[default]
+    Cooperative,
+    /// Holds against a child that tries to leave its bound.
+    Isolated,
+}
+
+/// A way a running child's bound changed after it was set, noticed when the child is settled.
+/// Kinds only: no figure, no path.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum Drift {
+    /// A knob written at start reads back differently at settle.
+    KnobChanged {
+        /// The knob.
+        knob: CgroupKnob,
+    },
+    /// The child was last seen outside its leaf.
+    LeftLeaf,
+    /// The leaf no longer exists at settle.
+    LeafGone,
+}
+
 impl Enforcement {
+    /// Whether a guest may run under this enforcement: only Enforced and Isolated together.
+    pub fn admits_guest(&self) -> bool {
+        self.tier == EffectiveTier::Enforced && self.confinement == Confinement::Isolated
+    }
+
     /// One line for what ark prints: the tier and how each resource holds. Never a path.
     pub fn summary(&self) -> String {
+        let confinement = match self.confinement {
+            Confinement::Cooperative => "cooperative",
+            Confinement::Isolated => "isolated",
+        };
         let mut parts = Vec::new();
         for resource in &self.resources {
             let how = match &resource.applied {
-                Applied::Leaf => "in its own leaf".to_string(),
+                Applied::Leaf => format!("in its own leaf ({confinement})"),
                 Applied::Rlimit => {
                     "by the data rlimit (per process, private data only)".to_string()
                 }
@@ -577,6 +632,7 @@ pub fn unbounded(bound: &ChildBound, why: NotApplied) -> Enforcement {
         leaf: false,
         no_leaf: None,
         refused_below: None,
+        confinement: Confinement::Cooperative,
     }
 }
 
@@ -743,6 +799,9 @@ pub struct Breach {
     /// (`cgroup.kill`) before it was removed.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub remained: u64,
+    /// How the child's bound changed after it was set, noticed at settle (kinds only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drift: Vec<Drift>,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -759,6 +818,7 @@ impl Breach {
             high_events: 0,
             oom_cause: None,
             remained: 0,
+            drift: Vec::new(),
         }
     }
 }
@@ -836,6 +896,7 @@ pub fn classify_exit(
             high_events,
             oom_cause,
             remained: 0,
+            drift: Vec::new(),
         }),
     )
 }
@@ -1422,6 +1483,7 @@ mod tests {
             leaf: false,
             no_leaf: Some(NoLeaf::Shared),
             refused_below: None,
+            confinement: Confinement::Cooperative,
         };
         let json = serde_json::to_string(&enforcement).unwrap();
         assert!(!json.contains('/'), "{json}");
@@ -1443,6 +1505,7 @@ mod tests {
             leaf: true,
             no_leaf: None,
             refused_below: None,
+            confinement: Confinement::Cooperative,
         };
         assert!(
             share
@@ -1453,5 +1516,40 @@ mod tests {
         );
         let back: Enforcement = serde_json::from_str(&json).unwrap();
         assert_eq!(back, enforcement);
+        assert!(
+            share.summary().contains("in its own leaf (cooperative)"),
+            "{}",
+            share.summary()
+        );
+    }
+
+    #[test]
+    fn a_guest_is_admitted_only_at_enforced_and_isolated() {
+        let at = |tier, confinement| Enforcement {
+            tier,
+            confinement,
+            resources: Vec::new(),
+            leaf: true,
+            no_leaf: None,
+            refused_below: None,
+        };
+        assert!(!at(EffectiveTier::Enforced, Confinement::Cooperative).admits_guest());
+        assert!(!at(EffectiveTier::Bounded, Confinement::Isolated).admits_guest());
+        assert!(at(EffectiveTier::Enforced, Confinement::Isolated).admits_guest());
+        assert_eq!(Confinement::default(), Confinement::Cooperative);
+        let json =
+            serde_json::to_string(&at(EffectiveTier::Enforced, Confinement::Cooperative)).unwrap();
+        assert!(json.contains(r#""confinement":"cooperative""#), "{json}");
+        let drift = serde_json::to_string(&vec![
+            Drift::KnobChanged {
+                knob: CgroupKnob::MemoryMax,
+            },
+            Drift::LeftLeaf,
+        ])
+        .unwrap();
+        assert_eq!(
+            drift,
+            r#"[{"kind":"knob_changed","knob":"memory_max"},{"kind":"left_leaf"}]"#
+        );
     }
 }
