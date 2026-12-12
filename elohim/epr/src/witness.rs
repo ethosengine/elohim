@@ -307,10 +307,10 @@ pub enum Hop {
 /// by exhaustive matches (`epr-rea::epistemic`); widening it (e.g. `Transfer` for rival goods) is
 /// a deliberate act per variant, not a codegen side effect. `EconomicAction` in elohim-storage
 /// (`Produce|Consume|Transfer|Use`) is a downstream leaf's private enum whose crate depends on
-/// `elohim-epr` (reusing it would be a Cargo cycle). Serializes lowercase to match the spec §2.2
-/// canonical forms, which for these single-word verbs equal the schema's kebab-case values.
+/// `elohim-epr` (reusing it would be a Cargo cycle). The wire and canonical forms use the
+/// schema's kebab-case action words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "../../sdk/epr-ts/src/generated/")]
 pub enum ReaVerb {
     Use,
@@ -319,17 +319,21 @@ pub enum ReaVerb {
     Cite,
     Affirm,
     Dismiss,
+    Work,
+    DeliverService,
 }
 
 impl ReaVerb {
     /// Every variant, in declaration order.
-    pub const ALL: [ReaVerb; 6] = [
+    pub const ALL: [ReaVerb; 8] = [
         ReaVerb::Use,
         ReaVerb::Consume,
         ReaVerb::Produce,
         ReaVerb::Cite,
         ReaVerb::Affirm,
         ReaVerb::Dismiss,
+        ReaVerb::Work,
+        ReaVerb::DeliverService,
     ];
 
     /// This verb's word in the generated action vocabulary
@@ -343,6 +347,8 @@ impl ReaVerb {
             ReaVerb::Cite => "cite",
             ReaVerb::Affirm => "affirm",
             ReaVerb::Dismiss => "dismiss",
+            ReaVerb::Work => "work",
+            ReaVerb::DeliverService => "deliver-service",
         }
     }
 
@@ -587,7 +593,9 @@ mod tests {
                 | ReaVerb::Produce
                 | ReaVerb::Cite
                 | ReaVerb::Affirm
-                | ReaVerb::Dismiss => {}
+                | ReaVerb::Dismiss
+                | ReaVerb::Work
+                | ReaVerb::DeliverService => {}
             }
             let word = v.as_action();
             assert!(

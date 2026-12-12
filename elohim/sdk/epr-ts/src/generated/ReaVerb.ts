@@ -10,7 +10,7 @@
  * by exhaustive matches (`epr-rea::epistemic`); widening it (e.g. `Transfer` for rival goods) is
  * a deliberate act per variant, not a codegen side effect. `EconomicAction` in elohim-storage
  * (`Produce|Consume|Transfer|Use`) is a downstream leaf's private enum whose crate depends on
- * `elohim-epr` (reusing it would be a Cargo cycle). Serializes lowercase to match the spec §2.2
- * canonical forms, which for these single-word verbs equal the schema's kebab-case values.
+ * `elohim-epr` (reusing it would be a Cargo cycle). The wire and canonical forms use the
+ * schema's kebab-case action words.
  */
-export type ReaVerb = "use" | "consume" | "produce" | "cite" | "affirm" | "dismiss";
+export type ReaVerb = "use" | "consume" | "produce" | "cite" | "affirm" | "dismiss" | "work" | "deliver-service";

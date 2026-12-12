@@ -317,3 +317,5 @@ reached all seven: adam, matthew, jessica current; james 5, gertrude 31, susan 2
 peer); why susan answered an empty reply at ~12:40Z (storage logged `database is locked` and a closed conductor websocket at 12:26Z).
 
 DELTA 2026-12-12 (F5, release reader): Two native `epr flow changelog` reads of the landed searchContent delivery at `501687db3` yielded identical bytes, one fulfilled commitment and one task-report. The base-exclusive range omitted the delivery and the reader refused an unpublished tip. The acceptance-reconciliation profile passed all 5 scenarios (42 steps). Receipts are in `genesis/a2o/reports/recovery/f5-changelog/`. Publication of all four tools and separate test and publish results are still open.
+
+DELTA 2026-12-12 (native tooling F5). The witness codec reads the schema actions `work` and `deliver-service`, and the generated TypeScript binding exposes both. The flow store persisted and reopened the two actions with distinct CIDs and the same three wall-seconds in the regression fixture. Review tallies stay at zero for both actions. The fixture failed on the prior six-verb reader and passed with the extended vocabulary.
