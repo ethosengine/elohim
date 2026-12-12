@@ -70,6 +70,7 @@ mod boundary {
         ("rea.rs", include_str!("rea.rs")),
         ("ring.rs", include_str!("ring.rs")),
         ("sample.rs", include_str!("sample.rs")),
+        ("share.rs", include_str!("share.rs")),
         ("sink.rs", include_str!("sink.rs")),
         ("tally.rs", include_str!("tally.rs")),
         ("task.rs", include_str!("task.rs")),
