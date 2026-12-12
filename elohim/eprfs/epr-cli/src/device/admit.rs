@@ -22,7 +22,7 @@ use ark_core::{
         admit, Answer, InUse, Origin, Owner, Refusal, RefusalKind, Request, Sizing, UnknownWhat,
         Unsized, Usage,
     },
-    limits::{Level, LimitChain, Resource},
+    limits::{Enforcer, Level, LimitChain, Resource},
     share::{LimitRef, Share},
 };
 
@@ -197,6 +197,11 @@ fn level(chain: &LimitChain, at: Level) -> &'static str {
 }
 
 fn limit_words(chain: &LimitChain, of: &LimitRef) -> String {
+    // The machine's own size is physics, nobody's rule (`Owner::limit_owner` is `None`): it is
+    // named as the device's size, never "by" anyone.
+    if of.enforcer == Enforcer::Machine {
+        return format!("{}: this device's own size", limits_view::knob(of.knob));
+    }
     format!(
         "{} by {} at {}",
         limits_view::knob(of.knob),
@@ -317,6 +322,11 @@ fn plain(answer: &Answer) -> String {
     };
     let name = resource_name(refusal.resource);
     match (refusal.kind, refusal.owner) {
+        (RefusalKind::NeverFits, Owner::Governing(of)) if of.enforcer == Enforcer::Machine => {
+            format!(
+                "This run asks for more {name} than this device has, so it will never fit here."
+            )
+        }
         (RefusalKind::NeverFits, Owner::Governing(_)) => format!(
             "This run asks for more {name} than this device's limit allows, so it will never fit \
              here."
@@ -352,9 +362,68 @@ fn plain(answer: &Answer) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ark_core::limits::{CgroupState, CoresSource, Governed, Governing, Hard, Knob, Unseen};
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// A bare machine whose own 8 GiB of memory governs, nothing in use.
+    fn machine_chain() -> LimitChain {
+        LimitChain {
+            hard: Hard {
+                memory_bytes: Some(8 << 30),
+                cores: None,
+                cores_source: CoresSource::Unknown,
+                virtual_machine: Some(false),
+            },
+            boundaries: Vec::new(),
+            cgroup: CgroupState::V1Only,
+            governing: Governing {
+                memory: Some(Governed {
+                    value: 8 << 30,
+                    at: Level::Machine,
+                    enforcer: Enforcer::Machine,
+                    knob: Knob::MemTotal,
+                    incomplete: false,
+                    unseen: Unseen::default(),
+                }),
+                cpu_millis: None,
+                pids: None,
+            },
+        }
+    }
+
+    #[test]
+    fn the_machines_own_memory_reads_as_the_devices_size_not_anyones_rule() {
+        let chain = machine_chain();
+        let request = Request {
+            memory_bytes: Some(9 << 30),
+            ..Request::default()
+        };
+        let in_use = InUse {
+            device: Usage {
+                memory_bytes: Some(0),
+                pids: None,
+            },
+            carried: Usage::default(),
+        };
+        let offer = ark_core::share::offer(&chain.governing, None);
+        let answer = admit(&chain.governing, &offer, &in_use, Origin::Own, &request);
+        let text = render(&chain, Origin::Own, &answer, None).join("\n");
+        assert!(
+            text.contains("limit 8589934592 bytes (MemTotal: this device's own size)"),
+            "{text}"
+        );
+        assert!(!text.contains("by machine"), "{text}");
+        assert!(
+            text.contains(
+                "plain: This run asks for more memory than this device has, so it will never fit \
+                 here."
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("limit allows"), "{text}");
     }
 
     #[test]

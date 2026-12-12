@@ -33,12 +33,13 @@
 //! device: levels and values are device-private, and a caller that reports a refusal elsewhere
 //! chooses what of it to say.
 //!
-//! The owner maps onto the compute vocabulary's [`LimitOwner`] ([`Owner::limit_owner`]) rather
-//! than producing its `Refusal`: that type is serialized, has no place for the enforcer, level or
+//! The owner maps onto the compute vocabulary's [`LimitOwner`] ([`Owner::limit_owner`]) where this
+//! code can say whose line it is, and to nothing where the limit is physics or of unknown will
+//! (the machine's own size is nobody's veto), rather than producing its `Refusal`: that type is serialized, has no place for the enforcer, level or
 //! values, and its free-text message is where device-private numbers would leak.
 
 use crate::{
-    limits::{Governed, Governing, Resource},
+    limits::{Enforcer, Governed, Governing, Resource},
     manifest::ResourceQuota,
     share::{LimitRef, Offer, Offered, Share},
     LimitOwner,
@@ -133,13 +134,35 @@ pub enum Owner {
 }
 
 impl Owner {
-    /// The compute vocabulary's owner: a governing limit is set by whoever runs the level it sits
-    /// in (an operator, a service manager, the machine itself), so it is [`LimitOwner::Operator`];
-    /// the declared share is the steward's own limit, [`LimitOwner::SelfLimit`].
-    pub fn limit_owner(&self) -> LimitOwner {
+    /// The compute vocabulary's owner, when this code can say whose line it is; `None` when the
+    /// limit is nobody's will that it can name.
+    ///
+    /// [`LimitOwner`] exists so that a person's own line is never read as an operator overriding
+    /// them. The converse holds too: a limit nobody set must never be read as an operator's veto.
+    ///
+    /// - The device's declared share is the steward's own line: [`LimitOwner::SelfLimit`].
+    /// - A limit the machine itself enforces ([`Enforcer::Machine`]) is physics, the device's own
+    ///   size: `None`. On a person's own device their RAM is neither their rule nor an operator's.
+    /// - A limit a service manager enforces: `None`. The steward may have set it on their own
+    ///   machine (a user scope, a slice they wrote), and nothing sensed tells who wrote it, so
+    ///   this code must not assert an operator.
+    /// - A limit a cluster agent or a container runtime enforces: [`LimitOwner::Operator`]. The
+    ///   level is run by someone else's orchestration, outside the device's own steward.
+    /// - The envelope's own level and an unknown enforcer: `None`, for the same reason as the
+    ///   service manager: nothing here says whose will it carries.
+    ///
+    /// A consumer that renders `None` must not word it as anyone's rule or veto: say the device's
+    /// own size for the machine, and name the enforcer and level for the rest.
+    pub fn limit_owner(&self) -> Option<LimitOwner> {
         match self {
-            Self::Governing(_) => LimitOwner::Operator,
-            Self::Share { .. } => LimitOwner::SelfLimit,
+            Self::Share { .. } => Some(LimitOwner::SelfLimit),
+            Self::Governing(of) => match of.enforcer {
+                Enforcer::ClusterAgent | Enforcer::ContainerRuntime => Some(LimitOwner::Operator),
+                Enforcer::Machine
+                | Enforcer::ServiceManager
+                | Enforcer::Envelope
+                | Enforcer::Unknown => None,
+            },
         }
     }
 }
@@ -696,7 +719,7 @@ mod tests {
     enum Expect {
         Sized { incomplete: bool },
         Unsized(Unsized),
-        Refused(RefusalKind, LimitOwner),
+        Refused(RefusalKind, Option<LimitOwner>),
     }
 
     /// The request a case makes of a resource, for an origin.
@@ -722,18 +745,14 @@ mod tests {
 
     fn expect(origin: Origin, resource: Resource, case: Case) -> Expect {
         let cpu = resource == Resource::Cpu;
-        let refused = |kind| Expect::Refused(kind, LimitOwner::SelfLimit);
+        let refused = |kind| Expect::Refused(kind, Some(LimitOwner::SelfLimit));
         let sized = Expect::Sized { incomplete: false };
         match (origin, case) {
             (_, Case::Fits) => sized,
             (_, Case::DoesNotFitNow) if cpu => sized,
-            (Origin::Own, Case::DoesNotFitNow) => {
-                Expect::Refused(RefusalKind::DoesNotFitNow, LimitOwner::Operator)
-            }
+            (Origin::Own, Case::DoesNotFitNow) => Expect::Refused(RefusalKind::DoesNotFitNow, None),
             (Origin::Carried, Case::DoesNotFitNow) => refused(RefusalKind::DoesNotFitNow),
-            (Origin::Own, Case::NeverFits) => {
-                Expect::Refused(RefusalKind::NeverFits, LimitOwner::Operator)
-            }
+            (Origin::Own, Case::NeverFits) => Expect::Refused(RefusalKind::NeverFits, None),
             (Origin::Carried, Case::NeverFits) => refused(RefusalKind::NeverFits),
             (Origin::Own, Case::LimitUnknown) => Expect::Unsized(Unsized::LimitUnknown),
             (Origin::Carried, Case::LimitUnknown) => {
@@ -748,7 +767,7 @@ mod tests {
                 owner: Owner::Governing(limit_ref(&governing(), resource)),
             }),
             (Origin::Carried, Case::UseUnknown) => {
-                Expect::Refused(RefusalKind::Unknown(UnknownWhat::Use), LimitOwner::Operator)
+                Expect::Refused(RefusalKind::Unknown(UnknownWhat::Use), None)
             }
             (Origin::Own, Case::CarriedUseUnknown) => sized,
             (Origin::Carried, Case::CarriedUseUnknown) => {
@@ -1054,7 +1073,7 @@ mod tests {
                 of: Some(memory)
             }
         );
-        assert_eq!(none.owner.limit_owner(), LimitOwner::SelfLimit);
+        assert_eq!(none.owner.limit_owner(), Some(LimitOwner::SelfLimit));
         assert_eq!(none.limit, Some(0));
         let zero_share = Some(Share::per_mille(0).unwrap());
         let zero = crate::share::offer(&governing, zero_share);
@@ -1083,8 +1102,87 @@ mod tests {
         );
         assert_eq!(unknown.kind, RefusalKind::Unknown(UnknownWhat::Use));
         assert_eq!(unknown.owner, Owner::Governing(memory));
-        assert_eq!(unknown.owner.limit_owner(), LimitOwner::Operator);
+        assert_eq!(
+            unknown.owner.limit_owner(),
+            None,
+            "a service manager's: not asserted"
+        );
         assert_eq!(unknown.in_use, None);
+    }
+
+    /// Whose limit, enforcer by enforcer. A limit the machine itself enforces is the device's own
+    /// size, and a service manager's could have been set by the steward: neither is an operator's
+    /// veto. Only a cluster agent or a container runtime is someone else running the level.
+    #[test]
+    fn physics_is_nobodys_veto_and_only_a_cluster_or_container_is_an_operator() {
+        // Exhaustive by construction: a new enforcer fails to compile here until it is decided.
+        fn expected(enforcer: Enforcer) -> Option<LimitOwner> {
+            match enforcer {
+                Enforcer::Machine
+                | Enforcer::ServiceManager
+                | Enforcer::Envelope
+                | Enforcer::Unknown => None,
+                Enforcer::ClusterAgent | Enforcer::ContainerRuntime => Some(LimitOwner::Operator),
+            }
+        }
+        let every = [
+            Enforcer::Machine,
+            Enforcer::ClusterAgent,
+            Enforcer::ServiceManager,
+            Enforcer::ContainerRuntime,
+            Enforcer::Envelope,
+            Enforcer::Unknown,
+        ];
+        for enforcer in every {
+            let of = LimitRef {
+                enforcer,
+                knob: Knob::MemoryMax,
+                at: Level::Boundary(0),
+            };
+            assert_eq!(
+                Owner::Governing(of).limit_owner(),
+                expected(enforcer),
+                "{enforcer:?}"
+            );
+            assert_eq!(
+                Owner::Share {
+                    share: half(),
+                    of: Some(of)
+                }
+                .limit_owner(),
+                Some(LimitOwner::SelfLimit),
+                "the declared share is the steward's own line, whatever it is a share of"
+            );
+        }
+        assert_eq!(
+            Owner::Share {
+                share: None,
+                of: None
+            }
+            .limit_owner(),
+            Some(LimitOwner::SelfLimit)
+        );
+        // The machine's own memory on a person's own device, refusing their own run.
+        let machine = Governing {
+            memory: Some(Governed {
+                enforcer: Enforcer::Machine,
+                knob: Knob::MemTotal,
+                at: Level::Machine,
+                ..governed(MEM.0, Knob::MemTotal, false)
+            }),
+            ..governing()
+        };
+        let Answer::Refused(refused) = admit(
+            &machine,
+            &crate::share::offer(&machine, None),
+            &in_use(),
+            Origin::Own,
+            &request(Resource::Memory, MEM.0 + 1),
+        ) else {
+            panic!("more than the machine has never fits");
+        };
+        assert_eq!(refused.first().kind, RefusalKind::NeverFits);
+        assert_eq!(refused.first().owner.limit_owner(), None);
     }
 
     #[test]
