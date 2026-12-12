@@ -378,8 +378,9 @@ decisionPoints:
     file: core/src/share.rs
     modulePath: ark_core::share
   summary: Scales each governing limit by the steward's declared share (parts per thousand, one number for every
-    resource), rounding down; an undeclared share offers nothing and stays undeclared, an unknown governing limit
-    is offered as unknown, and an incomplete one is offered and marked incomplete.
+    resource), rounding down; an undeclared or zero share offers a certain zero for every resource and the offer
+    keeps the share to tell them apart, a non-zero share of an unknown governing limit is offered as unknown, and
+    of an incomplete one is offered and marked incomplete.
   concernIds:
   - id: C0
     status: answered
@@ -390,9 +391,11 @@ decisionPoints:
     justification: The offer selects no head and crowns no authority.
   - id: C4
     status: answered
-    justification: An unknown governing limit yields an unknown offer, never zero and never the machine's number;
-      an incomplete one carries incomplete so a reader can refuse carried work on it; undeclared is kept apart
-      from a declared zero although both offer nothing.
+    justification: A non-zero share of an unknown governing limit yields an unknown offer, never zero and never the
+      machine's number; zero of anything is zero, so an undeclared or zero share offers a certain 0 for every
+      resource, known limit or not, never marked incomplete; a non-zero share of an incomplete limit carries
+      incomplete so a reader can refuse carried work on it; the offer carries the declared share itself, so
+      undeclared stays apart from a declared zero although both offer nothing.
   - id: C7
     status: answered
     justification: An offer is a declaration, not enforcement or admission; no run is admitted or refused by it
@@ -409,6 +412,9 @@ decisionPoints:
     kind: unit
   - path: elohim/ark/core/src/share.rs
     testName: an_unknown_governing_limit_is_offered_as_unknown_never_zero
+    kind: unit
+  - path: elohim/ark/core/src/share.rs
+    testName: zero_of_an_unknown_limit_is_a_certain_zero
     kind: unit
   - path: elohim/ark/core/src/share.rs
     testName: an_incomplete_governing_limit_gives_a_computed_offer_marked_incomplete
