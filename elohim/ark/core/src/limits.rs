@@ -13,7 +13,11 @@
 //!   read from, who enforces it, and whether this process may write it.
 //! - [`Governing`]: per resource, the tightest KNOWN limit in the chain and its enforcer. An
 //!   unknown stays unknown: a level whose file is missing, unreadable or malformed contributes
-//!   no number, and the governed answer is marked [`Governed::incomplete`] instead.
+//!   no number, and the governed answer is marked [`Governed::incomplete`] instead, with the
+//!   reasons the fold knows in [`Governed::unseen`].
+//!
+//! Not sensed: a scheduler affinity mask (`sched_setaffinity`, `taskset`) narrows the processors
+//! a process may run on without any cgroup file saying so. Only `cpuset.cpus.effective` is read.
 //!
 //! # Device-private and ephemeral
 //!
@@ -22,7 +26,7 @@
 //! names. Like rail R-P4's `DeviceFacts` in `placement-core`, no type here is `Serialize`; a
 //! device-local display form for `--json` status is a distinct type owned by its surface.
 //!
-//! ```compile_fail
+//! ```compile_fail,E0277
 //! use ark_core::limits::LimitChain;
 //! fn leaks(chain: &LimitChain) -> String { serde_json::to_string(chain).unwrap() }
 //! ```
@@ -228,9 +232,41 @@ pub struct Governed<T> {
     pub enforcer: Enforcer,
     /// Which kernel file stated it.
     pub knob: Knob,
-    /// True when some level of the chain could not be read for this resource, so a tighter
-    /// limit may exist unseen. The value is still the tightest known; it is not a guess.
+    /// True when a tighter limit may exist unseen ([`Unseen::any`] of `unseen`). The value is
+    /// still the tightest known; it is not a guess.
     pub incomplete: bool,
+    /// Why a tighter limit may exist unseen.
+    pub unseen: Unseen,
+}
+
+/// Why a governed limit may not be the tightest: each reason the fold knows. All false means
+/// every level that could limit this resource was seen and read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unseen {
+    /// The kernel did not report the machine's own number (memory total or cores).
+    pub machine: bool,
+    /// A cgroup level's file was missing where it should exist, unreadable or malformed.
+    pub unreadable_level: bool,
+    /// The machine is virtual: the host's limit on it is invisible from inside.
+    pub virtual_machine: bool,
+    /// The top visible level is a namespace root: the levels above it exist and are hidden.
+    pub hidden_ancestors: bool,
+    /// The resource's controller is attached to a cgroup-v1 hierarchy, which is not parsed.
+    pub v1_controller: bool,
+    /// Cgroup membership was v1-only or could not be read: no level was seen at all.
+    pub cgroup_unseen: bool,
+}
+
+impl Unseen {
+    /// Whether any reason holds.
+    pub fn any(&self) -> bool {
+        self.machine
+            || self.unreadable_level
+            || self.virtual_machine
+            || self.hidden_ancestors
+            || self.v1_controller
+            || self.cgroup_unseen
+    }
 }
 
 /// Per resource, the tightest known limit in the chain.
@@ -245,7 +281,10 @@ pub struct Governing {
 }
 
 impl Governing {
-    /// The governing processor count, as whole cores: the quota rounded down, at least one.
+    /// The governing processor count, as whole cores: the quota rounded down, at least one. A
+    /// sub-core quota (say a `cpu.max` of half a core) therefore rounds UP to one core here,
+    /// more than the quota allows; a reader that admits by cores should read
+    /// [`Governing::cpu_millis`] when the difference matters.
     pub fn cores(&self) -> Option<u32> {
         self.cpu_millis.map(|cpu| (cpu.value / 1000).max(1))
     }
@@ -442,7 +481,8 @@ pub fn parse_cpu_max(text: &str) -> Reading<u32> {
     })
 }
 
-/// Count the processors in a cpu list (`0-3,8,10-11`).
+/// Count the processors in a cpu list (`0-3,8,10-11`). A span too wide to count is unknown.
+/// Overlapping ranges are not de-duplicated: the kernel does not emit them.
 pub fn parse_cpu_list(text: &str) -> Reading<u32> {
     let text = text.trim();
     if text.is_empty() {
@@ -453,7 +493,7 @@ pub fn parse_cpu_list(text: &str) -> Reading<u32> {
         let span = match part.split_once('-') {
             None => part.parse::<u32>().ok().map(|_| 1),
             Some((low, high)) => match (low.parse::<u32>(), high.parse::<u32>()) {
-                (Ok(low), Ok(high)) if low <= high => Some(high - low + 1),
+                (Ok(low), Ok(high)) if low <= high => (high - low).checked_add(1),
                 _ => None,
             },
         };
@@ -657,7 +697,7 @@ fn govern(
     resource: Resource,
     hard: Option<(u64, Knob)>,
     boundaries: &[Boundary],
-    incomplete: bool,
+    base: Unseen,
 ) -> Option<Governed<u64>> {
     // The machine is considered first, and a boundary replaces the current answer only when it
     // is strictly tighter: a boundary that restates the machine does not govern, and among equal
@@ -668,11 +708,18 @@ fn govern(
         enforcer: Enforcer::Machine,
         knob,
         incomplete: false,
+        unseen: Unseen::default(),
     });
-    let mut unseen = incomplete;
+    let mut unseen = base;
     for (index, boundary) in boundaries.iter().enumerate() {
         for (knob, reading) in boundary.readings(resource) {
-            unseen |= reading.is_unknown();
+            if reading.is_unknown() {
+                if boundary.kind == BoundaryKind::VirtualMachine {
+                    unseen.virtual_machine = true;
+                } else {
+                    unseen.unreadable_level = true;
+                }
+            }
             if let Some(value) = reading.limit() {
                 if best.is_none_or(|current| value < current.value) {
                     best = Some(Governed {
@@ -681,13 +728,15 @@ fn govern(
                         enforcer: boundary.enforcer,
                         knob,
                         incomplete: false,
+                        unseen: Unseen::default(),
                     });
                 }
             }
         }
     }
     best.map(|governed| Governed {
-        incomplete: unseen,
+        incomplete: unseen.any(),
+        unseen,
         ..governed
     })
 }
@@ -699,6 +748,7 @@ fn narrow(governed: Option<Governed<u64>>) -> Option<Governed<u32>> {
         enforcer: governed.enforcer,
         knob: governed.knob,
         incomplete: governed.incomplete,
+        unseen: governed.unseen,
     })
 }
 
@@ -715,8 +765,13 @@ pub fn fold(
                 .iter()
                 .filter(|level| !is_hierarchy_root(level))
                 .collect();
+            // A visible `/` is a namespace root, not the host's root, when it carries limit files,
+            // or when a container or cluster agent placed this process: a namespace root may
+            // carry no limit files of its own, its limits sitting on the hidden levels above.
+            let placed = markers.cluster || markers.container;
             let ancestors_hidden = levels.last().is_some_and(|top| {
-                top.cgroup_path.trim_end_matches('/').is_empty() && !is_hierarchy_root(top)
+                top.cgroup_path.trim_end_matches('/').is_empty()
+                    && (placed || !is_hierarchy_root(top))
             });
             let boundaries = visible
                 .iter()
@@ -761,32 +816,44 @@ pub fn fold(
             pids_max: Reading::Unknown,
         });
     }
-    let incomplete = |resource: Resource| match &state {
-        CgroupState::Unified {
-            v1_held,
-            ancestors_hidden,
-            ..
-        } => *ancestors_hidden || v1_held.contains(&resource),
-        CgroupState::V1Only | CgroupState::Unknown { .. } => true,
+    // What is unseen before any boundary is read. Memory and cpu have a machine number, and an
+    // unknown one may be tighter than every boundary; pids has none to miss.
+    let base = |resource: Resource, machine_unknown: bool| {
+        let mut unseen = Unseen {
+            machine: machine_unknown,
+            ..Unseen::default()
+        };
+        match &state {
+            CgroupState::Unified {
+                v1_held,
+                ancestors_hidden,
+                ..
+            } => {
+                unseen.hidden_ancestors = *ancestors_hidden;
+                unseen.v1_controller = v1_held.contains(&resource);
+            }
+            CgroupState::V1Only | CgroupState::Unknown { .. } => unseen.cgroup_unseen = true,
+        }
+        unseen
     };
     let memory = govern(
         Resource::Memory,
         hard.memory_bytes.map(|bytes| (bytes, Knob::MemTotal)),
         &boundaries,
-        incomplete(Resource::Memory),
+        base(Resource::Memory, hard.memory_bytes.is_none()),
     );
     let cpu = govern(
         Resource::Cpu,
         hard.cores
             .map(|cores| (u64::from(cores).saturating_mul(1000), Knob::Cores)),
         &boundaries,
-        incomplete(Resource::Cpu),
+        base(Resource::Cpu, hard.cores.is_none()),
     );
     let pids = govern(
         Resource::Pids,
         None,
         &boundaries,
-        incomplete(Resource::Pids),
+        base(Resource::Pids, false),
     );
     LimitChain {
         hard,
@@ -1095,6 +1162,7 @@ mod tests {
         let memory = chain.governing.memory.unwrap();
         assert_eq!((memory.value, memory.at), (16 * GIB, Level::Machine));
         assert!(memory.incomplete);
+        assert!(memory.unseen.virtual_machine && !memory.unseen.unreadable_level);
 
         let dmi = MachineObservation {
             cpuinfo: FileText::Missing,
@@ -1131,7 +1199,7 @@ mod tests {
             },
             Markers::default(),
         );
-        assert!(chain.governing.memory.unwrap().incomplete);
+        assert!(chain.governing.memory.unwrap().unseen.v1_controller);
         assert!(!chain.governing.cpu_millis.unwrap().incomplete);
     }
 
@@ -1197,6 +1265,131 @@ mod tests {
         );
         assert_eq!(chain.governing.memory, None);
         assert_eq!(chain.governing.cpu_millis, None);
+    }
+
+    #[test]
+    fn hard_unknown_boundary_known_is_incomplete() {
+        // The machine number is unreadable; a leaf states a limit. The leaf is the tightest
+        // KNOWN limit, but the machine may be tighter still (a 16 GiB machine under a 30 GiB
+        // leaf), so the answer must say a limit may exist unseen.
+        let chain = fold(
+            &MachineObservation {
+                meminfo: FileText::Unreadable,
+                cpuinfo: text("garbage"),
+                parallelism: None,
+                ..machine(16 * 1024 * 1024, 4, "fpu")
+            },
+            &unified(
+                "/work.scope",
+                vec![
+                    LevelObservation {
+                        memory_max: text(&format!("{}\n", 30 * GIB)),
+                        cpu_max: text("200000 100000\n"),
+                        ..unlimited("/work.scope")
+                    },
+                    level("/", "cpu memory pids"),
+                ],
+            ),
+            Markers::default(),
+        );
+        assert_eq!(chain.hard.memory_bytes, None);
+        assert_eq!(chain.hard.cores, None);
+        let memory = chain.governing.memory.unwrap();
+        assert_eq!((memory.value, memory.at), (30 * GIB, Level::Boundary(0)));
+        assert!(memory.incomplete, "an unknown machine total may be tighter");
+        assert_eq!(
+            memory.unseen,
+            Unseen {
+                machine: true,
+                ..Unseen::default()
+            }
+        );
+        let cpu = chain.governing.cpu_millis.unwrap();
+        assert_eq!((cpu.value, cpu.at), (2000, Level::Boundary(0)));
+        assert!(
+            cpu.incomplete,
+            "an unknown machine core count may be tighter"
+        );
+        assert!(cpu.unseen.machine);
+        let pids = chain.governing.pids;
+        assert_eq!(pids, None, "pids has no machine number to miss");
+    }
+
+    #[test]
+    fn a_cpu_list_whose_span_overflows_is_unknown_never_zero() {
+        assert_eq!(parse_cpu_list("0-4294967295"), Reading::Unknown);
+        assert_eq!(parse_cpu_list("0-4294967294"), Reading::Limit(u32::MAX));
+        assert_eq!(parse_cpu_list("4294967295"), Reading::Limit(1));
+    }
+
+    #[test]
+    fn a_namespace_root_without_limit_files_under_container_markers_hides_its_ancestors() {
+        // A container's cgroup namespace root can carry no limit files of its own (its limits
+        // sit on the host-side levels above it). It must not be taken for the host's root.
+        for markers in [
+            Markers {
+                cluster: false,
+                container: true,
+            },
+            Markers {
+                cluster: true,
+                container: false,
+            },
+        ] {
+            let chain = fold(
+                &machine(64 * 1024 * 1024, 16, "fpu"),
+                &unified("/", vec![level("/", "cpu memory pids")]),
+                markers,
+            );
+            assert!(chain.boundaries.is_empty());
+            assert_eq!(
+                chain.cgroup,
+                CgroupState::Unified {
+                    leaf: "/".into(),
+                    v1_held: [].into(),
+                    ancestors_hidden: true,
+                }
+            );
+            assert!(chain.governing.memory.unwrap().incomplete);
+        }
+        // Without markers the same view is the host's own root.
+        let host = fold(
+            &machine(64 * 1024 * 1024, 16, "fpu"),
+            &unified("/", vec![level("/", "cpu memory pids")]),
+            Markers::default(),
+        );
+        assert!(!host.governing.memory.unwrap().incomplete);
+    }
+
+    #[test]
+    fn a_cpuset_on_a_hidden_level_that_restates_the_machine_does_not_govern() {
+        // The container's namespace root states only a cpuset equal to the machine. The
+        // machine governs cpu, and the answer stays incomplete because the levels above the
+        // namespace root are hidden.
+        let chain = fold(
+            &machine(64 * 1024 * 1024, 8, "fpu"),
+            &unified(
+                "/",
+                vec![LevelObservation {
+                    cpuset_cpus_effective: text("0-7\n"),
+                    ..level("/", "cpuset cpu memory pids")
+                }],
+            ),
+            Markers {
+                cluster: false,
+                container: true,
+            },
+        );
+        let cpu = chain.governing.cpu_millis.unwrap();
+        assert_eq!((cpu.value, cpu.at), (8000, Level::Machine));
+        assert!(cpu.incomplete);
+        assert_eq!(
+            cpu.unseen,
+            Unseen {
+                hidden_ancestors: true,
+                ..Unseen::default()
+            }
+        );
     }
 
     /// The chain has no path off the device: nothing here derives `Serialize`, and the passport
