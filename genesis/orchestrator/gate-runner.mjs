@@ -2171,11 +2171,13 @@ export function runProject(project, printOnly, namesOnly, {
     selfId: env.GATE_EVIDENCE === 'reuse' ? selfId : null,
     selectorCheck: reuseSelector(project, gateCommit, { root, env: childEnv, spawn, inputs: inputsClass }),
   };
+  // Sibling carries and the local signing identity are device reads. Session
+  // observations above continue to use the session's epr.
+  const readDevice = (args, options, cwd = root) => spawn(deviceEpr({ env }), args, { ...options, cwd, env });
   const carry = recording
     ? landerWait({ intent: env.GATE_LANDING_INTENT, project: project.name, closure: evidence.key,
       mode: env.GATE_CARRY_WAIT || 'shadow', ownStopAt: env.GATE_LANDING_STOP_AT, deps: {
-        // A device read (sibling carries); readings, cycle timing and pin checks above stay on the session's epr.
-        exec: (args, options) => spawn(deviceEpr({ env }), args, { ...options, cwd: root, env }),
+        exec: (args, options) => readDevice(args, options),
         now: () => Date.now() / 1000, monotonic: () => Number(clock()) / 1e9,
         sleep: seconds => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000),
         log: line => write(`[gate] ${project.name} carry: ${line}\n`),
@@ -2493,10 +2495,11 @@ export function runProject(project, printOnly, namesOnly, {
     let recordFor;
     if (recording && !carried && evidence.key && evidence.buildRefBin && selfId && suiteNamed && sourceViewMode(env) === 'on') {
       const main = deviceRoot(root, spawn);
-      const current = spawn(deviceEpr({ env }), ['actor', 'current', '--device', '--json', '--root', main],
-        { cwd: main, encoding: 'utf8', timeout: 5000 });
       try {
-        if (current.status === 0) recordFor = JSON.parse(current.stdout)?.standing?.device;
+        const current = readDevice(['actor', 'current', '--device', '--json', '--root', main],
+          { encoding: 'utf8', timeout: 5000 }, main);
+        const did = current.status === 0 && JSON.parse(current.stdout)?.standing?.device;
+        if (typeof did === 'string' && did.startsWith('did:key:')) recordFor = did;
       } catch { /* missing device standing leaves the gate unsigned */ }
       if (!recordFor) write('gate-task: no device standing for a signed derivation\n');
     }
