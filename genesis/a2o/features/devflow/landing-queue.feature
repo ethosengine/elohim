@@ -306,7 +306,7 @@ Feature: The landing queue — each change is checked once, against the dev it w
       And the push prints that its intent was withdrawn and names "git push origin HEAD:dev" to resume
       And device A holds a withdraw record for the intent, written by device A
       And the withdrawn intent is absent from device A's live queue before retry
-      And the change's resume point is still there
+      And the change's resume point still names the interrupted commit
       When the same session pushes the same commit again
       Then the retry lands that commit under a new intent naming the withdrawn predecessor and removes the resume point
 
@@ -358,12 +358,11 @@ Feature: The landing queue — each change is checked once, against the dev it w
         | "is withdrawn before"     | "once"       | "the dev it lands on is no longer the one it was checked on" |
         | "lands as predicted after" | "zero times" | "the dev it lands on is exactly the one it was checked on"   |
 
-    @wip
     Scenario Outline: Two intents raised on the same dev are put in the same order in both worktrees
       Given the landing policy's skew window is 5 seconds
       When session "claude-1" in "wt-a" and session "claude-2" in "wt-b" each raise an intent on the same dev, <gap> apart
       Then device A's raise stamps on the two intents are <side> 5 seconds apart, so the timing the test arranged really happened
-      And both worktrees put <first> first, and print the same chain
+      And for a third change both worktrees print the same one-intent chain with <first> first
 
       Examples:
         | gap         | side        | first                                  |

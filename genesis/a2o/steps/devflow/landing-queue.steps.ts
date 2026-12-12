@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -898,7 +899,7 @@ Then("the withdrawn intent is absent from device A's live queue before retry", f
   assert.equal(intents(device(s, 'A')).intents.length, 0);
 });
 
-Then("the change's resume point is still there", function () {
+Then("the change's resume point still names the interrupted commit", function () {
   const s = state(this);
   assert.equal(
     must(
@@ -942,6 +943,11 @@ Given('device A has a live intent adding {string} on the current dev', function 
   const d = device(s, 'A');
   const cwd = addWorktree(d, 'queued');
   const commit = commitChange(cwd, { path, body: 'queued', message: 'queued predecessor' });
+  raiseOnDev(s, cwd, commit, s.session);
+});
+
+function raiseOnDev(s: State, cwd: string, commit: string, session: string) {
+  const d = device(s, 'A');
   const change = changeId(cwd);
   assert.ok(change);
   const tree = must(git(cwd, ['rev-parse', 'HEAD^{tree}']), 'queued tree').stdout.trim();
@@ -968,13 +974,18 @@ Given('device A has a live intent adding {string} on the current dev', function 
         d.repo,
         '--json',
       ],
-      { cwd: d.repo, env: env(d) }
+      {
+        cwd,
+        env: env(d, { ELOHIM_SESSION_ID: session, ELOHIM_SESSION_OWNER_PID: String(process.pid) }),
+      }
     ),
     'queue predecessor'
   );
   must(git(cwd, ['update-ref', 'refs/landing/' + change, commit]), 'set resume point');
-  assert.ok(intents(d).intents.some(row => row.change === change && row.state === 'live'));
-});
+  const row = intents(d).intents.find(row => row.change === change && row.state === 'live');
+  assert.ok(row?.intent);
+  return row.intent;
+}
 
 Then(
   'the only app check sees dev plus {string} without {string}',
@@ -1195,47 +1206,80 @@ Given("the landing policy's skew window is {int} seconds", function (seconds: nu
 
 When(
   'session {string} in {string} and session {string} in {string} each raise an intent on the same dev, {string} apart',
+  { timeout: 60_000 },
   async function (one: string, wtOne: string, two: string, wtTwo: string, gap: string) {
     const s = state(this);
-    for (const [session, wt, path] of [
-      [one, wtOne, 'app/a.txt'],
-      [two, wtTwo, 'app/b.txt'],
-    ] as const) {
-      const cwd = s.worktrees[wt];
-      assert.ok(cwd);
-      stageChange(s, 'A', cwd, path);
-      startPush(s, 'A', cwd, session);
-      await waitFor(
-        `intent from ${session}`,
-        60_000,
-        () => landingRows(device(s, 'A'), 'raise').length >= (session === one ? 1 : 2)
-      );
-      if (session === one) await sleep(Number.parseInt(gap, 10) * 1000);
-      if (s.pending) process.kill(-(s.pending.child.pid as number), 'SIGINT');
-      await finishPush(s, session);
-    }
+    await moor(s, 'A', two);
+    const first = s.worktrees[wtOne];
+    const second = s.worktrees[wtTwo];
+    const a = stageChange(s, 'A', first, 'app/a.txt');
+    const b = stageChange(s, 'A', second, 'app/b.txt');
+    s.values.earlier = raiseOnDev(s, first, a, one);
+    await sleep(Number.parseInt(gap, 10) * 1000);
+    s.values.later = raiseOnDev(s, second, b, two);
   }
 );
 
 Then(
   "device A's raise stamps on the two intents are {string} {int} seconds apart, so the timing the test arranged really happened",
   function (side: string, seconds: number) {
-    const rows = landingRows(device(state(this), 'A'), 'raise').slice(-2);
-    const at = rows.map(row =>
-      Number(
-        (row.record.classifiedAs ?? []).find(slot => slot.startsWith('env:at='))?.split('=')[1]
-      )
+    const s = state(this);
+    const rows = intents(device(s, 'A')).intents;
+    assert.equal(rows.length, 2);
+    const earlier = rows.find(r => r.intent === s.values.earlier);
+    const later = rows.find(r => r.intent === s.values.later);
+    assert.ok(earlier && later && 'raisedAt' in earlier && 'raisedAt' in later);
+    assert.ok(typeof earlier.raisedAt === 'number' && typeof later.raisedAt === 'number');
+    const gap = later.raisedAt - earlier.raisedAt;
+    assert.ok(
+      gap > 0 && (side === 'more than' ? gap > seconds * 1000 : gap < seconds * 1000),
+      `observed gap ${gap}ms`
     );
-    const gap = Math.abs(at[1] - at[0]);
-    assert.equal(side === 'more than' ? gap > seconds * 1000 : gap < seconds * 1000, true);
   }
 );
 
-Then('both worktrees put {string} first, and print the same chain', function (_first: string) {
-  const s = state(this);
-  const chains = Object.values(s.pushes).map(outcome => MARKERS.intent.re.exec(text(outcome))?.[5]);
-  assert.equal(new Set(chains).size, 1);
-});
+Then(
+  'for a third change both worktrees print the same one-intent chain with {string} first',
+  function (first: string) {
+    const s = state(this);
+    const d = device(s, 'A');
+    const { earlier, later } = s.values;
+    assert.ok(typeof earlier === 'string' && typeof later === 'string' && earlier !== later);
+    assert.ok(first === 'the intent raised earlier' || first === 'the intent with the lower CID');
+    const lower = earlier < later ? earlier : later;
+    const expected = first === 'the intent raised earlier' ? earlier : lower;
+    const winner = s.worktrees[expected === earlier ? 'wt-a' : 'wt-b'];
+    const commit = must(git(winner, ['rev-parse', 'HEAD']), 'winning commit').stdout.trim();
+    const dev = remoteDev(s);
+    assert.equal(dev, s.f.baseSha);
+    for (const cwd of Object.values(s.worktrees)) {
+      const queue = must(
+        runSync([EPR, 'peer', 'intents', '--json', '--root', d.repo], { cwd, env: env(d) }),
+        'worktree queue'
+      );
+      const pick = spawnSync(
+        process.execPath,
+        [
+          join(repository, 'genesis/orchestrator/gate-landing-base.mjs'),
+          'pick',
+          '--dev',
+          dev,
+          '--change',
+          'I' + 'f'.repeat(40),
+          '--device',
+          d.did,
+          '--policy',
+          join(cwd, 'genesis/agentic/pool-policy.json'),
+        ],
+        { cwd, env: env(d), input: queue.stdout, encoding: 'utf8', timeout: 10_000 }
+      );
+      assert.equal(pick.status, 0, pick.stderr);
+      const result = JSON.parse(pick.stdout) as { chain: string[]; base: { commit: string } };
+      assert.deepEqual(result.chain, [expected], pick.stderr);
+      assert.equal(result.base.commit, commit);
+    }
+  }
+);
 
 Given(
   'session {string} in {string} has a live intent for a change adding {string}',

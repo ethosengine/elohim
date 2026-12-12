@@ -2805,10 +2805,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-12 (F3, interrupted verification). A private Brit push interrupted at the first app check used to leave a live intent. The same probe now leaves dev unchanged, withdraws the local intent and keeps the original commit available. A retry links its new intent to the withdrawn one, lands that commit and removes the resume point. In the f3-interrupt worktree, `genesis/a2o/reports/recovery/f3-moved/` holds interrupt-retry.log, interrupt-all.log (14 scenarios, 154 steps) and signal-final.log (58 checks). Blind review resolved one correctness issue about successor identity and one ambiguity about lock timing in round one, then one correctness issue about immediate queue removal in round two. Round three returned READY with one ambiguity open in the wording of the resume target. The step checks the exact original commit.
-    evidence-fingerprint: sha256:50491d3875e30ae7
-    evidence-bytes: 101479
-    evidence-entries: 103
+      DELTA 2026-12-12 (F3, fork ordering). Two linked worktrees independently selected the same live CID and base commit for a third change. The lower CID won inside five seconds and the earlier raise won outside it. The old assertion could accept two missing markers. In f3-interrupt, `genesis/a2o/reports/recovery/f3-moved/order-final.log` records 16 scenarios and 174 steps, and ordering-base.log records 27 selector checks. One blind review returned READY with one ambiguity about where three-way timing is verified. The overlapping-window test in gate-landing-base.test.mjs covers all arrival orders. The interrupted scenario now names the retained commit explicitly.
+    evidence-fingerprint: sha256:c04da2b940941124
+    evidence-bytes: 102148
+    evidence-entries: 104
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
