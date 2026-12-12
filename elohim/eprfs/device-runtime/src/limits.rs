@@ -771,10 +771,10 @@ mod tests {
     }
 
     #[test]
-    fn inactive_file_above_current_is_no_use_never_a_wrap() {
-        // The two files are read one after the other; a racing reading saturates at zero.
+    fn inactive_file_above_current_is_unknown_use_never_zero_or_a_wrap() {
+        // The two files are read one after the other; a torn reading is unknown, never zero.
         let (tree, chain) = governed_leaf("100\n", Some("inactive_file 4096\n"));
-        assert_eq!(use_of(&tree, &chain).memory_bytes, Some(0));
+        assert_eq!(use_of(&tree, &chain).memory_bytes, None);
     }
 
     #[test]
