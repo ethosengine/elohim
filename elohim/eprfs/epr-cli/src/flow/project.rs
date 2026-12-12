@@ -157,6 +157,11 @@ pub fn project(root: &Path, recipes: &Path) -> FlowResult<ProjectSummary> {
     // reads, so the ledger and the reading cannot disagree.
     derive_habits(root, &mut deriv)?;
 
+    // The backlog plane: every backlog file and every numbered ledger row as one intent at a head
+    // derived from its slug and number, never from its text (design 2026-12-12 §2). No document
+    // is edited.
+    derive_backlog(root, &mut deriv)?;
+
     // Dedupe against the existing sidecar, then append the new records.
     let sidecar = SidecarFlowStore::open(root)?;
     let mut store = sidecar.transaction()?;
@@ -993,6 +998,26 @@ pub fn adopt_gap_items(root: &Path, source: &Path) -> FlowResult<AdoptSummary> {
 /// a tick or a move to `held/` re-stages the same CID and the dedupe in [`project`] appends nothing.
 /// No commitment is minted for a ticked station: a tool may raise an intent, never a promise (D7).
 /// A colliding or unplaceable line mints no station; `epr flow context` names it.
+fn derive_backlog(root: &Path, deriv: &mut Derivation) -> FlowResult<()> {
+    for file in crate::flow::backlog::files(root)? {
+        let head = crate::flow::backlog::head(&file.slug)?;
+        deriv.label(&head, format!("backlog:{}", file.slug));
+        let rows = std::iter::once(None).chain(file.rows.rows.iter().map(|r| Some(r.number)));
+        for row in rows {
+            let (cid, intent) = crate::flow::backlog::intent_for(&file.slug, row)?;
+            deriv.stage_record(
+                FlowRecord::Intent(intent),
+                cid,
+                format!(
+                    "intent:backlog:{}",
+                    crate::flow::backlog::address(&file.slug, row)
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn derive_stations(
     declared: &crate::flow::stations::Declared,
     deriv: &mut Derivation,

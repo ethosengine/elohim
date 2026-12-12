@@ -47,12 +47,15 @@ never of its text.
 
 | Thing | Record | Head |
 |---|---|---|
-| A one-item backlog file | `Intent`, `classified_as: ["backlog-item", "<slug>"]` | `in_scope_of = atom_cid(PinnedRef { id: "backlog:<slug>", version: 1 })` |
+| Every backlog file | `Intent`, `classified_as: ["backlog-item", "<slug>"]` | `in_scope_of = atom_cid(PinnedRef { id: "backlog:<slug>", version: 1 })` |
 | A row of a ledger | `Intent`, `classified_as: ["backlog-row", "<slug>/row-<N>"]` | the same `in_scope_of` as its file |
 | Work taken on it | the station's claim `Commitment`, whose `satisfies` lists the backlog intent's CID beside the station's | unchanged |
 | Work done | `FlowEvent` from `epr flow fulfill`, then acceptance | unchanged |
 
-`action` is `Produce` and `raised_by` is `tool:backlog`, as stations use `tool:decompose`. `<slug>`
+A row ledger is itself an item as well as the holder of its rows, so its own status can be
+answered. A row is a `## Row <N>` heading, or a table row whose first cell is a number in a table
+whose header's first cell is `#` or `Row`; headings inside a code fence are not rows. A number used
+twice in one file names no row, and neither occurrence is derived. `action` is `Produce` and `raised_by` is `tool:backlog`, as stations use `tool:decompose`. `<slug>`
 is the file name without `.md`; the frontmatter `id` is not used because 36 open files have none
 and the slug is what rows are cited by. No type is added to `elohim/epr-rea` and none is changed:
 `Commitment.satisfies` is already a list.

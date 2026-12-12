@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use cid::Cid;
-use elohim_epr_rea::{Commitment, FlowEvent, FlowRecord, Magnitude, ReaVerb};
+use elohim_epr_rea::{card, Commitment, FlowEvent, FlowRecord, Magnitude, ReaVerb};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -734,18 +734,19 @@ pub fn station_state_of(
     records: &[(Cid, FlowRecord)],
 ) -> &'static str {
     // One rule (P2d ruling 1): the newest commitment on the station, by ledger order, decides its
-    // state. Every older commitment is history, listed with its own state.
-    let position = |c: &CommitmentEvidence| {
-        let cid = c.commitment.parse::<Cid>().ok()?;
-        Some((records.iter().position(|(id, _)| *id == cid)?, cid))
-    };
-    commitments
+    // state. Every older commitment is history, listed with its own state. The rule is the card
+    // fold's (`elohim_epr_rea::card`), so a backlog item and a board column read it the same way.
+    let cids: Vec<Cid> = commitments
         .iter()
-        .filter_map(|c| position(c).map(|(at, cid)| (at, c, cid)))
-        .max_by_key(|(at, ..)| *at)
-        .map_or("open", |(_, c, cid)| {
-            commitment_state(root, c, &cid, records)
-        })
+        .filter_map(|c| c.commitment.parse::<Cid>().ok())
+        .collect();
+    card::newest(records, &cids).map_or("open", |cid| {
+        let c = commitments
+            .iter()
+            .find(|c| c.commitment.parse::<Cid>().ok().as_ref() == Some(cid))
+            .expect("newest is one of the parsed commitments");
+        commitment_state(root, c, cid, records)
+    })
 }
 
 /// The newest commitment satisfying any of `intents`, by ledger order: the one that decides a
@@ -762,6 +763,33 @@ pub(crate) fn newest_commitment_among(
     })
 }
 
+/// The caller's half of the card fold for one commitment: acceptance as its evidence reads, and
+/// attribution to its own pinned registered actor (§6, §7.5).
+struct EvidenceJudge<'a, R: acceptance::EvidenceResources + ?Sized> {
+    root: &'a R,
+    evidence: &'a CommitmentEvidence,
+    records: &'a [(Cid, FlowRecord)],
+}
+
+impl<R: acceptance::EvidenceResources + ?Sized> card::CardJudge for EvidenceJudge<'_, R> {
+    fn accepted(&self, _: &Cid) -> bool {
+        self.evidence.acceptance == "accepted"
+    }
+    fn attributed(&self, commitment: &Cid) -> bool {
+        // A report by anyone other than the pinned claimant does not lend it the claimant's
+        // standing, even with the pin copied.
+        self.evidence.attribution.eligible
+            && self
+                .evidence
+                .attribution
+                .actor_claim
+                .as_deref()
+                .is_some_and(|pinned| {
+                    attributed_fulfilment(self.root, self.records, commitment, pinned)
+                })
+    }
+}
+
 /// One commitment's own state: `accepted`, `fulfilled` (by its own pinned registered actor, §6,
 /// §7.5), `claimed` (standing, with exactly `claim.rs` `standing_claims` semantics: Active, no
 /// event fulfils it), `discharged, unattributed` (fulfilled by anyone else), else `open`.
@@ -771,34 +799,12 @@ fn commitment_state(
     cid: &Cid,
     records: &[(Cid, FlowRecord)],
 ) -> &'static str {
-    if c.acceptance == "accepted" {
-        return "accepted";
-    }
-    // A report by anyone other than the pinned claimant does not lend it the claimant's standing,
-    // even with the pin copied.
-    if c.attribution.eligible
-        && c.attribution
-            .actor_claim
-            .as_deref()
-            .is_some_and(|pinned| attributed_fulfilment(root, records, cid, pinned))
-    {
-        return "fulfilled";
-    }
-    let discharged = records
-        .iter()
-        .any(|(_, record)| matches!(record, FlowRecord::Event(e) if e.fulfills.contains(cid)));
-    if discharged {
-        return "discharged, unattributed";
-    }
-    let active = records.iter().any(|(id, record)| {
-        matches!(record, FlowRecord::Commitment(k)
-            if id == cid && k.state == elohim_epr_rea::CommitmentState::Active)
-    });
-    if active {
-        "claimed"
-    } else {
-        "open"
-    }
+    let judge = EvidenceJudge {
+        root,
+        evidence: c,
+        records,
+    };
+    card::commitment_state(records, cid, &judge).as_str()
 }
 
 /// List every commitment but the newest as history, with its own state computed from the evidence

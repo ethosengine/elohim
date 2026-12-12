@@ -64,6 +64,7 @@
 //! back on and is the only ARK construction site of a sidecar store.
 
 pub mod actor;
+pub mod card;
 pub mod epistemic;
 pub mod error;
 pub mod external;
@@ -91,6 +92,7 @@ pub use actor::{
     ActorRecord, ActorStore, ActorWitness, AsOfBasis, MemoryActorStore, ParticipantRef,
     RecordSignature, SignatureVerifier, ROOT_COLLECTIVE_DECLARATION,
 };
+pub use card::{card_state, CardJudge, CardState, RecordsOnly};
 pub use epistemic::{
     cite_gate, classify, fold_standing, CanonizationRef, EpistemicStanding, EpistemicStatus,
     EpistemicThresholds, ReviewEvent,
