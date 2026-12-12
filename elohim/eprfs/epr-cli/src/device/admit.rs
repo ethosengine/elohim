@@ -79,6 +79,37 @@ fn parse(args: &[String]) -> Result<Asking, String> {
     Ok(asking)
 }
 
+/// The declared share, and a note when the offer could not be read: an unresolved device layout
+/// (no config directory to read it from) or an unreadable file. Either is read as nothing offered
+/// and said, never silently.
+fn declared_share(config_dir: Option<&Path>) -> (Option<Share>, Option<&'static str>) {
+    let Some(config_dir) = config_dir else {
+        return (
+            None,
+            Some(
+                "offer: the device layout could not be resolved, so the offer could not be read; \
+                 read as nothing offered (see epr device status)",
+            ),
+        );
+    };
+    match capacity::read_offer(config_dir) {
+        // Validation already refused an out-of-range share.
+        Ok(declared) => (
+            declared
+                .and_then(|declared| declared.share_per_mille)
+                .and_then(|share| Share::try_from(share).ok()),
+            None,
+        ),
+        Err(_) => (
+            None,
+            Some(
+                "offer: device-offer.json is unreadable; read as nothing offered (see epr device \
+                 status)",
+            ),
+        ),
+    }
+}
+
 /// Answer the request on this device. Exit 0 when admitted, 1 when refused.
 pub(super) fn run(args: &[String]) -> Result<ExitCode, String> {
     let asking = parse(args)?;
@@ -101,24 +132,10 @@ pub(super) fn run(args: &[String]) -> Result<ExitCode, String> {
     let chain = elohim_device_runtime::limits::sense_with(&probe);
     let device = elohim_device_runtime::limits::sense_use_with(&probe, &chain);
 
-    let (share, offer_note) = match elohim_device_runtime::layout::resolve()
+    let config_dir = elohim_device_runtime::layout::resolve()
         .ok()
-        .and_then(|layout| layout.config_dir().ok().map(Path::to_owned))
-    {
-        Some(config_dir) => match capacity::read_offer(&config_dir) {
-            Ok(declared) => (
-                declared
-                    .and_then(|declared| declared.share_per_mille)
-                    .and_then(|share| Share::try_from(share).ok()),
-                None,
-            ),
-            Err(_) => (
-                None,
-                Some("offer: device-offer.json is unreadable; read as nothing offered (see epr device status)"),
-            ),
-        },
-        None => (None, None),
-    };
+        .and_then(|layout| layout.config_dir().ok().map(Path::to_owned));
+    let (share, offer_note) = declared_share(config_dir.as_deref());
     let offer = ark_core::share::offer(&chain.governing, share);
     let in_use = InUse {
         device,
@@ -439,6 +456,37 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("limit allows"), "{text}");
+    }
+
+    #[test]
+    fn an_offer_that_cannot_be_read_is_said_and_offers_nothing() {
+        // No device layout: nothing to read the offer from, said as such.
+        let (share, note) = declared_share(None);
+        assert_eq!(share, None);
+        let note = note.expect("an unresolved layout is said");
+        assert!(
+            note.contains("device layout could not be resolved"),
+            "{note}"
+        );
+        assert!(note.contains("nothing offered"), "{note}");
+        // An unreadable file is said too.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("device-offer.json"), "garbage").unwrap();
+        let (share, note) = declared_share(Some(dir.path()));
+        assert_eq!(share, None);
+        assert!(note.unwrap().contains("unreadable"));
+        // No file is no declaration, nothing to say beyond the answer itself.
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(declared_share(Some(empty.path())), (None, None));
+        std::fs::write(
+            empty.path().join("device-offer.json"),
+            r#"{"version":1,"sharePerMille":250}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            declared_share(Some(empty.path())),
+            (Some(Share::per_mille(250).unwrap()), None)
+        );
     }
 
     #[test]
