@@ -2509,10 +2509,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-09 (station C, ethosengine): brit 0.3.22 (tag 66ce8e7392, crates published from main 97f86d339b) signs a DerivationRecord body over its exact bytes (`brit.derivation@2`) into one fast-forward ref per device, and ark admits a record only when K == computedBy (`elohim/ark/cli/src/derivation_notes.rs`, 6 vectors including an end-to-end put/read through brit-build-ref); old build notes now convert unsigned with a pointer witness. Station status unchanged: the second-device run waits on shem's pin, and reuse does not yet consult derivation notes.
-    evidence-fingerprint: sha256:ea87046e638c85eb
-    evidence-bytes: 3784
-    evidence-entries: 6
+      DELTA 2026-12-12 (F1r producer, UNWIRED): GATE_SOURCE_VIEW=on ran a committed orchestrator fixture through ark source-root, native spec and run with a poisoned outer test and no Git checkout inside the restored input. The suite reported key bytes and a changed inventory was refused. Focused gate-task, suite-list and suite-inventory tests passed 40/40. The two-device signed reuse receipt remains open.
+    evidence-fingerprint: sha256:aac7fb88003be974
+    evidence-bytes: 4189
+    evidence-entries: 7
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
