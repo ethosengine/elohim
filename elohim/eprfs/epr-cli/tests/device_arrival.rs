@@ -783,17 +783,20 @@ fn fixture_git(base: &Path, args: &[&str]) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
-/// The fixture's device becomes its person's first device: the chain root of a roster here.
-/// The device's own verb declares a share of its governing limit and its availability, and
-/// status shows the role, the share, the availability and the exact offered capacity on the
-/// capacity line: the fixture governs memory at 1 MiB, cpu at one core and pids at 500, so a
-/// share of 333 per thousand offers 349175 bytes, 333 millis and 166 pids (rounded down).
+/// The device's own verb, `epr device offer`, declares a share of its governing limit and its
+/// availability in `device-offer.json`, independent of its role, and status shows the role, the
+/// share, the availability and the exact offered capacity on the capacity line: the fixture
+/// governs memory at 1 MiB, cpu at one core and pids at 500, so a share of 333 per thousand
+/// offers 349175 bytes, 333 millis and 166 pids (rounded down). `build-role.json` is never
+/// touched by it.
 #[test]
 fn a_declared_share_shows_its_offer_on_the_capacity_line() {
     let temp = fixture();
     let base = temp.path();
     first_device(base);
     let capacity = |base: &Path| line(base, "device capacity");
+    let offer_file = base.join("device/device-offer.json");
+    let read = |path: &Path| -> Value { serde_json::from_slice(&fs::read(path).unwrap()).unwrap() };
 
     let undeclared = capacity(base);
     let detail = undeclared["detail"].as_str().unwrap().to_owned();
@@ -804,13 +807,21 @@ fn a_declared_share_shows_its_offer_on_the_capacity_line() {
     );
     assert!(detail.contains("availability undeclared"), "{detail}");
     assert_eq!(undeclared["capacity"]["sharePerMille"], Value::Null);
+    // With nothing declared, the verb prints an empty declaration and writes nothing.
+    let shown = epr(base, &["device", "offer"]);
+    assert!(shown.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&shown.stdout).unwrap(),
+        json!({"version": 1})
+    );
+    assert!(!offer_file.exists());
 
+    // An offer needs no role.
     let declared = epr(
         base,
         &[
             "device",
-            "build-role",
-            "carrier",
+            "offer",
             "--share",
             "333",
             "--availability",
@@ -822,13 +833,25 @@ fn a_declared_share_shows_its_offer_on_the_capacity_line() {
         "{}",
         String::from_utf8_lossy(&declared.stderr)
     );
-    let record: Value =
-        serde_json::from_slice(&fs::read(base.join("device/build-role.json")).unwrap()).unwrap();
     assert_eq!(
-        record,
-        json!({"version": 2, "role": "carrier", "sharePerMille": 333, "availability": "always-on"})
+        read(&offer_file),
+        json!({"version": 1, "sharePerMille": 333, "availability": "always-on"})
+    );
+    assert!(!base.join("device/build-role.json").exists());
+    let shown = epr(base, &["device", "offer"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&shown.stdout).unwrap(),
+        read(&offer_file)
     );
 
+    assert!(epr(base, &["device", "build-role", "carrier"])
+        .status
+        .success());
+    assert_eq!(
+        read(&base.join("device/build-role.json")),
+        json!({"version": 1, "role": "carrier"}),
+        "the role record is exactly what it was before an offer existed"
+    );
     let check = capacity(base);
     let detail = check["detail"].as_str().unwrap();
     assert!(detail.contains("role carrier"), "{detail}");
@@ -868,54 +891,93 @@ fn a_declared_share_shows_its_offer_on_the_capacity_line() {
     );
     assert!(!human.contains("/sys/fs/cgroup"), "{human}");
 
-    // Re-declaring the role keeps the share and availability; a declared zero offers nothing.
-    let zero = epr(
-        base,
-        &[
-            "device",
-            "build-role",
-            "neither",
-            "--share",
-            "0",
-            "--availability",
-            "sometimes-on",
-        ],
+    // A call keeps what it does not name; re-declaring the role leaves the offer alone; a
+    // declared zero offers nothing.
+    assert!(epr(base, &["device", "offer", "--share", "0"])
+        .status
+        .success());
+    assert!(epr(base, &["device", "build-role", "neither"])
+        .status
+        .success());
+    assert_eq!(
+        read(&offer_file),
+        json!({"version": 1, "sharePerMille": 0, "availability": "always-on"})
     );
-    assert!(zero.status.success());
     let detail = capacity(base)["detail"].as_str().unwrap().to_owned();
     assert!(
         detail.contains("share 0/1000; offers nothing to carried work"),
         "{detail}"
     );
-    assert!(detail.contains("· sometimes-on"), "{detail}");
-    assert!(epr(base, &["device", "build-role", "carrier"])
-        .status
-        .success());
-    let record: Value =
-        serde_json::from_slice(&fs::read(base.join("device/build-role.json")).unwrap()).unwrap();
-    assert_eq!(record["sharePerMille"], 0, "{record}");
-    assert_eq!(record["availability"], "sometimes-on", "{record}");
+    assert!(detail.contains("· always-on"), "{detail}");
 
-    // Refused on write: out of range, an unknown availability, and a share with no role yet
-    // never reach the record.
+    // Refused on write, never reaching the file: out of range, an unknown availability, and the
+    // share or availability given to build-role, which no longer takes them.
     for args in [
-        &["device", "build-role", "carrier", "--share", "1001"][..],
+        &["device", "offer", "--share", "1001"][..],
+        &["device", "offer", "--availability", "often-on"][..],
+        &["device", "build-role", "carrier", "--share", "500"][..],
         &[
             "device",
             "build-role",
             "carrier",
             "--availability",
-            "often-on",
+            "always-on",
         ][..],
     ] {
         let refused = epr(base, args);
         assert!(!refused.status.success(), "{args:?}");
     }
-    let record: Value =
-        serde_json::from_slice(&fs::read(base.join("device/build-role.json")).unwrap()).unwrap();
-    assert_eq!(record["sharePerMille"], 0, "{record}");
+    assert_eq!(read(&offer_file)["sharePerMille"], 0);
+    assert_eq!(
+        read(&base.join("device/build-role.json")),
+        json!({"version": 1, "role": "neither"})
+    );
+
+    // An unreadable offer is a degraded line with its cure, read as nothing offered, and the
+    // device still does not build because its role says so, not because of the offer.
+    fs::write(&offer_file, r#"{"version":2,"sharePerMille":500}"#).unwrap();
+    let offer_line = line(base, "device offer");
+    assert_eq!(offer_line["state"], "degraded", "{offer_line}");
+    let detail = offer_line["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("device-offer.json") && detail.contains("version 2 is unsupported"),
+        "{detail}"
+    );
+    assert!(offer_line["cure"]
+        .as_str()
+        .unwrap()
+        .starts_with("epr device offer"));
+    let check = capacity(base);
+    assert!(check["detail"]
+        .as_str()
+        .unwrap()
+        .contains("offers nothing to carried work"));
+    assert_eq!(check["capacity"]["buildRole"], "neither");
+    assert_eq!(check["capacity"]["offer"]["memoryBytes"], 0);
+    // Keeping a field of an unreadable file is refused; naming both replaces it.
+    assert!(!epr(base, &["device", "offer", "--share", "10"])
+        .status
+        .success());
+    assert!(epr(
+        base,
+        &[
+            "device",
+            "offer",
+            "--share",
+            "10",
+            "--availability",
+            "undeclared"
+        ]
+    )
+    .status
+    .success());
+    assert_eq!(
+        read(&offer_file),
+        json!({"version": 1, "sharePerMille": 10})
+    );
 }
 
+/// The fixture's device becomes its person's first device: the chain root of a roster here.
 fn first_device(base: &Path) {
     assert!(epr(base, &["device", "trust", "."]).status.success());
     fs::write(base.join("repo/README.md"), "# fixture\n").unwrap();

@@ -54,12 +54,18 @@ impl LocalBuildRole {
 /// reader. Missing, malformed, unsupported and expired records preserve the historical build
 /// fallback and are surfaced by [`LocalBuildRole::warn_if_unknown`].
 pub(crate) fn local_build_role() -> LocalBuildRole {
-    let path = match elohim_device_runtime::layout::resolve()
+    match elohim_device_runtime::layout::resolve()
         .and_then(|layout| layout.config_dir().map(Path::to_owned))
     {
-        Ok(config_dir) => crate::device::build_role_path(&config_dir),
-        Err(error) => return LocalBuildRole::Unknown(format!("unreadable: {error}")),
-    };
+        Ok(config_dir) => build_role_in(&config_dir),
+        Err(error) => LocalBuildRole::Unknown(format!("unreadable: {error}")),
+    }
+}
+
+/// The role read from `build-role.json` in `config_dir`, and nothing else there: the device's
+/// offer (`device-offer.json`) never changes whether this device builds.
+fn build_role_in(config_dir: &Path) -> LocalBuildRole {
+    let path = crate::device::build_role_path(config_dir);
     match std::fs::read(&path) {
         Ok(bytes) => build_role_from_bytes(&bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -1721,13 +1727,6 @@ mod tests {
             build_role_from_bytes(br#"{"version":1,"role":"carrier"}"#),
             LocalBuildRole::Other("carrier".into())
         );
-        // A version-2 record's share and availability do not change what `bin follow` reads.
-        assert_eq!(
-            build_role_from_bytes(
-                br#"{"version":2,"role":"carrier","sharePerMille":250,"availability":"always-on"}"#
-            ),
-            LocalBuildRole::Other("carrier".into())
-        );
         assert_eq!(
             build_role_from_bytes(
                 br#"{"version":1,"role":"builder","until":"2000-01-01T00:00:00Z"}"#
@@ -1736,9 +1735,7 @@ mod tests {
         );
         for unreadable in [
             br#"{"version":1,"role":"builder"}"#.as_slice(),
-            br#"{"version":3,"role":"neither"}"#,
-            br#"{"version":2,"role":"neither","sharePerMille":1001}"#,
-            br#"{"version":1,"role":"neither","sharePerMille":500}"#,
+            br#"{"version":2,"role":"neither"}"#,
             br#"{"version":1,"role":"neither","extra":true}"#,
             b"not json",
         ] {
@@ -1747,6 +1744,44 @@ mod tests {
                 "{}",
                 String::from_utf8_lossy(unreadable)
             );
+        }
+    }
+
+    /// Whatever `device-offer.json` holds (nothing, garbage, a future version, a valid offer), the
+    /// role `bin follow` reads is exactly the role it reads without that file.
+    #[test]
+    fn the_offer_file_never_changes_whether_this_device_builds() {
+        let roles: [Option<&[u8]>; 6] = [
+            None,
+            Some(br#"{"version":1,"role":"builder","until":"2999-01-01T00:00:00Z"}"#),
+            Some(br#"{"version":1,"role":"carrier"}"#),
+            Some(br#"{"version":1,"role":"neither"}"#),
+            Some(br#"{"version":2,"role":"neither"}"#),
+            Some(b"not json"),
+        ];
+        let offers: [&[u8]; 5] = [
+            b"garbage",
+            br#"{"version":2,"sharePerMille":500}"#,
+            br#"{"version":1,"sharePerMille":500,"availability":"always-on"}"#,
+            br#"{"version":1,"sharePerMille":5000}"#,
+            b"",
+        ];
+        for role in roles {
+            let dir = tempfile::tempdir().unwrap();
+            if let Some(bytes) = role {
+                std::fs::write(crate::device::build_role_path(dir.path()), bytes).unwrap();
+            }
+            let without = build_role_in(dir.path());
+            for offer in offers {
+                std::fs::write(dir.path().join("device-offer.json"), offer).unwrap();
+                assert_eq!(
+                    build_role_in(dir.path()),
+                    without,
+                    "role {:?} with offer {:?}",
+                    role.map(String::from_utf8_lossy),
+                    String::from_utf8_lossy(offer)
+                );
+            }
         }
     }
 

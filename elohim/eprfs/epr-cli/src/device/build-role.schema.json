@@ -1,42 +1,21 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "epr://schema/device-build-role/v2",
+  "$id": "epr://schema/device-build-role/v1",
   "title": "Device Build Role",
-  "description": "A device-local operational declaration: the build role and, from version 2, the share of the governing limit offered to carried work (parts per thousand) and availability. It is not a runtime manifest field, placement authority, or peer-visible identity claim; only the offer it yields may cross.",
+  "description": "A device-local operational declaration. It is not a runtime manifest field, placement authority, or peer-visible identity claim.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "version",
-    "role"
-  ],
+  "required": ["version", "role"],
   "properties": {
     "version": {
-      "enum": [
-        1,
-        2
-      ]
+      "const": 1
     },
     "role": {
-      "enum": [
-        "builder",
-        "carrier",
-        "neither"
-      ]
+      "enum": ["builder", "carrier", "neither"]
     },
     "until": {
       "type": "string",
       "format": "date-time"
-    },
-    "sharePerMille": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 1000
-    },
-    "availability": {
-      "enum": [
-        "always-on",
-        "sometimes-on"
-      ]
     }
   },
   "allOf": [
@@ -47,48 +26,14 @@
             "const": "builder"
           }
         },
-        "required": [
-          "role"
-        ]
+        "required": ["role"]
       },
       "then": {
-        "required": [
-          "until"
-        ]
+        "required": ["until"]
       },
       "else": {
         "not": {
-          "required": [
-            "until"
-          ]
-        }
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "version": {
-            "const": 1
-          }
-        },
-        "required": [
-          "version"
-        ]
-      },
-      "then": {
-        "not": {
-          "anyOf": [
-            {
-              "required": [
-                "sharePerMille"
-              ]
-            },
-            {
-              "required": [
-                "availability"
-              ]
-            }
-          ]
+          "required": ["until"]
         }
       }
     }
