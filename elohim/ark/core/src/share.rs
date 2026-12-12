@@ -118,7 +118,8 @@ pub struct Offer {
     pub memory_bytes: Option<Offered<u64>>,
     /// Processor time, in thousandths of a core.
     pub cpu_millis: Option<Offered<u32>>,
-    /// Process count.
+    /// Kernel tasks (processes and their threads, as `pids.max` counts them), as the request
+    /// counts them.
     pub pids: Option<Offered<u32>>,
 }
 
