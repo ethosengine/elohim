@@ -136,6 +136,8 @@ pub fn usage() -> String {
      cc compile at that -march alone or a named exception, stamped env:isa-c=<target.isa>; \
      exits 3 `unrecorded: <reason>`)\n  \
      | sysroot pack --from DIR --triple T --out FILE [--json]\n  \
+     | sysroot materialize --archive FILE --output CID --dest CACHE_DIR [--json]\n  \
+     (verify the pinned archive and print the usable floor at CACHE_DIR/sysroots/CID/root)\n  \
      | sysroot put --archive FILE [--project P] [--requires FILE.json] [--repository NAME] [--cross] [--repo ROOT] [--payload-store DIR] [--json]\n  \
      | fetch (--method FILE | --output CID) --dest PATH [--repo ROOT] [--handle H] [--transport tier|iroh-blobs] \
      [--stall S] [--total S] [--expect-output CID] [--json] \
@@ -154,7 +156,7 @@ pub fn usage() -> String {
      document is read from the payload store or a --documents DIR (files named by CID) and \
      verified against its own CID; every differing method field and ordered input line, - a, + b, \
      classed byte-affecting | key-only | unresolved with its reason, order-only moves shown as \
-     such; --fetch draws a sibling's missing input document through epr peer serve; a document \
+     such; --fetch draws missing sibling method and input documents through epr peer serve; a document \
      not held refuses naming its cure, --partial compares what is held; \
      exits 0 identical, 1 different, 3 refused/unavailable)\n  \
      | holders (--key CID | --output CID | --family CID) [--min N] [--json] [--repo ROOT] [--handle H]\n  \
@@ -1915,6 +1917,7 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
     let request = FetchRequest {
         nonce: FetchRequest::fresh_nonce(),
         inputs_only: false,
+        document: None,
         authority: authority.clone(),
         output: selection.output.clone(),
         expect_output: options.expect_output.clone(),

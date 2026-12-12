@@ -138,6 +138,8 @@ export default tseslint.config(
             '**/*.spec.ts',
             '**/*.test.ts',
             '**/*.steps.ts',
+            // This step fixture uses the TypeScript scanner to copy runtime imports.
+            '**/steps/devflow/gate-closure.seed.ts',
             // The conductor-rail module the mesh-proof script and the
             // federation-deploy steps SHARE. The `scripts/**` block below
             // already anticipates it ("Typing the rail once as a shared module

@@ -1711,19 +1711,10 @@ habits:
       - "a2o @concern:runtime-upgrade-propagation (genesis/a2o/features/delivery/runtime-upgrade-propagation.feature — Stations 1-9 RUNNABLE on holochain 0.7 (it8/it9 2026-09-04, 9/9 twice; r12 2026-09-02 8/8 on 0.6): steps/delivery/runtime-upgrade-propagation.steps.ts composes the three drivers against the household mesh; the two constitutional scenarios stay scenario-level @wip / pending)"
       - "manual chain (mesh): genesis/a2o/scripts/epr-release-package.ts (T1) → release-ceremony.ts channel create / publish / promote / revert <manifest> (T2) → GET /admin/adoption on every peer (T3/T4) → release-attestation-probe.ts EXIT=0 (T5)"
     evidence: >
-      DELTA 2026-10-05d (fleet, first read of the acceptance contract; green NOT re-earned): edge #1543 rolled alpha to 9bd46744 and
-      conductor diagnostics carries `coordinators` on both doorways, but `observed: false` and `elohim_coordinator_last_pass_timestamp_seconds`
-      0 on all seven peers 100 minutes on: storage beside an external conductor has no boot bundle, and a bundle was recorded only after an
-      apply, which the driver never sends to a peer its pre-check finds current. A sweep showing the own app already runs the bundle now
-      records it (5cc1115d4; household: matthew's kept bundle removed, a dry run alone re-recorded it). The 32 `CellMissing` hosted apps did
-      not trip `primary_not_healthy` (no such line on any peer). DNA #1484–#1486 ended `COORDSWAP: INCOMPLETE` short of eve — rc 141 from
-      `printf | head -n1` under pipefail on a report larger than a pipe buffer, then an empty reply from susan; with 3f73f504e DNA #1487
-      reached all seven: adam, matthew, jessica current; james 5, gertrude 31, susan 21, eve 51 roles `UNHEALED`, all `CellMissing`
-      (backlog gap 3, unchanged). Owed: the read after 5cc1115d4 rolls and the next driver run (`observed: true`, a bundle kept on every
-      peer); why susan answered an empty reply at ~12:40Z (storage logged `database is locked` and a closed conductor websocket at 12:26Z).
-    evidence-fingerprint: sha256:a54b03e7df83bc1c
-    evidence-bytes: 34315
-    evidence-entries: 24
+      DELTA 2026-12-12 (F5, release reader): Two native `epr flow changelog` reads of the landed searchContent delivery at `501687db3` yielded identical bytes, one fulfilled commitment and one task-report. The base-exclusive range omitted the delivery and the reader refused an unpublished tip. The acceptance-reconciliation profile passed all 5 scenarios (42 steps). Receipts are in `genesis/a2o/reports/recovery/f5-changelog/`. Publication of all four tools and separate test and publish results are still open.
+    evidence-fingerprint: sha256:1033af8ad6039ec3
+    evidence-bytes: 34824
+    evidence-entries: 25
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-09-01-runtime-artifacts-elected-content-design.md (§5 verify floors, §10 receipt chain)"
       - "arc: genesis/data/timeline/backlog/upgrade-propagation-p2p-design-arc.md (cycle-time table)"
@@ -2718,10 +2709,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-12 (F1r, the live two-device draw; no status flip, F1's tick is the steward's). shem reused a signed result that ethosengine computed. Candidate `6d83d593f8` in a clean checkout, `GATE_SOURCE_VIEW=on GATE_EVIDENCE=reuse just gate orchestrator`, shem's installed epr at the build of `42d0732ba6`: the gate printed `evidence: miss`, then `reused: green in 258 s on the sibling at 6d83d593f (signer sibling did:key:z6MkpZRh…VMZB, independence: sibling, basis: Computed (channel-claim, …))`, then `Use bafyreifmhilz2s7jyw7l75ltby7kgzffgihpcfkkhisf2zkvmd2tbf6miy (of Produce bafyreibrsotihvf6ctzrh63quvjbxa3rvhclweqmzjo6gsfn7nlbr7rn2q)`, and ran nothing. The Use record carries `measure:gate-use@1`, 257.895 wall-s and `env:produce` naming that Produce; it is in shem's untracked flow sidecar and nowhere else. Two older rows for the same closure were read first and did not bind, because their method differs. The signer binding is a channel claim: no retained membership proof was checked. The first attempt, on `ad8651966c`, ran the gate instead. A landing had left shem its own green for the same closure at `42d0732ba6`; the candidate changed a path that selects the gate, the own row was refused, and `reusableHit` stopped there without reading the sibling row at the candidate commit. Fixed with this entry: an own green refused by the selector falls through to the sibling rows, and each sibling row is judged against its own commit, so a stale row read first cannot hide one that stands (the second half is from Codex's review). Not yet shown live: a draw that needs that fall-through. Logs: `genesis/local-dev/f1r-consumer/draw-gate.log` and `draw2-gate.log` on shem.
-    evidence-fingerprint: sha256:b5935f22506eb83d
-    evidence-bytes: 57822
-    evidence-entries: 62
+      DELTA 2026-12-12 (F1r-producer). On `6d83d593f`, Ethosengine computed the orchestrator gate on projected source in a hooked push. Shem reused the signed result on a local miss. Its Use names Ethosengine's Produce and carries the same 257.895 wall-s. Both devices belong to Matthew. The linked CIDs and signer binding are recorded at F1r-producer in the native dev tooling plan.
+    evidence-fingerprint: sha256:f7543709ee6ccdea
+    evidence-bytes: 58701
+    evidence-entries: 64
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
@@ -2810,14 +2801,14 @@ habits:
     status: red
     active: false
     checks:
-      - "a2o @concern:sprint-lands-each-closure-once (genesis/a2o/features/devflow/landing-queue.feature, @act:host, every station @wip until observed): refused before any check naming the cure; intent raised first, dev-integration held < 120 s with no gate inside; a push selecting no gate still takes the landing; a rejected transfer is never marked landed; moved base rebased, refused once, re-push ff with zero gate calls and no second intent; same tree new commit not re-gated; no Change-Id lands without a chain position; interrupted landing withdraws and keeps its resume point; unreadable queue reads as the dev base; worktree candidate gated at the predicted tip; only closures whose key moved re-gated; one tiebreak; red-at-predicted green-on-dev dismisses the chain; governance change judged by the merge-base recipe and never chained behind; held lease stops the landing after its checks; sibling bytes absent ends the chain; dormant sibling never blocks; another device's row is advisory; silent sibling overridden only once effective (one silent sibling); own daemon down refused; old allow-list counts the row refused; cd genesis/a2o && pnpm exec cucumber-js --config '' --require-module tsx --require 'steps/*.ts' --require 'steps/*/*.ts' --tags '@concern:sprint-lands-each-closure-once and not @wip' features/devflow/landing-queue.feature"
+      - "a2o @concern:sprint-lands-each-closure-once (genesis/a2o/features/devflow/landing-queue.feature, @act:host, stations graduate from @wip when observed): refused before any check naming the cure; intent raised first, dev-integration held < 120 s with no gate inside; a push selecting no gate still takes the landing; a rejected transfer is never marked landed; moved base rebased, refused once, re-push ff with zero gate calls and no second intent; same tree new commit not re-gated; no Change-Id lands without a chain position; interrupted landing withdraws and keeps its resume point; unreadable queue reads as the dev base; worktree candidate gated at the predicted tip; only closures whose key moved re-gated; one tiebreak; red-at-predicted green-on-dev dismisses the chain; governance change judged by the merge-base recipe and never chained behind; held lease stops the landing after its checks; sibling bytes absent ends the chain; dormant sibling never blocks; another device's row is advisory; silent sibling overridden only once effective (one silent sibling); own daemon down refused; old allow-list counts the row refused; cd genesis/a2o && pnpm exec cucumber-js --config '' --require-module tsx --require 'steps/*.ts' --require 'steps/*/*.ts' --tags '@concern:sprint-lands-each-closure-once and not @wip' features/devflow/landing-queue.feature"
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-11d (F1 staged recovery, VMZB carrier; status unchanged, F1 unticked, the tick is the steward's): STAGED regression, healed unattended. On 18:31Z, c2cb3501a was NOT recovered (old-form brit only; epr never followed; restored by hand). 063f6a6de follows every tool from the refused one on (held_tool_watch_test 406 passed). The 22:06:24Z re-stage (pre-F1 epr bafyreielbf547w…) was back at bafyreicdvt7y… by 22:07:44Z with no hand step; the store landing at 22:07:29.8Z was at carry-root's commit. Limits: it re-chose a release already held (no build, no draw); the landing record names no invoker; the watcher printed no line for the epr follow (backlog rows 251, 252). Receipt genesis/a2o/reports/recovery/f1-staged-recovery-20261211-b/. Reviewer shem: met as STAGED.
-    evidence-fingerprint: sha256:66bbcdc9d185aa4e
-    evidence-bytes: 88804
-    evidence-entries: 81
+      DELTA 2026-12-12 (F3, reading a populated queue). The dev hook on `1f4408994` exceeded its one-MiB subprocess limit. The native view contained 284 live intents and 1,308 settled misses in 1,262,271 bytes. The corrected reader selected against the same view and found no matching intent for this commit. Fourteen reader tests passed, including a subprocess above one MiB and an explicit refusal above the new 16-MiB limit. Evidence in the F3 worktree in `genesis/a2o/reports/recovery/f3-ordinary/native-queue-size.json` and `live-queue-select.log`.
+    evidence-fingerprint: sha256:1df7672749b0aeaf
+    evidence-bytes: 95747
+    evidence-entries: 94
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

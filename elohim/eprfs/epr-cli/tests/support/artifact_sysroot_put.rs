@@ -241,6 +241,35 @@ fn sysroot_put_then_output_fetch(with_requires: bool) {
         BlobCid::compute_bytes(&std::fs::read(&dest).unwrap()),
         output
     );
+    let cache = scratch.path().join("floor-cache");
+    let materialize = |cid: &BlobCid| {
+        b.epr(&[
+            "artifact",
+            "sysroot",
+            "materialize",
+            "--archive",
+            dest.to_str().unwrap(),
+            "--output",
+            &cid.to_string(),
+            "--dest",
+            cache.to_str().unwrap(),
+            "--json",
+        ])
+    };
+    let wrong = materialize(&BlobCid::compute_bytes(b"another floor"));
+    assert_eq!(wrong.status.code(), Some(3), "{}", text(&wrong));
+    assert!(text(&wrong).contains("expected output"));
+    assert!(!cache.exists());
+    let unpacked = materialize(&output);
+    assert!(unpacked.status.success(), "{}", text(&unpacked));
+    let floor: serde_json::Value = serde_json::from_slice(&unpacked.stdout).unwrap();
+    assert_eq!(floor["output"], output.to_string());
+    let root = cache.join("sysroots").join(output.to_string()).join("root");
+    assert_eq!(floor["root"], root.to_str().unwrap());
+    assert_eq!(
+        std::fs::read(root.join("header.h")).unwrap(),
+        b"/* content-pinned header */"
+    );
     let missing = fetch(&BlobCid::compute_bytes(b"unheld"));
     assert_eq!(missing.status.code(), Some(3));
     assert!(

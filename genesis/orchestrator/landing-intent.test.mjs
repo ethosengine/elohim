@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { findLandingIntent } from './landing-intent.mjs';
 
@@ -50,6 +51,32 @@ test('Change-Id matches when no open miss names the head', () => {
   assert.equal(fx.calls.filter(call => call.args[0] === 'peer').length, 1);
 });
 
+test('a native queue larger than one MiB can still resolve the pushed Change-Id', () => {
+  const fx = fixture();
+  const spawn = (command, args, options) => {
+    if (args[0] !== 'peer') return fx.spawn(command, args, options);
+    const projection = { intents: [intent(ONE)], misses: [], settledMisses: [] };
+    // The native projection on Ethosengine exceeded one MiB with retained settled misses.
+    const emit = `const view = ${JSON.stringify(projection)};
+      view.settledMisses = Array(18000).fill({ miss: 'bafy' + 'a'.repeat(56) });
+      process.stdout.write(JSON.stringify(view));`;
+    return spawnSync(process.execPath, ['-e', emit], { ...options, cwd: process.cwd() });
+  };
+  const found = findLandingIntent({ head: HEAD, root: process.cwd(), env: fx.env, spawn });
+  assert.equal(found.intent, ONE, found.reason);
+});
+
+test('a queue over the reader limit reports the limit and supplies no intent', () => {
+  const fx = fixture();
+  const spawn = (command, args, options) => {
+    if (args[0] !== 'peer') return fx.spawn(command, args, options);
+    assert.equal(options.maxBuffer, 16 * 1024 * 1024);
+    return { error: Object.assign(new Error('output too large'), { code: 'ENOBUFS' }) };
+  };
+  const found = findLandingIntent({ head: HEAD, root: '/checkout', env: fx.env, spawn });
+  assert.deepEqual(found, { intent: null, reason: 'intent read failed: native queue output exceeded 16777216 bytes' });
+});
+
 test('more than one candidate at the same rank is ambiguous', () => {
   const { intent: found, reason } = find({
     intents: [intent(ONE), intent(TWO)],
@@ -64,6 +91,22 @@ test('no head or Change-Id candidate returns null', () => {
   const { intent: found, reason } = find({ intents: [intent(ONE, other)] });
   assert.equal(found, null);
   assert.equal(reason, `no open intent matches pushed head or Change-Id ${CHANGE}`);
+});
+
+test('only an ordinary landing with an absent trailer gets the no-Change-Id recovery line', () => {
+  for (const [message, base, expected] of [
+    ['legacy commit', BASE, true],
+    ['legacy commit', undefined, false],
+    ['subject\n\nChange-Id: invalid', BASE, false],
+    [`subject\n\nChange-Id: ${CHANGE}\nChange-Id: I${'c'.repeat(40)}`, BASE, false],
+  ]) {
+    const fx = fixture({ message });
+    const found = findLandingIntent({ head: HEAD, base, root: '/checkout', env: fx.env, spawn: fx.spawn });
+    assert.equal(found.intent, null);
+    if (expected) assert.match(found.marker, /no Change-Id on a{12} .*git commit --amend$/);
+    else assert.equal(found.marker, undefined);
+    assert.ok(fx.calls.every(call => !['flow', 'update-ref'].includes(call.args[0])));
+  }
 });
 
 test('a timed-out intent read returns null and uses the configured bound', () => {
@@ -95,4 +138,65 @@ test('unparseable intent JSON returns null', () => {
   const { intent: found, reason } = find({ peer: '{broken' });
   assert.equal(found, null);
   assert.equal(reason, 'intent read returned unparseable JSON');
+});
+
+const BASE = 'c'.repeat(40);
+const TREE = 'd'.repeat(40);
+const BASE_TREE = 'e'.repeat(40);
+
+function prepare({ intents = [], priorRef = null, raisedState = 'live', base = BASE } = {}) {
+  const fx = fixture({ intents });
+  const calls = [];
+  const spawn = (command, args, options) => {
+    calls.push(args);
+    const ok = stdout => ({ status: 0, stdout, stderr: '' });
+    if (command === 'git') {
+      if (args[0] === 'merge-base') return ok(BASE);
+      if (args[0] === 'diff') return ok('app/change.txt\n');
+      if (args[0] === 'rev-parse' && args[1] === HEAD + '^{tree}') return ok(TREE);
+      if (args[0] === 'rev-parse' && args[1] === base + '^{tree}') return ok(BASE_TREE);
+      if (args[0] === 'show-ref') return priorRef ? ok(priorRef) : { status: 1 };
+      if (args[0] === 'update-ref') return ok('');
+    }
+    if (args[0] === 'flow') {
+      return ok(JSON.stringify({ intent: ONE, change: CHANGE, state: raisedState, appended: true }));
+    }
+    return fx.spawn(command, args, options);
+  };
+  const result = findLandingIntent({ head: HEAD, base, root: '/checkout', env: fx.env, spawn });
+  return { result, calls };
+}
+
+test('ordinary dev intent binds the checked trees and creates the resume ref by compare-and-set', () => {
+  const { result, calls } = prepare();
+  assert.equal(result.ownChange, CHANGE);
+  const raise = calls.find(args => args[0] === 'flow');
+  assert.equal(raise[raise.indexOf('--tree') + 1], TREE);
+  assert.equal(raise[raise.indexOf('--base') + 1], BASE_TREE);
+  assert.deepEqual(calls.at(-1), ['update-ref', 'refs/landing/' + CHANGE, HEAD, '0'.repeat(40)]);
+});
+
+test('a foreign matching intent remains a carrier hint without ownership', () => {
+  const { result, calls } = prepare({ intents: [intent(TWO)] });
+  assert.equal(result.intent, TWO);
+  assert.equal(result.ownChange, undefined);
+  assert.ok(calls.every(args => !['flow', 'update-ref'].includes(args[0])));
+});
+
+test('an occupied queue, another resume point, and a moved classification base each preserve the existing state', () => {
+  for (const options of [
+    { intents: [intent(TWO, 'I' + 'e'.repeat(40))] },
+    { priorRef: 'f'.repeat(40) },
+    { base: '9'.repeat(40) },
+  ]) {
+    const { result, calls } = prepare(options);
+    assert.equal(result.ownChange, undefined);
+    assert.ok(calls.every(args => !['flow', 'update-ref'].includes(args[0])));
+  }
+});
+
+test('an already settled native raise never acquires a resume ref or settlement authority', () => {
+  const { result, calls } = prepare({ raisedState: 'landed' });
+  assert.equal(result.intent, null);
+  assert.ok(calls.every(args => args[0] !== 'update-ref'));
 });

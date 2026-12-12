@@ -315,3 +315,5 @@ not trip `primary_not_healthy` (no such line on any peer). DNA #1484–#1486 end
 reached all seven: adam, matthew, jessica current; james 5, gertrude 31, susan 21, eve 51 roles `UNHEALED`, all `CellMissing`
 (backlog gap 3, unchanged). Owed: the read after 5cc1115d4 rolls and the next driver run (`observed: true`, a bundle kept on every
 peer); why susan answered an empty reply at ~12:40Z (storage logged `database is locked` and a closed conductor websocket at 12:26Z).
+
+DELTA 2026-12-12 (F5, release reader): Two native `epr flow changelog` reads of the landed searchContent delivery at `501687db3` yielded identical bytes, one fulfilled commitment and one task-report. The base-exclusive range omitted the delivery and the reader refused an unpublished tip. The acceptance-reconciliation profile passed all 5 scenarios (42 steps). Receipts are in `genesis/a2o/reports/recovery/f5-changelog/`. Publication of all four tools and separate test and publish results are still open.

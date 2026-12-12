@@ -455,13 +455,23 @@ State: landed by the artifact-store sprint, E3 in 3b266e41d and E2 in 1b76c2327 
 `RESULT.md`). The one-device failure tests the design names as this track's receipt were not
 re-read in this pass.
 
-- [ ] **F1r-producer — on a real push the gate hands ark a projected view of source trees and records `Use` and `Produce` events with quantities** (serves push-gate-pays-once)
+- [x] **F1r-producer — on a real push the gate hands ark a projected view of source trees and records `Use` and `Produce` events with quantities** (serves push-gate-pays-once)
 
-State: `gate-task.mjs` writes a `material.json` of closure metadata for `ark task spec --material`.
-It waits on A. The sibling half is done: a Task gate asks the sibling channel on a local miss
-(c031c1a4). Since 72e84ae8b every eprfs gate also records a crossed `Produce` for the `epr` and
-`bin-launch` it built, keyed by a build-input view (`elohim/eprfs/bin-build-view.json`); that is
-the release producer, and the gate task itself still keys on closure metadata.
+Previously the gate passed Ark closure metadata. Commit `c031c1a4` added the sibling lookup.
+The separate release producer at `72e84ae8b` records crossed epr and bin-launch artifacts.
+
+On 2026-12-12 Ethosengine's ordinary push of `6d83d593f8211cb69baf5f95cc3902acc4a8979c`
+ran the orchestrator against a projected source view. Ark signed a computed result and the
+gate recorded Produce `bafyreibrsotihvf6ctzrh63quvjbxa3rvhclweqmzjo6gsfn7nlbr7rn2q`
+for 257.895 wall-s. On the same clean commit, Shem reused that result with
+`independence: sibling` and `basis: Computed`. Shem's private Use
+`bafyreifmhilz2s7jyw7l75ltby7kgzffgihpcfkkhisf2zkvmd2tbf6miy` names that Produce
+and carries the same quantity. Berth notes #7508 and #7509 report the draw and the Use.
+The signer binding was a channel claim by a sibling device of the same steward.
+
+Ethosengine's producer worktree holds the signed completion, the event and peer notes in
+`genesis/a2o/reports/recovery/f1r-sibling-draw/`. Native fulfillment
+`bafyreicmo6v2eebp5i2nqorvyc76bo4gp7vjoaqryfuklxtq3gjaylycgm` records this station.
 
 - [x] **F3-probe — one landing is attempted with the forge unreachable from this device, and stops at the first step that needs the forge** (serves sprint-lands-each-closure-once)
 
@@ -485,6 +495,35 @@ All 21 scenarios of `genesis/a2o/features/devflow/landing-queue.feature` are `@w
 toward it is on dev: a `self/<name>` push is a hand-over that runs seconds checks and leaves a
 record (bd6a23772; 22.9 s measured, landed by the sibling with `independence: sibling`). It still
 travels through the forge.
+
+On 2026-12-12, Ethosengine matched its last ten successful local `dev` settlements
+(November 23 through December 11) to the Berth ledger. Each settlement had exactly one
+pre-push release in the preceding four seconds. Pairing that release with its session's
+claim gave a median hold of 11.660 s and a nearest-rank p90 of 16.201 s. Two additional
+completed holds in that interval lasted 214.898 s and 2,346.444 s. Across all twelve
+holds the p90 was 214.898 s, above the 120 s target. The individual commits, claims
+and releases are in `genesis/a2o/reports/recovery/lane-f-integration/f3-ten-landings.json`
+in Ethosengine's producer worktree.
+
+The ordinary-push scenario at line 207 of `landing-queue.feature` now reaches the real
+hook in its two-device fixture. On December 12 the fixture app gate passed in 12 s.
+Phase L then claimed the lease in 3 s and the private file remote advanced. The
+scenario failed at its first assertion about the queue. An ordinary push with a
+Change-Id searched for an existing intent and found none. F3 still needs an intent
+raised before the first gate and settled after the transfer. The command output is
+in `genesis/a2o/reports/recovery/lane-f-ready-ordinary-landing-installed.log` in
+Ethosengine's F5 worktree.
+
+On December 12 the ordinary fast-forward, both no-check examples, rejection and both
+transfer outcomes under an already-held lease passed as regular host scenarios (6 scenarios,
+59 steps). The
+push raised an own intent for the checked candidate before its gate. The observer
+read the landed commit on the private remote before recording settlement. Rejection
+kept the intent and its resume ref. The held-lease cases observed a renewal with a later expiry on the original claim.
+The transcript is `genesis/a2o/reports/recovery/f3-ordinary/six-final.log` in
+Ethosengine's F3 worktree. These cases exercised an empty queue. Predecessor
+materialization, per-project closure keys on ordinary intents and the peer-held
+compare-and-set remain open.
 
 - [ ] **F4 — carrying is the one offload path: a peer carries a job from a projected view, and `just measure` runs on that path** (serves measure-runs-on-a-peer)
 
@@ -745,9 +784,28 @@ reported (appended; the order above is unchanged):
 
 Today git ref advertisement is the first step of a landing and it needs the forge (F3-probe, rung 1).
 
-- [ ] **F3-submodules — a fresh worktree checks out submodules from objects this device or a sibling holds** (serves sprint-lands-each-closure-once)
+On 2026-12-12, Ethosengine exercised the mirror condition against a private bare file remote.
+Brit 0.3.23 accepted a fast-forward with the matching expected head using
+`brit push --ff-only --force-with-lease=refs/heads/dev:<expected> <mirror> HEAD:refs/heads/dev`.
+It refused a stale expected head and then a divergent candidate with a matching expected head.
+Both refusals left the mirror at the same commit. After the fixture merged the competing tips,
+the mirror accepted the merge and both tips were ancestors of its new head. The remaining
+transport probe must land to the signed peer head with the forge unavailable, retain concurrent
+tips across a restart, and suspend mirroring until a merge resolves them.
+The invocation log is `genesis/a2o/reports/recovery/f3-mirror/result.json` in the Ethosengine
+review worktree.
+
+- [x] **F3-submodules — a fresh worktree checks out submodules from objects this device or a sibling holds** (serves sprint-lands-each-closure-once)
 
 Pre-push refuses without submodules, and `submodule update --init` clones each from GitHub (F3-probe, rung 1b). Next unknown, named by the same session: a commit that selects an attested pin gate with the forge away.
+
+On 2026-12-12 a fresh Ethosengine worktree at `ad8651966` started with all three attested
+submodules absent. With Git restricted to the file protocol, `just dev prep` cloned from this
+device's main checkout and checked out each gitlink with `--no-fetch`. The checkouts
+matched the pins for Brit (`372a3d0c8`), Rakia (`f2c0d3c05`) and Sophia (`631f7f4b8`).
+Preflight passed its submodule and pin checks and found the push hook executable.
+The registered actor's fulfilment is `bafyreidpat5ok2awe54xztcmdjbhnnkttbjrcrim2ipzbpghxaefkb3czm`.
+The pin comparison and command output are in `genesis/a2o/reports/recovery/f3-local-pins/`.
 
 - [ ] **F6-standing-local — an agent's standing is readable on a device that runs no storage node (from its fold or a sibling's), or the refusal names the node it needs** (serves build-earns-reach-by-attestation)
 

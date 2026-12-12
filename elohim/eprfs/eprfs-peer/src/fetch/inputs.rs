@@ -3,24 +3,24 @@
 
 use super::*;
 
-/// Store the exact input document, refusing bytes that do not name the key's input CID.
+/// Store the exact key document after verifying its expected CID.
 ///
 /// # Errors
 /// A channel error on a CID mismatch or a store failure.
-pub async fn put_input_document<S: EprfsStorage + ?Sized>(
+pub async fn put_key_document<S: EprfsStorage + ?Sized>(
     store: &S,
-    input: &BlobCid,
+    document: &BlobCid,
     bytes: Bytes,
 ) -> Result<BlobCid, PeerError> {
     let failed = |reason| PeerError::ChannelTree { reason };
-    if !input.verifies(&bytes) {
-        return Err(failed("input document CID mismatch".into()));
+    if !document.verifies(&bytes) {
+        return Err(failed("key document CID mismatch".into()));
     }
     store
-        .put_blob_verified(input, bytes)
+        .put_blob_verified(document, bytes)
         .await
         .map_err(|e| failed(e.to_string()))?;
-    Ok(input.clone())
+    Ok(document.clone())
 }
 
 /// Fetch the input document for a recorded key, verifying its manifest and then its bytes.
@@ -36,6 +36,27 @@ pub async fn fetch_input_document(
     holders: &[Holder],
     budget: &FetchBudget,
 ) -> Result<Bytes, FetchGap> {
+    fetch_key_document(endpoint, key, key.input.cid(), output, holders, budget).await
+}
+
+/// Read one document named by the derivation key under its artifact's grant.
+/// Method reads also verify the descriptor against the manifest. Neither arm installs the artifact.
+///
+/// # Errors
+/// A fetch gap when the document is outside the key, unavailable or invalid.
+pub(crate) async fn fetch_key_document(
+    endpoint: &Endpoint,
+    key: &DerivationKey,
+    document: &BlobCid,
+    output: &BlobCid,
+    holders: &[Holder],
+    budget: &FetchBudget,
+) -> Result<Bytes, FetchGap> {
+    if document != key.input.cid() && document != &key.method {
+        return Err(FetchGap::ManifestRejected {
+            reason: "document is outside the derivation key".into(),
+        });
+    }
     let progress = Progress::default();
     let bounds = Bounds {
         budget,
@@ -52,6 +73,19 @@ pub async fn fetch_input_document(
     )
     .await?;
     let holder = &holders[accepted.holder];
+    if document == &key.method {
+        let result = fetch_method(
+            &accepted.connection,
+            &accepted.cid,
+            &accepted.manifest,
+            &bounds,
+            relay_only(&holder.addr),
+        )
+        .await
+        .map_err(|reason| FetchGap::ManifestRejected { reason });
+        accepted.connection.close(VarInt::from_u32(0), b"");
+        return result;
+    }
     let input = key.input.cid();
     let request = TierRequest::Record {
         artifact: output.clone(),

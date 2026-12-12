@@ -971,8 +971,8 @@ phase_l_agent_override_wait() {
   done
 }
 
-phase_l_agent_end() { # what happened (the settle line's middle); runs once
-  local out released=ok
+phase_l_agent_end() { # what happened, optional confirmed landing; runs once
+  local out released=ok held_s released_at
   [ -z "$PHASE_L_ENDED" ] || return 0
   PHASE_L_ENDED=1
   if [ -n "$PHASE_L_NOT_HELD" ]; then
@@ -982,8 +982,11 @@ phase_l_agent_end() { # what happened (the settle line's middle); runs once
       --expected-claimed-at "$PHASE_L_CA" 2>&1) || released="failed:${out//$'\n'/ }"
   fi
   "$PHASE_L_TIMEOUT" -k "$PHASE_L_KILL_S" 10 "$BERTH_BIN" unmoor --session "$ELOHIM_SESSION_ID" >/dev/null 2>&1
-  printf '%s %s held=%ss released=%s\n' "$(phase_l_rfc3339 "$(date +%s)")" "$1" \
-    "$(($(date +%s) - ${PHASE_L_HELD_FROM:-$(date +%s)}))" "$released"
+  released_at=$(date +%s)
+  held_s=$((released_at - ${PHASE_L_HELD_FROM:-released_at}))
+  [ "${2:-}" != landed ] || phase_l_record_landed_intent
+  printf '%s %s held=%ss released=%s\n' "$(phase_l_rfc3339 "$released_at")" "$1" \
+    "$held_s" "$released"
   # Before a hand-over the hook still reads the verdict from this directory and removes it itself.
   [ -z "$PHASE_L_SHA" ] || rm -rf "$PHASE_L_AGENT_DIR"
   [ -z "$PHASE_L_WATCHDOG" ] || kill "$PHASE_L_WATCHDOG" 2>/dev/null
@@ -1147,6 +1150,12 @@ phase_l_agent_renew_why() {
 # The settle line. landed only on an answer that holds the landing sha; did-not-land only on an
 # answer that holds another sha after the pusher is known to have exited; anything else is
 # unconfirmed with its reason (remote-unreadable, push-still-running[:why], …).
+phase_l_record_landed_intent() {
+  [ -n "${LANDING_OWN_CHANGE:-}" ] && [ "$PHASE_L_TARGET" = dev ] && [ "$PHASE_L_SHA" = "$LIVE_DEV_SHA" ] || return 0
+  node "$HOOK_WORK_TREE/genesis/orchestrator/landing-intent.mjs" --head "$PHASE_L_SHA" \
+    --root "$HOOK_WORK_TREE" --settle "$GATE_LANDING_INTENT" --change "$LANDING_OWN_CHANGE" >&2
+}
+
 phase_l_agent_settle() { # "tool=… [wait=…]", exited | reason-when-not-landed
   local result reason=""
   if phase_l_agent_read_remote "${PHASE_L_READ_TRIES:-3}"; then
@@ -1161,7 +1170,7 @@ phase_l_agent_settle() { # "tool=… [wait=…]", exited | reason-when-not-lande
     result=unconfirmed reason=remote-unreadable
     [ "$2" = exited ] || reason="$2,remote-unreadable"
   fi
-  phase_l_agent_end "settle $PHASE_L_SHA $result $PHASE_L_TARGET=${PHASE_L_REMOTE_SHA:0:12} $1${reason:+ reason=$reason}"
+  phase_l_agent_end "settle $PHASE_L_SHA $result $PHASE_L_TARGET=${PHASE_L_REMOTE_SHA:0:12} $1${reason:+ reason=$reason}" "$result"
 }
 
 # No pushing process was identified, so no exit can say when the transfer ended. Read the remote every
@@ -1175,7 +1184,7 @@ phase_l_agent_observe() { # limit
     now=$(date +%s)
     [ "$now" -lt "$1" ] || break
     if phase_l_agent_read_remote 1 && phase_l_agent_landed "$PHASE_L_REMOTE_SHA"; then
-      phase_l_agent_end "settle $PHASE_L_SHA landed $PHASE_L_TARGET=${PHASE_L_REMOTE_SHA:0:12} tool=unknown wait=observed"
+      phase_l_agent_end "settle $PHASE_L_SHA landed $PHASE_L_TARGET=${PHASE_L_REMOTE_SHA:0:12} tool=unknown wait=observed" landed
       return
     fi
     now=$(date +%s)
@@ -1484,9 +1493,39 @@ phase_l_pusher() {
   echo "[pre-push] Phase L: no git or brit push found among this hook's ancestors; the landing agent renews the lease and waits until $PHASE_L_REMOTE's ${PHASE_L_LAND_TARGET:-dev} reads ${PHASE_L_LAND_SHA:0:12}, at most ${PHASE_L_LIMIT_S:-3600}s, and never records did-not-land" >&2
 }
 
+# With a hand-held lease no landing agent owns its release. Observe the same remote ref
+# in a detached reader so the pusher can transfer and the session retains its lease.
+phase_l_observe_kept_intent() {
+  local PHASE_L_TARGET=dev PHASE_L_SHA="$LIVE_DEV_SHA" PHASE_L_KILL_S="${PHASE_L_KILL_S:-5}"
+  local PHASE_L_TIMEOUT PHASE_L_DEADLINE
+  PHASE_L_TIMEOUT=$(command -v gnutimeout || command -v gtimeout || command -v timeout)
+  PHASE_L_DEADLINE=$(($(date +%s) + ${PHASE_L_LIMIT_S:-3600}))
+  local tries=1
+  while phase_l_agent_bound 1 >/dev/null; do
+    if [ -n "$PHASE_L_PUSH_PID" ]; then
+      if phase_l_alive "$PHASE_L_PUSH_PID" "$PHASE_L_PUSH_START"; then
+        sleep 1
+        continue
+      fi
+      tries=${PHASE_L_READ_TRIES:-3}
+    fi
+    if phase_l_agent_read_remote "$tries" && phase_l_agent_landed "$PHASE_L_REMOTE_SHA"; then
+      phase_l_record_landed_intent
+      return
+    fi
+    [ -z "$PHASE_L_PUSH_PID" ] || break
+    sleep "${BERTH_PREPUSH_OBSERVE_S:-2}"
+  done
+  echo "[pre-push] intent $GATE_LANDING_INTENT still open: could not confirm $LIVE_DEV_SHA on remote dev"
+}
+
 phase_l_handoff() {
   if [ -n "$PHASE_L_KEPT" ]; then
     PHASE_L_DONE=kept
+    if [ -n "$LANDING_OWN_CHANGE" ] && [ "$PHASE_L_LAND_TARGET" = dev ] && [ "$PHASE_L_LAND_SHA" = "$LIVE_DEV_SHA" ]; then
+      phase_l_pusher
+      phase_l_observe_kept_intent </dev/null >>"$PHASE_L_LOG" 2>&1 &
+    fi
     echo "[pre-push] Phase L: landing ${PHASE_L_LAND_SHA:0:12} on ${PHASE_L_BASE:0:12} as a fast-forward; dev-integration stays held by this session"
     return 0
   fi
@@ -1656,25 +1695,26 @@ HOOK_ON_EXIT="phase_l_on_exit $HOOK_ON_EXIT"
 # before any check so the live run can open first; GATE_COMMIT below is derived the same way.
 LIVE_SHA=""
 LIVE_DEV_SHA=""
+LIVE_DEV_BASE=""
+LANDING_OWN_CHANGE=""
 LIVE_TARGETS=""
 LIVE_REF="" # the destination ref the run is judged by, so a sibling's subscription can match it
 for PUSH_LINE in "${PUSH_LINES[@]}"; do
-  read -r _ L_SHA L_REF _ <<<"$PUSH_LINE"
+  read -r _ L_SHA L_REF L_BASE <<<"$PUSH_LINE"
   is_notes_ref "$L_REF" && continue # reported once, by the change-detection loop below
   [ "$L_SHA" = "$ZERO_SHA" ] && continue
   LIVE_TARGETS="${LIVE_TARGETS:+$LIVE_TARGETS }$L_REF"
   LIVE_SHA="$L_SHA"
   [ -n "$LIVE_DEV_SHA" ] || LIVE_REF="$L_REF"
-  [ "$L_REF" = refs/heads/dev ] && LIVE_DEV_SHA="$L_SHA"
+  if [ "$L_REF" = refs/heads/dev ]; then LIVE_DEV_SHA="$L_SHA"; LIVE_DEV_BASE="$L_BASE"; fi
 done
 LIVE_SHA="${LIVE_DEV_SHA:-$LIVE_SHA}"
 
-# A dev lander carries the hand-over's native intent into every project gate. The lookup is one
-# bounded, read-only device-head call; absence or failure is advisory and leaves each gate to run
-# here. Main and self/* pushes do not consume landing intents.
+# Only the tuple returned by ordinary intent preparation can be settled by the landing agent.
+# An explicitly supplied intent or a sibling hand-over is a carrier hint only.
 if [ -n "$LIVE_DEV_SHA" ] && [ "${LANDING_INTENT:-on}" != off ] && [ -z "${GATE_LANDING_INTENT+x}" ]; then
-  GATE_LANDING_INTENT=$(node genesis/orchestrator/landing-intent.mjs \
-    --head "$LIVE_DEV_SHA" --root "$HOOK_WORK_TREE")
+  read -r GATE_LANDING_INTENT LANDING_OWN_CHANGE < <(node genesis/orchestrator/landing-intent.mjs \
+    --head "$LIVE_DEV_SHA" --root "$HOOK_WORK_TREE" --base "$LIVE_DEV_BASE")
   [ -z "$GATE_LANDING_INTENT" ] || export GATE_LANDING_INTENT
 fi
 
