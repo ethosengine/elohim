@@ -183,8 +183,19 @@ test('a foreign matching intent remains a carrier hint without ownership', () =>
   assert.ok(calls.every(args => !['flow', 'update-ref'].includes(args[0])));
 });
 
-test('an occupied queue, another resume point, and a moved classification base each preserve the existing state', () => {
+test('an intent on an older base does not precede an ordinary push on current dev', () => {
+  const older = { ...intent(TWO, 'I' + 'e'.repeat(40)), base: 'f'.repeat(40) };
+  const { result, calls } = prepare({ intents: [older] });
+  assert.equal(result.ownChange, CHANGE, result.reason);
+  const raise = calls.find(args => args[0] === 'flow');
+  assert.equal(raise[raise.indexOf('--base') + 1], BASE_TREE);
+  assert.equal(raise[raise.indexOf('--chain-len') + 1], '0');
+  assert.deepEqual(calls.at(-1), ['update-ref', 'refs/landing/' + CHANGE, HEAD, '0'.repeat(40)]);
+});
+
+test('a possible predecessor, another resume point, and a moved classification base each preserve the existing state', () => {
   for (const options of [
+    { intents: [{ ...intent(TWO, 'I' + 'e'.repeat(40)), base: BASE_TREE }] },
     { intents: [intent(TWO, 'I' + 'e'.repeat(40))] },
     { priorRef: 'f'.repeat(40) },
     { base: '9'.repeat(40) },

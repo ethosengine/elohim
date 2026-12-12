@@ -70,7 +70,7 @@ function checked(spawn, command, args, context) {
 
 // Only announce the base actually checked. A queued predecessor needs its tree materialized
 // before a gate could attest it. Existing hand-over hints may still be carried in that case.
-function prepareOrdinary({ change, head, base, existing, liveCount, siblingView, epr, store, spawn, context }) {
+function prepareOrdinary({ change, head, base, existing, liveRows, siblingView, epr, store, spawn, context }) {
   if (!OID.test(head) || !OID.test(base) || /^0+$/.test(base)) return { intent: null, reason: 'dev base unavailable' };
   const { root } = context;
   const git = args => checked(spawn, 'git', args, context);
@@ -85,7 +85,9 @@ function prepareOrdinary({ change, head, base, existing, liveCount, siblingView,
       existing.chainLen !== 0 || existing.moved || Object.keys(existing.closures ?? {}).length)) {
     return { intent: existing.intent, reason: 'carrying existing intent without settling it' };
   }
-  if (!existing && liveCount !== 0) {
+  // The first predecessor must start on the advertised dev tree. An unreadable base
+  // leaves that question open, so keep the existing conservative response for it.
+  if (!existing && liveRows.some(row => !OID.test(row.base) || row.base === baseTree)) {
     return { intent: null, reason: 'live queue requires a predecessor decision' };
   }
 
@@ -180,12 +182,13 @@ export function findLandingIntent({ head, root, base, env = process.env, spawn =
       return result;
     }
 
-    const byChange = uniqueIntents([...live.values()]
+    const liveRows = [...live.values()];
+    const byChange = uniqueIntents(liveRows
       .filter(row => row.change === change.id)
       .map(row => row.intent));
     if (base && (byChange.length === 0 || (byChange.length === 1 && live.get(byChange[0]).own))) {
       return prepareOrdinary({ change: change.id, head, base, existing: live.get(byChange[0]),
-        liveCount: live.size, siblingView: output.siblingsRead, epr, store, spawn,
+        liveRows, siblingView: output.siblingsRead, epr, store, spawn,
         context: { root, env, timeout } });
     }
     if (byChange.length === 1) {
