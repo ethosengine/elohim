@@ -1761,6 +1761,90 @@ test('a typed row this workspace itself signed is never a sibling verdict, and n
   assert.deepEqual(asked, [typedGreen]);
 });
 
+// The live draw of 2026-12-12: shem held its own green for the closure at 42d0732ba, the
+// candidate ad8651966 changed a path that selects the gate, and ethosengine's signed row sat at
+// ad8651966 itself. The own refusal ended the decision and the sibling row was never read.
+test('an own green refused by the selector does not hide a sibling green at this commit', () => {
+  const asked = [];
+  const selectorCheck = commit => {
+    asked.push(commit);
+    return commit === greenRow.commit
+      ? { ok: false, message: 'changed since attested commit and selects this gate: a/path' }
+      : { ok: true };
+  };
+  assert.deepEqual(reusableHit({ ...cleanEvidence, key: 'closure', project: project.name }, {
+    ...reuseContext, selectorCheck, candidates: [typedGreen], admitCandidate: () => true,
+    bindDerivation: row => computedBinding(row, expectedPair),
+  }), { reuse: true, row: typedGreen, independence: 'sibling', basis: 'computed' });
+  assert.deepEqual(asked, [greenRow.commit, typedGreen.commit], 'each row is checked against its own commit');
+  asked.length = 0;
+  assert.deepEqual(reusableHit({ ...cleanEvidence, key: 'closure', project: project.name }, {
+    ...reuseContext, selectorCheck, candidates: [siblingGreen], admitCandidate: () => true,
+  }), { reuse: true, row: siblingGreen, independence: 'sibling' }, 'a legacy sibling row keeps its own decision');
+});
+
+// Codex's review of the fix above: `epr peer verdicts` returns rows in store order, so an older
+// sibling row for the same closure can be read before the one at this commit.
+test('a sibling row refused by the selector does not hide a later sibling row that stands', () => {
+  const stale = { ...typedGreen, commit: 'stalecommit1', derivation: { ...typedGreen.derivation, produce: 'bafyreistale', result: { ...typedGreen.derivation.result, commit: 'stalecommit1' } } };
+  const asked = [];
+  const selectorCheck = commit => {
+    asked.push(commit);
+    return commit === typedGreen.commit ? { ok: true } : { ok: false, message: `changed since ${commit}` };
+  };
+  const context = { ...reuseContext, selectorCheck, admitCandidate: () => true, bindDerivation: row => computedBinding(row, expectedPair) };
+  assert.deepEqual(reusableHit(typedSiblingEvidence, { ...context, candidates: [stale, typedGreen] }),
+    { reuse: true, row: typedGreen, independence: 'sibling', basis: 'computed' });
+  assert.deepEqual(asked, ['stalecommit1', typedGreen.commit]);
+  const staleLegacy = { ...siblingGreen, commit: 'stalecommit1' };
+  const headLegacy = { ...siblingGreen, commit: typedGreen.commit };
+  assert.deepEqual(reusableHit(typedSiblingEvidence, { ...context, candidates: [staleLegacy, headLegacy] }),
+    { reuse: true, row: headLegacy, independence: 'sibling' });
+  assert.deepEqual(reusableHit(typedSiblingEvidence, { ...context, candidates: [stale, headLegacy] }),
+    { reuse: true, row: headLegacy, independence: 'sibling' }, 'a legacy row at this commit stands when the typed row is stale');
+  asked.length = 0;
+  assert.deepEqual(reusableHit(typedSiblingEvidence, { ...context, candidates: [stale, staleLegacy] }),
+    { reuse: false, why: 'changed since stalecommit1' }, 'when none stands the first selector reason is the answer');
+  assert.deepEqual(asked, ['stalecommit1'], 'one commit is asked about once');
+  const red = { ...stale, success: false };
+  assert.deepEqual(reusableHit(typedSiblingEvidence, { ...context, selectorCheck: unexpectedSelector, candidates: [red, typedGreen] }),
+    { reuse: false, why: 'sibling verdict is red' });
+  const refusedRow = { ...siblingGreen, commit: 'stalecommit1', derivationRefused: 'bad signature' };
+  assert.deepEqual(reusableHit(typedSiblingEvidence, { ...context, selectorCheck: unexpectedSelector, candidates: [refusedRow, typedGreen] }),
+    { reuse: false, why: 'sibling derivation refused: bad signature' });
+});
+
+test('an own green the selector accepts is reused, and no sibling row is asked about', () => {
+  assert.deepEqual(reusableHit({ ...cleanEvidence, key: 'closure', project: project.name }, {
+    ...reuseContext, candidates: [typedGreen], admitCandidate: () => true,
+    bindDerivation: () => { throw new Error('the own green stands; no sibling row is bound'); },
+  }), { reuse: true, row: greenRow });
+});
+
+test('an own green refused by the selector keeps its reason when no sibling verdict stands in', () => {
+  const ownWhy = 'changed since attested commit and selects this gate: a/path';
+  const base = { ...cleanEvidence, key: 'closure', project: project.name };
+  const ownRefused = commit => (commit === greenRow.commit ? { ok: false, message: ownWhy } : { ok: true });
+  assert.deepEqual(reusableHit(base, {
+    ...reuseContext, selectorCheck: ownRefused, candidates: [siblingGreen], admitCandidate: () => false,
+  }), { reuse: false, why: ownWhy }, 'an unadmitted sibling is no sibling');
+  assert.deepEqual(reusableHit(base, {
+    ...reuseContext, candidates: [siblingGreen], admitCandidate: () => true,
+    selectorCheck: commit => (commit === greenRow.commit ? { ok: false, message: ownWhy } : { ok: false, message: 'changed since sibling verdict' }),
+  }), { reuse: false, why: `${ownWhy}; no sibling verdict stands in (changed since sibling verdict)` });
+  assert.deepEqual(reusableHit(base, {
+    ...reuseContext, selectorCheck: ownRefused, candidates: [typedGreen], admitCandidate: () => true,
+    bindDerivation: row => computedBinding(row, { ...expectedPair, input: 'bafyreianother' }),
+  }).reuse, false, 'an unbound typed row is still a miss');
+  assert.deepEqual(reusableHit(base, {
+    ...reuseContext, selectorCheck: ownRefused, candidates: [withDerivation({})].map(row => ({ ...row, derivation: undefined, derivationRefused: 'bad signature' })), admitCandidate: () => true,
+  }), { reuse: false, why: `${ownWhy}; no sibling verdict stands in (sibling derivation refused: bad signature)` });
+  const red = { ...siblingGreen, success: false };
+  assert.deepEqual(reusableHit(base, {
+    ...reuseContext, selectorCheck: unexpectedSelector, candidates: [siblingGreen, red], admitCandidate: () => true,
+  }), { reuse: false, why: 'sibling verdict is red' }, 'a sibling red vetoes before either green is read');
+});
+
 test('a typed sibling red still forces a local run before any binding is asked', () => {
   assert.deepEqual(reusableHit(typedSiblingEvidence, {
     ...reuseContext, candidates: [typedGreen, { ...typedGreen, success: false }], admitCandidate: () => true,

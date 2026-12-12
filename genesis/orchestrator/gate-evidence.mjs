@@ -1239,28 +1239,49 @@ export function reusableHit(evidence, {
   const row = [...(evidence.rows || [])].sort(
     (a, b) => Date.parse(b.attestation?.builtAt || 0) - Date.parse(a.attestation?.builtAt || 0)
   )[0];
+  // This workspace's own green can sit at another commit of the same closure, with a path that
+  // selects this gate changed since. That refuses the own row only: a sibling's green is checked
+  // against its own commit below, and may be at this very commit. The own reason is the answer
+  // when no sibling verdict stands in, and leads the line when one is looked at and refused.
+  let ownWhy = null;
   if (row?.attestation?.success === true && row.attestation.agentId === selfId) {
     if (evidence.dirty !== false) return { reuse: false, why: evidence.dirty === true ? 'declared inputs dirty' : 'working tree state unknown' };
     const selected = selectorCheck(row.commit);
-    if (!selected.ok) return { reuse: false, why: selected.message };
-    return { reuse: true, row };
+    if (selected.ok) return { reuse: true, row };
+    ownWhy = selected.message;
   }
+  const refuse = why => ({ reuse: false, why: ownWhy == null ? why : `${ownWhy}; no sibling verdict stands in (${why})` });
 
   if (siblings.length === 0) {
+    if (ownWhy != null) return { reuse: false, why: ownWhy };
     if (governanceWhy) return { reuse: false, why: governanceWhy };
     if (!row) return { reuse: false, why: 'no attestation for this closure yet' };
     if (row.attestation?.success !== true) return { reuse: false, why: 'newest attestation is red' };
     return { reuse: false, why: `signer ${String(row.attestation.agentId || 'unsigned').slice(0, 12)} is not this workspace` };
   }
   if ((evidence.rows || []).some(local => local.attestation?.success === false)) {
-    return { reuse: false, why: 'local attestation is red' };
+    return refuse('local attestation is red');
   }
   if (evidence.dirty !== false) return { reuse: false, why: evidence.dirty === true ? 'declared inputs dirty' : 'working tree state unknown' };
   const refused = siblings.find(candidate => candidate.derivationRefused != null);
-  if (refused) return { reuse: false, why: `sibling derivation refused: ${refused.derivationRefused}` };
-  let candidate = null;
-  let basis = null;
+  if (refused) return refuse(`sibling derivation refused: ${refused.derivationRefused}`);
+  // Sibling rows arrive in store order, not by commit. Each is judged on its own: a typed row
+  // must be bound to this gate, and every row must pass the selector for its own commit. A row
+  // refused there does not end the search, so a stale row read first cannot hide one at this
+  // commit. Typed rows are tried before legacy ones; the first reason of each kind is kept.
   let unbound = null;
+  let unselected = null;
+  const selections = new Map();
+  const selectedAt = commit => {
+    if (!selections.has(commit)) selections.set(commit, selectorCheck(commit));
+    return selections.get(commit);
+  };
+  const stands = candidate => {
+    const selected = selectedAt(candidate.commit);
+    if (selected.ok) return true;
+    unselected ||= selected.message;
+    return false;
+  };
   for (const typed of siblings.filter(typedCandidate)) {
     let bound;
     if (ownDerivation(typed, selfId)) {
@@ -1272,18 +1293,17 @@ export function reusableHit(evidence, {
         bound = { ok: false, why: `binding unreadable (${String(error?.message || error)})` };
       }
     }
-    if (bound?.ok === true) {
-      candidate = typed;
-      basis = 'computed';
-      break;
+    if (bound?.ok !== true) {
+      unbound ||= bound?.why || 'not bound';
+      continue;
     }
-    unbound ||= bound?.why || 'not bound';
+    if (stands(typed)) return { reuse: true, row: typed, independence: 'sibling', basis: 'computed' };
   }
-  candidate ||= siblings.find(row => !typedCandidate(row)) || null;
-  if (!candidate) return { reuse: false, why: `sibling computed verdict not bound to this gate: ${unbound}` };
-  const selected = selectorCheck(candidate.commit);
-  if (!selected.ok) return { reuse: false, why: selected.message };
-  return { reuse: true, row: candidate, independence: 'sibling', ...(basis ? { basis } : {}) };
+  for (const legacy of siblings.filter(row => !typedCandidate(row))) {
+    if (stands(legacy)) return { reuse: true, row: legacy, independence: 'sibling' };
+  }
+  if (unselected != null) return refuse(unselected);
+  return refuse(`sibling computed verdict not bound to this gate: ${unbound}`);
 }
 
 /**
