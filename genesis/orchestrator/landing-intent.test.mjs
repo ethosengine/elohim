@@ -226,6 +226,21 @@ test('a selected gate without a resolvable key leaves no partial ordinary intent
   assert.ok(calls.every(args => !['flow', 'update-ref'].includes(args[0])));
 });
 
+test('a retry completes the compare-and-set interrupted after the native rebase batch', () => {
+  const keys = { app: '3'.repeat(64) };
+  const row = { ...intent(ONE), own: true, tree: TREE, base: BASE_TREE, chainLen: 0, class: '0', closures: keys,
+    rebase: { from: BASE, commit: HEAD, regatedS: 7 } };
+  const options = { intents: [row], keysFor: () => keys, projects: ['app'] };
+  const retry = prepare({ ...options, priorRef: BASE });
+  assert.equal(retry.result.ownChange, CHANGE, retry.result.reason);
+  assert.deepEqual(retry.calls.at(-1), ['update-ref', 'refs/landing/' + CHANGE, HEAD, BASE]);
+  for (const priorRef of [null, '5'.repeat(40)]) {
+    const other = prepare({ ...options, priorRef });
+    assert.equal(other.result.ownChange, undefined);
+    assert.ok(other.calls.every(args => !['flow', 'update-ref'].includes(args[0])));
+  }
+});
+
 test('an intent on an older base does not precede an ordinary push on current dev', () => {
   const older = { ...intent(TWO, 'I' + 'e'.repeat(40)), base: 'f'.repeat(40) };
   const { result, calls } = prepare({ intents: [older] });

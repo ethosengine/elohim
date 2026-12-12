@@ -83,6 +83,8 @@ export interface Fixture {
   outcomes: Partial<Record<Label, Outcome>>;
   linkBackAt?: number;
 }
+// Steps shared across devflow features use the household allocated for this scenario.
+export const scenarioHouseholds = new WeakMap<object, Fixture>();
 export const other = (label: Label): Label => (label === 'A' ? 'B' : 'A');
 export const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
 

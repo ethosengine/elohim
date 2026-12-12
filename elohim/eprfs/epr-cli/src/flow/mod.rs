@@ -1110,11 +1110,11 @@ fn run_intend(args: &[String]) -> FlowResult<ExitCode> {
         match rest[i].as_str() {
             "--change" | "--tree" | "--base" | "--class" | "--closure" | "--predicted-base"
             | "--chain-len" | "--supersedes" | "--session" | "--verified" | "--gate-s"
-            | "--misses" | "--ref" | "--miss" | "--p90" | "--wait-until" | "--land" | "--tip"
-            | "--commit" | "--landed-as" | "--regated-s" | "--withdraw" | "--why" | "--dismiss"
-            | "--capsule" | "--measures" | "--as" | "--carry" | "--release-carry" | "--project"
-            | "--valid-for" | "--carry-decision" | "--role" | "--freshness-s" | "--max-wait-s"
-            | "--grant" | "--exec-root" | "--declined" => i += 2,
+            | "--rebased-from" | "--misses" | "--ref" | "--miss" | "--p90" | "--wait-until"
+            | "--land" | "--tip" | "--commit" | "--landed-as" | "--regated-s" | "--withdraw"
+            | "--why" | "--dismiss" | "--capsule" | "--measures" | "--as" | "--carry"
+            | "--release-carry" | "--project" | "--valid-for" | "--carry-decision" | "--role"
+            | "--freshness-s" | "--max-wait-s" | "--grant" | "--exec-root" | "--declined" => i += 2,
             other => {
                 return Err(FlowError::InvalidArguments(format!(
                     "unknown intend argument `{other}`{}",
@@ -1131,6 +1131,7 @@ fn run_intend(args: &[String]) -> FlowResult<ExitCode> {
                             "--supersedes",
                             "--session",
                             "--verified",
+                            "--rebased-from",
                             "--gate-s",
                             "--misses",
                             "--ref",
@@ -1221,6 +1222,9 @@ fn run_intend(args: &[String]) -> FlowResult<ExitCode> {
                 "--predicted-base",
                 "--chain-len",
                 "--supersedes",
+                "--rebased-from",
+                "--commit",
+                "--regated-s",
                 "--session",
                 "--measures",
                 "--as",
@@ -1305,11 +1309,17 @@ fn run_intend(args: &[String]) -> FlowResult<ExitCode> {
             chain_len: parse_u64("--chain-len")?,
             supersedes: supersedes.as_deref(),
             session: session.as_deref(),
+            rebase: intend::VerifiedRebase::parse(
+                take_opt(&rest, "--rebased-from")?,
+                commit,
+                parse_u64("--regated-s")?,
+            )?,
         })
     } else if let Some(intent) = verified_intent.as_deref() {
         intend::IntendMode::Verified(intend::VerifiedRequest {
             intent,
             gate_s: parse_u64("--gate-s")?,
+            rebase: None,
         })
     } else if let Some(intent) = misses_intent.as_deref() {
         intend::IntendMode::Misses(intend::MissesRequest {

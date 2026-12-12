@@ -164,7 +164,7 @@ export function seedGateClosure(
   mkdirSync(join(seed, 'app'), { recursive: true });
   writeFileSync(
     join(seed, 'app/justfile'),
-    `gate:\n    printf '%s %s %s\\n' "$(date +%s%N)" "$(git rev-parse HEAD:app)" "$PWD" >> "$(git rev-parse --path-format=absolute --git-common-dir)/gate-calls.log"\n    test ! -e left.txt -o ! -e right.txt\n`
+    `gate:\n    printf '%s %s %s\\n' "$(date +%s%N)" "$(git rev-parse HEAD:app)" "$PWD" >> "$(git rev-parse --path-format=absolute --git-common-dir)/gate-calls.log"\n    if [ "\${FIXTURE_TIMED_APP_CHECK:-0}" = 1 ]; then sleep 1; fi\n    test ! -e left.txt -o ! -e right.txt\n`
   );
   writeFileSync(join(seed, 'app/README.md'), '# fixture app\n');
   writeFileSync(
@@ -197,6 +197,7 @@ process.stdout.write(JSON.stringify({ fingerprints: [{ step, fingerprint: git.st
 `;
 
 const BUILD_REF_STUB = String.raw`#!/usr/bin/env node
+import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -214,13 +215,17 @@ if (args[0] === 'signer') {
   process.stdout.write(JSON.stringify({ agentId }));
 } else if (args[0] === 'build' && args[1] === 'put') {
   const row = { step: value('--step'), commit: value('--commit'), inputsHash: value('--inputs-hash'), success: value('--success') === 'true', agentId, builtAt: new Date().toISOString() };
+  if (args.includes('--output-json')) {
+    const digest = createHash('sha256').update(value('--output-json')).digest();
+    row.outputCid = [1, 0x55, 0x12, digest.length, ...digest];
+  }
   appendFileSync(log, JSON.stringify(row) + '\n');
   process.stdout.write(JSON.stringify({ agentId }));
 } else if (args[0] === 'build' && args[1] === 'get') {
   const row = rows().filter(row => row.step === value('--step') && row.commit === value('--commit')).pop();
-  if (row) process.stdout.write(JSON.stringify({ inputsHash: row.inputsHash, success: row.success, agentId: row.agentId, builtAt: row.builtAt }));
+  if (row) process.stdout.write(JSON.stringify({ inputsHash: row.inputsHash, success: row.success, agentId: row.agentId, builtAt: row.builtAt, outputCid: row.outputCid }));
 } else if (args[0] === 'build' && args[1] === 'find') {
-  const found = rows().filter(row => row.step === value('--step') && row.inputsHash === value('--inputs-hash')).map(row => ({ commit: row.commit, attestation: { success: row.success, agentId: row.agentId, builtAt: row.builtAt } }));
+  const found = rows().filter(row => row.step === value('--step') && row.inputsHash === value('--inputs-hash')).map(row => ({ commit: row.commit, attestation: { success: row.success, agentId: row.agentId, builtAt: row.builtAt, outputCid: row.outputCid } }));
   process.stdout.write(JSON.stringify(found));
 } else process.exit(2);
 `;

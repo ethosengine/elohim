@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import {
+  chmodSync,
+  existsSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { After, Before, Given, Then, When } from '@cucumber/cucumber';
@@ -17,6 +25,7 @@ import {
   peerStatus,
   repository,
   runSync,
+  scenarioHouseholds,
   sleep,
   spawnTracked,
   startDaemon,
@@ -60,7 +69,8 @@ interface State {
   pushed?: string;
   baseBefore?: string;
   intent?: string;
-  priorAtoms?: number;
+  rebasedIntent?: string;
+  rebasedCommit?: string;
   faultEnv?: Record<string, string>;
   flowStoreAside?: string;
   worktrees: Record<string, string>;
@@ -194,6 +204,7 @@ Before({ tags: LOCAL_TAG }, async function (scenario) {
   )) as { MARKERS: Record<string, Marker> });
   checkEpr();
   const f = await landingHousehold();
+  scenarioHouseholds.set(this, f);
   states.set(this, {
     f,
     cwd: f.devices.A.repo,
@@ -211,6 +222,14 @@ After({ tags: LOCAL_TAG }, async function () {
   const s = states.get(this);
   if (!s) return;
   if (s.pending) {
+    if (s.heldClaim && holds(device(s, 'A'), s.heldClaim.resource, s.heldClaim.session)) {
+      await berth(device(s, 'A'), [
+        'release',
+        s.heldClaim.resource,
+        '--session',
+        s.heldClaim.session,
+      ]);
+    }
     s.last = await s.pending.outcome;
     s.pending = undefined;
   }
@@ -269,7 +288,35 @@ When(
     const label = session === 'codex-1' ? 'B' : 'A';
     const cwd = device(s, label).repo;
     stageChange(s, label, cwd, path);
-    await runPush(s, label, cwd, session);
+    if (!s.heldClaim || s.heldClaim.session === session) {
+      await runPush(s, label, cwd, session);
+      return;
+    }
+    startPush(s, label, cwd, session);
+    const pending = s.pending!;
+    // Keep the lease while the original candidate finishes its checks. A gate can
+    // print the banner over multiple stream chunks.
+    await new Promise<void>((resolve, reject) => {
+      let output = '';
+      const timer = setTimeout(
+        () => reject(new Error('original candidate did not finish its checks')),
+        90_000
+      );
+      const observe = (chunk: Buffer) => {
+        output = (output + chunk.toString()).slice(-4096);
+        if (output.includes('PRE-PUSH GATE: ALL CLEAR')) {
+          clearTimeout(timer);
+          resolve();
+        }
+      };
+      pending.child.stdout?.on('data', observe);
+      pending.child.stderr?.on('data', observe);
+      void pending.outcome.then(outcome => {
+        clearTimeout(timer);
+        reject(new Error('push exited before the base move: ' + text(outcome)));
+      });
+    });
+    s.beforeCalls = gateCalls(device(s, label)).length;
   }
 );
 
@@ -541,6 +588,13 @@ Given(
       s.faultEnv = {
         ...s.faultEnv,
         GIT_TRACE2_EVENT: join(device(s, 'A').dir, 'push-trace.jsonl'),
+        GATE_EVIDENCE: 'reuse',
+        FIXTURE_TIMED_APP_CHECK: '1',
+        // Keep an explicitly tested binary from being shadowed by the host's device head.
+        // An installed bin-launch still needs its store to resolve its executable.
+        ...(basename(realpathSync(EPR)) === 'bin-launch'
+          ? {}
+          : { EPR_STORE: join(device(s, 'A').dir, 'epr-store') }),
       };
     }
     s.heldClaim = {
@@ -573,8 +627,10 @@ When(
 
 Then(
   'the push rebases the change onto the new dev in place, checks {string} once more, and is refused with {string} the rebased commit and {string}',
-  function (_project: string, moved: string, again: string) {
+  async function (_project: string, moved: string, again: string) {
     const s = state(this);
+    await finishPush(s);
+    assert.notEqual(last(s).status, 0);
     assert.deepEqual([moved, again], ['candidate moved to', 'push again']);
     hasMarker(s, 'moved');
     assert.equal(gateCalls(device(s, 'A')).length - s.beforeCalls, 1);
@@ -619,21 +675,32 @@ Then(
   }
 );
 
+Then('on device A the original intent is superseded and the rebased intent is live', function () {
+  const s = state(this);
+  const rows = intents(device(s, 'A'), { all: true }).intents.filter(
+    row => row.change === s.intent
+  );
+  assert.equal(rows.length, 2);
+  const original = rows.find(row => row.state === 'superseded');
+  const live = rows.find(row => row.state === 'live');
+  assert.ok(original?.intent && live?.intent && live.rebase);
+  assert.equal(live.supersedes, original.intent);
+  assert.equal(live.rebase.from, s.pushed);
+  s.rebasedIntent = live.intent;
+  s.rebasedCommit = live.rebase.commit;
+});
+
 When('session {string} pushes again', async function (session: string) {
   const s = state(this);
-  s.priorAtoms = landingRows(device(s, 'A'), 'atom').length;
   await runPush(s, 'A', s.cwd, session);
 });
 
-Then(
-  "the second push finds its own intent and raises no other, and device A's queue lists the intent once",
-  function () {
-    const s = state(this);
-    assert.equal(landingRows(device(s, 'A'), 'atom').length, s.priorAtoms);
-    const rows = intents(device(s, 'A')).intents;
-    assert.equal(rows.filter(row => row.change === s.intent).length, 1);
-  }
-);
+Then('the second push lands the rebased commit and raises no third intent', function () {
+  const s = state(this);
+  assert.equal(last(s).status, 0);
+  assert.equal(remoteDev(s), s.rebasedCommit);
+  assert.equal(landingRows(device(s, 'A'), 'atom').length, 2);
+});
 
 Then('{string} is not checked again', function (project: string) {
   const s = state(this);
@@ -642,13 +709,34 @@ Then('{string} is not checked again', function (project: string) {
 });
 
 Then(
-  'device A records the intent as landed {string}, with more than {int} seconds checked again',
-  function (landedAs: string, seconds: number) {
-    const slots = landingRows(device(state(this), 'A'), 'landed').at(-1)?.record.classifiedAs ?? [];
-    assert.ok(slots.includes(`env:landed_as=${landedAs}`));
-    assert.ok(
-      slots.some(slot => slot.startsWith('env:regated_s=') && Number(slot.split('=')[1]) > seconds)
-    );
+  'device A records the rebased intent as landed {string}, with more than {int} seconds checked again',
+  async function (landedAs: string, seconds: number) {
+    const d = device(state(this), 'A');
+    await waitFor('confirmed transfer recorded', 15_000, () => landingRows(d, 'landed').length > 0);
+    const s = state(this);
+    const landed = intents(d, { all: true }).intents.find(row => row.intent === s.rebasedIntent);
+    assert.equal(landed?.state, 'landed');
+    const settlement = landed?.settled?.find(event => event.kind === 'landed');
+    assert.equal(settlement?.commit, s.rebasedCommit);
+    assert.equal(settlement?.landedAs, landedAs);
+    assert.ok(typeof settlement?.regatedS === 'number' && settlement.regatedS > seconds);
+  }
+);
+
+Then(
+  'device A records the original intent as landed {string} with {int} seconds checked again',
+  async function (kind: string, seconds: number) {
+    const s = state(this);
+    const d = device(s, 'A');
+    await waitFor('original intent settled', 15_000, () => landingRows(d, 'landed').length > 0);
+    const rows = intents(d, { all: true }).intents.filter(row => row.change === s.intent);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].state, 'landed');
+    assert.equal(rows[0].rebase?.from, s.pushed);
+    assert.equal(rows[0].rebase?.commit, remoteDev(s));
+    const slots = landingRows(d, 'landed').at(-1)?.record.classifiedAs ?? [];
+    assert.ok(slots.includes(`env:landed_as=${kind}`));
+    assert.ok(slots.includes(`env:regated_s=${seconds}`));
   }
 );
 
@@ -663,8 +751,10 @@ Then('the landed commit carries exactly one {string} line', function (prefix: st
 
 Then(
   'the push rebases the change, whose tree is the one already checked, and is refused with {string} and {string} without checking {string} again',
-  function (_moved: string, _again: string, project: string) {
+  async function (_moved: string, _again: string, project: string) {
     const s = state(this);
+    await finishPush(s);
+    assert.notEqual(last(s).status, 0);
     assert.equal(project, 'app');
     hasMarker(s, 'moved');
     assert.equal(gateCalls(device(s, 'A')).length, s.beforeCalls);

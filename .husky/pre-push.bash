@@ -1342,6 +1342,7 @@ phase_l_fetch_base() { # target, the base git sent
 
 phase_l_moved() { # target, pushed sha, the base git sent
   local new=$PHASE_L_BASE head upstream out files p rc tmp reused=0 ran=0 failed=""
+  local check_start regated_s=0
   [ "$1" = dev ] ||
     phase_l_refuse "[pre-push] REFUSED: $1 moved to ${new:0:12} since this push was prepared; rebase onto it and push again"
   phase_l_release_now moved
@@ -1368,15 +1369,17 @@ phase_l_moved() { # target, pushed sha, the base git sent
   export GATE_NARROW_BASE=ok
   tmp=$(mktemp)
   for p in ${PROJECTS-}; do
+    check_start=$SECONDS
     (cd "$HOOK_WORK_TREE" && GATE_RUN_KIND=pre-push node genesis/orchestrator/gate-runner.mjs --target "$p") 2>&1 |
       tee "$tmp"
     rc=${PIPESTATUS[0]}
     if [ "$rc" -ne 0 ]; then
       failed="$failed $p"
-    elif grep -q 'reused' "$tmp"; then
+    elif awk -v project="$p" '$1 == "[gate]" && $2 == project && $3 == "reused:" { hit = 1 } END { exit !hit }' "$tmp"; then
       reused=$((reused + 1))
     else
       ran=$((ran + 1))
+      regated_s=$((regated_s + SECONDS - check_start))
     fi
   done
   rm -f "$tmp"
@@ -1384,6 +1387,12 @@ phase_l_moved() { # target, pushed sha, the base git sent
     phase_l_refuse "[pre-push] REFUSED: candidate rebased to ${head:0:12} is red on the moved base:$failed"
   fi
   echo "[pre-push] Phase L: rebased to ${head:0:12} on ${new:0:12}: $reused reused, $ran ran"
+  if [ -n "${LANDING_OWN_CHANGE:-}" ] && [ "$2" = "$LIVE_DEV_SHA" ]; then
+    GATE_RUN_KIND=pre-push node "$HOOK_WORK_TREE/genesis/orchestrator/landing-intent.mjs" \
+      --root "$HOOK_WORK_TREE" --head "$head" --base "$new" --rebased-from "$2" \
+      --change "$LANDING_OWN_CHANGE" --prior-intent "$GATE_LANDING_INTENT" --regated-s "$regated_s" --projects "${PROJECTS:-}" ||
+      echo "[pre-push] rebased landing intent could not be confirmed; inspect its resume ref before retrying" >&2
+  fi
   echo "[pre-push] REFUSED: candidate moved to $head; push again"
   PHASE_L_DONE=moved
   exit 1

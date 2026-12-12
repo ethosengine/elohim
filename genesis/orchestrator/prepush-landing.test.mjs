@@ -48,7 +48,9 @@ esac
 const RUNNER = `import {appendFileSync} from "node:fs";import {join} from "node:path";
 const root=process.cwd();const rec=process.env.GATE_EVIDENCE_RECORD??"unset";
 appendFileSync(join(root,"events.log"),Date.now()+" gate-runner "+process.argv.slice(2).join(" ")+" GATE_COMMIT="+(process.env.GATE_COMMIT??"")+" GATE_EVIDENCE="+(process.env.GATE_EVIDENCE??"")+" RECORD="+rec+"\\n");
-if(process.env.REUSE==="1")console.log("[gate] "+(process.argv.at(-1)??"")+" reused: green");
+const project = process.argv.at(-1);
+if (process.env.REUSE === "1") console.log("[gate] "+project+" reused: green");
+else console.log("[gate] "+project+" evidence: not reused: no attestation for this closure yet");
 `;
 function cmd(c, args, o = {}) {
   const r = spawnSync(c, args, {
@@ -219,6 +221,7 @@ test("moved_base_rebases_in_place_regates_and_refuses", async (t) => {
     r.out.split("\n").some((l) => MARKERS.moved.re.test(l)),
     r.out,
   );
+  assert.match(r.out, /1 reused, 0 ran/);
   const head = sha(fx.repo),
     parent = sha(fx.repo, "HEAD^");
   assert.equal(parent, newTip);
@@ -239,6 +242,13 @@ test("moved_base_rebases_in_place_regates_and_refuses", async (t) => {
   assert.equal(again.status, 0, again.out);
   assert.equal(readFileSync(join(fx.repo, "events.log"), "utf8"), "");
   await poll(() => calls(fx).find((l) => av(l).startsWith("release ")));
+});
+test("a closure miss on a moved base counts the repeated gate", t => {
+  const fx = fixture(t);
+  advance(fx);
+  const r = push(fx, undefined, { PROJECTS: "orchestrator" });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /0 reused, 1 ran/);
 });
 test("moved_base_conflict_aborts_and_refuses", (t) => {
   const fx = fixture(t),

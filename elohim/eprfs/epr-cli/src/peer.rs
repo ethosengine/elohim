@@ -2554,6 +2554,8 @@ struct LandingIntent {
     chain_len: Option<u64>,
     predicted_base: Option<String>,
     verified_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rebase: Option<crate::flow::intend::VerifiedRebase>,
     moved: Option<bool>,
     regated_s: Option<u64>,
     session: Option<String>,
@@ -2990,6 +2992,7 @@ fn intent_from_atom(
         chain_len: None,
         predicted_base: None,
         verified_at: None,
+        rebase: None,
         moved: None,
         regated_s: None,
         session: None,
@@ -3046,6 +3049,7 @@ fn join_announcement(
         chain_len: None,
         predicted_base: None,
         verified_at: None,
+        rebase: None,
         moved: None,
         regated_s: None,
         session: None,
@@ -3071,6 +3075,7 @@ fn apply_announcement(
     row.session = env.get("session").map(|value| (*value).to_string());
     if verified {
         row.verified = true;
+        row.rebase = crate::flow::intend::VerifiedRebase::from_env(env);
         row.verified_at = env.get("verified_at").and_then(|value| unix_slot_ms(value));
     }
 }
