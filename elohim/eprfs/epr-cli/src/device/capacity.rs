@@ -656,15 +656,16 @@ fn write_atomic(
     Ok(path)
 }
 
+/// What is wrong with a record, without naming the file: each caller names it once.
 fn validate_offer(record: &DeviceOfferRecord) -> Result<(), String> {
     if record.version != 1 {
         return Err(format!(
-            "{OFFER_FILE} version {} is unsupported; expected 1",
+            "version {} is unsupported; expected 1",
             record.version
         ));
     }
     if let Some(share) = record.share_per_mille {
-        Share::try_from(share).map_err(|error| format!("{OFFER_FILE}: {error}"))?;
+        Share::try_from(share).map_err(|error| error.to_string())?;
     }
     Ok(())
 }
@@ -684,7 +685,7 @@ pub(super) fn read_offer(config_dir: &Path) -> Result<Option<DeviceOfferRecord>,
 }
 
 fn write_offer(config_dir: &Path, record: &DeviceOfferRecord) -> Result<PathBuf, String> {
-    validate_offer(record)?;
+    validate_offer(record).map_err(|error| format!("{OFFER_FILE}: {error}"))?;
     write_atomic(config_dir, OFFER_FILE, "device offer", record)
 }
 
@@ -1409,7 +1410,8 @@ mod tests {
             "garbage",
         ] {
             let error = read_offer_bytes(bytes).unwrap_err();
-            assert!(error.contains(OFFER_FILE), "{bytes}: {error}");
+            // Named once: the status line that carries it must not repeat the file.
+            assert_eq!(error.matches(OFFER_FILE).count(), 1, "{bytes}: {error}");
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(bytes) {
                 assert!(!accepts(OFFER_SCHEMA, &value), "{bytes}");
             }
@@ -1423,9 +1425,9 @@ mod tests {
             share_per_mille: Some(1001),
             availability: None,
         };
-        assert!(write_offer(dir.path(), &out_of_range)
-            .unwrap_err()
-            .contains("share 1001 is out of range"));
+        let error = write_offer(dir.path(), &out_of_range).unwrap_err();
+        assert!(error.contains("share 1001 is out of range"), "{error}");
+        assert_eq!(error.matches(OFFER_FILE).count(), 1, "{error}");
         assert!(!dir.path().join(OFFER_FILE).exists());
     }
 
