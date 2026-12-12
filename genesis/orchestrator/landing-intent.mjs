@@ -11,6 +11,8 @@ import { MARKERS } from './gate-landing-markers.mjs';
 import { deviceRoot, resolveBin } from './gate-evidence.mjs';
 
 const DEFAULT_TIMEOUT_S = 5;
+// Queue reads include the device's retained settled misses, even for a live-only query.
+const QUEUE_MAX_BYTES = 16 * 1024 * 1024;
 
 function oneLine(value, fallback) {
   return String(value ?? '').trim().split(/\r?\n/, 1)[0].trim() || fallback;
@@ -21,7 +23,7 @@ function timeoutMs(env) {
   return Math.round((Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_TIMEOUT_S) * 1000);
 }
 
-function run(spawn, command, args, { root, env, timeout }) {
+function run(spawn, command, args, { root, env, timeout, maxBuffer }) {
   let result;
   try {
     result = spawn(command, args, {
@@ -30,11 +32,15 @@ function run(spawn, command, args, { root, env, timeout }) {
       env,
       stdio: 'pipe',
       timeout,
+      ...(maxBuffer && { maxBuffer }),
     });
   } catch (error) {
     return { error: oneLine(error?.message, `${command} could not run`) };
   }
   if (result?.error) {
+    if (maxBuffer && result.error.code === 'ENOBUFS') {
+      return { error: `native queue output exceeded ${maxBuffer} bytes` };
+    }
     const timedOut = result.error.code === 'ETIMEDOUT';
     return { error: timedOut ? `timed out after ${timeout / 1000} s` : oneLine(result.error.message, `${command} could not run`) };
   }
@@ -111,7 +117,8 @@ function settleOrdinary({ root, head, change, intent, env = process.env, spawn =
   const ref = 'refs/landing/' + change;
   const git = args => checked(spawn, 'git', args, context);
   if (git(['rev-parse', '--verify', ref]) !== head) throw new Error('resume point changed');
-  const queue = JSON.parse(checked(spawn, epr, ['peer', 'intents', '--all', '--json', '--root', store], context));
+  const queue = JSON.parse(checked(spawn, epr, ['peer', 'intents', '--all', '--json', '--root', store],
+    { ...context, maxBuffer: QUEUE_MAX_BYTES }));
   const tree = git(['rev-parse', head + '^{tree}']);
   const row = queue.intents.find(r => r.intent === intent && r.own && r.change === change && r.tree === tree);
   if (queue.error || !row || !['live', 'landed'].includes(row.state)) throw new Error('own landing intent unavailable');
@@ -132,7 +139,7 @@ export function findLandingIntent({ head, root, base, env = process.env, spawn =
 
     const store = deviceRoot(root, spawn);
     const read = run(spawn, epr, ['peer', 'intents', '--json', '--root', store], {
-      root, env, timeout,
+      root, env, timeout, maxBuffer: QUEUE_MAX_BYTES,
     });
     if (read.error) return { intent: null, reason: `intent read failed: ${read.error}` };
 

@@ -2805,10 +2805,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-12 (F3, ordinary landing without a Change-Id). The existing opt-in scenario went from a missing queue diagnostic to 9 passing steps in 28.5 s. The private remote accepted the commit, the hook named the recovery command, and the device recorded zero landing intents. Evidence in the F3 worktree in `genesis/a2o/reports/recovery/f3-ordinary/no-change-id-confirmed.log`.
-    evidence-fingerprint: sha256:f0d4e3c5320151a6
-    evidence-bytes: 95198
-    evidence-entries: 93
+      DELTA 2026-12-12 (F3, reading a populated queue). The dev hook on `1f4408994` exceeded its one-MiB subprocess limit. The native view contained 284 live intents and 1,308 settled misses in 1,262,271 bytes. The corrected reader selected against the same view and found no matching intent for this commit. Fourteen reader tests passed, including a subprocess above one MiB and an explicit refusal above the new 16-MiB limit. Evidence in the F3 worktree in `genesis/a2o/reports/recovery/f3-ordinary/native-queue-size.json` and `live-queue-select.log`.
+    evidence-fingerprint: sha256:1df7672749b0aeaf
+    evidence-bytes: 95747
+    evidence-entries: 94
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

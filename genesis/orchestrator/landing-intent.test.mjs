@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { findLandingIntent } from './landing-intent.mjs';
 
@@ -48,6 +49,32 @@ test('Change-Id matches when no open miss names the head', () => {
   assert.equal(found, ONE);
   assert.equal(reason, `matched Change-Id ${CHANGE}`);
   assert.equal(fx.calls.filter(call => call.args[0] === 'peer').length, 1);
+});
+
+test('a native queue larger than one MiB can still resolve the pushed Change-Id', () => {
+  const fx = fixture();
+  const spawn = (command, args, options) => {
+    if (args[0] !== 'peer') return fx.spawn(command, args, options);
+    const projection = { intents: [intent(ONE)], misses: [], settledMisses: [] };
+    // The native projection on Ethosengine exceeded one MiB with retained settled misses.
+    const emit = `const view = ${JSON.stringify(projection)};
+      view.settledMisses = Array(18000).fill({ miss: 'bafy' + 'a'.repeat(56) });
+      process.stdout.write(JSON.stringify(view));`;
+    return spawnSync(process.execPath, ['-e', emit], { ...options, cwd: process.cwd() });
+  };
+  const found = findLandingIntent({ head: HEAD, root: process.cwd(), env: fx.env, spawn });
+  assert.equal(found.intent, ONE, found.reason);
+});
+
+test('a queue over the reader limit reports the limit and supplies no intent', () => {
+  const fx = fixture();
+  const spawn = (command, args, options) => {
+    if (args[0] !== 'peer') return fx.spawn(command, args, options);
+    assert.equal(options.maxBuffer, 16 * 1024 * 1024);
+    return { error: Object.assign(new Error('output too large'), { code: 'ENOBUFS' }) };
+  };
+  const found = findLandingIntent({ head: HEAD, root: '/checkout', env: fx.env, spawn });
+  assert.deepEqual(found, { intent: null, reason: 'intent read failed: native queue output exceeded 16777216 bytes' });
 });
 
 test('more than one candidate at the same rank is ambiguous', () => {
