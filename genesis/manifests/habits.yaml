@@ -1711,10 +1711,10 @@ habits:
       - "a2o @concern:runtime-upgrade-propagation (genesis/a2o/features/delivery/runtime-upgrade-propagation.feature — Stations 1-9 RUNNABLE on holochain 0.7 (it8/it9 2026-09-04, 9/9 twice; r12 2026-09-02 8/8 on 0.6): steps/delivery/runtime-upgrade-propagation.steps.ts composes the three drivers against the household mesh; the two constitutional scenarios stay scenario-level @wip / pending)"
       - "manual chain (mesh): genesis/a2o/scripts/epr-release-package.ts (T1) → release-ceremony.ts channel create / publish / promote / revert <manifest> (T2) → GET /admin/adoption on every peer (T3/T4) → release-attestation-probe.ts EXIT=0 (T5)"
     evidence: >
-      DELTA 2026-12-12 (F5, release reader): Two native `epr flow changelog` reads of the landed searchContent delivery at `501687db3` yielded identical bytes, one fulfilled commitment and one task-report. The base-exclusive range omitted the delivery and the reader refused an unpublished tip. The acceptance-reconciliation profile passed all 5 scenarios (42 steps). Receipts are in `genesis/a2o/reports/recovery/f5-changelog/`. Publication of all four tools and separate test and publish results are still open.
-    evidence-fingerprint: sha256:1033af8ad6039ec3
-    evidence-bytes: 34824
-    evidence-entries: 25
+      DELTA 2026-12-12 (native tooling F5). The witness codec reads the schema actions `work` and `deliver-service`, and the generated TypeScript binding exposes both. The flow store persisted and reopened the two actions with distinct CIDs and the same three wall-seconds in the regression fixture. Review tallies stay at zero for both actions. The fixture failed on the prior six-verb reader and passed with the extended vocabulary.
+    evidence-fingerprint: sha256:a7673fd8041a7b6f
+    evidence-bytes: 35254
+    evidence-entries: 26
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-09-01-runtime-artifacts-elected-content-design.md (§5 verify floors, §10 receipt chain)"
       - "arc: genesis/data/timeline/backlog/upgrade-propagation-p2p-design-arc.md (cycle-time table)"
@@ -2500,10 +2500,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-12 (F1r, ethosengine): Replaying the signed named-suite result from `fbac5e8a8` produced `bafyreibixmazygouqpmcn3fkn7khrfwctcsughr55htaunuecc7j4c22ye` for 252.564 wall-s on its output tree. A second submission returned the same event CID. The two-device check requires Shem’s linked Use.
-    evidence-fingerprint: sha256:8717765ac9cc8cd6
-    evidence-bytes: 5215
-    evidence-entries: 10
+      DELTA 2026-12-12d (F6-k1, Ethosengine). At `1e0b498aa` the four-peer serving fixture passed all 7 app-delivery scenarios and 135 steps. The dev receipt reader verified `doorway-failover/sha256:61985e9763e4771f` with brit-build-ref. Fable cleared the staged-author finding by reading the HTTP and signal paths. The broader prologue still reported an orphaned Matthew login binding and an unregistered Adam operator. Report `genesis/a2o/reports/sprint-report-household-20261212T125342Z-1e0b498a.json`. Fleet rollout and a second principal's attestation remain open.
+    evidence-fingerprint: sha256:d0c90762fc688c3f
+    evidence-bytes: 6827
+    evidence-entries: 14
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
@@ -2805,10 +2805,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-12 (F3, reading a populated queue). The dev hook on `1f4408994` exceeded its one-MiB subprocess limit. The native view contained 284 live intents and 1,308 settled misses in 1,262,271 bytes. The corrected reader selected against the same view and found no matching intent for this commit. Fourteen reader tests passed, including a subprocess above one MiB and an explicit refusal above the new 16-MiB limit. Evidence in the F3 worktree in `genesis/a2o/reports/recovery/f3-ordinary/native-queue-size.json` and `live-queue-select.log`.
-    evidence-fingerprint: sha256:1df7672749b0aeaf
-    evidence-bytes: 95747
-    evidence-entries: 94
+      DELTA 2026-12-12 (F2r, Ethosengine). The family-fetch CLI fixture drew a sibling method and queued the install under its locally reconstructed derivation key. The v2 and v3 host vectors each selected their own level in both input orders. On a clean replay of storage commit `f664a1bfb`, the real family matched but all four Shem candidates had different input roots. The command exited 3 and left the destination empty. The two-device success receipt is still open. Evidence is in `genesis/a2o/reports/recovery/f2r-family-fetch/`.
+    evidence-fingerprint: sha256:8b1e4fefbb00e8b1
+    evidence-bytes: 96279
+    evidence-entries: 95
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

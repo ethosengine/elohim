@@ -32,7 +32,7 @@ const LEVEL_IMPLICATIONS: &[(&str, &str)] = &[("osxsave", "xsave")];
 
 /// Round up to the smallest psABI level covering used level features; retain every extension
 /// outside those levels. Baseline features alone create no clause (spec §3.1 rule 4).
-pub(super) fn level_features(used: &BTreeSet<String>) -> Option<BTreeSet<String>> {
+pub(in crate::artifact) fn level_features(used: &BTreeSet<String>) -> Option<BTreeSet<String>> {
     let mut required: BTreeSet<String> = used
         .iter()
         .filter(|name| !BASELINE.contains(&name.as_str()))

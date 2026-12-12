@@ -254,3 +254,30 @@ fn provides_debug_reports_coverage_without_observed_values() {
         }
     }
 }
+
+#[test]
+fn specificity_compares_predicates_on_every_axis_and_ignores_provenance() {
+    let req = |p| Requires::try_from(vec![clause(p, ClauseSource::Declared)]).unwrap();
+    let linux = req(Predicate::Equal("linux".into()));
+    let mut with_feature = linux.clone();
+    let mut need = clause(
+        Predicate::Subset(["avx2".into()].into()),
+        ClauseSource::Extracted,
+    );
+    need.axis = AxisId("isa.x86".into());
+    with_feature.insert(need).unwrap();
+    assert!(with_feature.implies(&linux));
+    assert!(!linux.implies(&with_feature));
+    assert!(!linux.implies(&req(Predicate::Equal("darwin".into()))));
+    let floor = |line: &str, components| {
+        req(Predicate::AtLeast(host_contract::Version {
+            line: line.into(),
+            components,
+        }))
+    };
+    let a = floor("glibc", vec![2, 34]);
+    let b = floor("glibc", vec![2, 34, 0]);
+    assert!(a.implies(&b) && b.implies(&a));
+    assert!(!a.implies(&floor("glibc", vec![2, 35])));
+    assert!(!a.implies(&floor("musl", vec![1, 2])));
+}

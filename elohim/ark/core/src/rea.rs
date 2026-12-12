@@ -1,7 +1,7 @@
 //! Projections of the runtime's own records into the substrate's REA/ValueFlows vocabulary.
 //!
 //! The ark mints **no new economic vocabulary**. A lifecycle action is already expressible with
-//! the six [`ReaVerb`]s the substrate speaks, plus the established two-slot `classified_as`
+//! the substrate's [`ReaVerb`] vocabulary, plus the established two-slot `classified_as`
 //! convention — **tag first, subject second**: `["runtime:<action>", "<process name>"]`. That is
 //! why there is no new verb, no new EPR kind, and no new record type here: only pure functions
 //! from ark-core's records onto [`elohim_epr_rea::model`] atoms.

@@ -112,6 +112,17 @@ pub enum FetchTransport {
 }
 
 impl FetchTransport {
+    /// Check that this device implements a byte path for the selected mode.
+    pub fn require_byte_path(self) -> Result<(), FetchGap> {
+        match self {
+            Self::Tier => Ok(()),
+            Self::IrohBlobs => Err(FetchGap::TransportCannotDeliver {
+                mode: self.name().into(),
+                cause: None,
+            }),
+        }
+    }
+
     /// The mode's name, as a gap reports it.
     pub fn name(self) -> &'static str {
         match self {
@@ -851,12 +862,7 @@ pub async fn fetch_authorized_until<S: EprfsStorage + ?Sized>(
 ) -> Result<FetchedArtifact, FetchGap> {
     authority.validate(output)?;
     let key = authority.key();
-    if budget.transport == FetchTransport::IrohBlobs {
-        return Err(FetchGap::TransportCannotDeliver {
-            mode: FetchTransport::IrohBlobs.name().into(),
-            cause: None,
-        });
-    }
+    budget.transport.require_byte_path()?;
     if holders.is_empty() {
         return Err(FetchGap::NoRecord);
     }

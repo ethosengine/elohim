@@ -206,6 +206,10 @@ export interface P2PStatusView {
      */
     reanchorAwaitingChannel?: number;
     /**
+     * Locally marked dead attestations awaiting their issuer's signed root. They remain pending and are excluded from the stuck detector.
+     */
+    reanchorDeadHeldForIssuer?: number;
+    /**
      * Additive/optional. Dead-anchor rows (of reanchorDeadRemaining) this peer did not author, recounted after the LAST sweep. The receiver guard never selects them (minting their root is their author's act), so they wait for the author's root to be adopted. They stay dead and stay in reanchorDeadRemaining / reanchorPending (reanchorCaughtUp stays false); stuckSweeps and deadRemainingStuck read only the residue beside them. Omitted by nodes predating it.
      */
     reanchorDeadHeldNotAuthor?: number;

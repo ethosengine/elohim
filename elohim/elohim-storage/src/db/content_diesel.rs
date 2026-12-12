@@ -356,6 +356,8 @@ pub fn list_dead_anchor_content_ids(
         .filter(content::h_app_id.eq(&ctx.h_app_id))
         .filter(content::dht_anchor_hash.is_not_null())
         .filter(content::dht_anchor_state.eq("dead"))
+        // A new root cannot restore the signature on an attestation.
+        .filter(content::content_type.not_like(format!("{ATTESTATION_KIND_PREFIX}%")))
         // Same receiver guard as the NULL arm: re-authoring a dead anchor
         // mints a root under this peer's key, which only a local author may do.
         .filter(
@@ -1569,13 +1571,53 @@ pub fn upsert_with_anchor(
     dht_anchor_hash: &str,
     election: HeadElection,
 ) -> Result<(), StorageError> {
+    project_committed_anchor(conn, ctx, id, patch, dht_anchor_hash, election, None)?
+        .require_applied(id, dht_anchor_hash)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AnchorProjection {
+    Applied,
+    KeptDeclaredAttestation,
+}
+
+impl AnchorProjection {
+    pub(crate) fn require_applied(self, id: &str, action: &str) -> Result<(), StorageError> {
+        match self {
+            Self::Applied => Ok(()),
+            Self::KeptDeclaredAttestation => Err(StorageError::Validation(format!(
+                "cannot project attestation anchor {action} over a different declared head for {id}"
+            ))),
+        }
+    }
+}
+
+/// Project a committed version. A staged attestation can be a successful
+/// conductor write while the SQL row continues to serve its elected version.
+pub(crate) fn project_committed_anchor(
+    conn: &mut SqliteConnection,
+    ctx: &AppContext,
+    id: &str,
+    patch: ContentProjectionPatch,
+    dht_anchor_hash: &str,
+    election: HeadElection,
+    mirror_reach: Option<&str>,
+) -> Result<AnchorProjection, StorageError> {
     // Keep the declaration read and serving-field writes in one transaction.
     // A concurrent declaration cannot land between the guard and the patch.
     // Read-then-write: take the write lock up front (see
     // `read_then_write_transaction`) so a concurrent writer makes this wait
     // under the busy timeout instead of failing the lock upgrade at once.
     super::read_then_write_transaction(conn, |conn| {
-        upsert_with_anchor_transaction(conn, ctx, id, patch, dht_anchor_hash, election)
+        upsert_with_anchor_transaction(
+            conn,
+            ctx,
+            id,
+            patch,
+            dht_anchor_hash,
+            election,
+            mirror_reach,
+        )
     })
 }
 
@@ -1586,30 +1628,35 @@ fn upsert_with_anchor_transaction(
     mut patch: ContentProjectionPatch,
     dht_anchor_hash: &str,
     election: HeadElection,
-) -> Result<(), StorageError> {
+    mirror_reach: Option<&str>,
+) -> Result<AnchorProjection, StorageError> {
     use diesel::dsl::sql;
     use diesel::sql_types::Text;
 
     let existing = content::table
         .filter(content::h_app_id.eq(&ctx.h_app_id))
         .filter(content::id.eq(id))
-        .select(diesel::dsl::count_star())
-        .first::<i64>(conn)
-        .map(|c| c > 0)
-        .unwrap_or(false);
+        .select((content::declared_head_action_hash, content::content_type))
+        .first::<(Option<String>, String)>(conn)
+        .optional()
+        .map_err(|e| StorageError::Internal(format!("Read projection for {id}: {e}")))?;
 
-    if existing {
-        let declared: Option<String> = content::table
-            .filter(content::h_app_id.eq(&ctx.h_app_id))
-            .filter(content::id.eq(id))
-            .select(content::declared_head_action_hash)
-            .first(conn)
-            .map_err(|e| StorageError::Internal(format!("Read declaration failed: {e}")))?;
+    if let Some((declared, stored_type)) = existing {
         if election == HeadElection::PreserveExistingDeclaration
             && declared
                 .as_deref()
                 .is_some_and(|head| head != dht_anchor_hash)
         {
+            // A signature backs one version. Stamping a different action as
+            // its live anchor would attach that action to the elected body.
+            if stored_type.starts_with(ATTESTATION_KIND_PREFIX)
+                || patch
+                    .content_type
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with(ATTESTATION_KIND_PREFIX))
+            {
+                return Ok(AnchorProjection::KeptDeclaredAttestation);
+            }
             // A late local snapshot is provenance, not permission to choose a
             // different browser or server executable under the preserved head.
             patch.blob_cid = None;
@@ -1621,6 +1668,10 @@ fn upsert_with_anchor_transaction(
             patch.content_format = None;
             patch.tags = None;
             patch.relationships = None;
+        }
+        if let Some(reach) = mirror_reach {
+            // Stamp edges at the committed reach only when this version projects.
+            mirror_committed_reach(conn, ctx, id, reach)?;
         }
         // Build a single UPDATE that touches anchor + whichever patch fields
         // are present. Diesel doesn't generate dynamic SET clauses cleanly,
@@ -1765,7 +1816,7 @@ fn upsert_with_anchor_transaction(
     // already-anchored recovery fixed on the NULL arm).
     mark_anchor_state(conn, ctx, &[id.to_string()], AnchorState::Live)?;
 
-    Ok(())
+    Ok(AnchorProjection::Applied)
 }
 
 /// The `content_type` prefix every attestation kind is minted under
@@ -3616,11 +3667,10 @@ pub fn count_content(
 }
 
 /// Get unique tag count for an app
-#[allow(deprecated)]
 pub fn tag_count(conn: &mut SqliteConnection, ctx: &AppContext) -> Result<i64, StorageError> {
     content_tags::table
         .filter(content_tags::h_app_id.eq(&ctx.h_app_id))
-        .select(diesel::dsl::count_distinct(content_tags::tag))
+        .select(diesel::dsl::count(content_tags::tag).aggregate_distinct())
         .first(conn)
         .map_err(|e| StorageError::Internal(format!("Count query failed: {}", e)))
 }
@@ -3680,6 +3730,7 @@ pub fn list_unanchored_content_ids(
     content::table
         .filter(content::h_app_id.eq(&ctx.h_app_id))
         .filter(content::dht_anchor_hash.is_null())
+        .filter(content::content_type.not_like(format!("{ATTESTATION_KIND_PREFIX}%")))
         // Receiver guard: only rows this peer holds local authoring authority
         // for. A row that arrived from a peer is the author's to root; the
         // sweep that re-authors it would make THIS peer the DHT root author
@@ -3881,6 +3932,38 @@ pub fn count_dead_anchor_not_locally_authored(
                 "count_dead_anchor_not_locally_authored failed: {e}"
             ))
         })
+}
+
+/// Locally marked attestations still require the issuer's signed action. Received
+/// rows already have their own hold counter. Return the NULL and dead subsets.
+pub fn count_local_attestations_awaiting_issuer(
+    conn: &mut SqliteConnection,
+    ctx: &AppContext,
+) -> Result<(usize, usize), StorageError> {
+    use diesel::dsl::sql;
+    use diesel::sql_types::BigInt;
+
+    let (unanchored, dead) = content::table
+        .filter(content::h_app_id.eq(&ctx.h_app_id))
+        .filter(content::content_type.like(format!("{ATTESTATION_KIND_PREFIX}%")))
+        .filter(
+            content::id.eq_any(
+                content_local_authorship::table
+                    .filter(content_local_authorship::h_app_id.eq(&ctx.h_app_id))
+                    .select(content_local_authorship::content_id),
+            ),
+        )
+        .select((
+            sql::<BigInt>("COUNT(*) FILTER (WHERE dht_anchor_hash IS NULL)"),
+            sql::<BigInt>(
+                "COUNT(*) FILTER (WHERE dht_anchor_hash IS NOT NULL AND dht_anchor_state = 'dead')",
+            ),
+        ))
+        .get_result::<(i64, i64)>(conn)
+        .map_err(|e| {
+            StorageError::Internal(format!("count local attestations awaiting issuer: {e}"))
+        })?;
+    Ok((unanchored as usize, dead as usize))
 }
 
 /// Drain-loop write: mark a content row as p2p_published at the current time.
@@ -6204,6 +6287,52 @@ mod tests {
         )
         .unwrap();
         assert_eq!(body(&mut conn).as_deref(), Some("elected body, healed"));
+    }
+
+    #[test]
+    fn a_divergent_attestation_anchor_cannot_witness_the_declared_body() {
+        let mut conn = setup_test_db();
+        let ctx = AppContext::new("lamad");
+        for (id, stored, incoming) in [
+            ("ordinary", "concept", "attestation:humanness"),
+            ("attested", "attestation:humanness", "concept"),
+            (
+                "two-actions",
+                "attestation:humanness",
+                "attestation:humanness",
+            ),
+        ] {
+            let patch = |kind: &str, body: &str| ContentProjectionPatch {
+                content_type: Some(kind.into()),
+                content_body: body_from_verified_entry(body, None),
+                ..Default::default()
+            };
+            upsert_with_anchor(
+                &mut conn,
+                &ctx,
+                id,
+                patch(stored, "elected"),
+                "declared",
+                HeadElection::Declare,
+            )
+            .unwrap();
+            let result = upsert_with_anchor(
+                &mut conn,
+                &ctx,
+                id,
+                patch(incoming, "other"),
+                "other",
+                HeadElection::PreserveExistingDeclaration,
+            );
+            assert!(matches!(result, Err(StorageError::Validation(_))));
+            let row = get_content(&mut conn, &ctx, id, MinTrust::Invisible)
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.content_type, stored);
+            assert_eq!(row.content_body.as_deref(), Some("elected"));
+            assert_eq!(row.dht_anchor_hash.as_deref(), Some("declared"));
+            assert_eq!(row.declared_head_action_hash.as_deref(), Some("declared"));
+        }
     }
 
     /// A declared-head stamp (the adoption / heal channel) writes the verified
@@ -8708,6 +8837,63 @@ mod tests {
         assert!(AnchorState::Dead.is_dead());
         assert!(!AnchorState::Live.is_dead());
         assert!(!AnchorState::Unverified.is_dead());
+    }
+
+    #[test]
+    fn reanchor_sweep_leaves_attestations_for_their_issuer() {
+        let mut conn = setup_test_db();
+        let ctx = AppContext::new("backfill-test");
+        for (id, anchor) in [
+            ("att-null", None),
+            ("att-dead", Some("prior-issue")),
+            ("content-null", None),
+            ("content-dead", Some("prior-content")),
+        ] {
+            insert_anchored_row(&mut conn, &ctx, id, anchor);
+        }
+        diesel::update(content::table.filter(content::id.eq_any(["att-null", "att-dead"])))
+            .set(content::content_type.eq("attestation:humanness"))
+            .execute(&mut conn)
+            .unwrap();
+        mark_anchor_state(
+            &mut conn,
+            &ctx,
+            &["att-dead".into(), "content-dead".into()],
+            AnchorState::Dead,
+        )
+        .unwrap();
+
+        // Even with local authorship marks and one place in each sweep, only
+        // ordinary content is selected. The pending counts still see all rows.
+        let null = list_unanchored_content_ids(&mut conn, &ctx, 1).unwrap();
+        let dead = list_dead_anchor_content_ids(&mut conn, &ctx, 1).unwrap();
+        assert_eq!(null.len(), 1);
+        assert_eq!(null[0].0, "content-null");
+        assert_eq!(dead.len(), 1);
+        assert_eq!(dead[0].0, "content-dead");
+        assert_eq!(
+            list_unanchored_content_ids(&mut conn, &ctx, 10).unwrap(),
+            null
+        );
+        assert_eq!(
+            list_dead_anchor_content_ids(&mut conn, &ctx, 10).unwrap(),
+            dead
+        );
+        assert_eq!(count_unanchored_content(&mut conn, &ctx).unwrap(), 2);
+        assert_eq!(count_dead_anchor_content(&mut conn, &ctx).unwrap(), 2);
+        assert_eq!(
+            count_local_attestations_awaiting_issuer(&mut conn, &ctx).unwrap(),
+            (1, 1)
+        );
+        clear_locally_authored(&mut conn, &ctx, "att-dead").unwrap();
+        assert_eq!(
+            count_local_attestations_awaiting_issuer(&mut conn, &ctx).unwrap(),
+            (1, 0)
+        );
+        assert_eq!(
+            count_dead_anchor_not_locally_authored(&mut conn, &ctx).unwrap(),
+            1
+        );
     }
 
     #[test]

@@ -624,6 +624,27 @@ fn sidecar_roundtrips_records_with_stable_cids() {
 }
 
 #[test]
+fn sidecar_preserves_work_and_service_delivery_as_distinct_actions() {
+    let dir = tempfile::tempdir().unwrap();
+    let scope = resource("steward-space");
+    let service = resource("carried-gate");
+    let mut store = SidecarFlowStore::open(dir.path()).unwrap();
+    let mut recorded = Vec::new();
+    for word in ["work", "deliver-service"] {
+        let action = ReaVerb::from_action(word).expect("the native reader accepts the schema word");
+        let entry = event(action, &service, count(3.0, "wall-s"), &scope, None, vec![]);
+        let cid = store.append(FlowRecord::Event(entry.clone())).unwrap();
+        recorded.push((cid, entry));
+    }
+    assert_ne!(recorded[0].0, recorded[1].0);
+    let stored = SidecarFlowStore::open(dir.path())
+        .unwrap()
+        .events()
+        .unwrap();
+    assert_eq!(stored, recorded);
+}
+
+#[test]
 fn sidecar_detects_tampered_lines() {
     let dir = tempfile::tempdir().unwrap();
     let scope = resource("epic");

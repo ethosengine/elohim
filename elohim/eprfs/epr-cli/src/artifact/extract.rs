@@ -30,6 +30,7 @@ mod versions;
 type Elf<'a> = ElfFile64<'a, Endianness>;
 
 pub(crate) use declared::{declared, Declared};
+pub(super) use isa::level_features;
 
 /// [`extract`], then the isa.x86 requirement governed by the build's declaration (see
 /// `extract_declared.rs`); `None` keeps the bytes' extraction, as for an archive or a caller

@@ -9,6 +9,7 @@ use super::*;
 
 mod classify;
 mod pair;
+pub(super) use pair::held_method;
 
 /// `inputs diff <key> <key> [...]`: the second positional is the second key; its flags are read
 /// here and the rest go to the shared artifact options.
@@ -104,7 +105,7 @@ pub(super) fn run(args: &[String]) -> ArtifactResult<ExitCode> {
     }
 }
 
-fn recorded_key(row: &peer::SiblingArtifact) -> ArtifactResult<DerivationKey> {
+pub(super) fn recorded_key(row: &peer::SiblingArtifact) -> ArtifactResult<DerivationKey> {
     let cid = |value: Option<&str>| {
         value
             .ok_or_else(|| ArtifactError::Gap("record has no method/input CID".into()))
@@ -314,7 +315,7 @@ fn diff(subject: &str, device: &str, options: &Options) -> ArtifactResult<ExitCo
         None => same_source(&found.rows, device, local_row)?,
     };
     let remote = recorded_key(row)?;
-    draw_key_document(options, row, &remote, remote.input.cid())?;
+    draw_key_document(options, row, &remote, remote.input.cid(), None)?;
     let sibling = read_document(options, remote.input.cid())?;
     let lines = line_diff(&local, &sibling);
     eprintln!("inputs diff method={}", key.method);
@@ -334,11 +335,12 @@ fn diff(subject: &str, device: &str, options: &Options) -> ArtifactResult<ExitCo
 
 /// Ask the daemon for one CID named by the sibling's recorded derivation key.
 /// The daemon stores the verified document without installing the artifact or recording Use.
-fn draw_key_document(
+pub(super) fn draw_key_document(
     options: &Options,
     row: &peer::SiblingArtifact,
     remote: &DerivationKey,
     document: &BlobCid,
+    deadline: Option<Instant>,
 ) -> ArtifactResult<()> {
     let peer_dir = peer::peer_dir()?;
     if ServeLock::held(&peer_dir) != Some(true) {
@@ -352,6 +354,10 @@ fn draw_key_document(
     } else {
         FETCH_TOTAL
     };
+    let mut total = options.total.unwrap_or(default_total.as_secs());
+    if let Some(end) = deadline {
+        total = total.min(remaining_seconds(end)?);
+    }
     let request = FetchRequest {
         inputs_only: true,
         document: method_read.then(|| document.clone()),
@@ -370,9 +376,9 @@ fn draw_key_document(
         // fields are intentionally empty and are never used by the input branch of the daemon.
         dest: PathBuf::new(),
         scope: String::new(),
-        transport: FetchTransport::default(),
+        transport: options.transport,
         stall_s: options.stall.unwrap_or(FETCH_STALL.as_secs()),
-        total_s: options.total.unwrap_or(default_total.as_secs()),
+        total_s: total,
     };
     let queue = fetch_queue_dir(&peer_dir);
     ensure_queue_dir(&queue)?;
@@ -386,6 +392,9 @@ fn draw_key_document(
             .saturating_add(request.stall_s)
             .saturating_add(30),
     );
+    let wait = deadline.map_or(wait, |end| {
+        wait.min(end.saturating_duration_since(Instant::now()))
+    });
     let done = wait_for_answer(&fetch_done_path(&queue, &stem), &expected, wait);
     match done {
         Some(FetchDone::InputDocument { cid, .. }) if cid == *document => {}
