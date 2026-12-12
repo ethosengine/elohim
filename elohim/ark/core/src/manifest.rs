@@ -252,7 +252,11 @@ pub struct ResourceQuota {
 }
 
 /// Child's share of the six-field contract; declaration is not enforcement.
+///
+/// An unknown field is refused, not dropped: a misspelt `require_tier` (`requireTier`,
+/// `require-tier`) would otherwise read as a manifest with no requirement at all.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct ProcessQuota {
     /// Provider's envelope: this child's memory ceiling in bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1113,6 +1117,27 @@ mod tests {
         // The fixture with no quota keeps its historical CID.
         let minimal = RuntimeManifest::from_json(&minimal_manifest_json()).unwrap();
         assert_eq!(minimal.cid().unwrap(), S0_MANIFEST_CID);
+    }
+
+    #[test]
+    fn a_misspelt_quota_field_is_refused_not_dropped() {
+        let quota = |field: &str| {
+            format!(
+                r#"{{"schema":2,"processes":[{{"name":"child","quota":{{"pids_max":4,"{field}":"enforced"}}}}]}}"#
+            )
+        };
+        for misspelt in ["requireTier", "require-tier", "require_teir"] {
+            let read = serde_json::from_str::<RuntimeManifest>(&quota(misspelt));
+            assert!(
+                read.is_err(),
+                "{misspelt} was dropped: the manifest read as {read:?}"
+            );
+        }
+        let read: RuntimeManifest = serde_json::from_str(&quota("require_tier")).unwrap();
+        assert_eq!(
+            read.processes[0].quota.as_ref().unwrap().require_tier,
+            Some(crate::passport::EffectiveTier::Enforced)
+        );
     }
 
     #[test]
