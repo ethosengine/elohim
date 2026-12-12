@@ -99,10 +99,17 @@
 //!
 //! # Breach
 //!
-//! The leaf's `memory.events` (`oom_kill`, `oom_group_kill`) and `pids.events` (`max`) are read
-//! when the leaf is made and again after the child is reaped; [`classify_exit`] turns a SIGKILL
-//! that coincides with an out-of-memory kill into [`ExitClass::OomKilled`] with a quota kill
-//! naming the resource, the ceiling and the tier, carried on the death witness as `breach`.
+//! The leaf's `memory.events` (`oom_kill`, `oom_group_kill`, `oom`, `high`),
+//! `memory.events.local` (`oom`) and `pids.events` (`max`) are read when the leaf is made and
+//! again after the child is reaped. [`classify_exit`] turns a SIGKILL into
+//! [`ExitClass::OomKilled`] with a quota kill naming the resource, the ceiling and the tier only
+//! when the leaf's OWN `memory.max` raised the out-of-memory event (its local `oom` count moved;
+//! where `memory.events.local` is absent the hierarchical `oom` count stands in, which a child's
+//! own sub-cgroups could also move) and ark did not send that SIGKILL itself. A kill by an outer
+//! or machine limit keeps its counts on the witness's `breach` with no `killed` and
+//! `oom_cause: not_leaf_bound`. When `memory.max` held and another memory knob was refused, a kill
+//! by `memory.max` is still witnessed, at the lower tier the child achieved. The `high` delta
+//! (throttling over `memory.high`) is carried as `high_events`.
 //! Below Enforced no counter exists: a child over its data rlimit sees an allocation fail and
 //! exits however it exits, and that is not called a quota kill.
 //!
@@ -258,6 +265,10 @@ impl CgroupFs for DirFs {
                 ("cgroup.type", "domain\n"),
                 (
                     "memory.events",
+                    "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
+                ),
+                (
+                    "memory.events.local",
                     "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n",
                 ),
                 ("pids.events", "max 0\n"),
@@ -577,6 +588,8 @@ struct LeafApplied {
     refused: BTreeMap<BoundResource, NoLeaf>,
     /// Per resource, the knobs that held without a write.
     notes: BTreeMap<BoundResource, Vec<KnobNote>>,
+    /// Whether `memory.max` itself was written and read back, whatever the other memory knobs did.
+    memory_max_held: bool,
 }
 
 /// What the driver holds for one running bounded child.
@@ -586,6 +599,8 @@ struct LeafRecord {
     before: LeafEvents,
     memory_limit: Option<u64>,
     tier: EffectiveTier,
+    /// ark itself sent the child a SIGKILL (or killed its leaf): such a death is never the bound's.
+    ark_killed: bool,
 }
 
 /// Starts children like [`NativeDriver`] and bounds those that declare a bound.
@@ -659,10 +674,7 @@ impl BoundingDriver {
 
     /// Why no leaf can be made, or `None` when ark's own cgroup is established.
     pub fn not_delegated(&self) -> Option<NoLeaf> {
-        self.enclosure
-            .lock()
-            .expect("enclosure lock")
-            .not_delegated()
+        lock(&self.enclosure).not_delegated()
     }
 
     /// Make the child's leaf and apply what it can: the leaf, per resource why the leaf did not
@@ -691,11 +703,15 @@ impl BoundingDriver {
                 leaf: None,
                 refused,
                 notes,
+                memory_max_held: false,
             };
         }
+        let mut memory_max_held = false;
         for write in &plan {
             let resource = write.knob.resource();
-            if refused.contains_key(&resource) {
+            // A refused memory knob does not stop `memory.max` being tried: the ceiling alone is
+            // what a quota kill is witnessed against.
+            if refused.contains_key(&resource) && write.knob != CgroupKnob::MemoryMax {
                 continue;
             }
             if !enclosure.enabled.contains(write.knob.controller()) {
@@ -724,27 +740,35 @@ impl BoundingDriver {
                 }
                 Err(_) => false,
             };
+            if write.knob == CgroupKnob::MemoryMax {
+                memory_max_held = held;
+            }
             if !held {
-                refused.insert(resource, NoLeaf::KnobRefused { knob: write.knob });
+                refused
+                    .entry(resource)
+                    .or_insert(NoLeaf::KnobRefused { knob: write.knob });
             }
         }
         LeafApplied {
             leaf: Some(name),
             refused,
             notes,
+            memory_max_held,
         }
     }
 
     fn events(enclosure: &Enclosure, leaf: &str) -> LeafEvents {
         let read = |file: &str| enclosure.fs.read(&Path::new(leaf).join(file)).ok();
         let memory = read("memory.events");
+        let count = |key: &str| memory.as_deref().and_then(|text| event_count(text, key));
         LeafEvents {
-            oom_kill: memory
+            oom_kill: count("oom_kill"),
+            oom_group_kill: count("oom_group_kill"),
+            oom: count("oom"),
+            high: count("high"),
+            local_oom: read("memory.events.local")
                 .as_deref()
-                .and_then(|text| event_count(text, "oom_kill")),
-            oom_group_kill: memory
-                .as_deref()
-                .and_then(|text| event_count(text, "oom_group_kill")),
+                .and_then(|text| event_count(text, "oom")),
             pids_max: read("pids.events")
                 .as_deref()
                 .and_then(|text| event_count(text, "max")),
@@ -873,6 +897,14 @@ fn swap_total_bytes() -> Option<u64> {
     kib.checked_mul(1024)
 }
 
+/// Take a mutex, recovering the guard if a thread panicked while holding it: the maps it guards
+/// are left consistent by every writer (each change is a single insert or remove).
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// The data rlimit to apply for a declared memory ceiling: never above the current hard limit,
 /// because an unprivileged process cannot raise it and the tighter limit already binds.
 fn data_rlimit(bytes: u64) -> u64 {
@@ -916,18 +948,20 @@ impl Driver for BoundingDriver {
         }
         let inherited = inherited_nice();
         let mut prepared = self.native.prepare(spec, berth)?;
-        let enclosure = self.enclosure.lock().expect("enclosure lock");
+        let enclosure = lock(&self.enclosure);
 
         let LeafApplied {
             mut leaf,
             refused,
             mut notes,
+            memory_max_held,
         } = match enclosure.not_delegated() {
             None => self.apply_leaf(&enclosure, spec, &bound),
             Some(_) => LeafApplied {
                 leaf: None,
                 refused: BTreeMap::new(),
                 notes: BTreeMap::new(),
+                memory_max_held: false,
             },
         };
         let mut resources: Vec<ResourceEnforcement> = bound
@@ -957,8 +991,11 @@ impl Driver for BoundingDriver {
                 }
             })
             .collect();
-        // A leaf that holds nothing is not joined.
+        // A leaf that holds nothing is not joined. A leaf whose `memory.max` held is joined even
+        // when another memory knob was refused: the ceiling still bounds the child, and a kill by
+        // it is witnessed at the lower tier the record states.
         if leaf.is_some()
+            && !memory_max_held
             && !resources
                 .iter()
                 .any(|resource| resource.applied == Applied::Leaf)
@@ -1046,8 +1083,10 @@ impl Driver for BoundingDriver {
             .and_then(|_| {
                 planned_memory_max(&plan_writes(&bound, self.page_bytes).unwrap_or_default())
             })
-            .filter(|_| applied(BoundResource::Memory) == Some(Applied::Leaf));
-        self.running.lock().expect("running lock").insert(
+            // The ceiling held even when another memory knob did not: a kill by it is still
+            // witnessed, at the lower tier the child achieved.
+            .filter(|_| memory_max_held);
+        lock(&self.running).insert(
             started.pid,
             LeafRecord {
                 name: spec.name.clone(),
@@ -1055,6 +1094,7 @@ impl Driver for BoundingDriver {
                 before,
                 memory_limit,
                 tier,
+                ark_killed: false,
             },
         );
         started.enforcement = Some(enforcement);
@@ -1062,6 +1102,11 @@ impl Driver for BoundingDriver {
     }
 
     fn signal(&self, pid: u32, signal: i32) -> Result<(), DriverError> {
+        if signal == libc::SIGKILL {
+            if let Some(record) = lock(&self.running).get_mut(&pid) {
+                record.ark_killed = true;
+            }
+        }
         self.native.signal(pid, signal)
     }
 
@@ -1074,7 +1119,7 @@ impl Driver for BoundingDriver {
     }
 
     fn settle(&self, pid: u32, class: ExitClass) -> Settled {
-        let Some(record) = self.running.lock().expect("running lock").remove(&pid) else {
+        let Some(record) = lock(&self.running).remove(&pid) else {
             return Settled {
                 class,
                 breach: None,
@@ -1086,7 +1131,7 @@ impl Driver for BoundingDriver {
                 breach: None,
             };
         };
-        let enclosure = self.enclosure.lock().expect("enclosure lock");
+        let enclosure = lock(&self.enclosure);
         let after = Self::events(&enclosure, &leaf);
         let (class, breach) = classify_exit(
             class,
@@ -1094,6 +1139,7 @@ impl Driver for BoundingDriver {
             &after,
             record.memory_limit,
             &record.tier,
+            record.ark_killed,
         );
         if !Self::remove_leaf(&enclosure, &leaf) {
             eprintln!(
@@ -1318,6 +1364,114 @@ mod tests {
         assert!(!leaf.exists(), "the leaf is removed after its child");
     }
 
+    /// A fixture whose `memory.swap.max` refuses every write (not absent: refused).
+    struct SwapRefused(DirFs);
+    impl CgroupFs for SwapRefused {
+        fn read(&self, rel: &Path) -> io::Result<String> {
+            self.0.read(rel)
+        }
+        fn write(&self, rel: &Path, value: &str) -> io::Result<()> {
+            if rel.ends_with("memory.swap.max") {
+                return Err(io::Error::from_raw_os_error(libc::EACCES));
+            }
+            self.0.write(rel, value)
+        }
+        fn mkdir(&self, rel: &Path) -> io::Result<()> {
+            self.0.mkdir(rel)
+        }
+        fn rmdir(&self, rel: &Path) -> io::Result<()> {
+            self.0.rmdir(rel)
+        }
+        fn child_dirs(&self, rel: &Path) -> io::Result<Vec<String>> {
+            self.0.child_dirs(rel)
+        }
+        fn writable(&self, rel: &Path) -> bool {
+            self.0.writable(rel)
+        }
+        fn open_for_join(&self, rel: &Path) -> io::Result<OwnedFd> {
+            self.0.open_for_join(rel)
+        }
+    }
+
+    #[test]
+    fn a_kill_by_the_leafs_own_ceiling_is_witnessed_at_the_lower_tier_and_never_when_ark_killed() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let enclosure = Enclosure::establish(
+            Box::new(SwapRefused(DirFs::fixture(dir.path().to_path_buf()))),
+            std::process::id(),
+            &berth(data.path()),
+        );
+        let driver =
+            BoundingDriver::with(enclosure, None, quiet_chain()).with_swap_total(Some(MIB));
+        let quota = ProcessQuota {
+            memory_max_bytes: Some(32 * MIB),
+            ..ProcessQuota::default()
+        };
+        let prefix = leaf_prefix(&berth(data.path()));
+        let sigkill = ExitClass::Signaled {
+            signal: 9,
+            core_dumped: false,
+        };
+        // The leaf's own limit fired: its local out-of-memory count moved with the kill.
+        let fire = |leaf: &Path| {
+            fs::write(
+                leaf.join("memory.events"),
+                "low 0\nhigh 3\nmax 9\noom 1\noom_kill 1\noom_group_kill 1\n",
+            )
+            .unwrap();
+            fs::write(
+                leaf.join("memory.events.local"),
+                "low 0\nhigh 3\nmax 9\noom 1\noom_kill 1\noom_group_kill 1\n",
+            )
+            .unwrap();
+            fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        };
+
+        let started = driver
+            .start(&spec(Some(quota.clone())), &berth(data.path()))
+            .unwrap();
+        let enforcement = started.enforcement.clone().unwrap();
+        assert_eq!(enforcement.tier, EffectiveTier::Bounded, "{enforcement:?}");
+        assert_eq!(
+            enforcement.resources[0].leaf_refused,
+            Some(NoLeaf::KnobRefused {
+                knob: CgroupKnob::MemorySwapMax
+            })
+        );
+        let leaf = dir.path().join(format!("{prefix}child-0"));
+        assert_eq!(
+            fs::read_to_string(leaf.join("memory.max")).unwrap(),
+            (32 * MIB).to_string()
+        );
+        let _ = crate::reaper::reap_with_rusage(started.pid);
+        fire(&leaf);
+        let settled = driver.settle(started.pid, sigkill);
+        assert_eq!(settled.class, ExitClass::OomKilled);
+        let breach = settled.breach.unwrap();
+        assert_eq!(
+            breach.killed,
+            Some(ark_core::enforce::QuotaKill {
+                resource: BoundResource::Memory,
+                limit: 32 * MIB,
+                tier: EffectiveTier::Bounded,
+            })
+        );
+        assert_eq!(breach.high_events, 3);
+
+        // ark sent the SIGKILL itself: the same counters are never the bound's kill.
+        let started = driver
+            .start(&spec(Some(quota)), &berth(data.path()))
+            .unwrap();
+        let _ = driver.signal(started.pid, libc::SIGKILL);
+        let _ = crate::reaper::reap_with_rusage(started.pid);
+        let leaf = dir.path().join(format!("{prefix}child-1"));
+        fire(&leaf);
+        let settled = driver.settle(started.pid, sigkill);
+        assert_eq!(settled.class, sigkill);
+        assert_eq!(settled.breach.unwrap().killed, None);
+    }
+
     #[test]
     fn a_knob_that_reads_back_wrong_falls_back_and_the_tier_says_so() {
         struct Mangling(DirFs);
@@ -1523,13 +1677,24 @@ mod tests {
                         unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, target) },
                         0
                     );
-                    (driver.start(&child, &berth), (inherited_nice(), target))
+                    let started = driver.start(&child, &berth);
+                    // Reap on this thread: the parent-death signal follows the thread that
+                    // forked, so the child must not outlive it.
+                    let class = started
+                        .as_ref()
+                        .ok()
+                        .map(|started| crate::reaper::reap_with_rusage(started.pid).unwrap().0);
+                    (
+                        started.map(|started| (started, class)),
+                        (inherited_nice(), target),
+                    )
                 })
                 .join()
                 .unwrap()
         });
         assert_eq!(nice.0, nice.1);
-        let started = started.expect("a niced ark refused or failed a share-bounded child");
+        let (started, class) =
+            started.expect("a niced ark refused or failed a share-bounded child");
         let enforcement = started.enforcement.clone().unwrap();
         assert_eq!(enforcement.tier, EffectiveTier::Bounded);
         assert_eq!(
@@ -1538,8 +1703,7 @@ mod tests {
                 why: NotApplied::Inherited
             }
         );
-        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
-        assert_eq!(class, ExitClass::Exited { code: 0 });
+        assert_eq!(class, Some(ExitClass::Exited { code: 0 }));
         assert!(enforcement.summary().contains("(a share, not a ceiling)"));
     }
 
