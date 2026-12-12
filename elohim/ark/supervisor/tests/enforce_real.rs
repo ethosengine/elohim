@@ -461,6 +461,51 @@ fn enforced_in_a_delegated_cgroup() {
                 core_dumped: false
             }
         );
+
+        // 6. What is left in a leaf is judged over its whole subtree: a child (a nested ark does
+        //    this) makes a cgroup inside its own leaf, moves a grandchild there and exits 0. The
+        //    grandchild is killed with the leaf, counted, and the leaf and its sub-cgroup go.
+        fs::remove_file(&marker).unwrap();
+        berth
+            .artifacts
+            .insert("nester".to_string(), PathBuf::from(SHELL));
+        let nester = tree(
+            "nester",
+            "d=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup); \
+             mkdir \"$d/sub\" || exit 3; \
+             setsid sleep 30 & g=$!; \
+             echo $g > \"$d/sub/cgroup.procs\" || exit 4; \
+             echo $g > MARKER",
+        );
+        let started = driver.start(&nester, &berth).unwrap();
+        let grandchild = wait_for_pid(&marker);
+        let (class, _) = reap_with_rusage(started.pid).unwrap();
+        let settled = driver.settle(started.pid, class);
+        let gone = gone_within(grandchild, Duration::from_secs(10));
+        let nester_leaves: Vec<String> = fs::read_dir(&scratch.dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("-nester-"))
+            .collect();
+        println!(
+            "nester: {:?}; remained={:?}; grandchild {grandchild} in a sub-cgroup gone: {gone}; leaves left: {nester_leaves:?}",
+            settled.class,
+            settled.breach.as_ref().map(|b| b.remained)
+        );
+        assert_eq!(settled.class, ExitClass::Exited { code: 0 });
+        assert_eq!(
+            settled.breach.expect("the leftover is witnessed").remained,
+            1,
+            "the grandchild in the sub-cgroup is counted"
+        );
+        assert!(
+            gone,
+            "the grandchild in the sub-cgroup is killed with the leaf"
+        );
+        assert!(
+            nester_leaves.is_empty(),
+            "the leaf and its sub-cgroup are removed"
+        );
     }
 
     // 3. Through the supervisor: one child within its bound, one over it.

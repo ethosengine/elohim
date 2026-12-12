@@ -39,9 +39,12 @@
 //! child's pid, because a child that walked out of its leaf is not in it. Any other signal (a
 //! stop's first signal) goes to the child's process group while the child still leads it; a
 //! child that left its group is signalled directly (and the group it left, if any remains). The
-//! supervisor's SIGKILL after the grace period then reaches the leaf and the pid. When the child itself has exited, anything still in its
-//! leaf is killed with `cgroup.kill` before the leaf is removed, and the witness's `breach`
-//! carries how many remained (`remained`). Draining a leaf never holds the enclosure's lock.
+//! supervisor's SIGKILL after the grace period then reaches the leaf and the pid. When the child
+//! itself has exited, what is left is judged over the leaf's whole subtree: the leaf's
+//! `cgroup.events` `populated` covers cgroups the child made below it (a nested ark does), so
+//! anything still there is killed with `cgroup.kill`, the witness's `breach` carries how many
+//! processes of the subtree remained (`remained`), and the leaf is removed depth-first, its
+//! sub-cgroups before it. Draining a leaf never holds the enclosure's lock.
 //! [`Enclosure::release`] disables nothing and moves nothing while any leaf of this berth holds a
 //! process, and says how many do; after an enable that failed part-way, it disables exactly the
 //! controllers `cgroup.subtree_control` lists.
@@ -281,6 +284,18 @@ impl DirFs {
 }
 
 impl DirFs {
+    fn fixture_empty(dir: &Path) -> io::Result<()> {
+        fs::write(dir.join("cgroup.procs"), "")?;
+        fs::write(dir.join("cgroup.events"), "populated 0\nfrozen 0\n")?;
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                Self::fixture_empty(&entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
     fn fixture_unlist(&self, dir: &Path, pid: &str) -> io::Result<()> {
         let procs = dir.join("cgroup.procs");
         if let Ok(text) = fs::read_to_string(&procs) {
@@ -308,10 +323,9 @@ impl CgroupFs for DirFs {
             self.fixture_unlist(&self.root, value.trim())?;
         }
         if self.fixture && rel.ends_with("cgroup.kill") && value.trim() == "1" {
-            // The kernel kills every process of the cgroup: it empties.
-            let dir = self.root.join(rel.parent().unwrap_or(Path::new("")));
-            fs::write(dir.join("cgroup.procs"), "")?;
-            fs::write(dir.join("cgroup.events"), "populated 0\nfrozen 0\n")?;
+            // The kernel kills every process of the cgroup and its descendants: the subtree
+            // empties.
+            Self::fixture_empty(&self.root.join(rel.parent().unwrap_or(Path::new(""))))?;
         }
         let mut file = OpenOptions::new()
             .write(true)
@@ -356,8 +370,10 @@ impl CgroupFs for DirFs {
         let dir = self.root.join(rel);
         if self.fixture {
             // A fixture directory holds the files `mkdir` populated; the kernel's would not.
+            // The kernel refuses a cgroup with processes, or with child cgroups.
             let procs = fs::read_to_string(dir.join("cgroup.procs")).unwrap_or_default();
-            if !procs.trim().is_empty() {
+            let children = self.child_dirs(rel)?;
+            if !procs.trim().is_empty() || !children.is_empty() {
                 return Err(io::Error::from_raw_os_error(libc::EBUSY));
             }
             return fs::remove_dir_all(dir);
@@ -777,7 +793,7 @@ impl Enclosure {
             ));
         }
         for name in &leaves {
-            let _ = self.fs.rmdir(Path::new(name.as_str()));
+            remove_tree(&*self.fs, Path::new(name.as_str()));
         }
         self.supervisor = None;
         if !self.ours.is_empty() {
@@ -817,28 +833,44 @@ fn populated(fs: &dyn CgroupFs, leaf: &Path) -> Option<u64> {
         .and_then(|text| event_count(&text, "populated"))
 }
 
-/// Remove a leaf, waiting up to [`LEAF_DRAIN`] for it to empty. Holds no lock: callers pass the
-/// filesystem handle, never the enclosure guard.
+/// Remove a leaf and every cgroup below it, waiting up to [`LEAF_DRAIN`] for the subtree to
+/// empty. Removal is depth-first, so an empty sub-cgroup a child made never keeps the leaf.
+/// Holds no lock: callers pass the filesystem handle, never the enclosure guard.
 fn remove_leaf(fs: &dyn CgroupFs, leaf: &str) -> bool {
     let deadline = Instant::now() + LEAF_DRAIN;
     loop {
-        if fs.rmdir(Path::new(leaf)).is_ok() {
+        if remove_tree(fs, Path::new(leaf)) {
             return true;
         }
         let populated = populated(fs, Path::new(leaf));
-        if Instant::now() >= deadline || populated == Some(0) && fs.rmdir(Path::new(leaf)).is_err()
-        {
+        if Instant::now() >= deadline || populated == Some(0) && !remove_tree(fs, Path::new(leaf)) {
             return false;
         }
         thread::sleep(Duration::from_millis(50));
     }
 }
 
-/// How many processes a leaf holds now (0 when unreadable).
-fn leaf_procs(fs: &dyn CgroupFs, leaf: &str) -> u64 {
-    fs.read(&Path::new(leaf).join("cgroup.procs"))
+/// Remove `rel`'s child cgroups, deepest first, then `rel` itself; whether `rel` is gone.
+fn remove_tree(fs: &dyn CgroupFs, rel: &Path) -> bool {
+    for child in fs.child_dirs(rel).unwrap_or_default() {
+        remove_tree(fs, &rel.join(child));
+    }
+    fs.rmdir(rel).is_ok()
+}
+
+/// How many processes a leaf and every cgroup below it hold now (0 where unreadable).
+fn subtree_procs(fs: &dyn CgroupFs, leaf: &Path) -> u64 {
+    let own = fs
+        .read(&leaf.join("cgroup.procs"))
         .map(|text| text.split_whitespace().count() as u64)
-        .unwrap_or(0)
+        .unwrap_or(0);
+    let below: u64 = fs
+        .child_dirs(leaf)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|child| subtree_procs(fs, &leaf.join(child)))
+        .sum();
+    own + below
 }
 
 /// Twelve hex digits from the kernel's random source, distinct per run, so two runs of one
@@ -1500,9 +1532,11 @@ impl Driver for BoundingDriver {
         };
         // The filesystem handle only: draining a leaf never holds the enclosure lock.
         let fs = Arc::clone(&lock(&self.enclosure).fs);
-        // The child is gone; whatever it left in its leaf goes with it.
-        let remained = leaf_procs(&*fs, &leaf);
-        if remained > 0 {
+        // The child is gone; whatever it left in its leaf, or in cgroups it made below it (a
+        // nested ark does), goes with it. "Anything left" is the leaf's `populated`, which
+        // covers descendants; the count is of every process in the subtree.
+        let remained = subtree_procs(&*fs, Path::new(&leaf));
+        if remained > 0 || populated(&*fs, Path::new(&leaf)).is_some_and(|count| count > 0) {
             let _ = fs.write(&Path::new(&leaf).join("cgroup.kill"), "1");
         }
         let after = Self::events(&*fs, &leaf);
@@ -2215,6 +2249,57 @@ mod tests {
         assert_eq!(settled.class, ExitClass::Exited { code: 0 });
         assert_eq!(settled.breach.unwrap().remained, 2);
         assert!(!leaf.exists());
+    }
+
+    #[test]
+    fn work_left_in_sub_cgroups_of_the_leaf_is_killed_counted_and_removed_depth_first() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let quota = ProcessQuota {
+            pids_max: Some(16),
+            ..ProcessQuota::default()
+        };
+        let started = driver
+            .start(&spec(Some(quota)), &berth(data.path()))
+            .unwrap();
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        // The child (a nested ark, say) put its work into cgroups below its own leaf and exited
+        // 0: the leaf holds no process itself, but its subtree is populated.
+        let leaf = leaf_of(&dir, data.path(), 0);
+        let fixture = DirFs::fixture(dir.path().to_path_buf());
+        let name = leaf.file_name().unwrap().to_str().unwrap().to_string();
+        let inner = Path::new(&name).join("inner");
+        fixture.mkdir(&inner).unwrap();
+        fixture.mkdir(&inner.join("deeper")).unwrap();
+        fixture.mkdir(&Path::new(&name).join("empty")).unwrap();
+        fs::write(dir.path().join(&inner).join("cgroup.procs"), "6661\n").unwrap();
+        fs::write(
+            dir.path().join(&inner).join("deeper/cgroup.procs"),
+            "6662\n6663\n",
+        )
+        .unwrap();
+        for populated in [leaf.clone(), dir.path().join(&inner)] {
+            fs::write(populated.join("cgroup.events"), "populated 1\nfrozen 0\n").unwrap();
+        }
+        fs::write(
+            dir.path().join(&inner).join("deeper/cgroup.events"),
+            "populated 1\nfrozen 0\n",
+        )
+        .unwrap();
+        // The child is gone from the leaf itself (the fixture holds the "0" its join wrote).
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+
+        let settled = driver.settle(started.pid, class);
+        assert_eq!(settled.class, ExitClass::Exited { code: 0 });
+        assert_eq!(
+            settled.breach.map(|breach| breach.remained),
+            Some(3),
+            "every process of the subtree is counted"
+        );
+        assert!(!leaf.exists(), "the leaf and its sub-cgroups are removed");
+        let mut enclosure = lock(&driver.enclosure);
+        assert_eq!(enclosure.release(), Ok(()));
     }
 
     #[test]
