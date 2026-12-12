@@ -1060,7 +1060,7 @@ impl BoundingDriver {
         };
         if let Some(record) = lock(&self.running).get_mut(&pid) {
             if let Some(leaf) = &record.leaf {
-                record.left_leaf = !now.trim_end_matches('/').ends_with(&format!("/{leaf}"));
+                record.left_leaf = !in_leaf(&now, leaf);
             }
         }
     }
@@ -1509,6 +1509,14 @@ impl Driver for BoundingDriver {
     }
 }
 
+/// Whether a process whose cgroup (from `/proc/<pid>/cgroup`) is `now` is still in `leaf`: in the
+/// leaf itself, or in a cgroup below it, which the child may make inside its own leaf without
+/// leaving it. The leaf's name is unique to this ark (berth and nonce), so it is matched as one
+/// whole path segment: equality with the leaf, or a prefix of `<leaf>/`.
+fn in_leaf(now: &str, leaf: &str) -> bool {
+    now.split('/').any(|segment| segment == leaf)
+}
+
 /// Read a pid's unified cgroup path from `/proc/<pid>/cgroup` (tests and diagnostics only).
 pub fn cgroup_of(pid: u32) -> Option<String> {
     let mut text = String::new();
@@ -1863,6 +1871,28 @@ mod tests {
         let second = established(&dir, data.path()).nonce.clone();
         assert_ne!(first, second);
         assert_eq!(first.len(), 12);
+    }
+
+    #[test]
+    fn a_child_in_a_cgroup_below_its_own_leaf_has_not_left_it() {
+        let leaf = "ark-0123456789ab-cdef01234567-child-0";
+        assert!(in_leaf(&format!("/user.slice/x.scope/{leaf}"), leaf));
+        assert!(in_leaf(&format!("/user.slice/x.scope/{leaf}/"), leaf));
+        assert!(in_leaf(&format!("/user.slice/x.scope/{leaf}/inner"), leaf));
+        assert!(in_leaf(
+            &format!("/user.slice/x.scope/{leaf}/inner/deeper"),
+            leaf
+        ));
+        assert!(!in_leaf("/user.slice/x.scope", leaf));
+        assert!(!in_leaf(&format!("/user.slice/x.scope/{leaf}1"), leaf));
+        assert!(!in_leaf(
+            &format!("/user.slice/x.scope/{leaf}1/inner"),
+            leaf
+        ));
+        assert!(!in_leaf(
+            "/user.slice/x.scope/ark-0123456789ab-supervisor",
+            leaf
+        ));
     }
 
     #[test]
