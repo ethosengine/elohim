@@ -465,6 +465,9 @@ pub enum NoLeaf {
     NotDomain,
     /// The envelope could not move itself into its own leaf.
     SelfMoveFailed,
+    /// The caller did not prove it holds this berth's exclusive lock, so no cgroup was touched:
+    /// two arks of one berth must never reorganise the same cgroup.
+    NoBerthLock,
     /// The controllers could not be enabled for the envelope's leaves.
     EnableFailed,
     /// A controller this child needs is not available to the envelope's leaves.
@@ -736,6 +739,28 @@ pub struct Breach {
     /// When out-of-memory kills were counted: whose limit raised them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oom_cause: Option<OomCause>,
+    /// Processes still in the leaf after the child itself exited, killed with the leaf
+    /// (`cgroup.kill`) before it was removed.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub remained: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+impl Breach {
+    /// A breach that saw nothing yet; fields are filled by what the leaf reported.
+    pub fn quiet() -> Self {
+        Self {
+            killed: None,
+            oom_kills: 0,
+            pids_max_hits: 0,
+            high_events: 0,
+            oom_cause: None,
+            remained: 0,
+        }
+    }
 }
 
 /// Classify an exit against the leaf's counters before the child started and after it died.
@@ -810,6 +835,7 @@ pub fn classify_exit(
             pids_max_hits,
             high_events,
             oom_cause,
+            remained: 0,
         }),
     )
 }
