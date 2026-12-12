@@ -1652,12 +1652,19 @@ fn peer_verdicts_reads_only_matching_folded_admitted_siblings() {
     );
 }
 
+/// The two real folded gate-verdict records, embedded by name: a gate that runs this test keys
+/// on these two files and never on the whole fixtures directory.
+const REAL_TYPED: &str = include_str!("fixtures/produce-fbac5e8a8.folded.json");
+const REAL_LEGACY: &str = include_str!("fixtures/legacy-cite-fbac5e8a8.folded.json");
+
 /// A real folded gate-verdict record (`tests/fixtures/<name>`), re-folded as if from `via`.
 fn real_verdict(name: &str, via: &str) -> FlowEvent {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
-    let value: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let folded = match name {
+        "produce-fbac5e8a8.folded.json" => REAL_TYPED,
+        "legacy-cite-fbac5e8a8.folded.json" => REAL_LEGACY,
+        other => panic!("{other} is not an embedded fixture"),
+    };
+    let value: serde_json::Value = serde_json::from_str(folded).unwrap();
     let FlowRecord::Event(mut event) = serde_json::from_value(value["record"].clone()).unwrap()
     else {
         panic!("{name} is not an event");

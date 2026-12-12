@@ -898,9 +898,19 @@ const dumpDirs = () => readdirSync(tmpdir()).filter(name => name.startsWith('gat
 test('a hung just is killed at its deadline and leaves no temporary directory', t => {
   clearRecipeKeyCache({ totalMs: 4000, callMs: 300 });
   const { repo, head } = fixtureRepo(t, BASE.replace('echo b', 'echo B'));
+  const justBin = stubbornJust(t, 30);
+  // A temporary root of this test's own: the shared one holds other gates' dump directories while
+  // they run, and one seen there mid-run read as a leak (2026-12-12, a push's orchestrator-tree gate).
+  const own = mkdtempSync(join(tmpdir(), 'gate-recipe-key-tmp-'));
+  const shared = process.env.TMPDIR;
+  process.env.TMPDIR = own;
+  t.after(() => {
+    if (shared === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = shared;
+    rmSync(own, { recursive: true, force: true });
+  });
   const before = dumpDirs();
   const started = Date.now();
-  const line = recipeKeyShadow(fixtureProject, { root: repo, commit: head, env, material: pathsMaterial, justBin: stubbornJust(t, 30), spawn: counting().spawn });
+  const line = recipeKeyShadow(fixtureProject, { root: repo, commit: head, env, material: pathsMaterial, justBin, spawn: counting().spawn });
   assert.ok(Date.now() - started < 2500, `returned in ${Date.now() - started} ms`);
   assert.match(line, /no recipe closure \(just --dump timed out and was killed\)/);
   assert.deepEqual(dumpDirs(), before);

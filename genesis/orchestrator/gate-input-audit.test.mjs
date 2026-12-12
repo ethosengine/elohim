@@ -617,12 +617,20 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // tests/flow_stations_file.rs reads (the declaration shapes and the two plans' real stations).
   // Computed against dev 3e064adb0a: each read set differs from that dev's by that one path and
   // nothing was removed; elohim-storage, steward-node and elohim-ark did not move.
+  // 2026-12-12 (F1r consumer): cargo-bridge and jenkins-bridge each gained two reads,
+  // elohim/eprfs/epr-cli/tests/fixtures/legacy-cite-fbac5e8a8.folded.json and
+  // elohim/eprfs/epr-cli/tests/fixtures/produce-fbac5e8a8.folded.json, the real folded gate-verdict
+  // records the derivation reader's tests embed by name (src/peer/verdict_derivation/tests.rs and
+  // tests/peer.rs). A first form read them through a runtime-named path and so keyed both bridges on
+  // the whole fixtures directory; the pin refused it. Computed against 3e555c3b1d (the producer, whose
+  // five digests equal dev 1db0d18688's): each read set differs by those two paths and nothing was
+  // removed; elohim-storage, steward-node and elohim-ark did not move.
   const expected = new Map([
     ['elohim-storage', '55c1b7024ee4217a0690551bd3e11b4de8c4b4d62dbe3ee98ecd11641aecbeff'],
     ['steward-node', 'c60df4cd0347f69d2eb0c132ae241310ac259f24046672f71f8ca1e9a0cc9eac'],
     ['elohim-ark', '22254ea20725fa50ead5bd29c97937335a6fa25b2442c25cb592d114c7349012'],
-    ['cargo-bridge', '85caf55d53cc274860a962fb9a33765169b880304166695fedc019e3f19ef185'],
-    ['jenkins-bridge', '066af8fc844ee8817b265ceac3903d4c3fd2f5689348bf78f7cc6c33a5ed7fcd'],
+    ['cargo-bridge', 'ab01e09da9a1da5932feabf706e0189a351d070db7dc91f51de2c8a626676105'],
+    ['jenkins-bridge', '8435bdc951fd174965c99c4d5dc9c179630e3903f84c67106e37ec37b99b6198'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
