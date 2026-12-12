@@ -1288,9 +1288,9 @@ The team rung is not designed in this plan. Its grantor is a collective, and the
 
 Opened by the steward on 2026-12-12. Slices S1 to S4 below deliver three unstarted stations of the epic (`genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md`): F4-capacity-sensed, F4-capacity-offered and F4-limits-answerable, and one admission answer that the epic's market table lists as missing ("not yet one admission answer"). Nothing in it is ticked. The slice before them, S0, is this text, the spec clarification, the habit and the story.
 
-**Why.** Three findings of 2026-12-12 meet in one gap.
+**Why.** Four findings of 2026-12-12 meet in one gap.
 
-- Three shem-only guards (ram-guard, io-guard, durability-guard) were registered in the shared `.claude/settings.json` and crashed on every device without `/projects`. That is leak 8 of the table above, of the same kind as the first seven: a fix local to one peer that leaked everywhere because it named context that should not have travelled with the repository. The stopgap moves them to shem's local settings. The durable fix is that sensing and bounding resources belong to the envelope a run executes in, and that the device declares it.
+- Three shem-only guards (ram-guard, io-guard, durability-guard) were registered in the shared `.claude/settings.json` and crashed on every device without `/projects`. That is an eighth leak of the same kind as the seven in the table above, recorded in backlog `steward-device-arrival-open-items` row 253: a fix local to one peer that leaked everywhere because it named context that should not have travelled with the repository. The stopgap moves them to shem's local settings. The durable fix is that sensing and bounding resources belong to the envelope a run executes in, and that the device declares it.
 - ark records an envelope and enforces nothing: "Declaration is not enforcement" (`elohim/ark/core/src/manifest.rs:129`), and `EffectiveTier` is fixed at `None`.
 - Three tools sense memory three ways and disagree inside a pod: ram-guard reads its own cgroup leaf, `epr device` capacity reads the host's `/proc/meminfo`, and elohim-storage reads the cgroup root.
 - Admission is ad hoc. It is seat counts, then ram-guard state, then io-guard state. Nothing compares what a run needs with what the device has.
