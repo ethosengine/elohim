@@ -142,6 +142,32 @@ both select an Edge build; neither changes a record's bytes.
   acceptance), Done (accepted). Habits are the swimlanes; the WIP fence is the limit on lanes. An
   item no station satisfies is demand with no lane.
 
+## 7a. Built on the epr layers, and how it graduates
+
+Nothing here is a second store, a second register or a script beside `epr`. Each part sits on a
+layer that exists:
+
+| Layer | What this design uses |
+|---|---|
+| `epr-rea` (the fabric) | `Intent`, `Commitment.satisfies`, `FlowEvent.fulfills`; the card fold and the classifier move into it (§6), so every peer folds the same ledger to the same state |
+| `.epr-meta` (governance) | the habit and its stations file seat the lanes; the row and slug checks of §5 are `.epr-meta`-declared rules read by the preflight, as the station check is; a backlog directory may declare its own rules the same way |
+| `epr flow` (the verbs) | `project` derives, `claim`/`fulfill`/acceptance move state, `context`/`report` read; no new verb family beyond `backlog check` |
+| the measure plane (the VSM loop) | open backlog intents are a **stock**: minted intents fill it, accepted commitments drain it. `epr flow stocks` already folds `commitments` and `red-mass`; a `backlog` stock is declared beside them, read by `dev-system-equilibrium`'s check (drain at least inflow over a window), and an item past a declared age is algedonic evidence through a `Bound` on the lane's commitment, never a new alarm channel. This is the "summaries graduate into avodah work items" loop of the 2026-11-27 one-loop design: a peer's own findings mint backlog intents, and the same fold says whether they are being answered |
+
+**Over P2P.** The heads are functions of names, so two devices mint the same CIDs for the same
+item with no coordination, offline. Records cross the way the fabric's records already cross
+(first slice §14; `ledgers-fold-once`): one sidecar ledger per host, folded at each sibling's
+published head. A claim made on one device is visible on another once the head crosses, which is
+what lets several agents, or several people, take different lanes at once and see each other's
+claims before they start. The declaration (stations files, backlog files) graduates with the
+Knowledge plane, as an EPR atom with standing through `Mishpat::Precedent` (fabric design §2.7);
+nothing here moves it there, and nothing here blocks it.
+
+**For an agent arriving at the repository.** `epr flow context <path>` already names the habit,
+its stations and their state. With this design it also names the backlog items a station
+satisfies and the open items in that lane that nothing satisfies yet, so an arriving agent reads
+its next work from the records, not from a person's memory of which backlog file matters.
+
 ## 8. P2P design gate
 
 - **Classification**: development records on a steward's own devices; not a DHT entity. Source of
