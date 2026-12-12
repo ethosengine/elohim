@@ -1741,6 +1741,19 @@ prepare_landing_intent() {
   read -r GATE_LANDING_INTENT LANDING_OWN_CHANGE < <(GATE_RUN_KIND=pre-push node genesis/orchestrator/landing-intent.mjs \
     --head "$LIVE_DEV_SHA" --root "$HOOK_WORK_TREE" --base "$LIVE_DEV_BASE" --projects "${1:-}")
   [ -z "$GATE_LANDING_INTENT" ] || export GATE_LANDING_INTENT
+  if [ -n "$LANDING_OWN_CHANGE" ]; then
+    HOOK_ON_EXIT="$HOOK_ON_EXIT withdraw_interrupted_landing"
+  fi
+}
+
+# Only an ordinary push that prepared its own candidate can withdraw it. After
+# handoff the transfer observer owns the result, even if this shell is signalled.
+withdraw_interrupted_landing() {
+  case "$HOOK_EXIT_RC" in 129|130|143) ;; *) return 0 ;; esac
+  [ -z "${PHASE_L_DONE:-}" ] || return 0
+  node "$HOOK_WORK_TREE/genesis/orchestrator/landing-intent.mjs" --head "$LIVE_DEV_SHA" \
+    --root "$HOOK_WORK_TREE" --withdraw "$GATE_LANDING_INTENT" --change "$LANDING_OWN_CHANGE" >&2 ||
+    echo "[pre-push] could not confirm withdrawal of $GATE_LANDING_INTENT; check epr peer intents before retrying" >&2
 }
 
 # Live gate events: every red this push raises — a check below, the preflight, or a line a gate

@@ -836,7 +836,20 @@ Then('device A records no landing intent for it', function () {
 });
 
 When(
-  'the push and its hook are interrupted once the first check line has printed',
+  'session {string} starts pushing a change to {string} to dev',
+  function (session: string, path: string) {
+    const s = state(this);
+    stageChange(s, 'A', s.cwd, path);
+    s.session = session;
+    s.faultEnv = { FIXTURE_TIMED_APP_CHECK: '1' };
+    startPush(s, 'A', s.cwd, session);
+    s.faultEnv = undefined;
+  }
+);
+
+When(
+  'the push and its hook are interrupted once the first app check starts',
+  { timeout: 90_000 },
   async function () {
     const s = state(this);
     assert.ok(s.pending?.child.pid);
@@ -854,24 +867,75 @@ Then(
   'the push prints that its intent was withdrawn and names {string} to resume',
   function (resume: string) {
     assert.equal(resume, 'git push origin HEAD:dev');
-    hasMarker(state(this), 'interrupted');
+    const s = state(this);
+    assert.equal(hasMarker(s, 'interrupted')[1], hasMarker(s, 'intent')[1]);
   }
 );
+
+Then('the push fails and dev on the server has not moved', function () {
+  const s = state(this);
+  assert.notEqual(last(s).status, 0);
+  assert.equal(remoteDev(s), s.baseBefore);
+});
 
 Then('device A holds a withdraw record for the intent, written by device A', function () {
   const s = state(this);
   const rows = landingRows(device(s, 'A'), 'withdraw');
-  assert.ok(rows.length > 0);
-  assert.ok((rows.at(-1)?.record.classifiedAs ?? []).includes(`via:${device(s, 'A').did}`));
+  assert.equal(rows.length, 1);
+  const view = intents(device(s, 'A'), { all: true });
+  assert.equal(view.intents.length, 1);
+  assert.equal(view.intents[0].intent, hasMarker(s, 'interrupted')[1]);
+  assert.equal(view.intents[0].state, 'withdrawn');
+  // The native fold marks imported observations with via:, never local writes.
+  const slots = rows[0].record.classifiedAs ?? [];
+  assert.equal(slots[1], s.intent);
+  assert.ok(slots.includes('env:why=interrupted'));
+  assert.ok(!slots.some(slot => slot.startsWith('via:')));
+});
+
+Then("the withdrawn intent is absent from device A's live queue before retry", function () {
+  const s = state(this);
+  assert.equal(intents(device(s, 'A')).intents.length, 0);
 });
 
 Then("the change's resume point is still there", function () {
   const s = state(this);
   assert.equal(
-    runSync(['git', 'show-ref', '--verify', `refs/landing/${s.intent}`], { cwd: s.cwd }).status,
-    0
+    must(
+      git(s.cwd, ['rev-parse', '--verify', `refs/landing/${s.intent}`]),
+      'resume point'
+    ).stdout.trim(),
+    s.pushed
   );
 });
+
+When('the same session pushes the same commit again', { timeout: 120_000 }, async function () {
+  const s = state(this);
+  await runPush(s, 'A', s.cwd, s.session);
+});
+
+Then(
+  'the retry lands that commit under a new intent naming the withdrawn predecessor and removes the resume point',
+  { timeout: 25_000 },
+  async function () {
+    const s = state(this);
+    assert.equal(last(s).status, 0, text(last(s)));
+    assert.equal(remoteDev(s), s.pushed);
+    await waitFor(
+      'resume point removed',
+      15_000,
+      () => git(s.cwd, ['show-ref', '--verify', '--quiet', `refs/landing/${s.intent}`]).status === 1
+    );
+    const rows = intents(device(s, 'A'), { all: true }).intents;
+    assert.equal(rows.length, 2);
+    const withdrawn = rows.find(row => row.state === 'withdrawn');
+    const landed = rows.find(row => row.state === 'landed');
+    assert.ok(withdrawn?.intent && landed?.intent);
+    assert.equal(landed.intent, hasMarker(s, 'intent')[1]);
+    assert.notEqual(landed.intent, withdrawn.intent);
+    assert.equal(landed.supersedes, withdrawn.intent);
+  }
+);
 
 Given('device A has a live intent adding {string} on the current dev', function (path: string) {
   const s = state(this);
@@ -1028,7 +1092,7 @@ Then(
 );
 
 Then(
-  "wt-b's push rebases its change onto wt-a's commit, whose tree is the one already checked, and is refused once with {string} and {string}, without checking {string} again",
+  "wt-b's push rebases its change onto wt-a's commit, keeps the checked tree for wt-b, and is refused once with {string} and {string}, without checking {string} again",
   function (_moved: string, _again: string, project: string) {
     assert.equal(project, 'app');
     hasMarker(state(this), 'moved');

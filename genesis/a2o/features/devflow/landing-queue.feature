@@ -52,8 +52,10 @@ Feature: The landing queue — each change is checked once, against the dev it w
     of this base, wants to land". It holds the Change-Id, the tree, the BASE (the tree ID of the dev commit it was checked
     on top of), the change class (below) and the key of each project. Its identity is its CONTENT
     ADDRESS (CID: a content identifier, the hash-derived name the repository's tools give every
-    record), computed from those fields, so raising the same intent twice yields the same record
-    and the second raise appends nothing. The device writes it to its own flow store, and its peer daemon (below) tells matthew's other
+    record). Raising the same live intent twice appends nothing. After withdrawal, retrying
+    the same commit includes the withdrawn intent's CID as its predecessor. This link changes
+    the retry's CID even when the trees and check keys stay the same.
+    The device writes the intent to its own flow store, and its peer daemon (below) tells matthew's other
     devices. A new dev commit changes the tip even if its tree is identical. The hook rebases
     onto that new commit and asks for another push. An unchanged base tree, candidate tree and
     set of check keys preserve the original ordinary intent.
@@ -90,7 +92,8 @@ Feature: The landing queue — each change is checked once, against the dev it w
     checkout and device of matthew's honours before moving dev. The claim carries a time limit
     (10 minutes normally) after which it lapses even if never given back. Phase L confirms that dev
     is still the predicted base and then lets the push through to the server. The hook prints when
-    it claimed the lock and how many seconds it held it, from the claim to the hook's exit. A
+    it claimed the lock and the seconds from that claim to the hook's exit. The 120-second
+    bound below covers only this interval. The lock remains held through transfer. A
     separate background step of the hook gives the lock back once git's transfer has finished and
     records whether the change landed. When the pushing session already holds the lock, Phase L
     renews its original claim and leaves release to that session. The observer still checks dev
@@ -296,13 +299,16 @@ Feature: The landing queue — each change is checked once, against the dev it w
       And the push lands
       And device A records no landing intent for it
 
-    @wip
     Scenario: An interrupted landing withdraws its intent and keeps its resume point
-      When session "claude-1" pushes a change to "app/change.txt" to dev
-      And the push and its hook are interrupted once the first check line has printed
-      Then the push prints that its intent was withdrawn and names "git push origin HEAD:dev" to resume
+      When session "claude-1" starts pushing a change to "app/change.txt" to dev
+      And the push and its hook are interrupted once the first app check starts
+      Then the push fails and dev on the server has not moved
+      And the push prints that its intent was withdrawn and names "git push origin HEAD:dev" to resume
       And device A holds a withdraw record for the intent, written by device A
+      And the withdrawn intent is absent from device A's live queue before retry
       And the change's resume point is still there
+      When the same session pushes the same commit again
+      Then the retry lands that commit under a new intent naming the withdrawn predecessor and removes the resume point
 
     Scenario Outline: A queue the device cannot read is read as dev alone, and said so, never as an empty queue
       Given device A has a live intent adding "app/queued.txt" on the current dev
@@ -334,7 +340,7 @@ Feature: The landing queue — each change is checked once, against the dev it w
       When session "holder-1" releases "dev-integration"
       Then wt-a's change lands as a fast-forward
       And dev on the server has moved under wt-b's waiting push to wt-a's commit, which is the base wt-b's change was checked on
-      And wt-b's push rebases its change onto wt-a's commit, whose tree is the one already checked, and is refused once with "candidate moved to" and "push again", without checking "app" again
+      And wt-b's push rebases its change onto wt-a's commit, keeps the checked tree for wt-b, and is refused once with "candidate moved to" and "push again", without checking "app" again
       When session "claude-2" pushes again from "wt-b"
       Then wt-b's change lands as a fast-forward and "app" is not checked again
 

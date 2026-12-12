@@ -301,6 +301,27 @@ test("live_run_real_cli_retries_an_unwritable_close_then_warns_without_changing_
   assert.match(warnings[0], /was not closed \(failed\): \[gate-live\] could not close /);
 });
 
+test("only a signal before handoff withdraws an ordinary push's own intent", () => {
+  const prepare = slice("prepare_landing_intent() {", "# Live gate events:");
+  for (const [rc, done, tuple, expected] of [
+    [129, "", "intent change", true], [130, "", "intent change", true], [143, "", "intent change", true],
+    [1, "", "intent change", false], [0, "", "intent change", false], [130, "handed", "intent change", false],
+    [130, "moved", "intent change", false], [130, "", "hint", false], [130, "", "", false],
+  ]) {
+    const result = spawnSync("bash", ["-c", [
+      prepare, 'LIVE_DEV_SHA=abc', 'HOOK_WORK_TREE=/tree',
+      'node() { if [[ "$*" == *--withdraw* ]]; then echo "$*"; else echo "$TUPLE"; fi; }',
+      'prepare_landing_intent app', 'for handler in $HOOK_ON_EXIT; do "$handler"; done',
+    ].join("\n")], { encoding: "utf8", env: {
+      PATH: process.env.PATH, HOOK_EXIT_RC: String(rc), PHASE_L_DONE: done, TUPLE: tuple,
+    } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr.trim(), expected
+      ? "/tree/genesis/orchestrator/landing-intent.mjs --head abc --root /tree --withdraw intent --change change"
+      : "");
+  }
+});
+
 test("only a clean selected-project path prepares the landing after all pre-gate legs", () => {
   const prepare = slice("prepare_landing_intent() {", "# Live gate events:");
   const call = 'prepare_landing_intent "$PROJECTS"';

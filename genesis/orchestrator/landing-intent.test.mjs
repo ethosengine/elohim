@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { findLandingIntent } from './landing-intent.mjs';
+import { findLandingIntent, settleOrdinary } from './landing-intent.mjs';
 
 const HEAD = 'a'.repeat(40);
 const CHANGE = `I${'b'.repeat(40)}`;
@@ -143,6 +143,38 @@ test('unparseable intent JSON returns null', () => {
 const BASE = 'c'.repeat(40);
 const TREE = 'd'.repeat(40);
 const BASE_TREE = 'e'.repeat(40);
+
+test('interruption withdraws only the live own candidate and leaves its resume ref intact', () => {
+  const candidate = { ...intent(ONE), own: true, tree: TREE };
+  const receipt = { mode: 'withdraw', change: CHANGE, intent: ONE, event: TWO };
+  const calls = [];
+  function interrupt(row, ref = HEAD, record = receipt) {
+    const fx = fixture({ intents: [row] });
+    const spawn = (command, args) => {
+      const ok = stdout => ({ status: 0, stdout, stderr: '' });
+      if (args[0] === 'peer') return ok(JSON.stringify({ intents: [row] }));
+      if (args[0] === 'rev-parse') {
+        if (args[1] === '--verify') {
+          assert.equal(args[2], 'refs/landing/' + CHANGE);
+          return ok(ref);
+        }
+        return ok(args[1] === HEAD + '^{tree}' ? TREE : '/checkout/.git');
+      }
+      calls.push(args);
+      return ok(JSON.stringify(record));
+    };
+    settleOrdinary({ root: '/checkout', change: CHANGE, intent: ONE, head: HEAD, withdraw: true, env: fx.env, spawn });
+  }
+  for (const mismatch of [{ own: false }, { tree: BASE_TREE }, { state: 'landed' },
+    { state: 'superseded' }, { intent: TWO }, { rebase: { commit: BASE, regatedS: 0 } }]) {
+    assert.throws(() => interrupt({ ...candidate, ...mismatch }), /unavailable|landed|rebase/);
+  }
+  assert.throws(() => interrupt(candidate, BASE), /resume point changed/);
+  assert.deepEqual(calls, []);
+  interrupt(candidate);
+  assert.deepEqual(calls, [['flow', 'intend', '--withdraw', ONE, '--why', 'interrupted', '--root', '/checkout', '--json']]);
+  assert.throws(() => interrupt(candidate, HEAD, { ...receipt, intent: TWO }), /unconfirmed withdrawal/);
+});
 
 function prepare({ intents = [], misses = [], priorRef = null, raisedState = 'live', base = BASE, checkedOut = () => HEAD,
   baseTrees = {}, projects = [], keysFor } = {}) {

@@ -2805,10 +2805,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-12 (F3, late preflight refusal). Shem found a red after queue registration. The regression failed before the fix and passed when registration followed the last receipt check. A missing flow store stops a dev push before checks. An unreadable queue reports degradation. All 13 local scenarios passed 141 steps, and all 20 native intent integration tests passed. Evidence in the moved-intents worktree lives under `genesis/a2o/reports/recovery/f3-moved/` in `late-red-{before,after}.log`, `host-full.log` and `native-strict.log`. Blind review resolved two correctness issues and one ambiguity in round one, one of each in round two, and one correctness issue and two ambiguities in round three. Round four returned READY. One preference for server wording and one ambiguity about the rebased wt-b tree in a pending scenario remain open.
-    evidence-fingerprint: sha256:744ed5d7d5574b1c
-    evidence-bytes: 100640
-    evidence-entries: 102
+      DELTA 2026-12-12 (F3, interrupted verification). A private Brit push interrupted at the first app check used to leave a live intent. The same probe now leaves dev unchanged, withdraws the local intent and keeps the original commit available. A retry links its new intent to the withdrawn one, lands that commit and removes the resume point. In the f3-interrupt worktree, `genesis/a2o/reports/recovery/f3-moved/` holds interrupt-retry.log, interrupt-all.log (14 scenarios, 154 steps) and signal-final.log (58 checks). Blind review resolved one correctness issue about successor identity and one ambiguity about lock timing in round one, then one correctness issue about immediate queue removal in round two. Round three returned READY with one ambiguity open in the wording of the resume target. The step checks the exact original commit.
+    evidence-fingerprint: sha256:50491d3875e30ae7
+    evidence-bytes: 101479
+    evidence-entries: 103
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

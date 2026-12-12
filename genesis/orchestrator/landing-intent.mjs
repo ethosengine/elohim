@@ -207,17 +207,26 @@ export function rebaseOrdinary({ root, head, from, base, change, intent, project
   return raised.intent;
 }
 
-function settleOrdinary({ root, head, change, intent, env = process.env, spawn = spawnSync }) {
+export function settleOrdinary({ root, head, change, intent, withdraw = false, env = process.env, spawn = spawnSync }) {
   if (!OID.test(head) || !CID.test(intent) || !CHANGE_ID_RE.test(change)) throw new Error('invalid settlement tuple');
   const { context, store, epr, queue } = ownQueue(root, env, spawn);
   const ref = 'refs/landing/' + change;
   const git = args => checked(spawn, 'git', args, context);
   if (git(['rev-parse', '--verify', ref]) !== head) throw new Error('resume point changed');
   const tree = git(['rev-parse', head + '^{tree}']);
-  const row = queue.intents.find(r => r.intent === intent && r.own && r.change === change && r.tree === tree);
+  const row = queue.intents.find(r => r.intent === intent && r.own === true && r.change === change && r.tree === tree);
   if (queue.error || !row || !['live', 'landed'].includes(row.state)) throw new Error('own landing intent unavailable');
   if (row.rebase && (row.rebase.commit !== head || !Number.isSafeInteger(row.rebase.regatedS) || row.rebase.regatedS < 0)) {
     throw new Error('verified rebase does not cover the landed commit');
+  }
+  if (withdraw) {
+    if (row.state !== 'live') throw new Error('intent already landed');
+    const result = JSON.parse(checked(spawn, epr, ['flow', 'intend', '--withdraw', intent,
+      '--why', 'interrupted', '--root', store, '--json'], context));
+    if (result.mode !== 'withdraw' || result.intent !== intent || result.change !== change || !CID.test(result.event)) {
+      throw new Error('unconfirmed withdrawal');
+    }
+    return; // The resume ref stays until a confirmed transfer.
   }
   checked(spawn, epr, ['flow', 'intend', '--land', intent, '--tip', head, '--commit', head,
     '--landed-as', row.rebase ? 'moved' : 'ff', '--regated-s', String(row.rebase?.regatedS ?? 0), '--root', store, '--json'], context);
@@ -309,6 +318,11 @@ function cli(argv) {
   const head = option('--head');
   const root = option('--root');
   if (!head || !root) return { reason: 'usage requires --head <sha> --root <checkout>' };
+  if (argv.includes('--withdraw')) {
+    const intent = option('--withdraw');
+    settleOrdinary({ head, root: resolve(root), intent, change: option('--change'), withdraw: true });
+    return { marker: MARKERS.interrupted.format(intent), reason: 'kept resume point for ' + head.slice(0, 12) };
+  }
   if (argv.includes('--settle')) {
     settleOrdinary({ head, root: resolve(root), intent: option('--settle'), change: option('--change') });
     return { reason: 'recorded ordinary landing ' + head.slice(0, 12) };
