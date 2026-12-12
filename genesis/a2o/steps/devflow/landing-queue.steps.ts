@@ -301,8 +301,10 @@ Then(
     const s = state(this);
     const lines = last(s).lines;
     const firstQueue = lines.findIndex(line => MARKERS.intent.re.test(line.text));
-    const firstGate = lines.findIndex(line => /\[gate\]|gate app/.test(line.text));
-    assert.ok(firstQueue >= 0 && (firstGate < 0 || firstQueue < firstGate), text(last(s)));
+    // The runner also prefixes its input-policy and selector diagnostics with [gate].
+    // Its project banner identifies the first check in this one-project repository.
+    const firstGate = lines.findIndex(line => line.text.trim() === '[gate] app (app)');
+    assert.ok(firstQueue >= 0 && firstQueue < firstGate, text(last(s)));
     const match = MARKERS.intent.re.exec(lines[firstQueue].text);
     assert.equal(match?.[2], s.intent);
     assert.equal(match?.[3], s.baseBefore?.slice(0, 12));
@@ -351,6 +353,23 @@ Then(
     );
     assert.equal(row?.change, s.intent);
     assert.equal(row?.state, 'landed');
+    const a = device(s, 'A');
+    if (gateCalls(a).length > s.beforeCalls) {
+      const binary = env(a).BRIT_BUILD_REF_BIN;
+      assert.ok(binary && s.pushed);
+      const note = must(
+        runSync([binary, 'build', 'get', '--step', 'gate:app', '--commit', s.pushed], {
+          cwd: a.repo,
+          env: env(a),
+        }),
+        'read the checked app closure'
+      );
+      const key = JSON.parse(note.stdout).inputsHash;
+      assert.match(key, /^[0-9a-f]{64}$/);
+      assert.deepEqual(row?.closures, { app: key });
+    } else {
+      assert.deepEqual(row?.closures, {});
+    }
     const slots = landed?.classifiedAs ?? [];
     assert.ok(slots.includes(`env:commit=${s.pushed}`));
     assert.ok(slots.includes(`env:landed_as=${landedAs}`));

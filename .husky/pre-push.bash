@@ -1712,11 +1712,12 @@ LIVE_SHA="${LIVE_DEV_SHA:-$LIVE_SHA}"
 
 # Only the tuple returned by ordinary intent preparation can be settled by the landing agent.
 # An explicitly supplied intent or a sibling hand-over is a carrier hint only.
-if [ -n "$LIVE_DEV_SHA" ] && [ "${LANDING_INTENT:-on}" != off ] && [ -z "${GATE_LANDING_INTENT+x}" ]; then
-  read -r GATE_LANDING_INTENT LANDING_OWN_CHANGE < <(node genesis/orchestrator/landing-intent.mjs \
-    --head "$LIVE_DEV_SHA" --root "$HOOK_WORK_TREE" --base "$LIVE_DEV_BASE")
+prepare_landing_intent() {
+  [ -n "$LIVE_DEV_SHA" ] && [ "${LANDING_INTENT:-on}" != off ] && [ -z "${GATE_LANDING_INTENT+x}" ] || return 0
+  read -r GATE_LANDING_INTENT LANDING_OWN_CHANGE < <(GATE_RUN_KIND=pre-push node genesis/orchestrator/landing-intent.mjs \
+    --head "$LIVE_DEV_SHA" --root "$HOOK_WORK_TREE" --base "$LIVE_DEV_BASE" --projects "${1:-}")
   [ -z "$GATE_LANDING_INTENT" ] || export GATE_LANDING_INTENT
-fi
+}
 
 # Live gate events: every red this push raises — a check below, the preflight, or a line a gate
 # prints — is appended to a run log on this device as it happens, so the session that started the
@@ -1832,6 +1833,7 @@ stop_point() {
 }
 # Every early pass below goes through here: a red an earlier check recorded still refuses.
 pass_or_refuse() {
+  prepare_landing_intent
   if [ -n "$PREGATE_FAILED" ]; then
     echo "[pre-push] REFUSED: red before the gates:$PREGATE_FAILED (above)." >&2
     exit 1
@@ -2648,6 +2650,7 @@ done
 PROJECTS=$ORDINARY
 # Trim leading space
 PROJECTS=$(echo "$PROJECTS" | sed 's/^ //')
+prepare_landing_intent "$PROJECTS"
 attested_decide
 attested_pins_gated
 

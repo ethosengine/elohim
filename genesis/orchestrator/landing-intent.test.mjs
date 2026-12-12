@@ -144,8 +144,9 @@ const BASE = 'c'.repeat(40);
 const TREE = 'd'.repeat(40);
 const BASE_TREE = 'e'.repeat(40);
 
-function prepare({ intents = [], priorRef = null, raisedState = 'live', base = BASE, baseTrees = {} } = {}) {
-  const fx = fixture({ intents });
+function prepare({ intents = [], misses = [], priorRef = null, raisedState = 'live', base = BASE,
+  baseTrees = {}, projects = [], keysFor } = {}) {
+  const fx = fixture({ intents, misses });
   const calls = [];
   const spawn = (command, args, options) => {
     calls.push(args);
@@ -170,7 +171,7 @@ function prepare({ intents = [], priorRef = null, raisedState = 'live', base = B
     }
     return fx.spawn(command, args, options);
   };
-  const result = findLandingIntent({ head: HEAD, base, root: '/checkout', env: fx.env, spawn });
+  const result = findLandingIntent({ head: HEAD, base, root: '/checkout', env: fx.env, spawn, projects, keysFor });
   return { result, calls };
 }
 
@@ -187,6 +188,41 @@ test('a foreign matching intent remains a carrier hint without ownership', () =>
   const { result, calls } = prepare({ intents: [intent(TWO)] });
   assert.equal(result.intent, TWO);
   assert.equal(result.ownChange, undefined);
+  assert.ok(calls.every(args => !['flow', 'update-ref'].includes(args[0])));
+});
+
+test('a keyed ordinary retry requires the same immutable candidate and can upgrade its older unkeyed record', () => {
+  const projects = ['app'];
+  const keys = { app: '3'.repeat(64) };
+  const keysFor = (names, head) => {
+    assert.deepEqual(names, projects);
+    assert.equal(head, HEAD);
+    return keys;
+  };
+  const held = { ...intent(ONE), own: true, tree: TREE, base: BASE_TREE, chainLen: 0, class: '0', closures: keys };
+  for (const existing of [null, held, { ...held, closures: {} }]) {
+    const { result, calls } = prepare({ projects, keysFor, priorRef: existing && HEAD, intents: existing ? [existing] : [] });
+    assert.equal(result.ownChange, CHANGE, result.reason);
+    const raise = calls.find(args => args[0] === 'flow');
+    assert.equal(raise[raise.indexOf('--closure') + 1], 'app=' + keys.app);
+    if (existing && !existing.closures.app) assert.equal(raise[raise.indexOf('--supersedes') + 1], ONE);
+    else assert.ok(!raise.includes('--supersedes'));
+  }
+  for (const options of [
+    { intents: [held] },
+    { intents: [{ ...held, closures: { app: '4'.repeat(64) } }], priorRef: HEAD },
+    { intents: [held], priorRef: HEAD, misses: [{ intent: ONE, commit: BASE }] },
+  ]) {
+    const { result, calls } = prepare({ projects, keysFor, ...options });
+    assert.equal(result.ownChange, undefined);
+    assert.ok(calls.every(args => !['flow', 'update-ref'].includes(args[0])));
+  }
+});
+
+test('a selected gate without a resolvable key leaves no partial ordinary intent', () => {
+  const { result, calls } = prepare({ projects: ['app'], keysFor() { throw new Error('app closure unavailable'); } });
+  assert.match(result.reason, /app closure unavailable/);
+  assert.equal(result.intent, null);
   assert.ok(calls.every(args => !['flow', 'update-ref'].includes(args[0])));
 });
 

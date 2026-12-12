@@ -66,6 +66,7 @@ interface IntentSettlement {
 interface LandingIntent {
   change?: string;
   intent?: string;
+  closures: Record<string, string>;
   state?: string;
   settled?: IntentSettlement[];
 }
@@ -117,6 +118,7 @@ export async function landingHousehold(): Promise<LandingFixture> {
     installLandingHooks(d);
     d.extraEnv = {
       ...d.extraEnv,
+      TMPDIR: d.dir,
       BRIT_STUB_AGENT: `${'a'.repeat(63)}${d.label === 'A' ? 'a' : 'b'}`,
     };
     symlinkSync(join(repository, 'node_modules'), join(d.dir, 'node_modules'));
