@@ -101,7 +101,7 @@ fn observe_cgroup(root: &Path) -> CgroupObservation {
         };
     };
     let components: Vec<&str> = leaf.split('/').filter(|part| !part.is_empty()).collect();
-    if components.iter().any(|part| *part == "..") {
+    if components.contains(&"..") {
         return CgroupObservation::Unknown {
             reason: "this process's cgroup lies outside the visible namespace".into(),
         };
