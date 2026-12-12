@@ -1,0 +1,72 @@
+---
+title: Backlog items as intents, read on one board
+id: backlog-items-as-intents-plan
+status: active
+class: process-meta
+date: 2026-12-12
+steward: human:matthew
+serves: [sprint-lands-each-closure-once]
+refines:
+  - genesis/docs/superpowers/specs/2026-12-12-backlog-items-as-intents-design.md
+---
+
+# Backlog items as intents, read on one board
+
+The [design](../specs/2026-12-12-backlog-items-as-intents-design.md) gives each backlog item and
+ledger row a stable head on the fabric, joins the work that answers it through `satisfies`, and
+reads its state as a fold. This plan is the order of attack. Its named lines are proposals until
+they are declared in `sprint-lands-each-closure-once.stations.md` (station design §8); they are not
+declared now because other sessions are raising that file's version for landing 5, and two
+branches on one number are refused at the second landing.
+
+Order: the primitives land before any new reader, so the backlog and avodah's board read state
+through one function from the first day.
+
+## Stations
+
+- [ ] **BL-fold** — the card-state fold is one pure function in `epr-rea`; `reconciliation.rs` calls it and its readings are unchanged
+
+  Verify: every existing station-state test in epr-cli passes unchanged, and a new `epr-rea` test
+  covers each state (`open`, `claimed`, `discharged, unattributed`, `fulfilled`, `accepted`) and the
+  newest-commitment rule.
+
+- [ ] **BL-classify** — one typed classifier in `epr-rea` encodes and decodes the kind and address held in `classified_as`
+
+  Verify: a test pins the intent CIDs of a station, a positional item and a backlog row before and
+  after the change; epr-cli's hand parsing of `classified_as[0]` is replaced at each site.
+
+- [ ] **BL-heads** — `epr flow project` stages an intent for every backlog file and every ledger row, and edits no document
+
+  Verify: the CIDs of section 2's worked example are pinned by test; a second run stages nothing new;
+  rewording a row leaves its CID.
+
+- [ ] **BL-read** — `epr flow context backlog:<slug>[/row-<N>]` and `epr flow report backlog` read items by folded state
+
+  Verify: on dev, the report lists every open item once, groups by fold state, and prints the
+  `declared:` text beside it.
+
+- [ ] **BL-check** — `epr flow backlog check` refuses a reused row number and a removed slug that has commitments, from the preflight
+
+  Verify: fixture histories for each refusal; a push that only appends a row passes.
+
+- [ ] **BL-satisfies** — a station's `Satisfies:` paragraph (stations format version 2) is copied into its claim's `satisfies`
+
+  Verify: claiming a station that declares row 224 writes a commitment whose `satisfies` holds both
+  intent CIDs, and `epr flow context` on the row shows the claim.
+
+- [ ] **BL-catalog** — every open backlog item is placed under a habit or marked as wanting one, with the steward's rulings
+
+  Verify: `epr flow report backlog --unplaced` reads zero or lists only items the steward left
+  unplaced on purpose.
+
+- [ ] **BL-board** — avodah's declared view renders the backlog fold as a board with habits as swimlanes
+
+  Verify: the view renders against a hub projection of this repository's ledger, with a look
+  receipt.
+
+## Journal
+
+- 2026-12-12: first catalog of habits against backlog, by mention, written outside the tree
+  (project files `backlog-catalog/2026-12-12-habits-and-backlogs.md`): 71 habits (43 red, 19 green,
+  9 unwired), 760 open backlog files of which 558 name no habit, 42 row ledgers. The mention
+  heuristic is what `BL-catalog` replaces.
