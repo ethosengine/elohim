@@ -12,7 +12,10 @@
 //!   In a dedicated scope it prints `unmeasured: …` and passes.
 //!
 //! Figures are small on purpose: a 32 MiB ceiling, a child that asks for 48 MiB in one read,
-//! swap closed for the leaf so the kill is prompt, and four processes for the pids ceiling.
+//! swap closed for the leaf so the kill is prompt, and four processes for the pids ceiling. The
+//! outer-limit leg sizes its outer ceiling at what this test process already uses plus 48 MiB,
+//! and its child asks for 96 MiB under a 256 MiB leaf ceiling: the outer limit, not the leaf's,
+//! is the one that fires.
 #![cfg(target_os = "linux")]
 
 use std::{
@@ -35,7 +38,7 @@ use ark_core::{
 };
 use ark_supervisor::{
     driver::Driver,
-    enforce::{BoundingDriver, DirFs, Enclosure},
+    enforce::{BerthLock, BoundingDriver, DirFs, Enclosure},
     native::sha256_file,
     reaper::reap_with_rusage,
     spool::Spool,
@@ -270,6 +273,7 @@ fn enforced_in_a_delegated_cgroup() {
             Box::new(DirFs::at(scratch.dir.clone())),
             std::process::id(),
             &berth,
+            BerthLock::take(&berth).unwrap().expect("this berth's lock"),
         );
         assert_eq!(enclosure.not_delegated(), None, "scratch establishes");
         let driver = BoundingDriver::with(enclosure, None, chain.clone());
@@ -320,6 +324,74 @@ fn enforced_in_a_delegated_cgroup() {
         println!("forker: {:?} {breach:?}", settled.class);
         assert!(breach.pids_max_hits >= 1);
         assert_eq!(breach.killed, None, "a refused fork is not a kill");
+
+        // 3. Stop and kill take the whole tree. A stop's first signal goes to the process group,
+        //    so a grandchild in the group dies with it; a kill writes the leaf's cgroup.kill, so a
+        //    grandchild that left the group (setsid) dies too; and what a child leaves running in
+        //    its leaf after it exits is killed with the leaf and counted.
+        let marker = data.path().join("grandchild.pid");
+        let tree = |name: &str, script: &str| {
+            spec(
+                name,
+                &script.replace("MARKER", &marker.display().to_string()),
+                ProcessQuota {
+                    pids_max: Some(8),
+                    ..ProcessQuota::default()
+                },
+            )
+        };
+        for name in ["stopped", "killed", "leaver"] {
+            berth
+                .artifacts
+                .insert(name.to_string(), PathBuf::from(SHELL));
+        }
+        let stopped = tree("stopped", "sleep 30 & echo $! > MARKER; wait");
+        let started = driver.start(&stopped, &berth).unwrap();
+        let grandchild = wait_for_pid(&marker);
+        driver.signal(started.pid, libc::SIGTERM).unwrap();
+        let (class, _) = reap_with_rusage(started.pid).unwrap();
+        let gone = gone_within(grandchild, Duration::from_secs(10));
+        println!("stop: child {class:?}; grandchild {grandchild} gone: {gone}");
+        assert!(gone, "a stop leaves no grandchild of the group");
+        driver.settle(started.pid, class);
+
+        fs::remove_file(&marker).unwrap();
+        let killed = tree("killed", "setsid sleep 30 & echo $! > MARKER; wait");
+        let started = driver.start(&killed, &berth).unwrap();
+        let grandchild = wait_for_pid(&marker);
+        driver.signal(started.pid, libc::SIGKILL).unwrap();
+        let (class, _) = reap_with_rusage(started.pid).unwrap();
+        let gone = gone_within(grandchild, Duration::from_secs(10));
+        println!("kill: child {class:?}; grandchild {grandchild} (own session) gone: {gone}");
+        assert!(
+            gone,
+            "cgroup.kill takes a grandchild that left the process group"
+        );
+        let settled = driver.settle(started.pid, class);
+        assert!(
+            settled
+                .breach
+                .as_ref()
+                .and_then(|b| b.killed.clone())
+                .is_none(),
+            "ark's own kill is never a quota kill"
+        );
+
+        fs::remove_file(&marker).unwrap();
+        let leaver = tree("leaver", "setsid sleep 30 & echo $! > MARKER");
+        let started = driver.start(&leaver, &berth).unwrap();
+        let grandchild = wait_for_pid(&marker);
+        let (class, _) = reap_with_rusage(started.pid).unwrap();
+        let settled = driver.settle(started.pid, class);
+        let gone = gone_within(grandchild, Duration::from_secs(10));
+        println!(
+            "leaver: {:?}; remained={:?}; grandchild {grandchild} gone: {gone}",
+            settled.class,
+            settled.breach.as_ref().map(|b| b.remained)
+        );
+        assert_eq!(settled.class, ExitClass::Exited { code: 0 });
+        assert!(settled.breach.expect("the leftover is witnessed").remained >= 1);
+        assert!(gone, "the leftover is killed with the leaf");
     }
 
     // 3. Through the supervisor: one child within its bound, one over it.
@@ -344,6 +416,7 @@ fn enforced_in_a_delegated_cgroup() {
         Box::new(DirFs::at(scratch.dir.clone())),
         std::process::id(),
         &berth,
+        BerthLock::take(&berth).unwrap().expect("this berth's lock"),
     );
     assert_eq!(enclosure.not_delegated(), None);
     let driver = BoundingDriver::with(enclosure, None, chain);
@@ -393,7 +466,155 @@ fn enforced_in_a_delegated_cgroup() {
         .map(|e| e.file_name())
         .collect();
     assert!(left.is_empty(), "leaves left behind: {left:?}");
+
+    // 5. An outer limit kills the child: counted on the witness, never called a quota kill.
+    outer_limit_kill(&scratch, data.path());
     drop(scratch);
+}
+
+/// The outer level of the outer-limit leg; undone on drop, on every exit path.
+struct Outer {
+    scratch: PathBuf,
+    dir: PathBuf,
+}
+
+impl Drop for Outer {
+    fn drop(&mut self) {
+        let me = std::process::id().to_string();
+        let _ = fs::write(self.dir.join("memory.max"), "max");
+        let _ = fs::write(
+            self.scratch.join("cgroup.subtree_control"),
+            "-memory -pids -cpu",
+        );
+        if let Err(error) = fs::write(self.scratch.join("cgroup.procs"), &me) {
+            eprintln!("could not move this test process back into the scratch: {error}");
+        }
+        if let Err(error) = fs::remove_dir(&self.dir) {
+            eprintln!("outer cgroup not removed: {error}");
+        }
+    }
+}
+
+fn outer_limit_kill(scratch: &Scratch, data: &Path) {
+    let outer = Outer {
+        scratch: scratch.dir.clone(),
+        dir: scratch.dir.join("outer"),
+    };
+    fs::create_dir(&outer.dir).expect("make the outer cgroup");
+    // Only this process leaves the scratch, so the scratch may enable controllers for `outer`.
+    fs::write(
+        outer.dir.join("cgroup.procs"),
+        std::process::id().to_string(),
+    )
+    .expect("move this test process into the outer cgroup");
+    fs::write(scratch.dir.join("cgroup.subtree_control"), "+memory +pids")
+        .expect("enable memory for the outer cgroup");
+    let current: u64 = fs::read_to_string(outer.dir.join("memory.current"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let ceiling = (current / MIB + 48) * MIB;
+    fs::write(outer.dir.join("memory.max"), ceiling.to_string()).unwrap();
+    let _ = fs::write(outer.dir.join("memory.swap.max"), "0");
+    println!(
+        "outer: this process uses {} MiB; outer ceiling {} MiB",
+        current / MIB,
+        ceiling / MIB
+    );
+
+    let manifest = RuntimeManifest {
+        processes: vec![spec(
+            "outerkilled",
+            "dd if=/dev/zero of=/dev/null bs=96M count=1 2>/dev/null",
+            memory(256 * MIB),
+        )],
+        ..RuntimeManifest::default()
+    };
+    let berth = berth_for(&manifest, data.join("outer"));
+    fs::create_dir_all(&berth.data_root).unwrap();
+    let enclosure = Enclosure::establish(
+        Box::new(DirFs::at(outer.dir.clone())),
+        std::process::id(),
+        &berth,
+        BerthLock::take(&berth).unwrap().expect("this berth's lock"),
+    );
+    assert_eq!(
+        enclosure.not_delegated(),
+        None,
+        "the outer level establishes"
+    );
+    let chain = elohim_device_runtime::limits::sense();
+    let driver = BoundingDriver::with(enclosure, None, chain);
+    let started = driver.start(&manifest.processes[0], &berth).unwrap();
+    assert_eq!(
+        started.enforcement.as_ref().unwrap().tier,
+        EffectiveTier::Enforced
+    );
+    let (class, _) = reap_with_rusage(started.pid).unwrap();
+    let settled = driver.settle(started.pid, class);
+    println!(
+        "outerkilled: {:?} breach={:?}",
+        settled.class, settled.breach
+    );
+    assert!(
+        matches!(class, ExitClass::Signaled { signal: 9, .. }),
+        "the outer limit killed the child: {class:?}"
+    );
+    assert_ne!(
+        settled.class,
+        ExitClass::OomKilled,
+        "not this leaf's quota kill"
+    );
+    let breach = settled.breach.expect("the leaf counted the kill");
+    assert_eq!(breach.killed, None);
+    assert!(breach.oom_kills >= 1);
+    assert_eq!(
+        breach.oom_cause,
+        Some(ark_core::enforce::OomCause::NotLeafBound)
+    );
+    drop(driver);
+    drop(outer);
+}
+
+fn wait_for_pid(marker: &Path) -> i32 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(pid) = fs::read_to_string(marker)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+        {
+            return pid;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the child never wrote its grandchild's pid"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Whether `pid` is gone (or a zombie awaiting its new parent) within `patience`.
+fn gone_within(pid: i32, patience: Duration) -> bool {
+    let deadline = Instant::now() + patience;
+    loop {
+        // SAFETY: signal 0 only checks existence.
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return true;
+        }
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        if stat
+            .rsplit(") ")
+            .next()
+            .is_some_and(|rest| rest.starts_with('Z'))
+        {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -425,7 +646,7 @@ fn bounded_where_the_cgroup_is_shared() {
     };
     let berth = berth_for(&manifest, data.path().to_path_buf());
     let before = procs_of(&own).len();
-    let driver = BoundingDriver::sense(&berth, None);
+    let driver = BoundingDriver::sense(&berth, None, BerthLock::take(&berth).unwrap());
     let Some(NoLeaf::Shared) = driver.not_delegated() else {
         panic!(
             "a shared cgroup must be left alone: {:?}",
