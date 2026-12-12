@@ -323,3 +323,38 @@ decisionPoints:
   - path: elohim/ark/cli/tests/cli_smoke.rs
     testName: task_run_refuses_a_task_that_is_not_the_devices_own
     kind: integration
+# Slice S1 of the envelope sprint: the limit chain, sensed once. A pure fold over what one reader
+# (elohim-device-runtime::limits) collected; it answers which limit governs and enforces nothing.
+- name: limits::fold
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/limits.rs
+    modulePath: ark_core::limits
+  summary: Folds the machine's reported limits and every cgroup-v2 level from the process's own leaf to the
+    root into one chain; per resource the tightest known limit governs, and an unreadable level marks the answer
+    incomplete rather than guessing.
+  concernIds:
+  - id: C0
+    status: answered
+    justification: Device-private ephemeral C state rebuilt by sensing; no type is Serialize and nothing is
+      persisted, published or carried into the passport.
+  - id: C1
+    status: n-a
+    justification: The fold selects no head and crowns no authority.
+  - id: C4
+    status: answered
+    justification: A missing, unreadable or malformed file is Unknown and contributes no number; cgroup v1 is
+      reported as V1Only, never parsed or guessed.
+  - id: C7
+    status: answered
+    justification: Sensing is not enforcement; EffectiveTier stays None and the fold advertises no quota service.
+  contractTests:
+  - path: elohim/ark/core/src/limits.rs
+    testName: a_cluster_workload_leaf_governs_memory_under_a_larger_host
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: malformed_or_unreadable_files_are_unknown_never_zero
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: the_chain_has_no_path_off_the_device
+    kind: unit
