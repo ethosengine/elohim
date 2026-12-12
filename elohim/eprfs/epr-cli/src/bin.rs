@@ -1721,6 +1721,13 @@ mod tests {
             build_role_from_bytes(br#"{"version":1,"role":"carrier"}"#),
             LocalBuildRole::Other("carrier".into())
         );
+        // A version-2 record's share and availability do not change what `bin follow` reads.
+        assert_eq!(
+            build_role_from_bytes(
+                br#"{"version":2,"role":"carrier","sharePerMille":250,"availability":"always-on"}"#
+            ),
+            LocalBuildRole::Other("carrier".into())
+        );
         assert_eq!(
             build_role_from_bytes(
                 br#"{"version":1,"role":"builder","until":"2000-01-01T00:00:00Z"}"#
@@ -1729,7 +1736,9 @@ mod tests {
         );
         for unreadable in [
             br#"{"version":1,"role":"builder"}"#.as_slice(),
-            br#"{"version":2,"role":"neither"}"#,
+            br#"{"version":3,"role":"neither"}"#,
+            br#"{"version":2,"role":"neither","sharePerMille":1001}"#,
+            br#"{"version":1,"role":"neither","sharePerMille":500}"#,
             br#"{"version":1,"role":"neither","extra":true}"#,
             b"not json",
         ] {
