@@ -2814,10 +2814,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-11d (F1 staged recovery, VMZB carrier; status unchanged, F1 unticked, the tick is the steward's): STAGED regression, healed unattended. On 18:31Z, c2cb3501a was NOT recovered (old-form brit only; epr never followed; restored by hand). 063f6a6de follows every tool from the refused one on (held_tool_watch_test 406 passed). The 22:06:24Z re-stage (pre-F1 epr bafyreielbf547w…) was back at bafyreicdvt7y… by 22:07:44Z with no hand step; the store landing at 22:07:29.8Z was at carry-root's commit. Limits: it re-chose a release already held (no build, no draw); the landing record names no invoker; the watcher printed no line for the epr follow (backlog rows 251, 252). Receipt genesis/a2o/reports/recovery/f1-staged-recovery-20261211-b/. Reviewer shem: met as STAGED.
-    evidence-fingerprint: sha256:66bbcdc9d185aa4e
-    evidence-bytes: 88804
-    evidence-entries: 81
+      DELTA 2026-12-12 (native dev plane F2, K6). Ethosengine drew Shem’s verified v2 sysroot `bafkr4ic3gyme6ajwr7ctshk4jbarcby7vss75fhviiugl477rv4weqbhxq` by output CID with all 14 chunks already held. On that glibc 2.39 floor, Ark at `3e555c3b1` under QEMU 10.1 refused the diagnostic v3 requirement on Nehalem and admitted it on Haswell. The new `epr artifact sysroot materialize --archive FILE --output CID --dest CACHE_DIR` verified the pin and all members, reused the verified tree on its second run, and refused a different output CID before creating the cache. The diagnostic combines the recorded storage requirements with the v3 test vector’s ISA clause. The two actual storage records lack that clause. Admission of a recorded variant and a fetch by family remain open. Receipts `genesis/a2o/reports/recovery/f2r-floor/{draw-shem-floor,cli-materialization,qemu-v2-v3,storage-inputs}.json`.
+    evidence-fingerprint: sha256:6a86e7ca13d2a73f
+    evidence-bytes: 90285
+    evidence-entries: 83
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

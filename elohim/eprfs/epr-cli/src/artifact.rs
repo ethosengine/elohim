@@ -135,6 +135,8 @@ pub fn usage() -> String {
      cc compile at that -march alone or a named exception, stamped env:isa-c=<target.isa>; \
      exits 3 `unrecorded: <reason>`)\n  \
      | sysroot pack --from DIR --triple T --out FILE [--json]\n  \
+     | sysroot materialize --archive FILE --output CID --dest CACHE_DIR [--json]\n  \
+     (verify the pinned archive and print the usable floor at CACHE_DIR/sysroots/CID/root)\n  \
      | sysroot put --archive FILE [--project P] [--requires FILE.json] [--repository NAME] [--cross] [--repo ROOT] [--payload-store DIR] [--json]\n  \
      | fetch (--method FILE | --output CID) --dest PATH [--repo ROOT] [--handle H] [--transport tier|iroh-blobs] \
      [--stall S] [--total S] [--expect-output CID] [--json] \
