@@ -476,18 +476,25 @@ decisionPoints:
   contractTests:
   - path: elohim/ark/core/src/admission.rs
     testName: the_table_of_origin_resource_and_case
+    kind: unit
   - path: elohim/ark/core/src/admission.rs
     testName: processor_load_never_refuses_and_over_the_limit_always_does
+    kind: unit
   - path: elohim/ark/core/src/admission.rs
     testName: carried_work_within_the_offer_still_needs_the_device_headroom
+    kind: unit
   - path: elohim/ark/core/src/admission.rs
     testName: large_values_never_overflow
+    kind: unit
   - path: elohim/ark/core/src/admission.rs
     testName: every_refusal_kind_carries_its_owner
+    kind: unit
   - path: elohim/ark/core/src/admission.rs
     testName: a_run_that_declares_nothing_is_own_work_unsized_and_never_carried
+    kind: unit
   - path: elohim/ark/core/src/admission.rs
     testName: use_is_read_from_meminfo_and_current_files_or_is_unknown
+    kind: unit
   - path: elohim/ark/core/src/admission.rs
     testName: cgroup_memory_in_use_is_current_less_inactive_file_or_unknown
     kind: unit
