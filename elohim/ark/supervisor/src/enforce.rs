@@ -747,7 +747,19 @@ impl Enclosure {
         self.own = cgroup_of(self.pid).and_then(|now| own_path_from(&now, &supervisor));
         // Enable what the parent offers us, remembering what was on already: release turns off
         // only the difference, never a controller that was on when ark arrived.
-        let before = self.listed_controllers();
+        // `None` when it cannot be read: ark then does not know what it turned on, and release
+        // turns nothing off rather than guess (a guess could be a controller the parent owns).
+        let before = self
+            .fs
+            .read(Path::new("cgroup.subtree_control"))
+            .ok()
+            .map(|text| controller_set(&text));
+        if before.is_none() {
+            eprintln!(
+                "ark: cgroup.subtree_control could not be read before enabling: ark does not know \
+                 which controllers it turns on, and will turn none off at release"
+            );
+        }
         let offered: BTreeSet<String> = self
             .fs
             .read(Path::new("cgroup.controllers"))
@@ -771,7 +783,7 @@ impl Enclosure {
             {
                 // A partial enable may have taken: release disables exactly what it added.
                 self.enabled = self.listed_controllers();
-                self.ours = self.enabled.difference(&before).cloned().collect();
+                self.ours = turned_on(&self.enabled, before.as_ref());
                 return Err(NoLeaf::EnableFailed);
             }
         }
@@ -784,7 +796,7 @@ impl Enclosure {
                     .collect()
             })
             .map_err(|_| NoLeaf::EnableFailed)?;
-        self.ours = self.enabled.difference(&before).cloned().collect();
+        self.ours = turned_on(&self.enabled, before.as_ref());
         // Leaves a dead ark of this berth left (the lock proves it is dead): kill what still runs
         // in them, remove them, and count both.
         for name in children {
@@ -815,7 +827,7 @@ impl Enclosure {
         Ok(())
     }
 
-    /// The controllers `cgroup.subtree_control` lists now.
+    /// The controllers `cgroup.subtree_control` lists now; empty when unreadable.
     fn listed_controllers(&self) -> BTreeSet<String> {
         self.fs
             .read(Path::new("cgroup.subtree_control"))
@@ -1345,6 +1357,20 @@ fn swap_total_bytes() -> Option<u64> {
     let line = text.lines().find(|line| line.starts_with("SwapTotal:"))?;
     let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
     kib.checked_mul(1024)
+}
+
+/// The controllers a `cgroup.subtree_control` text lists.
+fn controller_set(text: &str) -> BTreeSet<String> {
+    text.split_whitespace()
+        .map(|word| word.trim_start_matches('+').to_string())
+        .collect()
+}
+
+/// What ark turned on: listed now and not before. Nothing when what was on before is unknown.
+fn turned_on(now: &BTreeSet<String>, before: Option<&BTreeSet<String>>) -> BTreeSet<String> {
+    before.map_or_else(BTreeSet::new, |before| {
+        now.difference(before).cloned().collect()
+    })
 }
 
 /// Take a mutex, recovering the guard if a thread panicked while holding it: the maps it guards
@@ -2182,6 +2208,64 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.path().join("cgroup.subtree_control")).unwrap(),
             "-memory"
+        );
+    }
+
+    /// When `cgroup.subtree_control` cannot be read before ark enables, ark does not know which
+    /// controllers it turned on, so release turns none off: never a controller that may have been
+    /// the parent's.
+    #[test]
+    fn release_disables_nothing_when_what_was_on_before_could_not_be_read() {
+        struct FirstControlReadFails(DirFs, std::sync::atomic::AtomicBool);
+        impl CgroupFs for FirstControlReadFails {
+            fn read(&self, rel: &Path) -> io::Result<String> {
+                if rel == Path::new("cgroup.subtree_control")
+                    && !self.1.swap(true, std::sync::atomic::Ordering::SeqCst)
+                {
+                    return Err(io::Error::from_raw_os_error(libc::EIO));
+                }
+                self.0.read(rel)
+            }
+            fn write(&self, rel: &Path, value: &str) -> io::Result<()> {
+                self.0.write(rel, value)
+            }
+            fn mkdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.mkdir(rel)
+            }
+            fn rmdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.rmdir(rel)
+            }
+            fn child_dirs(&self, rel: &Path) -> io::Result<Vec<String>> {
+                self.0.child_dirs(rel)
+            }
+            fn writable(&self, rel: &Path) -> bool {
+                self.0.writable(rel)
+            }
+            fn open_for_join(&self, rel: &Path) -> io::Result<OwnedFd> {
+                self.0.open_for_join(rel)
+            }
+        }
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let mut enclosure = Enclosure::establish(
+            Box::new(FirstControlReadFails(
+                DirFs::fixture(dir.path().to_path_buf()),
+                std::sync::atomic::AtomicBool::new(false),
+            )),
+            std::process::id(),
+            &berth(data.path()),
+            berth_lock(data.path()),
+        );
+        assert_eq!(enclosure.not_delegated(), None);
+        assert!(
+            enclosure.enabled().contains("memory"),
+            "the leaves still have the controllers"
+        );
+        enclosure.release().unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("cgroup.subtree_control")).unwrap(),
+            "+memory +pids +cpu",
+            "nothing is turned off when ark does not know what it turned on"
         );
     }
 
