@@ -507,8 +507,9 @@ decisionPoints:
   - id: C7
     status: answered
     justification: The tier is computed from writes read back, never from the declaration; a child requiring a tier
-      it did not reach is not started and the refusal is recorded. The supervisor's bounding driver is behind the
-      `enforce` feature and the CLI does not yet construct it, so the Task path still runs unbounded at None.
+      it did not reach is not started and the refusal is recorded. The supervisor's bounding driver is compiled on
+      every Linux build (an honest None-tier stub elsewhere), but the CLI does not yet construct it, so the Task
+      path still runs unbounded at None.
   - id: C14
     status: answered
     justification: Every fallback names a typed reason (NoLeaf, NotApplied) and every quota kill names resource,
@@ -541,3 +542,6 @@ decisionPoints:
   - path: elohim/ark/supervisor/tests/enforce_real.rs
     testName: enforced_in_a_delegated_cgroup
     kind: integration
+  gapNote: The Enforced leg of the real-cgroup test is measured only in the manual lane `systemd-run --user --scope
+    -p Delegate=yes -- <test binary>`, and the Bounded leg only outside one; each leg prints `unmeasured:` and passes
+    where it cannot measure, so a gate run proves only the leg its own cgroup allows.
