@@ -40,8 +40,10 @@ const DEFAULT_CPU_WEIGHT: u32 = 100;
 pub enum BoundResource {
     /// Memory, in bytes.
     Memory,
-    /// Processor time: a share (`cpu.weight`, nice) and optionally a hard ceiling (`cpu.max`).
-    Cpu,
+    /// A processor share (`cpu.weight`, or nice): proportional under contention, never a ceiling.
+    CpuShare,
+    /// A hard processor ceiling (`cpu.max`), in thousandths of a core.
+    CpuCeiling,
     /// Process count.
     Pids,
 }
@@ -79,8 +81,11 @@ impl ChildBound {
         if self.memory_bytes.is_some() {
             out.push(BoundResource::Memory);
         }
-        if self.cpu_share_millis.is_some() || self.cpu_max_millis.is_some() {
-            out.push(BoundResource::Cpu);
+        if self.cpu_share_millis.is_some() {
+            out.push(BoundResource::CpuShare);
+        }
+        if self.cpu_max_millis.is_some() {
+            out.push(BoundResource::CpuCeiling);
         }
         if self.pids.is_some() {
             out.push(BoundResource::Pids);
@@ -88,16 +93,13 @@ impl ChildBound {
         out
     }
 
-    /// The declared figure for a resource, as one number for the record: bytes, the hard cpu
-    /// ceiling (else the share) in thousandths of a core, or a process count.
+    /// The declared figure for a resource, as one number for the record: bytes, the share or
+    /// the ceiling in thousandths of a core, or a process count.
     pub fn declared(&self, resource: BoundResource) -> u64 {
         match resource {
             BoundResource::Memory => self.memory_bytes.unwrap_or_default(),
-            BoundResource::Cpu => u64::from(
-                self.cpu_max_millis
-                    .or(self.cpu_share_millis)
-                    .unwrap_or_default(),
-            ),
+            BoundResource::CpuShare => u64::from(self.cpu_share_millis.unwrap_or_default()),
+            BoundResource::CpuCeiling => u64::from(self.cpu_max_millis.unwrap_or_default()),
             BoundResource::Pids => u64::from(self.pids.unwrap_or_default()),
         }
     }
@@ -181,7 +183,8 @@ impl CgroupKnob {
                 BoundResource::Memory
             }
             Self::PidsMax => BoundResource::Pids,
-            Self::CpuWeight | Self::CpuMax => BoundResource::Cpu,
+            Self::CpuWeight => BoundResource::CpuShare,
+            Self::CpuMax => BoundResource::CpuCeiling,
         }
     }
 
@@ -189,7 +192,7 @@ impl CgroupKnob {
     pub fn controller(self) -> &'static str {
         match self.resource() {
             BoundResource::Memory => "memory",
-            BoundResource::Cpu => "cpu",
+            BoundResource::CpuShare | BoundResource::CpuCeiling => "cpu",
             BoundResource::Pids => "pids",
         }
     }
@@ -204,19 +207,79 @@ pub struct KnobWrite {
     pub value: String,
 }
 
-/// The ordered writes for a bound.
+/// A declared figure the kernel cannot express. It is refused with this reason, never raised to
+/// the nearest figure the kernel accepts: raising it would bound the child more loosely than it
+/// asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unexpressible {
+    /// The resource.
+    pub resource: BoundResource,
+    /// The figure declared.
+    pub declared: u64,
+    /// The smallest figure the kernel accepts, in the same unit.
+    pub minimum: u64,
+}
+
+impl std::fmt::Display for Unexpressible {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let unit = match self.resource {
+            BoundResource::Memory => "bytes (one page)",
+            BoundResource::CpuShare | BoundResource::CpuCeiling => "thousandths of a core",
+            BoundResource::Pids => "processes",
+        };
+        write!(
+            f,
+            "{:?} {} is below the smallest figure the kernel can hold, {} {unit}",
+            self.resource, self.declared, self.minimum
+        )
+    }
+}
+
+/// The smallest hard cpu ceiling the kernel accepts, in thousandths of a core
+/// (`CPU_MIN_QUOTA_US` over `CPU_PERIOD_US`).
+pub const CPU_CEILING_MIN_MILLIS: u32 = (CPU_MIN_QUOTA_US * 1000 / CPU_PERIOD_US) as u32;
+
+/// The first declared figure the kernel cannot express: memory below one page, or a cpu ceiling
+/// below the minimum quota. `None` when every figure can be held as declared (rounded down).
+pub fn unexpressible(bound: &ChildBound, page_bytes: u64) -> Option<Unexpressible> {
+    let page = page_bytes.max(1);
+    if let Some(memory) = bound.memory_bytes.filter(|memory| *memory < page) {
+        return Some(Unexpressible {
+            resource: BoundResource::Memory,
+            declared: memory,
+            minimum: page,
+        });
+    }
+    bound
+        .cpu_max_millis
+        .filter(|ceiling| *ceiling < CPU_CEILING_MIN_MILLIS)
+        .map(|ceiling| Unexpressible {
+            resource: BoundResource::CpuCeiling,
+            declared: u64::from(ceiling),
+            minimum: u64::from(CPU_CEILING_MIN_MILLIS),
+        })
+}
+
+/// The ordered writes for a bound, or the figure the kernel cannot express ([`unexpressible`]).
 ///
 /// Order: `memory.high` (31/32 of the ceiling: reclaim starts just before the kill), `memory.max`,
 /// `memory.swap.max` 0, `memory.oom.group`, `pids.max`, `cpu.weight`, and `cpu.max` only when a
 /// hard figure is declared. Byte figures are rounded DOWN to `page_bytes`, the form the kernel
 /// stores and prints, so a read-back compares equal and the written bound is never looser than
 /// the declared one. A resource not declared contributes no write.
-pub fn plan_writes(bound: &ChildBound, page_bytes: u64) -> Vec<KnobWrite> {
+///
+/// # Errors
+///
+/// [`Unexpressible`] for memory below one page or a cpu ceiling below the minimum quota.
+pub fn plan_writes(bound: &ChildBound, page_bytes: u64) -> Result<Vec<KnobWrite>, Unexpressible> {
+    if let Some(why) = unexpressible(bound, page_bytes) {
+        return Err(why);
+    }
     let page = page_bytes.max(1);
     let mut out = Vec::new();
     let write = |knob, value: String| KnobWrite { knob, value };
     if let Some(memory) = bound.memory_bytes {
-        let max = (memory / page * page).max(page);
+        let max = memory / page * page;
         // Close under the ceiling, not far under it. With swap closed, memory the child holds
         // cannot be reclaimed, so a wide gap leaves a child over `memory.high` throttled
         // indefinitely short of `memory.max` (measured on the Thinkpad: a 48 MiB read under a
@@ -242,13 +305,13 @@ pub fn plan_writes(bound: &ChildBound, page_bytes: u64) -> Vec<KnobWrite> {
         ));
     }
     if let Some(ceiling) = bound.cpu_max_millis {
-        let quota = (u64::from(ceiling) * CPU_PERIOD_US / 1000).max(CPU_MIN_QUOTA_US);
+        let quota = u64::from(ceiling) * CPU_PERIOD_US / 1000;
         out.push(write(
             CgroupKnob::CpuMax,
             format!("{quota} {CPU_PERIOD_US}"),
         ));
     }
-    out
+    Ok(out)
 }
 
 /// The memory ceiling a plan writes, when it writes one: what a breach names as the limit.
@@ -316,6 +379,9 @@ pub enum NotApplied {
     NoRlimitForCpuCeiling,
     /// This platform has no cgroups, and the driver applies no fallback there.
     NoCgroupOnThisPlatform,
+    /// The nice value the share maps to is not above the one the child inherits from ark, so
+    /// ark applied nothing: the inherited priority already holds the share as tightly or more.
+    Inherited,
     /// The driver that started the child bounds nothing (the native driver).
     NoBoundingDriver,
 }
@@ -346,15 +412,36 @@ pub enum Applied {
 }
 
 impl Applied {
-    /// The tier this way of holding a resource reaches.
+    /// The tier this way of holding a resource reaches. A share left at the inherited nice is
+    /// Bounded: ark applied nothing, and the child's priority is nevertheless no higher than the
+    /// share asks.
     pub fn tier(&self) -> EffectiveTier {
         match self {
             Self::Leaf => EffectiveTier::Enforced,
-            Self::Rlimit | Self::Nice { .. } => EffectiveTier::Bounded,
+            Self::Rlimit
+            | Self::Nice { .. }
+            | Self::NotApplied {
+                why: NotApplied::Inherited,
+            } => EffectiveTier::Bounded,
             Self::Outer { .. } => EffectiveTier::Delegated,
             Self::NotApplied { .. } => EffectiveTier::None,
         }
     }
+}
+
+/// A knob that held without a write, and why.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum KnobNote {
+    /// `memory.swap.max` does not exist in the leaf and the machine has no swap (`SwapTotal` 0,
+    /// as the reader observed): nothing can be swapped, so the swap knob is satisfied.
+    SwapKnobAbsentNoSwap,
+}
+
+/// Whether an absent `memory.swap.max` still closes swap: only when the machine has none.
+/// Unknown swap is not none.
+pub fn swap_knob_satisfied(knob_absent: bool, swap_total_bytes: Option<u64>) -> bool {
+    knob_absent && swap_total_bytes == Some(0)
 }
 
 /// Why no leaf was made for the child, or why a leaf knob did not hold. Kinds only: a reason
@@ -407,6 +494,9 @@ pub struct ResourceEnforcement {
     /// When the child has a leaf and this resource is nevertheless not held there, why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leaf_refused: Option<NoLeaf>,
+    /// Knobs of this resource that held without a write ([`KnobNote`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<KnobNote>,
 }
 
 /// What the envelope achieved for one child: the tier and, per declared resource, how it holds.
@@ -435,15 +525,22 @@ impl Enforcement {
         for resource in &self.resources {
             let how = match &resource.applied {
                 Applied::Leaf => "in its own leaf".to_string(),
-                Applied::Rlimit => "by the data rlimit".to_string(),
+                Applied::Rlimit => {
+                    "by the data rlimit (per process, private data only)".to_string()
+                }
                 Applied::Nice { value } => format!("by nice {value}"),
                 Applied::Outer { enforcer } => {
                     format!("not its own: an outer limit held by {enforcer:?}")
                 }
                 Applied::NotApplied { why } => format!("not applied ({why:?})"),
             };
+            let kind = if resource.resource == BoundResource::CpuShare {
+                " (a share, not a ceiling)"
+            } else {
+                ""
+            };
             parts.push(format!(
-                "{:?} {} {how}",
+                "{:?} {}{kind} {how}",
                 resource.resource, resource.declared
             ));
         }
@@ -471,6 +568,7 @@ pub fn unbounded(bound: &ChildBound, why: NotApplied) -> Enforcement {
                 declared: bound.declared(resource),
                 applied: Applied::NotApplied { why },
                 leaf_refused: None,
+                notes: Vec::new(),
             })
             .collect(),
         leaf: false,
@@ -505,14 +603,21 @@ pub fn decide_tier(resources: &[ResourceEnforcement]) -> EffectiveTier {
         .unwrap_or(EffectiveTier::None)
 }
 
-/// What holds a resource when no leaf of the child's own does. Memory falls to the data rlimit
-/// and a share to nice (both Bounded, the child's own figure); a hard processor ceiling and a
-/// process count have no per-child rlimit, so they are held only by an outer enforcer, if one
-/// governs, and otherwise not at all.
+/// What holds a resource when no leaf of the child's own does.
+///
+/// - Memory falls to the data rlimit (Bounded). It is a per-process ceiling on private data
+///   (heap, private writable mappings): it does not cover the child's descendants as a tree,
+///   shared memory, tmpfs, or page cache, and a process may exceed it in resident memory.
+/// - A share falls to nice (Bounded), only when the nice it maps to is above `inherited_nice`,
+///   the nice the child inherits from the forking thread: an unprivileged process can lower its
+///   priority, never raise it. Otherwise nothing is applied ([`NotApplied::Inherited`]).
+/// - A hard processor ceiling and a process count have no per-child rlimit, so they are held
+///   only by an outer enforcer, if one governs, and otherwise not at all.
 pub fn fallback(
     resource: BoundResource,
     bound: &ChildBound,
     outer: Option<OuterEnforcer>,
+    inherited_nice: i32,
 ) -> Applied {
     let outer_or = |why| match outer {
         Some(enforcer) => Applied::Outer { enforcer },
@@ -520,12 +625,17 @@ pub fn fallback(
     };
     match resource {
         BoundResource::Memory => Applied::Rlimit,
-        BoundResource::Cpu => match (bound.cpu_max_millis, bound.cpu_share_millis) {
-            (Some(_), _) => outer_or(NotApplied::NoRlimitForCpuCeiling),
-            (None, share) => Applied::Nice {
-                value: nice_from_millis(share.unwrap_or(1000)),
-            },
-        },
+        BoundResource::CpuShare => {
+            let target = nice_from_millis(bound.cpu_share_millis.unwrap_or(1000));
+            if target > inherited_nice {
+                Applied::Nice { value: target }
+            } else {
+                Applied::NotApplied {
+                    why: NotApplied::Inherited,
+                }
+            }
+        }
+        BoundResource::CpuCeiling => outer_or(NotApplied::NoRlimitForCpuCeiling),
         BoundResource::Pids => outer_or(NotApplied::ProcessRlimitIsPerUser),
     }
 }
@@ -537,7 +647,9 @@ pub fn outer_for(chain: &LimitChain, resource: BoundResource) -> Option<OuterEnf
     let governing = &chain.governing;
     let (at, enforcer) = match resource {
         BoundResource::Memory => governing.memory.map(|g| (g.at, g.enforcer))?,
-        BoundResource::Cpu => governing.cpu_millis.map(|g| (g.at, g.enforcer))?,
+        // A share is proportional: no outer level holds it.
+        BoundResource::CpuShare => return None,
+        BoundResource::CpuCeiling => governing.cpu_millis.map(|g| (g.at, g.enforcer))?,
         BoundResource::Pids => governing.pids.map(|g| (g.at, g.enforcer))?,
     };
     let Level::Boundary(index) = at else {
@@ -693,7 +805,7 @@ mod tests {
         let nothing = child_bound(None, None);
         assert!(!nothing.declares_anything());
         assert!(nothing.resources().is_empty());
-        assert!(plan_writes(&nothing, 4096).is_empty());
+        assert!(plan_writes(&nothing, 4096).unwrap().is_empty());
 
         let envelope_only = child_bound(
             Some(&envelope(ResourceQuota {
@@ -703,7 +815,7 @@ mod tests {
             None,
         );
         assert_eq!(envelope_only.cpu_max_millis, Some(1500));
-        assert_eq!(envelope_only.resources(), vec![BoundResource::Cpu]);
+        assert_eq!(envelope_only.resources(), vec![BoundResource::CpuCeiling]);
     }
 
     #[test]
@@ -716,7 +828,7 @@ mod tests {
             oom_group: true,
             require: None,
         };
-        let plan = plan_writes(&bound, 4096);
+        let plan = plan_writes(&bound, 4096).unwrap();
         let knobs: Vec<_> = plan.iter().map(|write| write.knob).collect();
         assert_eq!(
             knobs,
@@ -755,7 +867,8 @@ mod tests {
                 ..ChildBound::default()
             },
             4096,
-        );
+        )
+        .unwrap();
         assert_eq!(pids_only.len(), 1);
         let share_only = plan_writes(
             &ChildBound {
@@ -763,7 +876,8 @@ mod tests {
                 ..ChildBound::default()
             },
             4096,
-        );
+        )
+        .unwrap();
         assert_eq!(share_only.len(), 1);
         assert_eq!(share_only[0].knob, CgroupKnob::CpuWeight);
         // An explicit oom_group false is written as 0, not silently overridden.
@@ -774,30 +888,69 @@ mod tests {
                 ..ChildBound::default()
             },
             4096,
-        );
+        )
+        .unwrap();
         assert!(no_group
             .iter()
             .any(|w| w.knob == CgroupKnob::MemoryOomGroup && w.value == "0"));
-        // A ceiling below one page still writes one page; high never exceeds max.
-        let tiny = plan_writes(
+        // One page exactly: high never exceeds max.
+        let page = plan_writes(
             &ChildBound {
-                memory_bytes: Some(10),
+                memory_bytes: Some(4096),
                 oom_group: true,
                 ..ChildBound::default()
             },
             4096,
-        );
-        assert_eq!(tiny[1].value, "4096");
-        assert_eq!(tiny[0].value, "4096");
-        // A tiny hard cpu figure is raised to the kernel's minimum quota.
+        )
+        .unwrap();
+        assert_eq!(page[1].value, "4096");
+        assert_eq!(page[0].value, "4096");
+        // The smallest hard cpu figure the kernel takes is written as declared.
         let slow = plan_writes(
             &ChildBound {
-                cpu_max_millis: Some(1),
+                cpu_max_millis: Some(CPU_CEILING_MIN_MILLIS),
                 ..ChildBound::default()
             },
             4096,
-        );
+        )
+        .unwrap();
         assert_eq!(slow[0].value, "1000 100000");
+    }
+
+    #[test]
+    fn a_figure_the_kernel_cannot_express_is_refused_never_raised() {
+        let tiny = ChildBound {
+            memory_bytes: Some(10),
+            oom_group: true,
+            ..ChildBound::default()
+        };
+        let why = plan_writes(&tiny, 4096).unwrap_err();
+        assert_eq!(
+            why,
+            Unexpressible {
+                resource: BoundResource::Memory,
+                declared: 10,
+                minimum: 4096,
+            }
+        );
+        assert!(why.to_string().contains("one page"), "{why}");
+        let slow = ChildBound {
+            cpu_max_millis: Some(CPU_CEILING_MIN_MILLIS - 1),
+            ..ChildBound::default()
+        };
+        assert_eq!(
+            plan_writes(&slow, 4096).unwrap_err().resource,
+            BoundResource::CpuCeiling
+        );
+        assert_eq!(CPU_CEILING_MIN_MILLIS, 10);
+    }
+
+    #[test]
+    fn an_absent_swap_knob_holds_only_on_a_machine_with_no_swap() {
+        assert!(swap_knob_satisfied(true, Some(0)));
+        assert!(!swap_knob_satisfied(true, Some(1)));
+        assert!(!swap_knob_satisfied(true, None), "unknown swap is not none");
+        assert!(!swap_knob_satisfied(false, Some(0)));
     }
 
     #[test]
@@ -832,13 +985,14 @@ mod tests {
             declared: 1,
             applied,
             leaf_refused: None,
+            notes: Vec::new(),
         }
     }
 
     /// The tier decision table, as built.
     #[test]
     fn the_tier_is_the_lowest_any_declared_resource_reached() {
-        use BoundResource::{Cpu, Memory, Pids};
+        use BoundResource::{CpuShare, Memory, Pids};
         let outer = Applied::Outer {
             enforcer: OuterEnforcer::ServiceManager,
         };
@@ -861,7 +1015,7 @@ mod tests {
             (
                 vec![
                     resource(Memory, Applied::Leaf),
-                    resource(Cpu, Applied::Nice { value: 0 }),
+                    resource(CpuShare, Applied::Nice { value: 3 }),
                 ],
                 EffectiveTier::Bounded,
             ),
@@ -910,15 +1064,31 @@ mod tests {
             ..ChildBound::default()
         };
         assert_eq!(
-            fallback(BoundResource::Memory, &bound, None),
+            fallback(BoundResource::Memory, &bound, None, 0),
             Applied::Rlimit
         );
         assert_eq!(
-            fallback(BoundResource::Cpu, &bound, None),
+            fallback(BoundResource::CpuShare, &bound, None, 0),
             Applied::Nice { value: 3 }
         );
+        // A niced ark: the child already inherits a lower priority than the share asks.
+        let inherited = fallback(BoundResource::CpuShare, &bound, None, 10);
         assert_eq!(
-            fallback(BoundResource::Pids, &bound, None),
+            inherited,
+            Applied::NotApplied {
+                why: NotApplied::Inherited
+            }
+        );
+        assert_eq!(inherited.tier(), EffectiveTier::Bounded);
+        assert_eq!(
+            fallback(BoundResource::CpuShare, &bound, None, 3),
+            Applied::NotApplied {
+                why: NotApplied::Inherited
+            },
+            "equal is not above what the child would have had anyway"
+        );
+        assert_eq!(
+            fallback(BoundResource::Pids, &bound, None, 0),
             Applied::NotApplied {
                 why: NotApplied::ProcessRlimitIsPerUser
             }
@@ -927,7 +1097,8 @@ mod tests {
             fallback(
                 BoundResource::Pids,
                 &bound,
-                Some(OuterEnforcer::ClusterAgent)
+                Some(OuterEnforcer::ClusterAgent),
+                0
             ),
             Applied::Outer {
                 enforcer: OuterEnforcer::ClusterAgent
@@ -939,7 +1110,7 @@ mod tests {
             ..ChildBound::default()
         };
         assert_eq!(
-            fallback(BoundResource::Cpu, &hard, None),
+            fallback(BoundResource::CpuCeiling, &hard, None, 0),
             Applied::NotApplied {
                 why: NotApplied::NoRlimitForCpuCeiling
             }
@@ -1115,6 +1286,7 @@ mod tests {
                     enforcer: OuterEnforcer::ServiceManager,
                 },
                 leaf_refused: None,
+                notes: Vec::new(),
             }],
             leaf: false,
             no_leaf: Some(NoLeaf::Shared),
@@ -1128,6 +1300,26 @@ mod tests {
         let summary = enforcement.summary();
         assert!(!summary.contains('/'), "{summary}");
         assert!(summary.starts_with("tier Delegated"), "{summary}");
+        let share = Enforcement {
+            tier: EffectiveTier::Enforced,
+            resources: vec![ResourceEnforcement {
+                resource: BoundResource::CpuShare,
+                declared: 500,
+                applied: Applied::Leaf,
+                leaf_refused: None,
+                notes: Vec::new(),
+            }],
+            leaf: true,
+            no_leaf: None,
+            refused_below: None,
+        };
+        assert!(
+            share
+                .summary()
+                .contains("CpuShare 500 (a share, not a ceiling)"),
+            "{}",
+            share.summary()
+        );
         let back: Enforcement = serde_json::from_str(&json).unwrap();
         assert_eq!(back, enforcement);
     }

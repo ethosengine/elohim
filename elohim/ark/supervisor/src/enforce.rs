@@ -63,12 +63,22 @@
 //!
 //! Per declared resource ([`decide_tier`] takes the lowest):
 //!
-//! | how the resource holds                                  | tier       |
-//! |---------------------------------------------------------|------------|
-//! | every knob written and read back in the child's leaf    | Enforced   |
-//! | memory by the data rlimit, a share by nice              | Bounded    |
-//! | only an outer enforcer's limit over the whole group      | Delegated  |
-//! | nothing (pids or a cpu ceiling with no leaf and no outer)| None       |
+//! | how the resource holds                                              | tier       |
+//! |---------------------------------------------------------------------|------------|
+//! | every knob written and read back in the child's leaf                | Enforced   |
+//! | memory by the data rlimit; a share by nice, or by the inherited nice | Bounded    |
+//! | only an outer enforcer's limit over the whole group                  | Delegated  |
+//! | nothing (pids or a cpu ceiling with no leaf and no outer)            | None       |
+//!
+//! The memory fallback is a per-process ceiling on private data (`RLIMIT_DATA`): it does not
+//! cover the child's tree, shared memory, tmpfs or page cache. A cpu share is always recorded as
+//! a share (`CpuShare`), in the leaf (`cpu.weight`) and the fallback (nice) alike, and is never a
+//! ceiling; only `CpuCeiling` (`cpu.max`) is. Nice is applied only when it is above the nice the
+//! child would inherit anyway (an unprivileged process cannot raise its priority); otherwise the
+//! record says `not_applied: inherited`. A figure the kernel cannot express (memory below one
+//! page, a cpu ceiling below the minimum quota) is refused with its reason, never raised. Where
+//! `memory.swap.max` does not exist and the machine has no swap (`SwapTotal` 0, read here), the
+//! swap knob counts as satisfied and the record notes it.
 //!
 //! A resource whose controller is not enabled for ark's leaves, or whose knob was refused or
 //! read back wrong, falls back as if there were no leaf, and its record says why. A leaf that
@@ -138,8 +148,9 @@ use ark_core::{
     berth::Berth,
     enforce::{
         child_bound, classify_exit, decide_tier, event_count, fallback, outer_for, plan_writes,
-        planned_memory_max, read_back_matches, unbounded, Applied, BoundResource, ChildBound,
-        Enforcement, LeafEvents, NoLeaf, NotApplied, ResourceEnforcement,
+        planned_memory_max, read_back_matches, swap_knob_satisfied, unbounded, unexpressible,
+        Applied, BoundResource, CgroupKnob, ChildBound, Enforcement, KnobNote, LeafEvents, NoLeaf,
+        NotApplied, ResourceEnforcement,
     },
     exit::ExitClass,
     limits::{BoundaryKind, CgroupState, LimitChain},
@@ -558,6 +569,16 @@ fn leaf_component(name: &str) -> String {
         .collect()
 }
 
+/// What making a child's leaf achieved.
+struct LeafApplied {
+    /// The leaf, when one was made.
+    leaf: Option<String>,
+    /// Per resource, why the leaf does not hold it.
+    refused: BTreeMap<BoundResource, NoLeaf>,
+    /// Per resource, the knobs that held without a write.
+    notes: BTreeMap<BoundResource, Vec<KnobNote>>,
+}
+
 /// What the driver holds for one running bounded child.
 struct LeafRecord {
     name: String,
@@ -574,6 +595,7 @@ pub struct BoundingDriver {
     envelope: Option<RuntimeEnvelope>,
     chain: LimitChain,
     page_bytes: u64,
+    swap_total: Option<u64>,
     seq: AtomicU64,
     running: Mutex<HashMap<u32, LeafRecord>>,
 }
@@ -621,9 +643,18 @@ impl BoundingDriver {
             envelope,
             chain,
             page_bytes: u64::try_from(page).ok().filter(|p| *p > 0).unwrap_or(4096),
+            swap_total: swap_total_bytes(),
             seq: AtomicU64::new(0),
             running: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Replace the machine's swap total this driver observed (`None` is unknown). A test seam for
+    /// the absent-`memory.swap.max` rule; [`BoundingDriver::with`] reads `/proc/meminfo`.
+    #[must_use]
+    pub fn with_swap_total(mut self, swap_total: Option<u64>) -> Self {
+        self.swap_total = swap_total;
+        self
     }
 
     /// Why no leaf can be made, or `None` when ark's own cgroup is established.
@@ -634,15 +665,18 @@ impl BoundingDriver {
             .not_delegated()
     }
 
-    /// Make the child's leaf and apply what it can; per resource, `None` means held in the leaf.
+    /// Make the child's leaf and apply what it can: the leaf, per resource why the leaf did not
+    /// hold it, and per resource the knobs that held without a write.
     fn apply_leaf(
         &self,
         enclosure: &Enclosure,
         spec: &ChildSpec,
         bound: &ChildBound,
-    ) -> (Option<String>, BTreeMap<BoundResource, NoLeaf>) {
+    ) -> LeafApplied {
         let mut refused = BTreeMap::new();
-        let plan = plan_writes(bound, self.page_bytes);
+        let mut notes: BTreeMap<BoundResource, Vec<KnobNote>> = BTreeMap::new();
+        // `start` refused an unexpressible figure before getting here.
+        let plan = plan_writes(bound, self.page_bytes).unwrap_or_default();
         let name = format!(
             "{}{}-{}",
             enclosure.prefix,
@@ -653,7 +687,11 @@ impl BoundingDriver {
             for resource in bound.resources() {
                 refused.insert(resource, NoLeaf::LeafCreateFailed);
             }
-            return (None, refused);
+            return LeafApplied {
+                leaf: None,
+                refused,
+                notes,
+            };
         }
         for write in &plan {
             let resource = write.knob.resource();
@@ -665,16 +703,36 @@ impl BoundingDriver {
                 continue;
             }
             let file = Path::new(&name).join(write.knob.file());
-            let held = enclosure.fs.write(&file, &write.value).is_ok()
-                && enclosure
+            let held = match enclosure.fs.write(&file, &write.value) {
+                Ok(()) => enclosure
                     .fs
                     .read(&file)
-                    .is_ok_and(|read| read_back_matches(write, &read));
+                    .is_ok_and(|read| read_back_matches(write, &read)),
+                // No swap controller file, on a machine with no swap: nothing can swap.
+                Err(error)
+                    if write.knob == CgroupKnob::MemorySwapMax
+                        && swap_knob_satisfied(
+                            error.kind() == io::ErrorKind::NotFound,
+                            self.swap_total,
+                        ) =>
+                {
+                    notes
+                        .entry(resource)
+                        .or_default()
+                        .push(KnobNote::SwapKnobAbsentNoSwap);
+                    true
+                }
+                Err(_) => false,
+            };
             if !held {
                 refused.insert(resource, NoLeaf::KnobRefused { knob: write.knob });
             }
         }
-        (Some(name), refused)
+        LeafApplied {
+            leaf: Some(name),
+            refused,
+            notes,
+        }
     }
 
     fn events(enclosure: &Enclosure, leaf: &str) -> LeafEvents {
@@ -793,6 +851,28 @@ impl PreExec {
     }
 }
 
+/// The nice the next child inherits: the calling thread's (nice is per thread on Linux, and a
+/// forked child takes the forking thread's). Unreadable reads as the highest nice, 19, so the
+/// fallback never asks the child to raise its priority, which would fail its start.
+fn inherited_nice() -> i32 {
+    nix::errno::Errno::clear();
+    // SAFETY: getpriority takes plain integers and has no memory effects; errno was cleared just
+    // above so a legitimate -1 is told apart from a failure.
+    let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
+    if nice == -1 && nix::errno::Errno::last_raw() != 0 {
+        return 19;
+    }
+    nice
+}
+
+/// `SwapTotal` from `/proc/meminfo`, in bytes; `None` when unreadable.
+fn swap_total_bytes() -> Option<u64> {
+    let text = fs::read_to_string("/proc/meminfo").ok()?;
+    let line = text.lines().find(|line| line.starts_with("SwapTotal:"))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    kib.checked_mul(1024)
+}
+
 /// The data rlimit to apply for a declared memory ceiling: never above the current hard limit,
 /// because an unprivileged process cannot raise it and the tighter limit already binds.
 fn data_rlimit(bytes: u64) -> u64 {
@@ -831,12 +911,24 @@ impl Driver for BoundingDriver {
             )?;
             return self.native.start(spec, berth);
         }
+        if let Some(why) = unexpressible(&bound, self.page_bytes) {
+            return Err(DriverError::Unexpressible(why.to_string()));
+        }
+        let inherited = inherited_nice();
         let mut prepared = self.native.prepare(spec, berth)?;
         let enclosure = self.enclosure.lock().expect("enclosure lock");
 
-        let (mut leaf, refused) = match enclosure.not_delegated() {
+        let LeafApplied {
+            mut leaf,
+            refused,
+            mut notes,
+        } = match enclosure.not_delegated() {
             None => self.apply_leaf(&enclosure, spec, &bound),
-            Some(_) => (None, BTreeMap::new()),
+            Some(_) => LeafApplied {
+                leaf: None,
+                refused: BTreeMap::new(),
+                notes: BTreeMap::new(),
+            },
         };
         let mut resources: Vec<ResourceEnforcement> = bound
             .resources()
@@ -849,9 +941,19 @@ impl Driver for BoundingDriver {
                     applied: if in_leaf {
                         Applied::Leaf
                     } else {
-                        fallback(resource, &bound, outer_for(&self.chain, resource))
+                        fallback(
+                            resource,
+                            &bound,
+                            outer_for(&self.chain, resource),
+                            inherited,
+                        )
                     },
                     leaf_refused: refused.get(&resource).copied(),
+                    notes: if in_leaf {
+                        notes.remove(&resource).unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    },
                 }
             })
             .collect();
@@ -917,7 +1019,7 @@ impl Driver for BoundingDriver {
             data_rlimit: (applied(BoundResource::Memory) == Some(Applied::Rlimit))
                 .then(|| bound.memory_bytes.map(data_rlimit))
                 .flatten(),
-            nice: match applied(BoundResource::Cpu) {
+            nice: match applied(BoundResource::CpuShare) {
                 Some(Applied::Nice { value }) => Some(value),
                 _ => None,
             },
@@ -941,7 +1043,9 @@ impl Driver for BoundingDriver {
         };
         let memory_limit = leaf
             .as_ref()
-            .and_then(|_| planned_memory_max(&plan_writes(&bound, self.page_bytes)))
+            .and_then(|_| {
+                planned_memory_max(&plan_writes(&bound, self.page_bytes).unwrap_or_default())
+            })
             .filter(|_| applied(BoundResource::Memory) == Some(Applied::Leaf));
         self.running.lock().expect("running lock").insert(
             started.pid,
@@ -1395,6 +1499,133 @@ mod tests {
             }
         );
         assert_eq!(enforcement.resources[0].applied, Applied::Rlimit);
+    }
+
+    #[test]
+    fn a_niced_ark_still_starts_a_share_bounded_child_and_says_the_nice_was_inherited() {
+        let dir = own(&format!("{}\n9999\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let quota = ProcessQuota {
+            cpu_share_millis: Some(500),
+            ..ProcessQuota::default()
+        };
+        let berth = berth(data.path());
+        let child = spec(Some(quota));
+        // Nice is per thread on Linux: only this scoped thread is niced, never the test process.
+        let (started, nice) = thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    // Never below what the thread already has: raising priority needs privilege.
+                    let target = inherited_nice().max(10);
+                    // SAFETY: plain integers; lowering this thread's own priority needs no privilege.
+                    assert_eq!(
+                        unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, target) },
+                        0
+                    );
+                    (driver.start(&child, &berth), (inherited_nice(), target))
+                })
+                .join()
+                .unwrap()
+        });
+        assert_eq!(nice.0, nice.1);
+        let started = started.expect("a niced ark refused or failed a share-bounded child");
+        let enforcement = started.enforcement.clone().unwrap();
+        assert_eq!(enforcement.tier, EffectiveTier::Bounded);
+        assert_eq!(
+            enforcement.resources[0].applied,
+            Applied::NotApplied {
+                why: NotApplied::Inherited
+            }
+        );
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        assert_eq!(class, ExitClass::Exited { code: 0 });
+        assert!(enforcement.summary().contains("(a share, not a ceiling)"));
+    }
+
+    #[test]
+    fn an_absent_swap_knob_holds_only_on_a_machine_without_swap() {
+        struct NoSwapKnob(DirFs);
+        impl CgroupFs for NoSwapKnob {
+            fn read(&self, rel: &Path) -> io::Result<String> {
+                self.0.read(rel)
+            }
+            fn write(&self, rel: &Path, value: &str) -> io::Result<()> {
+                if rel.ends_with("memory.swap.max") {
+                    return Err(io::Error::from_raw_os_error(libc::ENOENT));
+                }
+                self.0.write(rel, value)
+            }
+            fn mkdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.mkdir(rel)
+            }
+            fn rmdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.rmdir(rel)
+            }
+            fn child_dirs(&self, rel: &Path) -> io::Result<Vec<String>> {
+                self.0.child_dirs(rel)
+            }
+            fn writable(&self, rel: &Path) -> bool {
+                self.0.writable(rel)
+            }
+            fn open_for_join(&self, rel: &Path) -> io::Result<OwnedFd> {
+                self.0.open_for_join(rel)
+            }
+        }
+        let quota = ProcessQuota {
+            memory_max_bytes: Some(32 * MIB),
+            ..ProcessQuota::default()
+        };
+        for (swap, tier) in [
+            (Some(0), EffectiveTier::Enforced),
+            (Some(MIB), EffectiveTier::Bounded),
+            (None, EffectiveTier::Bounded),
+        ] {
+            let dir = own(&format!("{}\n", std::process::id()));
+            let data = tempfile::tempdir().unwrap();
+            let enclosure = Enclosure::establish(
+                Box::new(NoSwapKnob(DirFs::fixture(dir.path().to_path_buf()))),
+                std::process::id(),
+                &berth(data.path()),
+            );
+            let driver = BoundingDriver::with(enclosure, None, quiet_chain()).with_swap_total(swap);
+            let started = driver
+                .start(&spec(Some(quota.clone())), &berth(data.path()))
+                .unwrap();
+            let enforcement = started.enforcement.clone().unwrap();
+            assert_eq!(enforcement.tier, tier, "swap {swap:?}: {enforcement:?}");
+            let memory = &enforcement.resources[0];
+            if swap == Some(0) {
+                assert_eq!(memory.notes, vec![KnobNote::SwapKnobAbsentNoSwap]);
+            } else {
+                assert_eq!(
+                    memory.leaf_refused,
+                    Some(NoLeaf::KnobRefused {
+                        knob: CgroupKnob::MemorySwapMax
+                    })
+                );
+            }
+            let _ = crate::reaper::reap_with_rusage(started.pid);
+        }
+    }
+
+    #[test]
+    fn memory_below_one_page_is_refused_and_nothing_is_made() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let quota = ProcessQuota {
+            memory_max_bytes: Some(10),
+            ..ProcessQuota::default()
+        };
+        let Err(DriverError::Unexpressible(why)) =
+            driver.start(&spec(Some(quota)), &berth(data.path()))
+        else {
+            panic!("a figure below one page was raised or started");
+        };
+        assert!(why.contains("one page"), "{why}");
+        let prefix = leaf_prefix(&berth(data.path()));
+        assert!(!dir.path().join(format!("{prefix}child-0")).exists());
     }
 
     #[test]
