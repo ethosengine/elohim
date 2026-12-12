@@ -443,7 +443,7 @@ decisionPoints:
     governing limit, and any unknown the decision needs refuses it. Memory and pids are checked against what is
     free; cpu only against the limit or offer, never against load. Every refusal names its resource, kind, owner,
     limit, use and request. The owner maps to the compute vocabulary only where this code can say whose
-    line it is: the declared share is the steward's own, a cluster agent's or container runtime's limit is an
+    line it is; the declared share is the steward's own, a cluster agent's or container runtime's limit is an
     operator's, and the machine's own size, a service manager's limit or an unknown one is nobody's veto.
   concernIds:
   - id: C0
