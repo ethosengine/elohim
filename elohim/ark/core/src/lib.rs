@@ -10,6 +10,7 @@ pub mod declaration;
 pub mod exit;
 pub mod intent;
 pub mod lifecycle;
+pub mod limits;
 pub mod manifest;
 pub mod passport;
 pub mod rea;
@@ -62,6 +63,7 @@ mod boundary {
         ("intent.rs", include_str!("intent.rs")),
         ("lib.rs", include_str!("lib.rs")),
         ("lifecycle.rs", include_str!("lifecycle.rs")),
+        ("limits.rs", include_str!("limits.rs")),
         ("manifest.rs", include_str!("manifest.rs")),
         ("passport.rs", include_str!("passport.rs")),
         ("rea.rs", include_str!("rea.rs")),
