@@ -455,13 +455,23 @@ State: landed by the artifact-store sprint, E3 in 3b266e41d and E2 in 1b76c2327 
 `RESULT.md`). The one-device failure tests the design names as this track's receipt were not
 re-read in this pass.
 
-- [ ] **F1r-producer — on a real push the gate hands ark a projected view of source trees and records `Use` and `Produce` events with quantities** (serves push-gate-pays-once)
+- [x] **F1r-producer — on a real push the gate hands ark a projected view of source trees and records `Use` and `Produce` events with quantities** (serves push-gate-pays-once)
 
-State: `gate-task.mjs` writes a `material.json` of closure metadata for `ark task spec --material`.
-It waits on A. The sibling half is done: a Task gate asks the sibling channel on a local miss
-(c031c1a4). Since 72e84ae8b every eprfs gate also records a crossed `Produce` for the `epr` and
-`bin-launch` it built, keyed by a build-input view (`elohim/eprfs/bin-build-view.json`); that is
-the release producer, and the gate task itself still keys on closure metadata.
+Previously the gate passed Ark closure metadata. Commit `c031c1a4` added the sibling lookup.
+The separate release producer at `72e84ae8b` records crossed epr and bin-launch artifacts.
+
+On 2026-12-12 Ethosengine's ordinary push of `6d83d593f8211cb69baf5f95cc3902acc4a8979c`
+ran the orchestrator against a projected source view. Ark signed a computed result and the
+gate recorded Produce `bafyreibrsotihvf6ctzrh63quvjbxa3rvhclweqmzjo6gsfn7nlbr7rn2q`
+for 257.895 wall-s. On the same clean commit, Shem reused that result with
+`independence: sibling` and `basis: Computed`. Shem's private Use
+`bafyreifmhilz2s7jyw7l75ltby7kgzffgihpcfkkhisf2zkvmd2tbf6miy` names that Produce
+and carries the same quantity. Berth notes #7508 and #7509 report the draw and the Use.
+The signer binding was a channel claim by a sibling device of the same steward.
+
+Ethosengine's producer worktree holds the signed completion, the event and peer notes in
+`genesis/a2o/reports/recovery/f1r-sibling-draw/`. Native fulfillment
+`bafyreicmo6v2eebp5i2nqorvyc76bo4gp7vjoaqryfuklxtq3gjaylycgm` records this station.
 
 - [x] **F3-probe — one landing is attempted with the forge unreachable from this device, and stops at the first step that needs the forge** (serves sprint-lands-each-closure-once)
 

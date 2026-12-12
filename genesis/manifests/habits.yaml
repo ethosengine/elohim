@@ -2709,10 +2709,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-12 (reader deadline, Ethosengine). The tree gate on `ad8651966` observed a running descendant immediately after SIGKILL. In 12 isolated repeats every descendant exited, including one that went from running to absent in 5 ms. The test now waits up to two seconds for exit. Both reader suites passed all ten tests, and a live-PID control still failed the assertion. Evidence is in `genesis/a2o/reports/recovery/lane-f-integration/deadline-tests.log` and `deadline-negative-control.log`.
-    evidence-fingerprint: sha256:15a98ba8087f4ca8
-    evidence-bytes: 55814
-    evidence-entries: 61
+      DELTA 2026-12-12 (F1r-producer). On `6d83d593f`, Ethosengine computed the orchestrator gate on projected source in a hooked push. Shem reused the signed result on a local miss. Its Use names Ethosengine's Produce and carries the same 257.895 wall-s. Both devices belong to Matthew. The linked CIDs and signer binding are recorded at F1r-producer in the native dev tooling plan.
+    evidence-fingerprint: sha256:31f4acfba58d64ab
+    evidence-bytes: 56193
+    evidence-entries: 62
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
