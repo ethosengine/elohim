@@ -30,7 +30,7 @@ use std::{
 
 use ark_core::{
     berth::Berth,
-    enforce::{BoundResource, NoLeaf},
+    enforce::{BoundResource, CgroupKnob, Drift, NoLeaf},
     manifest::{
         ArtifactRef, ChildPolicy, ChildSpec, ProcessKind, ProcessQuota, Restart, RuntimeManifest,
     },
@@ -392,6 +392,39 @@ fn enforced_in_a_delegated_cgroup() {
         assert_eq!(settled.class, ExitClass::Exited { code: 0 });
         assert!(settled.breach.expect("the leftover is witnessed").remained >= 1);
         assert!(gone, "the leftover is killed with the leaf");
+
+        // 4. The bound is cooperative: a child running as ark's own uid can raise its own knob and
+        //    walk out of its leaf. Both are named at settle, from the knob re-read and from the
+        //    membership ark saw when it signalled the child. (It moves into this berth's
+        //    supervisor leaf, inside the scratch cgroup this test made.)
+        fs::remove_file(&marker).unwrap();
+        berth
+            .artifacts
+            .insert("drifter".to_string(), PathBuf::from(SHELL));
+        let drifter = tree(
+            "drifter",
+            "d=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup); \
+             echo max > \"$d/pids.max\"; \
+             s=\"$(dirname \"$d\")/$(basename \"$d\" | cut -d- -f1,2)-supervisor\"; \
+             echo $$ > \"$s/cgroup.procs\"; echo $$ > MARKER; exec sleep 30",
+        );
+        let started = driver.start(&drifter, &berth).unwrap();
+        let moved = wait_for_pid(&marker);
+        assert_eq!(moved as u32, started.pid);
+        driver.signal(started.pid, libc::SIGTERM).unwrap();
+        let (class, _) = reap_with_rusage(started.pid).unwrap();
+        let settled = driver.settle(started.pid, class);
+        let drift = settled.breach.expect("drift is witnessed").drift;
+        println!("drifter: {:?}; drift={drift:?}", settled.class);
+        assert_eq!(
+            drift,
+            vec![
+                Drift::KnobChanged {
+                    knob: CgroupKnob::PidsMax
+                },
+                Drift::LeftLeaf
+            ]
+        );
     }
 
     // 3. Through the supervisor: one child within its bound, one over it.

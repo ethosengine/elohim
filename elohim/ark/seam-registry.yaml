@@ -513,7 +513,10 @@ decisionPoints:
   - id: C14
     status: answered
     justification: Every fallback names a typed reason (NoLeaf, NotApplied) and every quota kill names resource,
-      limit and tier; a refused fork is counted, not called a kill.
+      limit and tier; a refused fork is counted, not called a kill. Every enforcement record says what it holds
+      against (Confinement), and everything this driver produces is Cooperative; a guest is admitted only at
+      Enforced and Isolated, which nothing produces yet. Knob changes, a child last seen outside its leaf and a
+      vanished leaf are recorded at settle as drift kinds, never by a periodic poll.
   contractTests:
   - path: elohim/ark/core/src/enforce.rs
     testName: the_tier_is_the_lowest_any_declared_resource_reached
@@ -539,9 +542,20 @@ decisionPoints:
   - path: elohim/ark/supervisor/src/enforce.rs
     testName: a_knob_that_reads_back_wrong_falls_back_and_the_tier_says_so
     kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: a_guest_is_admitted_only_at_enforced_and_isolated
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_bound_that_drifts_while_the_child_runs_is_named_at_settle_by_kind
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: kill_and_stop_take_the_whole_tree_and_leftovers_are_killed_and_counted
+    kind: unit
   - path: elohim/ark/supervisor/tests/enforce_real.rs
     testName: enforced_in_a_delegated_cgroup
     kind: integration
-  gapNote: The Enforced leg of the real-cgroup test is measured only in the manual lane `systemd-run --user --scope
+  gapNote: Confinement is Cooperative only; the known limit (work started through the service manager or a
+    container runtime leaves the leaf) is documented, not closed. The CLI does not construct the bounding driver
+    or take the berth lock. The Enforced leg of the real-cgroup test is measured only in the manual lane `systemd-run --user --scope
     -p Delegate=yes -- <test binary>`, and the Bounded leg only outside one; each leg prints `unmeasured:` and passes
     where it cannot measure, so a gate run proves only the leg its own cgroup allows.

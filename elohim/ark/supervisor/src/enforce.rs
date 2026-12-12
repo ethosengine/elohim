@@ -138,6 +138,29 @@
 //! Below Enforced no counter exists: a child over its data rlimit sees an allocation fail and
 //! exits however it exits, and that is not called a quota kill.
 //!
+//! # Cooperative, and drift
+//!
+//! Every leaf this driver makes is [`Confinement::Cooperative`], and the printed line says "in
+//! its own leaf (cooperative)". The child runs as ark's own uid and sees the cgroup tree, so it
+//! can raise its own leaf's knobs and write itself into another cgroup ark's uid may write. The
+//! bound holds against a child that does not try to leave it, and no further.
+//!
+//! Known limit: work a child starts through the service manager or a container runtime (a
+//! transient scope from `systemd-run`, a rootless container, a bus-activated service) is placed
+//! by that manager outside the leaf and is not bounded, stopped or counted by it.
+//!
+//! At settle, ark re-reads every knob write that held at start and names each that reads back
+//! differently ([`Drift::KnobChanged`]); a leaf that no longer exists is [`Drift::LeafGone`]; and a
+//! child last seen outside its leaf is [`Drift::LeftLeaf`]. Membership is read from
+//! `/proc/<pid>/cgroup` at the moments ark already looks at a child (a stats read, a signal), never
+//! by a periodic poll, so a child that leaves and is never looked at again is not seen leaving.
+//! Drift is recorded as kinds on the witness's `breach` and printed.
+//!
+//! A guest (code run on behalf of someone ark does not trust to cooperate) is admitted only at
+//! Enforced AND [`Confinement::Isolated`] ([`Enforcement::admits_guest`]). Isolated needs a
+//! different uid, or a user namespace plus a cgroup namespace rooted at the leaf with the tree
+//! above hidden; a default pids bound; and a private, size-capped tmpfs. Nothing here provides it.
+//!
 //! # Failure handling
 //!
 //! Anything that fails while establishing the enclosure leaves the enclosure not delegated, with
@@ -149,10 +172,11 @@
 //!
 //! After a child is reaped its leaf is removed once `cgroup.events` reads `populated 0` (polled
 //! for up to two seconds, for descendants still exiting); a leaf that cannot be removed is
-//! printed, never left in silence, and stays for the next start. On establishing, ark removes
-//! empty leaves a previous ark of the same berth left, and prints how many it could not remove.
-//! [`BoundingDriver`]'s drop releases the enclosure: it disables the controllers it enabled,
-//! moves ark back into `<own>` and removes its supervisor leaf.
+//! printed, never left in silence, and stays for the next start. Under the berth's lock ark kills,
+//! removes and counts the leaves a dead ark of the same berth left (see "The berth's lock").
+//! The [`Enclosure`]'s drop releases it: while any leaf of this berth holds a process it disables
+//! nothing and says so; otherwise it removes the empty leaves, disables the controllers it
+//! enabled, moves ark back into `<own>` and removes its supervisor leaf.
 //!
 //! # Privacy
 //!
@@ -184,8 +208,8 @@ use ark_core::{
     enforce::{
         child_bound, classify_exit, decide_tier, event_count, fallback, outer_for, plan_writes,
         planned_memory_max, read_back_matches, swap_knob_satisfied, unbounded, unexpressible,
-        Applied, BoundResource, Breach, CgroupKnob, ChildBound, Enforcement, KnobNote, LeafEvents,
-        NoLeaf, NotApplied, ResourceEnforcement,
+        Applied, BoundResource, Breach, CgroupKnob, ChildBound, Confinement, Drift, Enforcement,
+        KnobNote, KnobWrite, LeafEvents, NoLeaf, NotApplied, ResourceEnforcement,
     },
     exit::ExitClass,
     limits::{BoundaryKind, CgroupState, LimitChain},
@@ -835,6 +859,8 @@ struct LeafApplied {
     notes: BTreeMap<BoundResource, Vec<KnobNote>>,
     /// Whether `memory.max` itself was written and read back, whatever the other memory knobs did.
     memory_max_held: bool,
+    /// The writes that were made and read back.
+    held: Vec<KnobWrite>,
 }
 
 /// What the driver holds for one running bounded child.
@@ -846,6 +872,10 @@ struct LeafRecord {
     tier: EffectiveTier,
     /// ark itself sent the child a SIGKILL (or killed its leaf): such a death is never the bound's.
     ark_killed: bool,
+    /// The knob writes that held at start, re-read at settle for drift.
+    held: Vec<KnobWrite>,
+    /// The child was last seen (at a stats read or a signal) outside its leaf.
+    left_leaf: bool,
 }
 
 /// Starts children like [`NativeDriver`] and bounds those that declare a bound.
@@ -954,9 +984,11 @@ impl BoundingDriver {
                 refused,
                 notes,
                 memory_max_held: false,
+                held: Vec::new(),
             };
         }
         let mut memory_max_held = false;
+        let mut held_writes = Vec::new();
         for write in &plan {
             let resource = write.knob.resource();
             // A refused memory knob does not stop `memory.max` being tried: the ceiling alone is
@@ -970,10 +1002,16 @@ impl BoundingDriver {
             }
             let file = Path::new(&name).join(write.knob.file());
             let held = match enclosure.fs.write(&file, &write.value) {
-                Ok(()) => enclosure
-                    .fs
-                    .read(&file)
-                    .is_ok_and(|read| read_back_matches(write, &read)),
+                Ok(()) => {
+                    let matched = enclosure
+                        .fs
+                        .read(&file)
+                        .is_ok_and(|read| read_back_matches(write, &read));
+                    if matched {
+                        held_writes.push(write.clone());
+                    }
+                    matched
+                }
                 // No swap controller file, on a machine with no swap: nothing can swap.
                 Err(error)
                     if write.knob == CgroupKnob::MemorySwapMax
@@ -1004,7 +1042,42 @@ impl BoundingDriver {
             refused,
             notes,
             memory_max_held,
+            held: held_writes,
         }
+    }
+
+    /// Note whether a running bounded child is still in its leaf, from `/proc/<pid>/cgroup`, at
+    /// the moments ark already looks at it (a stats read, a signal). No periodic poll: the last
+    /// such reading is what settle reports.
+    fn note_membership(&self, pid: u32) {
+        let Some(now) = cgroup_of(pid) else {
+            return;
+        };
+        if let Some(record) = lock(&self.running).get_mut(&pid) {
+            if let Some(leaf) = &record.leaf {
+                record.left_leaf = !now.trim_end_matches('/').ends_with(&format!("/{leaf}"));
+            }
+        }
+    }
+
+    /// How a leaf drifted from what was set at start: each held knob re-read, the leaf's
+    /// existence, and the child's last known membership.
+    fn drift(fs: &dyn CgroupFs, leaf: &str, held: &[KnobWrite], left_leaf: bool) -> Vec<Drift> {
+        let mut out = Vec::new();
+        if fs.read(&Path::new(leaf).join("cgroup.procs")).is_err() {
+            out.push(Drift::LeafGone);
+            return out;
+        }
+        for write in held {
+            let now = fs.read(&Path::new(leaf).join(write.knob.file()));
+            if !now.is_ok_and(|now| read_back_matches(write, &now)) {
+                out.push(Drift::KnobChanged { knob: write.knob });
+            }
+        }
+        if left_leaf {
+            out.push(Drift::LeftLeaf);
+        }
+        out
     }
 
     fn events(fs: &dyn CgroupFs, leaf: &str) -> LeafEvents {
@@ -1173,6 +1246,7 @@ impl Driver for BoundingDriver {
             refused,
             mut notes,
             memory_max_held,
+            held,
         } = match enclosure.not_delegated() {
             None => self.apply_leaf(&enclosure, spec, &bound),
             Some(_) => LeafApplied {
@@ -1180,6 +1254,7 @@ impl Driver for BoundingDriver {
                 refused: BTreeMap::new(),
                 notes: BTreeMap::new(),
                 memory_max_held: false,
+                held: Vec::new(),
             },
         };
         let mut resources: Vec<ResourceEnforcement> = bound
@@ -1235,6 +1310,9 @@ impl Driver for BoundingDriver {
             leaf: leaf.is_some(),
             no_leaf,
             refused_below: None,
+            // Same uid, the tree visible: the bound holds against a child that does not try to
+            // leave it. Nothing here isolates.
+            confinement: Confinement::Cooperative,
         };
         let enforcement = match require_tier(bound.require.as_ref(), enforcement) {
             Ok(enforcement) => enforcement,
@@ -1313,6 +1391,8 @@ impl Driver for BoundingDriver {
                 memory_limit,
                 tier,
                 ark_killed: false,
+                held,
+                left_leaf: false,
             },
         );
         started.enforcement = Some(enforcement);
@@ -1324,6 +1404,7 @@ impl Driver for BoundingDriver {
     /// group (the pre-exec hook made the child a group leader). Without a leaf, or when the
     /// leaf write fails, the group is signalled, then the child alone.
     fn signal(&self, pid: u32, signal: i32) -> Result<(), DriverError> {
+        self.note_membership(pid);
         let leaf = {
             let mut running = lock(&self.running);
             match running.get_mut(&pid) {
@@ -1353,6 +1434,7 @@ impl Driver for BoundingDriver {
     }
 
     fn stats(&self, pid: u32) -> Option<ProcessSample> {
+        self.note_membership(pid);
         self.native.stats(pid)
     }
 
@@ -1389,6 +1471,14 @@ impl Driver for BoundingDriver {
             &record.tier,
             record.ark_killed,
         );
+        let drift = Self::drift(&*fs, &leaf, &record.held, record.left_leaf);
+        if !drift.is_empty() {
+            eprintln!(
+                "ark: the bound of {} drifted while it ran: {drift:?}",
+                record.name
+            );
+            breach.get_or_insert_with(Breach::quiet).drift = drift;
+        }
         if remained > 0 {
             breach.get_or_insert_with(Breach::quiet).remained = remained;
             eprintln!(
@@ -1813,9 +1903,17 @@ mod tests {
         assert!(gone_within(grandchild, Duration::from_secs(10)));
         let settled = driver.settle(started.pid, class);
         assert_eq!(
-            settled.breach.as_ref().map(|breach| breach.killed.clone()),
+            settled
+                .breach
+                .as_ref()
+                .and_then(|breach| breach.killed.clone()),
             None,
             "ark's own kill is no quota kill"
+        );
+        assert_eq!(
+            settled.breach.map(|breach| breach.drift),
+            Some(vec![Drift::LeftLeaf]),
+            "the fixture leaf never held the real child, and the signal saw so"
         );
 
         // Leftovers: the child exited, two processes still in its leaf are killed and counted.
@@ -1829,6 +1927,50 @@ mod tests {
         assert_eq!(settled.class, ExitClass::Exited { code: 0 });
         assert_eq!(settled.breach.unwrap().remained, 2);
         assert!(!leaf.exists());
+    }
+
+    #[test]
+    fn a_bound_that_drifts_while_the_child_runs_is_named_at_settle_by_kind() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let quota = ProcessQuota {
+            memory_max_bytes: Some(32 * MIB),
+            pids_max: Some(16),
+            ..ProcessQuota::default()
+        };
+        let started = driver
+            .start(&spec(Some(quota.clone())), &berth(data.path()))
+            .unwrap();
+        assert!(started
+            .enforcement
+            .as_ref()
+            .unwrap()
+            .summary()
+            .contains("in its own leaf (cooperative)"));
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        let leaf = leaf_of(&dir, data.path(), 0);
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        // Someone raised the ceiling while the child ran.
+        fs::write(leaf.join("memory.max"), "max\n").unwrap();
+        let settled = driver.settle(started.pid, class);
+        let drift = settled.breach.expect("drift is witnessed").drift;
+        assert_eq!(
+            drift,
+            vec![Drift::KnobChanged {
+                knob: CgroupKnob::MemoryMax
+            }]
+        );
+        let json = serde_json::to_string(&drift).unwrap();
+        assert!(!json.contains("max\\n") && !json.contains(dir.path().to_str().unwrap()));
+
+        // Nothing drifted: no breach at all.
+        let started = driver
+            .start(&spec(Some(quota)), &berth(data.path()))
+            .unwrap();
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        fs::write(leaf_of(&dir, data.path(), 1).join("cgroup.procs"), "").unwrap();
+        assert_eq!(driver.settle(started.pid, class).breach, None);
     }
 
     fn wait_for_pid(marker: &Path) -> i32 {
