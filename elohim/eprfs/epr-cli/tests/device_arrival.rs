@@ -987,7 +987,13 @@ fn admit_answers_a_request_and_names_whose_limit_refuses_it() {
     first_device(base);
     let cgroup = base.join("sys/fs/cgroup");
     let leaf = cgroup.join("user.slice/user-1000.slice/work.scope");
-    fs::write(leaf.join("memory.current"), "262144\n").unwrap();
+    fs::write(leaf.join("memory.current"), "393216\n").unwrap();
+    // 128 KiB of it is inactive file cache: the working set is 256 KiB.
+    fs::write(
+        leaf.join("memory.stat"),
+        "anon 262144\ninactive_file 131072\n",
+    )
+    .unwrap();
     fs::write(
         cgroup.join("user.slice/user-1000.slice/pids.current"),
         "100\n",
@@ -1018,7 +1024,7 @@ fn admit_answers_a_request_and_names_whose_limit_refuses_it() {
         out,
         "admit: own run — admitted\n\
          \x20 memory: fits — limit 1048576 bytes (memory.max by service-manager at \
-         service-manager-scope); in use 262144 bytes\n\
+         service-manager-scope); in use (working set) 262144 bytes\n\
          \x20 cpu: fits — limit 1000 millis (cpu.max by service-manager at service-manager-scope); \
          load not compared\n\
          \x20 pids: fits — limit 500 pids (pids.max by service-manager at service-manager-slice); \
@@ -1033,7 +1039,7 @@ fn admit_answers_a_request_and_names_whose_limit_refuses_it() {
     assert!(
         out.contains(
             "  memory: never fits — requested 2000000 bytes; limit 1048576 bytes (memory.max by \
-             service-manager at service-manager-scope); in use 262144 bytes\n"
+             service-manager at service-manager-scope); in use (working set) 262144 bytes\n"
         ),
         "{out}"
     );

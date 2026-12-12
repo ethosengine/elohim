@@ -577,6 +577,30 @@ pub fn parse_current(text: &str) -> Option<u64> {
     text.trim().parse().ok()
 }
 
+/// Memory in use at a cgroup level that governs memory: its working set, `memory.current` minus
+/// the `inactive_file` line of `memory.stat` read at the same level.
+///
+/// `memory.current` counts page cache the kernel reclaims before it refuses an allocation, so it
+/// would refuse a run the kernel would make room for. The machine's own measure
+/// ([`machine_memory_in_use`], `MemTotal - MemAvailable`) already leaves reclaimable cache out;
+/// this keeps the two levels measuring the same thing. Inactive file pages are the cache the
+/// kernel reclaims first; active file pages are counted as in use, which errs toward refusing.
+///
+/// `None` when either file is unparsable or `memory.stat` has no `inactive_file`: unknown, never
+/// `memory.current` alone. The two files are read one after the other, so an `inactive_file`
+/// above `memory.current` is a racing reading and saturates to zero.
+pub fn cgroup_memory_in_use(memory_current: &str, memory_stat: &str) -> Option<u64> {
+    let current = parse_current(memory_current)?;
+    let inactive_file = memory_stat.lines().find_map(|line| {
+        let mut fields = line.split_whitespace();
+        if fields.next()? != "inactive_file" {
+            return None;
+        }
+        fields.next()?.parse::<u64>().ok()
+    })?;
+    Some(current.saturating_sub(inactive_file))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1169,6 +1193,27 @@ mod tests {
         assert_eq!(parse_current(" 7 "), Some(7));
         assert_eq!(parse_current("max\n"), None);
         assert_eq!(parse_current(""), None);
+    }
+
+    #[test]
+    fn cgroup_memory_in_use_is_current_less_inactive_file_or_unknown() {
+        let stat = "anon 100\nfile 900\nactive_file 300\ninactive_file 600\n";
+        assert_eq!(cgroup_memory_in_use("1000\n", stat), Some(400));
+        // A racing reading where the cache outgrew the charge is nothing in use, never a wrap.
+        assert_eq!(
+            cgroup_memory_in_use("100\n", "inactive_file 600\n"),
+            Some(0)
+        );
+        // No inactive_file line, an unparsable one, or an unparsable current: unknown.
+        assert_eq!(cgroup_memory_in_use("1000\n", "anon 100\nfile 900\n"), None);
+        assert_eq!(cgroup_memory_in_use("1000\n", "inactive_file many\n"), None);
+        assert_eq!(cgroup_memory_in_use("1000\n", ""), None);
+        assert_eq!(cgroup_memory_in_use("max\n", stat), None);
+        // A key that merely starts with the name is not it.
+        assert_eq!(
+            cgroup_memory_in_use("1000\n", "inactive_file_x 600\n"),
+            None
+        );
     }
 
     /// The pieces a caller needs beside the answer are reachable without reaching into fields.
