@@ -356,6 +356,8 @@ pub fn list_dead_anchor_content_ids(
         .filter(content::h_app_id.eq(&ctx.h_app_id))
         .filter(content::dht_anchor_hash.is_not_null())
         .filter(content::dht_anchor_state.eq("dead"))
+        // A new root cannot restore the signature on an attestation.
+        .filter(content::content_type.not_like(format!("{ATTESTATION_KIND_PREFIX}%")))
         // Same receiver guard as the NULL arm: re-authoring a dead anchor
         // mints a root under this peer's key, which only a local author may do.
         .filter(
@@ -3680,6 +3682,7 @@ pub fn list_unanchored_content_ids(
     content::table
         .filter(content::h_app_id.eq(&ctx.h_app_id))
         .filter(content::dht_anchor_hash.is_null())
+        .filter(content::content_type.not_like(format!("{ATTESTATION_KIND_PREFIX}%")))
         // Receiver guard: only rows this peer holds local authoring authority
         // for. A row that arrived from a peer is the author's to root; the
         // sweep that re-authors it would make THIS peer the DHT root author
@@ -8708,6 +8711,50 @@ mod tests {
         assert!(AnchorState::Dead.is_dead());
         assert!(!AnchorState::Live.is_dead());
         assert!(!AnchorState::Unverified.is_dead());
+    }
+
+    #[test]
+    fn reanchor_sweep_leaves_attestations_for_their_issuer() {
+        let mut conn = setup_test_db();
+        let ctx = AppContext::new("backfill-test");
+        for (id, anchor) in [
+            ("att-null", None),
+            ("att-dead", Some("prior-issue")),
+            ("content-null", None),
+            ("content-dead", Some("prior-content")),
+        ] {
+            insert_anchored_row(&mut conn, &ctx, id, anchor);
+        }
+        diesel::update(content::table.filter(content::id.eq_any(["att-null", "att-dead"])))
+            .set(content::content_type.eq("attestation:humanness"))
+            .execute(&mut conn)
+            .unwrap();
+        mark_anchor_state(
+            &mut conn,
+            &ctx,
+            &["att-dead".into(), "content-dead".into()],
+            AnchorState::Dead,
+        )
+        .unwrap();
+
+        // Even with local authorship marks and one place in each sweep, only
+        // ordinary content is selected. The pending counts still see all rows.
+        let null = list_unanchored_content_ids(&mut conn, &ctx, 1).unwrap();
+        let dead = list_dead_anchor_content_ids(&mut conn, &ctx, 1).unwrap();
+        assert_eq!(null.len(), 1);
+        assert_eq!(null[0].0, "content-null");
+        assert_eq!(dead.len(), 1);
+        assert_eq!(dead[0].0, "content-dead");
+        assert_eq!(
+            list_unanchored_content_ids(&mut conn, &ctx, 10).unwrap(),
+            null
+        );
+        assert_eq!(
+            list_dead_anchor_content_ids(&mut conn, &ctx, 10).unwrap(),
+            dead
+        );
+        assert_eq!(count_unanchored_content(&mut conn, &ctx).unwrap(), 2);
+        assert_eq!(count_dead_anchor_content(&mut conn, &ctx).unwrap(), 2);
     }
 
     #[test]

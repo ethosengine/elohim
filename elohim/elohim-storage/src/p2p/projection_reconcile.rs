@@ -3715,7 +3715,7 @@ async fn witness_ghost_anchors(
                 }
                 // The write-time receiver guard refused (authority lost in a
                 // race with the partition above): a hold, not a failure.
-                Err(e) if crate::services::content_service::is_not_local_author_refusal(&e) => {
+                Err(e) if crate::services::content_service::is_reauthor_forbidden(&e) => {
                     held += 1;
                 }
                 Err(e) => {

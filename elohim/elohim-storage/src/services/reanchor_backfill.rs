@@ -40,14 +40,13 @@ use crate::services::provide_loop_status::{ProvideLoopState, ReanchorSweepResult
 use crate::services::ContentService;
 use crate::StorageError;
 
-/// True when `content_type` is re-authorable through the conductor's
-/// `create_content` — i.e. it would pass `Content::validate()`
+/// True when the vocabulary accepts `content_type` in `Content::validate()`
 /// (`elohim/holochain/dna/elohim/zomes/content_store_integrity/src/healing.rs`),
 /// which checks the FULL extensible vocabulary (`ALL_CONTENT_TYPES`, not the
 /// DNA-notarized-core-only subset — content_type has an extensible tier,
 /// unlike reach) plus the `attestation:`/`governance-action:` discriminator
 /// prefixes that are enumerated separately (`generated_attestation_kinds`),
-/// never in the content-type list itself.
+/// never in the content-type list itself. Authorship is checked separately.
 pub(crate) fn is_canonical_content_type(content_type: &str) -> bool {
     content_type.starts_with(crate::db::content_diesel::ATTESTATION_KIND_PREFIX)
         || content_type.starts_with("governance-action:")
@@ -424,40 +423,13 @@ pub async fn run_once(
     let candidates: Vec<ReanchorCandidate> =
         candidates.into_iter().chain(dead_candidates).collect();
 
-    if candidates.is_empty() {
-        // Nothing to heal on EITHER arm — caught up. Publish so the card shows
-        // green. (Before the dead arm existed this logged "no NULL-anchor
-        // content — nothing to heal" while a whole dead population sat
-        // untouched; the emptiness test now covers both classes.)
-        //
-        // A result with no residue of this peer's own also RESETS the stuck
-        // detector: a drained dead population is done, not wedged.
-        //
-        // Nothing to heal is not the same as nothing pending. Every row still
-        // unanchored or dead here is a RECEIVED row — the selections above
-        // take this peer's own rows first and found none — and the non-empty
-        // path keeps those in `remaining` / `dead_remaining`. Publishing zeros
-        // here instead read a peer holding only received rows as caught up,
-        // while the same rows beside one own candidate read not caught up.
-        let dead_held_not_author = {
-            let mut conn = pool
-                .get()
-                .map_err(|e| StorageError::Internal(format!("reanchor: db conn: {e}")))?;
-            crate::db::content_diesel::count_dead_anchor_not_locally_authored(&mut conn, &app_ctx)?
-                as usize
-        };
-        report.remaining = held_not_author;
-        report.dead_remaining = dead_held_not_author;
-        report.dead_held_not_author = dead_held_not_author;
-        state.publish_reanchor_sweep(report.sweep_result()).await;
-        return Ok(report);
+    if !candidates.is_empty() {
+        tracing::info!(
+            candidates = report.candidates,
+            dead_candidates = report.dead_candidates,
+            "reanchor_backfill: re-authoring NULL-anchor and DEAD-anchor content via conductor"
+        );
     }
-
-    tracing::info!(
-        candidates = report.candidates,
-        dead_candidates = report.dead_candidates,
-        "reanchor_backfill: re-authoring NULL-anchor and DEAD-anchor content via conductor"
-    );
 
     for (index, (id, reach, content_type)) in candidates.iter().enumerate() {
         // The never-authored arm comes first in the chained list (see above):
@@ -677,7 +649,7 @@ pub async fn run_once(
 
         // The write-time receiver guard refused: the row lost its local
         // authority between the selection and the write. A hold, not a failure.
-        if matches!(&reauthor, Err(e) if crate::services::content_service::is_not_local_author_refusal(e))
+        if matches!(&reauthor, Err(e) if crate::services::content_service::is_reauthor_forbidden(e))
         {
             report.held_not_author += 1;
             continue;
@@ -751,6 +723,8 @@ pub async fn run_once(
     // Recount remaining NULL-anchor rows so pending/caughtUp are honest even
     // when a sweep was capped at max_per_sweep or some re-authors failed.
     //
+    // Count even when neither arm selected a row. Attestations wait for their
+    // original signed actions and stay pending.
     // The dead recount counts every dead row, but the dead arm selects only
     // this peer's own: the received ones are recounted apart so the arm that
     // holds them is named on the wire instead of hiding in the stuck residue.

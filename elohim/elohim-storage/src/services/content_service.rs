@@ -74,11 +74,32 @@ pub(crate) const INLINE_ROOT_PER_CALL_MS: u64 = 4_000;
 /// Prefix of the refusal a heal-class write returns for a row this peer did
 /// not author. Callers pre-filter, so reaching it means a race, not a loop.
 pub(crate) const NOT_LOCAL_AUTHOR_REFUSAL: &str = "not locally authored";
+const ISSUER_REQUIRED: &str = "attestation requires its issuer";
 
-/// True when `err` is the receiver guard's refusal (see
-/// [`NOT_LOCAL_AUTHOR_REFUSAL`]) — a HOLD, never a failure to retry hot.
-pub(crate) fn is_not_local_author_refusal(err: &StorageError) -> bool {
-    matches!(err, StorageError::Forbidden(msg) if msg.starts_with(NOT_LOCAL_AUTHOR_REFUSAL))
+/// A heal lacking authority waits for the authentic record to arrive.
+pub(crate) fn is_reauthor_forbidden(err: &StorageError) -> bool {
+    matches!(err, StorageError::Forbidden(msg) if msg.starts_with(NOT_LOCAL_AUTHOR_REFUSAL) || msg.starts_with(ISSUER_REQUIRED))
+}
+
+/// The snapshot and the proposed type must both permit a background write.
+/// Even a locally marked row cannot supply the issuer's original signed action.
+fn check_heal_content_type(
+    election: content_diesel::HeadElection,
+    stored: &str,
+    proposed: Option<&str>,
+) -> Result<(), StorageError> {
+    if election == content_diesel::HeadElection::Declare {
+        return Ok(());
+    }
+    if let Some(kind) = std::iter::once(stored)
+        .chain(proposed)
+        .find(|kind| kind.starts_with(content_diesel::ATTESTATION_KIND_PREFIX))
+    {
+        return Err(StorageError::Forbidden(format!(
+            "{ISSUER_REQUIRED}: {kind}"
+        )));
+    }
+    Ok(())
 }
 
 /// The receiver guard. A heal-class write (`PreserveExistingDeclaration` —
@@ -728,6 +749,12 @@ impl ContentService {
             )?
             .ok_or_else(|| StorageError::NotFound(format!("Content not found: {}", id)))?
         };
+
+        check_heal_content_type(
+            election,
+            &existing.content.content_type,
+            view.content_type.as_deref(),
+        )?;
 
         // Refuse a reach change the substrate cannot carry, BEFORE any write —
         // a partial apply followed by a refusal would diverge SQL from the DHT.
@@ -2065,10 +2092,24 @@ mod tests {
             "a PATCH sent to this peer is the local act"
         );
         let refusal = StorageError::Forbidden(format!("{NOT_LOCAL_AUTHOR_REFUSAL}: x"));
-        assert!(is_not_local_author_refusal(&refusal));
-        assert!(!is_not_local_author_refusal(&StorageError::Forbidden(
-            "x".into()
-        )));
+        assert!(is_reauthor_forbidden(&refusal));
+        assert!(!is_reauthor_forbidden(&StorageError::Forbidden("x".into())));
+    }
+
+    #[test]
+    fn healing_preserves_the_issuer_of_an_attestation() {
+        use content_diesel::HeadElection::{Declare, PreserveExistingDeclaration as Heal};
+        let attestation = "attestation:humanness";
+        for (stored, proposed) in [
+            (attestation, None),
+            (attestation, Some("narrative")),
+            ("narrative", Some(attestation)),
+        ] {
+            let error = check_heal_content_type(Heal, stored, proposed).unwrap_err();
+            assert!(is_reauthor_forbidden(&error));
+        }
+        assert!(check_heal_content_type(Heal, "narrative", None).is_ok());
+        assert!(check_heal_content_type(Declare, attestation, None).is_ok());
     }
 
     /// Author-side ordering: a registration's root is notarized BEFORE the
