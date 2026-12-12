@@ -268,6 +268,24 @@ fn decode_method(cid: &BlobCid, bytes: &[u8]) -> ArtifactResult<MethodDescriptor
     Ok(descriptor)
 }
 
+/// Read a candidate method from local verified custody, with the same byte cap
+/// and canonical descriptor check used for a two-key comparison.
+pub(in crate::artifact) fn held_method(
+    options: &Options,
+    cid: &BlobCid,
+) -> ArtifactResult<Option<MethodDescriptor>> {
+    let dir = peer::payload_store_dir(&peer::Options {
+        root: options.repo.clone(),
+        payload_store: options.payload_store.clone(),
+        ..peer::Options::default()
+    })?;
+    let runtime = runtime()?;
+    let store = open_store(&dir, &runtime)?;
+    held(store.as_ref(), &[], cid, &runtime)?
+        .map(|doc| decode_method(cid, &doc.bytes))
+        .transpose()
+}
+
 fn decode_input(cid: &BlobCid, bytes: Vec<u8>) -> ArtifactResult<String> {
     String::from_utf8(bytes)
         .map_err(|e| ArtifactError::Gap(format!("input document {cid} is not UTF-8 lines: {e}")))
@@ -387,7 +405,9 @@ pub(super) fn diff_keys(
                     continue;
                 }
                 drop(local);
-                if let Err(error) = draw_key_document(options, side.row, &side.derivation, cid) {
+                if let Err(error) =
+                    draw_key_document(options, side.row, &side.derivation, cid, None)
+                {
                     if !flags.partial {
                         return Err(error);
                     }

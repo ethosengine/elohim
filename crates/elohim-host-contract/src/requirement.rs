@@ -125,6 +125,17 @@ impl Requires {
         self.clauses.values()
     }
 
+    /// Whether every host satisfying this contract also satisfies `other`.
+    /// Compare merged predicates per axis. Additional evidence for the same
+    /// predicate does not make a variant more specific.
+    pub fn implies(&self, other: &Self) -> bool {
+        other.clauses.iter().all(|(axis, required)| {
+            self.clauses
+                .get(axis)
+                .is_some_and(|candidate| candidate.predicate.implies(&required.predicate))
+        })
+    }
+
     /// Merge one clause. A failed merge leaves the previous set untouched.
     pub fn insert(&mut self, clause: Clause) -> Result<(), MergeError> {
         if let Some(existing) = self.clauses.get_mut(&clause.axis) {

@@ -57,6 +57,7 @@ pub(crate) async fn fetch_key_document(
             reason: "document is outside the derivation key".into(),
         });
     }
+    budget.transport.require_byte_path()?;
     let progress = Progress::default();
     let bounds = Bounds {
         budget,

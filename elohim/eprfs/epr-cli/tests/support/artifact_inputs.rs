@@ -901,3 +901,208 @@ fn two_key_diff_draws_the_missing_method_without_installing_the_artifact() {
     assert_eq!(report["missing"], serde_json::json!([]));
     assert!(!report["method"].as_array().unwrap().is_empty());
 }
+
+fn local_platform_requirements() -> String {
+    serde_json::json!([
+        {"axis":"arch","predicate":{"kind":"equal","value":std::env::consts::ARCH},"source":"extracted"},
+        {"axis":"os","predicate":{"kind":"equal","value":std::env::consts::OS},"source":"extracted"}
+    ]).to_string()
+}
+
+#[test]
+fn method_fetch_rederives_an_admitted_family_variant_and_keeps_its_authority_on_install() {
+    let (_keys, producer, receiver) = household();
+    let scratch = TempDir::new().unwrap();
+    let (path, method) = method_file(scratch.path(), &["crate"]);
+    let local = elohim_epr_cli::artifact::closure_key(receiver.root(), &method).unwrap();
+    assert_eq!(
+        local.method,
+        method.cid().unwrap(),
+        "fixture holds the effective method"
+    );
+    let family = method.family_cid().unwrap();
+    let mut remote = method.clone();
+    remote
+        .non_path_inputs
+        .insert("target.cflags".into(), "-O2".into());
+    let key = DerivationKey {
+        method: remote.cid().unwrap(),
+        input: local.key.input.clone(),
+    };
+    let key_cid = eprfs_peer::key_cid(&key).unwrap();
+    let doc = local_platform_requirements();
+    let requirement = BlobCid::compute_bytes(doc.as_bytes());
+    let device = producer.key.did_key();
+    let mut event = input_record(&key, &device, "2026-11-08T12:00:00Z", "source");
+    event.classified_as.extend([
+        format!("env:family={family}"),
+        format!("env:requires={requirement}"),
+    ]);
+    fold_inputs(&receiver, &device, vec![event]);
+    store_lines(&receiver.payload(), &requirement, &doc);
+
+    let peer_dir = receiver.config.path().join("epr/peer");
+    let _lock = elohim_epr_cli::peer::ServeLock::acquire(&peer_dir).unwrap();
+    let queue = eprfs_peer::fetch_queue_dir(&peer_dir);
+    eprfs_peer::ensure_queue_dir(&queue).unwrap();
+    let payload = receiver.payload();
+    let worker = std::thread::spawn(move || {
+        let (path, req) = wait_for_document_request(&queue);
+        assert!(req.inputs_only);
+        assert_eq!(req.document.as_ref(), Some(&key.method));
+        assert_eq!(req.authority.key(), Some(&key));
+        std::fs::remove_file(path).unwrap();
+        store_method(&payload, &remote);
+        eprfs_peer::write_queue_file(
+            &eprfs_peer::fetch_done_path(&queue, &req.stem()),
+            &FetchDone::InputDocument {
+                for_request: FetchFor::of(&req),
+                cid: key.method.clone(),
+            },
+        )
+        .unwrap();
+        let (path, install) = wait_for_document_request(&queue);
+        assert!(!install.inputs_only);
+        assert_eq!(install.authority.key(), Some(&key));
+        assert_eq!(install.holders.len(), 1);
+        assert_eq!(install.holders[0].device, device);
+        std::fs::remove_file(path).unwrap();
+        eprfs_peer::write_queue_file(
+            &eprfs_peer::fetch_done_path(&queue, &install.stem()),
+            &FetchDone::Installed {
+                for_request: FetchFor::of(&install),
+                manifest: install.holders[0].manifest.clone(),
+                manifest_from: device.clone(),
+                fetched_from: vec![device],
+                chunks_fetched: 1,
+                chunks_resumed: 0,
+                bytes_fetched: 4096,
+                wasted: 0,
+                seconds: 0.1,
+            },
+        )
+        .unwrap();
+    });
+    let result = receiver.epr(&[
+        "artifact",
+        "fetch",
+        "--method",
+        path.to_str().unwrap(),
+        "--dest",
+        scratch.path().join("drawn").to_str().unwrap(),
+        "--repo",
+        receiver.root().to_str().unwrap(),
+        "--json",
+        "--total",
+        "10",
+    ]);
+    assert!(result.status.success(), "{}", text(&result));
+    worker.join().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(report["family"], family.to_string());
+    assert_eq!(report["requestedKey"], local.key_cid.to_string());
+    assert_eq!(report["keyCid"], key_cid.to_string());
+}
+
+#[test]
+fn method_fetch_refuses_unverified_family_variants_before_requesting_an_install() {
+    for (case, expected) in [
+        ("foreign-input", "recorded input differs"),
+        ("different-recipe", "differs outside target.*"),
+        (
+            "understated-isa",
+            "does not cover the declared instruction set",
+        ),
+        ("unmeasured", "unmeasured requirement axis isa.x86"),
+        ("conflicting", "conflicting requirement claims"),
+        ("equal-variants", "no unique most-specific"),
+        ("unsupported-transport", "transport-cannot-deliver"),
+    ] {
+        let (_keys, producer, receiver) = household();
+        let scratch = TempDir::new().unwrap();
+        let (path, method) = method_file(scratch.path(), &["crate"]);
+        let local = elohim_epr_cli::artifact::closure_key(receiver.root(), &method).unwrap();
+        let mut variant = method.clone();
+        variant
+            .non_path_inputs
+            .insert("target.cflags".into(), "-O2".into());
+        if case == "different-recipe" {
+            variant.flags.push("--locked".into());
+        }
+        if case == "understated-isa" {
+            variant
+                .non_path_inputs
+                .insert("target.isa".into(), "x86-64-v3".into());
+        }
+        let device = producer.key.did_key();
+        let family = method.family_cid().unwrap();
+        let doc = local_platform_requirements();
+        let requirement = BlobCid::compute_bytes(doc.as_bytes());
+        let family_event = |variant: &MethodDescriptor, at: &str, contract: &BlobCid| {
+            let key = DerivationKey {
+                method: variant.cid().unwrap(),
+                input: if case == "foreign-input" {
+                    KeyInput::Raw(BlobCid::compute_bytes(b"other input"))
+                } else {
+                    local.key.input.clone()
+                },
+            };
+            let mut row = input_record(&key, &device, at, "source");
+            row.classified_as.extend([
+                format!("env:family={family}"),
+                format!("env:requires={contract}"),
+            ]);
+            row
+        };
+        let mut first = family_event(&variant, "2026-11-08T12:00:00Z", &requirement);
+        if case == "unmeasured" {
+            first
+                .classified_as
+                .push("env:gaps=isa.x86.partial-decode".into());
+        }
+        let mut events = vec![first];
+        if case == "conflicting" {
+            events.push(family_event(
+                &variant,
+                "2026-11-08T13:00:00Z",
+                &BlobCid::compute_bytes(b"[]"),
+            ));
+        }
+        store_method(&receiver.payload(), &variant);
+        if case == "equal-variants" {
+            variant
+                .non_path_inputs
+                .insert("target.cflags".into(), "-O1".into());
+            events.push(family_event(&variant, "2026-11-08T13:00:00Z", &requirement));
+            store_method(&receiver.payload(), &variant);
+        }
+        fold_inputs(&receiver, &device, events);
+        store_lines(&receiver.payload(), &requirement, &doc);
+        let peer_dir = receiver.config.path().join("epr/peer");
+        let _lock = elohim_epr_cli::peer::ServeLock::acquire(&peer_dir).unwrap();
+        let dest = scratch.path().join("drawn");
+        let out = receiver.epr(&[
+            "artifact",
+            "fetch",
+            "--method",
+            path.to_str().unwrap(),
+            "--dest",
+            dest.to_str().unwrap(),
+            "--repo",
+            receiver.root().to_str().unwrap(),
+            "--transport",
+            if case == "unsupported-transport" {
+                "iroh-blobs"
+            } else {
+                "tier"
+            },
+            "--total",
+            "2",
+        ]);
+        assert_eq!(out.status.code(), Some(3), "{case}: {}", text(&out));
+        assert!(text(&out).contains(expected), "{case}: {}", text(&out));
+        assert!(!dest.exists());
+        let queue = eprfs_peer::fetch_queue_dir(&peer_dir);
+        assert!(!queue.exists() || std::fs::read_dir(queue).unwrap().next().is_none());
+    }
+}
