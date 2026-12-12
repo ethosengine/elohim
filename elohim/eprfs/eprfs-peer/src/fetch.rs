@@ -58,7 +58,8 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
 mod inputs;
-pub use inputs::{fetch_input_document, put_input_document};
+pub use inputs::{fetch_input_document, put_key_document as put_input_document};
+pub(crate) use inputs::{fetch_key_document, put_key_document};
 
 use crate::daemon::RetryBackoff;
 use crate::error::PeerError;
@@ -1727,9 +1728,13 @@ pub struct RequestedHolder {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FetchRequest {
-    /// Fetch only the key input document; no artifact installation or Use is recorded.
+    /// Fetch a document from the recorded key. This read never installs an artifact or records Use.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inputs_only: bool,
+    /// For a document-only read, pin one member of the recorded key. Omission
+    /// preserves the original input-document request and reply format.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document: Option<BlobCid>,
     /// This request alone: its file names and its answer carry it, so no other request's answer is
     /// ever taken for it.
     pub nonce: String,
@@ -1781,6 +1786,10 @@ impl FetchRequest {
 pub struct FetchFor {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inputs_only: bool,
+    /// For a document-only read, pin one member of the recorded key. Omission
+    /// preserves the original input-document request and reply format.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document: Option<BlobCid>,
     pub nonce: String,
     pub authority: FetchAuthority,
     pub output: BlobCid,
@@ -1792,6 +1801,7 @@ impl FetchFor {
     pub fn of(request: &FetchRequest) -> FetchFor {
         FetchFor {
             inputs_only: request.inputs_only,
+            document: request.document.clone(),
             nonce: request.nonce.clone(),
             authority: request.authority.clone(),
             output: request.output.clone(),

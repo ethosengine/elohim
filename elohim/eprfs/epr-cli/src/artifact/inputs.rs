@@ -314,7 +314,7 @@ fn diff(subject: &str, device: &str, options: &Options) -> ArtifactResult<ExitCo
         None => same_source(&found.rows, device, local_row)?,
     };
     let remote = recorded_key(row)?;
-    draw_input_document(options, device, row, &remote)?;
+    draw_key_document(options, row, &remote, remote.input.cid())?;
     let sibling = read_document(options, remote.input.cid())?;
     let lines = line_diff(&local, &sibling);
     eprintln!("inputs diff method={}", key.method);
@@ -332,21 +332,29 @@ fn diff(subject: &str, device: &str, options: &Options) -> ArtifactResult<ExitCo
     Ok(ExitCode::from(u8::from(!lines.is_empty())))
 }
 
-/// Ask this device's `epr peer serve` to draw `row`'s input document from `device` into the
-/// payload store. An input-only request installs no file and records no Use; the daemon stores
-/// the document only when it hashes to the key's input CID.
-fn draw_input_document(
+/// Ask the daemon for one CID named by the sibling's recorded derivation key.
+/// The daemon stores the verified document without installing the artifact or recording Use.
+fn draw_key_document(
     options: &Options,
-    device: &str,
     row: &peer::SiblingArtifact,
     remote: &DerivationKey,
+    document: &BlobCid,
 ) -> ArtifactResult<()> {
     let peer_dir = peer::peer_dir()?;
     if ServeLock::held(&peer_dir) != Some(true) {
         return Err(gap(&FetchGap::DaemonDown));
     }
+    let method_read = document != remote.input.cid();
+    // Older daemons can serve input documents but do not recognize the method selector.
+    // Give a small standalone method read the stall budget unless the caller set a deadline.
+    let default_total = if method_read {
+        FETCH_STALL
+    } else {
+        FETCH_TOTAL
+    };
     let request = FetchRequest {
         inputs_only: true,
+        document: method_read.then(|| document.clone()),
         nonce: FetchRequest::fresh_nonce(),
         authority: FetchAuthority::Derivation {
             key_cid: key_cid(remote).map_err(|e| ArtifactError::Gap(e.to_string()))?,
@@ -355,7 +363,7 @@ fn draw_input_document(
         output: custody::parse_cid(&row.output)?,
         expect_output: None,
         holders: vec![RequestedHolder {
-            device: device.into(),
+            device: row.device.clone(),
             manifest: custody::parse_cid(&row.manifest)?,
         }],
         // Input-only requests do not install a file or record Use. These legacy artifact queue
@@ -364,7 +372,7 @@ fn draw_input_document(
         scope: String::new(),
         transport: FetchTransport::default(),
         stall_s: options.stall.unwrap_or(FETCH_STALL.as_secs()),
-        total_s: options.total.unwrap_or(FETCH_TOTAL.as_secs()),
+        total_s: options.total.unwrap_or(default_total.as_secs()),
     };
     let queue = fetch_queue_dir(&peer_dir);
     ensure_queue_dir(&queue)?;
@@ -380,20 +388,23 @@ fn draw_input_document(
     );
     let done = wait_for_answer(&fetch_done_path(&queue, &stem), &expected, wait);
     match done {
-        Some(FetchDone::InputDocument { cid, .. }) if cid == *remote.input.cid() => {}
+        Some(FetchDone::InputDocument { cid, .. }) if cid == *document => {}
         Some(FetchDone::Gap { gap: why, .. }) => return Err(gap(&why)),
         Some(_) => {
-            return Err(ArtifactError::Gap(
-                "unexpected input document answer".into(),
-            ))
+            return Err(ArtifactError::Gap(format!(
+                "unexpected answer for key document {document}"
+            )))
         }
         None => {
             if std::fs::remove_file(&path).is_err() {
                 let _ = write_queue_file(&fetch_cancel_path(&queue, &stem), &expected);
             }
-            return Err(ArtifactError::Gap(
-                "input document fetch timed out and was withdrawn".into(),
-            ));
+            let reason = if method_read {
+                "method document fetch timed out and was withdrawn; check that the peer daemon supports method document requests"
+            } else {
+                "input document fetch timed out and was withdrawn"
+            };
+            return Err(ArtifactError::Gap(reason.into()));
         }
     }
     Ok(())

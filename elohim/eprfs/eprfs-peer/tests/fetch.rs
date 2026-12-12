@@ -1778,6 +1778,7 @@ fn request_for(
 ) -> eprfs_peer::FetchRequest {
     eprfs_peer::FetchRequest {
         inputs_only: false,
+        document: None,
         nonce: eprfs_peer::FetchRequest::fresh_nonce(),
         authority: eprfs_peer::FetchAuthority::Derivation {
             key: key.clone(),
