@@ -51,8 +51,15 @@ pub struct Capacity {
     pub cargo_pool_free_bytes: Option<u64>,
     pub toolchain_pin: Option<String>,
     pub toolchain_installed: Option<bool>,
+    /// The GOVERNING processor count (the limit chain's tightest known cpu limit, whole cores);
+    /// the machine's own count stays visible as `limits.hard.cores`.
     pub cores: Option<usize>,
+    /// The GOVERNING memory limit in bytes; the machine's `MemTotal` is `limits.hard.memoryBytes`.
     pub memory_bytes: Option<u64>,
+    /// The limit chain as shown on this device. Display-only: never read back (see
+    /// `limits_view`), so a deserialized capacity carries none.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<super::limits_view::LimitsView>,
     pub container_runtime: Option<String>,
     pub build_role: Option<BuildRole>,
     pub role_until: Option<String>,
@@ -84,12 +91,13 @@ impl Capacity {
             (Some(pin), Some(false)) => format!("rust {pin} not installed"),
             (Some(pin), None) => format!("rust {pin} installation unknown"),
         };
-        let cores = self
-            .cores
-            .map_or_else(|| "cores unknown".into(), |n| format!("{n} cores"));
+        let cores = self.cores.map_or_else(
+            || "cores unknown".into(),
+            |n| format!("governing {n} cores"),
+        );
         let memory = self.memory_bytes.map_or_else(
             || "memory unknown".into(),
-            |bytes| format!("memory {bytes} bytes"),
+            |bytes| format!("governing memory {bytes} bytes"),
         );
         let runtime = self.container_runtime.as_ref().map_or_else(
             || "container runtime absent or unknown".into(),
@@ -136,6 +144,7 @@ impl Capacity {
             toolchain_installed: toolchain.installed,
             cores: None,
             memory_bytes: None,
+            limits: None,
             container_runtime: None,
             build_role: None,
             role_until: None,
@@ -208,7 +217,8 @@ fn observe_bounded_for(
     let toolchain = toolchain.clone();
     let fallback_layout = layout.clone();
     let fallback_toolchain = toolchain.clone();
-    let proc_root = std::env::var("EPR_PROC_ROOT").ok();
+    // A filesystem root the limit chain is sensed under, for fixture tests; unset is `/`.
+    let host_root = std::env::var("EPR_HOST_ROOT").ok();
     let path = std::env::var("PATH").ok();
     let stage = Arc::new(Mutex::new("capacity inputs"));
     let worker_stage = Arc::clone(&stage);
@@ -231,7 +241,7 @@ fn observe_bounded_for(
             let capacity = observe_values(
                 layout.as_ref(),
                 &toolchain,
-                proc_root.as_deref(),
+                host_root.as_deref(),
                 path.as_deref(),
                 &set_stage,
             );
@@ -277,7 +287,7 @@ fn observe(
     observe_values(
         layout,
         toolchain,
-        env("EPR_PROC_ROOT").as_deref(),
+        env("EPR_HOST_ROOT").as_deref(),
         env("PATH").as_deref(),
         &|_| {},
     )
@@ -286,7 +296,7 @@ fn observe(
 fn observe_values(
     layout: Option<&DeviceLayout>,
     toolchain: &ToolchainFact,
-    proc_root: Option<&str>,
+    host_root: Option<&str>,
     path: Option<&str>,
     stage: &dyn Fn(&'static str),
 ) -> Capacity {
@@ -301,23 +311,25 @@ fn observe_values(
         .and_then(|path| rustix::fs::statvfs(path).ok())
         .map(|stat| stat.f_bavail.saturating_mul(stat.f_frsize));
 
-    stage("processor and memory files");
-    let proc_root = proc_root.map_or_else(|| PathBuf::from("/proc"), PathBuf::from);
-    let cores = fs::read_to_string(proc_root.join("cpuinfo"))
-        .ok()
-        .map(|text| {
-            text.lines()
-                .filter(|line| {
-                    line.split_once(':')
-                        .is_some_and(|(key, _)| key.trim() == "processor")
-                })
-                .count()
-        })
-        .filter(|count| *count > 0)
-        .or_else(|| std::thread::available_parallelism().ok().map(usize::from));
-    let memory_bytes = fs::read_to_string(proc_root.join("meminfo"))
-        .ok()
-        .and_then(|text| memory_from_meminfo(&text));
+    stage("limit chain");
+    // The one reader the ark supervisor shares: the machine's reported numbers stay visible as
+    // `hard`, and admission reads the governing ones (the tightest known limit in the chain).
+    let chain = match host_root {
+        None => elohim_device_runtime::limits::sense(),
+        Some(root) => {
+            elohim_device_runtime::limits::sense_with(&elohim_device_runtime::limits::Probe {
+                root: Path::new(root),
+                env: &|_| None,
+                parallelism: None,
+            })
+        }
+    };
+    let cores = chain
+        .governing
+        .cores()
+        .and_then(|cores| usize::try_from(cores).ok());
+    let memory_bytes = chain.governing.memory.map(|memory| memory.value);
+    let limits = Some(super::limits_view::LimitsView::from(&chain));
 
     stage("PATH checks");
     let container_runtime = path.and_then(runtime_on_path);
@@ -342,6 +354,7 @@ fn observe_values(
         toolchain_installed: toolchain.installed,
         cores,
         memory_bytes,
+        limits,
         container_runtime,
         build_role,
         role_until,
@@ -349,14 +362,6 @@ fn observe_values(
         timed_out: None,
         role_error,
     }
-}
-
-fn memory_from_meminfo(text: &str) -> Option<u64> {
-    let value = text.lines().find_map(|line| {
-        let rest = line.strip_prefix("MemTotal:")?;
-        rest.split_whitespace().next()?.parse::<u64>().ok()
-    })?;
-    value.checked_mul(1024)
 }
 
 fn runtime_on_path(path: &str) -> Option<String> {
@@ -736,16 +741,30 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn local_capacity_reads_proc_path_and_statvfs_without_a_probe() {
+    fn local_capacity_reads_the_limit_chain_path_and_statvfs_without_a_probe() {
         let dir = tempfile::tempdir().unwrap();
         let proc = dir.path().join("proc");
         let pool = dir.path().join("pool");
         let bin = dir.path().join("bin");
-        fs::create_dir_all(&proc).unwrap();
+        fs::create_dir_all(proc.join("self")).unwrap();
         fs::create_dir(&pool).unwrap();
         fs::create_dir(&bin).unwrap();
         fs::write(proc.join("cpuinfo"), "processor: 0\nprocessor: 1\n").unwrap();
         fs::write(proc.join("meminfo"), "MemTotal: 2048 kB\n").unwrap();
+        // A workload slice tighter than the machine: admission reads it, `hard` keeps the host.
+        fs::write(proc.join("self/cgroup"), "0::/work.slice\n").unwrap();
+        let cgroup = dir.path().join("sys/fs/cgroup");
+        fs::create_dir_all(cgroup.join("work.slice")).unwrap();
+        fs::write(cgroup.join("cgroup.controllers"), "cpu memory pids\n").unwrap();
+        for (name, text) in [
+            ("cgroup.controllers", "cpu memory pids\n"),
+            ("memory.max", "1048576\n"),
+            ("memory.high", "max\n"),
+            ("cpu.max", "100000 100000\n"),
+            ("pids.max", "max\n"),
+        ] {
+            fs::write(cgroup.join("work.slice").join(name), text).unwrap();
+        }
         let docker = bin.join("docker");
         fs::write(&docker, "").unwrap();
         fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).unwrap();
@@ -760,7 +779,7 @@ mod tests {
             .unwrap();
         layout.cargo_pool.path = Some(pool.clone());
         let env = |name: &str| match name {
-            "EPR_PROC_ROOT" => Some(proc.display().to_string()),
+            "EPR_HOST_ROOT" => Some(dir.path().display().to_string()),
             "PATH" => Some(bin.display().to_string()),
             _ => None,
         };
@@ -776,9 +795,32 @@ mod tests {
         );
         assert!(capacity.cargo_pool_present);
         assert!(capacity.cargo_pool_free_bytes.is_some());
-        assert_eq!(capacity.cores, Some(2));
-        assert_eq!(capacity.memory_bytes, Some(2 * 1024 * 1024));
+        assert_eq!(capacity.cores, Some(1), "cpu.max 1 core governs 2 cores");
+        assert_eq!(
+            capacity.memory_bytes,
+            Some(1024 * 1024),
+            "memory.max governs"
+        );
         assert_eq!(capacity.container_runtime.as_deref(), Some("docker"));
+        let limits = capacity.limits.as_ref().unwrap();
+        assert_eq!(limits.hard.memory_bytes, Some(2 * 1024 * 1024));
+        assert_eq!(limits.hard.cores, Some(2));
+        assert_eq!(limits.boundaries.len(), 1);
+        assert_eq!(limits.boundaries[0].kind, "service-manager-slice");
+        let json = serde_json::to_value(&capacity).unwrap();
+        assert_eq!(json["memoryBytes"], 1024 * 1024);
+        assert_eq!(json["limits"]["hard"]["memoryBytes"], 2 * 1024 * 1024);
+        assert_eq!(json["limits"]["governing"]["memory"]["knob"], "memory.max");
+        assert_eq!(json["limits"]["boundaries"][0]["memoryHigh"], "max");
+        let lines = limits.lines();
+        assert!(lines[0].starts_with("  hard (reported by the kernel; virtual or not unknown)"));
+        assert!(lines
+            .last()
+            .unwrap()
+            .starts_with("  governing: memory 1048576 bytes at boundary:0 (memory.max"));
+        // Display-only: a capacity read back from JSON carries no chain.
+        let back: Capacity = serde_json::from_value(json).unwrap();
+        assert_eq!(back.limits, None);
     }
 
     #[test]
@@ -831,6 +873,7 @@ mod tests {
             toolchain_installed: None,
             cores: None,
             memory_bytes: None,
+            limits: None,
             container_runtime: None,
             build_role: Some(BuildRole::Builder),
             role_until: Some("2000-01-01T00:00:00Z".into()),
@@ -853,6 +896,7 @@ mod tests {
             toolchain_installed: Some(false),
             cores: None,
             memory_bytes: None,
+            limits: None,
             container_runtime: None,
             build_role: Some(BuildRole::Neither),
             role_until: None,
