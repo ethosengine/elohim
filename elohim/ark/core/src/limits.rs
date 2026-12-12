@@ -766,9 +766,15 @@ pub fn fold(
                 .filter(|level| !is_hierarchy_root(level))
                 .collect();
             // A visible `/` is a namespace root, not the host's root, when it carries limit files,
-            // or when a container or cluster agent placed this process: a namespace root may
-            // carry no limit files of its own, its limits sitting on the hidden levels above.
-            let placed = markers.cluster || markers.container;
+            // or when a container or cluster agent placed this process AT that root (its own leaf
+            // is `/`): a namespace root may carry no limit files of its own, its limits sitting
+            // on the hidden levels above. A placed process whose leaf sits deeper sees the host's
+            // own tree, whose `/` hides nothing.
+            let at_root = membership
+                .unified
+                .as_deref()
+                .is_some_and(|leaf| leaf.trim_end_matches('/').is_empty());
+            let placed = (markers.cluster || markers.container) && at_root;
             let ancestors_hidden = levels.last().is_some_and(|top| {
                 top.cgroup_path.trim_end_matches('/').is_empty()
                     && (placed || !is_hierarchy_root(top))
@@ -1359,6 +1365,44 @@ mod tests {
             Markers::default(),
         );
         assert!(!host.governing.memory.unwrap().incomplete);
+    }
+
+    #[test]
+    fn a_container_that_sees_the_host_tree_hides_no_ancestors() {
+        // A container given the host's cgroup tree: its leaf is a scope below the real root, and
+        // the top visible level is that root, with no limit files. Nothing above it is hidden, so
+        // the container marker alone must not mark the answer incomplete.
+        let leaf = "/system.slice/docker-abc.scope";
+        let chain = fold(
+            &machine(64 * 1024 * 1024, 16, "fpu"),
+            &unified(
+                leaf,
+                vec![
+                    LevelObservation {
+                        memory_max: text("1048576\n"),
+                        ..unlimited(leaf)
+                    },
+                    unlimited("/system.slice"),
+                    level("/", "cpu memory pids"),
+                ],
+            ),
+            Markers {
+                cluster: false,
+                container: true,
+            },
+        );
+        assert_eq!(
+            chain.cgroup,
+            CgroupState::Unified {
+                leaf: leaf.into(),
+                v1_held: [].into(),
+                ancestors_hidden: false,
+            }
+        );
+        let memory = chain.governing.memory.unwrap();
+        assert_eq!(memory.value, 1_048_576);
+        assert!(!memory.incomplete, "{:?}", memory.unseen);
+        assert!(!chain.governing.cpu_millis.unwrap().incomplete);
     }
 
     #[test]
