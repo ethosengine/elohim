@@ -315,3 +315,5 @@ not trip `primary_not_healthy` (no such line on any peer). DNA #1484–#1486 end
 reached all seven: adam, matthew, jessica current; james 5, gertrude 31, susan 21, eve 51 roles `UNHEALED`, all `CellMissing`
 (backlog gap 3, unchanged). Owed: the read after 5cc1115d4 rolls and the next driver run (`observed: true`, a bundle kept on every
 peer); why susan answered an empty reply at ~12:40Z (storage logged `database is locked` and a closed conductor websocket at 12:26Z).
+
+DELTA 2026-12-12 (native tooling F5). The witness codec reads the schema actions `work` and `deliver-service`, and the generated TypeScript binding exposes both. The flow store persisted and reopened the two actions with distinct CIDs and the same three wall-seconds in the regression fixture. Review tallies stay at zero for both actions. The fixture failed on the prior six-verb reader and passed with the extended vocabulary.

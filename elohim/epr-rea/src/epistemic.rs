@@ -6,8 +6,7 @@
 //!
 //! The fold's input is a borrowed projection of the fields it needs from
 //! [`elohim_epr::witness::WitnessedInteraction`] — the wire parent. Only the review
-//! verbs `Cite`/`Affirm`/`Dismiss` are review-relevant; every other [`ReaVerb`]
-//! (`Use`/`Consume`/`Produce`) is ignored by the fold.
+//! verbs `Cite`, `Affirm` and `Dismiss` affect the result.
 //!
 //! This module is the **source of truth for [`EpistemicStatus`]** (per the axis card):
 //! the fold decides communal standing, so the vocabulary lives beside the fold.
@@ -156,9 +155,11 @@ pub fn fold_standing(subject: Cid, events: &[ReviewEvent]) -> EpistemicStanding 
             ReaVerb::Cite => {
                 standing.citations += 1;
             }
-            // Use / Consume / Produce are consumption/production verbs, not review
-            // signals — ignored by the epistemic fold.
-            ReaVerb::Use | ReaVerb::Consume | ReaVerb::Produce => {}
+            ReaVerb::Use
+            | ReaVerb::Consume
+            | ReaVerb::Produce
+            | ReaVerb::Work
+            | ReaVerb::DeliverService => {}
         }
     }
     standing
@@ -302,6 +303,18 @@ mod tests {
             verb,
             magnitude,
         }
+    }
+
+    #[test]
+    fn work_and_service_leave_review_standing_unchanged() {
+        let events = [
+            ev(1, ReaVerb::Work, 60.0),
+            ev(2, ReaVerb::DeliverService, 1.0),
+        ];
+        assert_eq!(
+            fold_standing(subject(), &events),
+            fold_standing(subject(), &[])
+        );
     }
 
     /// Positive-only evidence below the min-review count stays at the floor: affirmations
