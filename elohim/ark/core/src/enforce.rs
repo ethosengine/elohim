@@ -793,6 +793,17 @@ pub enum OomCause {
     NotLeafBound,
 }
 
+/// Which count an out-of-memory attribution was read from.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OomBasis {
+    /// `memory.events.local` `oom`: events raised by the leaf's own limit only.
+    Local,
+    /// `memory.events` `oom`, because the local file was absent: it also counts events raised in
+    /// cgroups below the leaf, which a child may have made, so it is the weaker basis.
+    Hierarchical,
+}
+
 /// What a leaf's counters saw over one child's life.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -810,6 +821,9 @@ pub struct Breach {
     /// When out-of-memory kills were counted: whose limit raised them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oom_cause: Option<OomCause>,
+    /// Which count `oom_cause` was read from; present exactly when `oom_cause` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oom_basis: Option<OomBasis>,
     /// Processes still in the leaf after the child itself exited, killed with the leaf
     /// (`cgroup.kill`) before it was removed.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -832,6 +846,7 @@ impl Breach {
             pids_max_hits: 0,
             high_events: 0,
             oom_cause: None,
+            oom_basis: None,
             remained: 0,
             drift: Vec::new(),
         }
@@ -855,7 +870,10 @@ impl Breach {
 /// raised it, so an outer or machine limit killing the child moves it too. Such a death keeps its
 /// counts in the [`Breach`] with no `killed` and `oom_cause` [`OomCause::NotLeafBound`]. Any other
 /// movement (`high`, a refused fork) is kept beside the unchanged class. An unreadable counter
-/// moves nothing: a breach is never guessed.
+/// moves nothing: a breach is never guessed. Which count the attribution was read from is kept
+/// as [`Breach::oom_basis`]. The counts are deltas over the child's whole life, so a leaf-bound
+/// kill of a descendant early on, followed later by an outer kill of the child, is still
+/// attributed to the leaf.
 pub fn classify_exit(
     class: ExitClass,
     before: &LeafEvents,
@@ -872,7 +890,8 @@ pub fn classify_exit(
     let group_kills = delta(before.oom_group_kill, after.oom_group_kill);
     let pids_max_hits = delta(before.pids_max, after.pids_max);
     let high_events = delta(before.high, after.high);
-    let own_oom = if before.local_oom.is_some() && after.local_oom.is_some() {
+    let local = before.local_oom.is_some() && after.local_oom.is_some();
+    let own_oom = if local {
         delta(before.local_oom, after.local_oom)
     } else {
         delta(before.oom, after.oom)
@@ -882,6 +901,11 @@ pub fn classify_exit(
         OomCause::LeafBound
     } else {
         OomCause::NotLeafBound
+    });
+    let oom_basis = killed_in_leaf.then_some(if local {
+        OomBasis::Local
+    } else {
+        OomBasis::Hierarchical
     });
     let sigkilled = matches!(class, ExitClass::Signaled { signal: 9, .. });
     let killed = match memory_limit {
@@ -910,6 +934,7 @@ pub fn classify_exit(
             pids_max_hits,
             high_events,
             oom_cause,
+            oom_basis,
             remained: 0,
             drift: Vec::new(),
         }),
@@ -1397,6 +1422,58 @@ mod tests {
         assert_eq!(event_count("max 3\n", "max"), Some(3));
         assert_eq!(event_count("max x\n", "max"), None);
         assert_eq!(event_count("", "max"), None);
+    }
+
+    #[test]
+    fn the_basis_of_an_out_of_memory_attribution_is_recorded() {
+        let sigkill = ExitClass::Signaled {
+            signal: 9,
+            core_dumped: false,
+        };
+        let tier = EffectiveTier::Enforced;
+        let events = |kill, oom, local| LeafEvents {
+            oom_kill: Some(kill),
+            oom_group_kill: Some(0),
+            oom: Some(oom),
+            high: Some(0),
+            local_oom: local,
+            pids_max: Some(0),
+        };
+        let basis = |before: &LeafEvents, after: &LeafEvents| {
+            let (_, breach) = classify_exit(sigkill, before, after, Some(32 * MIB), &tier, false);
+            let breach = breach.unwrap();
+            (breach.oom_cause, breach.oom_basis)
+        };
+        assert_eq!(
+            basis(&events(0, 0, Some(0)), &events(1, 1, Some(1))),
+            (Some(OomCause::LeafBound), Some(OomBasis::Local))
+        );
+        assert_eq!(
+            basis(&events(0, 0, None), &events(1, 1, None)),
+            (Some(OomCause::LeafBound), Some(OomBasis::Hierarchical))
+        );
+        assert_eq!(
+            basis(&events(0, 0, None), &events(1, 0, None)),
+            (Some(OomCause::NotLeafBound), Some(OomBasis::Hierarchical))
+        );
+        // No kill counted: no cause, so no basis either.
+        let (_, breach) = classify_exit(
+            sigkill,
+            &events(0, 0, Some(0)),
+            &LeafEvents {
+                high: Some(2),
+                ..events(0, 0, Some(0))
+            },
+            Some(32 * MIB),
+            &tier,
+            false,
+        );
+        assert_eq!(breach.unwrap().oom_basis, None);
+        // A record written before the basis existed still reads, without one.
+        let old: Breach =
+            serde_json::from_str(r#"{"oom_kills":1,"pids_max_hits":0,"oom_cause":"leaf_bound"}"#)
+                .unwrap();
+        assert_eq!(old.oom_basis, None);
     }
 
     #[test]
