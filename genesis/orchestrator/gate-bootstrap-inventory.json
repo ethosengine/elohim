@@ -45,7 +45,7 @@
     },
     ".claude/settings.json": {
       "mode": "100644",
-      "sha256": "6158ba73081e1232835184033f6c890b05ab1957aef3c0d1959de8af80ca5956",
+      "sha256": "ed0556ce07e4b110a7b108438ebfa28783606adf65afbd8977a224f9ee3c7a38",
       "site": "Claude held-tool hook registration"
     },
     ".codex/hooks.json": {
