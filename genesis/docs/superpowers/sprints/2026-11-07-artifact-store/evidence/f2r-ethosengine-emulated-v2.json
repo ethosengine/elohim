@@ -90,5 +90,32 @@
       "link:libm.so>/lib64/libmvec.so.1"
     ],
     "missingDocuments": []
+  },
+  "reverseDrawReportedByShem": {
+    "receiver": "shem",
+    "peerNotes": [
+      7351,
+      7352
+    ],
+    "receiverReceipt": "genesis/local-dev/f1r-consumer/k7-incoming/fetch2.json",
+    "producer": "ethosengine",
+    "project": "doorway",
+    "sourceCommit": "8098b939f47131afffacb3e84171e2110a068b59",
+    "matchingLocalProduce": "bafyreiaidipo2v7frjnarzdqkfa3wx54exp447tfttgo5icssbntkj425q",
+    "authority": {
+      "kind": "output",
+      "cid": "bafkr4ia7phfmwtukldlajsctcmzyjx2nzyonkwsojg4xvmtvmlktdtm5ue"
+    },
+    "manifest": "bafyreic4e5x7rqgg562c2usbewa45iivwjerhb5ykxrrd5mte62qru6lqq",
+    "bytes": 227258592,
+    "keyCid": null,
+    "fetchedFrom": [
+      "did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB"
+    ],
+    "chunksFetched": 134,
+    "chunksResumed": 15,
+    "seconds": 7.579469649,
+    "wasted": 0,
+    "previousAttempt": "install-refused at a destination outside the admitted install roots"
   }
 }

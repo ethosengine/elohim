@@ -22,7 +22,9 @@ no DELTA. E4, one authoritative payload store per device, was not started.
 On 2026-12-12 Ethosengine fetched Shem’s 542,430,856-byte storage binary by output CID in 31.0 s.
 Ark admitted it on an emulated x86-64-v2 CPU using Shem’s verified glibc 2.39 sysroot.
 On the same CPU, Ark refused Shem’s 153,954,936-byte EPR build before launch on its recorded
-`isa.x86` requirement. Both transfers reported zero wasted bytes. A comparison of the two
+`isa.x86` requirement. In the reverse direction, Shem reported fetching Ethosengine’s
+227,258,592-byte doorway build by output CID in 7.58 s. Its reported manifest, output and size
+match Ethosengine’s custody record. All three transfers reported zero wasted bytes. A comparison of the two
 devices’ storage builds at the same source commit, `f664a1bfb`, found identical methods and
 eleven differing input lines in the link driver and link inputs. F2r still owes selection and
 fetch by family. [Fetch, admission and key comparison receipts](evidence/f2r-ethosengine-emulated-v2.json)
