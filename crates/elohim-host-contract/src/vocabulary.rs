@@ -105,6 +105,21 @@ impl Predicate {
         }
     }
 
+    pub(crate) fn implies(&self, required: &Self) -> bool {
+        match (self, required) {
+            (Self::Equal(actual), Self::Equal(needed)) => actual == needed,
+            (Self::Subset(actual), Self::Subset(needed))
+            | (Self::Present(actual), Self::Present(needed)) => actual.is_superset(needed),
+            (Self::AtLeast(actual), Self::AtLeast(needed)) => {
+                matches!(
+                    actual.compare(needed),
+                    Some(Ordering::Equal | Ordering::Greater)
+                )
+            }
+            _ => false,
+        }
+    }
+
     /// Logical conjunction when expressible as one predicate. Incomparable kinds,
     /// scalar values or version lines cannot silently replace one another.
     pub(crate) fn stricter(&self, other: &Self) -> Option<Self> {

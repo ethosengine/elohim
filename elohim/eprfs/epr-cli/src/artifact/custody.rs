@@ -41,7 +41,7 @@ pub(super) fn records(found: &SiblingArtifacts) -> Vec<SiblingRecord> {
 
 /// Each document's bytes when this device holds them and they hash to their CID. Local
 /// possession only; this query never fetches from siblings.
-fn local_documents(
+pub(super) fn local_documents(
     options: &Options,
     cids: &BTreeSet<BlobCid>,
 ) -> ArtifactResult<BTreeMap<BlobCid, Option<Vec<u8>>>> {

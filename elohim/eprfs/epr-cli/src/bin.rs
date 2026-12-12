@@ -1019,7 +1019,7 @@ pub(crate) mod sibling {
     }
 
     #[cfg(feature = "peer")]
-    fn unmeasured_axis(gap: &str) -> Option<&'static str> {
+    pub(crate) fn unmeasured_axis(gap: &str) -> Option<&'static str> {
         use host_contract::names::axis;
         [
             axis::ARCH,
@@ -1406,12 +1406,20 @@ pub(crate) mod sibling {
     /// requirement leaves: the host's inventory is never printed or recorded.
     #[cfg(feature = "peer")]
     pub(crate) fn admit_on(host: &host_contract::Provides, document: &[u8]) -> Result<(), String> {
+        admitted_requirements(host, document).map(|_| ())
+    }
+
+    #[cfg(feature = "peer")]
+    pub(crate) fn admitted_requirements(
+        host: &host_contract::Provides,
+        document: &[u8],
+    ) -> Result<host_contract::Requires, String> {
         use elohim_epr::verdict::{CheckOutcome, Decision};
         let requires: host_contract::Requires = serde_json::from_slice(document)
             .map_err(|e| format!("the requirement is not a clause array: {e}"))?;
         let verdict = ark_supervisor::admission::admit_recorded_requirements(Some(&requires), host);
         if verdict.decision == Decision::Permit {
-            return Ok(());
+            return Ok(requires);
         }
         let failed: Vec<String> = verdict
             .witness
