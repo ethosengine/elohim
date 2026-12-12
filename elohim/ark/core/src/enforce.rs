@@ -558,6 +558,10 @@ pub enum Confinement {
 
 /// A way a running child's bound changed after it was set, noticed when the child is settled.
 /// Kinds only: no figure, no path.
+///
+/// Under [`Confinement::Cooperative`] drift shows what happened in the leaf. It cannot prove the
+/// child stayed within its bound when none is recorded, and cannot be attributed to the child when
+/// one is: any process of the same user can write the knobs or move processes.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Drift {
@@ -570,6 +574,9 @@ pub enum Drift {
     LeftLeaf,
     /// The leaf no longer exists at settle.
     LeafGone,
+    /// The leaf's `memory.peak` is above its planned `memory.max`: the bound was exceeded while
+    /// the child ran, even if the knob reads as written at settle.
+    PeakOverBound,
 }
 
 impl Enforcement {
@@ -758,6 +765,9 @@ pub struct LeafEvents {
     pub local_oom: Option<u64>,
     /// `pids.events` `max`: forks refused at `pids.max`.
     pub pids_max: Option<u64>,
+    /// `memory.peak`: the most memory the leaf held at once, in bytes. `None` where the file does
+    /// not exist (kernels before 5.19) or could not be read, never zero.
+    pub peak: Option<u64>,
 }
 
 /// Parse a flat-keyed cgroup events file (`key value` per line) for one key.
@@ -780,6 +790,39 @@ pub struct QuotaKill {
     pub limit: u64,
     /// The tier the child ran at.
     pub tier: EffectiveTier,
+    /// Which processes the kill is known to have taken.
+    #[serde(default, skip_serializing_if = "KillScope::is_leaf")]
+    pub scope: KillScope,
+}
+
+/// Which processes a quota kill is known to have taken.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum KillScope {
+    /// The leaf as a unit (`memory.oom.group`, its group-kill count moved): the child with it.
+    #[default]
+    Leaf,
+    /// A process of the leaf. Without a group kill the counters cannot say which process the
+    /// killer chose, so the kill is not attributed to the child (whose class is left as it died).
+    AProcessOfTheLeaf,
+}
+
+impl KillScope {
+    fn is_leaf(&self) -> bool {
+        *self == Self::Leaf
+    }
+}
+
+/// Why a kill the leaf's own limit raised was not promoted to a [`QuotaKill`].
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NotPromoted {
+    /// The leaf's `memory.peak` never came within one page of its planned `memory.max`: the leaf
+    /// never reached its declared bound, so the bound did not kill it (a lowered knob, say).
+    PeakBelowBound,
+    /// `memory.peak` does not exist on this kernel or could not be read: the peak is the evidence
+    /// that the bound was reached, and there is none.
+    PeakUnread,
 }
 
 /// Whose limit raised the out-of-memory kills a leaf counted.
@@ -805,6 +848,10 @@ pub enum OomBasis {
 }
 
 /// What a leaf's counters saw over one child's life.
+///
+/// Under [`Confinement::Cooperative`] these counts show what happened in the leaf. They cannot
+/// prove the child stayed within its bound, and cannot be attributed to the child: any process of
+/// the same user can write the leaf's knobs or move processes into or out of it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub struct Breach {
@@ -831,6 +878,13 @@ pub struct Breach {
     /// How the child's bound changed after it was set, noticed at settle (kinds only).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drift: Vec<Drift>,
+    /// The leaf's `memory.peak` at settle, in bytes, where a memory bound was planned and the file
+    /// was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_peak: Option<u64>,
+    /// Why a kill the leaf's own limit raised is not a quota kill, when it is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_promoted: Option<NotPromoted>,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -849,6 +903,8 @@ impl Breach {
             oom_basis: None,
             remained: 0,
             drift: Vec::new(),
+            memory_peak: None,
+            not_promoted: None,
         }
     }
 }
@@ -864,7 +920,14 @@ impl Breach {
 ///   that file does not exist, `memory.events` `oom` stands in; it equals the local count for a
 ///   leaf with no cgroups below it, and a child that made cgroups inside its leaf could move it
 ///   from below (the weaker fallback);
-/// - processes in the leaf were out-of-memory killed (`oom_kill` or `oom_group_kill` moved).
+/// - processes in the leaf were out-of-memory killed (`oom_kill` or `oom_group_kill` moved);
+/// - the leaf's `memory.peak` came within one `page` of the planned limit: the peak is the
+///   evidence that the leaf reached its bound. A peak below that, or no `memory.peak` at all, keeps
+///   the counts with no `killed` and says why ([`Breach::not_promoted`]).
+///
+/// Without a group kill (`memory.oom.group` off) the counters cannot say which process the killer
+/// chose: the kill is recorded as of a process of the leaf ([`KillScope::AProcessOfTheLeaf`]) and
+/// the child's class is left as it died.
 ///
 /// `oom_kill` alone is not enough: the kernel counts a kill at the victim's cgroup whichever limit
 /// raised it, so an outer or machine limit killing the child moves it too. Such a death keeps its
@@ -881,6 +944,7 @@ pub fn classify_exit(
     memory_limit: Option<u64>,
     tier: &EffectiveTier,
     ark_killed: bool,
+    page: u64,
 ) -> (ExitClass, Option<Breach>) {
     let delta = |a: Option<u64>, b: Option<u64>| match (a, b) {
         (Some(a), Some(b)) => b.saturating_sub(a),
@@ -908,20 +972,36 @@ pub fn classify_exit(
         OomBasis::Hierarchical
     });
     let sigkilled = matches!(class, ExitClass::Signaled { signal: 9, .. });
-    let killed = match memory_limit {
+    let scope = if group_kills > 0 {
+        KillScope::Leaf
+    } else {
+        KillScope::AProcessOfTheLeaf
+    };
+    let (killed, not_promoted) = match memory_limit {
         Some(limit) if sigkilled && !ark_killed && oom_cause == Some(OomCause::LeafBound) => {
-            Some(QuotaKill {
-                resource: BoundResource::Memory,
-                limit,
-                tier: tier.clone(),
-            })
+            match after.peak.map(|peak| peak.saturating_add(page) >= limit) {
+                Some(true) => (
+                    Some(QuotaKill {
+                        resource: BoundResource::Memory,
+                        limit,
+                        tier: tier.clone(),
+                        scope,
+                    }),
+                    None,
+                ),
+                Some(false) => (None, Some(NotPromoted::PeakBelowBound)),
+                None => (None, Some(NotPromoted::PeakUnread)),
+            }
         }
-        _ => None,
+        _ => (None, None),
     };
     if killed.is_none() && oom_kills == 0 && pids_max_hits == 0 && high_events == 0 {
         return (class, None);
     }
-    let class = if killed.is_some() {
+    let class = if killed
+        .as_ref()
+        .is_some_and(|kill| kill.scope == KillScope::Leaf)
+    {
         ExitClass::OomKilled
     } else {
         class
@@ -937,6 +1017,8 @@ pub fn classify_exit(
             oom_basis,
             remained: 0,
             drift: Vec::new(),
+            memory_peak: memory_limit.and(after.peak),
+            not_promoted,
         }),
     )
 }
@@ -1449,9 +1531,11 @@ mod tests {
             high: Some(0),
             local_oom: local,
             pids_max: Some(0),
+            peak: Some(32 * MIB),
         };
         let basis = |before: &LeafEvents, after: &LeafEvents| {
-            let (_, breach) = classify_exit(sigkill, before, after, Some(32 * MIB), &tier, false);
+            let (_, breach) =
+                classify_exit(sigkill, before, after, Some(32 * MIB), &tier, false, 4096);
             let breach = breach.unwrap();
             (breach.oom_cause, breach.oom_basis)
         };
@@ -1478,6 +1562,7 @@ mod tests {
             Some(32 * MIB),
             &tier,
             false,
+            4096,
         );
         assert_eq!(breach.unwrap().oom_basis, None);
         // A record written before the basis existed still reads, without one.
@@ -1485,6 +1570,127 @@ mod tests {
             serde_json::from_str(r#"{"oom_kills":1,"pids_max_hits":0,"oom_cause":"leaf_bound"}"#)
                 .unwrap();
         assert_eq!(old.oom_basis, None);
+    }
+
+    #[test]
+    fn a_memory_kill_is_promoted_only_when_the_peak_reached_the_bound() {
+        const PAGE: u64 = 4096;
+        let limit = 32 * MIB;
+        let sigkill = ExitClass::Signaled {
+            signal: 9,
+            core_dumped: false,
+        };
+        let tier = EffectiveTier::Enforced;
+        let zero = LeafEvents {
+            oom_kill: Some(0),
+            oom_group_kill: Some(0),
+            oom: Some(0),
+            high: Some(0),
+            local_oom: Some(0),
+            pids_max: Some(0),
+            peak: None,
+        };
+        let killed_at = |peak: Option<u64>| LeafEvents {
+            oom_kill: Some(1),
+            oom_group_kill: Some(1),
+            oom: Some(1),
+            high: Some(2),
+            local_oom: Some(1),
+            pids_max: Some(0),
+            peak,
+        };
+        let classify = |after: &LeafEvents| {
+            classify_exit(sigkill, &zero, after, Some(limit), &tier, false, PAGE)
+        };
+
+        // At the bound, and within one page of it: the bound's kill.
+        for peak in [limit, limit - PAGE] {
+            let (class, breach) = classify(&killed_at(Some(peak)));
+            assert_eq!(class, ExitClass::OomKilled, "peak {peak}");
+            let breach = breach.unwrap();
+            assert!(breach.killed.is_some());
+            assert_eq!(breach.memory_peak, Some(peak));
+            assert_eq!(breach.not_promoted, None);
+        }
+
+        // Never within a page of it: the counts stay, the kill is not the bound's, and why.
+        let (class, breach) = classify(&killed_at(Some(limit - 2 * PAGE)));
+        assert_eq!(class, sigkill);
+        let breach = breach.unwrap();
+        assert_eq!(breach.killed, None);
+        assert_eq!(breach.oom_kills, 1);
+        assert_eq!(breach.high_events, 2);
+        assert_eq!(breach.memory_peak, Some(limit - 2 * PAGE));
+        assert_eq!(breach.not_promoted, Some(NotPromoted::PeakBelowBound));
+
+        // No memory.peak on this kernel: no evidence, so no promotion, and it says so.
+        let (class, breach) = classify(&killed_at(None));
+        assert_eq!(class, sigkill);
+        let breach = breach.unwrap();
+        assert_eq!(breach.killed, None);
+        assert_eq!(breach.memory_peak, None);
+        assert_eq!(breach.not_promoted, Some(NotPromoted::PeakUnread));
+
+        // Not the leaf's own limit: nothing to promote, so no reason either.
+        let outer = LeafEvents {
+            oom: Some(0),
+            local_oom: Some(0),
+            ..killed_at(Some(limit - 2 * PAGE))
+        };
+        let (_, breach) = classify(&outer);
+        assert_eq!(breach.unwrap().not_promoted, None);
+    }
+
+    #[test]
+    fn without_a_group_kill_a_quota_kill_is_of_a_process_of_the_leaf() {
+        let limit = 32 * MIB;
+        let sigkill = ExitClass::Signaled {
+            signal: 9,
+            core_dumped: false,
+        };
+        let zero = LeafEvents {
+            oom_kill: Some(0),
+            oom_group_kill: Some(0),
+            oom: Some(0),
+            high: Some(0),
+            local_oom: Some(0),
+            pids_max: Some(0),
+            peak: None,
+        };
+        // memory.oom.group off: one process was killed; the counters cannot say it was the child.
+        let one = LeafEvents {
+            oom_kill: Some(1),
+            oom_group_kill: Some(0),
+            oom: Some(1),
+            high: Some(0),
+            local_oom: Some(1),
+            pids_max: Some(0),
+            peak: Some(limit),
+        };
+        let (class, breach) = classify_exit(
+            sigkill,
+            &zero,
+            &one,
+            Some(limit),
+            &EffectiveTier::Enforced,
+            false,
+            4096,
+        );
+        assert_eq!(
+            class, sigkill,
+            "the child's death is not attributed to the bound"
+        );
+        let killed = breach
+            .unwrap()
+            .killed
+            .expect("the bound killed in the leaf");
+        assert_eq!(killed.scope, KillScope::AProcessOfTheLeaf);
+        let json = serde_json::to_string(&killed).unwrap();
+        assert!(json.contains("a_process_of_the_leaf"), "{json}");
+        // A record written before the scope existed reads as the leaf's.
+        let old: QuotaKill =
+            serde_json::from_str(r#"{"resource":"memory","limit":1,"tier":"enforced"}"#).unwrap();
+        assert_eq!(old.scope, KillScope::Leaf);
     }
 
     #[test]
@@ -1496,6 +1702,7 @@ mod tests {
             high: Some(0),
             local_oom: Some(0),
             pids_max: Some(0),
+            peak: Some(0),
         };
         // The leaf's own limit: its local out-of-memory count moved, and it killed.
         let own = LeafEvents {
@@ -1505,6 +1712,7 @@ mod tests {
             high: Some(4),
             local_oom: Some(1),
             pids_max: Some(0),
+            peak: Some(32 * MIB),
         };
         let sigkill = ExitClass::Signaled {
             signal: 9,
@@ -1512,7 +1720,8 @@ mod tests {
         };
         let tier = EffectiveTier::Enforced;
 
-        let (class, breach) = classify_exit(sigkill, &zero, &own, Some(32 * MIB), &tier, false);
+        let (class, breach) =
+            classify_exit(sigkill, &zero, &own, Some(32 * MIB), &tier, false, 4096);
         assert_eq!(class, ExitClass::OomKilled);
         let breach = breach.unwrap();
         assert_eq!(
@@ -1521,13 +1730,15 @@ mod tests {
                 resource: BoundResource::Memory,
                 limit: 32 * MIB,
                 tier: EffectiveTier::Enforced,
+                scope: KillScope::Leaf,
             })
         );
         assert_eq!(breach.high_events, 4);
         assert_eq!(breach.oom_cause, Some(OomCause::LeafBound));
 
         // ark sent the SIGKILL itself: the counts stay, the kill is not the bound's.
-        let (class, breach) = classify_exit(sigkill, &zero, &own, Some(32 * MIB), &tier, true);
+        let (class, breach) =
+            classify_exit(sigkill, &zero, &own, Some(32 * MIB), &tier, true, 4096);
         assert_eq!(class, sigkill);
         assert_eq!(breach.unwrap().killed, None);
 
@@ -1538,7 +1749,8 @@ mod tests {
             oom: Some(0),
             ..own
         };
-        let (class, breach) = classify_exit(sigkill, &zero, &outer, Some(32 * MIB), &tier, false);
+        let (class, breach) =
+            classify_exit(sigkill, &zero, &outer, Some(32 * MIB), &tier, false, 4096);
         assert_eq!(
             class, sigkill,
             "an outer kill is not this leaf's quota kill"
@@ -1557,12 +1769,20 @@ mod tests {
             local_oom: None,
             ..own
         };
-        let (class, _) = classify_exit(sigkill, &no_local, &own_no_local, Some(MIB), &tier, false);
+        let (class, _) = classify_exit(
+            sigkill,
+            &no_local,
+            &own_no_local,
+            Some(MIB),
+            &tier,
+            false,
+            4096,
+        );
         assert_eq!(class, ExitClass::OomKilled);
 
         // A SIGKILL with no counter movement is an ordinary signal death.
         assert_eq!(
-            classify_exit(sigkill, &zero, &zero, Some(32 * MIB), &tier, false),
+            classify_exit(sigkill, &zero, &zero, Some(32 * MIB), &tier, false, 4096),
             (sigkill, None)
         );
         // A clean exit after a grandchild's OOM kill is not the child's quota kill.
@@ -1573,6 +1793,7 @@ mod tests {
             Some(MIB),
             &tier,
             false,
+            4096,
         );
         assert_eq!(class, ExitClass::Exited { code: 0 });
         let breach = breach.unwrap();
@@ -1581,7 +1802,7 @@ mod tests {
         // Unreadable counters never promote.
         let unknown = LeafEvents::default();
         assert_eq!(
-            classify_exit(sigkill, &unknown, &own, Some(MIB), &tier, false),
+            classify_exit(sigkill, &unknown, &own, Some(MIB), &tier, false, 4096),
             (sigkill, None)
         );
         // Pids hits are kept beside an unchanged class.
@@ -1596,11 +1817,12 @@ mod tests {
             None,
             &tier,
             false,
+            4096,
         );
         assert_eq!(class, ExitClass::Exited { code: 2 });
         assert_eq!(breach.unwrap().pids_max_hits, 3);
         // No memory ceiling written: an OOM kill is not this child's quota kill.
-        let (class, _) = classify_exit(sigkill, &zero, &own, None, &tier, false);
+        let (class, _) = classify_exit(sigkill, &zero, &own, None, &tier, false, 4096);
         assert_eq!(class, sigkill);
     }
 
