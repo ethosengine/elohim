@@ -945,20 +945,7 @@ impl Worker {
     fn spawn(&mut self) -> Result<u32, SupervisorError> {
         let started = match self.driver.start(&self.spec, &self.berth) {
             Ok(started) => started,
-            Err(DriverError::TierRefused(enforcement)) => {
-                // Never weaker in silence: the refusal, its achieved tier and why, reach the
-                // passport on disk and the operator's terminal before the run fails.
-                eprintln!("ark: {} {}", self.spec.name, enforcement.summary());
-                let record = (*enforcement).clone();
-                self.update_passport(|entry| {
-                    entry.effective_tier = record.tier.clone();
-                    entry.enforcement = Some(record.clone());
-                })?;
-                return Err(SupervisorError::Driver {
-                    process: self.spec.name.clone(),
-                    source: DriverError::TierRefused(enforcement),
-                });
-            }
+            Err(DriverError::TierRefused(enforcement)) => return self.refuse(enforcement),
             Err(source) => {
                 return Err(SupervisorError::Driver {
                     process: self.spec.name.clone(),
@@ -966,6 +953,34 @@ impl Worker {
                 })
             }
         };
+        // The one choke point for a requirement: every driver checks it before it launches, and
+        // the supervisor re-checks what the driver says it achieved. A driver that started a
+        // child below its requirement has made a refused start: the child is killed through the
+        // driver, reaped, and the refusal witnessed like any other.
+        let required = self
+            .spec
+            .quota
+            .as_ref()
+            .and_then(|quota| quota.require_tier.as_ref());
+        if required.is_some() {
+            let achieved = started.enforcement.clone().unwrap_or_else(|| {
+                ark_core::enforce::unbounded(
+                    &ark_core::enforce::child_bound(None, self.spec.quota.as_ref()),
+                    ark_core::enforce::NotApplied::NoBoundingDriver,
+                )
+            });
+            if let Err(DriverError::TierRefused(enforcement)) =
+                crate::driver::require_tier(required, achieved)
+            {
+                let pid = started.pid;
+                drop(started);
+                let _ = self.driver.signal(pid, libc::SIGKILL);
+                if let Ok((class, _)) = reap_with_rusage(pid) {
+                    self.driver.settle(pid, class);
+                }
+                return self.refuse(enforcement);
+            }
+        }
         if let Some(enforcement) = &started.enforcement {
             eprintln!(
                 "ark: {} started at {}",
@@ -1239,6 +1254,24 @@ impl Worker {
         self.update_passport(|entry| {
             entry.ready = true;
             entry.deaths_in_window = 0;
+        })
+    }
+
+    /// A refused start. Never weaker in silence: the refusal, its achieved tier and why, reach
+    /// the passport on disk and the operator's terminal before the run fails.
+    fn refuse(
+        &self,
+        enforcement: Box<ark_core::enforce::Enforcement>,
+    ) -> Result<u32, SupervisorError> {
+        eprintln!("ark: {} {}", self.spec.name, enforcement.summary());
+        let record = (*enforcement).clone();
+        self.update_passport(|entry| {
+            entry.effective_tier = record.tier.clone();
+            entry.enforcement = Some(record.clone());
+        })?;
+        Err(SupervisorError::Driver {
+            process: self.spec.name.clone(),
+            source: DriverError::TierRefused(enforcement),
         })
     }
 

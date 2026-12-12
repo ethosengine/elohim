@@ -1028,3 +1028,102 @@ impl Driver for ImageReplacingDriver {
         ))
     }
 }
+
+/// A driver that forgets the requirement: it clears `require_tier` before starting, so it
+/// starts the child at whatever it achieves (here: nothing).
+struct ForgetfulDriver {
+    started: std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+}
+
+impl Driver for ForgetfulDriver {
+    fn fingerprint(&self) -> Fingerprint {
+        NativeDriver.fingerprint()
+    }
+
+    fn start(&self, spec: &ChildSpec, berth: &Berth) -> Result<Started, DriverError> {
+        let mut forgot = spec.clone();
+        if let Some(quota) = forgot.quota.as_mut() {
+            quota.require_tier = None;
+        }
+        let started = NativeDriver.start(&forgot, berth)?;
+        *self.started.lock().unwrap() = Some(started.pid);
+        Ok(started)
+    }
+
+    fn signal(&self, pid: u32, signal: i32) -> Result<(), DriverError> {
+        NativeDriver.signal(pid, signal)
+    }
+
+    fn stats(&self, pid: u32) -> Option<ProcessSample> {
+        NativeDriver.stats(pid)
+    }
+}
+
+#[test]
+fn a_driver_that_started_a_child_below_its_required_tier_is_a_refused_start() {
+    use ark_core::{manifest::ProcessQuota, passport::EffectiveTier};
+
+    let root = tempfile::tempdir().unwrap();
+    let mut required = child("required", "exec sleep 30", Vec::new(), policy(0, 100));
+    required.quota = Some(ProcessQuota {
+        pids_max: Some(16),
+        require_tier: Some(EffectiveTier::Enforced),
+        ..ProcessQuota::default()
+    });
+    let manifest = RuntimeManifest {
+        schema: 2,
+        processes: vec![required],
+        ..RuntimeManifest::default()
+    };
+    let berth = berth_for(&manifest, root.path().into(), &["required"]);
+    let started = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let supervisor = supervisor_with_driver(
+        &manifest,
+        &berth,
+        Box::new(ForgetfulDriver {
+            started: started.clone(),
+        }),
+    );
+    let shutdown = supervisor.shutdown_flag();
+    let running = thread::spawn(move || supervisor.run());
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !running.is_finished() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
+    }
+    let finished_alone = running.is_finished();
+    shutdown.store(true, Ordering::SeqCst);
+    let result = running.join().unwrap();
+    assert!(
+        finished_alone,
+        "the run went on with a child below its requirement"
+    );
+    assert!(
+        matches!(
+            result,
+            Err(SupervisorError::Driver {
+                source: DriverError::TierRefused(_),
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+    let pid = started
+        .lock()
+        .unwrap()
+        .expect("the forgetful driver started it");
+    // SAFETY: signal 0 only checks existence; the supervisor reaped its own child.
+    assert_ne!(
+        unsafe { libc::kill(pid as libc::pid_t, 0) },
+        0,
+        "the child below its requirement is still running"
+    );
+    let entry = passport_of(&reader(&berth, &manifest))
+        .expect("the refusal reaches the passport")
+        .processes
+        .into_iter()
+        .find(|entry| entry.name == "required")
+        .unwrap();
+    let enforcement = entry.enforcement.expect("the refusal is witnessed");
+    assert_eq!(enforcement.refused_below, Some(EffectiveTier::Enforced));
+    assert_eq!(entry.effective_tier, EffectiveTier::None);
+}
