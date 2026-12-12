@@ -3,8 +3,8 @@
 //! It starts every child exactly as [`NativeDriver`] does and bounds nothing. A child that
 //! declares a bound gets an [`Enforcement`] at tier `None` naming every declared resource as not
 //! applied ([`NotApplied::NoCgroupOnThisPlatform`]), so the passport says what happened rather
-//! than nothing; a child that requires a tier above `None` is refused by the native driver's own
-//! requirement check before anything runs.
+//! than nothing; a child that requires a tier above `None` is refused by
+//! [`crate::driver::require_tier`] before anything runs.
 
 use ark_core::{
     berth::Berth,
@@ -15,7 +15,7 @@ use ark_core::{
 };
 
 use crate::{
-    driver::{Driver, DriverError, Fingerprint, Settled, Started},
+    driver::{require_tier, Driver, DriverError, Fingerprint, Settled, Started},
     native::NativeDriver,
 };
 
@@ -47,9 +47,13 @@ impl Driver for UnboundedDriver {
 
     fn start(&self, spec: &ChildSpec, berth: &Berth) -> Result<Started, DriverError> {
         let bound = child_bound(self.envelope.as_ref(), spec.quota.as_ref());
+        let enforcement = require_tier(
+            bound.require.as_ref(),
+            unbounded(&bound, NotApplied::NoCgroupOnThisPlatform),
+        )?;
         let mut started = self.native.start(spec, berth)?;
         if bound.declares_anything() {
-            started.enforcement = Some(unbounded(&bound, NotApplied::NoCgroupOnThisPlatform));
+            started.enforcement = Some(enforcement);
         }
         Ok(started)
     }
