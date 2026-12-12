@@ -392,6 +392,50 @@ pub struct Markers {
     pub container: bool,
 }
 
+/// What the cgroup2 mount's root says about the levels above the visible root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MountRoot {
+    /// The mount's root is `/`: the tree is mounted whole from its root. Inside a private cgroup
+    /// namespace the kernel also says `/` (the root is namespace-relative), so this alone does not
+    /// prove nothing is hidden; the marker rule still applies.
+    Whole,
+    /// The mount's root is a path below `/`: a namespaced or bind-mounted subtree, so the levels
+    /// above it exist and are hidden, whatever the leaf and the markers say.
+    Subtree,
+    /// `/proc/self/mountinfo` was unreadable, or names no cgroup2 mount at the mount point read.
+    /// Unknown is not "nothing hidden": the marker rule decides, as it did without this reading.
+    Unknown,
+}
+
+/// Find the cgroup2 entry of `/proc/self/mountinfo` mounted at `mount_point` and say what its root
+/// is. Fields: id, parent, major:minor, root, mount point, options, optional fields, `-`, fstype.
+pub fn parse_mount_root(mountinfo: &FileText, mount_point: &str) -> MountRoot {
+    let FileText::Text(text) = mountinfo else {
+        return MountRoot::Unknown;
+    };
+    for line in text.lines() {
+        let Some((head, tail)) = line.split_once(" - ") else {
+            continue;
+        };
+        if tail.split_whitespace().next() != Some("cgroup2") {
+            continue;
+        }
+        let mut fields = head.split_whitespace();
+        let (Some(root), Some(point)) = (fields.nth(3), fields.next()) else {
+            continue;
+        };
+        if point != mount_point {
+            continue;
+        }
+        return if root == "/" {
+            MountRoot::Whole
+        } else {
+            MountRoot::Subtree
+        };
+    }
+    MountRoot::Unknown
+}
+
 /// What a reader saw of the cgroup hierarchy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CgroupObservation {
@@ -401,6 +445,8 @@ pub enum CgroupObservation {
         membership: Membership,
         /// The levels read, leaf first.
         levels: Vec<LevelObservation>,
+        /// What the cgroup2 mount's root says about the levels above the visible root.
+        mount: MountRoot,
     },
     /// Only v1 membership lines.
     V1Only,
@@ -760,7 +806,11 @@ pub fn fold(
 ) -> LimitChain {
     let hard = sense_hard(machine);
     let (mut boundaries, state) = match cgroup {
-        CgroupObservation::Unified { membership, levels } => {
+        CgroupObservation::Unified {
+            membership,
+            levels,
+            mount,
+        } => {
             let visible: Vec<&LevelObservation> = levels
                 .iter()
                 .filter(|level| !is_hierarchy_root(level))
@@ -769,16 +819,19 @@ pub fn fold(
             // or when a container or cluster agent placed this process AT that root (its own leaf
             // is `/`): a namespace root may carry no limit files of its own, its limits sitting
             // on the hidden levels above. A placed process whose leaf sits deeper sees the host's
-            // own tree, whose `/` hides nothing.
+            // own tree, whose `/` hides nothing. A mount whose root is a subtree hides the levels
+            // above it whatever the leaf and the markers say; an unreadable mountinfo leaves the
+            // marker rule to decide.
             let at_root = membership
                 .unified
                 .as_deref()
                 .is_some_and(|leaf| leaf.trim_end_matches('/').is_empty());
             let placed = (markers.cluster || markers.container) && at_root;
-            let ancestors_hidden = levels.last().is_some_and(|top| {
-                top.cgroup_path.trim_end_matches('/').is_empty()
-                    && (placed || !is_hierarchy_root(top))
-            });
+            let ancestors_hidden = *mount == MountRoot::Subtree
+                || levels.last().is_some_and(|top| {
+                    top.cgroup_path.trim_end_matches('/').is_empty()
+                        && (placed || !is_hierarchy_root(top))
+                });
             let boundaries = visible
                 .iter()
                 .map(|level| boundary_of(level, markers))
@@ -921,9 +974,14 @@ mod tests {
     }
 
     fn unified(leaf: &str, levels: Vec<LevelObservation>) -> CgroupObservation {
+        mounted(leaf, levels, MountRoot::Unknown)
+    }
+
+    fn mounted(leaf: &str, levels: Vec<LevelObservation>, mount: MountRoot) -> CgroupObservation {
         CgroupObservation::Unified {
             membership: parse_membership(&format!("1:net_cls:/\n0::{leaf}\n")),
             levels,
+            mount,
         }
     }
 
@@ -1202,6 +1260,7 @@ mod tests {
             &CgroupObservation::Unified {
                 membership: parse_membership("4:memory:/x\n0::/x\n"),
                 levels: vec![unlimited("/x"), level("/", "cpu pids")],
+                mount: MountRoot::Unknown,
             },
             Markers::default(),
         );
@@ -1434,6 +1493,90 @@ mod tests {
                 ..Unseen::default()
             }
         );
+    }
+
+    const MOUNTINFO_WHOLE: &str = "22 1 0:21 / /proc rw,nosuid - proc proc rw\n\
+        35 24 0:30 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:9 - cgroup2 cgroup2 rw\n";
+    const MOUNTINFO_SUBTREE: &str =
+        "1500 1490 0:30 /system.slice/docker-ab12.scope /sys/fs/cgroup \
+        ro,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw\n";
+
+    #[test]
+    fn the_cgroup2_mount_root_is_read_at_the_mount_point_the_reader_used() {
+        assert_eq!(
+            parse_mount_root(&text(MOUNTINFO_WHOLE), "/sys/fs/cgroup"),
+            MountRoot::Whole
+        );
+        assert_eq!(
+            parse_mount_root(&text(MOUNTINFO_SUBTREE), "/sys/fs/cgroup"),
+            MountRoot::Subtree
+        );
+        // No cgroup2 entry at that mount point, or no readable file: unknown, never whole.
+        assert_eq!(
+            parse_mount_root(&text(MOUNTINFO_WHOLE), "/sys/fs/cgroup/unified"),
+            MountRoot::Unknown
+        );
+        assert_eq!(
+            parse_mount_root(&FileText::Unreadable, "/sys/fs/cgroup"),
+            MountRoot::Unknown
+        );
+        assert_eq!(
+            parse_mount_root(&FileText::Missing, "/sys/fs/cgroup"),
+            MountRoot::Unknown
+        );
+        assert_eq!(
+            parse_mount_root(&text("garbage\n"), "/sys/fs/cgroup"),
+            MountRoot::Unknown
+        );
+    }
+
+    #[test]
+    fn a_subtree_mount_hides_ancestors_whatever_the_leaf_and_the_markers_say() {
+        // A namespaced subtree whose visible root carries no limit files, with the process below
+        // it: the levels above the mounted subtree are hidden.
+        let levels = || vec![unlimited("/init.scope"), level("/", "cpu memory pids")];
+        for markers in [
+            Markers::default(),
+            Markers {
+                cluster: false,
+                container: true,
+            },
+        ] {
+            let chain = fold(
+                &machine(64 * 1024 * 1024, 16, "fpu"),
+                &mounted("/init.scope", levels(), MountRoot::Subtree),
+                markers,
+            );
+            let memory = chain.governing.memory.unwrap();
+            assert!(memory.incomplete, "{markers:?}");
+            assert!(memory.unseen.hidden_ancestors, "{markers:?}");
+        }
+        // The host's own tree, mounted whole: nothing above its root is hidden.
+        let whole = fold(
+            &machine(64 * 1024 * 1024, 16, "fpu"),
+            &mounted("/init.scope", levels(), MountRoot::Whole),
+            Markers::default(),
+        );
+        assert!(!whole.governing.memory.unwrap().incomplete);
+        // Mountinfo unreadable: the marker rule stands as before (here: a deeper leaf).
+        let unknown = fold(
+            &machine(64 * 1024 * 1024, 16, "fpu"),
+            &mounted("/init.scope", levels(), MountRoot::Unknown),
+            Markers {
+                cluster: false,
+                container: true,
+            },
+        );
+        assert!(!unknown.governing.memory.unwrap().incomplete);
+        let at_root = fold(
+            &machine(64 * 1024 * 1024, 16, "fpu"),
+            &mounted("/", vec![level("/", "cpu memory pids")], MountRoot::Unknown),
+            Markers {
+                cluster: false,
+                container: true,
+            },
+        );
+        assert!(at_root.governing.memory.unwrap().incomplete);
     }
 
     /// The chain has no path off the device: nothing here derives `Serialize`, and the passport
