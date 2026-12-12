@@ -1,0 +1,94 @@
+{
+  "date": "2026-12-12",
+  "receiver": "ethosengine",
+  "producer": "shem",
+  "emulator": "qemu-x86_64-static 10.1.0",
+  "cpu": "Nehalem",
+  "sysroot": "bafkr4ic3gyme6ajwr7ctshk4jbarcby7vss75fhviiugl477rv4weqbhxq",
+  "sysrootManifest": "bafyreifzcnd3qk7frl437w3kucnqpswkfqzbmmibsckoqupe3snsph7bra",
+  "materializerSource": "516f7bec8d6b0fc060612c07a1837abbd15a4386",
+  "arkSource": "3e555c3b1da14f8680edcda0e5610df7130f9b78",
+  "readerRelease": "bafyreicdvt7y65gasodtywiwszfmjvk5lbngsmpbstofrlv4rp7ksejzhi",
+  "commands": [
+    "epr artifact fetch --output OUTPUT --repo REPO --dest BINARY --json",
+    "epr artifact sysroot materialize --archive SYSROOT_ARCHIVE --output SYSROOT_CID --dest CACHE --json",
+    "qemu-x86_64-static -cpu Nehalem -L MATERIALIZED_ROOT ARK host admit --output OUTPUT --binary BINARY --name NAME"
+  ],
+  "observations": [
+    {
+      "project": "epr",
+      "sourceCommit": "6616ce547e70f1ee828ed0ecbc9e9eb7f15595d4",
+      "bytes": 153954936,
+      "authority": {
+        "cid": "bafkr4iegssvf5wttov34c4scds5o5qwfoqxpcmz3s3x3sm73lkgdyybkpy",
+        "kind": "output"
+      },
+      "manifest": "bafyreifz2rfgzhhs7jjrycgxv2lbvtooirfcs547c2yarmp7wb5bs5xvr4",
+      "fetchedFrom": [
+        "did:key:z6Mkm5deEA87WrC3PDDGjkZwnWhUGhwHS43UinXhy5N6bowj"
+      ],
+      "chunksFetched": 95,
+      "chunksResumed": 0,
+      "seconds": 9.726015391,
+      "wasted": 0,
+      "recordedRequirement": "bafkr4ic76hvp5ozpc2izyuhug6fqiwrdxcpndalzemmiygdzakucicfccy",
+      "ownBuild": false,
+      "admissionExit": 1,
+      "admissionLine": "REFUSED compatibility shem-recorded-epr-6616ce547e: isa.x86 requires adx, aes, avx, avx2, bmi1, bmi2, cx16, f16c, fma, fma4, lahf_lm, lzcnt, movbe, osxsave, pclmulqdq, popcnt, sha_ni, sse3, sse4_1, sse4_2, ssse3, vaes, vpclmulqdq \u2014 build for this device or use a compatible binary; the own-build rule can apply once a Produce recorded on this device is confirmed (unmet)"
+    },
+    {
+      "project": "elohim-storage",
+      "sourceCommit": "96661f660b58aa9f134456902ddadfc8d57f1785",
+      "bytes": 542430856,
+      "authority": {
+        "cid": "bafkr4idoxkuu3rv3smnont2asaj74tdj44jksdonwd3tke5av57l75qtqe",
+        "kind": "output"
+      },
+      "manifest": "bafyreic2k3qrdja3bgmoqecg2hb5ylj2dgb6aesndmvhounpucfmpzxztm",
+      "fetchedFrom": [
+        "did:key:z6Mkm5deEA87WrC3PDDGjkZwnWhUGhwHS43UinXhy5N6bowj"
+      ],
+      "chunksFetched": 301,
+      "chunksResumed": 5,
+      "seconds": 31.0050155,
+      "wasted": 0,
+      "recordedRequirement": "bafkr4ic3olczs2wbkcjm6xlej7ut7c3flflybcyinyacvcb2kvaorjzaf4",
+      "ownBuild": false,
+      "admissionExit": 0,
+      "admissionLine": "ok compatibility shem-storage-96661f660b: admitted"
+    }
+  ],
+  "sameSourceStorageComparison": {
+    "command": "epr artifact inputs diff KEY_A KEY_B --fetch --repo REPO --json",
+    "exit": 1,
+    "sourceCommit": "f664a1bfb4435d4ddd8203f6595632a5e868f1df",
+    "method": "bafyreihsvnlazoym4ppmudusrpmghocaelgy4c3b56o22xk3jgvt3sphzq",
+    "observedKeys": [
+      {
+        "device": "did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB",
+        "key": "bafyreifbsri6ikqlkox6l5wqkc6wyeln5jsivpaxzaqttkcwv6ny5m7sxy",
+        "input": "bafkr4iahvfsgdrnke7zznx4al72uhhpzgdtnsok5256xqux3fwbqxp4laa"
+      },
+      {
+        "device": "did:key:z6Mkm5deEA87WrC3PDDGjkZwnWhUGhwHS43UinXhy5N6bowj",
+        "key": "bafyreief4oo5u476gvb3ufutblqe37zbijo7tfcevf4sjztarjnsje34k4",
+        "input": "bafkr4idiucgxpd576v4sqslbido6uwrgliaslxu6iq2uzxpwd6migqyqpi"
+      }
+    ],
+    "differingMethodFields": [],
+    "byteAffectingInputDifferences": [
+      "tool:link-driver:target",
+      "link:crt1.o",
+      "link:Scrt1.o",
+      "link:libgcc.a",
+      "link:libc_nonshared.a",
+      "link:libc.so>/lib64/ld-linux-x86-64.so.2",
+      "link:libc.so>/lib64/libc.so.6",
+      "link:libc.so>/usr/lib64/libc_nonshared.a",
+      "link:libgcc_s.so>/lib64/libgcc_s.so.1",
+      "link:libm.so>/lib64/libm.so.6",
+      "link:libm.so>/lib64/libmvec.so.1"
+    ],
+    "missingDocuments": []
+  }
+}
