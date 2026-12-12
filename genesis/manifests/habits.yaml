@@ -2814,10 +2814,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-11d (F1 staged recovery, VMZB carrier; status unchanged, F1 unticked, the tick is the steward's): STAGED regression, healed unattended. On 18:31Z, c2cb3501a was NOT recovered (old-form brit only; epr never followed; restored by hand). 063f6a6de follows every tool from the refused one on (held_tool_watch_test 406 passed). The 22:06:24Z re-stage (pre-F1 epr bafyreielbf547w…) was back at bafyreicdvt7y… by 22:07:44Z with no hand step; the store landing at 22:07:29.8Z was at carry-root's commit. Limits: it re-chose a release already held (no build, no draw); the landing record names no invoker; the watcher printed no line for the epr follow (backlog rows 251, 252). Receipt genesis/a2o/reports/recovery/f1-staged-recovery-20261211-b/. Reviewer shem: met as STAGED.
-    evidence-fingerprint: sha256:66bbcdc9d185aa4e
-    evidence-bytes: 88804
-    evidence-entries: 81
+      DELTA 2026-12-12 (F3-transport, Ethosengine). On a private file remote, Brit 0.3.23 refused both a stale lease and a divergent branch under a matching lease with `--ff-only`. The mirror stayed at `5227fb356` until a merge containing both tips fast-forwarded it to `f3fde3f75`. Peer-head election and partition recovery are still open. Receipt `genesis/a2o/reports/recovery/f3-mirror/result.json`.
+    evidence-fingerprint: sha256:c3ea7bbe1052b806
+    evidence-bytes: 89202
+    evidence-entries: 82
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

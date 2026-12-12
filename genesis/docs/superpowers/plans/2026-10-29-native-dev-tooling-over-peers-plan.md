@@ -745,6 +745,17 @@ reported (appended; the order above is unchanged):
 
 Today git ref advertisement is the first step of a landing and it needs the forge (F3-probe, rung 1).
 
+On 2026-12-12, Ethosengine exercised the mirror condition against a private bare file remote.
+Brit 0.3.23 accepted a fast-forward with the matching expected head using
+`brit push --ff-only --force-with-lease=refs/heads/dev:<expected> <mirror> HEAD:refs/heads/dev`.
+It refused a stale expected head and then a divergent candidate with a matching expected head.
+Both refusals left the mirror at the same commit. After the fixture merged the competing tips,
+the mirror accepted the merge and both tips were ancestors of its new head. The remaining
+transport probe must land to the signed peer head with the forge unavailable, retain concurrent
+tips across a restart, and suspend mirroring until a merge resolves them.
+The invocation log is `genesis/a2o/reports/recovery/f3-mirror/result.json` in the Ethosengine
+review worktree.
+
 - [ ] **F3-submodules — a fresh worktree checks out submodules from objects this device or a sibling holds** (serves sprint-lands-each-closure-once)
 
 Pre-push refuses without submodules, and `submodule update --init` clones each from GitHub (F3-probe, rung 1b). Next unknown, named by the same session: a commit that selects an attested pin gate with the forge away.
