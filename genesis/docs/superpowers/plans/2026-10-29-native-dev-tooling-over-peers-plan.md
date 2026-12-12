@@ -486,6 +486,15 @@ toward it is on dev: a `self/<name>` push is a hand-over that runs seconds check
 record (bd6a23772; 22.9 s measured, landed by the sibling with `independence: sibling`). It still
 travels through the forge.
 
+On 2026-12-12, Ethosengine matched its last ten successful local `dev` settlements
+(November 23 through December 11) to the Berth ledger. Each settlement had exactly one
+pre-push release in the preceding four seconds. Pairing that release with its session's
+claim gave a median hold of 11.660 s and a nearest-rank p90 of 16.201 s. Two additional
+completed holds in that interval lasted 214.898 s and 2,346.444 s. Across all twelve
+holds the p90 was 214.898 s, above the 120 s target. The individual commits, claims
+and releases are in `genesis/a2o/reports/recovery/lane-f-integration/f3-ten-landings.json`
+in Ethosengine's producer worktree.
+
 - [ ] **F4 — carrying is the one offload path: a peer carries a job from a projected view, and `just measure` runs on that path** (serves measure-runs-on-a-peer)
 
 State, 2026-11-25: carrying a gate is in use for landings (F4-probe, F4-ask), `just measure` does not run on that path. `measure.sh --on adam` refuses and names the operator items. It waits on A, E

@@ -2805,10 +2805,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-12 (F3-submodules, Ethosengine). With Git restricted to local files, `just dev prep` populated all three missing attested submodules at their exact pins on `ad8651966`. Both submodule preflight checks passed. Evidence `bafkreidqujpns7ziwjb76kswgdigdg7om4lyalb3bwuqaqlorc6go764my` records the three comparisons.
-    evidence-fingerprint: sha256:90da4bf8678b7db1
-    evidence-bytes: 93012
-    evidence-entries: 89
+      DELTA 2026-12-12 (F3, Ethosengine). The last ten successful local dev landings through `1db0d1868` held dev-integration for 11.660 s at p50 and 16.201 s at p90. Including the two other completed holds in the same interval raised p90 to 214.898 s. The producer worktree's `genesis/a2o/reports/recovery/lane-f-integration/f3-ten-landings.json` records the commit, claim and release for each landing.
+    evidence-fingerprint: sha256:ccbb7045d4cf9aa3
+    evidence-bytes: 93411
+    evidence-entries: 90
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
