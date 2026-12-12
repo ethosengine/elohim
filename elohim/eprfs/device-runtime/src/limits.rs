@@ -1,0 +1,407 @@
+//! The one reader of the limit chain: what limit this device answers to.
+//!
+//! `epr device` capacity and the ark supervisor's fingerprint both read through [`sense`]; the
+//! pure fold and every type live in `ark_core::limits`. This module only collects file text:
+//! `/proc/meminfo`, `/proc/cpuinfo`, the scheduler's parallelism, DMI vendor names,
+//! `/proc/self/cgroup`, and then every cgroup-v2 level from this process's own leaf up to the
+//! visible root (`memory.max`, `memory.high`, `cpu.max`, `cpuset.cpus.effective`, `pids.max`,
+//! `cgroup.controllers`, and whether the level and its `cgroup.subtree_control` are writable).
+//!
+//! The chain is device-private and ephemeral: rebuilt on every call, never written to disk, and
+//! never sent to a peer (a cgroup path carries a uid and session names).
+
+use std::{
+    ffi::OsString,
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
+
+use ark_core::limits::{
+    fold, parse_membership, CgroupObservation, FileText, LevelObservation, LimitChain,
+    MachineObservation, Markers,
+};
+
+/// Where and how to sense. The filesystem root is injectable so tests run on fixture trees.
+pub struct Probe<'a> {
+    /// The filesystem root `/proc`, `/sys` and the container markers are read under.
+    pub root: &'a Path,
+    /// Environment lookup (the cluster and container markers).
+    pub env: &'a dyn Fn(&str) -> Option<OsString>,
+    /// The scheduler's available parallelism, used only when `/proc/cpuinfo` is unreadable.
+    pub parallelism: Option<u32>,
+}
+
+/// Sense this process's limit chain on the running host.
+pub fn sense() -> LimitChain {
+    let parallelism = std::thread::available_parallelism()
+        .ok()
+        .and_then(|count| u32::try_from(count.get()).ok());
+    sense_with(&Probe {
+        root: Path::new("/"),
+        env: &|name| std::env::var_os(name),
+        parallelism,
+    })
+}
+
+/// Sense the limit chain under `probe`.
+pub fn sense_with(probe: &Probe<'_>) -> LimitChain {
+    let root = probe.root;
+    let machine = MachineObservation {
+        meminfo: read(&root.join("proc/meminfo")),
+        cpuinfo: read(&root.join("proc/cpuinfo")),
+        parallelism: probe.parallelism,
+        dmi_vendor: read(&root.join("sys/class/dmi/id/sys_vendor")),
+        dmi_product: read(&root.join("sys/class/dmi/id/product_name")),
+    };
+    let markers = Markers {
+        cluster: (probe.env)("KUBERNETES_SERVICE_HOST").is_some()
+            || root.join("var/run/secrets/kubernetes.io").exists()
+            || root.join("run/secrets/kubernetes.io").exists(),
+        container: (probe.env)("container").is_some()
+            || root.join(".dockerenv").exists()
+            || root.join("run/.containerenv").exists(),
+    };
+    fold(&machine, &observe_cgroup(root), markers)
+}
+
+fn observe_cgroup(root: &Path) -> CgroupObservation {
+    let text = match read(&root.join("proc/self/cgroup")) {
+        FileText::Text(text) => text,
+        FileText::Missing => {
+            return CgroupObservation::Unknown {
+                reason: "/proc/self/cgroup is missing".into(),
+            }
+        }
+        FileText::Unreadable => {
+            return CgroupObservation::Unknown {
+                reason: "/proc/self/cgroup is unreadable".into(),
+            }
+        }
+    };
+    let membership = parse_membership(&text);
+    let Some(leaf) = membership.unified.clone() else {
+        return if membership.v1_controllers.is_empty() {
+            CgroupObservation::Unknown {
+                reason: "/proc/self/cgroup names no hierarchy".into(),
+            }
+        } else {
+            CgroupObservation::V1Only
+        };
+    };
+    // A pure unified mount sits at /sys/fs/cgroup; the systemd hybrid layout mounts it at
+    // /sys/fs/cgroup/unified beside the v1 hierarchies.
+    let Some(base) = ["sys/fs/cgroup", "sys/fs/cgroup/unified"]
+        .iter()
+        .map(|dir| root.join(dir))
+        .find(|dir| dir.join("cgroup.controllers").is_file())
+    else {
+        return CgroupObservation::Unknown {
+            reason: "no cgroup-v2 mount at /sys/fs/cgroup".into(),
+        };
+    };
+    let components: Vec<&str> = leaf.split('/').filter(|part| !part.is_empty()).collect();
+    if components.iter().any(|part| *part == "..") {
+        return CgroupObservation::Unknown {
+            reason: "this process's cgroup lies outside the visible namespace".into(),
+        };
+    }
+    let mut levels = Vec::with_capacity(components.len() + 1);
+    for depth in (0..=components.len()).rev() {
+        let relative = components[..depth].join("/");
+        let dir = if relative.is_empty() {
+            base.clone()
+        } else {
+            base.join(&relative)
+        };
+        if !dir.is_dir() {
+            return CgroupObservation::Unknown {
+                reason: format!("cgroup level /{relative} is not visible"),
+            };
+        }
+        levels.push(observe_level(format!("/{relative}"), dir));
+    }
+    CgroupObservation::Unified { membership, levels }
+}
+
+fn observe_level(cgroup_path: String, dir: PathBuf) -> LevelObservation {
+    let file = |name: &str| read(&dir.join(name));
+    LevelObservation {
+        controllers: file("cgroup.controllers"),
+        memory_max: file("memory.max"),
+        memory_high: file("memory.high"),
+        cpu_max: file("cpu.max"),
+        cpuset_cpus_effective: file("cpuset.cpus.effective"),
+        pids_max: file("pids.max"),
+        writable: Some(may_write(&dir) && may_write(&dir.join("cgroup.subtree_control"))),
+        cgroup_path,
+        dir,
+    }
+}
+
+/// Asks the kernel whether this process may write `path`; writes nothing.
+fn may_write(path: &Path) -> bool {
+    rustix::fs::access(path, rustix::fs::Access::WRITE_OK).is_ok()
+}
+
+fn read(path: &Path) -> FileText {
+    match fs::read_to_string(path) {
+        Ok(text) => FileText::Text(text),
+        Err(error) if error.kind() == ErrorKind::NotFound => FileText::Missing,
+        Err(_) => FileText::Unreadable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ark_core::limits::{BoundaryKind, CgroupState, Enforcer, Knob, Level, Reading};
+    use std::os::unix::fs::PermissionsExt;
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    struct Tree(tempfile::TempDir);
+
+    impl Tree {
+        fn new(mem_kib: u64, cores: usize, flags: &str, membership: &str) -> Self {
+            let tree = Self(tempfile::tempdir().unwrap());
+            let cpuinfo: String = (0..cores)
+                .map(|index| format!("processor\t: {index}\nflags\t\t: {flags}\n\n"))
+                .collect();
+            tree.write("proc/cpuinfo", &cpuinfo);
+            tree.write("proc/meminfo", &format!("MemTotal:       {mem_kib} kB\n"));
+            tree.write("proc/self/cgroup", membership);
+            tree
+        }
+
+        fn write(&self, relative: &str, text: &str) {
+            let path = self.0.path().join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+
+        /// One cgroup level with the given files (name, contents).
+        fn level(&self, cgroup: &str, files: &[(&str, &str)]) {
+            let dir = format!("sys/fs/cgroup{cgroup}");
+            for (name, text) in files {
+                self.write(&format!("{dir}/{name}"), text);
+            }
+            self.write(&format!("{dir}/cgroup.subtree_control"), "");
+        }
+
+        fn sense(&self, env: &dyn Fn(&str) -> Option<OsString>) -> LimitChain {
+            sense_with(&Probe {
+                root: self.0.path(),
+                env,
+                parallelism: Some(1),
+            })
+        }
+    }
+
+    fn no_env(_: &str) -> Option<OsString> {
+        None
+    }
+
+    const UNLIMITED: &[(&str, &str)] = &[
+        ("cgroup.controllers", "cpu memory pids\n"),
+        ("memory.max", "max\n"),
+        ("memory.high", "max\n"),
+        ("cpu.max", "max 100000\n"),
+        ("pids.max", "max\n"),
+    ];
+
+    #[test]
+    fn bare_metal_user_scope_in_the_hybrid_layout_reads_the_process_own_leaf() {
+        let leaf = "/user.slice/user-1000.slice/user@1000.service/app.slice/vte.scope";
+        let tree = Tree::new(
+            32 * 1024 * 1024,
+            8,
+            "fpu sse",
+            &format!("1:net_cls:/\n0::{leaf}\n"),
+        );
+        tree.level(
+            "",
+            &[
+                ("cgroup.controllers", "cpuset cpu io memory pids\n"),
+                ("cpuset.cpus.effective", "0-7\n"),
+            ],
+        );
+        tree.level("/user.slice", UNLIMITED);
+        tree.level(
+            "/user.slice/user-1000.slice",
+            &[("pids.max", "82367\n"), UNLIMITED[0], UNLIMITED[1]],
+        );
+        tree.level("/user.slice/user-1000.slice/user@1000.service", UNLIMITED);
+        tree.level(
+            "/user.slice/user-1000.slice/user@1000.service/app.slice",
+            UNLIMITED,
+        );
+        tree.level(
+            leaf,
+            &[
+                ("cgroup.controllers", "memory pids\n"),
+                ("memory.max", "max\n"),
+                ("memory.high", "max\n"),
+                ("pids.max", "37439\n"),
+            ],
+        );
+        let chain = tree.sense(&no_env);
+        assert!(matches!(chain.cgroup, CgroupState::Unified { .. }));
+        assert_eq!(chain.boundaries.len(), 5);
+        assert_eq!(chain.boundaries[0].kind, BoundaryKind::ServiceManagerScope);
+        assert!(chain.boundaries[0].source.ends_with("vte.scope"));
+        assert_eq!(chain.boundaries[0].cpu_quota_millis, Reading::NoLimit);
+        assert!(chain.leaf_writable(), "the fixture leaf is ours to write");
+        assert_eq!(chain.governing.memory.unwrap().value, 32 * GIB);
+        assert_eq!(chain.governing.memory.unwrap().at, Level::Machine);
+        assert_eq!(chain.governing.cpu_millis.unwrap().value, 8000);
+        let pids = chain.governing.pids.unwrap();
+        assert_eq!(
+            (pids.value, pids.enforcer),
+            (37439, Enforcer::ServiceManager)
+        );
+    }
+
+    #[test]
+    fn a_cluster_workload_leaf_governs_memory_and_the_host_stays_hard() {
+        let workload = "/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-podab.slice";
+        let leaf = format!("{workload}/cri-containerd-0f3e.scope");
+        let tree = Tree::new(128 * 1024 * 1024, 32, "fpu", &format!("0::{leaf}\n"));
+        tree.level("", &[("cgroup.controllers", "cpuset cpu memory pids\n")]);
+        tree.level("/kubepods.slice", UNLIMITED);
+        tree.level("/kubepods.slice/kubepods-burstable.slice", UNLIMITED);
+        let limit = format!("{}\n", 30 * GIB);
+        let limited = [
+            UNLIMITED[0],
+            ("memory.max", limit.as_str()),
+            UNLIMITED[2],
+            UNLIMITED[3],
+            UNLIMITED[4],
+        ];
+        tree.level(workload, &limited);
+        tree.level(&leaf, &limited);
+        let chain = tree.sense(&no_env);
+        let memory = chain.governing.memory.unwrap();
+        assert_eq!(memory.value, 30 * GIB);
+        assert_eq!(memory.enforcer, Enforcer::ClusterAgent);
+        assert_eq!(chain.hard.memory_bytes, Some(128 * GIB));
+    }
+
+    #[test]
+    fn a_namespaced_container_root_is_read_as_the_leaf() {
+        let tree = Tree::new(64 * 1024 * 1024, 16, "fpu", "0::/\n");
+        let limit = format!("{}\n", 30 * GIB);
+        tree.level(
+            "",
+            &[
+                UNLIMITED[0],
+                ("memory.max", limit.as_str()),
+                UNLIMITED[2],
+                UNLIMITED[3],
+                UNLIMITED[4],
+            ],
+        );
+        let chain = tree
+            .sense(&|name| (name == "KUBERNETES_SERVICE_HOST").then(|| OsString::from("10.0.0.1")));
+        assert_eq!(chain.boundaries.len(), 1);
+        assert_eq!(chain.boundaries[0].kind, BoundaryKind::Container);
+        let memory = chain.governing.memory.unwrap();
+        assert_eq!(
+            (memory.value, memory.enforcer),
+            (30 * GIB, Enforcer::ClusterAgent)
+        );
+        assert!(memory.incomplete);
+    }
+
+    #[test]
+    fn a_narrow_cpuset_and_a_virtual_machine_flag() {
+        let tree = Tree::new(8 * 1024 * 1024, 8, "fpu hypervisor", "0::/pin.slice\n");
+        tree.level("", &[("cgroup.controllers", "cpuset cpu memory pids\n")]);
+        tree.level(
+            "/pin.slice",
+            &[
+                ("cgroup.controllers", "cpuset\n"),
+                ("cpuset.cpus.effective", "2-3\n"),
+            ],
+        );
+        let chain = tree.sense(&no_env);
+        assert_eq!(chain.hard.virtual_machine, Some(true));
+        assert_eq!(
+            chain.boundaries.last().unwrap().kind,
+            BoundaryKind::VirtualMachine
+        );
+        let cpu = chain.governing.cpu_millis.unwrap();
+        assert_eq!((cpu.value, cpu.knob), (2000, Knob::CpusetCpus));
+    }
+
+    #[test]
+    fn cgroup_v1_only_is_said_not_parsed() {
+        let tree = Tree::new(
+            8 * 1024 * 1024,
+            4,
+            "fpu",
+            "4:memory:/user.slice\n3:cpu,cpuacct:/user.slice\n",
+        );
+        let chain = tree.sense(&no_env);
+        assert_eq!(chain.cgroup, CgroupState::V1Only);
+        assert!(chain.boundaries.is_empty());
+        assert!(chain.governing.memory.unwrap().incomplete);
+    }
+
+    #[test]
+    fn a_hybrid_unified_mount_is_found_under_unified() {
+        let tree = Tree::new(8 * 1024 * 1024, 4, "fpu", "4:memory:/x\n0::/x.scope\n");
+        tree.level("/unified", &[("cgroup.controllers", "\n")]);
+        tree.level("/unified/x.scope", &[("cgroup.controllers", "\n")]);
+        let chain = tree.sense(&no_env);
+        assert_eq!(chain.boundaries.len(), 1);
+        assert_eq!(chain.boundaries[0].memory_max, Reading::NoLimit);
+        assert!(
+            chain.governing.memory.unwrap().incomplete,
+            "memory is held by v1"
+        );
+    }
+
+    #[test]
+    fn malformed_and_unreadable_files_are_unknown_not_zero_and_never_panic() {
+        let tree = Tree::new(8 * 1024 * 1024, 4, "fpu", "0::/a.scope\n");
+        tree.level("", &[("cgroup.controllers", "cpu memory pids\n")]);
+        tree.level(
+            "/a.scope",
+            &[
+                ("cgroup.controllers", "cpu memory pids\n"),
+                ("memory.max", "lots\n"),
+                ("memory.high", "max\n"),
+                ("cpu.max", "1 2 3\n"),
+                ("pids.max", "max\n"),
+            ],
+        );
+        let high = tree.0.path().join("sys/fs/cgroup/a.scope/memory.high");
+        fs::set_permissions(&high, fs::Permissions::from_mode(0o000)).unwrap();
+        let chain = tree.sense(&no_env);
+        let leaf = &chain.boundaries[0];
+        assert_eq!(leaf.memory_max, Reading::Unknown);
+        assert_eq!(leaf.cpu_quota_millis, Reading::Unknown);
+        // Root bypasses the mode bits; either way the reading is never a number.
+        assert!(leaf.memory_high.limit().is_none());
+        let memory = chain.governing.memory.unwrap();
+        assert_eq!((memory.value, memory.at), (8 * GIB, Level::Machine));
+        assert!(memory.incomplete);
+
+        let missing = tempfile::tempdir().unwrap();
+        let chain = sense_with(&Probe {
+            root: missing.path(),
+            env: &no_env,
+            parallelism: None,
+        });
+        assert!(matches!(chain.cgroup, CgroupState::Unknown { .. }));
+        assert_eq!(chain.governing.memory, None);
+        assert_eq!(chain.governing.cpu_millis, None);
+    }
+
+    #[test]
+    fn the_running_host_answers_without_panicking() {
+        let chain = sense();
+        assert!(chain.hard.memory_bytes.is_some() || chain.governing.memory.is_none());
+    }
+}
