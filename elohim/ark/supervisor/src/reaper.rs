@@ -279,9 +279,8 @@ mod bounded_reap_tests {
         // SAFETY: plain integers; this test's own child. Never leave it running.
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         let later = reap_within(pid, Duration::from_secs(10));
-        if later.is_none() {
-            let _ = child.wait();
-        }
+        // Reaped above already (its wait then fails harmlessly), or reaped here: never a zombie.
+        let _ = child.wait();
         assert_eq!(reaped, None, "a live child is not reaped");
         assert!(waited < Duration::from_secs(5), "waited {waited:?}");
         assert_eq!(
