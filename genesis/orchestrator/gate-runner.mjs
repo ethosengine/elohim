@@ -1530,11 +1530,11 @@ export function eprObservation({ env = {} } = {}) {
   return {
     path,
     own,
-    collect() {
+    collect(record = path) {
       if (collected) return collected;
       let text;
       try {
-        text = readFileSync(path, 'utf8');
+        text = readFileSync(record, 'utf8');
       } catch (error) {
         collected = { unreadable: `the record could not be read (${error?.code || error?.message || error})` };
       }
@@ -2524,7 +2524,12 @@ export function runProject(project, printOnly, namesOnly, {
       // A stopped Task never falls back to the direct path: the stop ends the gate, not one attempt
       // (it is reported below, once the step-times scratch is cleared).
       answer = ran.tapped?.stopped ? {} : taskAnswer(readTaskStatus(task.status), ran.result.status);
-      collect(resultDir);
+      if (task.nativeRun) {
+        suiteResult = readResult(task.nativeRun);
+        if (resultDir) rmSync(resultDir, { recursive: true, force: true });
+      } else {
+        collect(resultDir);
+      }
       resultDir = null;
       // A Task whose builder reported is decided from that result; the direct path runs only when
       // the Task produced no result at all (it never ran the builder).
@@ -2561,7 +2566,8 @@ export function runProject(project, printOnly, namesOnly, {
     try { rmSync(stepTimesDir, { recursive: true, force: true }); } catch { /* telemetry */ }
   }
   delete childEnv[DEVICE_EPR_READS_ENV];
-  const eprRed = eprObservationRed(project, eprObserved.collect(), {
+  const reads = task?.nativeRun ? join(task.nativeRun, 'reads.jsonl') : eprObserved.path;
+  const eprRed = eprObservationRed(project, eprObserved.collect(reads), {
     material: evidence.material, root, commit: gateCommit, spawn, env,
   });
   const { result, tapped } = ran;

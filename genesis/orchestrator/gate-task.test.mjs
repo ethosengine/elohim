@@ -284,7 +284,11 @@ test('native suite binds the committed checkout to the spec and restores it with
     const run = spawnSync(task.bin, task.argv, { cwd: root, encoding: 'utf8' });
     assert.equal(run.status, 0, run.stdout + run.stderr);
     assert.match(run.stderr, /restored test ran/);
-    assert.equal(readResult(resultDir)?.bytes, 'key');
+    assert.equal(readResult(task.nativeRun)?.bytes, 'key');
+    assert.ok(existsSync(join(task.nativeRun, 'reads.jsonl')));
+    options.childEnv.GATE_SUITE_RESULT = scratch(t);
+    options.childEnv.GATE_DEVICE_EPR_READS = join(scratch(t), 'reads.jsonl');
+    assert.deepEqual(prepareTask(orchestrator, options).derivation, task.derivation);
     assert.ok(taskAnswer(readTaskStatus(task.status), run.status).answered);
   }
   options.evidence.suite = { ...suite, inventory: 'wrong' };

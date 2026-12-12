@@ -65,7 +65,7 @@
 import { spawnSync } from 'node:child_process';
 import { runHcFixture } from './hc-shell-fixture.mjs';
 import {
-  chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
+  chmodSync, closeSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync,
   rmSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -73,7 +73,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   SUITE_DIR, SUITE_EXPECT_ENV, SUITE_LIST, SUITE_RESULT_ENV, blobAt, decodeExpectation, expectationDiffers, verifyViewPackages, copyClosure, copyWorkingTree,
-  dirtyInView, git, gitEnv, linksOutside, writeResult, materialise, packageClosure, suiteInventory, viewMatcher,
+  dirtyInView, git, gitEnv, linksOutside, materializedPaths, writeResult, materialise, packageClosure, suiteInventory, viewMatcher,
 } from './suite-inventory.mjs';
 import { namedEnv, treeEnvelope } from './suite-env.mjs';
 
@@ -260,13 +260,14 @@ export function restoredView(root, view, expected) {
   const suite = loadSuite(readFileSync(join(view, SUITE_LIST), 'utf8'));
   const lock = readFileSync(join(view, 'pnpm-lock.yaml'), 'utf8');
   const verified = verifyViewPackages(view, suite.modules, lock);
-  const files = readdirSync(view, { recursive: true, withFileTypes: true }).filter(entry => !entry.isDirectory()).length;
+  const files = materializedPaths(view).length;
   return { source: 'head', commit: expected.commit, inventory: expected.inventory, dirty: [], files, suite, ...verified, node: process.version };
 }
 
 function runNamed({ spawn = spawnSync, keep = false, only = null, expected = readExpected(), result }) {
   const env = gitEnv();
   const restored = process.env.GATE_ARK_INPUT === ROOT;
+  if (restored) closeSync(openSync(process.env.GATE_DEVICE_EPR_READS, 'a'));
   const base = scratchBase({ env, restored });
   const scratch = mkdtempSync(join(base, 'orchestrator-view-'));
   try {

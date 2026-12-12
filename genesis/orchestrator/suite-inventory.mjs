@@ -430,6 +430,20 @@ export function expectationDiffers(built, expected) {
     .map(field => `${field}: view ${String(built[field]).slice(0, 12)}, key ${String(expected[field]).slice(0, 12)}`);
 }
 
+/** List each leaf once, retaining literal pnpm links without walking their targets. */
+export function materializedPaths(root) {
+  const paths = [];
+  const walk = prefix => {
+    for (const entry of readdirSync(join(root, prefix), { withFileTypes: true })) {
+      const path = join(prefix, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else paths.push(path);
+    }
+  };
+  walk('');
+  return paths.sort();
+}
+
 export function verifyViewPackages(view, modules, lockText) {
   const installed = packageClosure(view, modules);
   checkLockVersions(installed, lockText, { root: view });

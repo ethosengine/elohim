@@ -21,7 +21,7 @@ import {
 import { isAbsolute, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { attestationStep } from './gate-evidence.mjs';
-import { SUITE_LIST, blobAt, copyClosure, git, linksOutside, materialise, packageClosure, suiteInventory, expectationDiffers, verifyViewPackages } from './suite-inventory.mjs';
+import { SUITE_LIST, blobAt, copyClosure, git, linksOutside, materializedPaths, materialise, packageClosure, suiteInventory, expectationDiffers, verifyViewPackages } from './suite-inventory.mjs';
 
 /** The projects a Task runs for when GATE_TASK is unset: the proving gate only. */
 export const TASK_DEFAULT_PROJECTS = ['orchestrator'];
@@ -186,7 +186,12 @@ export function prepareTask(project, {
     files.status = join(run, 'status.jsonl');
     runOptions = ['--run-dir', run];
     taskArgs = ['{input}', ...args.slice(1)];
-    Object.assign(declared, { GATE_ARK_INPUT: '{input}', HOME: '{data_root}/home', PATH: childEnv.PATH });
+    // The child environment is part of the method CID. Bind run-local outputs
+    // to ark templates so random attempt directories never change that CID.
+    Object.assign(declared, {
+      GATE_ARK_INPUT: '{input}', HOME: '{data_root}/home', PATH: childEnv.PATH,
+      GATE_SUITE_RESULT: '{data_root}', GATE_DEVICE_EPR_READS: '{data_root}/reads.jsonl',
+    });
   } else {
     writeFileSync(files.material, evidence.material);
     writeFileSync(files.reuse, JSON.stringify(reuse));
@@ -220,7 +225,8 @@ export function prepareTask(project, {
     ...runOptions,
     ...(device ? ['--device', device] : []),
   ];
-  return { bin: ark.bin, argv, status: files.status, derivation: spec.derivation, dropped };
+  return { bin: ark.bin, argv, status: files.status, derivation: spec.derivation, dropped,
+    ...(native ? { nativeRun: join(dir, 'run') } : {}) };
 }
 
 /** The status lines ark appended, oldest first; an unreadable file is no lines. */
@@ -341,6 +347,7 @@ export function sourceViewCandidate({ root, commit = 'HEAD', ark, deadline, scra
     const checkout = join(scratch, 'checkout');
     mkdirSync(checkout);
     const { files, inventory } = sourceViewFiles({ root, commit: sha, dest: checkout });
+    let paths = files;
     if (suite) {
       const { modules } = JSON.parse(readFileSync(join(checkout, SUITE_LIST), 'utf8'));
       copyClosure(packageClosure(root, modules), checkout, { root });
@@ -349,20 +356,10 @@ export function sourceViewCandidate({ root, commit = 'HEAD', ark, deadline, scra
       const verified = verifyViewPackages(checkout, modules, lock);
       const differences = expectationDiffers({ source: 'head', commit: sha, inventory, ...verified, node: process.version }, suite);
       if (differences.length) throw new Error(differences.join(', '));
-      files.length = 0;
-      // Record pnpm links literally. Recursive readdir can descend through them.
-      const walk = prefix => {
-        for (const entry of readdirSync(join(checkout, prefix), { withFileTypes: true })) {
-          const path = join(prefix, entry.name);
-          if (entry.isDirectory()) walk(path);
-          else files.push(path);
-        }
-      };
-      walk('');
-      files.sort();
+      paths = materializedPaths(checkout);
     }
     const list = join(scratch, 'files.json');
-    writeFileSync(list, JSON.stringify(files));
+    writeFileSync(list, JSON.stringify(paths));
     const timeout = Math.max(1000, (deadline ?? Date.now() + SOURCE_VIEW_BUDGET_MS) - Date.now());
     const made = spawn(ark, ['task', 'source-root', '--checkout', checkout, '--files', list, '--store', join(scratch, 'store')],
       { encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 });
@@ -372,7 +369,7 @@ export function sourceViewCandidate({ root, commit = 'HEAD', ark, deadline, scra
     const printed = JSON.parse(made.stdout);
     if (typeof printed?.projected !== 'string') throw new Error('ark task source-root printed no projected root');
     if (suite && printed.captured !== printed.projected) throw new Error('native suite requires the whole captured tree');
-    return { commit: sha, candidate: printed.projected, files: files.length };
+    return { commit: sha, candidate: printed.projected, files: paths.length };
   } finally {
     // A scratch handed in by the parent holds the parent's output files; the parent removes it.
     if (owned) rmSync(scratch, { recursive: true, force: true });
