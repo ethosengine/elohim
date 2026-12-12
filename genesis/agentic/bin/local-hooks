@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Install the hook sets one workspace declares into its own untracked .claude/settings.local.json.
+
+The shared .claude/settings.json carries only hooks every device needs. A guard that protects one
+host (shem's Che container: its memory limit, I/O budget and /projects volume) is declared as a set
+in genesis/agentic/bin/local-hooks.json and installed only where the workspace asks for it.
+
+  local-hooks install [SET...] [--root DIR]   SETs default to $ELOHIM_LOCAL_HOOKS (comma-separated);
+                                              none named installs nothing and removes stale entries
+  local-hooks show [--root DIR]               the sets declared and which are installed here
+
+Idempotent: every entry this tool owns is marked "localHooksSet": <set>, so a re-run replaces its
+own entries and never touches anything else in settings.local.json (permissions, other hooks).
+"""
+import json
+import os
+import sys
+
+MARK = "localHooksSet"
+HERE = os.path.dirname(os.path.realpath(__file__))
+DECL = os.path.join(HERE, "local-hooks.json")
+
+
+def parse(argv):
+    """(root, set names) from `local-hooks <cmd> [SET...] [--root DIR]`."""
+    root, names, rest = None, [], argv[2:]
+    while rest:
+        a = rest.pop(0)
+        if a == "--root" and rest:
+            root = rest.pop(0)
+        elif not a.startswith("--"):
+            names.append(a)
+    root = root or os.environ.get("CLAUDE_PROJECT_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+    return root, names
+
+
+def load_sets():
+    with open(DECL) as f:
+        return json.load(f)["sets"]
+
+
+def requested(names):
+    return names or [n.strip() for n in os.environ.get("ELOHIM_LOCAL_HOOKS", "").split(",") if n.strip()]
+
+
+def strip_owned(settings):
+    """Remove every hook entry this tool wrote; drop groups and events left empty."""
+    hooks = settings.get("hooks") or {}
+    for event in list(hooks):
+        groups = []
+        for g in hooks[event]:
+            kept = [h for h in g.get("hooks", []) if MARK not in h]
+            if kept:
+                groups.append({**g, "hooks": kept})
+        if groups:
+            hooks[event] = groups
+        else:
+            del hooks[event]
+    if hooks:
+        settings["hooks"] = hooks
+    else:
+        settings.pop("hooks", None)
+    return settings
+
+
+def add_set(settings, name, decl):
+    hooks = settings.setdefault("hooks", {})
+    for key, entries in decl["hooks"].items():
+        event, _, matcher = key.partition(":")
+        group = {"hooks": [{**e, MARK: name} for e in entries]}
+        if matcher:
+            group = {"matcher": matcher, **group}
+        hooks.setdefault(event, []).append(group)
+    return settings
+
+
+def install(argv):
+    root, names = parse(argv)
+    sets = load_sets()
+    names = requested(names)
+    unknown = [n for n in names if n not in sets]
+    if unknown:
+        print(f"local-hooks: unknown set(s) {', '.join(unknown)}; declared: {', '.join(sorted(sets))}", file=sys.stderr)
+        return 2
+    path = os.path.join(root, ".claude", "settings.local.json")
+    try:
+        with open(path) as f:
+            settings = json.load(f)
+    except FileNotFoundError:
+        settings = {}
+    settings = strip_owned(settings)
+    for n in names:
+        settings = add_set(settings, n, sets[n])
+    if not settings and not os.path.exists(path):
+        print("local-hooks: no set requested; nothing installed")
+        return 0
+    tmp = f"{path}.{os.getpid()}.tmp"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(tmp, "w") as f:
+        json.dump(settings, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+    print(f"local-hooks: {path}: " + (f"installed {', '.join(names)}" if names else "no set requested; removed this tool's entries"))
+    return 0
+
+
+def show(argv):
+    root, _ = parse(argv)
+    path = os.path.join(root, ".claude", "settings.local.json")
+    try:
+        with open(path) as f:
+            settings = json.load(f)
+    except FileNotFoundError:
+        settings = {}
+    have = {h[MARK] for gs in (settings.get("hooks") or {}).values() for g in gs for h in g.get("hooks", []) if MARK in h}
+    for name, decl in sorted(load_sets().items()):
+        print(f"{name}: {'installed' if name in have else 'not installed'} — {decl.get('why', '')}")
+    return 0
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "show"
+    if cmd == "install":
+        return install(argv)
+    if cmd == "show":
+        return show(argv)
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

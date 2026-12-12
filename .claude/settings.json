@@ -5,12 +5,6 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/durability-guard.py\"",
-            "timeout": 10,
-            "statusMessage": "Session durability guard..."
-          },
-          {
-            "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/load-project-context.py\"",
             "timeout": 8
           },
@@ -34,9 +28,9 @@
           },
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/ram-guard.py\" --event session",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/berth-session.py\" --event session",
             "timeout": 10,
-            "statusMessage": "RAM guard (workspace memory limit)..."
+            "statusMessage": "Mooring this session on the berth..."
           },
           {
             "type": "command",
@@ -145,7 +139,7 @@
           },
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/ram-guard.py\" --event prompt",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/berth-session.py\" --event prompt",
             "timeout": 5
           },
           {
@@ -212,11 +206,6 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/cargo-disk-guard.py\"",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/ram-guard.py\" --event pretool",
             "timeout": 5
           },
           {
@@ -443,11 +432,6 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/deprecation-sentinel.py\"",
-            "timeout": 5
-          },
-          {
-            "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/ram-guard.py\" --event posttool",
             "timeout": 5
           }
         ]

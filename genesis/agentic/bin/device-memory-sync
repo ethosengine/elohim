@@ -15,8 +15,10 @@
 # mid-session if the fold should see the entry before the next start.
 set -euo pipefail
 
-ROOT="${EPR_ROOT:-/projects/elohim}"
-CONFIG_DIR="${CLAUDE_CONFIG_DIR:-/projects/.claude-config}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The checkout this script belongs to, and Claude Code's own config dir (its default is ~/.claude).
+ROOT="${EPR_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}"
+CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 # The harness names the project dir by its path with `/` → `-`.
 SLUG="$(printf '%s' "$ROOT" | tr '/' '-')"
 SRC="$CONFIG_DIR/projects/$SLUG/memory"

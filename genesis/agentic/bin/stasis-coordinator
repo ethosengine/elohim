@@ -327,11 +327,30 @@ def budget_state(used, limits, costs=()):
     return unknown, exhausted
 
 
+def _layout():
+    """genesis/agentic/bin/device_layout.py, loaded by path."""
+    spec = importlib.util.spec_from_file_location('device_layout', Path(__file__).resolve().parent / 'device_layout.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def default_store():
+    """CLAUDE_CONFIG_DIR/stasis-coordinator where that is set (the Che workspace), else the device
+    layout's state dir; never a guessed host path."""
+    if os.environ.get('CLAUDE_CONFIG_DIR'):
+        return Path(os.environ['CLAUDE_CONFIG_DIR']) / 'stasis-coordinator'
+    state = _layout().field('stateDir')
+    if not state:
+        raise SystemExit('stasis-coordinator: no state directory: set STASIS_COORDINATOR_DIR or '
+                         'CLAUDE_CONFIG_DIR, or put an epr that answers `epr device layout show --json` on PATH')
+    return Path(state) / 'stasis-coordinator'
+
+
 class Coordinator:
     def __init__(self, args):
         self.args = args
-        self.store = Path(os.environ.get('STASIS_COORDINATOR_DIR',
-                                         '/projects/.claude-config/stasis-coordinator'))
+        self.store = Path(os.environ.get('STASIS_COORDINATOR_DIR') or default_store())
         self.stop = threading.Event()
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.future = None
@@ -370,8 +389,9 @@ class Coordinator:
         return status if state == 'live' else None
 
     def sessions(self):
+        main = Path(_layout().main_checkout(str(REPO)))
         repos = [Path(p).resolve() for p in self.args.repo] if self.args.repo else [
-            Path('/projects/elohim'), *sorted(Path('/projects/elohim/.worktrees').glob('*'))]
+            main, *sorted((main / '.worktrees').glob('*'))]
         override = os.environ.get('STASIS_JOURNAL_ROOT')
         roots = [(repos[0], Path(override).resolve())] if override else [
             (repo, repo / '.eprfs/status/stasis') for repo in repos]

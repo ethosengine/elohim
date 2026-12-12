@@ -2,7 +2,10 @@
 """
 RAM Guard hook — the agent-facing half of genesis/agentic/bin/ram-guard.
 
-Events (registered in .claude/settings.json):
+Installed only where a workspace asks for it: genesis/agentic/bin/local-hooks writes its
+registration into that checkout's untracked .claude/settings.local.json (shem's devfile does).
+
+Events:
   --event session   SessionStart: ensure the daemon is running (idempotent `ram-guard start`)
                     and land one status line via the hookSpecificOutput JSON wrapper.
   --event prompt    UserPromptSubmit: plain stdout reaches model context. Prints a RAM-GUARD
@@ -42,14 +45,13 @@ import re
 import shlex
 import subprocess
 import sys
-import threading
 import time
 
 PROJECT_DIR = os.environ.get("CLAUDE_PROJECT_DIR", "/projects/elohim")
 HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
 DAEMON = os.path.join(PROJECT_DIR, "genesis", "agentic", "bin", "ram-guard")
 STALE_SECONDS = 30  # the daemon writes state every poll (2s); 30s of silence = not running
-HOOK_TIMEOUT_S = 10  # the SessionStart hook timeout registered in .claude/settings.json; keep in step
+HOOK_TIMEOUT_S = 10  # the SessionStart timeout local-hooks registers; keep in step
 SESSION_DEADLINE_S = 8.0  # whole SessionStart subprocess budget; must stay under HOOK_TIMEOUT_S
 STEP_TIMEOUT_S = 6  # ceiling for any one subprocess; the remaining deadline caps it further
 MIN_STEP_S = 0.2  # below this much remaining time a step is skipped, not started
@@ -397,135 +399,31 @@ def ensure_daemon(budget=None, run=None):
 
 
 IO_GUARD = os.path.join(PROJECT_DIR, "genesis", "agentic", "bin", "io-guard")
-BERTH = os.path.join(PROJECT_DIR, "genesis", "agentic", "bin", "berth")
-
-
-_SESSION_MOD = None
-
-
-def _session_identity():
-    """Use the stdlib shim directly: the timer path must never spawn epr."""
-    global _SESSION_MOD
-    if _SESSION_MOD is None:
-        _SESSION_MOD = _load(os.path.join(HOOK_DIR, "..", "scripts", "_lib", "session.py"), "ram_guard_session")
-    return _SESSION_MOD.resolve_fallback()
-
-
-def owner_pid():
-    """The registered runtime owner, or the direct parent when it cannot be observed."""
-    return _session_identity().get("ownerPid") or os.getppid()
 
 
 def session_key(data):
-    """The hook event's explicit session wins; otherwise use shared runtime attribution."""
-    return _session_identity().get("session") or "default"
-
-
-_BERTH_MOD = None
-
-
-def _berth():
-    """berth's own implementation, loaded in-process (no subprocess on the prompt path): the mooring
-    heartbeat is one locked, atomically-published read-modify-write shared with every claimant."""
-    global _BERTH_MOD
-    if _BERTH_MOD is None:
-        _BERTH_MOD = _load(BERTH, "berth_for_ram_guard")
-    return _BERTH_MOD
-
-
-def berth_touch(session, wait_s=2.0):
-    """Heartbeat through Berth's native owner/lifecycle guard and atomic berth writer.
-    A replacement owner cannot refresh a reused session's mooring or its leases.
-    Refusal is best-effort for the hook, but never bypasses the mutation guard.
-
-    The touch takes Berth's store lock (a blocking flock), which another writer — a claim, a
-    pre-push landing phase, an inbox poll — may hold; waiting on it delayed the prompt past this
-    hook's 5 s budget (UserPromptSubmit timed out at 5017 ms during a landing, 2026-11-15). It
-    stays in-process, because a detached child loses the session's process ancestry and Berth
-    then refuses it, and waits at most `wait_s`: on a held lock this one heartbeat is skipped and
-    the next prompt's touch refreshes the mooring. Berth publishes moorings atomically, so an
-    abandoned attempt never leaves a half-written mooring.
-    """
-    def touch():
-        try:
-            _berth().Berth().touch(session or "default", pid=owner_pid())
-        except Exception:
-            pass
-
-    worker = threading.Thread(target=touch, name="berth-touch", daemon=True)
-    worker.start()
-    worker.join(wait_s)
-
-
-def berth_overrun_check():
-    """Hand the mesh lease to `berth overrun-check` only when it is held past its ttl and its pain is
-    not yet on the record (emitted/<holder>-<claimed_at>): nothing overrun costs one small file read
-    and no subprocess. The check itself runs detached so an `epr` emit never delays the prompt."""
+    """Shared runtime attribution (the stdlib shim; the hook path never spawns epr)."""
     try:
-        bdir = os.environ.get("BERTH_DIR") or os.path.join(os.environ.get("CLAUDE_CONFIG_DIR", "/projects/.claude-config"), "berth")
-        with open(os.path.join(bdir, "leases.json")) as f:
-            lease = (json.load(f) or {}).get("mesh")
-        if not isinstance(lease, dict) or lease.get("claimed_at") is None or not lease.get("ttl_s"):
-            return
-        if time.time() - lease["claimed_at"] <= lease["ttl_s"]:
-            return
-        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(lease.get("holder")))
-        if os.path.exists(os.path.join(bdir, "emitted", f"{safe}-{lease['claimed_at']}")):
-            return
-        subprocess.Popen([sys.executable, BERTH, "overrun-check", "mesh"], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        mod = _load(os.path.join(HOOK_DIR, "..", "scripts", "_lib", "session.py"), "ram_guard_session")
+        return mod.resolve_fallback().get("session") or "default"
     except Exception:
-        pass
+        return "default"
 
 
-def io_guard_and_berth_lines(session, budget=None, run=None):
-    """SessionStart: ensure io-guard (sibling daemon, write budget) and moor this session on the berth
-    so the workspace knows who is here. Model/lab are unknown to a hook — the agent completes its own
-    mooring with `berth moor --model <id> --lab <vendor> --task '<lane>'`.
-
-    Every subprocess gets the time that remains of one overall `budget` (SESSION_DEADLINE_S, under
-    HOOK_TIMEOUT_S), so a slow first step shortens the later ones. A step the
-    deadline leaves no room for is skipped, and one line names what was skipped."""
+def io_guard_lines(budget=None, run=None):
+    """SessionStart: ensure io-guard (sibling daemon, write budget) within what remains of `budget`.
+    Berth mooring is not here: every device runs it from .claude/hooks/berth-session.py."""
     run = run or subprocess.run
     budget = budget or Budget()
-    out = []
-    skipped = []
     try:
         _run_step(budget, run, [sys.executable, IO_GUARD, "start"])
         r = _run_step(budget, run, [sys.executable, IO_GUARD, "status", "--brief"])
-        out.append((r.stdout or r.stderr).strip() or "IO-GUARD: no status")
+        return (r.stdout or r.stderr).strip() or "IO-GUARD: no status"
     except DeadlineSkipped:
-        skipped.append("io-guard")
+        return (f"SESSION-START: skipped io-guard — the {budget.total:g}s deadline was spent "
+                f"(hook timeout {HOOK_TIMEOUT_S}s, .claude/settings.local.json); run it by hand if needed")
     except Exception as e:
-        out.append(f"IO-GUARD: unavailable ({_reason(e)})")
-    try:
-        r = _run_step(budget, run, [sys.executable, BERTH, "moor", "--session", session, "--runtime", "claude-code",
-                                    "--principal", os.environ.get("USER_EMAIL") or os.environ.get("USER") or "operator",
-                                    "--pid", str(owner_pid())])
-        if r.returncode:
-            raise RuntimeError(f"moor exited {r.returncode}")
-        held = None
-        try:
-            r = _run_step(budget, run, [sys.executable, BERTH, "status"])
-            st = (r.stdout or "").strip().splitlines()
-            held = [l.strip() for l in st if " held by " in l or "/" in l.split()[1:2]]
-        except DeadlineSkipped:
-            skipped.append("berth status")
-        lease_note = (" · leases: unknown (berth status skipped)" if held is None
-                      else " · leases: " + "; ".join(held) if held else " · no leases held")
-        out.append(f"BERTH: moored as {session} (claude-code; complete it: `berth moor --model <id> --lab <vendor> --task '<lane>'`)"
-                   + lease_note
-                   + " · claim before mesh/cargo/disk-heavy work: `berth claim <resource>`; `berth status|ledger`")
-        out.append(f"Arm a background wake before the first long wait: `berth inbox --session {session} --reader main --wait`; re-arm it after each wake.")
-        out.append(f"Once work is named: `berth moor --session {session} --writes <globs> --task <text>`; run `berth holds <paths>` before the first write.")
-    except DeadlineSkipped:
-        skipped.append("berth moor/status")
-    except Exception as e:
-        out.append(f"BERTH: unavailable ({_reason(e)})")
-    if skipped:
-        out.append(f"SESSION-START: skipped {', '.join(skipped)} — the {budget.total:g}s deadline was spent "
-                   f"(hook timeout {HOOK_TIMEOUT_S}s, .claude/settings.json); run them by hand if needed")
-    return "\n".join(out)
+        return f"IO-GUARD: unavailable ({_reason(e)})"
 
 
 def main(argv):
@@ -549,13 +447,11 @@ def main(argv):
             line = (f"RAM-GUARD {state['level'].upper()}: {_pressure_line(state)} · memory.oom.group={state.get('oom_group')} "
                     f"memory.high={state.get('memory_high')} · sheds compile trees at high, the full ladder at hard; "
                     f"`genesis/agentic/bin/ram-guard status|plan`")
-        line += "\n" + io_guard_and_berth_lines(session, budget)
+        line += "\n" + io_guard_lines(budget)
         _emit("SessionStart", line)
         return
 
     if event == "prompt":
-        berth_touch(session)
-        berth_overrun_check()
         text = prompt_banner(read_state(d), d, session)
         if text:
             print(text)  # UserPromptSubmit: plain stdout lands in context

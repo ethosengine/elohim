@@ -423,6 +423,17 @@ commands:
         # Claude Code's per-workspace auto-memory → .claude/memory/device/ (gitignored) so the
         # device's own fold indexes it and nothing tracked ever carries it.
         bash genesis/agentic/bin/device-memory-sync || true
+  - id: setup-local-hooks
+    exec:
+      component: tools
+      workingDir: /projects/elohim
+      commandLine: |
+        # Hooks that protect one workspace (not every device) live in that checkout's untracked
+        # .claude/settings.local.json. A workspace names its sets in ELOHIM_LOCAL_HOOKS (shem's
+        # devfile_x86_v2.yaml: che-guards = ram-guard, io-guard, durability-guard); unset installs
+        # nothing. Idempotent: it rewrites only the entries it owns. Declared sets:
+        # genesis/agentic/bin/local-hooks.json.
+        python3 genesis/agentic/bin/local-hooks install || true
   - id: setup-editor-watcher
     exec:
       component: tools
@@ -466,5 +477,6 @@ events:
     - setup-claude-mcp
     - setup-embed-model
     - setup-device-memory
+    - setup-local-hooks
     - setup-editor-watcher
  #   - setup-mempalace

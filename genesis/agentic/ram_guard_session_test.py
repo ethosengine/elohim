@@ -1,4 +1,4 @@
-"""RAM hook attribution delegates to the stdlib shim without starting the evaluator."""
+"""Berth session hook attribution delegates to the stdlib shim without starting the evaluator."""
 import importlib.util
 from pathlib import Path
 import time
@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('ram_hook', ROOT / '.claude/hooks/ram-guard.py')
+spec = importlib.util.spec_from_file_location('berth_session_hook', ROOT / '.claude/hooks/berth-session.py')
 hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
 

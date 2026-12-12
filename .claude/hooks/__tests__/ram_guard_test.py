@@ -227,19 +227,16 @@ class Deadline(unittest.TestCase):
         c = FakeClock()
         seen = []
         b = rg.Budget(8.0, clock=c)
-        out = rg.io_guard_and_berth_lines("s", b, run=self.runner(c, [4, 2, 1, 1], seen))
-        self.assertEqual([round(t, 3) for _, _, t in seen], [6, 4.0, 2.0, 1.0])
-        self.assertNotIn("skipped", out)
+        out = rg.io_guard_lines(b, run=self.runner(c, [4, 2], seen))
+        self.assertEqual([round(t, 3) for _, _, t in seen], [6, 4.0])
+        self.assertEqual(out, "ok")
 
-    def test_total_never_exceeds_deadline_and_skip_is_named(self):
+    def test_timeout_is_named_without_argv(self):
         c = FakeClock()
         seen = []
         b = rg.Budget(8.0, clock=c)
-        # io-guard start times out at 6s; berth moor gets the 2s that remain and times out too
-        out = rg.io_guard_and_berth_lines("s", b, run=self.runner(c, [None, None], seen))
+        out = rg.io_guard_lines(b, run=self.runner(c, [None], seen))
         self.assertLessEqual(c.t - 100.0, 8.0 + 1e-9)
-        self.assertEqual([round(t, 3) for _, _, t in seen], [6, 2.0])
-        self.assertIn("BERTH: unavailable (timed out after 2.0s)", out)
         self.assertIn("IO-GUARD: unavailable (timed out after 6.0s)", out)
         self.assertNotIn("TimeoutExpired", out)
         self.assertNotIn("['", out)  # no argv repr
@@ -249,22 +246,15 @@ class Deadline(unittest.TestCase):
         b = rg.Budget(8.0, clock=c)
         c.t += 7.95
         seen = []
-        out = rg.io_guard_and_berth_lines("s", b, run=self.runner(c, [], seen))
+        out = rg.io_guard_lines(b, run=self.runner(c, [], seen))
         self.assertEqual(seen, [])
-        self.assertIn("SESSION-START: skipped io-guard, berth moor/status", out)
-
-    def test_status_skipped_keeps_moored_line_and_names_only_status(self):
-        c = FakeClock()
-        b = rg.Budget(8.0, clock=c)
-        seen = []
-        # 3 + 2.9 + 2.0 leaves 0.1s, under MIN_STEP_S: moor ran, status is skipped
-        out = rg.io_guard_and_berth_lines("s", b, run=self.runner(c, [3, 2.9, 2.0], seen))
-        self.assertIn("BERTH: moored as s", out)
-        self.assertIn("berth status skipped", out)
-        self.assertIn("berth inbox --session s", out)
-        self.assertIn("SESSION-START: skipped berth status ", out)
-        self.assertNotIn("io-guard,", out)
+        self.assertIn("SESSION-START: skipped io-guard", out)
         self.assertIn(f"{rg.HOOK_TIMEOUT_S}s", out)
+
+    def test_hook_carries_no_berth_mooring(self):
+        """Berth mooring belongs to every device (berth-session.py); this hook is one workspace's."""
+        self.assertFalse(hasattr(rg, "berth_touch"))
+        self.assertFalse(hasattr(rg, "BERTH"))
 
     def test_ensure_daemon_respects_budget(self):
         c = FakeClock()
