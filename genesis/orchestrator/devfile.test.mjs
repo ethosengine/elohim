@@ -18,11 +18,22 @@ function scratch(t) {
   return dir;
 }
 
+// A child's env is merged into the base's by name. A child may add a name that is its own
+// workspace's fact (which local hook sets this container installs); it never restates or
+// replaces a name the base declares, so the tools environment stays the base's.
+const CHILD_ENV = {
+  'devfile.yaml': [],
+  'devfile_x86_v2.yaml': [{ name: 'ELOHIM_LOCAL_HOOKS', value: 'che-guards' }],
+};
+
 test('both workspace children inherit the tools environment and commands', () => {
+  const baseNames = new Set(base.components.find(item => item.name === 'tools').container.env.map(({ name }) => name));
   for (const file of ['devfile.yaml', 'devfile_x86_v2.yaml']) {
     const child = read(file);
     assert.match(child.parent.uri, /\/dev\/devfile\.base\.yaml$/);
-    assert.equal(child.parent.components?.find(item => item.name === 'tools')?.container.env, undefined);
+    const added = child.parent.components?.find(item => item.name === 'tools')?.container.env ?? [];
+    assert.deepEqual(added, CHILD_ENV[file], `${file} adds only its declared workspace names`);
+    for (const { name } of added) assert.ok(!baseNames.has(name), `${file} must not replace the base's ${name}`);
     assert.equal(child.parent.commands, undefined);
     assert.equal(child.commands, undefined);
     assert.equal(child.events, undefined);
