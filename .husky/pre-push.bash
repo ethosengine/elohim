@@ -2650,9 +2650,9 @@ done
 PROJECTS=$ORDINARY
 # Trim leading space
 PROJECTS=$(echo "$PROJECTS" | sed 's/^ //')
-prepare_landing_intent "$PROJECTS"
 attested_decide
 attested_pins_gated
+prepare_landing_intent "$PROJECTS"
 
 unset GATE_RUST_STYLE_SHADOW_REPORT
 if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 && -n "$GATE_COMMIT" ]] && command -v node >/dev/null 2>&1; then
