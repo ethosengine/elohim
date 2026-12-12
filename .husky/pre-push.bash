@@ -1657,6 +1657,7 @@ handover_finish() {
 hook_pass() {
   attested_decide
   attested_pins_gated
+  [ -z "$PUSH_IS_HANDOVER" ] || handover_finish
   # The local raise stays private. Announce only the complete checked candidate,
   # before a sibling can receive its settlement and before taking the lease.
   if [ -n "${LANDING_OWN_CHANGE:-}" ] && [ "${GATE_LOOP_OUTCOME:-}" = gates-passed ] &&
@@ -1666,7 +1667,6 @@ hook_pass() {
       --change "$LANDING_OWN_CHANGE" --projects "$PROJECTS" >&2 ||
       echo "[pre-push] could not announce the checked intent to siblings" >&2
   fi
-  [ -z "$PUSH_IS_HANDOVER" ] || handover_finish
   [ -n "$BERTH_TARGETS" ] || { stop_point; exit 0; }
   local line local_sha remote_ref remote_sha target rc
   PHASE_L_STARTED=1

@@ -2805,10 +2805,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-12 (F3, sibling settlement). With two isolated bare remotes at one prior and both fixture devices overriding, each device received the other landing but lacked the checked intent needed to join it. Announcing the verified candidate after the full selected checks and before claiming the lane preserved both commits on both devices across two daemon restarts. This measures signed channel observations only. A signed peer head with an expected prior and a mirror that stops at a fork remain open. The f3-interrupt worktree holds `genesis/a2o/reports/recovery/f3-moved/{before-verify/split-run.log,split-run.log,verified-all.log,verify-final.log}` (17 scenarios, 187 steps, 56 focused checks). One blind review returned READY with one ambiguity about whether a manually fetched hand-over can participate in a chain. The sibling scenario verifies the record without fetching the commit.
-    evidence-fingerprint: sha256:57aecd5438626cb9
-    evidence-bytes: 103047
-    evidence-entries: 105
+      DELTA 2026-12-12 (F3, hand-over order). The pre-push submodule test caught verification between the attested pin check and hand-over completion. Moving verification after the hand-over kept the original order and the checked sibling landing. In f3-interrupt, 126 checks and 13 sibling steps passed in `genesis/a2o/reports/recovery/f3-moved/after-hand-over{,-unit}.log`. In the same directory split-mirror.log shows the fixture held its mirror until the merge contained both observed tips, then fast-forwarded under the expected prior. Brit wrote a merge tree only, so Git created the two-parent fixture commit. The predict-{ordinary,withdrawn,conflict} probes ran once on a matching tree and twice after withdrawal or a combined failure. These isolated probes leave automatic chain selection and the signed peer head open.
+    evidence-fingerprint: sha256:65154e328ad5e5b4
+    evidence-bytes: 103871
+    evidence-entries: 106
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
