@@ -409,10 +409,14 @@ pub enum MountRoot {
 
 /// Find the cgroup2 entry of `/proc/self/mountinfo` mounted at `mount_point` and say what its root
 /// is. Fields: id, parent, major:minor, root, mount point, options, optional fields, `-`, fstype.
+///
+/// When mounts are stacked at the same point, the kernel lists them in mount order and the last
+/// one is the one visible there, so the last matching entry answers.
 pub fn parse_mount_root(mountinfo: &FileText, mount_point: &str) -> MountRoot {
     let FileText::Text(text) = mountinfo else {
         return MountRoot::Unknown;
     };
+    let mut visible = MountRoot::Unknown;
     for line in text.lines() {
         let Some((head, tail)) = line.split_once(" - ") else {
             continue;
@@ -427,13 +431,13 @@ pub fn parse_mount_root(mountinfo: &FileText, mount_point: &str) -> MountRoot {
         if point != mount_point {
             continue;
         }
-        return if root == "/" {
+        visible = if root == "/" {
             MountRoot::Whole
         } else {
             MountRoot::Subtree
         };
     }
-    MountRoot::Unknown
+    visible
 }
 
 /// What a reader saw of the cgroup hierarchy.
@@ -1527,6 +1531,27 @@ mod tests {
         assert_eq!(
             parse_mount_root(&text("garbage\n"), "/sys/fs/cgroup"),
             MountRoot::Unknown
+        );
+    }
+
+    #[test]
+    fn stacked_cgroup2_mounts_at_one_point_read_the_last_the_visible_one() {
+        // A whole-tree mount, then a subtree mounted over it at the same point: the later entry
+        // is the one a path under the mount point reaches.
+        let stacked = "30 22 0:26 / /sys/fs/cgroup rw,nosuid - cgroup2 cgroup2 rw\n\
+                       1500 30 0:26 /system.slice/docker-ab12.scope /sys/fs/cgroup \
+                       rw,nosuid - cgroup2 cgroup rw\n";
+        assert_eq!(
+            parse_mount_root(&text(stacked), "/sys/fs/cgroup"),
+            MountRoot::Subtree
+        );
+        // The other order: the visible mount is whole.
+        let restacked = "1500 30 0:26 /system.slice/docker-ab12.scope /sys/fs/cgroup \
+                         rw,nosuid - cgroup2 cgroup rw\n\
+                         1600 1500 0:26 / /sys/fs/cgroup rw,nosuid - cgroup2 cgroup2 rw\n";
+        assert_eq!(
+            parse_mount_root(&text(restacked), "/sys/fs/cgroup"),
+            MountRoot::Whole
         );
     }
 
