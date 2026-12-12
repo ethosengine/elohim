@@ -78,8 +78,7 @@ runs in. Never type a tick; the tick guard warns on a tick with no fulfilment be
 
 - The verbs refuse while **any** stations file differs from HEAD: one verb, then commit, then the next.
   The verbs (and `add`, `adopt`) raise the file's `version` themselves. A hand edit that changes the
-  process (an `After:` or `Checks:` paragraph, a requirement tag) must raise `version` by one, or
-  `station check` refuses it.
+  process's shape (an `After:` edge) must raise `version` by one, or `station check` refuses it.
 - They write `Was:`; never edit `Was:` or a `## Retired` line by hand. `epr flow station check
   <base>..<tip>` refuses a file the verbs would not have written.
 - A rename or a reword changes the wording digest, so the station's claims read `stale: revalidate`. A

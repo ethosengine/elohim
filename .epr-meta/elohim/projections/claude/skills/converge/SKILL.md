@@ -95,7 +95,7 @@ with structured edit blocks. Each edit block has form:
   - [ ] Accept  <!-- id: <plan-path>:<edit-id> -->
 
 Edit kinds:
-  station-add — a stage of a habit's process is missing (target = `<habit>/<Name>`; new_item = title and `After:`; cite the source). The proposal carries the `epr flow station add` command; it is not run here.
+  station-add — a stage of a habit's process is missing (target = `<habit>/<Name>`; title = one line; after = comma-separated predecessor names; cite the source; a multi-line title or reason is not printed as a command and is handled by hand). The proposal carries the `epr flow station add` command; it is not run here.
   station-retire — a station is withdrawn or folded into another (target = `<habit>/<name>`; evidence = citation; `--into` where it folds). Never for completed work. The proposal carries the `epr flow station retire` command.
   propose-fulfil — a station's deliverable looks done (target = `<habit>/<name>`; evidence = citation). Handed to the station's claimant: `epr flow fulfill`, then a review by another session (`valueflow-authoring`).
   merge-redundant — sections to collapse (manual review in v1; describe in proposal)

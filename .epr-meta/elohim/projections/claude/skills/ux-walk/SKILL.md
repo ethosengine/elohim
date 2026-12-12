@@ -37,11 +37,10 @@ Tag each finding with ONE heuristic: H1 system status · H2 real-world language 
 **Findings are backlog rows.** Write one row per finding in a backlog file for the walked surface,
 `genesis/data/timeline/backlog/<YYYY-MM-DD>-walk-<view-slug>.md`. A walk file is not a declared row ledger
 (`genesis/data/timeline/backlog/.epr-meta/timeline-backlog.ledgers.md`), so a `#` table there declares no row.
-Declare each finding as a heading `## Row <N> — <one-line title>` (N counts from 1 within the file; no other
-heading form declares a row: `## Row N, delta` and `## Row N detail` add to row N), or as a table whose header's
+Declare each finding as a heading `## Row <N> — <one-line title>` (N counts from 1 within the file; `flow/backlog.rs` is the grammar's authority for the other separators it accepts), or as a table whose header's
 first cell is `Row`, and put the finding's facts under it. `epr flow backlog` then reads the row as the intent
 `backlog:<file-stem>/row-<N>`, its stable head, so never renumber, reuse or delete a row to close it: write its
-outcome in the row. A number declared twice names no row. Order the first walk's rows BLOCKS, then CONFUSES, then POLISH; later
+outcome in the row. Two headings, or two table rows, with one number name no row. Order the first walk's rows BLOCKS, then CONFUSES, then POLISH; later
 walks append.
 
 **The walk doc is the evidence.** `genesis/a2o/walks/<view-slug>.md`, in a flat directory, holds the
@@ -93,8 +92,8 @@ If the harness refuses a subagent's file write, the walker returns each doc's fu
 ## Burn-down: a fixer answers rows with a station
 
 1. Declare the fix as a station under the walked surface's habit (the doc's `habit:`), with `epr flow station
-   add <habit>/<Name> --title <text> [--checks <id,…>]` (the `station-keeping` skill holds the verbs), then
-   claim it (`valueflow-authoring`). One station may answer several rows of the same component.
+   add <habit>/<Name> --title <text> [--checks <id,…>]` (the `station-keeping` skill holds the verbs), commit
+   the stations file, then claim it (`valueflow-authoring`). One station may answer several rows of the same component.
 2. Fix within the finding's owner class. A `design-decision` finding is decided where the row says, which is
    not the fixer's call when it is a value or product choice: surface it to the conveyor's ceiling menu instead.
 3. Run the finding's **Done when** check, normally the doc's `recheck`, judged against the finding. Compare

@@ -80,9 +80,9 @@ def _q(text: str) -> str:
 def station_add_command(fields: dict[str, str]) -> str | None:
     target = fields.get("target", "").strip()
     title = (fields.get("title") or fields.get("new_item") or "").strip()
-    if not target or not title:
+    if not target or not title or "\n" in title:
         return None
-    cmd = f"epr flow station add {target} --title {_q(title.splitlines()[0])}"
+    cmd = f"epr flow station add {target} --title {_q(title)}"
     after = fields.get("after", "").strip()
     if after:
         cmd += f" --after {after.replace(' ', '')}"
@@ -92,9 +92,9 @@ def station_add_command(fields: dict[str, str]) -> str | None:
 def station_retire_command(fields: dict[str, str]) -> str | None:
     target = fields.get("target", "").strip()
     reason = (fields.get("reason") or fields.get("evidence") or "").strip()
-    if not target or not reason:
+    if not target or not reason or "\n" in reason:
         return None
-    cmd = f"epr flow station retire {target} --reason {_q(reason.splitlines()[0])}"
+    cmd = f"epr flow station retire {target} --reason {_q(reason)}"
     into = fields.get("into", "").strip()
     if into:
         cmd += f" --into {into}"
