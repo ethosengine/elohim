@@ -34,5 +34,12 @@ session = explicit or nonblank(payload.get("session_id")) or ownerless or next(
 spec = importlib.util.spec_from_file_location("head_notice", root / "genesis/agentic/bin-head-notice.py")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-for line in module.notices(os.environ.get("BIN_STORE", "/projects/.claude-config/tools/bin-store"), session):
-    print(line)
+bin_store = os.environ.get("BIN_STORE")
+if not bin_store:
+    layout_spec = importlib.util.spec_from_file_location("device_layout", root / "genesis/agentic/bin/device-layout.py")
+    layout = importlib.util.module_from_spec(layout_spec)
+    layout_spec.loader.exec_module(layout)
+    bin_store = layout.field("binStore")
+if bin_store:  # no store resolvable: nothing to say about its head
+    for line in module.notices(bin_store, session):
+        print(line)
