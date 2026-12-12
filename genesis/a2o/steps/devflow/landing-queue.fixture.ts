@@ -93,7 +93,6 @@ export function installLandingHooks(d: Device): void {
   const hook = join(d.repo, '.husky/commit-msg');
   if (!existsSync(hook)) throw new Error(CHANGE_ID_SHIM_MISSING);
   chmodSync(join(d.repo, '.husky/pre-push'), 0o755);
-  chmodSync(join(d.repo, '.husky/pre-push.bash'), 0o755);
   chmodSync(hook, 0o755);
   must(
     git(d.repo, ['config', 'core.hooksPath', join(d.repo, '.husky')]),
@@ -121,6 +120,7 @@ export async function landingHousehold(): Promise<LandingFixture> {
       BRIT_STUB_AGENT: `${'a'.repeat(63)}${d.label === 'A' ? 'a' : 'b'}`,
     };
     symlinkSync(join(repository, 'node_modules'), join(d.dir, 'node_modules'));
+    symlinkSync('../node_modules', join(d.repo, 'node_modules'));
   }
   return f;
 }
@@ -193,6 +193,7 @@ export function addWorktree(d: Device, name: string): string {
   symlinkSync(join(repository, '.claude/hooks'), join(path, '.claude/hooks'));
   symlinkSync(join(repository, '.claude/epr-meta'), join(path, '.claude/epr-meta'));
   symlinkSync(join(repository, '.claude/scripts'), join(path, '.claude/scripts'));
+  symlinkSync('../node_modules', join(path, 'node_modules'));
   return path;
 }
 

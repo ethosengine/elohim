@@ -291,7 +291,7 @@ Then(
     const lines = last(s).lines;
     const firstQueue = lines.findIndex(line => MARKERS.intent.re.test(line.text));
     const firstGate = lines.findIndex(line => /\[gate\]|gate app/.test(line.text));
-    assert.ok(firstQueue >= 0 && (firstGate < 0 || firstQueue < firstGate));
+    assert.ok(firstQueue >= 0 && (firstGate < 0 || firstQueue < firstGate), text(last(s)));
     const match = MARKERS.intent.re.exec(lines[firstQueue].text);
     assert.equal(match?.[2], s.intent);
     assert.equal(match?.[4], '0');

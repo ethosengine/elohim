@@ -495,6 +495,15 @@ holds the p90 was 214.898 s, above the 120 s target. The individual commits, cla
 and releases are in `genesis/a2o/reports/recovery/lane-f-integration/f3-ten-landings.json`
 in Ethosengine's producer worktree.
 
+The ordinary-push scenario at line 207 of `landing-queue.feature` now reaches the real
+hook in its two-device fixture. On December 12 the fixture app gate passed in 12 s.
+Phase L then claimed the lease in 3 s and the private file remote advanced. The
+scenario failed at its first assertion about the queue. An ordinary push with a
+Change-Id searched for an existing intent and found none. F3 still needs an intent
+raised before the first gate and settled after the transfer. The command output is
+in `genesis/a2o/reports/recovery/lane-f-ready-ordinary-landing-installed.log` in
+Ethosengine's F5 worktree.
+
 - [ ] **F4 — carrying is the one offload path: a peer carries a job from a projected view, and `just measure` runs on that path** (serves measure-runs-on-a-peer)
 
 State, 2026-11-25: carrying a gate is in use for landings (F4-probe, F4-ask), `just measure` does not run on that path. `measure.sh --on adam` refuses and names the operator items. It waits on A, E
