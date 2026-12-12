@@ -1022,7 +1022,7 @@ fn admit_answers_a_request_and_names_whose_limit_refuses_it() {
     assert_eq!(code, Some(0), "{out}");
     assert_eq!(
         out,
-        "admit: own run — admitted\n\
+        "admit: asked as own work (a hypothetical run; this decides nothing) — admitted\n\
          \x20 memory: fits — limit 1048576 bytes (memory.max by service-manager at \
          service-manager-scope); in use (working set) 262144 bytes\n\
          \x20 cpu: fits — limit 1000 millis (cpu.max by service-manager at service-manager-scope); \
@@ -1058,6 +1058,12 @@ fn admit_answers_a_request_and_names_whose_limit_refuses_it() {
 
     let (code, out) = admit(&["--carried", "--cpu", "100"]);
     assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.starts_with(
+            "admit: asked as carried work (a hypothetical run; this decides nothing) — refused\n"
+        ),
+        "{out}"
+    );
     assert!(
         out.contains(
             "  cpu: nothing offered — requested 100 millis; limit 0 millis (no share declared); \

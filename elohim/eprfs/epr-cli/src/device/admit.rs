@@ -1,5 +1,10 @@
 //! `epr device admit`: ask, read-only, whether one run's request fits this device now.
 //!
+//! It is a question about a hypothetical run, never a decision: it starts and holds nothing, and
+//! its `--carried` flag only chooses which origin the question is asked as. The output says which
+//! ("asked as own work" / "asked as carried work"), so the flag is never mistaken for the
+//! provenance a run that starts must carry (`ark_core::admission`'s precondition).
+//!
 //! It senses the limit chain and what is in use through the one reader
 //! (`elohim_device_runtime::limits`), reads the device's declared offer, and prints
 //! `ark_core::admission::admit`'s answer. It writes nothing and holds nothing for the run: a
@@ -28,15 +33,20 @@ use ark_core::{
 
 use super::{capacity, limits_view};
 
-/// What one call asks.
-#[derive(Debug, Default, PartialEq, Eq)]
+/// What one call asks. The origin is the question's, not a run's: this verb starts nothing.
+#[derive(Debug, PartialEq, Eq)]
 struct Asking {
-    carried: bool,
+    origin: Origin,
     request: Request,
 }
 
 fn parse(args: &[String]) -> Result<Asking, String> {
-    let mut asking = Asking::default();
+    // A hypothetical run asked as the steward's own unless `--carried` says otherwise; the output
+    // names which it was asked as.
+    let mut asking = Asking {
+        origin: Origin::StewardsOwn,
+        request: Request::default(),
+    };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let mut value = |what: &str| -> Result<u64, String> {
@@ -45,7 +55,7 @@ fn parse(args: &[String]) -> Result<Asking, String> {
                 .map_err(|_| format!("{arg} {text} is not a whole number of {what}"))
         };
         match arg.as_str() {
-            "--carried" => asking.carried = true,
+            "--carried" => asking.origin = Origin::CarriedForOthers,
             "--memory" => asking.request.memory_bytes = Some(value("bytes")?),
             "--cpu" => {
                 asking.request.cpu_millis = Some(
@@ -116,11 +126,7 @@ pub(super) fn run(args: &[String]) -> Result<ExitCode, String> {
         // Unknown, never zero: see the module documentation.
         carried: Usage::default(),
     };
-    let origin = if asking.carried {
-        Origin::Carried
-    } else {
-        Origin::Own
-    };
+    let origin = asking.origin;
     let answer = admit(&chain.governing, &offer, &in_use, origin, &asking.request);
     for line in render(&chain, origin, &answer, offer_note) {
         println!("{line}");
@@ -137,14 +143,17 @@ fn render(
     answer: &Answer,
     offer_note: Option<&str>,
 ) -> Vec<String> {
-    let whose = match origin {
-        Origin::Own => "own",
-        Origin::Carried => "carried",
+    // A question about a hypothetical run, never a decision: both forms say so.
+    let asked = match origin {
+        Origin::StewardsOwn => "asked as own work (a hypothetical run; this decides nothing)",
+        Origin::CarriedForOthers => {
+            "asked as carried work (a hypothetical run; this decides nothing)"
+        }
     };
     let mut lines = Vec::new();
     match answer {
         Answer::Admitted(admitted) => {
-            lines.push(format!("admit: {whose} run — admitted"));
+            lines.push(format!("admit: {asked} — admitted"));
             for (resource, sizing) in [
                 (Resource::Memory, admitted.memory),
                 (Resource::Cpu, admitted.cpu),
@@ -154,7 +163,7 @@ fn render(
             }
         }
         Answer::Refused(refusals) => {
-            lines.push(format!("admit: {whose} run — refused"));
+            lines.push(format!("admit: {asked} — refused"));
             for refusal in refusals.iter() {
                 lines.push(format!("  {}", refusal_line(chain, refusal)));
             }
@@ -409,8 +418,14 @@ mod tests {
             carried: Usage::default(),
         };
         let offer = ark_core::share::offer(&chain.governing, None);
-        let answer = admit(&chain.governing, &offer, &in_use, Origin::Own, &request);
-        let text = render(&chain, Origin::Own, &answer, None).join("\n");
+        let answer = admit(
+            &chain.governing,
+            &offer,
+            &in_use,
+            Origin::StewardsOwn,
+            &request,
+        );
+        let text = render(&chain, Origin::StewardsOwn, &answer, None).join("\n");
         assert!(
             text.contains("limit 8589934592 bytes (MemTotal: this device's own size)"),
             "{text}"
@@ -439,7 +454,7 @@ mod tests {
                 "7"
             ])),
             Ok(Asking {
-                carried: true,
+                origin: Origin::CarriedForOthers,
                 request: Request {
                     memory_bytes: Some(5),
                     cpu_millis: Some(6),
@@ -447,7 +462,13 @@ mod tests {
                 },
             })
         );
-        assert_eq!(parse(&args(&[])), Ok(Asking::default()));
+        assert_eq!(
+            parse(&args(&[])),
+            Ok(Asking {
+                origin: Origin::StewardsOwn,
+                request: Request::default(),
+            })
+        );
         assert!(parse(&args(&["--memory"])).is_err());
         assert!(parse(&args(&["--memory", "1G"])).is_err());
         assert!(parse(&args(&["--cpu", "99999999999"])).is_err());

@@ -7,10 +7,10 @@
 //!
 //! Two origins are answered differently:
 //!
-//! - **Own work** (the device's own steward's runs) is measured against the governing limit. An
+//! - **Own work** ([`Origin::StewardsOwn`], the device's own steward's runs) is measured against the governing limit. An
 //!   unknown limit or an unknown use does not refuse it: the resource is admitted unsized, and the
 //!   answer names what was unknown. A run that declares nothing is admitted unsized.
-//! - **Carried work** (runs carried for others) is measured against the offer, and must also fit
+//! - **Carried work** ([`Origin::CarriedForOthers`], runs carried for others) is measured against the offer, and must also fit
 //!   the device's remaining headroom under the governing limit. Anything the decision needs that
 //!   is unknown refuses it, naming what: the offer for a requested resource, the use, an offer
 //!   whose governing limit may hide a tighter one, or the request itself. No share declared, or a
@@ -26,6 +26,16 @@
 //! **A request reserves nothing.** There is no ledger: an answer is a reading of one moment.
 //! Two runs admitted together can jointly exceed the limit, because neither answer saw the other.
 //! Enforcement, a later slice, is what bounds that; this answer only declines what cannot fit.
+//!
+//! **Origin is never the requester's word.** Own work is the permissive side, so a caller that
+//! starts a run on an answer from here must derive the origin from the run's provenance (the
+//! carry grant it holds, the sibling whose gate it draws) and never from a flag, an environment
+//! variable or the requester's own message. A run that holds a carry grant, or was drawn for a
+//! sibling, cannot be asked as [`Origin::StewardsOwn`]. This module cannot check that (it sees no
+//! grant), so it is a precondition on every such caller; the type only makes the choice explicit:
+//! [`Origin`] has no `Default` and converts from nothing. A read-only question about a
+//! hypothetical run (`epr device admit`) decides nothing and starts nothing, so its flag is not
+//! bound by this; it says which origin it asked as.
 //!
 //! Every refusal carries its owner ([`Owner`]): the governing limit with its enforcer, level and
 //! kernel file, or the device's own declared share. The type has no way to say a refusal without
@@ -45,13 +55,16 @@ use crate::{
     LimitOwner,
 };
 
-/// Whose run this is.
+/// Whose run this is. The caller says which, every time: there is no `Default` and no conversion
+/// from a flag, because [`Origin::StewardsOwn`] is the permissive side and must never be reached
+/// by omission. See the module documentation for where a caller that starts a run takes it from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
-    /// The device's own steward's work.
-    Own,
-    /// Work carried for others, under the device's declared offer.
-    Carried,
+    /// The device's own steward's work: measured against the governing limit, unknowns admitted
+    /// unsized. Never a run that holds a carry grant or was drawn for a sibling.
+    StewardsOwn,
+    /// Work carried for others, under the device's declared offer: any unknown refuses it.
+    CarriedForOthers,
 }
 
 /// One run's request: what it says it needs, each resource optional. Disk is not admitted here.
@@ -311,19 +324,21 @@ pub fn admit(
     request: &Request,
 ) -> Answer {
     let refusals = match origin {
-        Origin::Own => RESOURCES
+        Origin::StewardsOwn => RESOURCES
             .iter()
             .filter_map(|&resource| own(governing, in_use, request, resource).err())
             .collect(),
-        Origin::Carried => carried_refusals(governing, offer, in_use, request),
+        Origin::CarriedForOthers => carried_refusals(governing, offer, in_use, request),
     };
     match Refusals::from_vec(refusals) {
         Some(refusals) => Answer::Refused(refusals),
         None => {
             let sizing = |resource| {
                 match origin {
-                    Origin::Own => own(governing, in_use, request, resource),
-                    Origin::Carried => carried(governing, offer, in_use, request, resource),
+                    Origin::StewardsOwn => own(governing, in_use, request, resource),
+                    Origin::CarriedForOthers => {
+                        carried(governing, offer, in_use, request, resource)
+                    }
                 }
                 // Every resource was answered without a refusal just above.
                 .unwrap_or(Sizing::Unsized(Unsized::NotRequested))
@@ -731,15 +746,15 @@ mod tests {
         };
         let offer = limit / 2;
         match (origin, case) {
-            (Origin::Own, Case::NeverFits) => limit + 1,
-            (Origin::Carried, Case::NeverFits) => offer + 1,
+            (Origin::StewardsOwn, Case::NeverFits) => limit + 1,
+            (Origin::CarriedForOthers, Case::NeverFits) => offer + 1,
             // Processor time is never measured against load: its "now" is its limit.
-            (Origin::Own, Case::DoesNotFitNow) if resource == Resource::Cpu => limit,
-            (Origin::Carried, Case::DoesNotFitNow) if resource == Resource::Cpu => offer,
-            (Origin::Own, Case::DoesNotFitNow) => limit - device + 1,
-            (Origin::Carried, Case::DoesNotFitNow) => offer - carried + 1,
-            (Origin::Own, _) => (limit - device).min(limit),
-            (Origin::Carried, _) => (offer - carried).min(limit - device),
+            (Origin::StewardsOwn, Case::DoesNotFitNow) if resource == Resource::Cpu => limit,
+            (Origin::CarriedForOthers, Case::DoesNotFitNow) if resource == Resource::Cpu => offer,
+            (Origin::StewardsOwn, Case::DoesNotFitNow) => limit - device + 1,
+            (Origin::CarriedForOthers, Case::DoesNotFitNow) => offer - carried + 1,
+            (Origin::StewardsOwn, _) => (limit - device).min(limit),
+            (Origin::CarriedForOthers, _) => (offer - carried).min(limit - device),
         }
     }
 
@@ -750,35 +765,37 @@ mod tests {
         match (origin, case) {
             (_, Case::Fits) => sized,
             (_, Case::DoesNotFitNow) if cpu => sized,
-            (Origin::Own, Case::DoesNotFitNow) => Expect::Refused(RefusalKind::DoesNotFitNow, None),
-            (Origin::Carried, Case::DoesNotFitNow) => refused(RefusalKind::DoesNotFitNow),
-            (Origin::Own, Case::NeverFits) => Expect::Refused(RefusalKind::NeverFits, None),
-            (Origin::Carried, Case::NeverFits) => refused(RefusalKind::NeverFits),
-            (Origin::Own, Case::LimitUnknown) => Expect::Unsized(Unsized::LimitUnknown),
-            (Origin::Carried, Case::LimitUnknown) => {
+            (Origin::StewardsOwn, Case::DoesNotFitNow) => {
+                Expect::Refused(RefusalKind::DoesNotFitNow, None)
+            }
+            (Origin::CarriedForOthers, Case::DoesNotFitNow) => refused(RefusalKind::DoesNotFitNow),
+            (Origin::StewardsOwn, Case::NeverFits) => Expect::Refused(RefusalKind::NeverFits, None),
+            (Origin::CarriedForOthers, Case::NeverFits) => refused(RefusalKind::NeverFits),
+            (Origin::StewardsOwn, Case::LimitUnknown) => Expect::Unsized(Unsized::LimitUnknown),
+            (Origin::CarriedForOthers, Case::LimitUnknown) => {
                 refused(RefusalKind::Unknown(UnknownWhat::Limit))
             }
             (_, Case::UseUnknown | Case::CarriedUseUnknown) if cpu => sized,
-            (Origin::Own, Case::UseUnknown) => Expect::Unsized(Unsized::UseUnknown {
+            (Origin::StewardsOwn, Case::UseUnknown) => Expect::Unsized(Unsized::UseUnknown {
                 limit: match resource {
                     Resource::Memory => MEM.0,
                     _ => PIDS.0,
                 },
                 owner: Owner::Governing(limit_ref(&governing(), resource)),
             }),
-            (Origin::Carried, Case::UseUnknown) => {
+            (Origin::CarriedForOthers, Case::UseUnknown) => {
                 Expect::Refused(RefusalKind::Unknown(UnknownWhat::Use), None)
             }
-            (Origin::Own, Case::CarriedUseUnknown) => sized,
-            (Origin::Carried, Case::CarriedUseUnknown) => {
+            (Origin::StewardsOwn, Case::CarriedUseUnknown) => sized,
+            (Origin::CarriedForOthers, Case::CarriedUseUnknown) => {
                 refused(RefusalKind::Unknown(UnknownWhat::CarriedUse))
             }
-            (Origin::Own, Case::Incomplete) => Expect::Sized { incomplete: true },
-            (Origin::Carried, Case::Incomplete) => {
+            (Origin::StewardsOwn, Case::Incomplete) => Expect::Sized { incomplete: true },
+            (Origin::CarriedForOthers, Case::Incomplete) => {
                 refused(RefusalKind::Unknown(UnknownWhat::Incomplete))
             }
-            (Origin::Own, Case::NoShare | Case::ShareZero) => sized,
-            (Origin::Carried, Case::NoShare | Case::ShareZero) => {
+            (Origin::StewardsOwn, Case::NoShare | Case::ShareZero) => sized,
+            (Origin::CarriedForOthers, Case::NoShare | Case::ShareZero) => {
                 refused(RefusalKind::NothingOffered)
             }
         }
@@ -841,7 +858,7 @@ mod tests {
             Case::NoShare,
             Case::ShareZero,
         ];
-        for origin in [Origin::Own, Origin::Carried] {
+        for origin in [Origin::StewardsOwn, Origin::CarriedForOthers] {
             for resource in RESOURCES {
                 for case in cases {
                     let answer = run(origin, resource, case);
@@ -878,7 +895,8 @@ mod tests {
             cpu_millis: Some(CPU as u32),
             ..Request::default()
         };
-        let Answer::Admitted(admitted) = admit(&governing, &offer, &in_use, Origin::Own, &at_limit)
+        let Answer::Admitted(admitted) =
+            admit(&governing, &offer, &in_use, Origin::StewardsOwn, &at_limit)
         else {
             panic!("the limit itself fits");
         };
@@ -895,7 +913,8 @@ mod tests {
             cpu_millis: Some(CPU as u32 + 1),
             ..Request::default()
         };
-        let Answer::Refused(refused) = admit(&governing, &offer, &in_use, Origin::Own, &over)
+        let Answer::Refused(refused) =
+            admit(&governing, &offer, &in_use, Origin::StewardsOwn, &over)
         else {
             panic!("over the limit never fits");
         };
@@ -912,9 +931,13 @@ mod tests {
         in_use.device.memory_bytes = Some(900);
         in_use.carried.memory_bytes = Some(0);
         let request = request(Resource::Memory, 300);
-        let Answer::Refused(refused) =
-            admit(&governing, &offer, &in_use, Origin::Carried, &request)
-        else {
+        let Answer::Refused(refused) = admit(
+            &governing,
+            &offer,
+            &in_use,
+            Origin::CarriedForOthers,
+            &request,
+        ) else {
             panic!("300 fits the offer of 500 but not the 100 free under the limit");
         };
         assert_eq!(
@@ -954,7 +977,7 @@ mod tests {
                 pids: Some(0),
             },
         };
-        for origin in [Origin::Own, Origin::Carried] {
+        for origin in [Origin::StewardsOwn, Origin::CarriedForOthers] {
             assert!(matches!(
                 admit(&governing, &offer, &nothing_used, origin, &everything),
                 Answer::Admitted(_)
@@ -972,7 +995,7 @@ mod tests {
             &governing,
             &offer,
             &over_used,
-            Origin::Own,
+            Origin::StewardsOwn,
             &Request {
                 memory_bytes: Some(1),
                 cpu_millis: None,
@@ -999,7 +1022,7 @@ mod tests {
                 },
                 ..nothing_used
             },
-            Origin::Own,
+            Origin::StewardsOwn,
             &request(Resource::Memory, 5),
         ) else {
             panic!("use above a small limit leaves nothing free");
@@ -1022,7 +1045,7 @@ mod tests {
         };
 
         let never = refusal(
-            Origin::Own,
+            Origin::StewardsOwn,
             &offer,
             &in_use,
             &request(Resource::Memory, 1_001),
@@ -1034,7 +1057,7 @@ mod tests {
         );
 
         let now = refusal(
-            Origin::Own,
+            Origin::StewardsOwn,
             &offer,
             &in_use,
             &request(Resource::Memory, 401),
@@ -1047,7 +1070,7 @@ mod tests {
             of: Some(memory),
         };
         let never = refusal(
-            Origin::Carried,
+            Origin::CarriedForOthers,
             &offer,
             &in_use,
             &request(Resource::Memory, 501),
@@ -1060,7 +1083,7 @@ mod tests {
 
         let nothing = crate::share::offer(&governing, None);
         let none = refusal(
-            Origin::Carried,
+            Origin::CarriedForOthers,
             &nothing,
             &in_use,
             &request(Resource::Memory, 1),
@@ -1078,7 +1101,7 @@ mod tests {
         let zero_share = Some(Share::per_mille(0).unwrap());
         let zero = crate::share::offer(&governing, zero_share);
         let zero = refusal(
-            Origin::Carried,
+            Origin::CarriedForOthers,
             &zero,
             &in_use,
             &request(Resource::Memory, 1),
@@ -1095,7 +1118,7 @@ mod tests {
         let mut unknown_use = in_use;
         unknown_use.device = Usage::default();
         let unknown = refusal(
-            Origin::Carried,
+            Origin::CarriedForOthers,
             &offer,
             &unknown_use,
             &request(Resource::Memory, 1),
@@ -1176,13 +1199,47 @@ mod tests {
             &machine,
             &crate::share::offer(&machine, None),
             &in_use(),
-            Origin::Own,
+            Origin::StewardsOwn,
             &request(Resource::Memory, MEM.0 + 1),
         ) else {
             panic!("more than the machine has never fits");
         };
         assert_eq!(refused.first().kind, RefusalKind::NeverFits);
         assert_eq!(refused.first().owner.limit_owner(), None);
+    }
+
+    /// Own work is the permissive side, so it is never reached by omission: `Origin` has no
+    /// `Default` and no conversion from a flag, and each variant names whose run it is.
+    #[test]
+    fn origin_is_said_by_the_caller_never_defaulted_or_read_from_a_flag() {
+        use std::marker::PhantomData;
+        // An inherent constant shadows the blanket trait's only where the bound holds.
+        trait Lacks {
+            const DEFAULT: bool = false;
+            const FROM_BOOL: bool = false;
+        }
+        struct Probe<T>(PhantomData<T>);
+        impl<T> Lacks for Probe<T> {}
+        impl<T: Default> Probe<T> {
+            const DEFAULT: bool = true;
+        }
+        impl<T: From<bool>> Probe<T> {
+            const FROM_BOOL: bool = true;
+        }
+        assert!(
+            !<Probe<Origin>>::DEFAULT,
+            "Origin must not implement Default"
+        );
+        assert!(
+            !<Probe<Origin>>::FROM_BOOL,
+            "Origin must not convert from a flag"
+        );
+        // The probe itself sees types that do have them.
+        assert!(<Probe<Request>>::DEFAULT);
+        assert!(<Probe<bool>>::FROM_BOOL);
+        let own = Origin::StewardsOwn;
+        let carried = Origin::CarriedForOthers;
+        assert_ne!(own, carried);
     }
 
     #[test]
@@ -1193,16 +1250,21 @@ mod tests {
         let empty = Request::default();
         assert!(empty.is_empty());
         assert_eq!(
-            admit(&governing, &offer, &in_use, Origin::Own, &empty),
+            admit(&governing, &offer, &in_use, Origin::StewardsOwn, &empty),
             Answer::Admitted(Admitted {
-                origin: Origin::Own,
+                origin: Origin::StewardsOwn,
                 memory: Sizing::Unsized(Unsized::NotRequested),
                 cpu: Sizing::Unsized(Unsized::NotRequested),
                 pids: Sizing::Unsized(Unsized::NotRequested),
             })
         );
-        let Answer::Refused(refused) = admit(&governing, &offer, &in_use, Origin::Carried, &empty)
-        else {
+        let Answer::Refused(refused) = admit(
+            &governing,
+            &offer,
+            &in_use,
+            Origin::CarriedForOthers,
+            &empty,
+        ) else {
             panic!("carried work must say what it needs");
         };
         assert_eq!(refused.iter().count(), 3);
@@ -1214,9 +1276,13 @@ mod tests {
         );
         // With nothing offered, nothing offered is the answer, not the missing request.
         let nothing = crate::share::offer(&governing, None);
-        let Answer::Refused(refused) =
-            admit(&governing, &nothing, &in_use, Origin::Carried, &empty)
-        else {
+        let Answer::Refused(refused) = admit(
+            &governing,
+            &nothing,
+            &in_use,
+            Origin::CarriedForOthers,
+            &empty,
+        ) else {
             panic!("nothing is offered");
         };
         assert!(refused
@@ -1233,7 +1299,8 @@ mod tests {
             cpu_millis: Some(1),
             pids: Some(61),
         };
-        let Answer::Refused(refused) = admit(&governing, &offer, &in_use(), Origin::Own, &request)
+        let Answer::Refused(refused) =
+            admit(&governing, &offer, &in_use(), Origin::StewardsOwn, &request)
         else {
             panic!("two resources are refused");
         };

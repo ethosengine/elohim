@@ -445,6 +445,11 @@ decisionPoints:
     limit, use and request. The owner maps to the compute vocabulary only where this code can say whose
     line it is; the declared share is the steward's own, a cluster agent's or container runtime's limit is an
     operator's, and the machine's own size, a service manager's limit or an unknown one is nobody's veto.
+  notes: 'Precondition on any caller that starts a run on this answer: the origin is derived from the run''s
+    provenance (a carry grant it holds, a sibling-drawn gate) and never from a flag, an environment variable or the
+    requester''s message, and a run that holds a carry grant cannot be asked as Origin::StewardsOwn. admit cannot
+    check this (it sees no grant); Origin has no Default and no conversion from a flag so the permissive side is
+    never reached by omission. epr device admit asks about a hypothetical run and names the origin it asked as.'
   concernIds:
   - id: C0
     status: answered
@@ -485,6 +490,9 @@ decisionPoints:
     kind: unit
   - path: elohim/ark/core/src/admission.rs
     testName: physics_is_nobodys_veto_and_only_a_cluster_or_container_is_an_operator
+    kind: unit
+  - path: elohim/ark/core/src/admission.rs
+    testName: origin_is_said_by_the_caller_never_defaulted_or_read_from_a_flag
     kind: unit
 - name: enforce::decide_tier
   kind: pure-decision-predicate
