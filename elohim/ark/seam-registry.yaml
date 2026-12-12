@@ -378,6 +378,9 @@ decisionPoints:
   - path: elohim/ark/core/src/limits.rs
     testName: the_cgroup2_mount_root_is_read_at_the_mount_point_the_reader_used
     kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: stacked_cgroup2_mounts_at_one_point_read_the_last_the_visible_one
+    kind: unit
 # Slice S2 of the envelope sprint: the offer. A pure share of the governing limit; the declaration it
 # reads stays device-private and only its effect may cross, through the placement posture.
 - name: share::offer
