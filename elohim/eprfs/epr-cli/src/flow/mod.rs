@@ -141,7 +141,7 @@ fn flag_hint(word: &str, own: &[&str]) -> String {
 }
 
 /// Every flow subcommand, as a person types it.
-const SUBCOMMANDS: [&str; 25] = [
+const SUBCOMMANDS: &[&str] = &[
     "project",
     "walk",
     "status",
@@ -154,6 +154,8 @@ const SUBCOMMANDS: [&str; 25] = [
     "fulfill",
     "intend",
     "note",
+    #[cfg(feature = "peer")]
+    "gate-produce",
     "enrich",
     "report",
     "stocks",
@@ -297,6 +299,22 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "ledger" => run_ledger(&args[1..]),
         "fulfill" => run_fulfill(&args[1..]),
         "note" => run_note(&args[1..]),
+        #[cfg(feature = "peer")]
+        "gate-produce" => {
+            let (opts, rest) = parse_global(&args[1..])?;
+            if wants_help(&rest) {
+                println!("usage: epr flow gate-produce --root DIR < native-gate-receipt.json");
+            } else if rest.is_empty() {
+                let cid =
+                    crate::artifact::gate_produce::record(&opts.root, std::io::stdin().lock())?;
+                println!("{cid}");
+            } else {
+                return Err(FlowError::InvalidArguments(
+                    "gate-produce takes a JSON receipt on stdin".into(),
+                ));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         "enrich" => run_enrich(&args[1..]),
         "report" => run_report(&args[1..]),
         "reading" => run_reading(&args[1..]),
@@ -313,7 +331,7 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "station" => run_station(&args[1..]),
         other => Err(FlowError::InvalidArguments(format!(
             "unknown flow subcommand `{other}`{}\n{}",
-            crate::hint::did_you_mean(other, "epr flow", &SUBCOMMANDS),
+            crate::hint::did_you_mean(other, "epr flow", SUBCOMMANDS),
             usage()
         ))),
     }
@@ -3377,6 +3395,7 @@ fn usage() -> String {
      .claude/epr-meta/measures.yaml or it is refused naming that file; --subject IS the target, \
      so --on is refused alongside --measure; --subject . names the repository itself for a \
      repository-wide bound. `epr flow note --help` prints the full per-flag contract)\n  \
+     | gate-produce [--root DIR] (record a verified native gate receipt from stdin)\n  \
      | enrich (--verdict <cid> | --project <p> --closure <key> [--from-device <did>]) \
      [--resolve-only | --kind re-executed --outcome green|red|not-comparable --method <text> \
      [--reason <text>] [--run <cid>] [--seconds <n>]] [--json] [--root DIR] \

@@ -175,7 +175,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "e6a1bea0064627f41b9811d8c05a038f8da7836abd33e74c14b714c18503d8f8",
+      "sha256": "93c2ed45d480ced863f10e7dafe84cacc24299c43cde06e25ae0646e33e4af3e",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -245,7 +245,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "1b831db1266b8f5d3436fb0c76d807c70f8a62488b87b6825007a725a81975eb",
+      "sha256": "b10d9f1fcab844dfe4432d39b203110dde3223297becca3771db970e3e4181db",
       "site": "typed gate dispatch, tap, pool source at 678, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
@@ -270,7 +270,7 @@
     },
     "genesis/orchestrator/gate-task.mjs": {
       "mode": "100644",
-      "sha256": "b6ec483f434f6b3a249307413e77a9d29aad73ab6c4588f5754266f40ceb6f2f",
+      "sha256": "75d9685c378a9981f70ca68f0c2de2a55abd47e7289d814ef655d2a4afa6e585",
       "site": "bounded ark/direct dispatch, pool source at 78 and own source-view entry"
     },
     "genesis/orchestrator/graph-walker.mjs": {

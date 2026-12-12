@@ -775,6 +775,33 @@ test('recordEvidence names REFUSED concurrent update and refusing-to-write as ex
   assert.equal(r.stderr, 'boom\n', 'any other failure passes through unchanged');
 });
 
+test('native Produce crosses the exact signed result bytes and a refusal cannot become a legacy verdict', t => {
+  const run = mkdtempSync(join(tmpdir(), 'gate-produce-'));
+  t.after(() => rmSync(run, { recursive: true, force: true }));
+  mkdirSync(join(run, 'output'));
+  const bytes = Buffer.from('{"full":true}\n');
+  writeFileSync(join(run, 'output/result.json'), bytes);
+  const record = { output: 'tree' };
+  const env = { BIN_STORE: fixtureBinStore(run) };
+  const sha = 'f'.repeat(40);
+  for (const status of [0, 2]) {
+    const fake = fakeSpawn([
+      [(_, args) => args[0] === 'peer', { status: 0, stdout: '{"standing":"device"}' }],
+      [(bin, args) => bin === 'git' && args.includes('rev-parse'), { status: 0, stdout: sha }],
+      [(_, args) => args[1] === 'gate-produce', { status, stdout: status ? '' : 'event', stderr: status ? 'invalid witness' : '' }],
+    ]);
+    assert.equal(emitGateVerdict({ name: 'orchestrator' }, 'closure', {
+      success: true, seconds: 1, commit: sha, put: { stdout: 'attestation' },
+      root: run, env, spawn: fake.spawn, warn() {}, native: { run, record },
+    }), status === 0);
+    const receipt = fake.calls.find(c => c.args[1] === 'gate-produce');
+    assert.deepEqual(JSON.parse(receipt.opts.input), {
+      commit: sha, closure: 'closure', attestationId: 'attestation', record, resultBytes: bytes.toString('base64'),
+    });
+    assert.ok(!fake.calls.some(c => c.args[1] === 'note'));
+  }
+});
+
 test('a completed brit record emits a commit-dated verdict with a separate observed time and failures stay advisory', () => {
   const capabilityCache = new Map();
   const isLeases = (bin, args) => bin === 'epr' && args[0] === 'peer' && args[1] === 'leases';

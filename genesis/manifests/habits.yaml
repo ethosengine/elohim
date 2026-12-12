@@ -2509,10 +2509,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-12 (F1r producer, ethosengine): At `c4f656c47`, the named orchestrator suite ran in 237.2 s and its tree suite in 129.1 s. The native Task returned a signed Computed result for the named suite, with witness `brit-derivation:bafyreic4lngvcvocbab72wivikziwnoxl75qtu3vrs4byh34vqimlksxx4`. The recovery report is `genesis/a2o/reports/recovery/f1r-c4f656c47/`. A sibling Use is still open.
-    evidence-fingerprint: sha256:3995099cd0a5d92f
-    evidence-bytes: 4910
-    evidence-entries: 9
+      DELTA 2026-12-12 (F1r, ethosengine): Replaying the signed named-suite result from `fbac5e8a8` produced `bafyreibixmazygouqpmcn3fkn7khrfwctcsughr55htaunuecc7j4c22ye` for 252.564 wall-s on its output tree. A second submission returned the same event CID. The two-device check requires Shem’s linked Use.
+    evidence-fingerprint: sha256:8717765ac9cc8cd6
+    evidence-bytes: 5215
+    evidence-entries: 10
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;

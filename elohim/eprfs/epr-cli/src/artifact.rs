@@ -52,6 +52,7 @@ mod custody;
 mod describe;
 mod destinations;
 mod extract;
+pub(crate) mod gate_produce;
 mod generated;
 mod inputs;
 mod isa_c;

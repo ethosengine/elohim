@@ -2710,7 +2710,15 @@ export function runProject(project, printOnly, namesOnly, {
     if (!put.keptGreen) write(`[gate] ${project.name} evidence: ${note}\n`);
     if (put.status === 0 && !put.keptGreen) {
       evidenceCid = String(put.stdout || '').trim().split('\n').pop() || null;
+      const computed = answer?.answered;
+      const record = computed?.record;
+      const native = status === 0 && suiteNamed && task?.nativeRun && computed?.hit === false
+        && computed.completion?.by === 'local' && computed.completion.device === record?.computedBy
+        && record?.output === computed.output && record?.key?.method === task.derivation.method
+        && record?.key?.input?.cid === task.derivation.input
+        ? { run: task.nativeRun, record } : null;
       emitGateVerdict(project, evidence.key, {
+        native,
         success: status === 0, seconds: executionSeconds, commit: gateCommit, put, root, env, spawn, warn,
       });
     }

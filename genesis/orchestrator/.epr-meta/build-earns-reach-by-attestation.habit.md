@@ -53,3 +53,5 @@ DELTA 2026-12-12 (F1r producer, UNWIRED): GATE_SOURCE_VIEW=on ran a committed or
 DELTA 2026-12-12 (F1r producer, UNWIRED): With Brit 0.3.23 and a temporary repository, the restored native suite captured result.json, returned a verified Computed record for the repository signer and returned no record for a mismatched signer. Focused orchestrator tests passed 54/54. A sibling Use remains unmeasured.
 
 DELTA 2026-12-12 (F1r producer, ethosengine): At `c4f656c47`, the named orchestrator suite ran in 237.2 s and its tree suite in 129.1 s. The native Task returned a signed Computed result for the named suite, with witness `brit-derivation:bafyreic4lngvcvocbab72wivikziwnoxl75qtu3vrs4byh34vqimlksxx4`. The recovery report is `genesis/a2o/reports/recovery/f1r-c4f656c47/`. A sibling Use is still open.
+
+DELTA 2026-12-12 (F1r, ethosengine): Replaying the signed named-suite result from `fbac5e8a8` produced `bafyreibixmazygouqpmcn3fkn7khrfwctcsughr55htaunuecc7j4c22ye` for 252.564 wall-s on its output tree. A second submission returned the same event CID. The two-device check requires Shem’s linked Use.

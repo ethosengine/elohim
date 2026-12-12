@@ -277,6 +277,10 @@ test('native suite binds the committed checkout to the spec and restores it with
   assert.equal(task.argv[task.argv.indexOf('--root') + 1], task.derivation.input);
   assert.ok(task.argv.includes('--run-dir'));
   assert.ok(!task.argv.includes('--material'));
+  const request = JSON.parse(readFileSync(join(dirname(task.status), '../request.json'), 'utf8'));
+  assert.equal(request.child.env.PATH, '/usr/local/bin:/usr/bin:/bin');
+  assert.equal(request.child.env.GATE_SUITE_EXPECT, encodeExpectation(suite));
+  assert.equal(request.child.env.CARGO_HOME, undefined);
   const capture = join(dirname(task.status), '../checkout');
   assert.ok(!existsSync(join(capture, '.git')));
   assert.match(readFileSync(join(capture, orchestrator.dir, 'sample.test.mjs'), 'utf8'), /restored test ran/);
@@ -288,6 +292,8 @@ test('native suite binds the committed checkout to the spec and restores it with
     assert.ok(JSON.parse(run.stdout).output);
     assert.equal(JSON.parse(run.stdout).record, null);
     assert.ok(existsSync(join(task.nativeRun, 'reads.jsonl')));
+    options.childEnv.PATH = '/other/device/launcher';
+    options.childEnv.CARGO_HOME = '/other/device/cargo';
     options.childEnv.GATE_SUITE_RESULT = scratch(t);
     options.childEnv.GATE_DEVICE_EPR_READS = join(scratch(t), 'reads.jsonl');
     assert.deepEqual(prepareTask(orchestrator, options).derivation, task.derivation);

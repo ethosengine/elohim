@@ -21,7 +21,8 @@ import {
 import { isAbsolute, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { attestationStep } from './gate-evidence.mjs';
-import { SUITE_LIST, blobAt, copyClosure, git, linksOutside, materializedPaths, materialise, packageClosure, suiteInventory, expectationDiffers, verifyViewPackages } from './suite-inventory.mjs';
+import { SYSTEM_PATH } from './suite-env.mjs';
+import { SUITE_LIST, blobAt, copyClosure, git, linksOutside, materializedPaths, materialise, packageClosure, suiteInventory, encodeExpectation, expectationDiffers, verifyViewPackages } from './suite-inventory.mjs';
 
 /** The projects a Task runs for when GATE_TASK is unset: the proving gate only. */
 export const TASK_DEFAULT_PROJECTS = ['orchestrator'];
@@ -160,7 +161,7 @@ export function prepareTask(project, {
   const dir = join(tasks, `${new Date(now()).toISOString().replace(/[-:.]/g, '')}-${project.name}-${process.pid}`);
   mkdirSync(dir, { recursive: true });
   prune(tasks);
-  const { env: declared, dropped } = taskEnv(childEnv);
+  const { env: declared, dropped } = native ? { env: {}, dropped: [] } : taskEnv(childEnv);
   const files = {
     material: join(dir, 'material.json'),
     request: join(dir, 'request.json'),
@@ -172,8 +173,8 @@ export function prepareTask(project, {
   let taskArgs = args;
   let runOptions = ['--status', files.status, '--reuse', files.reuse, '--repo', root, '--data-root', root];
   if (native) {
-    if (!evidence.suite || reuse?.dirty !== false || args[0] !== root || !childEnv.PATH || /[{}]/.test(childEnv.PATH)) {
-      return { why: 'native suite needs clean keyed inputs, checkout root and PATH' };
+    if (!evidence.suite || reuse?.dirty !== false || args[0] !== root) {
+      return { why: 'native suite needs clean keyed inputs and checkout root' };
     }
     try {
       const source = sourceViewCandidate({ root, commit: evidence.suite.commit, ark: ark.bin,
@@ -186,10 +187,11 @@ export function prepareTask(project, {
     files.status = join(run, 'status.jsonl');
     runOptions = ['--run-dir', run];
     taskArgs = ['{input}', ...args.slice(1)];
-    // The child environment is part of the method CID. Bind run-local outputs
-    // to ark templates so random attempt directories never change that CID.
+    // The named suite runs its own declared tools. The launcher runs only bash, just and node.
+    // Give it a fixed system search path so the method stays identical across agent launchers.
     Object.assign(declared, {
-      GATE_ARK_INPUT: '{input}', HOME: '{data_root}/home', PATH: childEnv.PATH,
+      GATE_ARK_INPUT: '{input}', HOME: '{data_root}/home', PATH: SYSTEM_PATH.join(':'),
+      LANG: 'C.UTF-8', TZ: 'UTC', GATE_SUITE_EXPECT: encodeExpectation(evidence.suite),
       GATE_SUITE_RESULT: '{output}', GATE_DEVICE_EPR_READS: '{data_root}/reads.jsonl',
     });
   } else {

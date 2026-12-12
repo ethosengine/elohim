@@ -31,7 +31,7 @@ export { COMPILER_GATE_INPUTS, SIBLING_REUSE_GOVERNANCE_PATHS, isSiblingGovernan
 import { nativeGateKey, nativeGateState, usesNativeClosure } from './gate-source-state.mjs';
 import { spawnSync } from 'child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'crypto';
-import { accessSync, constants, readFileSync } from 'fs';
+import { accessSync, constants, readFileSync, statSync } from 'fs';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'path';
 import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, declaresDeviceEpr, deviceEprReaders, globCovers, isReadPattern, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
 import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory } from './suite-inventory.mjs';
@@ -1616,7 +1616,7 @@ function buildPutIdentity(stdout) {
 export function emitGateVerdict(project, key, {
   success, seconds, commit, put, root, env = process.env, spawn = spawnSync,
   warn = line => process.stderr.write(line), capabilityCache = gateVerdictCapabilities, required = false,
-  carried = null,
+  carried = null, native = null,
 }) {
   // A device act: the standing read and the crossing verdict run the device's head epr.
   const epr = deviceEpr({ env });
@@ -1644,6 +1644,31 @@ export function emitGateVerdict(project, key, {
   const sha = gitRead(root, ['rev-parse', '--verify', `${commit}^{commit}`], spawn)?.trim();
   if (!sha) return failed(`commit ${commit} does not resolve`);
   const identity = buildPutIdentity(put?.stdout);
+  if (native && success && !carried && project.name === 'orchestrator') {
+    try {
+      const resultFile = join(native.run, 'output', 'result.json');
+      if (statSync(resultFile).size > 64 * 1024) return failed('native result exceeds the peer event limit');
+      const receipt = {
+        commit: sha, closure: key, attestationId: identity.attestationId,
+        record: native.record, resultBytes: readFileSync(resultFile).toString('base64'),
+      };
+      const produced = spawn(epr, ['flow', 'gate-produce', '--root', device], {
+        cwd: device, encoding: 'utf8', timeout: 30_000, input: JSON.stringify(receipt),
+      });
+      if (produced.status === 0) {
+        warn(`[gate] ${project.name} Produce ${produced.stdout.trim()}\n`);
+        return true;
+      }
+      // During a rolling upgrade the old device head can still cross its ordinary gate verdict.
+      // A failed verification, timeout or unknown append outcome must never be downgraded.
+      if (produced.status !== 2 || !String(produced.stderr).startsWith('epr flow: invalid arguments: unknown flow subcommand `gate-produce`')) {
+        return failed(produced.error?.message || produced.stderr?.trim().split('\n')[0] || `gate-produce exit ${produced.status}`);
+      }
+      warn(`[gate] ${project.name} device epr predates gate-produce; crossing the ordinary verdict\n`);
+    } catch (error) {
+      return failed(error.message);
+    }
+  }
   const fields = {
     project: project.name,
     closure: key,
