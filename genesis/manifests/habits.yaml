@@ -1711,19 +1711,10 @@ habits:
       - "a2o @concern:runtime-upgrade-propagation (genesis/a2o/features/delivery/runtime-upgrade-propagation.feature — Stations 1-9 RUNNABLE on holochain 0.7 (it8/it9 2026-09-04, 9/9 twice; r12 2026-09-02 8/8 on 0.6): steps/delivery/runtime-upgrade-propagation.steps.ts composes the three drivers against the household mesh; the two constitutional scenarios stay scenario-level @wip / pending)"
       - "manual chain (mesh): genesis/a2o/scripts/epr-release-package.ts (T1) → release-ceremony.ts channel create / publish / promote / revert <manifest> (T2) → GET /admin/adoption on every peer (T3/T4) → release-attestation-probe.ts EXIT=0 (T5)"
     evidence: >
-      DELTA 2026-10-05d (fleet, first read of the acceptance contract; green NOT re-earned): edge #1543 rolled alpha to 9bd46744 and
-      conductor diagnostics carries `coordinators` on both doorways, but `observed: false` and `elohim_coordinator_last_pass_timestamp_seconds`
-      0 on all seven peers 100 minutes on: storage beside an external conductor has no boot bundle, and a bundle was recorded only after an
-      apply, which the driver never sends to a peer its pre-check finds current. A sweep showing the own app already runs the bundle now
-      records it (5cc1115d4; household: matthew's kept bundle removed, a dry run alone re-recorded it). The 32 `CellMissing` hosted apps did
-      not trip `primary_not_healthy` (no such line on any peer). DNA #1484–#1486 ended `COORDSWAP: INCOMPLETE` short of eve — rc 141 from
-      `printf | head -n1` under pipefail on a report larger than a pipe buffer, then an empty reply from susan; with 3f73f504e DNA #1487
-      reached all seven: adam, matthew, jessica current; james 5, gertrude 31, susan 21, eve 51 roles `UNHEALED`, all `CellMissing`
-      (backlog gap 3, unchanged). Owed: the read after 5cc1115d4 rolls and the next driver run (`observed: true`, a bundle kept on every
-      peer); why susan answered an empty reply at ~12:40Z (storage logged `database is locked` and a closed conductor websocket at 12:26Z).
-    evidence-fingerprint: sha256:a54b03e7df83bc1c
-    evidence-bytes: 34315
-    evidence-entries: 24
+      DELTA 2026-12-12 (F5, release reader): Two native `epr flow changelog` reads of the landed searchContent delivery at `501687db3` yielded identical bytes, one fulfilled commitment and one task-report. The base-exclusive range omitted the delivery and the reader refused an unpublished tip. The acceptance-reconciliation profile passed all 5 scenarios (42 steps). Receipts are in `genesis/a2o/reports/recovery/f5-changelog/`. Publication of all four tools and separate test and publish results are still open.
+    evidence-fingerprint: sha256:1033af8ad6039ec3
+    evidence-bytes: 34824
+    evidence-entries: 25
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-09-01-runtime-artifacts-elected-content-design.md (§5 verify floors, §10 receipt chain)"
       - "arc: genesis/data/timeline/backlog/upgrade-propagation-p2p-design-arc.md (cycle-time table)"

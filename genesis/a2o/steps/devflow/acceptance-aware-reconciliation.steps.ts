@@ -9,6 +9,9 @@ import { After, Given, Then, When } from '@cucumber/cucumber';
 interface Fixture {
   root: string;
   commitment: string;
+  intent?: string;
+  landed?: { base: string; tip: string; resource: string };
+  changelog?: string[];
   fulfillment?: string;
   review?: string;
   appointment?: string;
@@ -128,10 +131,9 @@ recipes:
     '--session',
     'implementer',
   ]);
-  state.commitment = cid(
-    command(root, ['flow', 'claim', '--on', station, '--session', 'implementer']),
-    'commitment_cid'
-  );
+  const claim = command(root, ['flow', 'claim', '--on', station, '--session', 'implementer']);
+  state.commitment = cid(claim, 'commitment_cid');
+  state.intent = cid(claim, 'intent');
 }
 
 Given(
@@ -150,6 +152,81 @@ Given(
     );
   }
 );
+
+Given(
+  'the implementer recorded a delivery against a commit on the fetched integration branch',
+  function () {
+    const state = fixture(this);
+    const git = (args: string[]) =>
+      execFileSync(gitBinary, args, {
+        cwd: state.root,
+        encoding: 'utf8',
+        env: isolatedEnv(),
+      }).trim();
+    const base = git(['rev-parse', 'HEAD']);
+    write(state.root, delivery, 'A reader can now see the unresolved assertion.\n');
+    git(['add', delivery]);
+    git(['commit', '-qm', 'deliver the promised experience']);
+    const tip = git(['rev-parse', 'HEAD']);
+    git(['update-ref', 'refs/remotes/origin/dev', tip]);
+    const report = command(state.root, [
+      'flow',
+      'fulfill',
+      '--on',
+      state.commitment,
+      '--report',
+      delivery,
+      '--status',
+      'DONE',
+      '--commit',
+      tip,
+      '--session',
+      'implementer',
+    ]);
+    state.fulfillment = cid(report, 'record_cid');
+    state.landed = { base, tip, resource: cid(report, 'evidence') };
+  }
+);
+
+When("the release reader asks twice for the promise's changelog across that commit", function () {
+  const state = fixture(this);
+  assert.ok(state.intent && state.landed);
+  const args = ['flow', 'changelog', state.intent, `${state.landed.base}..${state.landed.tip}`];
+  state.changelog = [run(state.root, args), run(state.root, args)];
+});
+
+Then(
+  'both readings identify the same delivery for the promise, landed commit, delivery report and recorded quantity',
+  function () {
+    const state = fixture(this);
+    assert.ok(state.changelog && state.landed);
+    assert.equal(state.changelog[0], state.changelog[1]);
+    const { intent, base, tip, entries, unplacedFulfilments } = JSON.parse(state.changelog[0]);
+    assert.equal(intent, state.intent);
+    assert.equal(base, state.landed.base);
+    assert.equal(tip, state.landed.tip);
+    assert.deepEqual(unplacedFulfilments, []);
+    assert.equal(entries.length, 1);
+    const [entry] = entries;
+    assert.equal(entry.fulfilment, state.fulfillment);
+    assert.deepEqual(entry.commitments, [state.commitment]);
+    assert.deepEqual(entry.commitsInRange, [tip]);
+    assert.equal(entry.resource, state.landed.resource);
+    assert.equal(entry.status, 'DONE');
+    assert.deepEqual(entry.quantity, { Count: { value: 1, unit: 'task-report' } });
+    assert.deepEqual(entry.linkedUses, []);
+  }
+);
+
+Then('a range starting at the delivery commit omits the delivery', function () {
+  const state = fixture(this);
+  assert.ok(state.intent && state.landed);
+  const { tip } = state.landed;
+  assert.deepEqual(
+    command(state.root, ['flow', 'changelog', state.intent, `${tip}..${tip}`]).entries,
+    []
+  );
+});
 
 When('the developer stages a chosen worker resolution through Brit', function () {
   const state = fixture(this);
@@ -217,6 +294,14 @@ Given('the implementer delivered the experience and technical review approved it
     ]),
     'record_cid'
   );
+  command(state.root, [
+    'actor',
+    'claim',
+    '--as',
+    'agent:reviewer@fixture',
+    '--session',
+    'reviewer',
+  ]);
   state.review = cid(
     command(state.root, [
       'flow',
@@ -229,8 +314,8 @@ Given('the implementer delivered the experience and technical review approved it
       'approved',
       '--reason',
       'Technical checks inspected',
-      '--as',
-      'agent:reviewer@fixture',
+      '--session',
+      'reviewer',
     ]),
     'record_cid'
   );
