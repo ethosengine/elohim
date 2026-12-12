@@ -1,0 +1,1183 @@
+//! Admission: whether one run's request fits this device now, and if not, whose limit refuses it.
+//!
+//! A request is the envelope's quota shape for one run: memory bytes, processor time in
+//! thousandths of a core, and a process count, each optional. [`admit`] answers it against the
+//! limit chain's [`Governing`] answer, the device's [`Offer`] to carried work, and what is in use
+//! now. It is pure: every input is read elsewhere and handed in.
+//!
+//! Two origins are answered differently:
+//!
+//! - **Own work** (the device's own steward's runs) is measured against the governing limit. An
+//!   unknown limit or an unknown use does not refuse it: the resource is admitted unsized, and the
+//!   answer names what was unknown. A run that declares nothing is admitted unsized.
+//! - **Carried work** (runs carried for others) is measured against the offer, and must also fit
+//!   the device's remaining headroom under the governing limit. Anything the decision needs that
+//!   is unknown refuses it, naming what: the offer for a requested resource, the use, an offer
+//!   whose governing limit may hide a tighter one, or the request itself. No share declared, or a
+//!   share of zero, refuses it as nothing offered; neither ever affects own work.
+//!
+//! Memory and processes are checked against what is free (`limit - in use`). Processor time is
+//! checked against the limit or the offer only, never against current load: load moves faster
+//! than any answer here and the kernel's own scheduling shares it.
+//!
+//! A request larger than the limit itself never fits, whatever is in use, and is refused for both
+//! origins as [`RefusalKind::NeverFits`], distinct from [`RefusalKind::DoesNotFitNow`].
+//!
+//! **A request reserves nothing.** There is no ledger: an answer is a reading of one moment.
+//! Two runs admitted together can jointly exceed the limit, because neither answer saw the other.
+//! Enforcement, a later slice, is what bounds that; this answer only declines what cannot fit.
+//!
+//! Every refusal carries its owner ([`Owner`]): the governing limit with its enforcer, level and
+//! kernel file, or the device's own declared share. The type has no way to say a refusal without
+//! one. Like the chain and the offer, nothing here is `Serialize` and nothing here crosses a
+//! device: levels and values are device-private, and a caller that reports a refusal elsewhere
+//! chooses what of it to say.
+//!
+//! The owner maps onto the compute vocabulary's [`LimitOwner`] ([`Owner::limit_owner`]) rather
+//! than producing its `Refusal`: that type is serialized, has no place for the enforcer, level or
+//! values, and its free-text message is where device-private numbers would leak.
+
+use crate::{
+    limits::{Governed, Governing, Resource},
+    manifest::ResourceQuota,
+    share::{LimitRef, Offer, Offered, Share},
+    LimitOwner,
+};
+
+/// Whose run this is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// The device's own steward's work.
+    Own,
+    /// Work carried for others, under the device's declared offer.
+    Carried,
+}
+
+/// One run's request: what it says it needs, each resource optional. Disk is not admitted here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Request {
+    /// Memory, in bytes.
+    pub memory_bytes: Option<u64>,
+    /// Processor time, in thousandths of a core.
+    pub cpu_millis: Option<u32>,
+    /// Process count.
+    pub pids: Option<u32>,
+}
+
+impl Request {
+    /// The request a manifest's quota states. Its disk field is not admitted here.
+    pub fn from_quota(quota: &ResourceQuota) -> Self {
+        Self {
+            memory_bytes: quota.memory_bytes,
+            cpu_millis: quota.cpu_millis,
+            pids: quota.pids,
+        }
+    }
+
+    /// True when the run declares nothing.
+    pub fn is_empty(&self) -> bool {
+        self.memory_bytes.is_none() && self.cpu_millis.is_none() && self.pids.is_none()
+    }
+
+    fn get(&self, resource: Resource) -> Option<u64> {
+        match resource {
+            Resource::Memory => self.memory_bytes,
+            Resource::Cpu => self.cpu_millis.map(u64::from),
+            Resource::Pids => self.pids.map(u64::from),
+        }
+    }
+}
+
+/// What is in use, at the level a limit governs. `None` is unknown, never zero; the default is
+/// unknown for both. Processor load is deliberately absent: it is never an input.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// Memory in use, in bytes.
+    pub memory_bytes: Option<u64>,
+    /// Processes in use.
+    pub pids: Option<u32>,
+}
+
+impl Usage {
+    fn get(&self, resource: Resource) -> Option<u64> {
+        match resource {
+            Resource::Memory => self.memory_bytes,
+            Resource::Pids => self.pids.map(u64::from),
+            Resource::Cpu => None,
+        }
+    }
+}
+
+/// What is in use now: by everything under the governing limit, and by carried work alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InUse {
+    /// Everything at the governing level, the device's own work and carried work together.
+    pub device: Usage,
+    /// Carried work alone, measured against the offer. Unknown refuses carried work.
+    pub carried: Usage,
+}
+
+/// Whose limit an answer was measured against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    /// The governing limit: its enforcer, kernel file and level.
+    Governing(LimitRef),
+    /// The device's own declared share for carried work, and the limit it is a share of when
+    /// that is known. `share` is `None` when no share is declared.
+    Share {
+        /// The declared share.
+        share: Option<Share>,
+        /// The limit it is a share of.
+        of: Option<LimitRef>,
+    },
+}
+
+impl Owner {
+    /// The compute vocabulary's owner: a governing limit is set by whoever runs the level it sits
+    /// in (an operator, a service manager, the machine itself), so it is [`LimitOwner::Operator`];
+    /// the declared share is the steward's own limit, [`LimitOwner::SelfLimit`].
+    pub fn limit_owner(&self) -> LimitOwner {
+        match self {
+            Self::Governing(_) => LimitOwner::Operator,
+            Self::Share { .. } => LimitOwner::SelfLimit,
+        }
+    }
+}
+
+/// What was unknown, when an unknown refused carried work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnknownWhat {
+    /// The limit (for carried work, the offer of this resource).
+    Limit,
+    /// The governing limit may hide a tighter one unseen, so the offer cannot be trusted.
+    Incomplete,
+    /// What is in use under the governing limit.
+    Use,
+    /// What carried work already uses of the offer.
+    CarriedUse,
+    /// The run declared nothing, so there is nothing to measure against the offer.
+    Request,
+}
+
+/// Why a request was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusalKind {
+    /// Larger than the limit itself: it would not fit with nothing else running.
+    NeverFits,
+    /// Within the limit, but not within what is free now.
+    DoesNotFitNow,
+    /// Carried work, and the device offers nothing: no share declared, or a share of zero
+    /// ([`Owner::Share`] says which).
+    NothingOffered,
+    /// Carried work, and something the decision needs is unknown.
+    Unknown(UnknownWhat),
+}
+
+/// One refused resource. The owner is a required field: a refusal cannot be built without it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    /// The resource refused.
+    pub resource: Resource,
+    /// Why.
+    pub kind: RefusalKind,
+    /// Whose limit refused it.
+    pub owner: Owner,
+    /// The limit honoured, in the resource's unit; `None` when it is unknown.
+    pub limit: Option<u64>,
+    /// What was in use against that limit; `None` when unknown or not compared (processor time).
+    pub in_use: Option<u64>,
+    /// What was requested; `None` when the run declared nothing for this resource.
+    pub requested: Option<u64>,
+}
+
+/// One or more refusals; never empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusals {
+    first: Refusal,
+    rest: Vec<Refusal>,
+}
+
+impl Refusals {
+    fn from_vec(mut refusals: Vec<Refusal>) -> Option<Self> {
+        if refusals.is_empty() {
+            return None;
+        }
+        let first = refusals.remove(0);
+        Some(Self {
+            first,
+            rest: refusals,
+        })
+    }
+
+    /// Each refusal, in resource order (memory, processor time, processes).
+    pub fn iter(&self) -> impl Iterator<Item = &Refusal> {
+        std::iter::once(&self.first).chain(self.rest.iter())
+    }
+
+    /// The first refusal.
+    pub fn first(&self) -> &Refusal {
+        &self.first
+    }
+}
+
+/// Why an admitted resource is unsized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsized {
+    /// The run requested nothing of this resource.
+    NotRequested,
+    /// Own work, and the governing limit is unknown.
+    LimitUnknown,
+    /// Own work, and what is in use under the limit is unknown.
+    UseUnknown {
+        /// The limit that was known.
+        limit: u64,
+        /// Whose it is.
+        owner: Owner,
+    },
+}
+
+/// How one admitted resource was measured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sizing {
+    /// Measured and fits.
+    Sized {
+        /// The limit it was measured against (for carried work, the offer).
+        limit: u64,
+        /// Whose limit.
+        owner: Owner,
+        /// What was in use against it; `None` for processor time, never compared to load.
+        in_use: Option<u64>,
+        /// The governing limit may hide a tighter one unseen (own work only; carried work is
+        /// refused on it).
+        incomplete: bool,
+    },
+    /// Admitted without being measured, and why.
+    Unsized(Unsized),
+}
+
+/// An admitted request, resource by resource.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Admitted {
+    /// Whose run.
+    pub origin: Origin,
+    /// Memory.
+    pub memory: Sizing,
+    /// Processor time.
+    pub cpu: Sizing,
+    /// Processes.
+    pub pids: Sizing,
+}
+
+/// The answer to one request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// It fits now. Nothing is reserved.
+    Admitted(Admitted),
+    /// It does not, and each refusal says whose limit.
+    Refused(Refusals),
+}
+
+const RESOURCES: [Resource; 3] = [Resource::Memory, Resource::Cpu, Resource::Pids];
+
+/// Whether `request` fits now. Pure; reserves nothing. See the module documentation for the rules.
+pub fn admit(
+    governing: &Governing,
+    offer: &Offer,
+    in_use: &InUse,
+    origin: Origin,
+    request: &Request,
+) -> Answer {
+    let refusals = match origin {
+        Origin::Own => RESOURCES
+            .iter()
+            .filter_map(|&resource| own(governing, in_use, request, resource).err())
+            .collect(),
+        Origin::Carried => carried_refusals(governing, offer, in_use, request),
+    };
+    match Refusals::from_vec(refusals) {
+        Some(refusals) => Answer::Refused(refusals),
+        None => {
+            let sizing = |resource| {
+                match origin {
+                    Origin::Own => own(governing, in_use, request, resource),
+                    Origin::Carried => carried(governing, offer, in_use, request, resource),
+                }
+                // Every resource was answered without a refusal just above.
+                .unwrap_or(Sizing::Unsized(Unsized::NotRequested))
+            };
+            Answer::Admitted(Admitted {
+                origin,
+                memory: sizing(Resource::Memory),
+                cpu: sizing(Resource::Cpu),
+                pids: sizing(Resource::Pids),
+            })
+        }
+    }
+}
+
+/// The governing limit of one resource, widened to `u64`, with its reference.
+fn governed(governing: &Governing, resource: Resource) -> Option<(u64, LimitRef, bool)> {
+    fn widen<T: Copy + Into<u64>>(g: Governed<T>) -> (u64, LimitRef, bool) {
+        (
+            g.value.into(),
+            LimitRef {
+                enforcer: g.enforcer,
+                knob: g.knob,
+                at: g.at,
+            },
+            g.incomplete,
+        )
+    }
+    match resource {
+        Resource::Memory => governing.memory.map(widen),
+        Resource::Cpu => governing.cpu_millis.map(widen),
+        Resource::Pids => governing.pids.map(widen),
+    }
+}
+
+/// The offer of one resource, widened to `u64`.
+fn offered(offer: &Offer, resource: Resource) -> Option<Offered<u64>> {
+    fn widen<T: Copy + Into<u64>>(o: Offered<T>) -> Offered<u64> {
+        Offered {
+            value: o.value.into(),
+            incomplete: o.incomplete,
+            of: o.of,
+        }
+    }
+    match resource {
+        Resource::Memory => offer.memory_bytes.map(widen),
+        Resource::Cpu => offer.cpu_millis.map(widen),
+        Resource::Pids => offer.pids.map(widen),
+    }
+}
+
+/// Own work, one resource: measured against the governing limit; unknowns admit it unsized.
+fn own(
+    governing: &Governing,
+    in_use: &InUse,
+    request: &Request,
+    resource: Resource,
+) -> Result<Sizing, Refusal> {
+    let Some(requested) = request.get(resource) else {
+        return Ok(Sizing::Unsized(Unsized::NotRequested));
+    };
+    let Some((limit, of, incomplete)) = governed(governing, resource) else {
+        return Ok(Sizing::Unsized(Unsized::LimitUnknown));
+    };
+    let owner = Owner::Governing(of);
+    let used = in_use.device.get(resource);
+    let refuse = |kind| Refusal {
+        resource,
+        kind,
+        owner,
+        limit: Some(limit),
+        in_use: used,
+        requested: Some(requested),
+    };
+    if requested > limit {
+        return Err(refuse(RefusalKind::NeverFits));
+    }
+    if resource == Resource::Cpu {
+        return Ok(Sizing::Sized {
+            limit,
+            owner,
+            in_use: None,
+            incomplete,
+        });
+    }
+    let Some(used) = used else {
+        return Ok(Sizing::Unsized(Unsized::UseUnknown { limit, owner }));
+    };
+    if requested > limit.saturating_sub(used) {
+        return Err(refuse(RefusalKind::DoesNotFitNow));
+    }
+    Ok(Sizing::Sized {
+        limit,
+        owner,
+        in_use: Some(used),
+        incomplete,
+    })
+}
+
+/// Carried work, every resource it must answer for.
+fn carried_refusals(
+    governing: &Governing,
+    offer: &Offer,
+    in_use: &InUse,
+    request: &Request,
+) -> Vec<Refusal> {
+    let nothing_offered = offer.share.is_none_or(|share| share.get() == 0);
+    if nothing_offered || request.is_empty() {
+        // Nothing offered, or nothing asked: every resource it names, else all three.
+        let named: Vec<Resource> = if request.is_empty() {
+            RESOURCES.to_vec()
+        } else {
+            RESOURCES
+                .into_iter()
+                .filter(|&resource| request.get(resource).is_some())
+                .collect()
+        };
+        let kind = if nothing_offered {
+            RefusalKind::NothingOffered
+        } else {
+            RefusalKind::Unknown(UnknownWhat::Request)
+        };
+        return named
+            .into_iter()
+            .map(|resource| {
+                let offered = offered(offer, resource);
+                Refusal {
+                    resource,
+                    kind,
+                    owner: Owner::Share {
+                        share: offer.share,
+                        of: offered.and_then(|o| o.of),
+                    },
+                    limit: offered.map(|o| o.value),
+                    in_use: in_use.carried.get(resource),
+                    requested: request.get(resource),
+                }
+            })
+            .collect();
+    }
+    RESOURCES
+        .iter()
+        .filter_map(|&resource| carried(governing, offer, in_use, request, resource).err())
+        .collect()
+}
+
+/// Carried work, one resource: within the offer, and within the device's headroom under the
+/// governing limit. Any unknown the decision needs refuses it. Never-fits is checked before the
+/// incomplete flag, because it is certain whatever may be unseen.
+fn carried(
+    governing: &Governing,
+    offer: &Offer,
+    in_use: &InUse,
+    request: &Request,
+    resource: Resource,
+) -> Result<Sizing, Refusal> {
+    let Some(requested) = request.get(resource) else {
+        return Ok(Sizing::Unsized(Unsized::NotRequested));
+    };
+    let offered = offered(offer, resource);
+    let share_owner = Owner::Share {
+        share: offer.share,
+        of: offered.and_then(|o| o.of),
+    };
+    let carried_use = in_use.carried.get(resource);
+    let refuse = |kind, owner, limit: Option<u64>, used: Option<u64>| Refusal {
+        resource,
+        kind,
+        owner,
+        limit,
+        in_use: used,
+        requested: Some(requested),
+    };
+    let Some(offered) = offered else {
+        return Err(refuse(
+            RefusalKind::Unknown(UnknownWhat::Limit),
+            share_owner,
+            None,
+            carried_use,
+        ));
+    };
+    let share_refusal = |kind, used| refuse(kind, share_owner, Some(offered.value), used);
+    if requested > offered.value {
+        return Err(share_refusal(RefusalKind::NeverFits, carried_use));
+    }
+    if offered.incomplete {
+        return Err(share_refusal(
+            RefusalKind::Unknown(UnknownWhat::Incomplete),
+            carried_use,
+        ));
+    }
+    let Some((limit, of, incomplete)) = governed(governing, resource) else {
+        return Err(refuse(
+            RefusalKind::Unknown(UnknownWhat::Limit),
+            share_owner,
+            Some(offered.value),
+            carried_use,
+        ));
+    };
+    let governing_owner = Owner::Governing(of);
+    let device_use = in_use.device.get(resource);
+    if requested > limit {
+        return Err(refuse(
+            RefusalKind::NeverFits,
+            governing_owner,
+            Some(limit),
+            device_use,
+        ));
+    }
+    if incomplete {
+        return Err(refuse(
+            RefusalKind::Unknown(UnknownWhat::Incomplete),
+            governing_owner,
+            Some(limit),
+            device_use,
+        ));
+    }
+    if resource == Resource::Cpu {
+        return Ok(Sizing::Sized {
+            limit: offered.value,
+            owner: share_owner,
+            in_use: None,
+            incomplete: false,
+        });
+    }
+    let Some(carried_use) = carried_use else {
+        return Err(share_refusal(
+            RefusalKind::Unknown(UnknownWhat::CarriedUse),
+            None,
+        ));
+    };
+    if requested > offered.value.saturating_sub(carried_use) {
+        return Err(share_refusal(RefusalKind::DoesNotFitNow, Some(carried_use)));
+    }
+    let Some(device_use) = device_use else {
+        return Err(refuse(
+            RefusalKind::Unknown(UnknownWhat::Use),
+            governing_owner,
+            Some(limit),
+            None,
+        ));
+    };
+    if requested > limit.saturating_sub(device_use) {
+        return Err(refuse(
+            RefusalKind::DoesNotFitNow,
+            governing_owner,
+            Some(limit),
+            Some(device_use),
+        ));
+    }
+    Ok(Sizing::Sized {
+        limit: offered.value,
+        owner: share_owner,
+        in_use: Some(carried_use),
+        incomplete: false,
+    })
+}
+
+/// Memory in use on a machine that governs memory itself: `MemTotal - MemAvailable` from
+/// `/proc/meminfo`. `None` when either is absent or unparsable, or `MemAvailable` exceeds
+/// `MemTotal`.
+pub fn machine_memory_in_use(meminfo: &str) -> Option<u64> {
+    let field = |name: &str| {
+        meminfo.lines().find_map(|line| {
+            let rest = line.strip_prefix(name)?.strip_prefix(':')?;
+            let kib = rest.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()?;
+            kib.checked_mul(1024)
+        })
+    };
+    field("MemTotal")?.checked_sub(field("MemAvailable")?)
+}
+
+/// A cgroup `*.current` file (`memory.current`, `pids.current`): one decimal number.
+pub fn parse_current(text: &str) -> Option<u64> {
+    text.trim().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::limits::{Enforcer, Knob, Level, Unseen};
+
+    const MEM: (u64, u64, u64) = (1_000, 600, 100); // limit, device use, carried use
+    const CPU: u64 = 2_000;
+    const PIDS: (u64, u64, u64) = (100, 40, 10);
+
+    fn governed<T>(value: T, knob: Knob, incomplete: bool) -> Governed<T> {
+        Governed {
+            value,
+            at: Level::Boundary(0),
+            enforcer: Enforcer::ServiceManager,
+            knob,
+            incomplete,
+            unseen: Unseen {
+                hidden_ancestors: incomplete,
+                ..Unseen::default()
+            },
+        }
+    }
+
+    fn governing() -> Governing {
+        Governing {
+            memory: Some(governed(MEM.0, Knob::MemoryMax, false)),
+            cpu_millis: Some(governed(CPU as u32, Knob::CpuMax, false)),
+            pids: Some(governed(PIDS.0 as u32, Knob::PidsMax, false)),
+        }
+    }
+
+    fn in_use() -> InUse {
+        InUse {
+            device: Usage {
+                memory_bytes: Some(MEM.1),
+                pids: Some(PIDS.1 as u32),
+            },
+            carried: Usage {
+                memory_bytes: Some(MEM.2),
+                pids: Some(PIDS.2 as u32),
+            },
+        }
+    }
+
+    fn half() -> Option<Share> {
+        Some(Share::per_mille(500).unwrap())
+    }
+
+    fn request(resource: Resource, value: u64) -> Request {
+        let mut request = Request::default();
+        match resource {
+            Resource::Memory => request.memory_bytes = Some(value),
+            Resource::Cpu => request.cpu_millis = Some(u32::try_from(value).unwrap()),
+            Resource::Pids => request.pids = Some(u32::try_from(value).unwrap()),
+        }
+        request
+    }
+
+    fn sizing(admitted: &Admitted, resource: Resource) -> Sizing {
+        match resource {
+            Resource::Memory => admitted.memory,
+            Resource::Cpu => admitted.cpu,
+            Resource::Pids => admitted.pids,
+        }
+    }
+
+    fn limit_ref(governing: &Governing, resource: Resource) -> LimitRef {
+        let (enforcer, knob, at) = match resource {
+            Resource::Memory => governing.memory.map(|g| (g.enforcer, g.knob, g.at)),
+            Resource::Cpu => governing.cpu_millis.map(|g| (g.enforcer, g.knob, g.at)),
+            Resource::Pids => governing.pids.map(|g| (g.enforcer, g.knob, g.at)),
+        }
+        .unwrap();
+        LimitRef { enforcer, knob, at }
+    }
+
+    /// The cases of the table, each a change to the inputs.
+    #[derive(Clone, Copy, Debug)]
+    enum Case {
+        Fits,
+        DoesNotFitNow,
+        NeverFits,
+        LimitUnknown,
+        UseUnknown,
+        CarriedUseUnknown,
+        Incomplete,
+        NoShare,
+        ShareZero,
+    }
+
+    /// What the table expects.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Expect {
+        Sized { incomplete: bool },
+        Unsized(Unsized),
+        Refused(RefusalKind, LimitOwner),
+    }
+
+    /// The request a case makes of a resource, for an origin.
+    fn amount(origin: Origin, resource: Resource, case: Case) -> u64 {
+        let (limit, device, carried) = match resource {
+            Resource::Memory => MEM,
+            Resource::Cpu => (CPU, 0, 0),
+            Resource::Pids => PIDS,
+        };
+        let offer = limit / 2;
+        match (origin, case) {
+            (Origin::Own, Case::NeverFits) => limit + 1,
+            (Origin::Carried, Case::NeverFits) => offer + 1,
+            // Processor time is never measured against load: its "now" is its limit.
+            (Origin::Own, Case::DoesNotFitNow) if resource == Resource::Cpu => limit,
+            (Origin::Carried, Case::DoesNotFitNow) if resource == Resource::Cpu => offer,
+            (Origin::Own, Case::DoesNotFitNow) => limit - device + 1,
+            (Origin::Carried, Case::DoesNotFitNow) => offer - carried + 1,
+            (Origin::Own, _) => (limit - device).min(limit),
+            (Origin::Carried, _) => (offer - carried).min(limit - device),
+        }
+    }
+
+    fn expect(origin: Origin, resource: Resource, case: Case) -> Expect {
+        let cpu = resource == Resource::Cpu;
+        let refused = |kind| Expect::Refused(kind, LimitOwner::SelfLimit);
+        let sized = Expect::Sized { incomplete: false };
+        match (origin, case) {
+            (_, Case::Fits) => sized,
+            (_, Case::DoesNotFitNow) if cpu => sized,
+            (Origin::Own, Case::DoesNotFitNow) => {
+                Expect::Refused(RefusalKind::DoesNotFitNow, LimitOwner::Operator)
+            }
+            (Origin::Carried, Case::DoesNotFitNow) => refused(RefusalKind::DoesNotFitNow),
+            (Origin::Own, Case::NeverFits) => {
+                Expect::Refused(RefusalKind::NeverFits, LimitOwner::Operator)
+            }
+            (Origin::Carried, Case::NeverFits) => refused(RefusalKind::NeverFits),
+            (Origin::Own, Case::LimitUnknown) => Expect::Unsized(Unsized::LimitUnknown),
+            (Origin::Carried, Case::LimitUnknown) => {
+                refused(RefusalKind::Unknown(UnknownWhat::Limit))
+            }
+            (_, Case::UseUnknown | Case::CarriedUseUnknown) if cpu => sized,
+            (Origin::Own, Case::UseUnknown) => Expect::Unsized(Unsized::UseUnknown {
+                limit: match resource {
+                    Resource::Memory => MEM.0,
+                    _ => PIDS.0,
+                },
+                owner: Owner::Governing(limit_ref(&governing(), resource)),
+            }),
+            (Origin::Carried, Case::UseUnknown) => {
+                Expect::Refused(RefusalKind::Unknown(UnknownWhat::Use), LimitOwner::Operator)
+            }
+            (Origin::Own, Case::CarriedUseUnknown) => sized,
+            (Origin::Carried, Case::CarriedUseUnknown) => {
+                refused(RefusalKind::Unknown(UnknownWhat::CarriedUse))
+            }
+            (Origin::Own, Case::Incomplete) => Expect::Sized { incomplete: true },
+            (Origin::Carried, Case::Incomplete) => {
+                refused(RefusalKind::Unknown(UnknownWhat::Incomplete))
+            }
+            (Origin::Own, Case::NoShare | Case::ShareZero) => sized,
+            (Origin::Carried, Case::NoShare | Case::ShareZero) => {
+                refused(RefusalKind::NothingOffered)
+            }
+        }
+    }
+
+    fn run(origin: Origin, resource: Resource, case: Case) -> Answer {
+        let mut governing = governing();
+        let mut in_use = in_use();
+        let mut share = half();
+        match case {
+            Case::LimitUnknown => match resource {
+                Resource::Memory => governing.memory = None,
+                Resource::Cpu => governing.cpu_millis = None,
+                Resource::Pids => governing.pids = None,
+            },
+            Case::UseUnknown => in_use.device = Usage::default(),
+            Case::CarriedUseUnknown => in_use.carried = Usage::default(),
+            Case::Incomplete => {
+                governing.memory = governing.memory.map(|g| governed(g.value, g.knob, true));
+                governing.cpu_millis = governing
+                    .cpu_millis
+                    .map(|g| governed(g.value, g.knob, true));
+                governing.pids = governing.pids.map(|g| governed(g.value, g.knob, true));
+            }
+            Case::NoShare => share = None,
+            Case::ShareZero => share = Some(Share::per_mille(0).unwrap()),
+            Case::Fits | Case::DoesNotFitNow | Case::NeverFits => {}
+        }
+        let offer = crate::share::offer(&governing, share);
+        let request = request(resource, amount(origin, resource, case));
+        admit(&governing, &offer, &in_use, origin, &request)
+    }
+
+    fn observed(answer: &Answer, resource: Resource) -> Expect {
+        match answer {
+            Answer::Admitted(admitted) => match sizing(admitted, resource) {
+                Sizing::Sized { incomplete, .. } => Expect::Sized { incomplete },
+                Sizing::Unsized(why) => Expect::Unsized(why),
+            },
+            Answer::Refused(refusals) => {
+                let refusal = refusals.first();
+                assert_eq!(refusals.iter().count(), 1, "{refusals:?}");
+                assert_eq!(refusal.resource, resource);
+                Expect::Refused(refusal.kind, refusal.owner.limit_owner())
+            }
+        }
+    }
+
+    /// Origin × resource × case.
+    #[test]
+    fn the_table_of_origin_resource_and_case() {
+        let cases = [
+            Case::Fits,
+            Case::DoesNotFitNow,
+            Case::NeverFits,
+            Case::LimitUnknown,
+            Case::UseUnknown,
+            Case::CarriedUseUnknown,
+            Case::Incomplete,
+            Case::NoShare,
+            Case::ShareZero,
+        ];
+        for origin in [Origin::Own, Origin::Carried] {
+            for resource in RESOURCES {
+                for case in cases {
+                    let answer = run(origin, resource, case);
+                    assert_eq!(
+                        observed(&answer, resource),
+                        expect(origin, resource, case),
+                        "{origin:?} {resource:?} {case:?}: {answer:?}"
+                    );
+                    if let Answer::Admitted(admitted) = &answer {
+                        assert_eq!(admitted.origin, origin);
+                        for other in RESOURCES.into_iter().filter(|r| *r != resource) {
+                            assert_eq!(
+                                sizing(admitted, other),
+                                Sizing::Unsized(Unsized::NotRequested)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn processor_load_never_refuses_and_over_the_limit_always_does() {
+        // Every other resource saturated: processor time is still measured against its limit.
+        let mut in_use = in_use();
+        in_use.device = Usage {
+            memory_bytes: Some(MEM.0),
+            pids: Some(PIDS.0 as u32),
+        };
+        let governing = governing();
+        let offer = crate::share::offer(&governing, half());
+        let at_limit = Request {
+            cpu_millis: Some(CPU as u32),
+            ..Request::default()
+        };
+        let Answer::Admitted(admitted) = admit(&governing, &offer, &in_use, Origin::Own, &at_limit)
+        else {
+            panic!("the limit itself fits");
+        };
+        assert_eq!(
+            admitted.cpu,
+            Sizing::Sized {
+                limit: CPU,
+                owner: Owner::Governing(limit_ref(&governing, Resource::Cpu)),
+                in_use: None,
+                incomplete: false,
+            }
+        );
+        let over = Request {
+            cpu_millis: Some(CPU as u32 + 1),
+            ..Request::default()
+        };
+        let Answer::Refused(refused) = admit(&governing, &offer, &in_use, Origin::Own, &over)
+        else {
+            panic!("over the limit never fits");
+        };
+        assert_eq!(refused.first().kind, RefusalKind::NeverFits);
+        assert_eq!(refused.first().limit, Some(CPU));
+        assert_eq!(refused.first().in_use, None);
+    }
+
+    #[test]
+    fn carried_work_within_the_offer_still_needs_the_device_headroom() {
+        let governing = governing();
+        let offer = crate::share::offer(&governing, half());
+        let mut in_use = in_use();
+        in_use.device.memory_bytes = Some(900);
+        in_use.carried.memory_bytes = Some(0);
+        let request = request(Resource::Memory, 300);
+        let Answer::Refused(refused) =
+            admit(&governing, &offer, &in_use, Origin::Carried, &request)
+        else {
+            panic!("300 fits the offer of 500 but not the 100 free under the limit");
+        };
+        assert_eq!(
+            *refused.first(),
+            Refusal {
+                resource: Resource::Memory,
+                kind: RefusalKind::DoesNotFitNow,
+                owner: Owner::Governing(limit_ref(&governing, Resource::Memory)),
+                limit: Some(MEM.0),
+                in_use: Some(900),
+                requested: Some(300),
+            }
+        );
+    }
+
+    #[test]
+    fn large_values_never_overflow() {
+        let governing = Governing {
+            memory: Some(governed(u64::MAX, Knob::MemoryMax, false)),
+            cpu_millis: Some(governed(u32::MAX, Knob::CpuMax, false)),
+            pids: Some(governed(u32::MAX, Knob::PidsMax, false)),
+        };
+        let whole = Some(Share::per_mille(1000).unwrap());
+        let offer = crate::share::offer(&governing, whole);
+        let everything = Request {
+            memory_bytes: Some(u64::MAX),
+            cpu_millis: Some(u32::MAX),
+            pids: Some(u32::MAX),
+        };
+        let nothing_used = InUse {
+            device: Usage {
+                memory_bytes: Some(0),
+                pids: Some(0),
+            },
+            carried: Usage {
+                memory_bytes: Some(0),
+                pids: Some(0),
+            },
+        };
+        for origin in [Origin::Own, Origin::Carried] {
+            assert!(matches!(
+                admit(&governing, &offer, &nothing_used, origin, &everything),
+                Answer::Admitted(_)
+            ));
+        }
+        // Use above the limit (a racing reading) is nothing free, never a wrap.
+        let over_used = InUse {
+            device: Usage {
+                memory_bytes: Some(u64::MAX),
+                pids: Some(u32::MAX),
+            },
+            ..nothing_used
+        };
+        let Answer::Refused(refused) = admit(
+            &governing,
+            &offer,
+            &over_used,
+            Origin::Own,
+            &Request {
+                memory_bytes: Some(1),
+                cpu_millis: None,
+                pids: Some(1),
+            },
+        ) else {
+            panic!("nothing is free");
+        };
+        assert_eq!(refused.iter().count(), 2);
+        assert!(refused
+            .iter()
+            .all(|refusal| refusal.kind == RefusalKind::DoesNotFitNow));
+        let small = Governing {
+            memory: Some(governed(10, Knob::MemoryMax, false)),
+            ..governing
+        };
+        let Answer::Refused(refused) = admit(
+            &small,
+            &crate::share::offer(&small, whole),
+            &InUse {
+                device: Usage {
+                    memory_bytes: Some(u64::MAX),
+                    pids: Some(0),
+                },
+                ..nothing_used
+            },
+            Origin::Own,
+            &request(Resource::Memory, 5),
+        ) else {
+            panic!("use above a small limit leaves nothing free");
+        };
+        assert_eq!(refused.first().kind, RefusalKind::DoesNotFitNow);
+    }
+
+    /// Each refusal kind carries the owner whose limit refused it, with the values a person needs.
+    #[test]
+    fn every_refusal_kind_carries_its_owner() {
+        let governing = governing();
+        let memory = limit_ref(&governing, Resource::Memory);
+        let offer = crate::share::offer(&governing, half());
+        let in_use = in_use();
+        let refusal = |origin, offer: &Offer, in_use: &InUse, request: &Request| match admit(
+            &governing, offer, in_use, origin, request,
+        ) {
+            Answer::Refused(refused) => *refused.first(),
+            Answer::Admitted(admitted) => panic!("admitted {admitted:?}"),
+        };
+
+        let never = refusal(
+            Origin::Own,
+            &offer,
+            &in_use,
+            &request(Resource::Memory, 1_001),
+        );
+        assert_eq!(never.owner, Owner::Governing(memory));
+        assert_eq!(
+            (never.limit, never.in_use, never.requested),
+            (Some(1_000), Some(600), Some(1_001))
+        );
+
+        let now = refusal(
+            Origin::Own,
+            &offer,
+            &in_use,
+            &request(Resource::Memory, 401),
+        );
+        assert_eq!(now.kind, RefusalKind::DoesNotFitNow);
+        assert_eq!(now.owner, Owner::Governing(memory));
+
+        let share_owner = Owner::Share {
+            share: half(),
+            of: Some(memory),
+        };
+        let never = refusal(
+            Origin::Carried,
+            &offer,
+            &in_use,
+            &request(Resource::Memory, 501),
+        );
+        assert_eq!(never.owner, share_owner);
+        assert_eq!(
+            (never.limit, never.in_use, never.requested),
+            (Some(500), Some(100), Some(501))
+        );
+
+        let nothing = crate::share::offer(&governing, None);
+        let none = refusal(
+            Origin::Carried,
+            &nothing,
+            &in_use,
+            &request(Resource::Memory, 1),
+        );
+        assert_eq!(none.kind, RefusalKind::NothingOffered);
+        assert_eq!(
+            none.owner,
+            Owner::Share {
+                share: None,
+                of: Some(memory)
+            }
+        );
+        assert_eq!(none.owner.limit_owner(), LimitOwner::SelfLimit);
+        assert_eq!(none.limit, Some(0));
+        let zero_share = Some(Share::per_mille(0).unwrap());
+        let zero = crate::share::offer(&governing, zero_share);
+        let zero = refusal(
+            Origin::Carried,
+            &zero,
+            &in_use,
+            &request(Resource::Memory, 1),
+        );
+        assert_eq!(zero.kind, RefusalKind::NothingOffered);
+        assert_eq!(
+            zero.owner,
+            Owner::Share {
+                share: zero_share,
+                of: Some(memory)
+            }
+        );
+
+        let mut unknown_use = in_use;
+        unknown_use.device = Usage::default();
+        let unknown = refusal(
+            Origin::Carried,
+            &offer,
+            &unknown_use,
+            &request(Resource::Memory, 1),
+        );
+        assert_eq!(unknown.kind, RefusalKind::Unknown(UnknownWhat::Use));
+        assert_eq!(unknown.owner, Owner::Governing(memory));
+        assert_eq!(unknown.owner.limit_owner(), LimitOwner::Operator);
+        assert_eq!(unknown.in_use, None);
+    }
+
+    #[test]
+    fn a_run_that_declares_nothing_is_own_work_unsized_and_never_carried() {
+        let governing = governing();
+        let in_use = in_use();
+        let offer = crate::share::offer(&governing, half());
+        let empty = Request::default();
+        assert!(empty.is_empty());
+        assert_eq!(
+            admit(&governing, &offer, &in_use, Origin::Own, &empty),
+            Answer::Admitted(Admitted {
+                origin: Origin::Own,
+                memory: Sizing::Unsized(Unsized::NotRequested),
+                cpu: Sizing::Unsized(Unsized::NotRequested),
+                pids: Sizing::Unsized(Unsized::NotRequested),
+            })
+        );
+        let Answer::Refused(refused) = admit(&governing, &offer, &in_use, Origin::Carried, &empty)
+        else {
+            panic!("carried work must say what it needs");
+        };
+        assert_eq!(refused.iter().count(), 3);
+        assert!(
+            refused
+                .iter()
+                .all(|r| r.kind == RefusalKind::Unknown(UnknownWhat::Request)
+                    && r.requested.is_none())
+        );
+        // With nothing offered, nothing offered is the answer, not the missing request.
+        let nothing = crate::share::offer(&governing, None);
+        let Answer::Refused(refused) =
+            admit(&governing, &nothing, &in_use, Origin::Carried, &empty)
+        else {
+            panic!("nothing is offered");
+        };
+        assert!(refused
+            .iter()
+            .all(|r| r.kind == RefusalKind::NothingOffered));
+    }
+
+    #[test]
+    fn every_refused_resource_is_named_in_resource_order() {
+        let governing = governing();
+        let offer = crate::share::offer(&governing, half());
+        let request = Request {
+            memory_bytes: Some(1_001),
+            cpu_millis: Some(1),
+            pids: Some(61),
+        };
+        let Answer::Refused(refused) = admit(&governing, &offer, &in_use(), Origin::Own, &request)
+        else {
+            panic!("two resources are refused");
+        };
+        let kinds: Vec<_> = refused.iter().map(|r| (r.resource, r.kind)).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                (Resource::Memory, RefusalKind::NeverFits),
+                (Resource::Pids, RefusalKind::DoesNotFitNow),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_quota_becomes_a_request_without_its_disk() {
+        let quota = ResourceQuota {
+            memory_bytes: Some(1),
+            cpu_millis: Some(2),
+            pids: Some(3),
+            disk_bytes: Some(4),
+        };
+        assert_eq!(
+            Request::from_quota(&quota),
+            Request {
+                memory_bytes: Some(1),
+                cpu_millis: Some(2),
+                pids: Some(3),
+            }
+        );
+    }
+
+    #[test]
+    fn use_is_read_from_meminfo_and_current_files_or_is_unknown() {
+        assert_eq!(
+            machine_memory_in_use("MemTotal: 2048 kB\nMemFree: 1 kB\nMemAvailable: 512 kB\n"),
+            Some(1536 * 1024)
+        );
+        // No MemAvailable (very old kernels) is unknown, never MemTotal - MemFree.
+        assert_eq!(
+            machine_memory_in_use("MemTotal: 2048 kB\nMemFree: 1024 kB\n"),
+            None
+        );
+        assert_eq!(machine_memory_in_use("MemAvailable: 512 kB\n"), None);
+        assert_eq!(
+            machine_memory_in_use("MemTotal: 512 kB\nMemAvailable: 2048 kB\n"),
+            None
+        );
+        assert_eq!(machine_memory_in_use("garbage"), None);
+        assert_eq!(
+            machine_memory_in_use(&format!("MemTotal: {} kB\nMemAvailable: 0 kB\n", u64::MAX)),
+            None,
+            "a total that overflows bytes is unknown"
+        );
+        assert_eq!(parse_current("123456\n"), Some(123_456));
+        assert_eq!(parse_current(" 7 "), Some(7));
+        assert_eq!(parse_current("max\n"), None);
+        assert_eq!(parse_current(""), None);
+    }
+
+    /// The pieces a caller needs beside the answer are reachable without reaching into fields.
+    #[test]
+    fn offered_values_are_what_carried_work_is_measured_against() {
+        let governing = governing();
+        let offer = crate::share::offer(&governing, half());
+        let memory: Option<Offered<u64>> = offer.memory_bytes;
+        assert_eq!(memory.map(|m| m.value), Some(500));
+        let _: Option<Governed<u64>> = governing.memory;
+    }
+}
