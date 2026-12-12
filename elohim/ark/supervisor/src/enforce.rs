@@ -49,6 +49,13 @@
 //! process, and says how many do; after an enable that failed part-way, it disables exactly the
 //! controllers `cgroup.subtree_control` lists.
 //!
+//! Known limits, not fixed: a child can move another process of the same user into its own leaf
+//! (cgroup delegation allows it), and ark's kill of that leaf then takes that process too; and a
+//! process of the same user can join the child's process group and so receive its stop signal.
+//! Under [`Confinement::Cooperative`](ark_core::enforce::Confinement) drift and counts show what
+//! happened in the leaf; they cannot prove the child stayed within its bound, nor be attributed
+//! to the child.
+//!
 //! # Dedicated or shared
 //!
 //! ark only reorganises a cgroup that is its own. [`Enclosure::establish`] treats `<own>` as
@@ -1158,6 +1165,7 @@ impl BoundingDriver {
             pids_max: read("pids.events")
                 .as_deref()
                 .and_then(|text| event_count(text, "max")),
+            peak: read("memory.peak").and_then(|text| text.trim().parse().ok()),
         }
     }
 }
@@ -1547,14 +1555,28 @@ impl Driver for BoundingDriver {
             record.memory_limit,
             &record.tier,
             record.ark_killed,
+            self.page_bytes,
         );
-        let drift = Self::drift(&*fs, &leaf, &record.held, record.left_leaf);
+        let mut drift = Self::drift(&*fs, &leaf, &record.held, record.left_leaf);
+        // The peak is the evidence of what the leaf held: above the planned memory.max, the bound
+        // was exceeded while the child ran, whatever the knob reads now.
+        match (record.memory_limit, after.peak) {
+            (Some(limit), Some(peak)) if peak > limit => drift.push(Drift::PeakOverBound),
+            (Some(_), None) => eprintln!(
+                "ark: the leaf of {} has no readable memory.peak: whether it reached its memory bound is unknown",
+                record.name
+            ),
+            _ => {}
+        }
         if !drift.is_empty() {
             eprintln!(
                 "ark: the bound of {} drifted while it ran: {drift:?}",
                 record.name
             );
             breach.get_or_insert_with(Breach::quiet).drift = drift;
+        }
+        if let Some(breach) = breach.as_mut() {
+            breach.memory_peak = record.memory_limit.and(after.peak);
         }
         if remained > 0 {
             breach.get_or_insert_with(Breach::quiet).remained = remained;
@@ -2303,6 +2325,39 @@ mod tests {
     }
 
     #[test]
+    fn a_peak_above_the_planned_bound_is_drift_even_when_the_knob_reads_as_written() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let quota = ProcessQuota {
+            memory_max_bytes: Some(32 * MIB),
+            ..ProcessQuota::default()
+        };
+        let started = driver
+            .start(&spec(Some(quota.clone())), &berth(data.path()))
+            .unwrap();
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        let leaf = leaf_of(&dir, data.path(), 0);
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        // memory.max reads as written; the peak says the leaf held more than it while it ran.
+        fs::write(leaf.join("memory.peak"), (33 * MIB).to_string()).unwrap();
+        let settled = driver.settle(started.pid, class);
+        let breach = settled.breach.expect("the excursion is witnessed");
+        assert_eq!(breach.drift, vec![Drift::PeakOverBound]);
+        assert_eq!(breach.memory_peak, Some(33 * MIB));
+
+        // At the bound is no drift, and no breach.
+        let started = driver
+            .start(&spec(Some(quota)), &berth(data.path()))
+            .unwrap();
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        let leaf = leaf_of(&dir, data.path(), 1);
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        fs::write(leaf.join("memory.peak"), (32 * MIB).to_string()).unwrap();
+        assert_eq!(driver.settle(started.pid, class).breach, None);
+    }
+
+    #[test]
     fn a_bound_that_drifts_while_the_child_runs_is_named_at_settle_by_kind() {
         let dir = own(&format!("{}\n", std::process::id()));
         let data = tempfile::tempdir().unwrap();
@@ -2531,6 +2586,8 @@ mod tests {
                 "low 0\nhigh 3\nmax 9\noom 1\noom_kill 1\noom_group_kill 1\n",
             )
             .unwrap();
+            // The leaf reached its bound: the peak is the evidence.
+            fs::write(leaf.join("memory.peak"), (32 * MIB).to_string()).unwrap();
             fs::write(leaf.join("cgroup.procs"), "").unwrap();
         };
 
@@ -2561,6 +2618,7 @@ mod tests {
                 resource: BoundResource::Memory,
                 limit: 32 * MIB,
                 tier: EffectiveTier::Bounded,
+                scope: ark_core::enforce::KillScope::Leaf,
             })
         );
         assert_eq!(breach.high_events, 3);

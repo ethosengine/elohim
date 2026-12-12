@@ -543,6 +543,12 @@ fn enforced_in_a_delegated_cgroup() {
 
     let over = witness_of(&spool, "over");
     println!("over: {:?} breach={:?}", over.exit, over.breach);
+    let peak = over.breach.as_ref().and_then(|b| b.memory_peak);
+    println!("over: memory.peak {peak:?} against memory.max {}", 32 * MIB);
+    assert!(
+        peak.is_some_and(|peak| peak + 4096 >= 32 * MIB),
+        "the peak is the evidence the leaf reached its bound: {peak:?}"
+    );
     assert_eq!(over.exit, ExitClass::OomKilled);
     let killed = over
         .breach
