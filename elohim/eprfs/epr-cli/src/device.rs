@@ -27,6 +27,7 @@
 //! and notarizes the joining record itself, asked over node-local HTTP
 //! (`/auth/device/self`, `/auth/device/enroll`, `/auth/device/announce`).
 
+mod admit;
 mod arrival;
 mod arrival_work;
 mod capacity;
@@ -98,6 +99,9 @@ pub fn usage() -> &'static str {
      epr device build-role builder --until <RFC3339> | carrier | neither\n    \
      (builder is a standing commitment; carrier eligibility is activated separately by the \
      expiring carry switch; neither declares that this device does not build)\n  \
+     epr device admit [--carried] [--memory <bytes>] [--cpu <millis>] [--pids <n>]\n    \
+     (read-only: whether one run's request fits now, and whose limit refuses it; it writes and \
+     holds nothing, exit 1 when refused)\n  \
      epr device offer [--share <0-1000|undeclared>] [--availability always-on|sometimes-on|undeclared]\n    \
      (what this device offers to carried work, in its own device-private file; a call keeps \
      what it does not name, no argument prints the declaration, and it never changes whether \
@@ -136,7 +140,7 @@ const FLAGS: [&str; 7] = [
 ];
 
 /// The device commands, as a person types them.
-const COMMANDS: [&str; 13] = [
+const COMMANDS: [&str; 14] = [
     "join",
     "ask",
     "redeem",
@@ -145,6 +149,7 @@ const COMMANDS: [&str; 13] = [
     "status",
     "build-role",
     "offer",
+    "admit",
     "arrive",
     "trust",
     "approvals",
@@ -179,6 +184,7 @@ pub fn run(args: &[String]) -> Outcome<ExitCode> {
         Some("follow" | "run" | "show" | "apply") => declaration::run(args),
         Some("build-role") => capacity::run_build_role(&args[1..]),
         Some("offer") => capacity::run_offer(&args[1..]),
+        Some("admit") => admit::run(&args[1..]),
         Some("supervise") => supervise::run(&args[1..]),
         Some("layout") => layout::run(&args[1..]),
         Some("join") => join(&args[1..]),
