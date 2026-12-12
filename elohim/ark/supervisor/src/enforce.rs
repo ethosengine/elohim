@@ -1,5 +1,5 @@
 //! The bounding driver: each child ark starts runs inside its declared bound, and ark says
-//! truthfully how strongly (feature `enforce`).
+//! truthfully how strongly (Linux; [`crate::unbounded`] stands in elsewhere).
 //!
 //! Every decision is pure and lives in [`ark_core::enforce`]; this module does the file and
 //! syscall work and reports what happened back to those decisions.

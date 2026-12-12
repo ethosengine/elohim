@@ -10,11 +10,6 @@ description = "ark-supervisor — the I/O half of the elohim compute envelope (t
 name = "ark_supervisor"
 path = "src/lib.rs"
 
-[features]
-# The bounding driver: a cgroup leaf per bounded child on Linux cgroup v2, rlimit and nice where no
-# leaf can be made, and the achieved tier witnessed (`src/enforce.rs`).
-enforce = []
-
 [dependencies]
 elohim-host-contract = { path = "../../../crates/elohim-host-contract" }
 elohim-device-runtime = { path = "../../eprfs/device-runtime" }

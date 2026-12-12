@@ -6,14 +6,22 @@
 
 pub mod admission;
 pub mod driver;
-#[cfg(feature = "enforce")]
+/// The bounding driver. On Linux it puts each bounded child in its own cgroup leaf; elsewhere it
+/// is [`unbounded::UnboundedDriver`], which bounds nothing and says so (tier `None`).
+#[cfg(target_os = "linux")]
 pub mod enforce;
+#[cfg(not(target_os = "linux"))]
+pub mod enforce {
+    //! No cgroups on this platform: the bounding driver is the honest stub.
+    pub use crate::unbounded::UnboundedDriver as BoundingDriver;
+}
 pub mod host;
 pub mod native;
 pub mod pipes;
 pub mod reaper;
 pub mod spool;
 pub mod supervisor;
+pub mod unbounded;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod x86;
 
