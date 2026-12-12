@@ -185,7 +185,8 @@ impl Owner {
 pub enum UnknownWhat {
     /// The limit (for carried work, the offer of this resource).
     Limit,
-    /// The governing limit may hide a tighter one unseen, so the offer cannot be trusted.
+    /// The governing limit may hide a tighter one unseen: what is unknown is the governing chain
+    /// above it, so the refusal's owner is that governing limit, never the device's share.
     Incomplete,
     /// What is in use under the governing limit.
     Use,
@@ -487,6 +488,12 @@ fn carried_refusals(
 /// Carried work, one resource: within the offer, and within the device's headroom under the
 /// governing limit. Any unknown the decision needs refuses it. Never-fits is checked before the
 /// incomplete flag, because it is certain whatever may be unseen.
+///
+/// Called only with a non-zero share (see [`carried_refusals`]), where the offer exists exactly
+/// when the governing limit does, is no larger, and is incomplete exactly when it is
+/// ([`crate::share::offer`]; pinned by
+/// `a_non_zero_share_offers_exactly_where_a_limit_governs_and_never_more`). So the offer is checked
+/// once, and the governing limit's own never-fits and incomplete answers cannot differ from it.
 fn carried(
     governing: &Governing,
     offer: &Offer,
@@ -511,43 +518,33 @@ fn carried(
         in_use: used,
         requested: Some(requested),
     };
-    let Some(offered) = offered else {
-        return Err(refuse(
-            RefusalKind::Unknown(UnknownWhat::Limit),
-            share_owner,
-            None,
-            carried_use,
-        ));
+    let (offered, (limit, of, incomplete)) = match (offered, governed(governing, resource)) {
+        (Some(offered), Some(governed)) => (offered, governed),
+        (offered, governed) => {
+            debug_assert!(
+                offered.is_none() && governed.is_none(),
+                "a non-zero share offers exactly where a limit governs"
+            );
+            return Err(refuse(
+                RefusalKind::Unknown(UnknownWhat::Limit),
+                share_owner,
+                None,
+                carried_use,
+            ));
+        }
     };
+    debug_assert!(
+        offered.value <= limit && offered.incomplete == incomplete,
+        "an offer is never larger than its limit and is incomplete exactly when it is"
+    );
+    let governing_owner = Owner::Governing(of);
+    let device_use = in_use.device.get(resource);
     let share_refusal = |kind, used| refuse(kind, share_owner, Some(offered.value), used);
     if requested > offered.value {
         return Err(share_refusal(RefusalKind::NeverFits, carried_use));
     }
-    if offered.incomplete {
-        return Err(share_refusal(
-            RefusalKind::Unknown(UnknownWhat::Incomplete),
-            carried_use,
-        ));
-    }
-    let Some((limit, of, incomplete)) = governed(governing, resource) else {
-        return Err(refuse(
-            RefusalKind::Unknown(UnknownWhat::Limit),
-            share_owner,
-            Some(offered.value),
-            carried_use,
-        ));
-    };
-    let governing_owner = Owner::Governing(of);
-    let device_use = in_use.device.get(resource);
-    if requested > limit {
-        return Err(refuse(
-            RefusalKind::NeverFits,
-            governing_owner,
-            Some(limit),
-            device_use,
-        ));
-    }
     if incomplete {
+        // What is unknown is the governing chain above the limit seen, not the device's share.
         return Err(refuse(
             RefusalKind::Unknown(UnknownWhat::Incomplete),
             governing_owner,
@@ -792,7 +789,7 @@ mod tests {
             }
             (Origin::StewardsOwn, Case::Incomplete) => Expect::Sized { incomplete: true },
             (Origin::CarriedForOthers, Case::Incomplete) => {
-                refused(RefusalKind::Unknown(UnknownWhat::Incomplete))
+                Expect::Refused(RefusalKind::Unknown(UnknownWhat::Incomplete), None)
             }
             (Origin::StewardsOwn, Case::NoShare | Case::ShareZero) => sized,
             (Origin::CarriedForOthers, Case::NoShare | Case::ShareZero) => {
@@ -874,6 +871,55 @@ mod tests {
                                 sizing(admitted, other),
                                 Sizing::Unsized(Unsized::NotRequested)
                             );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// What carried work relies on, over a spread of shares, limits and completeness: with a
+    /// non-zero share an offer exists exactly when the governing limit does, it is never larger,
+    /// and it is incomplete exactly when the limit is. `carried` checks the offer and lets the
+    /// governing limit's own refusals go, so this is what keeps those refusals unreachable.
+    #[test]
+    fn a_non_zero_share_offers_exactly_where_a_limit_governs_and_never_more() {
+        let shares = [1u16, 2, 333, 499, 500, 501, 999, 1000];
+        let values = [
+            0u64,
+            1,
+            2,
+            3,
+            7,
+            999,
+            1_000,
+            1_001,
+            u64::from(u32::MAX),
+            u64::MAX,
+        ];
+        for per_mille in shares {
+            let share = Some(Share::per_mille(per_mille).unwrap());
+            for value in values {
+                for limit_state in [None, Some(false), Some(true)] {
+                    let narrow = u32::try_from(value).unwrap_or(u32::MAX);
+                    let governing = Governing {
+                        memory: limit_state.map(|inc| governed(value, Knob::MemoryMax, inc)),
+                        cpu_millis: limit_state.map(|inc| governed(narrow, Knob::CpuMax, inc)),
+                        pids: limit_state.map(|inc| governed(narrow, Knob::PidsMax, inc)),
+                    };
+                    let offer = crate::share::offer(&governing, share);
+                    for resource in RESOURCES {
+                        let limit = super::governed(&governing, resource);
+                        let offered = offered(&offer, resource);
+                        assert_eq!(
+                            offered.is_some(),
+                            limit.is_some(),
+                            "{per_mille} {value} {limit_state:?} {resource:?}"
+                        );
+                        if let (Some(offered), Some((limit, of, incomplete))) = (offered, limit) {
+                            assert!(offered.value <= limit, "{per_mille} {value} {resource:?}");
+                            assert_eq!(offered.incomplete, incomplete);
+                            assert_eq!(offered.of, Some(of));
                         }
                     }
                 }
