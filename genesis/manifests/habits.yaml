@@ -2718,10 +2718,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-11 (no status flip; a gate that was stopped paid again). Five pushes were refused on 2026-12-11 with nothing wrong in the change: io-guard stopped the eprfs gate's own test run (56 pauses that day, 36 to 108 s each) and a stopped tree failed the timeouts its tests carry, `session_envelope` first and then `bin_nonbuilder`, so each push ran its gates again from the start. The steward fixed the I/O backpressure and ruled the guard may be disabled; `pool-policy.json io.guard_mode` is `observe` (the commit before this one), and the daemon on shem has observed since 11:35:37Z. One eprfs gate run has passed with the guard observing (shem, landed 11:52:26Z; the guard logged thirteen pauses it did not make). Not shown yet: the same on a second device. Backlog `steward-device-arrival-open-items` row 246.
-    evidence-fingerprint: sha256:551f083ef18ab782
-    evidence-bytes: 55314
-    evidence-entries: 60
+      DELTA 2026-12-12 (CD-no-fingerprint, shadow built; no status flip, station unticked). `gate-input-fingerprint.mjs` is a standalone report no gate calls. For each of the 22 gate projects that declare inputs and no manifest steps it asks `brit build fingerprint` for a key over those inputs; all 22 printed one on shem at dev `1db0d1868`, two runs on an unchanged tree were byte-identical, and between `257ea0fe` and `1db0d1868` one key moved (`agentic-tools`, whose declared files changed) and 21 held. Four gates enrolled in `gate_reuse.projects` have no steps and so no key: `consent-grant`, `elohim-error`, `elohim-settings`, `seam-contracts`. The key is in no closure key and nothing is reused on it. Not shown yet: the same keys on a second device, and which of the 22 read state outside their declared inputs.
+    evidence-fingerprint: sha256:921f9a1ff2ce39a0
+    evidence-bytes: 56130
+    evidence-entries: 61
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

@@ -439,6 +439,51 @@ paragraph once done. The fingerprint over declared inputs applies only to the ga
 first cause. Shadow first: print the fingerprint each would carry and leave the withholding in place.
 Turning reuse on for any of them changes which work is skipped and is integrity-class.
 
+Classified, 2026-12-12, by `genesis/orchestrator/gate-input-fingerprint.mjs` on the registry at dev
+`1db0d1868` (read on shem; not yet repeated on a second device). The registry holds 62 gate projects:
+40 name manifest steps and 22 declare inputs with no steps. No gate has neither, and no policy reason
+of "no step fingerprint" sits on a gate that has steps, so all 17 gates withheld for that reason share
+rust-style's cause. Of the 17, 13 name nothing else; `domain-types`, `epr-storage`, `memory-ceremony`
+and `rust-style` each name a second reason and stay withheld for it. The table in 3.4 counted 14
+because it placed `domain-types` with the gates that name nothing else. Five more of the 22 are not
+in that 17: `agentic-tools` is withheld for another reason, and four are enrolled for reuse and have
+no key, so they cannot reuse today.
+
+| gate | files its declared inputs match | reuse standing in `pool-policy.json` |
+|---|---|---|
+| `agentic-shift` | 46 | withheld: no step fingerprint, alone |
+| `agentic-tools` | 104 | withheld: a new gate held out of reuse until its cost and reds have been seen on a few pushes (ruled 2026-11-26) |
+| `cargo-coverage` | 1152 | withheld: no step fingerprint, alone |
+| `consent-grant` | 92 | enrolled, no key today |
+| `dialogue-stasis` | 26 | withheld: no step fingerprint, alone |
+| `domain-types` | 1573 | withheld: no step fingerprint; and dir '.' would otherwise key the whole tree |
+| `elements-codegen` | 239 | withheld: no step fingerprint, alone |
+| `elohim-address` | 9 | withheld: no step fingerprint, alone |
+| `elohim-blob-store` | 196 | withheld: no step fingerprint, alone |
+| `elohim-error` | 7 | enrolled, no key today |
+| `elohim-settings` | 23 | enrolled, no key today |
+| `elohim-storage-client` | 47 | withheld: no step fingerprint, alone |
+| `epr-app-package` | 10 | withheld: no step fingerprint, alone |
+| `epr-storage` | 636 | withheld: no step fingerprint; and its TypeScript build chain also lies outside declared inputs |
+| `memory-ceremony` | 114 | withheld: no step fingerprint; and its dir '.' recipe also depends on external tooling |
+| `pipeline-list-fresh` | 38 | withheld: no step fingerprint, alone |
+| `rakia-codegen` | 1 | withheld: no step fingerprint, alone |
+| `rakia-validate` | 36 | withheld: no step fingerprint, alone |
+| `reach-drift` | 3638 | withheld: no step fingerprint, alone |
+| `rust-style` | 2605 | withheld: no step fingerprint; and the scan also reads the moving origin/dev baseline and adapter files |
+| `seam-contracts` | 22 | enrolled, no key today |
+| `seam-guidance-contracts` | 15 | withheld: no step fingerprint, alone |
+
+The shadow is a standalone report that no gate calls. For each of the 22 it asks `brit build
+fingerprint` for a key over the gate's declared inputs, through a scratch manifest whose one step
+carries them; brit's answer depends on the step's inputs and the committed content they match, not on
+the step's name or the manifest's path. Every one of the 22 printed a key, and two runs on an
+unchanged tree were byte-identical. Read at dev `257ea0fe` and at `1db0d1868`, a range that changed
+`genesis/agentic/bin/held-tool-watch` and its test, one key moved (`agentic-tools`, which declares
+them) and 21 held. The key is in no closure key and nothing is reused on it. Which of the 22 read
+state outside their declared inputs is still the static read of 2026-11-24 in the parent plan; the
+report does not examine it.
+
 Verify: the classification table is in this paragraph; in shadow, each gate it lists under "inputs
 declared with no steps" prints the fingerprint it would carry, two runs on an unchanged tree print
 the same value, and a change to one declared input moves it. Only those gates are counted.
