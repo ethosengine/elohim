@@ -1469,6 +1469,7 @@ impl Driver for BoundingDriver {
             leaf: leaf.is_some(),
             no_leaf,
             refused_below: None,
+            started_then_killed: false,
             // Same uid, the tree visible: the bound holds against a child that does not try to
             // leave it. Nothing here isolates.
             confinement: Confinement::Cooperative,
