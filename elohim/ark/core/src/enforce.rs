@@ -364,19 +364,16 @@ impl Applied {
 pub enum NoLeaf {
     /// No cgroup-v2 level of this process was seen.
     NoCgroupV2,
+    /// This process sits at the root of its cgroup namespace (a container's root, or the host's),
+    /// where no leaf of its own can be made beside it.
+    AtNamespaceRoot,
     /// This process may not write its own cgroup (it was not delegated).
     NotWritable,
     /// The cgroup holds processes the envelope did not start, so it is not the envelope's to
-    /// reorganise.
-    Shared {
-        /// How many such processes.
-        other_processes: u32,
-    },
-    /// The cgroup has child cgroups the envelope did not make.
-    ForeignChildren {
-        /// How many.
-        count: u32,
-    },
+    /// reorganise. How many is not recorded: a host's process count is not the record's to carry.
+    Shared,
+    /// The cgroup has child cgroups the envelope did not make (how many is not recorded).
+    ForeignChildren,
     /// The cgroup is not a domain cgroup (threaded), so it cannot hold domain controllers.
     NotDomain,
     /// The envelope could not move itself into its own leaf.
@@ -1120,11 +1117,13 @@ mod tests {
                 leaf_refused: None,
             }],
             leaf: false,
-            no_leaf: Some(NoLeaf::Shared { other_processes: 3 }),
+            no_leaf: Some(NoLeaf::Shared),
             refused_below: None,
         };
         let json = serde_json::to_string(&enforcement).unwrap();
         assert!(!json.contains('/'), "{json}");
+        // Kinds only: no host process counts.
+        assert!(json.contains(r#""no_leaf":{"kind":"shared"}"#), "{json}");
         assert!(json.contains("service_manager"), "{json}");
         let summary = enforcement.summary();
         assert!(!summary.contains('/'), "{summary}");
