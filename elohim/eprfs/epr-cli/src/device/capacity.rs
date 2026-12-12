@@ -407,7 +407,7 @@ fn observe_bounded_for(
 /// A filesystem root the limit chain is sensed under, for fixture tests; otherwise `/`.
 /// Admission sizes by these numbers, so a stray `EPR_HOST_ROOT` outside a test run is ignored
 /// (the `EPR_UNDER_TEST=1` convention `device-runtime`'s `admission_proc_root` follows).
-fn host_root(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+pub(super) fn host_root(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     if env("EPR_UNDER_TEST").as_deref() == Some("1") {
         env("EPR_HOST_ROOT")
     } else {
@@ -670,7 +670,7 @@ fn validate_offer(record: &DeviceOfferRecord) -> Result<(), String> {
 }
 
 /// The device's offer declaration; `Ok(None)` when it declared none. Every error names the file.
-fn read_offer(config_dir: &Path) -> Result<Option<DeviceOfferRecord>, String> {
+pub(super) fn read_offer(config_dir: &Path) -> Result<Option<DeviceOfferRecord>, String> {
     let path = config_dir.join(OFFER_FILE);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,

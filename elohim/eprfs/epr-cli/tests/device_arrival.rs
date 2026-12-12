@@ -977,6 +977,125 @@ fn a_declared_share_shows_its_offer_on_the_capacity_line() {
     );
 }
 
+/// `epr device admit` answers a request read-only, against the fixture's chain: memory governed at
+/// the leaf scope (1 MiB, 256 KiB in use), cpu at the leaf (one core), pids at the user slice (500,
+/// 100 in use). It writes nothing, and its default output names levels by kind and enforcer only.
+#[test]
+fn admit_answers_a_request_and_names_whose_limit_refuses_it() {
+    let temp = fixture();
+    let base = temp.path();
+    first_device(base);
+    let cgroup = base.join("sys/fs/cgroup");
+    let leaf = cgroup.join("user.slice/user-1000.slice/work.scope");
+    fs::write(leaf.join("memory.current"), "262144\n").unwrap();
+    fs::write(
+        cgroup.join("user.slice/user-1000.slice/pids.current"),
+        "100\n",
+    )
+    .unwrap();
+    let listing = |base: &Path| {
+        let mut names: Vec<_> = fs::read_dir(base.join("device"))
+            .map(|dir| dir.map(|entry| entry.unwrap().file_name()).collect())
+            .unwrap_or_default();
+        names.sort();
+        names
+    };
+    let before = listing(base);
+    let admit = |args: &[&str]| {
+        let mut all = vec!["device", "admit"];
+        all.extend_from_slice(args);
+        let output = epr(base, &all);
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(!stdout.contains("/sys/fs/cgroup"), "{stdout}");
+        assert!(!stdout.contains("work.scope"), "{stdout}");
+        assert!(!stdout.contains(&base.display().to_string()), "{stdout}");
+        (output.status.code(), stdout)
+    };
+
+    let (code, out) = admit(&["--memory", "524288", "--cpu", "1000", "--pids", "100"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(
+        out,
+        "admit: own run — admitted\n\
+         \x20 memory: fits — limit 1048576 bytes (memory.max by service-manager at \
+         service-manager-scope); in use 262144 bytes\n\
+         \x20 cpu: fits — limit 1000 millis (cpu.max by service-manager at service-manager-scope); \
+         load not compared\n\
+         \x20 pids: fits — limit 500 pids (pids.max by service-manager at service-manager-slice); \
+         in use 100 pids\n\
+         \x20 nothing is reserved: runs admitted together can jointly exceed the limit\n\
+         plain: This run fits now. Nothing is held for it, so another run started at the same \
+         moment could take the same room.\n"
+    );
+
+    let (code, out) = admit(&["--memory", "2000000"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains(
+            "  memory: never fits — requested 2000000 bytes; limit 1048576 bytes (memory.max by \
+             service-manager at service-manager-scope); in use 262144 bytes\n"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("plain: This run asks for more memory than this device's limit allows"));
+
+    let (code, out) = admit(&["--memory", "900000"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains("  memory: does not fit now — requested 900000 bytes"),
+        "{out}"
+    );
+    assert!(
+        out.contains("plain: Not enough memory is free right now"),
+        "{out}"
+    );
+
+    let (code, out) = admit(&["--carried", "--cpu", "100"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains(
+            "  cpu: nothing offered — requested 100 millis; limit 0 millis (no share declared); \
+             load not compared\n"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("plain: This device offers nothing to work carried for others: no share"));
+
+    assert!(epr(base, &["device", "offer", "--share", "500"])
+        .status
+        .success());
+    let (code, out) = admit(&["--carried", "--cpu", "400"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(
+        out.contains(
+            "  cpu: fits — limit 500 millis (this device's share 500/1000 of cpu.max by \
+             service-manager at service-manager-scope); load not compared\n"
+        ),
+        "{out}"
+    );
+    // What carried work already uses is not sensed yet: it is unknown, so carried memory refuses.
+    let (code, out) = admit(&["--carried", "--memory", "1"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains("memory: unknown: what carried work already uses"),
+        "{out}"
+    );
+
+    assert!(epr(base, &["device", "offer", "--share", "0"])
+        .status
+        .success());
+    let (_, out) = admit(&["--carried", "--cpu", "1"]);
+    assert!(out.contains("(the declared share is 0/1000)"), "{out}");
+    assert!(out.contains("its declared share is zero"), "{out}");
+
+    // Read-only: only the offer the test itself declared was written.
+    let mut expected = before;
+    expected.push("device-offer.json".into());
+    expected.sort();
+    expected.dedup();
+    assert_eq!(listing(base), expected);
+}
+
 /// The fixture's device becomes its person's first device: the chain root of a roster here.
 fn first_device(base: &Path) {
     assert!(epr(base, &["device", "trust", "."]).status.success());
