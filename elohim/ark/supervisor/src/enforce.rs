@@ -90,12 +90,15 @@
 //!
 //! Per declared resource ([`decide_tier`] takes the lowest):
 //!
-//! | how the resource holds                                              | tier       |
-//! |---------------------------------------------------------------------|------------|
-//! | every knob written and read back in the child's leaf                | Enforced   |
-//! | memory by the data rlimit; a share by nice, or by the inherited nice | Bounded    |
-//! | only an outer enforcer's limit over the whole group                  | Delegated  |
-//! | nothing (pids or a cpu ceiling with no leaf and no outer)            | None       |
+//! | how the resource holds                                                                     | tier      |
+//! |--------------------------------------------------------------------------------------------|-----------|
+//! | every knob written and read back in the child's leaf                                       | Enforced  |
+//! | memory by the data rlimit; a share by the nice ark applies                                 | Bounded   |
+//! | a share by the inherited nice (`Applied::Inherited`): read, above 0, at least the target   | Bounded   |
+//! | only an outer enforcer's limit over the whole group                                        | Delegated |
+//! | nothing (pids or a cpu ceiling with no leaf and no outer)                                  | None      |
+//! | a share whose inherited nice could not be read (`NiceUnreadable`)                          | None      |
+//! | a share at or above the default weight, ark at the default (`ShareAtOrAboveDefaultWeight`) | None      |
 //!
 //! The memory fallback is a per-process ceiling on private data (`RLIMIT_DATA`): it does not
 //! cover the child's tree, shared memory, tmpfs or page cache. A cpu share is always recorded as
@@ -1169,17 +1172,17 @@ impl PreExec {
 }
 
 /// The nice the next child inherits: the calling thread's (nice is per thread on Linux, and a
-/// forked child takes the forking thread's). Unreadable reads as the highest nice, 19, so the
-/// fallback never asks the child to raise its priority, which would fail its start.
-fn inherited_nice() -> i32 {
+/// forked child takes the forking thread's). `None` when it cannot be read: then no nice is
+/// applied and nothing is said to hold the share.
+fn inherited_nice() -> Option<i32> {
     nix::errno::Errno::clear();
     // SAFETY: getpriority takes plain integers and has no memory effects; errno was cleared just
     // above so a legitimate -1 is told apart from a failure.
     let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) };
     if nice == -1 && nix::errno::Errno::last_raw() != 0 {
-        return 19;
+        return None;
     }
-    nice
+    Some(nice)
 }
 
 /// `SwapTotal` from `/proc/meminfo`, in bytes; `None` when unreadable.
@@ -2429,7 +2432,7 @@ mod tests {
             scope
                 .spawn(|| {
                     // Never below what the thread already has: raising priority needs privilege.
-                    let target = inherited_nice().max(10);
+                    let target = inherited_nice().unwrap().max(10);
                     // SAFETY: plain integers; lowering this thread's own priority needs no privilege.
                     assert_eq!(
                         unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, target) },
@@ -2444,7 +2447,7 @@ mod tests {
                         .map(|started| crate::reaper::reap_with_rusage(started.pid).unwrap().0);
                     (
                         started.map(|started| (started, class)),
-                        (inherited_nice(), target),
+                        (inherited_nice().unwrap(), target),
                     )
                 })
                 .join()
@@ -2457,9 +2460,7 @@ mod tests {
         assert_eq!(enforcement.tier, EffectiveTier::Bounded);
         assert_eq!(
             enforcement.resources[0].applied,
-            Applied::NotApplied {
-                why: NotApplied::Inherited
-            }
+            Applied::Inherited { value: nice.1 }
         );
         assert_eq!(class, Some(ExitClass::Exited { code: 0 }));
         assert!(enforcement.summary().contains("(a share, not a ceiling)"));

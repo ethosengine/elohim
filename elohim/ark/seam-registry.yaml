@@ -513,7 +513,7 @@ decisionPoints:
     file: core/src/enforce.rs
     modulePath: ark_core::enforce
   summary: Names how strongly one child is bounded, from what happened at its start. Each declared resource
-    reports how it holds (its own leaf, a data rlimit or nice, an outer enforcer's group limit, or nothing) and
+    reports how it holds (its own leaf, a data rlimit, a nice ark applies or the inherited nice, an outer enforcer's group limit, or nothing) and
     the tier is the lowest any declared resource reached; a child that declares nothing has no tier. Its
     siblings in the same module plan the knob writes for a bound (high just under max, max, swap closed, oom
     group, pids, weight, a cpu ceiling only when declared, each rounded to the page and read back), choose the
