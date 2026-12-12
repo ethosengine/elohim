@@ -407,6 +407,10 @@ pub struct Enclosure {
     ours: BTreeSet<String>,
     not_delegated: Option<NoLeaf>,
     pid: u32,
+    /// Ark's own cgroup as `/proc/<pid>/cgroup` shows it, learnt from where the self-move landed;
+    /// the base of every child leaf's full path. `None` until established, or when unreadable: a
+    /// child's membership is then not judged.
+    own: Option<String>,
     stale_left: u32,
     stale_killed: u32,
     stale_removed: u32,
@@ -527,6 +531,7 @@ impl Enclosure {
             ours: BTreeSet::new(),
             not_delegated: Some(why),
             pid: std::process::id(),
+            own: None,
             stale_left: 0,
             stale_killed: 0,
             stale_removed: 0,
@@ -550,6 +555,7 @@ impl Enclosure {
             ours: BTreeSet::new(),
             not_delegated: None,
             pid,
+            own: None,
             stale_left: 0,
             stale_killed: 0,
             stale_removed: 0,
@@ -639,6 +645,7 @@ impl Enclosure {
             return Err(NoLeaf::SelfMoveFailed);
         }
         self.supervisor = Some(supervisor.clone());
+        self.own = cgroup_of(self.pid).and_then(|now| own_path_from(&now, &supervisor));
         // Enable what the parent offers us, remembering what was on already: release turns off
         // only the difference, never a controller that was on when ark arrived.
         let before = self.listed_controllers();
@@ -1071,12 +1078,15 @@ impl BoundingDriver {
     /// the moments ark already looks at it (a stats read, a signal). No periodic poll: the last
     /// such reading is what settle reports.
     fn note_membership(&self, pid: u32) {
+        let Some(own) = lock(&self.enclosure).own.clone() else {
+            return;
+        };
         let Some(now) = cgroup_of(pid) else {
             return;
         };
         if let Some(record) = lock(&self.running).get_mut(&pid) {
             if let Some(leaf) = &record.leaf {
-                record.left_leaf = !in_leaf(&now, leaf);
+                record.left_leaf = !still_in(&now, &own, leaf);
             }
         }
     }
@@ -1529,12 +1539,31 @@ impl Driver for BoundingDriver {
     }
 }
 
-/// Whether a process whose cgroup (from `/proc/<pid>/cgroup`) is `now` is still in `leaf`: in the
-/// leaf itself, or in a cgroup below it, which the child may make inside its own leaf without
-/// leaving it. The leaf's name is unique to this ark (berth and nonce), so it is matched as one
-/// whole path segment: equality with the leaf, or a prefix of `<leaf>/`.
+/// Ark's own cgroup (`<own>`, as `/proc` shows it) from where its self-move landed: `now` is
+/// `<own>/<supervisor>`. Anything else (a fixture, a move that did not land) gives no path.
+fn own_path_from(now: &str, supervisor: &str) -> Option<String> {
+    let now = now.trim_end_matches('/');
+    let own = now.strip_suffix(supervisor)?.strip_suffix('/')?;
+    Some(own.to_string())
+}
+
+/// Whether a process whose cgroup is `now` is still in the child leaf `name` that ark made in
+/// `own` (ark's own cgroup, as `/proc` shows it).
+fn still_in(now: &str, own: &str, name: &str) -> bool {
+    in_leaf(now, &format!("{}/{name}", own.trim_end_matches('/')))
+}
+
+/// Whether a process whose cgroup (from `/proc/<pid>/cgroup`) is `now` is still in the leaf whose
+/// full path is `leaf`: the leaf itself, or a cgroup below it, which the child may make inside its
+/// own leaf without leaving it. The comparison is of full paths (equal, or `now` starts with
+/// `<leaf>/`); a cgroup elsewhere that carries the leaf's name is not the leaf.
 fn in_leaf(now: &str, leaf: &str) -> bool {
-    now.split('/').any(|segment| segment == leaf)
+    let now = now.trim_end_matches('/');
+    let leaf = leaf.trim_end_matches('/');
+    now == leaf
+        || now
+            .strip_prefix(leaf)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Read a pid's unified cgroup path from `/proc/<pid>/cgroup` (tests and diagnostics only).
@@ -2039,20 +2068,16 @@ mod tests {
 
     #[test]
     fn a_child_in_a_cgroup_below_its_own_leaf_has_not_left_it() {
-        let leaf = "ark-0123456789ab-cdef01234567-child-0";
-        assert!(in_leaf(&format!("/user.slice/x.scope/{leaf}"), leaf));
-        assert!(in_leaf(&format!("/user.slice/x.scope/{leaf}/"), leaf));
-        assert!(in_leaf(&format!("/user.slice/x.scope/{leaf}/inner"), leaf));
-        assert!(in_leaf(
-            &format!("/user.slice/x.scope/{leaf}/inner/deeper"),
-            leaf
-        ));
+        let name = "ark-0123456789ab-cdef01234567-child-0";
+        let leaf = format!("/user.slice/x.scope/{name}");
+        let leaf = leaf.as_str();
+        assert!(in_leaf(leaf, leaf));
+        assert!(in_leaf(&format!("{leaf}/"), leaf));
+        assert!(in_leaf(&format!("{leaf}/inner"), leaf));
+        assert!(in_leaf(&format!("{leaf}/inner/deeper"), leaf));
         assert!(!in_leaf("/user.slice/x.scope", leaf));
-        assert!(!in_leaf(&format!("/user.slice/x.scope/{leaf}1"), leaf));
-        assert!(!in_leaf(
-            &format!("/user.slice/x.scope/{leaf}1/inner"),
-            leaf
-        ));
+        assert!(!in_leaf(&format!("{leaf}1"), leaf));
+        assert!(!in_leaf(&format!("{leaf}1/inner"), leaf));
         assert!(!in_leaf(
             "/user.slice/x.scope/ark-0123456789ab-supervisor",
             leaf
@@ -2060,10 +2085,52 @@ mod tests {
     }
 
     #[test]
+    fn a_cgroup_named_like_the_leaf_elsewhere_reads_as_left() {
+        let name = "ark-0123456789ab-cdef01234567-child-0";
+        let leaf = format!("/user.slice/x.scope/{name}");
+        // A child that makes a cgroup of its leaf's name under the supervisor leaf (or anywhere
+        // else) and moves there has left: membership is the full path, never a name.
+        for elsewhere in [
+            format!("/user.slice/x.scope/ark-0123456789ab-supervisor/{name}"),
+            format!("/user.slice/x.scope/ark-0123456789ab-supervisor/{name}/inner"),
+            format!("/user.slice/{name}"),
+            format!("/{name}"),
+            format!("/other.slice/x.scope/{name}"),
+        ] {
+            assert!(
+                !still_in(&elsewhere, "/user.slice/x.scope", name),
+                "{elsewhere} read as in {leaf}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_enclosure_learns_its_own_path_from_where_its_self_move_landed() {
+        let supervisor = "ark-0123456789ab-supervisor";
+        assert_eq!(
+            own_path_from(&format!("/user.slice/x.scope/{supervisor}"), supervisor),
+            Some("/user.slice/x.scope".to_string())
+        );
+        assert_eq!(
+            own_path_from(&format!("/user.slice/x.scope/{supervisor}/"), supervisor),
+            Some("/user.slice/x.scope".to_string())
+        );
+        // Not in the supervisor leaf (a fixture, or the move did not land): no path is known.
+        assert_eq!(own_path_from("/user.slice/x.scope", supervisor), None);
+        assert_eq!(
+            own_path_from(&format!("/user.slice/x.scope/{supervisor}x"), supervisor),
+            None
+        );
+    }
+
+    #[test]
     fn kill_and_stop_take_the_whole_tree_and_leftovers_are_killed_and_counted() {
         let dir = own(&format!("{}\n", std::process::id()));
         let data = tempfile::tempdir().unwrap();
-        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let mut enclosure = established(&dir, data.path());
+        // A fixture lands nowhere real, so it states the path its leaves would have.
+        enclosure.own = Some("/ark-fixture-own".to_string());
+        let driver = BoundingDriver::with(enclosure, None, quiet_chain());
         let quota = ProcessQuota {
             pids_max: Some(16),
             ..ProcessQuota::default()
