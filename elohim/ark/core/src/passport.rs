@@ -17,7 +17,7 @@ pub const PASSPORT_KIND: &str = "runtime-passport";
 pub enum EffectiveTier {
     /// Limits enforced directly by the host.
     Enforced,
-    /// Limits bounded by an explicit grant.
+    /// Limits bounded by rlimit plus nice, with no cgroup (spec §4).
     Bounded,
     /// Enforcement delegated to another runtime.
     Delegated,
