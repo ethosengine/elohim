@@ -2086,7 +2086,7 @@ pub(crate) struct GateVerdict {
     closure: String,
     pub(crate) commit: String,
     pub(crate) success: bool,
-    seconds: f64,
+    pub(crate) seconds: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     attestation_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

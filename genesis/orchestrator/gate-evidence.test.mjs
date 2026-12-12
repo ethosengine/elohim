@@ -30,6 +30,7 @@ import {
   attestedOutputParses,
   carryExecutionEnv,
   computedBinding,
+  ownDerivation,
   emitGateUse,
   typedCandidate,
   closureKey,
@@ -1726,6 +1727,38 @@ test('a typed row that is not bound is never reused as a legacy success', () => 
     ...reuseContext, candidates: [typedGreen, siblingGreen], admitCandidate: () => true,
     bindDerivation: row => computedBinding(row, unbound),
   }), { reuse: true, row: siblingGreen, independence: 'sibling' });
+});
+
+test('a typed row this workspace itself signed is never a sibling verdict, and no binder is asked', () => {
+  // Review of f5b6e4404b (2026-12-12): a derivation signed by the consuming workspace's own key can
+  // cross back through a sibling's channel as a channel-claim row. It proves nothing a sibling did.
+  const self = reuseContext.selfId;
+  assert.match(self, /^[0-9a-f]{64}$/);
+  const sibling = typedGreen;
+  assert.equal(ownDerivation(sibling, self), false, 'another key signed it');
+  const ownMultikey = withDerivation({ signer: `ed01${self}` });
+  const ownBare = withDerivation({ signer: self.toUpperCase() });
+  const ownAgent = { ...typedGreen, agentId: self };
+  for (const own of [ownMultikey, ownBare, ownAgent]) assert.equal(ownDerivation(own, self), true);
+  // Unknown is not independent: no workspace key, or a row whose signer is not a key.
+  assert.equal(ownDerivation(sibling, null), true);
+  assert.equal(ownDerivation(sibling, ''), true);
+  assert.equal(ownDerivation(withDerivation({ signer: undefined }), self), true);
+  assert.equal(ownDerivation(withDerivation({ signer: 'did:key:zSomeone' }), self), true);
+  const cause = 'sibling computed verdict not bound to this gate: the record is signed by this workspace\'s own key or names no signer, so it is not a sibling\'s execution';
+  for (const own of [ownMultikey, ownBare, ownAgent]) {
+    assert.deepEqual(reusableHit(typedSiblingEvidence, {
+      ...reuseContext, candidates: [own], admitCandidate: () => true, selectorCheck: unexpectedSelector,
+      bindDerivation: () => { throw new Error('an own record is never bound'); },
+    }), { reuse: false, why: cause });
+  }
+  // A genuine sibling's bound row beside it is still the one reused.
+  const asked = [];
+  assert.deepEqual(reusableHit(typedSiblingEvidence, {
+    ...reuseContext, candidates: [ownMultikey, typedGreen], admitCandidate: () => true,
+    bindDerivation: row => { asked.push(row); return computedBinding(row, expectedPair); },
+  }), { reuse: true, row: typedGreen, independence: 'sibling', basis: 'computed' });
+  assert.deepEqual(asked, [typedGreen]);
 });
 
 test('a typed sibling red still forces a local run before any binding is asked', () => {

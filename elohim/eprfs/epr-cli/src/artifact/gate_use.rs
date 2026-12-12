@@ -28,7 +28,10 @@ use elohim_epr_rea::{
 };
 use serde::Deserialize;
 
-use crate::flow::{repository_scope, FlowError, FlowResult};
+use crate::{
+    flow::{repository_scope, FlowError, FlowResult},
+    peer::verdict_derivation::VerifiedDerivation,
+};
 
 /// The measure a draw is recorded under. It is not on the crossing allow-list.
 pub(crate) const USE_MEASURE: &str = "gate-use@1";
@@ -76,9 +79,80 @@ fn read_request(input: impl Read) -> FlowResult<Request> {
     Ok(request)
 }
 
-/// The one admitted, verified, green Produce `request` names: its folded record, the device it
-/// was folded from, and the producer's commit.
-fn drawn(root: &Path, request: &Request) -> FlowResult<(FlowEvent, String, String, String)> {
+/// What a draw needs the verified Produce to say. The reader proves the record is signed and that
+/// its output is the tree of the exact result bytes; it does not judge what the result says. The
+/// gate's own consumer makes this reading before it asks for a draw, and the verb makes it again
+/// so a caller that skipped it cannot record a `Use` of a partial, failed or foreign-commit result.
+fn drawable(produced_commit: &str, verified: &VerifiedDerivation) -> Result<(), String> {
+    if verified.basis != "computed" {
+        return Err(format!(
+            "produce-basis: basis {} is not computed",
+            verified.basis
+        ));
+    }
+    if !verified.deterministic {
+        return Err("produce-not-deterministic: the signed record is not deterministic".into());
+    }
+    if verified.input_form != "projected" {
+        return Err(format!(
+            "produce-input-form: input form {} is not projected",
+            verified.input_form
+        ));
+    }
+    let result = &verified.result;
+    let text = |name: &str| result.get(name).and_then(serde_json::Value::as_str);
+    if result.get("v").and_then(serde_json::Value::as_u64) != Some(1)
+        || text("verdict") != Some("pass")
+        || result.get("full").and_then(serde_json::Value::as_bool) != Some(true)
+        || text("bytes") != Some("key")
+    {
+        return Err("produce-result: the signed result is not a full keyed pass".into());
+    }
+    if text("commit") != Some(produced_commit) {
+        return Err(format!(
+            "produce-result-commit: the signed result is not for the record's commit \
+             {produced_commit}"
+        ));
+    }
+    Ok(())
+}
+
+/// The producer's wall seconds: the record's quantity, which must be a finite, non-negative
+/// `wall-s` count equal to the `env:seconds` the same record states.
+fn wall_seconds(quantity: &Magnitude, stated: f64) -> Result<f64, String> {
+    match quantity {
+        Magnitude::Count { value, unit }
+            if unit == "wall-s" && value.is_finite() && *value >= 0.0 =>
+        {
+            // Written as "not close", so a stated value that is not a number is refused too.
+            if !stated.is_finite() || (value - stated).abs() > 1e-9 {
+                return Err(format!(
+                    "produce-quantity: the Produce states {value} wall seconds as its quantity \
+                     and {stated} in env:seconds"
+                ));
+            }
+            Ok(*value)
+        }
+        _ => Err(
+            "produce-quantity: the Produce does not state finite, non-negative wall seconds".into(),
+        ),
+    }
+}
+
+/// One verified, green, drawable Produce.
+struct Drawn {
+    /// The device it was folded from.
+    from: String,
+    /// The producer's commit.
+    commit: String,
+    /// The signed output.
+    output: String,
+    /// The producer's wall seconds.
+    wall_seconds: f64,
+}
+
+/// The one admitted, verified, green Produce `request` names.
+fn drawn(root: &Path, request: &Request) -> FlowResult<Drawn> {
     let rows = crate::peer::sibling_verdicts(root, None, &request.project, &request.closure)
         .map_err(|error| FlowError::Unavailable(format!("sibling verdicts: {error}")))?;
     let mut refused = Vec::new();
@@ -123,12 +197,19 @@ fn drawn(root: &Path, request: &Request) -> FlowResult<(FlowEvent, String, Strin
             request.produce
         )));
     }
-    let output = row
+    let verified = row
         .derivation
         .as_ref()
-        .map(|verified| verified.output.clone())
         .ok_or_else(|| invalid("no-verified-produce"))?;
-    Ok((event, row.device, row.commit, output))
+    drawable(&row.commit, verified).map_err(invalid)?;
+    let wall_seconds = wall_seconds(&event.quantity, row.seconds).map_err(invalid)?;
+    let output = verified.output.clone();
+    Ok(Drawn {
+        from: row.device,
+        commit: row.commit,
+        output,
+        wall_seconds,
+    })
 }
 
 /// Append one `Use` of the verified sibling Produce `input` names; returns the new record's CID.
@@ -137,15 +218,12 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
     crate::flow::intend::served_store_guard(root)?;
     let standing =
         crate::actor::standing_here(root).ok_or_else(|| invalid("device has no standing"))?;
-    let (produced, from, produced_commit, output) = drawn(root, &request)?;
-    let wall_seconds = match &produced.quantity {
-        Magnitude::Count { value, unit } if unit == "wall-s" && value.is_finite() => *value,
-        _ => {
-            return Err(invalid(
-                "produce-quantity: the Produce does not state its wall seconds",
-            ))
-        }
-    };
+    let Drawn {
+        from,
+        commit: produced_commit,
+        output,
+        wall_seconds,
+    } = drawn(root, &request)?;
     let resource: Cid = output
         .parse()
         .map_err(|_| invalid("the verified output is not a CID"))?;
@@ -232,5 +310,92 @@ mod tests {
         }
         let oversized = " ".repeat(eprfs_peer::MAX_EVENT_BYTES + 1);
         assert!(request(&oversized).is_err());
+    }
+
+    fn verified(result: serde_json::Value) -> VerifiedDerivation {
+        VerifiedDerivation {
+            produce: PRODUCE.into(),
+            output: "bafyreiepmk3ibsexkx5fwmbtw5usa2y76olpeddovcdzs742qghc4spy4y".into(),
+            method: "bafyreig5h5zjdp7iy7yha6qqpw5y4v33p4mw42rmw5kmqx2b4y5nxgfham".into(),
+            input: "bafyreieqm2oq3fkdejljrj2e3ksknwdy5tmjdn23dqyn7pdwcveskw6mrq".into(),
+            input_form: "projected".into(),
+            note: "bafyreigmbxcszrebjxy6ndkpks5qbf4oobezoj5mqqgo2jb2hua4ox6elq".into(),
+            signer: format!("ed01{}", "1f".repeat(32)),
+            signer_binding: "channel-claim".into(),
+            basis: "computed".into(),
+            deterministic: true,
+            result,
+        }
+    }
+
+    fn full_pass() -> serde_json::Value {
+        serde_json::json!({"v": 1, "verdict": "pass", "full": true, "bytes": "key", "commit": COMMIT})
+    }
+
+    #[test]
+    fn a_draw_needs_a_deterministic_projected_full_keyed_pass_on_the_record_commit() {
+        assert_eq!(drawable(COMMIT, &verified(full_pass())), Ok(()));
+        let refused = |change: fn(&mut VerifiedDerivation)| {
+            let mut record = verified(full_pass());
+            change(&mut record);
+            drawable(COMMIT, &record).unwrap_err()
+        };
+        assert!(refused(|r| r.basis = "claimed".into()).starts_with("produce-basis:"));
+        assert!(refused(|r| r.deterministic = false).starts_with("produce-not-deterministic:"));
+        assert!(refused(|r| r.input_form = "raw".into()).starts_with("produce-input-form:"));
+        for (name, value) in [
+            ("v", serde_json::json!(2)),
+            ("verdict", serde_json::json!("fail")),
+            ("full", serde_json::json!(false)),
+            ("full", serde_json::json!("true")),
+            ("bytes", serde_json::json!("tree")),
+        ] {
+            let mut result = full_pass();
+            result[name] = value.clone();
+            let cause = drawable(COMMIT, &verified(result)).unwrap_err();
+            assert!(
+                cause.starts_with("produce-result:"),
+                "{name}={value}: {cause}"
+            );
+            let mut missing = full_pass();
+            missing.as_object_mut().unwrap().remove(name);
+            let cause = drawable(COMMIT, &verified(missing)).unwrap_err();
+            assert!(cause.starts_with("produce-result:"), "no {name}: {cause}");
+        }
+        // The signed result is for another commit than the record's own.
+        let other = "0".repeat(40);
+        let cause = drawable(&other, &verified(full_pass())).unwrap_err();
+        assert!(cause.starts_with("produce-result-commit:"), "{cause}");
+        let mut uncommitted = full_pass();
+        uncommitted.as_object_mut().unwrap().remove("commit");
+        let cause = drawable(COMMIT, &verified(uncommitted)).unwrap_err();
+        assert!(cause.starts_with("produce-result-commit:"), "{cause}");
+    }
+
+    #[test]
+    fn wall_seconds_are_finite_non_negative_and_the_seconds_the_record_states() {
+        let count = |value: f64, unit: &str| Magnitude::Count {
+            value,
+            unit: unit.into(),
+        };
+        assert_eq!(
+            wall_seconds(&count(252.564, "wall-s"), 252.564),
+            Ok(252.564)
+        );
+        assert_eq!(wall_seconds(&count(0.0, "wall-s"), 0.0), Ok(0.0));
+        for (quantity, stated) in [
+            (count(-1.0, "wall-s"), -1.0),
+            (count(f64::NAN, "wall-s"), 1.0),
+            (count(f64::INFINITY, "wall-s"), f64::INFINITY),
+            (count(252.564, "uses"), 252.564),
+            (count(252.564, "wall-s"), 252.0),
+            (count(252.564, "wall-s"), f64::NAN),
+        ] {
+            let cause = wall_seconds(&quantity, stated).unwrap_err();
+            assert!(
+                cause.starts_with("produce-quantity:"),
+                "{quantity:?} {stated}: {cause}"
+            );
+        }
     }
 }

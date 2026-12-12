@@ -1186,13 +1186,31 @@ export function computedBinding(candidate, expected) {
 }
 
 /**
+ * Whether a typed sibling row is this workspace's own execution: its derivation is signed by the
+ * key this workspace signs with (`selfId`, 64 hex; the reader prints the signer as a multikey,
+ * `ed01` + that key), or the row names that key as its agent. Such a record can cross back through
+ * a sibling's channel, and it proves nothing a sibling did, so it never counts as
+ * `independence: sibling`. With no workspace key to compare, the answer is yes: unknown is not
+ * independent.
+ */
+export function ownDerivation(candidate, selfId) {
+  if (typeof selfId !== 'string' || selfId === '') return true;
+  const self = selfId.toLowerCase();
+  const signer = String(candidate?.derivation?.signer ?? '').toLowerCase();
+  const key = /^ed01[0-9a-f]{64}$/.test(signer) ? signer.slice(4) : signer;
+  if (!/^[0-9a-f]{64}$/.test(key)) return true;
+  return key === self || String(candidate?.agentId ?? '').toLowerCase() === self;
+}
+
+/**
  * A green older than a red is not a reusable verdict, even if the report shows it.
  *
  * Sibling rows come in two kinds. A legacy row keeps the policy it had. A typed row (a Produce
  * with a signed derivation) is reused only when `bindDerivation(row)` answers `{ ok: true }`, and
  * the decision then says `basis: 'computed'`. A typed row the native reader refused is a miss for
- * the closure with its cause; one that is not bound to this gate is skipped with its cause. Neither
- * is ever reused as if it were a legacy row.
+ * the closure with its cause; one that is not bound to this gate is skipped with its cause, and so
+ * is one this workspace's own key signed (`ownDerivation`), before any binder is asked. None of
+ * them is ever reused as if it were a legacy row.
  */
 export function reusableHit(evidence, {
   selfId, enabled, mode, selectorCheck, candidates = [], admitCandidate = () => false, governanceWhy = null,
@@ -1245,10 +1263,14 @@ export function reusableHit(evidence, {
   let unbound = null;
   for (const typed of siblings.filter(typedCandidate)) {
     let bound;
-    try {
-      bound = bindDerivation(typed);
-    } catch (error) {
-      bound = { ok: false, why: `binding unreadable (${String(error?.message || error)})` };
+    if (ownDerivation(typed, selfId)) {
+      bound = { ok: false, why: 'the record is signed by this workspace\'s own key or names no signer, so it is not a sibling\'s execution' };
+    } else {
+      try {
+        bound = bindDerivation(typed);
+      } catch (error) {
+        bound = { ok: false, why: `binding unreadable (${String(error?.message || error)})` };
+      }
     }
     if (bound?.ok === true) {
       candidate = typed;
