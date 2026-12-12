@@ -3193,6 +3193,13 @@ class Berth:
                     if ok:
                         reclaimed_reason = (f"claimed; {device} is back: override withdrawn, "
                                             "effective on acknowledgement")
+                    else:
+                        # The override is gone from the record; say so on the refusal's first line,
+                        # at its end, so prefix matches (`unconfirmed: `, `held by `) still hold and
+                        # later lines (the daemon-down line) stay as they were.
+                        first, sep, rest = (reclaimed_reason or "").partition("\n")
+                        reclaimed_reason = (f"{first} (override withdrawn: {device} was seen again "
+                                            f"after the override was recorded){sep}{rest}")
                     return ok, reclaimed, reclaimed_reason
                 self.override_wait = {"override_at_ms": verdict.get("override_at"),
                                       "claimed_at": lease.get("claimed_at")}

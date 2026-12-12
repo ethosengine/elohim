@@ -4334,6 +4334,33 @@ class StewardClaimTest(unittest.TestCase):
         self.assertEqual(len([row for row in self.rows("release")
                              if "override withdrawn" in (row.get("reason") or "")]), 1)
 
+    def test_a_refused_withdrawal_reclaim_says_the_override_was_withdrawn(self):
+        # 2026-12-12: a landing's log showed only the re-claim's own `unconfirmed: <did> last seen ...`
+        # after berth had released the override generation, so it read as if the override had vanished.
+        # The first line keeps the re-claim's reason as its prefix (the hook matches `unconfirmed: `),
+        # gains the withdrawal at its end, and never says `— override on the record` (the hook would
+        # wait on an override that no longer exists).
+        override_at = NOW_MS + 120_000
+        self.views(view(), view(dev_integration=unconfirmed_a()),
+                   view(dev_integration=unconfirmed_a(override_at=override_at)))
+        self.assertFalse(self.claim(offline_ok=True, ttl_s=60)[0])
+        old_generation = self.berth.who("dev-integration")["claimed_at"]
+        self.clock[0] += 0.001
+        returned = unconfirmed_a(last_seen=NOW_MS - 1_000)
+        self.views(view(dev_integration=returned), view(dev_integration=returned),
+                   view(), view(dev_integration=returned))
+        ok, lease, reason, _ = self.claim(offline_ok=True, ttl_s=60)
+        self.assertFalse(ok)
+        self.assertIsNone(lease)
+        first = reason.splitlines()[0]
+        self.assertTrue(first.startswith(f"unconfirmed: {DEVICE_A}"), reason)
+        self.assertTrue(first.endswith(
+            f"(override withdrawn: {DEVICE_A} was seen again after the override was recorded)"), reason)
+        self.assertNotIn("— override on the record", reason)
+        self.assertFalse(reason.startswith("dev-integration: renewed here, but "), reason)
+        self.assertEqual([r["claimed_at"] for r in self.rows("release")
+                          if "override withdrawn" in (r.get("reason") or "")], [old_generation])
+
     def test_the_withdrawal_reclaim_stays_inside_the_claims_envelope_guard(self):
         # Join 8 (2026-12-06, 20:56:47Z, 21:00:37Z, 21:04:27Z): each renew read the sibling as back,
         # released the override generation and re-claimed through claim(), which took the session's
