@@ -653,7 +653,7 @@ pub fn parse_current(text: &str) -> Option<u64> {
 ///
 /// `None` when either file is unparsable or `memory.stat` has no `inactive_file`: unknown, never
 /// `memory.current` alone. The two files are read one after the other, so an `inactive_file`
-/// above `memory.current` is a racing reading and saturates to zero.
+/// above `memory.current` is a torn reading: what is in use is unknown (`None`), never zero.
 pub fn cgroup_memory_in_use(memory_current: &str, memory_stat: &str) -> Option<u64> {
     let current = parse_current(memory_current)?;
     let inactive_file = memory_stat.lines().find_map(|line| {
@@ -663,7 +663,7 @@ pub fn cgroup_memory_in_use(memory_current: &str, memory_stat: &str) -> Option<u
         }
         fields.next()?.parse::<u64>().ok()
     })?;
-    Some(current.saturating_sub(inactive_file))
+    current.checked_sub(inactive_file)
 }
 
 #[cfg(test)]
@@ -1488,9 +1488,12 @@ mod tests {
     fn cgroup_memory_in_use_is_current_less_inactive_file_or_unknown() {
         let stat = "anon 100\nfile 900\nactive_file 300\ninactive_file 600\n";
         assert_eq!(cgroup_memory_in_use("1000\n", stat), Some(400));
-        // A racing reading where the cache outgrew the charge is nothing in use, never a wrap.
+        // A torn reading, where the cache outgrew the charge between the two reads, is unknown:
+        // never zero in use, and never a wrap.
+        assert_eq!(cgroup_memory_in_use("100\n", "inactive_file 600\n"), None);
+        // Equal is a whole reading: nothing in the working set.
         assert_eq!(
-            cgroup_memory_in_use("100\n", "inactive_file 600\n"),
+            cgroup_memory_in_use("600\n", "inactive_file 600\n"),
             Some(0)
         );
         // No inactive_file line, an unparsable one, or an unparsable current: unknown.
