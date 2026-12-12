@@ -15,9 +15,13 @@
 //!   name is one its habit's file never held in any revision, live or retired, nor the working
 //!   tree (refusal 5). A history that is cut short or cannot be read refuses, since it cannot say
 //!   which names were used.
-//! - L2 (correction 4). Every file a verb would edit must equal HEAD. That keeps each verb's edit
-//!   one revision on top of a committed one: the predecessor is live in the parent (refusal 7) and
-//!   no second birth in the same revision turns a rename into a descent.
+//! - L2 (correction 4, widened by review fix 1). Every stations file in the tree must equal HEAD,
+//!   not only the files the verb edits. That keeps each verb's edit the whole of one revision on
+//!   top of a committed one: the predecessor is live in the parent (refusal 7), and no station
+//!   born in another file in the same revision, naming the source, turns a rename into a descent
+//!   (§7: X continues P only when no other station born in r names P). The reading each verb
+//!   prints is then taken from the lineage reader itself, over the tree as written (`read_back`),
+//!   and not from what the verb meant to declare.
 //! - L3 (correction 2). `rename` copies the source's declaration bytes (station line, continuation
 //!   lines, typed and prose paragraphs) and changes only the name after `- **`. Its `Was:`
 //!   paragraph is the one paragraph replaced: by `Was: <source>`, at the old paragraph's place and
@@ -33,8 +37,11 @@
 //!   wording digest"), so no dependent's claim goes stale. A move also refuses a source that has
 //!   `After:` entries of its own, which the other habit's file cannot name. No existing station's
 //!   `Was:` is touched.
-//! - L6 (correction 7). `retire` writes `- **<P>** — <reason>` under `## Retired`, appended after
-//!   the last line of the file, opening the heading when there is none. The block's typed and
+//! - L6 (correction 7, review fix 2). `retire` writes `- **<P>** — <reason>` under `## Retired`,
+//!   appended after the last line of the file, opening the heading when the parser read none.
+//!   The heading, and every insertion point before it, is taken from the parser's layout and never
+//!   by searching the raw lines, so a `## Retired` inside a fence is prose here as it is to the
+//!   parser. The block's typed and
 //!   prose paragraphs are not carried: a retired item takes none. `--into <X>` names a live station
 //!   that stays, written into the reason as `folded into <X>: <reason>`; X is not edited.
 //! - L7. `split` takes two or more new names; one would be a rename. `merge` takes two or more
@@ -45,11 +52,23 @@
 //! - L8. `split` takes `--title` once per new name, in order. `--after`, `--checks` and `--verify`
 //!   are given once, for every new station, or once per new name, in order; `--requires` is
 //!   repeated for the capabilities every new station carries.
-//! - L9. Before anything is written, each edited file is parsed again and compared with what the
-//!   verb declared: the version one higher, each new station's `Was:`, each source gone, a rename's
-//!   words the source's with the name changed, and every other live station's words, `Was:` and
-//!   `After:` as they were (`After:` changed only by L5's rewrite). A difference refuses with
-//!   nothing written.
+//! - L9 (made exact by review fix 3). Before anything is written, each edited file is parsed again
+//!   and compared with what the verb declared: the version one higher; the live stations exactly
+//!   those before, less the sources, with the destinations, and the retired list exactly the one
+//!   before with this run's retirements, so any declaration the verb did not make refuses; each
+//!   new station's `Was:`; a rename's words the source's with the name changed; and every other
+//!   live station's words, `Was:` and `After:` as they were (`After:` changed only by L5's
+//!   rewrite). A difference refuses with nothing written.
+//! - L10 (review fix 4). The writer installs each file by its own rename, with no journal, so a
+//!   process killed between two renames leaves a half-written run. The file that gains a station
+//!   (a move's or a merge's destination) is installed first: interrupted there, the station
+//!   stands in both files and is never in neither. Every edited file equalled HEAD before the run
+//!   (L2), so the recovery is to restore those files from HEAD and run the verb again. The verbs'
+//!   help says so.
+//! - L11 (review fix 3). Every text option (`--title`, `--verify`, `--reason`, `--requires`,
+//!   `--checks`, `--after`, `--into`) is refused when it holds a newline or another control
+//!   character, before any trimming: each is written as one line of the file. `add` refuses the
+//!   same.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -78,7 +97,8 @@ pub struct DeclaredLink {
     pub station: String,
     /// The `Was:` entries written, as written.
     pub was: Vec<String>,
-    /// `continues <address>` or `descends from <address>, …`.
+    /// How the lineage reader of §7 reads it once written, from the working tree as the next
+    /// revision: each direct link as `formerly <address>` or `descends from <address>`.
     pub reads: String,
 }
 
@@ -107,7 +127,7 @@ impl LineageOutcome {
         let mut out = String::new();
         for link in &self.declared {
             out.push_str(&format!(
-                "declared {} (Was: {}): it {}\n",
+                "declared {} (Was: {}): reads {}\n",
                 link.station,
                 link.was.join(", "),
                 link.reads
@@ -182,16 +202,23 @@ impl Edit {
     /// The edited text, with `version` raised by one; the new version.
     fn finish(mut self) -> FlowResult<(String, String, u32)> {
         let mut ops = std::mem::take(&mut self.ops);
+        // `## Retired` where the parser read it (never a line that only looks like it, such as one
+        // inside a fence), moved by the edits above it: every live block lies above it.
+        let mut heading = self.layout.retired_heading.map(|line| {
+            let at = line - 1;
+            let shift: isize = ops
+                .iter()
+                .filter(|(_, end, _)| *end <= at)
+                .map(|(first, end, lines)| lines.len() as isize - (end - first) as isize)
+                .sum();
+            at.saturating_add_signed(shift)
+        });
         ops.sort_by_key(|op| std::cmp::Reverse(op.0));
         for (first, end, replacement) in ops {
             self.lines.splice(first..end, replacement);
         }
         if !self.appended.is_empty() {
-            let at = self
-                .lines
-                .iter()
-                .position(|l| l.trim_end() == stations_file::RETIRED_HEADING)
-                .unwrap_or(self.lines.len());
+            let at = heading.unwrap_or(self.lines.len());
             let mut insert: Vec<String> = Vec::new();
             if at > 0 && !self.lines[at - 1].trim().is_empty() {
                 insert.push(String::new());
@@ -203,15 +230,16 @@ impl Edit {
             if at == self.lines.len() {
                 insert.pop();
             }
+            if let Some(h) = heading.as_mut() {
+                *h += insert.len();
+            }
             self.lines.splice(at..at, insert);
         }
         let retiring = !self.retiring.is_empty();
         if retiring {
-            let open = self
-                .lines
-                .iter()
-                .any(|l| l.trim_end() == stations_file::RETIRED_HEADING);
-            if !open {
+            // The retired list runs from its heading to the end of the file, so an item is
+            // appended at the end; the heading is opened there when the parser read none.
+            if heading.is_none() {
                 if self.lines.last().is_some_and(|l| !l.trim().is_empty()) {
                     self.lines.push(String::new());
                 }
@@ -234,6 +262,8 @@ struct Run<'a> {
     root: &'a Path,
     history: History,
     edits: BTreeMap<String, Edit>,
+    /// The habit whose file gains a station, written before any other (L10).
+    first: Option<String>,
 }
 
 impl<'a> Run<'a> {
@@ -251,10 +281,35 @@ impl<'a> Run<'a> {
                  cannot be told; nothing was written"
             )));
         }
+        // L2: every stations file in the tree equals HEAD, not only the ones this run edits. A
+        // station born in another file in the same revision, naming the source, would turn the
+        // continuation this verb declares into a descent (§7).
+        let dirty: Vec<String> = history
+            .habits
+            .iter()
+            .filter_map(|(habit, steps)| {
+                let last = steps.last()?;
+                history.is_uncommitted(last.index).then(|| {
+                    last.path
+                        .clone()
+                        .unwrap_or_else(|| format!("{habit}'s stations file (removed)"))
+                })
+            })
+            .collect();
+        if !dirty.is_empty() {
+            return Err(refuse(format!(
+                "{} {} from HEAD; commit or restore {} first, so that this edit is the whole of one \
+                 revision on top of a committed declaration; nothing was written",
+                dirty.join(", "),
+                if dirty.len() == 1 { "differs" } else { "differ" },
+                if dirty.len() == 1 { "it" } else { "them" },
+            )));
+        }
         Ok(Self {
             root,
             history,
             edits: BTreeMap::new(),
+            first: None,
         })
     }
 
@@ -402,7 +457,10 @@ impl<'a> Run<'a> {
     fn write(mut self, expect: &Expect) -> FlowResult<Vec<EditedFile>> {
         let mut writes: Vec<(String, String)> = Vec::new();
         let mut files: Vec<EditedFile> = Vec::new();
-        for (habit, edit) in std::mem::take(&mut self.edits) {
+        let mut edits: Vec<(String, Edit)> = std::mem::take(&mut self.edits).into_iter().collect();
+        // L10: the file that gains a station is installed first.
+        edits.sort_by_key(|(habit, _)| Some(habit) != self.first.as_ref());
+        for (habit, edit) in edits {
             let before = edit.file.clone();
             let (rel, text, version) = edit.finish()?;
             station_verbs::checked(&habit, &rel, &text)?;
@@ -413,6 +471,58 @@ impl<'a> Run<'a> {
         }
         station_verbs::write_all(self.root, &writes)?;
         Ok(files)
+    }
+}
+
+/// Each declared station's reading, by the lineage reader of §7 over the tree as written: the
+/// verb prints what the reader shows, not what it meant to declare.
+fn read_back(root: &Path, declared: &mut [DeclaredLink]) {
+    if declared.is_empty() {
+        return;
+    }
+    let history = History::read(root, &station_history::discover(root));
+    for link in declared {
+        let Some((habit, name)) = link.station.split_once('/') else {
+            continue;
+        };
+        link.reads = history
+            .lineage(habit, name)
+            .iter()
+            .filter(|l| l.via.is_none())
+            .map(|l| format!("{} {}", l.relation.label(), l.station))
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+}
+
+/// Refuse a control character (a newline, a tab, a carriage return) in a text option: every
+/// option is one line of the file, and a newline would declare what the verb did not (L11).
+pub(crate) fn one_line(option: &str, value: &str) -> FlowResult<()> {
+    if value.chars().any(char::is_control) {
+        return Err(refuse(format!(
+            "{option} holds a newline or another control character; every option is written as \
+             one line of the stations file, so nothing was written"
+        )));
+    }
+    Ok(())
+}
+
+impl NewStation {
+    /// [`one_line`] over every text this station is written from.
+    pub(crate) fn refuse_control(&self) -> FlowResult<()> {
+        one_line("--title", &self.title)?;
+        for (option, values) in [
+            ("--requires", &self.requires),
+            ("--after", &self.after),
+            ("--checks", &self.checks),
+            ("Was:", &self.was),
+            ("--verify", &self.verify),
+        ] {
+            for value in values {
+                one_line(option, value)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -535,10 +645,38 @@ fn verify(
             return Err(wrong(format!("`{}` changed", old.name)));
         }
     }
-    for old in &before.retired {
-        if !after.retired.iter().any(|r| r.name == old.name) {
-            return Err(wrong(format!("retired `{}` is gone", old.name)));
-        }
+    // Exactly the stations declared: those before, less the sources, with the destinations; and
+    // the retired list as before with this run's retirements (L9).
+    let mine = |set: &BTreeSet<(String, String)>| -> BTreeSet<String> {
+        set.iter()
+            .filter(|(h, _)| h == habit)
+            .map(|(_, n)| n.clone())
+            .collect()
+    };
+    let retiring: BTreeSet<(String, String)> = expect.retired.keys().cloned().collect();
+    let declaring: BTreeSet<(String, String)> = expect.declared.keys().cloned().collect();
+    let mut want: BTreeSet<String> = before.stations.iter().map(|s| s.name.clone()).collect();
+    for name in mine(&expect.gone).union(&mine(&retiring)) {
+        want.remove(name);
+    }
+    want.extend(mine(&declaring));
+    let got: BTreeSet<String> = after.stations.iter().map(|s| s.name.clone()).collect();
+    if got != want || got.len() != after.stations.len() {
+        return Err(wrong(format!(
+            "it would declare {:?} and not exactly {:?}",
+            after.stations.iter().map(|s| &s.name).collect::<Vec<_>>(),
+            want
+        )));
+    }
+    let mut want_retired: Vec<String> = before.retired.iter().map(|r| r.name.clone()).collect();
+    want_retired.extend(mine(&retiring));
+    want_retired.sort();
+    let mut got_retired: Vec<String> = after.retired.iter().map(|r| r.name.clone()).collect();
+    got_retired.sort();
+    if got_retired != want_retired {
+        return Err(wrong(format!(
+            "it would list as retired {got_retired:?} and not exactly {want_retired:?}"
+        )));
     }
     Ok(())
 }
@@ -566,6 +704,7 @@ pub fn rename(root: &Path, source: &str, target: &str) -> FlowResult<LineageOutc
         })?;
     }
     run.fresh(&to_habit, &to_name)?;
+    run.first = Some(to_habit.clone());
     let mut expect = Expect::default();
     let mut rewritten: Vec<String> = Vec::new();
     let entry = was_entry(&to_habit, &habit, &name);
@@ -636,7 +775,7 @@ pub fn rename(root: &Path, source: &str, target: &str) -> FlowResult<LineageOutc
     expect.span.insert(key, span);
     expect.gone.insert((habit.clone(), name.clone()));
     let files = run.write(&expect)?;
-    Ok(LineageOutcome {
+    let mut outcome = LineageOutcome {
         verb: "rename",
         files,
         declared: vec![DeclaredLink {
@@ -647,7 +786,9 @@ pub fn rename(root: &Path, source: &str, target: &str) -> FlowResult<LineageOutc
         removed: vec![format!("{habit}/{name}")],
         retired: Vec::new(),
         after_rewritten: rewritten,
-    })
+    };
+    read_back(root, &mut outcome.declared);
+    Ok(outcome)
 }
 
 /// The lines of `layout`'s block with the name after `- **` changed to `to` and its `Was:`
@@ -737,6 +878,20 @@ fn new_stations(
             Ok(())
         }
     };
+    for (option, values) in [
+        ("--title", &options.titles),
+        ("--requires", &options.requires),
+        ("--verify", &options.verify),
+    ] {
+        for value in values {
+            one_line(option, value)?;
+        }
+    }
+    for (option, lists) in [("--after", &options.after), ("--checks", &options.checks)] {
+        for value in lists.iter().flatten() {
+            one_line(option, value)?;
+        }
+    }
     pick("after", options.after.len())?;
     pick("checks", options.checks.len())?;
     pick("verify", options.verify.len())?;
@@ -752,10 +907,10 @@ fn new_stations(
         .enumerate()
         .map(|(i, name)| {
             let title = options.titles[i].trim().to_string();
-            if title.is_empty() || title.contains('\n') {
+            if title.is_empty() {
                 return Err(refuse(format!("`{name}` needs a --title of one line")));
             }
-            Ok(NewStation {
+            let station = NewStation {
                 name: name.clone(),
                 title,
                 requires: options.requires.clone(),
@@ -769,7 +924,9 @@ fn new_stations(
                     .map(|v| vec![format!("Verify: {v}")])
                     .unwrap_or_default(),
                 ..NewStation::default()
-            })
+            };
+            station.refuse_control()?;
+            Ok(station)
         })
         .collect()
 }
@@ -828,7 +985,7 @@ pub fn split(
     }
     expect.gone.insert((habit.clone(), name.clone()));
     let files = run.write(&expect)?;
-    Ok(LineageOutcome {
+    let mut outcome = LineageOutcome {
         verb: "split",
         files,
         declared: names
@@ -842,7 +999,9 @@ pub fn split(
         removed: vec![format!("{habit}/{name}")],
         retired: Vec::new(),
         after_rewritten: Vec::new(),
-    })
+    };
+    read_back(root, &mut outcome.declared);
+    Ok(outcome)
 }
 
 /// `epr flow station merge <habit>/<P> <habit>/<Q>… --into <X> --title …` (§7 "Merged P and Q
@@ -877,6 +1036,7 @@ pub fn merge(
         )));
     }
     run.fresh(&to_habit, &to_name)?;
+    run.first = Some(to_habit.clone());
     let by_habit = |habit: &str| -> Vec<String> {
         named
             .iter()
@@ -931,7 +1091,7 @@ pub fn merge(
     }
     let files = run.write(&expect)?;
     let addresses: Vec<String> = named.iter().map(|(h, n)| format!("{h}/{n}")).collect();
-    Ok(LineageOutcome {
+    let mut outcome = LineageOutcome {
         verb: "merge",
         files,
         declared: vec![DeclaredLink {
@@ -942,7 +1102,9 @@ pub fn merge(
         removed: addresses,
         retired: Vec::new(),
         after_rewritten: Vec::new(),
-    })
+    };
+    read_back(root, &mut outcome.declared);
+    Ok(outcome)
 }
 
 // ---------------------------------------------------------------------------
@@ -957,6 +1119,10 @@ pub fn retire(
     reason: &str,
     into: Option<&str>,
 ) -> FlowResult<LineageOutcome> {
+    one_line("--reason", reason)?;
+    if let Some(into) = into {
+        one_line("--into", into)?;
+    }
     let reason = reason.trim();
     if reason.is_empty() || reason.contains('\n') {
         return Err(refuse(
@@ -998,7 +1164,7 @@ pub fn retire(
         .insert((habit.clone(), name.clone()), written.clone());
     expect.gone.insert((habit.clone(), name.clone()));
     let files = run.write(&expect)?;
-    Ok(LineageOutcome {
+    let mut outcome = LineageOutcome {
         verb: "retire",
         files,
         declared: Vec::new(),
@@ -1008,5 +1174,49 @@ pub fn retire(
             reason: written,
         }],
         after_rewritten: Vec::new(),
-    })
+    };
+    read_back(root, &mut outcome.declared);
+    Ok(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(version: u32, body: &str) -> StationsFile {
+        stations_file::parse(
+            "alpha",
+            &format!(
+                "---\nepr-stations-version: 1\nhabit: alpha\nversion: {version}\n---\n\n{body}"
+            ),
+        )
+        .unwrap()
+    }
+
+    /// L9 is exact: a station the verb did not declare refuses, whatever else is right.
+    #[test]
+    fn verify_refuses_a_declaration_the_verb_did_not_make() {
+        let before = parsed(1, "- **P** — p\n\n- **Q** — q\n");
+        let mut expect = Expect::default();
+        let key = |n: &str| ("alpha".to_string(), n.to_string());
+        expect
+            .declared
+            .insert(key("X"), vec!["P".to_string(), "Q".to_string()]);
+        expect.gone.insert(key("P"));
+        expect.gone.insert(key("Q"));
+        let right = parsed(2, "- **X** — x\n\n  Was: P, Q\n");
+        assert!(verify("alpha", "f", &before, &right, 2, &expect).is_ok());
+        let injected = parsed(
+            2,
+            "- **X** — x\n\n  Was: P, Q\n\n- **Z** — extra\n\n  Was: Missing\n",
+        );
+        let refused = verify("alpha", "f", &before, &injected, 2, &expect).unwrap_err();
+        assert!(refused.to_string().contains("not exactly"), "{refused}");
+        let retired = parsed(
+            2,
+            "- **X** — x\n\n  Was: P, Q\n\n## Retired\n\n- **R** — never declared\n",
+        );
+        let refused = verify("alpha", "f", &before, &retired, 2, &expect).unwrap_err();
+        assert!(refused.to_string().contains("retired"), "{refused}");
+    }
 }

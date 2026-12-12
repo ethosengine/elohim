@@ -46,6 +46,10 @@
 //!   version 1, whatever else the run declares.
 //! - V4 (landing 5, the coordinator's correction 1 of 2026-12-12). `add` writes through
 //!   [`write_all`], the writer `adopt` and the lineage verbs use, and no longer writes directly.
+//! - V5 (landing 5, review fixes 2 and 3). `add` and `adopt` place a station before the
+//!   `## Retired` the parser read, never a line that only looks like it (one inside a fence would
+//!   have swallowed the station as prose), and `add` refuses a newline or another control
+//!   character in any of its options.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -56,7 +60,7 @@ use serde::Serialize;
 
 use super::station_files::LineClass;
 use super::stations::{self, Declared, Station};
-use super::stations_file::{self, FILE_SUFFIX, RETIRED_HEADING};
+use super::stations_file::{self, FILE_SUFFIX};
 use super::{env_scope, gaps};
 use super::{FlowError, FlowResult};
 
@@ -137,14 +141,21 @@ fn new_file(habit: &str, stations: &[NewStation]) -> String {
     )
 }
 
-/// `text` with `stations` added before `## Retired` (or at the end) and `version` raised by one.
-fn extended_file(text: &str, version: u32, stations: &[NewStation]) -> FlowResult<String> {
+/// `text`, `habit`'s file, with `stations` added before `## Retired` (or at the end) and
+/// `version` raised by one. The heading is the one the parser read (V5), never a line that only
+/// looks like it, such as one inside a fence.
+fn extended_file(
+    habit: &str,
+    text: &str,
+    version: u32,
+    stations: &[NewStation],
+) -> FlowResult<String> {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     raise_version(&mut lines, "the stations file", version)?;
-    let at = lines
-        .iter()
-        .position(|l| l == RETIRED_HEADING)
-        .unwrap_or(lines.len());
+    let heading = stations_file::parse_layout(habit, text)
+        .ok()
+        .and_then(|(_, layout)| layout.retired_heading);
+    let at = heading.map_or(lines.len(), |line| (line - 1).min(lines.len()));
     let mut insert: Vec<String> = Vec::new();
     if at > 0 && !lines[at - 1].trim().is_empty() {
         insert.push(String::new());
@@ -274,6 +285,7 @@ pub fn add(root: &Path, address: &str, station: NewStation) -> FlowResult<AddOut
     if station.title.trim().is_empty() {
         return Err(refuse("a station needs a --title"));
     }
+    station.refuse_control()?;
     let station = NewStation {
         name: name.to_string(),
         ..station
@@ -308,7 +320,7 @@ pub fn add(root: &Path, address: &str, station: NewStation) -> FlowResult<AddOut
                 )));
             }
             (
-                extended_file(&text, file.version, std::slice::from_ref(&station))?,
+                extended_file(habit, &text, file.version, std::slice::from_ref(&station))?,
                 false,
                 next_version(&rel, file.version)?,
             )
@@ -1075,7 +1087,7 @@ fn adopt_habit(
         }
         Some((text, version)) => {
             row.version = Some(next_version(&rel, *version)?);
-            extended_file(text, *version, &new)?
+            extended_file(habit, text, *version, &new)?
         }
     };
     if let Err(error) = checked(habit, &rel, &text) {

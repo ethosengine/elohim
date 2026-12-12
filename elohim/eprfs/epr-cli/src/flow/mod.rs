@@ -2604,7 +2604,11 @@ fn run_station(args: &[String]) -> FlowResult<ExitCode> {
          --title <text> [--requires <cap>]... [--checks <id,…>] [--after <name,…>] \
          [--verify <text>] [--json] [--root DIR]\n       \
          epr flow station retire <habit>/<name> --reason <text> [--into <name | habit/name>] \
-         [--json] [--root DIR]";
+         [--json] [--root DIR]\n\n\
+         rename, split, merge and retire run only when every stations file equals HEAD. A rename \
+         to another habit, or a merge across habits, writes the file that gains the station \
+         first: if the run is killed between the two files, the station stands in both; restore \
+         both files from HEAD and run the verb again.";
     let (opts, rest) = parse_global(args)?;
     if wants_help(&rest) {
         println!("{USAGE}");

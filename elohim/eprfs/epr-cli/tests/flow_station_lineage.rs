@@ -290,7 +290,7 @@ fn rename_copies_the_words_changes_the_name_and_continues_the_station() {
     fx.claim(&address("B"));
     let out = fx.ok(&["flow", "station", "rename", "alpha/A", "A1", "--json"]);
     assert_eq!(out["declared"][0]["station"], "alpha/A1");
-    assert_eq!(out["declared"][0]["reads"], "continues alpha/A");
+    assert_eq!(out["declared"][0]["reads"], "formerly alpha/A");
     assert_eq!(out["files"][0]["version"], 2);
     assert_eq!(out["after_rewritten"][0], "alpha/B: After: A → A1");
     assert_eq!(
@@ -331,7 +331,7 @@ fn rename_replaces_an_existing_was_paragraph_in_place() {
     fx.commit_and_check("A to A1");
     let text = fx.says(&["flow", "station", "rename", "alpha/A1", "A2"]);
     assert!(
-        text.contains("declared alpha/A2 (Was: A1): it continues alpha/A1"),
+        text.contains("declared alpha/A2 (Was: A1): reads formerly alpha/A1"),
         "{text}"
     );
     assert_eq!(fx.read(FILE), file(3, "- **A2** — a\n\n  Was: A1\n\n"));
@@ -359,6 +359,11 @@ fn a_move_to_another_habit_edits_both_files_and_keeps_the_claim_fresh() {
     let out = fx.ok(&["flow", "station", "rename", "alpha/P", "beta/P", "--json"]);
     assert_eq!(out["declared"][0]["was"][0], "alpha/P");
     assert_eq!(out["files"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        out["files"][0]["file"], OTHER_FILE,
+        "L10: the file that gains the station is installed first"
+    );
+    assert_eq!(out["declared"][0]["reads"], "formerly alpha/P");
     assert_eq!(fx.read(FILE), file(2, &station("Q", "q")));
     assert_eq!(
         fx.read(OTHER_FILE),
@@ -421,7 +426,7 @@ fn split_declares_each_part_with_was_and_each_descends() {
         "--checks",
         "gate:orchestrator",
     ]);
-    assert!(text.contains("it descends from alpha/A"), "{text}");
+    assert!(text.contains("reads descends from alpha/A"), "{text}");
     assert_eq!(
         fx.read(FILE),
         file(
@@ -510,7 +515,10 @@ fn merge_across_habits_edits_both_files_and_descends_from_each() {
         "--json",
     ]);
     assert_eq!(out["declared"][0]["station"], "alpha/X");
-    assert_eq!(out["declared"][0]["reads"], "descends from alpha/P, beta/Q");
+    assert_eq!(
+        out["declared"][0]["reads"],
+        "descends from alpha/P, descends from beta/Q"
+    );
     assert_eq!(
         fx.read(FILE),
         file(
@@ -732,4 +740,167 @@ fn removing_a_station_another_comes_after_is_refused() {
         "flow", "station", "merge", "alpha/P", "alpha/D", "--into", "X", "--title", "x",
     ]);
     fx.commit_and_check("merge P and D");
+}
+
+// ── the review's four fixes (Codex, 2026-12-12) ────────────────────────────────────────────
+
+/// Fix 1 (L2): a verb refuses while ANY stations file differs from HEAD. Codex's case: another
+/// habit's uncommitted file adds `beta/Y` with `Was: alpha/P`; renaming P now would make the new
+/// name descend from P instead of continuing it.
+#[test]
+fn a_verb_refuses_while_any_stations_file_differs_from_head() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("P", "p")));
+    fx.put(OTHER_FILE, &file_of(OTHER, 1, &station("Z", "z")));
+    fx.commit("v1");
+    let dirty = file_of(OTHER, 2, "- **Z** — z\n\n- **Y** — y\n\n  Was: alpha/P\n");
+    fx.put(OTHER_FILE, &dirty);
+    let refused = fx.refused(&["flow", "station", "rename", "alpha/P", "X"]);
+    assert!(refused.contains(OTHER_FILE), "{refused}");
+    assert!(refused.contains("differs from HEAD"), "{refused}");
+    assert_eq!(fx.read(FILE), file(1, &station("P", "p")));
+    assert_eq!(fx.read(OTHER_FILE), dirty);
+}
+
+/// A stations file whose prose holds a fenced example of `## Retired` and no retired list.
+const FENCED: &str = "- **P** — p\n\n- **Q** — q\n\n  An example of the list:\n\n  ```\n## Retired\n\n- **Old** — gone\n  ```\n";
+
+/// Fix 2 (L6, V5): the heading is the parser's. `retire` opens a real `## Retired` after the
+/// fence; a move into such a file, and `add`, place the station after the fence, live.
+#[test]
+fn a_fenced_retired_heading_is_prose_to_every_verb() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, FENCED));
+    fx.put(
+        OTHER_FILE,
+        &file_of(
+            OTHER,
+            1,
+            &format!("{}{}", station("T", "t"), station("U", "u")),
+        ),
+    );
+    fx.commit("v1");
+    fx.says(&["flow", "station", "retire", "alpha/P", "--reason", "done"]);
+    assert_eq!(
+        fx.read(FILE),
+        file(
+            2,
+            "- **Q** — q\n\n  An example of the list:\n\n  ```\n## Retired\n\n- **Old** — gone\n  ```\n\n## Retired\n\n- **P** — done\n"
+        )
+    );
+    fx.commit_and_check("retire P");
+    // A move into a file with the fenced example, and `add`, both land after the fence, live.
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("T", "t")));
+    fx.put(OTHER_FILE, &file_of(OTHER, 1, FENCED));
+    fx.commit("v1");
+    fx.says(&["flow", "station", "rename", "alpha/T", "beta/T"]);
+    assert!(
+        fx.read(OTHER_FILE)
+            .ends_with("  ```\n\n- **T** — t\n\n  Was: alpha/T\n"),
+        "{}",
+        fx.read(OTHER_FILE)
+    );
+    fx.commit_and_check("move T");
+    assert!(fx
+        .declared()
+        .find("beta/T")
+        .is_some_and(|s| s.declaration.is_some()));
+    fx.says(&["flow", "station", "add", "beta/N", "--title", "n"]);
+    fx.commit_and_check("add N");
+    assert!(
+        fx.declared()
+            .find("beta/N")
+            .is_some_and(|s| s.declaration.is_some()),
+        "N is a live station, not prose inside the fence: {}",
+        fx.read(OTHER_FILE)
+    );
+}
+
+/// Fix 3 (L11): a newline or other control character in any text option is refused, and nothing
+/// is written; Codex's `--verify` injection declares nothing.
+#[test]
+fn a_text_option_holding_a_newline_is_refused() {
+    let fx = Fixture::new(&plan(&[]));
+    let body = format!("{}{}", station("P", "p"), station("Q", "q"));
+    fx.put(FILE, &file(1, &body));
+    fx.commit("v1");
+    let cases: Vec<Vec<&str>> = vec![
+        vec![
+            "merge",
+            "alpha/P",
+            "alpha/Q",
+            "--into",
+            "X",
+            "--title",
+            "x",
+            "--verify",
+            "by inspection\n\n- **Z** — extra\n\n  Was: Missing",
+        ],
+        vec![
+            "merge", "alpha/P", "alpha/Q", "--into", "X", "--title", "x\n",
+        ],
+        vec![
+            "split",
+            "alpha/P",
+            "X",
+            "Y",
+            "--title",
+            "x",
+            "--title",
+            "y",
+            "--checks",
+            "gate:a\n\n- **Z** — z",
+        ],
+        vec![
+            "split", "alpha/P", "X", "Y", "--title", "x", "--title", "y", "--after", "Q\tR",
+        ],
+        vec![
+            "split",
+            "alpha/P",
+            "X",
+            "Y",
+            "--title",
+            "x",
+            "--title",
+            "y",
+            "--requires",
+            "a\nb",
+        ],
+        vec!["retire", "alpha/P", "--reason", "done\n\n- **Z** — z"],
+        vec!["add", "alpha/Z", "--title", "z\n\n- **W** — w"],
+    ];
+    for args in cases {
+        let mut full = vec!["flow", "station"];
+        full.extend(args.iter().copied());
+        let refused = fx.refused(&full);
+        assert!(refused.contains("control character"), "{args:?}: {refused}");
+    }
+    assert_eq!(fx.read(FILE), file(1, &body));
+}
+
+/// Fix 4 (L10): a merge across habits installs the file that gains the station first.
+#[test]
+fn a_merge_installs_the_destination_file_first() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(
+        FILE,
+        &file(1, &format!("{}{}", station("P", "p"), station("A", "a"))),
+    );
+    fx.put(OTHER_FILE, &file_of(OTHER, 1, &station("Q", "q")));
+    fx.commit("v1");
+    let out = fx.ok(&[
+        "flow", "station", "merge", "alpha/P", "beta/Q", "--into", "beta/X", "--title", "x",
+        "--json",
+    ]);
+    assert_eq!(out["files"][0]["file"], OTHER_FILE);
+    assert_eq!(out["files"][1]["file"], FILE);
+    fx.commit_and_check("merge into beta/X");
+    assert_eq!(
+        fx.lineage("beta/X"),
+        vec![
+            pair("descends from", "alpha/P"),
+            pair("descends from", "beta/Q")
+        ]
+    );
 }
