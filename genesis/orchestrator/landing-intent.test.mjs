@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { findLandingIntent, settleOrdinary } from './landing-intent.mjs';
+import { findLandingIntent, settleOrdinary, verifyOrdinary } from './landing-intent.mjs';
 
 const HEAD = 'a'.repeat(40);
 const CHANGE = `I${'b'.repeat(40)}`;
@@ -143,6 +143,37 @@ test('unparseable intent JSON returns null', () => {
 const BASE = 'c'.repeat(40);
 const TREE = 'd'.repeat(40);
 const BASE_TREE = 'e'.repeat(40);
+
+test('verification only announces the exact live own set of checked closures', () => {
+  const keys = { app: 'e'.repeat(64) };
+  const row = { ...intent(ONE), tree: TREE, own: true, closures: keys };
+  const fx = fixture({ intents: [row] });
+  let head = HEAD;
+  const calls = [];
+  const spawn = (cmd, args, opts) => {
+    const ok = stdout => ({ status: 0, stdout, stderr: '' });
+    if (args[0] === 'peer') return fx.spawn(cmd, args, opts);
+    if (args[0] === 'rev-parse') {
+      if (args[1] === '--verify') return ok(args[2] === 'HEAD' ? head : HEAD);
+      return ok(args[1] === HEAD + '^{tree}' ? TREE : '/checkout/.git');
+    }
+    calls.push(args);
+    return ok(JSON.stringify({ mode: 'verified', change: CHANGE, intent: ONE, event: TWO }));
+  };
+  const verify = keysFor => verifyOrdinary({ head: HEAD, change: CHANGE, intent: ONE, projects: ['app'],
+    root: '/checkout', env: fx.env, spawn, keysFor });
+  for (const changed of [{}, { app: 'f'.repeat(64) }, { ...keys, extra: keys.app }]) {
+    assert.throws(() => verify(() => changed), /closures differ/);
+  }
+  assert.throws(() => verify(() => { head = BASE; return keys; }), /checkout moved/);
+  head = HEAD;
+  row.own = false;
+  assert.throws(() => verify(() => keys), /unavailable/);
+  row.own = true;
+  assert.deepEqual(calls, []);
+  verify(() => keys);
+  assert.deepEqual(calls, [['flow', 'intend', '--verified', ONE, '--root', '/checkout', '--json']]);
+});
 
 test('interruption withdraws only the live own candidate and leaves its resume ref intact', () => {
   const candidate = { ...intent(ONE), own: true, tree: TREE };

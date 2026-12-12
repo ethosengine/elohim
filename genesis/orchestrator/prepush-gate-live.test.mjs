@@ -301,6 +301,30 @@ test("live_run_real_cli_retries_an_unwritable_close_then_warns_without_changing_
   assert.match(warnings[0], /was not closed \(failed\): \[gate-live\] could not close /);
 });
 
+test("an ordinary push announces only its complete green selection before taking a lease", () => {
+  const pass = slice("hook_pass() {", "phase_l_on_exit() {");
+  for (const [outcome, projects, own, expected] of [
+    ["gates-passed", "app storage", "change", true],
+    ["gates-passed", "app", "change", false],
+    ["gates-passed", "app storage", "", false],
+    ["failed", "app storage", "change", false],
+    ["", "app storage", "change", false],
+  ]) {
+    const result = spawnSync("bash", ["-c", [
+      pass, 'attested_decide() { :; }', 'attested_pins_gated() { :; }',
+      'node() { echo "$*"; }', 'stop_point() { echo stopped; }', 'hook_pass',
+    ].join("\n")], { encoding: "utf8", env: {
+      PATH: process.env.PATH, LANDING_PROJECTS: "app storage", PROJECTS: projects, GATE_LOOP_OUTCOME: outcome,
+      GATE_LANDING_INTENT: "intent", LANDING_OWN_CHANGE: own, LIVE_DEV_SHA: "abc", HOOK_WORK_TREE: "/tree",
+    } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), "stopped");
+    assert.equal(result.stderr.trim(), expected
+      ? "/tree/genesis/orchestrator/landing-intent.mjs --head abc --root /tree --verify intent --change change --projects app storage"
+      : "");
+  }
+});
+
 test("only a signal before handoff withdraws an ordinary push's own intent", () => {
   const prepare = slice("prepare_landing_intent() {", "# Live gate events:");
   for (const [rc, done, tuple, expected] of [

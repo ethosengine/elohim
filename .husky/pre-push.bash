@@ -1657,6 +1657,15 @@ handover_finish() {
 hook_pass() {
   attested_decide
   attested_pins_gated
+  # The local raise stays private. Announce only the complete checked candidate,
+  # before a sibling can receive its settlement and before taking the lease.
+  if [ -n "${LANDING_OWN_CHANGE:-}" ] && [ "${GATE_LOOP_OUTCOME:-}" = gates-passed ] &&
+    [ -n "${PROJECTS:-}" ] && [ "$PROJECTS" = "${LANDING_PROJECTS:-}" ]; then
+    GATE_RUN_KIND=pre-push node "$HOOK_WORK_TREE/genesis/orchestrator/landing-intent.mjs" \
+      --head "$LIVE_DEV_SHA" --root "$HOOK_WORK_TREE" --verify "$GATE_LANDING_INTENT" \
+      --change "$LANDING_OWN_CHANGE" --projects "$PROJECTS" >&2 ||
+      echo "[pre-push] could not announce the checked intent to siblings" >&2
+  fi
   [ -z "$PUSH_IS_HANDOVER" ] || handover_finish
   [ -n "$BERTH_TARGETS" ] || { stop_point; exit 0; }
   local line local_sha remote_ref remote_sha target rc
@@ -1742,6 +1751,7 @@ prepare_landing_intent() {
     --head "$LIVE_DEV_SHA" --root "$HOOK_WORK_TREE" --base "$LIVE_DEV_BASE" --projects "${1:-}")
   [ -z "$GATE_LANDING_INTENT" ] || export GATE_LANDING_INTENT
   if [ -n "$LANDING_OWN_CHANGE" ]; then
+    LANDING_PROJECTS="${1:-}"
     HOOK_ON_EXIT="$HOOK_ON_EXIT withdraw_interrupted_landing"
   fi
 }

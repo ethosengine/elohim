@@ -207,7 +207,7 @@ export function rebaseOrdinary({ root, head, from, base, change, intent, project
   return raised.intent;
 }
 
-export function settleOrdinary({ root, head, change, intent, withdraw = false, env = process.env, spawn = spawnSync }) {
+function ownCandidate({ root, head, change, intent, env, spawn }) {
   if (!OID.test(head) || !CID.test(intent) || !CHANGE_ID_RE.test(change)) throw new Error('invalid settlement tuple');
   const { context, store, epr, queue } = ownQueue(root, env, spawn);
   const ref = 'refs/landing/' + change;
@@ -219,6 +219,28 @@ export function settleOrdinary({ root, head, change, intent, withdraw = false, e
   if (row.rebase && (row.rebase.commit !== head || !Number.isSafeInteger(row.rebase.regatedS) || row.rebase.regatedS < 0)) {
     throw new Error('verified rebase does not cover the landed commit');
   }
+  return { context, store, epr, row, ref, git };
+}
+
+export function verifyOrdinary({ root, head, change, intent, projects, env = process.env, spawn = spawnSync, keysFor = selectedKeys }) {
+  const { context, store, epr, row, git } = ownCandidate({ root, head, change, intent, env, spawn });
+  if (row.state !== 'live' || !projects.length) throw new Error('no live checked candidate');
+  if (git(['rev-parse', '--verify', 'HEAD']) !== head) throw new Error('checkout moved before verification');
+  const keys = keysFor(projects, head, { ...context, spawn });
+  const selected = Object.entries(keys);
+  if (!selected.length || selected.length !== Object.keys(row.closures ?? {}).length ||
+      selected.some(([name, key]) => row.closures[name] !== key)) {
+    throw new Error('checked closures differ from the intent');
+  }
+  if (git(['rev-parse', '--verify', 'HEAD']) !== head) throw new Error('checkout moved during verification');
+  const result = JSON.parse(checked(spawn, epr, ['flow', 'intend', '--verified', intent, '--root', store, '--json'], context));
+  if (result.mode !== 'verified' || result.intent !== intent || result.change !== change || !CID.test(result.event)) {
+    throw new Error('unconfirmed verification');
+  }
+}
+
+export function settleOrdinary({ root, head, change, intent, withdraw = false, env = process.env, spawn = spawnSync }) {
+  const { context, store, epr, row, ref, git } = ownCandidate({ root, head, change, intent, env, spawn });
   if (withdraw) {
     if (row.state !== 'live') throw new Error('intent already landed');
     const result = JSON.parse(checked(spawn, epr, ['flow', 'intend', '--withdraw', intent,
@@ -328,6 +350,11 @@ function cli(argv) {
     return { reason: 'recorded ordinary landing ' + head.slice(0, 12) };
   }
   const projects = (option('--projects') || '').trim().split(/\s+/).filter(Boolean);
+  if (argv.includes('--verify')) {
+    const intent = option('--verify');
+    verifyOrdinary({ head, root: resolve(root), intent, change: option('--change'), projects });
+    return { reason: 'verified ordinary landing intent ' + intent };
+  }
   if (argv.includes('--rebased-from')) {
     const intent = rebaseOrdinary({ root: resolve(root), head, from: option('--rebased-from'), base: option('--base'),
       change: option('--change'), intent: option('--prior-intent'), projects, seconds: Number(option('--regated-s') ?? NaN) });

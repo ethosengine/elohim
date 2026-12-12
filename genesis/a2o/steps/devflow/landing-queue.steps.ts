@@ -20,6 +20,7 @@ import {
   DEV,
   env,
   EPR,
+  foldedCurrentHead,
   git,
   holds,
   ledger,
@@ -1452,10 +1453,59 @@ When(
 
 When(
   'session {string} on device A pushes a change to {string} to dev',
+  { timeout: 210_000 },
   async function (session: string, path: string) {
     const s = state(this);
     stageChange(s, 'A', device(s, 'A').repo, path);
-    await runPush(s, 'A', device(s, 'A').repo, session);
+    await runPush(s, 'A', device(s, 'A').repo, session, { BERTH_PREPUSH_TTL_S: '90' });
+    assert.equal(last(s).status, 0, text(last(s)));
+  }
+);
+
+async function checkSiblingLanding(s: State) {
+  const a = device(s, 'A');
+  const b = device(s, 'B');
+  const cid = hasMarker(s, 'intent')[1];
+  const read = (d: typeof a) => intents(d, { all: true }).intents.find(row => row.intent === cid);
+  await waitFor('local settlement', 15_000, () => read(a)?.state === 'landed');
+  await foldedCurrentHead(b, a, 30_000);
+  await waitFor('sibling settlement', 30_000, () => read(b)?.state === 'landed');
+  const local = read(a);
+  const sibling = read(b);
+  assert.ok(local && sibling);
+  assert.ok(
+    'own' in sibling && sibling.own === false && 'device' in sibling && sibling.device === a.did
+  );
+  for (const row of [local, sibling]) {
+    assert.ok('verified' in row && row.verified === true);
+    assert.equal(row.change, s.intent);
+    assert.match(row.closures.app, /^[a-f0-9]{64}$/);
+    assert.deepEqual(row.closures, local.closures);
+    assert.equal(row.settled?.length, 1);
+    assert.equal(row.settled[0].commit, s.pushed);
+    assert.equal(row.settled[0].landedAs, 'ff');
+  }
+}
+
+Then(
+  "device B reads A's checked intent and its landing together, with the same app key and commit as A",
+  { timeout: 90_000 },
+  async function () {
+    await checkSiblingLanding(state(this));
+  }
+);
+
+When('both peer daemons restart', { timeout: 30_000 }, async function () {
+  const s = state(this);
+  await Promise.all(Object.values(s.f.devices).map(d => stopDaemon(d)));
+  for (const d of Object.values(s.f.devices)) startDaemon(s.f, d);
+});
+
+Then(
+  "device B still reads that confirmed landing under A's intent",
+  { timeout: 90_000 },
+  async function () {
+    await checkSiblingLanding(state(this));
   }
 );
 

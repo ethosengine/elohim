@@ -55,8 +55,10 @@ Feature: The landing queue — each change is checked once, against the dev it w
     record). Raising the same live intent twice appends nothing. After withdrawal, retrying
     the same commit includes the withdrawn intent's CID as its predecessor. This link changes
     the retry's CID even when the trees and check keys stay the same.
-    The device writes the intent to its own flow store, and its peer daemon (below) tells matthew's other
-    devices. A new dev commit changes the tip even if its tree is identical. The hook rebases
+    The device records the initial raise locally. After the full set of selected checks passes,
+    the hook marks the intent verified. The peer daemon shares that announcement with matthew's
+    other devices. A sibling matches a landing to the announcement by device and intent CID.
+    A new dev commit changes the tip even if its tree is identical. The hook rebases
     onto that new commit and asks for another push. An unchanged base tree, candidate tree and
     set of check keys preserve the original ordinary intent.
   - The QUEUE is the set of live intents this device can read: its own, and those its sibling
@@ -186,7 +188,8 @@ Feature: The landing queue — each change is checked once, against the dev it w
     behaviour still awaits verification. Scenarios without that tag run as acceptance checks. The tag
     "concern:sprint-lands-each-closure-once" ties them to the habit they are the proof for.
   - Not observed here, and proven by unit tests of the queue's ordering instead: the device leg of
-    the tie (one device has one identity) and the limit of 4 intents (five live intents would take
+    the tie (one device has one identity), all arrival orders of the three-intent example above,
+    and the limit of 4 intents (five live intents would take
     a quarter of an hour of test time).
   - Not reachable yet: a chain across devices. A sibling's commits do not reach this device before
     the push (the peer daemons share records, not commits, and the hook does not fetch them), so a
@@ -396,6 +399,13 @@ Feature: The landing queue — each change is checked once, against the dev it w
       And matthew's roster admits both devices
       And session "codex-1" is moored on device B
       And the link between the two devices is up, and each device has folded the other's current head
+
+    Scenario: A sibling can match a confirmed fast-forward to the intent that passed its checks
+      When session "claude-1" on device A pushes a change to "app/a.txt" to dev
+      Then dev on the server is the pushed commit
+      And device B reads A's checked intent and its landing together, with the same app key and commit as A
+      When both peer daemons restart
+      Then device B still reads that confirmed landing under A's intent
 
     @wip
     Scenario: A lock held by the other device stops the landing after its checks, naming the holder, and the intent stays queued
