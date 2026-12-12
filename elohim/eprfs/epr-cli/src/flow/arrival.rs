@@ -8,8 +8,9 @@
 //! - for each claimant session label (a claim's `session:` slot), its claimed and unfulfilled
 //!   stations: the address, the document and line it is declared at, and the commitment CID;
 //! - the count of unclaimed (`open`) stations under the habits flagged `active: true` in the
-//!   register, and the next one, in the order `epr flow context` ranks (covenant priority, then
-//!   source order, then the address);
+//!   register, and the next one: a station whose predecessors are all done before one still
+//!   waiting (design 2026-12-10 §15 item 6), then in the order `epr flow context` ranks (covenant
+//!   priority, then source order, then the address);
 //! - the time of the pass.
 //!
 //! It reads this checkout's own flow ledger, its declarations and its habit register: no other
@@ -22,14 +23,14 @@
 //! earlier generations. It prints a few lines, and says in one line when the file is absent or
 //! unreadable; it is never an error.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use cid::Cid;
 use elohim_epr_rea::{FlowRecord, FlowStore, SidecarFlowStore};
 use serde::{Deserialize, Serialize};
 
-use super::{reconciliation, registers, stations, FlowResult};
+use super::{reconciliation, registers, station_order, stations, FlowResult};
 use std::process::ExitCode;
 
 /// Where the pass leaves its rows, under the checkout root.
@@ -64,6 +65,10 @@ pub struct Next {
     pub path: String,
     pub line: usize,
     pub title: String,
+    /// The predecessors it waits on, as `<address> (<state>)`. Empty unless every open station
+    /// under the active habits waits on one: a waiting station is next only then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_on: Vec<String>,
 }
 
 /// The unclaimed stations under the active habits.
@@ -152,6 +157,8 @@ pub fn pass(root: &Path, at: u64) -> Pass {
     let plate = super::scope::Plate::load(root);
     let mut doc_requires: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut candidates: Vec<&stations::Station> = Vec::new();
+    // Each station's state as this pass reads it, so a candidate's predecessors read the same.
+    let mut states: HashMap<&str, &'static str> = HashMap::new();
     for station in &declared.stations {
         let Ok(intent) = station.intent.parse::<Cid>() else {
             continue;
@@ -163,6 +170,7 @@ pub fn pass(root: &Path, at: u64) -> Pass {
             Some(_) => reconciliation::station_state_folded(root, &records, station),
             None => reconciliation::station_state(root, &records, &intent),
         };
+        states.insert(station.address.as_str(), state);
         match state {
             "claimed" => {
                 let Some((commitment, session)) =
@@ -196,21 +204,43 @@ pub fn pass(root: &Path, at: u64) -> Pass {
         }
     }
     out.unclaimed.count = candidates.len();
+    // A station whose predecessors are all done comes before one still waiting; the order within
+    // each group is unchanged. Waiting is shown, never a reason to leave a station out (§6).
+    let waiting_on = |station: &stations::Station| -> Vec<String> {
+        station_order::waiting_on(&declared, station, |p| {
+            states.get(p.address.as_str()).map_or_else(
+                || reconciliation::station_state_folded(root, &records, p).to_string(),
+                |state| state.to_string(),
+            )
+        })
+        .map(|w| w.on())
+        .unwrap_or_default()
+    };
     out.unclaimed.next = candidates
         .into_iter()
-        .min_by(|a, b| {
-            (priority(&a.habit), &a.path, a.line, &a.address).cmp(&(
-                priority(&b.habit),
-                &b.path,
-                b.line,
-                &b.address,
-            ))
+        .map(|s| (s, waiting_on(s)))
+        .min_by(|(a, wa), (b, wb)| {
+            (
+                !wa.is_empty(),
+                priority(&a.habit),
+                &a.path,
+                a.line,
+                &a.address,
+            )
+                .cmp(&(
+                    !wb.is_empty(),
+                    priority(&b.habit),
+                    &b.path,
+                    b.line,
+                    &b.address,
+                ))
         })
-        .map(|s| Next {
+        .map(|(s, waiting_on)| Next {
             address: s.address.clone(),
             path: s.path.clone(),
             line: s.line,
             title: s.title.clone(),
+            waiting_on,
         });
     out
 }
@@ -351,10 +381,16 @@ fn unclaimed_line(unclaimed: &Unclaimed) -> String {
         return "  unclaimed under active habits: none flagged active in the register".to_string();
     }
     let next = match &unclaimed.next {
-        Some(next) => format!(
+        Some(next) if next.waiting_on.is_empty() => format!(
             "; next: {} — {}",
             next.address,
             first_words(&next.title, TITLE_WORDS)
+        ),
+        Some(next) => format!(
+            "; next: {} — {}; waiting on {} (every open station waits)",
+            next.address,
+            first_words(&next.title, TITLE_WORDS),
+            next.waiting_on.join(", ")
         ),
         None => String::new(),
     };
@@ -465,6 +501,7 @@ mod tests {
                 path: "plans/p.md".into(),
                 line: 12,
                 title: "one two three four five six seven eight nine ten eleven".into(),
+                waiting_on: Vec::new(),
             }),
             ..Unclaimed::default()
         };

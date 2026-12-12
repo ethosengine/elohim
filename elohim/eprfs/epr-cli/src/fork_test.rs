@@ -218,6 +218,19 @@ mod tests {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
+    /// Held by each test here for its whole run. Each parks a forked child, and a child forked
+    /// while the other test's script writer is open inherits that writer: the "never let go"
+    /// child then keeps the other test's script ETXTBSY past [`SETTLE_BUDGET`] (failed 9 of 10
+    /// unserialized runs on 2026-12-12). These are the crate's only callers of
+    /// [`park_child_before_exec`], so serializing them removes the only parked fork.
+    static PARKED_FORK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn parked_fork_turn() -> std::sync::MutexGuard<'static, ()> {
+        PARKED_FORK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// A script whose writer descriptor a forked child still holds: exec answers ETXTBSY.
     fn busy_script(dir: &std::path::Path) -> (std::path::PathBuf, ChildRelease, ForkedChild) {
         let path = dir.join("script");
@@ -234,6 +247,7 @@ mod tests {
 
     #[test]
     fn settle_exec_waits_until_the_forked_child_lets_go_of_the_writer() {
+        let _turn = parked_fork_turn();
         let dir = tempfile::tempdir().unwrap();
         let (path, mut release, child) = busy_script(dir.path());
         let releaser = std::thread::spawn(move || {
@@ -251,6 +265,7 @@ mod tests {
 
     #[test]
     fn settle_exec_names_etxtbsy_when_the_writer_is_never_let_go() {
+        let _turn = parked_fork_turn();
         let dir = tempfile::tempdir().unwrap();
         let (path, mut release, child) = busy_script(dir.path());
         let panic = std::panic::catch_unwind(|| settle_exec(&path, &[])).unwrap_err();
