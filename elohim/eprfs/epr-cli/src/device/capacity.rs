@@ -2,8 +2,15 @@
 //!
 //! The build role is device-local operational state. It is not part of a runtime manifest, does
 //! not cross to peers, and confers no placement or carry authority.
+//!
+//! The same record carries the steward's declaration of what this device offers to work carried
+//! for others: a share of the governing limit, in parts per thousand, and whether the device is
+//! always on or sometimes on. The declaration is device-private and never crosses as a record;
+//! only its effect, the offered capacity (`ark_core::share::offer`), may later reach a peer
+//! through the placement posture.
 
 use super::arrival::ToolchainFact;
+use ark_core::share::Share;
 use elohim_device_runtime::layout::DeviceLayout;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -32,7 +39,27 @@ pub enum BuildRole {
     Neither,
 }
 
-/// The independently versioned record beside the device key and layout.
+/// Whether the device is always on or sometimes on: mechanical facts about the device, not ranks.
+/// Undeclared is its own state and is never read as always-on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Availability {
+    AlwaysOn,
+    SometimesOn,
+}
+
+impl Availability {
+    fn word(self) -> &'static str {
+        match self {
+            Self::AlwaysOn => "always-on",
+            Self::SometimesOn => "sometimes-on",
+        }
+    }
+}
+
+/// The independently versioned record beside the device key and layout. Version 1 declares the
+/// role only; version 2 may also declare the share and availability. A version-1 file reads with
+/// both undeclared.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BuildRoleRecord {
@@ -40,6 +67,24 @@ pub struct BuildRoleRecord {
     pub role: BuildRole,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
+    /// The share of the governing limit offered to carried work, in parts per thousand (0 to
+    /// 1000). Read wide so an out-of-range value is refused by validation with its own reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_per_mille: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<Availability>,
+}
+
+/// The offered capacity as status shows it on this device. `null` for a resource is unknown,
+/// never zero. Display-only: `Serialize`, never read back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfferView {
+    pub memory_bytes: Option<u64>,
+    pub cpu_millis: Option<u32>,
+    pub pids: Option<u32>,
+    /// A governing limit under the offer may hide a tighter one unseen.
+    pub incomplete: bool,
 }
 
 /// The one local capacity reading attached to the capacity status line.
@@ -63,6 +108,16 @@ pub struct Capacity {
     pub container_runtime: Option<String>,
     pub build_role: Option<BuildRole>,
     pub role_until: Option<String>,
+    /// The declared share in parts per thousand; `null` is undeclared (which offers nothing).
+    #[serde(default)]
+    pub share_per_mille: Option<u16>,
+    /// The declared availability; `null` is undeclared, never read as always-on.
+    #[serde(default)]
+    pub availability: Option<Availability>,
+    /// What the declared share offers to carried work. Display-only, never read back; absent when
+    /// the record could not be read or the reading timed out.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub offer: Option<OfferView>,
     pub does_not_build: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timed_out: Option<String>,
@@ -127,10 +182,44 @@ impl Capacity {
             }
         };
         let mut fields = vec![pool, rust, cores, memory, runtime, role];
+        if self.role_error.is_none() && self.timed_out.is_none() {
+            fields.push(self.offer_words());
+            fields.push(
+                self.availability
+                    .map_or("availability undeclared", Availability::word)
+                    .into(),
+            );
+        }
         if let Some(stage) = &self.timed_out {
             fields.push(format!("timed out after 2s while reading {stage}"));
         }
         fields.join(" · ")
+    }
+
+    /// The share and what it offers to carried work, in one field of the capacity line.
+    fn offer_words(&self) -> String {
+        let Some(share) = self.share_per_mille else {
+            return "share undeclared; offers nothing to carried work".into();
+        };
+        if share == 0 {
+            return "share 0/1000; offers nothing to carried work".into();
+        }
+        let Some(offer) = &self.offer else {
+            return format!("share {share}/1000; offer unknown");
+        };
+        let amount = |value: Option<u64>, unit: &str| {
+            value.map_or_else(|| "unknown".into(), |value| format!("{value}{unit}"))
+        };
+        let mut words = format!(
+            "share {share}/1000 offers memory {}, cpu {}, pids {} to carried work",
+            amount(offer.memory_bytes, " bytes"),
+            amount(offer.cpu_millis.map(u64::from), " millis"),
+            amount(offer.pids.map(u64::from), ""),
+        );
+        if offer.incomplete {
+            words.push_str(" (incomplete: a tighter limit may exist unseen)");
+        }
+        words
     }
 
     fn timed_out(layout: Option<&DeviceLayout>, toolchain: &ToolchainFact, stage: String) -> Self {
@@ -148,6 +237,9 @@ impl Capacity {
             container_runtime: None,
             build_role: None,
             role_until: None,
+            share_per_mille: None,
+            availability: None,
+            offer: None,
             does_not_build: false,
             timed_out: Some(stage),
             role_error: None,
@@ -348,6 +440,21 @@ fn observe_values(
         Err(error) => (None, Some(error)),
     };
     let build_role = record.as_ref().map(|record| record.role);
+    // Validation already refused an out-of-range share, so the conversion cannot fail here.
+    let share = record
+        .as_ref()
+        .and_then(|record| record.share_per_mille)
+        .and_then(|share| Share::try_from(share).ok());
+    let availability = record.as_ref().and_then(|record| record.availability);
+    let offer = role_error.is_none().then(|| {
+        let offer = ark_core::share::offer(&chain.governing, share);
+        OfferView {
+            memory_bytes: offer.memory_bytes.map(|offered| offered.value),
+            cpu_millis: offer.cpu_millis.map(|offered| offered.value),
+            pids: offer.pids.map(|offered| offered.value),
+            incomplete: offer.incomplete(),
+        }
+    });
     let role_until = record.and_then(|record| record.until);
     Capacity {
         cargo_pool,
@@ -361,6 +468,9 @@ fn observe_values(
         container_runtime,
         build_role,
         role_until,
+        share_per_mille: share.map(Share::get),
+        availability,
+        offer,
         does_not_build: build_role == Some(BuildRole::Neither),
         timed_out: None,
         role_error,
@@ -389,11 +499,21 @@ fn is_executable(path: &Path) -> bool {
 }
 
 fn validate_build_role(record: &BuildRoleRecord) -> Result<(), String> {
-    if record.version != 1 {
-        return Err(format!(
-            "build role version {} is unsupported; expected 1",
-            record.version
-        ));
+    match record.version {
+        1 if record.share_per_mille.is_some() || record.availability.is_some() => {
+            return Err(
+                "build role version 1 declares no share or availability; version 2 does".into(),
+            );
+        }
+        1 | 2 => {}
+        other => {
+            return Err(format!(
+                "build role version {other} is unsupported; expected 1 or 2"
+            ));
+        }
+    }
+    if let Some(share) = record.share_per_mille {
+        Share::try_from(share).map_err(|error| error.to_string())?;
     }
     match (record.role, record.until.as_deref()) {
         (BuildRole::Builder, Some(until)) => {
@@ -478,21 +598,69 @@ fn write_build_role(config_dir: &Path, record: &BuildRoleRecord) -> Result<PathB
     Ok(path)
 }
 
-/// Declare this device's role. There is deliberately no root argument: the key and current
-/// checkout's roster standing identify the only device this command may change.
-pub(super) fn run_build_role(args: &[String]) -> Result<ExitCode, String> {
-    let mut role = None;
-    let mut until = None;
+/// What one `build-role` call names. A field left unnamed keeps the device's current value.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Declaring {
+    role: Option<BuildRole>,
+    until: Option<String>,
+    /// `Some(None)` is an explicit `--share undeclared`.
+    share: Option<Option<u64>>,
+    /// `Some(None)` is an explicit `--availability undeclared`.
+    availability: Option<Option<Availability>>,
+}
+
+fn parse_declaring(args: &[String]) -> Result<Declaring, String> {
+    let mut declaring = Declaring::default();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "builder" | "carrier" | "neither" if role.is_none() => role = Some(arg.as_str()),
+            "builder" | "carrier" | "neither" if declaring.role.is_none() => {
+                declaring.role = Some(match arg.as_str() {
+                    "builder" => BuildRole::Builder,
+                    "carrier" => BuildRole::Carrier,
+                    _ => BuildRole::Neither,
+                })
+            }
             "--until" => {
-                until = Some(
+                declaring.until = Some(
                     iter.next()
                         .ok_or("--until needs an RFC3339 time")?
                         .to_owned(),
                 )
+            }
+            "--share" => {
+                let value = iter
+                    .next()
+                    .ok_or("--share needs parts per thousand, 0 to 1000, or undeclared")?;
+                declaring.share = Some(match value.as_str() {
+                    "undeclared" => None,
+                    number => {
+                        let share = number.parse::<u64>().map_err(|_| {
+                            format!(
+                                "--share {number} is not a whole number of parts per thousand \
+                                 (0 to 1000), or undeclared"
+                            )
+                        })?;
+                        Share::try_from(share).map_err(|error| error.to_string())?;
+                        Some(share)
+                    }
+                })
+            }
+            "--availability" => {
+                let value = iter
+                    .next()
+                    .ok_or("--availability needs always-on, sometimes-on or undeclared")?;
+                declaring.availability = Some(match value.as_str() {
+                    "always-on" => Some(Availability::AlwaysOn),
+                    "sometimes-on" => Some(Availability::SometimesOn),
+                    "undeclared" => None,
+                    other => {
+                        return Err(format!(
+                            "--availability {other} is unknown; always-on, sometimes-on or \
+                             undeclared"
+                        ))
+                    }
+                })
             }
             other => {
                 return Err(format!(
@@ -501,18 +669,59 @@ pub(super) fn run_build_role(args: &[String]) -> Result<ExitCode, String> {
             }
         }
     }
-    let role = match role {
-        Some("builder") => BuildRole::Builder,
-        Some("carrier") => BuildRole::Carrier,
-        Some("neither") => BuildRole::Neither,
-        _ => return Err("build-role needs builder, carrier or neither".into()),
+    if declaring.role.is_none() && declaring.until.is_some() {
+        return Err("--until belongs to builder; name the role with it".into());
+    }
+    if declaring.role.is_none() && declaring.share.is_none() && declaring.availability.is_none() {
+        return Err(
+            "build-role needs builder, carrier or neither, --share or --availability".into(),
+        );
+    }
+    Ok(declaring)
+}
+
+/// The record a call writes: what it names, over what the device declared before. Version 2 is
+/// written only when a share or availability is declared, so a role-only record stays readable
+/// by an `epr` that predates them.
+fn declare(
+    current: Option<BuildRoleRecord>,
+    declaring: Declaring,
+) -> Result<BuildRoleRecord, String> {
+    let (role, until) = match (declaring.role, current.as_ref()) {
+        (Some(role), _) => (role, declaring.until),
+        (None, Some(current)) => (current.role, current.until.clone()),
+        (None, None) => return Err(
+            "no build role is declared yet; name builder --until <RFC3339>, carrier or neither \
+                 with the share or availability"
+                .into(),
+        ),
     };
+    let share_per_mille = declaring
+        .share
+        .unwrap_or_else(|| current.as_ref().and_then(|current| current.share_per_mille));
+    let availability = declaring
+        .availability
+        .unwrap_or_else(|| current.as_ref().and_then(|current| current.availability));
     let record = BuildRoleRecord {
-        version: 1,
+        version: if share_per_mille.is_some() || availability.is_some() {
+            2
+        } else {
+            1
+        },
         role,
         until,
+        share_per_mille,
+        availability,
     };
     validate_build_role(&record)?;
+    Ok(record)
+}
+
+/// Declare this device's role, and the share of its governing limit it offers to carried work
+/// and its availability. There is deliberately no root argument: the key and current checkout's
+/// roster standing identify the only device this command may change.
+pub(super) fn run_build_role(args: &[String]) -> Result<ExitCode, String> {
+    let declaring = parse_declaring(args)?;
 
     let here = std::env::current_dir().map_err(|error| error.to_string())?;
     let root = crate::git::checkout(&here).unwrap_or(here);
@@ -532,6 +741,13 @@ pub(super) fn run_build_role(args: &[String]) -> Result<ExitCode, String> {
     let config_dir = key
         .parent()
         .ok_or("device key has no parent config directory")?;
+    // A call that names the role replaces an unreadable record; one that keeps the role cannot.
+    let current = match read_build_role(config_dir) {
+        Ok(current) => current,
+        Err(_) if declaring.role.is_some() => None,
+        Err(error) => return Err(format!("the current record is unreadable: {error}")),
+    };
+    let record = declare(current, declaring)?;
     let path = write_build_role(config_dir, &record)?;
     println!(
         "{}",
@@ -922,6 +1138,8 @@ mod tests {
             version: 1,
             role: BuildRole::Builder,
             until: Some("2099-01-01T00:00:00Z".into()),
+            share_per_mille: None,
+            availability: None,
         };
         let path = write_build_role(dir.path(), &record).unwrap();
         assert_eq!(path, dir.path().join(BUILD_ROLE_FILE));
@@ -970,6 +1188,9 @@ mod tests {
             container_runtime: None,
             build_role: Some(BuildRole::Builder),
             role_until: Some("2000-01-01T00:00:00Z".into()),
+            share_per_mille: None,
+            availability: None,
+            offer: None,
             does_not_build: false,
             timed_out: None,
             role_error: None,
@@ -977,6 +1198,212 @@ mod tests {
         assert!(capacity
             .line()
             .contains("role builder, expired 2000-01-01T00:00:00Z: declare again"));
+    }
+
+    fn read_bytes(bytes: &str) -> Result<Option<BuildRoleRecord>, String> {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(BUILD_ROLE_FILE), bytes).unwrap();
+        read_build_role(dir.path())
+    }
+
+    fn schema_accepts(value: &serde_json::Value) -> bool {
+        let schema: serde_json::Value = serde_json::from_str(BUILD_ROLE_SCHEMA).unwrap();
+        jsonschema::validator_for(&schema).unwrap().is_valid(value)
+    }
+
+    #[test]
+    fn a_version_one_file_reads_with_share_and_availability_undeclared() {
+        let bytes = r#"{"version":1,"role":"carrier"}"#;
+        let record = read_bytes(bytes).unwrap().unwrap();
+        assert_eq!(record.role, BuildRole::Carrier);
+        assert_eq!(record.share_per_mille, None);
+        assert_eq!(record.availability, None);
+        assert_eq!(follow_build_role(bytes.as_bytes()), Ok(BuildRole::Carrier));
+        assert!(schema_accepts(&serde_json::from_str(bytes).unwrap()));
+        // Version 1 never declared a share: one that claims to is refused, not half-read.
+        let claimed = r#"{"version":1,"role":"carrier","sharePerMille":500}"#;
+        assert!(read_bytes(claimed).is_err());
+        assert!(!schema_accepts(&serde_json::from_str(claimed).unwrap()));
+    }
+
+    #[test]
+    fn a_version_two_record_round_trips_and_matches_its_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let record = BuildRoleRecord {
+            version: 2,
+            role: BuildRole::Builder,
+            until: Some("2099-01-01T00:00:00Z".into()),
+            share_per_mille: Some(500),
+            availability: Some(Availability::AlwaysOn),
+        };
+        write_build_role(dir.path(), &record).unwrap();
+        assert_eq!(read_build_role(dir.path()).unwrap(), Some(record.clone()));
+        let value = serde_json::to_value(&record).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({"version": 2, "role": "builder", "until": "2099-01-01T00:00:00Z",
+                "sharePerMille": 500, "availability": "always-on"})
+        );
+        assert!(schema_accepts(&value));
+        let bytes = fs::read(dir.path().join(BUILD_ROLE_FILE)).unwrap();
+        assert_eq!(follow_build_role(&bytes), Ok(BuildRole::Builder));
+    }
+
+    #[test]
+    fn an_out_of_range_share_is_refused_on_write_and_on_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let record = BuildRoleRecord {
+            version: 2,
+            role: BuildRole::Carrier,
+            until: None,
+            share_per_mille: Some(1001),
+            availability: None,
+        };
+        assert!(write_build_role(dir.path(), &record)
+            .unwrap_err()
+            .contains("share 1001 is out of range"));
+        assert!(!dir.path().join(BUILD_ROLE_FILE).exists());
+        let bytes = r#"{"version":2,"role":"carrier","sharePerMille":1001}"#;
+        assert!(read_bytes(bytes).unwrap_err().contains("out of range"));
+        assert!(follow_build_role(bytes.as_bytes()).is_err());
+        assert!(!schema_accepts(&serde_json::from_str(bytes).unwrap()));
+        let whole = r#"{"version":2,"role":"carrier","sharePerMille":1000}"#;
+        assert_eq!(
+            read_bytes(whole).unwrap().unwrap().share_per_mille,
+            Some(1000)
+        );
+    }
+
+    #[test]
+    fn an_unknown_availability_is_refused() {
+        let bytes = r#"{"version":2,"role":"carrier","availability":"often-on"}"#;
+        assert!(read_bytes(bytes).is_err());
+        assert!(!schema_accepts(&serde_json::from_str(bytes).unwrap()));
+        for word in ["always-on", "sometimes-on"] {
+            let bytes = format!(r#"{{"version":2,"role":"carrier","availability":"{word}"}}"#);
+            assert!(read_bytes(&bytes).unwrap().unwrap().availability.is_some());
+        }
+    }
+
+    #[test]
+    fn status_reads_the_declaration_and_shows_its_offer() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("proc")).unwrap();
+        fs::write(dir.path().join("proc/meminfo"), "MemTotal: 2048 kB\n").unwrap();
+        fs::write(
+            dir.path().join("proc/cpuinfo"),
+            "processor: 0\nprocessor: 1\nprocessor: 2\n",
+        )
+        .unwrap();
+        let config = dir.path().join("config/elohim/device");
+        write_build_role(
+            &config,
+            &BuildRoleRecord {
+                version: 2,
+                role: BuildRole::Carrier,
+                until: None,
+                share_per_mille: Some(333),
+                availability: Some(Availability::SometimesOn),
+            },
+        )
+        .unwrap();
+        let config_home = dir.path().join("config");
+        let layout =
+            elohim_device_runtime::layout::resolve_with(&elohim_device_runtime::layout::Host {
+                env: &|name| {
+                    (name == "XDG_CONFIG_HOME").then(|| config_home.as_os_str().to_owned())
+                },
+                exists: &|_| false,
+                cwd: None,
+            })
+            .unwrap();
+        assert_eq!(layout.config_dir().unwrap(), config);
+        let root = dir.path().display().to_string();
+        let capacity = observe(
+            Some(&layout),
+            &ToolchainFact {
+                pin: None,
+                installed: None,
+                location: None,
+                why_unknown: None,
+            },
+            &|name| match name {
+                "EPR_HOST_ROOT" => Some(root.clone()),
+                "EPR_UNDER_TEST" => Some("1".into()),
+                _ => None,
+            },
+        );
+        assert_eq!(capacity.share_per_mille, Some(333));
+        assert_eq!(capacity.availability, Some(Availability::SometimesOn));
+        // 2 MiB * 0.333 = 698351.616; 3 cores = 3000 millis * 0.333 = 999; pids has no limit.
+        let offer = capacity.offer.clone().unwrap();
+        assert_eq!(
+            (offer.memory_bytes, offer.cpu_millis, offer.pids),
+            (Some(698_351), Some(999), None)
+        );
+        assert!(offer.incomplete, "no cgroup level was seen");
+        let line = capacity.line();
+        assert!(
+            line.contains(
+                "share 333/1000 offers memory 698351 bytes, cpu 999 millis, pids unknown to \
+                 carried work (incomplete: a tighter limit may exist unseen)"
+            ),
+            "{line}"
+        );
+        assert!(line.ends_with("· sometimes-on"), "{line}");
+    }
+
+    #[test]
+    fn a_call_keeps_what_it_does_not_name() {
+        let args = |list: &[&str]| -> Vec<String> { list.iter().map(|s| (*s).into()).collect() };
+        let first = declare(
+            None,
+            parse_declaring(&args(&[
+                "carrier",
+                "--share",
+                "250",
+                "--availability",
+                "always-on",
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(first.version, 2);
+        let role_only = declare(
+            Some(first.clone()),
+            parse_declaring(&args(&["neither"])).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                role_only.role,
+                role_only.share_per_mille,
+                role_only.availability
+            ),
+            (BuildRole::Neither, Some(250), Some(Availability::AlwaysOn))
+        );
+        let share_only = declare(
+            Some(first),
+            parse_declaring(&args(&["--share", "undeclared"])).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(share_only.role, BuildRole::Carrier);
+        assert_eq!(share_only.share_per_mille, None);
+        assert_eq!(share_only.availability, Some(Availability::AlwaysOn));
+        let cleared = declare(
+            Some(share_only),
+            parse_declaring(&args(&["--availability", "undeclared"])).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            cleared.version, 1,
+            "nothing new declared: the record stays version 1"
+        );
+        assert!(declare(None, parse_declaring(&args(&["--share", "5"])).unwrap()).is_err());
+        assert!(parse_declaring(&args(&["carrier", "--share", "1001"])).is_err());
+        assert!(parse_declaring(&args(&["carrier", "--share", "-1"])).is_err());
+        assert!(parse_declaring(&args(&["carrier", "--availability", "often-on"])).is_err());
+        assert!(parse_declaring(&args(&[])).is_err());
     }
 
     #[test]
@@ -993,6 +1420,9 @@ mod tests {
             container_runtime: None,
             build_role: Some(BuildRole::Neither),
             role_until: None,
+            share_per_mille: None,
+            availability: None,
+            offer: None,
             does_not_build: true,
             timed_out: None,
             role_error: None,

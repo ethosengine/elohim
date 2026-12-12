@@ -95,7 +95,7 @@ pub fn usage() -> &'static str {
      (--limits adds the whole limit chain with its cgroup paths: device-local diagnostic \
      detail, not for notes that leave the device)\n  \
      epr device arrive [--strict]\n  \
-     epr device build-role builder --until <RFC3339> | carrier | neither\n    \
+     epr device build-role [builder --until <RFC3339> | carrier | neither] [--share <0-1000|undeclared>] [--availability always-on|sometimes-on|undeclared]\n    \
      (builder is a standing commitment; carrier eligibility is activated separately by the \
      expiring carry switch; neither declares that this device does not build)\n  \
      epr device follow <channel> [--mode observe|canary|apply] [--pin <cid>] | --unfollow \
