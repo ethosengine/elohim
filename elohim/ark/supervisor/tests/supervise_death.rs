@@ -1125,5 +1125,9 @@ fn a_driver_that_started_a_child_below_its_required_tier_is_a_refused_start() {
         .unwrap();
     let enforcement = entry.enforcement.expect("the refusal is witnessed");
     assert_eq!(enforcement.refused_below, Some(EffectiveTier::Enforced));
+    assert!(
+        enforcement.started_then_killed,
+        "a refused start that ran says so"
+    );
     assert_eq!(entry.effective_tier, EffectiveTier::None);
 }
