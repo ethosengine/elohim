@@ -379,9 +379,12 @@ pub enum NotApplied {
     NoRlimitForCpuCeiling,
     /// This platform has no cgroups, and the driver applies no fallback there.
     NoCgroupOnThisPlatform,
-    /// The nice value the share maps to is not above the one the child inherits from ark, so
-    /// ark applied nothing: the inherited priority already holds the share as tightly or more.
-    Inherited,
+    /// The nice the child would inherit could not be read, so nothing can be said to hold the
+    /// share and none is applied (a nice ark cannot read might be lower than the one it asks).
+    NiceUnreadable,
+    /// The share is at or above the default weight: it maps to the default priority, and ark
+    /// runs at the default or higher, so no nice holds anything below what any process gets.
+    ShareAtOrAboveDefaultWeight,
     /// The driver that started the child bounds nothing (the native driver).
     NoBoundingDriver,
 }
@@ -399,6 +402,12 @@ pub enum Applied {
         /// The nice value applied.
         value: i32,
     },
+    /// Nothing applied: the nice the child inherits from ark, read before the start, is above
+    /// the default priority and at least the one the share maps to, so it holds the share.
+    Inherited {
+        /// The inherited nice value that holds it.
+        value: i32,
+    },
     /// Not the child's own bound: a limit over the whole group, held by an outer enforcer.
     Outer {
         /// Who holds it.
@@ -412,17 +421,13 @@ pub enum Applied {
 }
 
 impl Applied {
-    /// The tier this way of holding a resource reaches. A share left at the inherited nice is
+    /// The tier this way of holding a resource reaches. A share held by the inherited nice is
     /// Bounded: ark applied nothing, and the child's priority is nevertheless no higher than the
     /// share asks.
     pub fn tier(&self) -> EffectiveTier {
         match self {
             Self::Leaf => EffectiveTier::Enforced,
-            Self::Rlimit
-            | Self::Nice { .. }
-            | Self::NotApplied {
-                why: NotApplied::Inherited,
-            } => EffectiveTier::Bounded,
+            Self::Rlimit | Self::Nice { .. } | Self::Inherited { .. } => EffectiveTier::Bounded,
             Self::Outer { .. } => EffectiveTier::Delegated,
             Self::NotApplied { .. } => EffectiveTier::None,
         }
@@ -587,6 +592,7 @@ impl Enforcement {
                     "by the data rlimit (per process, private data only)".to_string()
                 }
                 Applied::Nice { value } => format!("by nice {value}"),
+                Applied::Inherited { value } => format!("by the inherited nice {value}"),
                 Applied::Outer { enforcer } => {
                     format!("not its own: an outer limit held by {enforcer:?}")
                 }
@@ -667,16 +673,22 @@ pub fn decide_tier(resources: &[ResourceEnforcement]) -> EffectiveTier {
 /// - Memory falls to the data rlimit (Bounded). It is a per-process ceiling on private data
 ///   (heap, private writable mappings): it does not cover the child's descendants as a tree,
 ///   shared memory, tmpfs, or page cache, and a process may exceed it in resident memory.
-/// - A share falls to nice (Bounded), only when the nice it maps to is above `inherited_nice`,
-///   the nice the child inherits from the forking thread: an unprivileged process can lower its
-///   priority, never raise it. Otherwise nothing is applied ([`NotApplied::Inherited`]).
+/// - A share falls to nice, by `inherited_nice`, the nice the child inherits from the forking
+///   thread (`None` when it could not be read): an unprivileged process can lower its priority,
+///   never raise it.
+///   - Unreadable: nothing holds it ([`NotApplied::NiceUnreadable`], None).
+///   - Inherited above the default priority (0) and at least the nice the share maps to: the
+///     inherited nice holds it, and nothing is applied ([`Applied::Inherited`], Bounded).
+///   - Otherwise a target above the inherited nice is applied ([`Applied::Nice`], Bounded).
+///   - Otherwise the target is the default priority and ark runs at the default or higher, so
+///     nothing holds it ([`NotApplied::ShareAtOrAboveDefaultWeight`], None).
 /// - A hard processor ceiling and a process count have no per-child rlimit, so they are held
 ///   only by an outer enforcer, if one governs, and otherwise not at all.
 pub fn fallback(
     resource: BoundResource,
     bound: &ChildBound,
     outer: Option<OuterEnforcer>,
-    inherited_nice: i32,
+    inherited_nice: Option<i32>,
 ) -> Applied {
     let outer_or = |why| match outer {
         Some(enforcer) => Applied::Outer { enforcer },
@@ -686,12 +698,15 @@ pub fn fallback(
         BoundResource::Memory => Applied::Rlimit,
         BoundResource::CpuShare => {
             let target = nice_from_millis(bound.cpu_share_millis.unwrap_or(1000));
-            if target > inherited_nice {
-                Applied::Nice { value: target }
-            } else {
-                Applied::NotApplied {
-                    why: NotApplied::Inherited,
-                }
+            match inherited_nice {
+                None => Applied::NotApplied {
+                    why: NotApplied::NiceUnreadable,
+                },
+                Some(value) if value > 0 && value >= target => Applied::Inherited { value },
+                Some(value) if target > value && target > 0 => Applied::Nice { value: target },
+                Some(_) => Applied::NotApplied {
+                    why: NotApplied::ShareAtOrAboveDefaultWeight,
+                },
             }
         }
         BoundResource::CpuCeiling => outer_or(NotApplied::NoRlimitForCpuCeiling),
@@ -1205,31 +1220,15 @@ mod tests {
             ..ChildBound::default()
         };
         assert_eq!(
-            fallback(BoundResource::Memory, &bound, None, 0),
+            fallback(BoundResource::Memory, &bound, None, Some(0)),
             Applied::Rlimit
         );
         assert_eq!(
-            fallback(BoundResource::CpuShare, &bound, None, 0),
+            fallback(BoundResource::CpuShare, &bound, None, Some(0)),
             Applied::Nice { value: 3 }
         );
-        // A niced ark: the child already inherits a lower priority than the share asks.
-        let inherited = fallback(BoundResource::CpuShare, &bound, None, 10);
         assert_eq!(
-            inherited,
-            Applied::NotApplied {
-                why: NotApplied::Inherited
-            }
-        );
-        assert_eq!(inherited.tier(), EffectiveTier::Bounded);
-        assert_eq!(
-            fallback(BoundResource::CpuShare, &bound, None, 3),
-            Applied::NotApplied {
-                why: NotApplied::Inherited
-            },
-            "equal is not above what the child would have had anyway"
-        );
-        assert_eq!(
-            fallback(BoundResource::Pids, &bound, None, 0),
+            fallback(BoundResource::Pids, &bound, None, Some(0)),
             Applied::NotApplied {
                 why: NotApplied::ProcessRlimitIsPerUser
             }
@@ -1239,7 +1238,7 @@ mod tests {
                 BoundResource::Pids,
                 &bound,
                 Some(OuterEnforcer::ClusterAgent),
-                0
+                Some(0)
             ),
             Applied::Outer {
                 enforcer: OuterEnforcer::ClusterAgent
@@ -1251,11 +1250,81 @@ mod tests {
             ..ChildBound::default()
         };
         assert_eq!(
-            fallback(BoundResource::CpuCeiling, &hard, None, 0),
+            fallback(BoundResource::CpuCeiling, &hard, None, Some(0)),
             Applied::NotApplied {
                 why: NotApplied::NoRlimitForCpuCeiling
             }
         );
+    }
+
+    #[test]
+    fn a_share_is_held_by_an_inherited_nice_only_when_it_was_read_and_holds() {
+        let half = ChildBound {
+            cpu_share_millis: Some(500),
+            ..ChildBound::default()
+        };
+        let whole = ChildBound {
+            cpu_share_millis: Some(1000),
+            ..ChildBound::default()
+        };
+        let share = |bound: &ChildBound, inherited| {
+            fallback(BoundResource::CpuShare, bound, None, inherited)
+        };
+        // A niced ark: the child inherits a lower priority than the share asks; its own record.
+        let inherited = share(&half, Some(10));
+        assert_eq!(inherited, Applied::Inherited { value: 10 });
+        assert_eq!(inherited.tier(), EffectiveTier::Bounded);
+        assert_eq!(
+            share(&half, Some(3)),
+            Applied::Inherited { value: 3 },
+            "equal to the target holds it"
+        );
+        // Unreadable: nothing holds it, and it says why.
+        let unread = share(&half, None);
+        assert_eq!(
+            unread,
+            Applied::NotApplied {
+                why: NotApplied::NiceUnreadable
+            }
+        );
+        assert_eq!(unread.tier(), EffectiveTier::None);
+        // A share at the default weight with ark at the default holds nothing.
+        let default = share(&whole, Some(0));
+        assert_eq!(
+            default,
+            Applied::NotApplied {
+                why: NotApplied::ShareAtOrAboveDefaultWeight
+            }
+        );
+        assert_eq!(default.tier(), EffectiveTier::None);
+        // Above the default weight, or with ark raised above the default, the same.
+        let above = ChildBound {
+            cpu_share_millis: Some(4000),
+            ..ChildBound::default()
+        };
+        assert_eq!(share(&above, Some(0)), default);
+        assert_eq!(share(&whole, Some(-5)), default);
+        // A niced ark holds even a default share, below what any process gets.
+        assert_eq!(share(&whole, Some(5)), Applied::Inherited { value: 5 });
+        // A raised ark with a share below the default weight: the share's nice is applied.
+        assert_eq!(share(&half, Some(-5)), Applied::Nice { value: 3 });
+        let record = ResourceEnforcement {
+            resource: BoundResource::CpuShare,
+            declared: 500,
+            applied: Applied::Inherited { value: 10 },
+            leaf_refused: None,
+            notes: Vec::new(),
+        };
+        assert!(Enforcement {
+            tier: decide_tier(std::slice::from_ref(&record)),
+            resources: vec![record],
+            leaf: false,
+            no_leaf: None,
+            refused_below: None,
+            confinement: Confinement::Cooperative,
+        }
+        .summary()
+        .contains("by the inherited nice 10"));
     }
 
     fn chain(enforcer: Enforcer, writable: Option<bool>, at: Level) -> LimitChain {
