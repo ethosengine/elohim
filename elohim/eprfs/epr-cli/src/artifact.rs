@@ -52,6 +52,7 @@ mod custody;
 mod describe;
 mod destinations;
 mod extract;
+mod family;
 pub(crate) mod gate_produce;
 pub(crate) mod gate_use;
 mod generated;
@@ -141,8 +142,8 @@ pub fn usage() -> String {
      | sysroot put --archive FILE [--project P] [--requires FILE.json] [--repository NAME] [--cross] [--repo ROOT] [--payload-store DIR] [--json]\n  \
      | fetch (--method FILE | --output CID) --dest PATH [--repo ROOT] [--handle H] [--transport tier|iroh-blobs] \
      [--stall S] [--total S] [--expect-output CID] [--json] \
-     (draw the artifact for the key from admitted siblings through this device's epr peer \
-     serve; exits 3 `fetch gap: <kind>: <reason>`)\n  \
+     (on a method-key miss, admit the family's requirements, select the most specific target, \
+     and verify its method over the local input before fetching; --output pins exact bytes; exits 3 `fetch gap: <kind>: <reason>`)\n  \
      | inputs show <key-or-descriptor> [--repo ROOT] [--payload-store DIR]\n  \
      | inputs diff <key-or-descriptor> --device <did:key> [--repo ROOT] [--handle H] \
      [--payload-store DIR] [--stall S] [--total S] \
@@ -1858,6 +1859,20 @@ pub fn wait_for_answer(done_path: &Path, expected: &FetchFor, wait: Duration) ->
     }
 }
 
+/// The wire budget is whole seconds. Keep a fractional last second usable and
+/// enforce the exact end separately when waiting on the queue.
+fn remaining_seconds(deadline: Instant) -> ArtifactResult<u64> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(ArtifactError::Gap(
+            "fetch gap: deadline-exceeded: family lookup deadline reached".into(),
+        ));
+    }
+    Ok(remaining
+        .as_secs()
+        .saturating_add(u64::from(remaining.subsec_nanos() != 0)))
+}
+
 fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
     let dest = options.dest.as_ref().ok_or_else(|| {
         ArtifactError::InvalidArguments(format!("--dest needs a value\n{}", usage()))
@@ -1877,19 +1892,25 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
             "--expect-output belongs to method fetch; --output is already an exact pin".into(),
         ));
     }
-    let authority = if let Some(output) = &options.output {
-        FetchAuthority::Output {
-            cid: output.clone(),
-        }
+    let (mut authority, family_method) = if let Some(output) = &options.output {
+        (
+            FetchAuthority::Output {
+                cid: output.clone(),
+            },
+            None,
+        )
     } else {
         let descriptor = read_descriptor(options)
             .map_err(|e| ArtifactError::Gap(format!("fetch gap: no-key: {e}")))?;
-        let key = clean_key(&options.repo, &descriptor)
+        let (key, _, effective) = clean_selection(&options.repo, &descriptor)
             .map_err(|e| ArtifactError::Gap(format!("fetch gap: no-key: {e}")))?;
-        FetchAuthority::Derivation {
-            key: key.key,
-            key_cid: key.key_cid,
-        }
+        (
+            FetchAuthority::Derivation {
+                key: key.key,
+                key_cid: key.key_cid,
+            },
+            Some(effective),
+        )
     };
     let peer_dir = peer::peer_dir()?;
     if ServeLock::held(&peer_dir) != Some(true) {
@@ -1898,7 +1919,7 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
     let found = peer::custody_artifacts(&options.repo, options.handle.as_deref())
         .map_err(|e| ArtifactError::Gap(format!("fetch gap: no-record: {e}")))?;
     let records = custody::records(&found);
-    let selection = match &authority {
+    let exact = match &authority {
         FetchAuthority::Derivation { key_cid, .. } => resolve_holders(
             key_cid,
             &records,
@@ -1906,14 +1927,53 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
             options.expect_output.as_ref(),
         ),
         FetchAuthority::Output { cid } => resolve_output_holders(cid, &records, &found.device),
-    }
-    .map_err(|why| gap(&why))?;
+    };
+    let mut family_deadline = None;
+    let mut family_draw = None;
+    let selection = match (exact, family_method.as_ref(), authority.key()) {
+        (Ok(selection), _, _) => selection,
+        (
+            Err(miss @ (FetchGap::NoRecord | FetchGap::LocalOnlyCustody { .. })),
+            Some(method),
+            Some(local),
+        ) if options.expect_output.is_none() => {
+            let deadline = Instant::now()
+                .checked_add(Duration::from_secs(
+                    options.total.unwrap_or(FETCH_TOTAL.as_secs()),
+                ))
+                .ok_or_else(|| {
+                    ArtifactError::InvalidArguments("--total exceeds the clock range".into())
+                })?;
+            let Some((chosen, selection)) =
+                family::select(options, method, local, &found, &records, deadline)?
+            else {
+                return Err(gap(&miss));
+            };
+            let family = method
+                .family_cid()
+                .map_err(|e| ArtifactError::Gap(e.to_string()))?;
+            if !options.quiet {
+                eprintln!(
+                    "fetch: selected key {} from family {family} on miss for {}",
+                    chosen.cid(),
+                    authority.cid()
+                );
+            }
+            family_draw = Some((family, authority.cid().clone()));
+            family_deadline = Some(deadline);
+            authority = chosen;
+            selection
+        }
+        (Err(why), _, _) => return Err(gap(&why)),
+    };
     let scope = crate::flow::repository::repository_scope(&options.repo)
         .map_err(|e| ArtifactError::Gap(format!("fetch gap: local-store: {e}")))?;
-    let (stall, total) = (
-        options.stall.unwrap_or(FETCH_STALL.as_secs()),
-        options.total.unwrap_or(FETCH_TOTAL.as_secs()),
-    );
+    let stall = options.stall.unwrap_or(FETCH_STALL.as_secs());
+    let total = if let Some(end) = family_deadline {
+        remaining_seconds(end)?
+    } else {
+        options.total.unwrap_or(FETCH_TOTAL.as_secs())
+    };
     let request = FetchRequest {
         nonce: FetchRequest::fresh_nonce(),
         inputs_only: false,
@@ -1936,6 +1996,9 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
     let expected = FetchFor::of(&request);
     write_queue_file(&request_path, &request)?;
     let wait = Duration::from_secs(total.saturating_add(stall).saturating_add(30));
+    let wait = family_deadline.map_or(wait, |end| {
+        wait.min(end.saturating_duration_since(Instant::now()))
+    });
     let Some(done) = wait_for_answer(&done_path, &expected, wait) else {
         // Unclaimed: withdrawn here. Claimed: the daemon is told to stop, and whatever it
         // answers later names this request's nonce, which nobody waits on any more.
@@ -1979,23 +2042,25 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
                 );
             }
             if options.json {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "installed": dest,
-                        "keyCid": authority.key().map(|_| authority.cid()),
-                        "authority": authority,
-                        "output": selection.output,
-                        "rule": selection.rule,
-                        "outputs": selection.outputs,
-                        "manifest": manifest,
-                        "fetchedFrom": fetched_from,
-                        "chunksFetched": chunks_fetched,
-                        "chunksResumed": chunks_resumed,
-                        "wasted": wasted,
-                        "seconds": seconds,
-                    })
-                );
+                let mut receipt = serde_json::json!({
+                    "installed": dest,
+                    "keyCid": authority.key().map(|_| authority.cid()),
+                    "authority": authority,
+                    "output": selection.output,
+                    "rule": selection.rule,
+                    "outputs": selection.outputs,
+                    "manifest": manifest,
+                    "fetchedFrom": fetched_from,
+                    "chunksFetched": chunks_fetched,
+                    "chunksResumed": chunks_resumed,
+                    "wasted": wasted,
+                    "seconds": seconds,
+                });
+                if let Some((family, requested_key)) = family_draw {
+                    receipt["family"] = serde_json::json!(family);
+                    receipt["requestedKey"] = serde_json::json!(requested_key);
+                }
+                println!("{receipt}");
             } else {
                 println!(
                     "fetched {} from {} (rule {}, {chunks_fetched} chunks, {chunks_resumed} resumed, \
