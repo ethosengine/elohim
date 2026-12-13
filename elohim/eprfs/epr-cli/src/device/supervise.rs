@@ -1476,7 +1476,9 @@ fn supervise_recorded(
         let recorded = carried || trigger == "arrival" || stale.is_some();
         if before.is_some() && recorded && !stopped.is_empty() {
             let reason = signalled_reason(error, stopped, &is_same_process, None);
-            say!("device ark: {reason}");
+            // The ark that ran was signalled, so the device is degraded either way (gone, or
+            // still running past the bound); the line says so with its cure, as it did before.
+            say!("device ark: {reason}; the device is degraded; cure: epr device supervise");
             receipt::Row::new(
                 trigger,
                 stale.as_ref().map(|stale| stale.running.clone()),
