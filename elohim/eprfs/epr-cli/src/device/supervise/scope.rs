@@ -39,6 +39,7 @@ pub(super) const SYSTEMD_RUN_PATHS: [&str; 3] = [
 const LINGER_DIR: &str = "/var/lib/systemd/linger";
 
 /// What decides whether ark gets a scope.
+#[derive(Clone)]
 pub(super) struct Host {
     /// The user manager's runtime directory, where its private socket lives: `/run/user/<uid>`
     /// on a real host, never `XDG_RUNTIME_DIR` from the environment.
@@ -109,20 +110,89 @@ pub(super) fn reach_manager(command: &mut Command, runtime_dir: &Path) {
 /// `systemd-run … -- <systemd-run> --version` ([`SCOPE_WAIT`], killed on expiry), so a manager
 /// that refuses delegation is found here, not mistaken for ark dying at once.
 pub(super) fn delegated_scope(host: &Host, description: &str) -> Result<Scope, String> {
+    manager_socket(host)?;
+    outlives_logout(host)?;
+    let systemd_run = systemd_run(host)?;
+    probe_scope(&systemd_run, &host.runtime_dir)?;
+    let mut args: Vec<OsString> = SCOPE_ARGS.iter().map(OsString::from).collect();
+    args.extend(["--description".into(), description.into(), "--".into()]);
+    Ok(Scope {
+        systemd_run,
+        args,
+        runtime_dir: host.runtime_dir.clone(),
+    })
+}
+
+/// The only variables a restart carried by a user unit takes from the process that asked for it;
+/// the rest of its environment is the user manager's. `ARK_BIN`, `ARK_ENFORCEMENT` and
+/// `EPR_ARK_SCOPE` are never among them.
+pub(super) const RESTART_ENV: &[&str] = &[
+    "HOME",
+    "BIN_STORE",
+    "ELOHIM_DEVICE_KEY_FILE",
+    "ELOHIM_RUNTIME_CONFIG_PATH",
+    "ELOHIM_RUNTIME_MANIFEST_PATH",
+    "ELOHIM_SESSION_ID",
+    "ELOHIM_SESSION_OWNER_PID",
+    "EPR_AGENT_RUNTIMES",
+    "EPR_BERTH_BIN",
+    "CARGO_TARGET_POOL_ROOT",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+];
+
+/// R: the `systemd-run --user` command that carries a restart in a transient service unit of its
+/// own, outside the cgroup and the process tree of the ark it stops. The unit's environment is
+/// the user manager's plus [`RESTART_ENV`] as `env` reads them; `--collect` lets the manager drop
+/// the unit once it exits. Refused, in one line, where no user manager is reachable.
+pub(super) fn restart_unit(
+    host: &Host,
+    unit: &str,
+    cwd: &Path,
+    program: &Path,
+    args: &[OsString],
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Command, String> {
+    manager_socket(host)?;
+    let mut command = Command::new(systemd_run(host)?);
+    command
+        .arg("--user")
+        .arg(format!("--unit={unit}"))
+        .args(["--collect", "--quiet"])
+        .arg("--description=epr device restart carried outside ark")
+        .arg(format!("--working-directory={}", cwd.display()));
+    for key in RESTART_ENV {
+        if let Some(value) = env(key) {
+            command.arg(format!("--setenv={key}={value}"));
+        }
+    }
+    command.arg("--").arg(program).args(args);
+    reach_manager(&mut command, &host.runtime_dir);
+    Ok(command)
+}
+
+/// The user manager's private socket, `<runtime dir>/systemd/private`, is there: one stat that
+/// cannot hang, and absent where there is no user manager.
+pub(super) fn manager_socket(host: &Host) -> Result<(), String> {
     let socket = host.runtime_dir.join("systemd/private");
     let is_socket = fs::metadata(&socket).is_ok_and(|meta| {
         use std::os::unix::fs::FileTypeExt;
         meta.file_type().is_socket()
     });
-    if !is_socket {
-        return Err(format!(
+    if is_socket {
+        Ok(())
+    } else {
+        Err(format!(
             "no systemd user manager: {} is not a socket",
             socket.display()
-        ));
+        ))
     }
-    outlives_logout(host)?;
-    let systemd_run = host
-        .systemd_run_paths
+}
+
+/// `systemd-run` from [`Host::systemd_run_paths`] alone, never `PATH`.
+pub(super) fn systemd_run(host: &Host) -> Result<PathBuf, String> {
+    host.systemd_run_paths
         .iter()
         .find(|path| executable(path))
         .cloned()
@@ -135,15 +205,7 @@ pub(super) fn delegated_scope(host: &Host, description: &str) -> Result<Scope, S
                     .collect::<Vec<_>>()
                     .join(", ")
             )
-        })?;
-    probe_scope(&systemd_run, &host.runtime_dir)?;
-    let mut args: Vec<OsString> = SCOPE_ARGS.iter().map(OsString::from).collect();
-    args.extend(["--description".into(), description.into(), "--".into()]);
-    Ok(Scope {
-        systemd_run,
-        args,
-        runtime_dir: host.runtime_dir.clone(),
-    })
+        })
 }
 
 /// Whether a user scope lives as long as a plain ark would: linger is on for this user, or this
@@ -505,6 +567,128 @@ mod tests {
             bin,
             host,
         }
+    }
+
+    /// R: the hand-off is one `systemd-run --user` service unit, named, collected, in the
+    /// caller's directory, carrying only the named variables (never `ARK_BIN`,
+    /// `ARK_ENFORCEMENT` or `EPR_ARK_SCOPE`), and reaching the manager by the uid's runtime dir.
+    /// With no manager socket it is refused in one line.
+    #[test]
+    fn a_restart_unit_carries_only_the_named_variables() {
+        let fixture = fixture(false, false);
+        let env = |key: &str| match key {
+            "ARK_BIN" | "ARK_ENFORCEMENT" | "EPR_ARK_SCOPE" | "LD_PRELOAD" => Some("x".into()),
+            "EPR_BERTH_BIN" => Some("/b/berth".into()),
+            "ELOHIM_SESSION_ID" => Some("s".into()),
+            _ => None,
+        };
+        let args = ["device".into(), "supervise".into()];
+        let command = restart_unit(
+            &fixture.host,
+            "epr-device-restart-7-9",
+            Path::new("/work"),
+            Path::new("/e/epr"),
+            &args,
+            &env,
+        )
+        .unwrap();
+        assert_eq!(
+            command.get_program(),
+            fixture.bin.path().join("systemd-run")
+        );
+        let got: Vec<_> = command.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(
+            got,
+            [
+                "--user",
+                "--unit=epr-device-restart-7-9",
+                "--collect",
+                "--quiet",
+                "--description=epr device restart carried outside ark",
+                "--working-directory=/work",
+                "--setenv=ELOHIM_SESSION_ID=s",
+                "--setenv=EPR_BERTH_BIN=/b/berth",
+                "--",
+                "/e/epr",
+                "device",
+                "supervise",
+            ]
+        );
+        let envs: Vec<_> = command.get_envs().collect();
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("XDG_RUNTIME_DIR"),
+            Some(fixture.host.runtime_dir.as_os_str())
+        )));
+        assert!(envs.contains(&(std::ffi::OsStr::new("DBUS_SESSION_BUS_ADDRESS"), None)));
+        for never in ["ARK_BIN", "ARK_ENFORCEMENT", "EPR_ARK_SCOPE"] {
+            assert!(!RESTART_ENV.contains(&never));
+        }
+        let mut unreachable = fixture.host.clone();
+        unreachable.runtime_dir = PathBuf::from("/nonexistent-runtime");
+        let refused = restart_unit(
+            &unreachable,
+            "u",
+            Path::new("/"),
+            Path::new("/e/epr"),
+            &args,
+            &env,
+        )
+        .unwrap_err();
+        assert!(refused.starts_with("no systemd user manager"), "{refused}");
+        assert!(!refused.contains('\n'));
+    }
+
+    /// R, on this host: a carried restart runs in a unit of its own, outside this test's
+    /// cgroup, with the named variables and none of ark's switches. Where no user manager is
+    /// reachable it says so in one line and does not run.
+    #[test]
+    fn a_restart_unit_runs_outside_its_callers_cgroup() {
+        let host = Host::here();
+        let out = tempfile::tempdir().unwrap();
+        let file = out.path().join("seen");
+        let unit = format!("epr-device-restart-test-{}", std::process::id());
+        let env = |key: &str| match key {
+            "ARK_BIN" => Some("/should/not/arrive".into()),
+            "XDG_STATE_HOME" => Some("/carried/state".into()),
+            _ => None,
+        };
+        let script = format!(
+            "env > {0}.tmp; cat /proc/self/cgroup >> {0}.tmp; mv {0}.tmp {0}",
+            file.display()
+        );
+        let args = ["-c".into(), script.into()];
+        let mut command =
+            match restart_unit(&host, &unit, out.path(), Path::new("/bin/sh"), &args, &env) {
+                Ok(command) => command,
+                Err(why) => {
+                    eprintln!("restart unit: not run, this host has no user manager ({why})");
+                    return;
+                }
+            };
+        let status = command.status().unwrap();
+        if !status.success() {
+            eprintln!("restart unit: not run, systemd-run refused ({status})");
+            return;
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !file.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "the unit never wrote {}",
+                file.display()
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        let seen = fs::read_to_string(&file).unwrap();
+        assert!(
+            seen.lines().any(|l| l == "XDG_STATE_HOME=/carried/state"),
+            "{seen}"
+        );
+        assert!(!seen.contains("ARK_BIN"), "{seen}");
+        let cgroup = seen.lines().find_map(|l| l.strip_prefix("0::")).unwrap();
+        assert!(cgroup.contains(&format!("{unit}.service")), "{cgroup}");
+        let own = host.own_cgroup.clone().unwrap();
+        assert!(!cgroup.starts_with(&own), "{cgroup} is under {own}");
     }
 
     /// Rule A, all four ways: the scope is taken when linger is on or supervise already runs
