@@ -13,8 +13,7 @@
 //! detail, shown only under `epr device status --limits`.
 
 use ark_core::limits::{
-    Boundary, BoundaryKind, CgroupState, CoresSource, Enforcer, Governed, Knob, Level, LimitChain,
-    Reading, Resource, Unseen,
+    Boundary, CgroupState, CoresSource, Governed, Level, LimitChain, Reading, Resource, Unseen,
 };
 use serde::Serialize;
 
@@ -117,40 +116,8 @@ pub struct LimitsView {
     pub governing: GoverningView,
 }
 
-pub(super) fn kind(kind: BoundaryKind) -> &'static str {
-    match kind {
-        BoundaryKind::VirtualMachine => "virtual-machine",
-        BoundaryKind::ClusterWorkload => "cluster-workload",
-        BoundaryKind::Container => "container",
-        BoundaryKind::ServiceManagerSlice => "service-manager-slice",
-        BoundaryKind::ServiceManagerScope => "service-manager-scope",
-        BoundaryKind::ServiceManagerService => "service-manager-service",
-        BoundaryKind::PlainCgroup => "cgroup",
-    }
-}
-
-pub(super) fn enforcer(enforcer: Enforcer) -> &'static str {
-    match enforcer {
-        Enforcer::Machine => "machine",
-        Enforcer::ClusterAgent => "cluster-agent",
-        Enforcer::ServiceManager => "service-manager",
-        Enforcer::ContainerRuntime => "container-runtime",
-        Enforcer::Envelope => "envelope",
-        Enforcer::Unknown => "unknown",
-    }
-}
-
-pub(super) fn knob(knob: Knob) -> &'static str {
-    match knob {
-        Knob::MemTotal => "MemTotal",
-        Knob::Cores => "cores",
-        Knob::MemoryMax => "memory.max",
-        Knob::MemoryHigh => "memory.high",
-        Knob::CpuMax => "cpu.max",
-        Knob::CpusetCpus => "cpuset.cpus.effective",
-        Knob::PidsMax => "pids.max",
-    }
-}
+// The words a limit is named in are shared with `ark task run`'s admission line.
+pub(super) use ark_core::admission_words::{boundary_kind as kind, enforcer, knob};
 
 fn resource(resource: Resource) -> &'static str {
     match resource {

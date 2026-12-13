@@ -27,15 +27,13 @@
 use std::{path::Path, process::ExitCode};
 
 use ark_core::{
-    admission::{
-        admit, Answer, InUse, Origin, Owner, Refusal, RefusalKind, Request, Sizing, UnknownWhat,
-        Unsized, Usage,
-    },
-    limits::{Enforcer, Level, LimitChain, Resource},
-    share::{LimitRef, Share},
+    admission::{admit, Answer, InUse, Origin, Owner, RefusalKind, Request, UnknownWhat, Usage},
+    admission_words as words,
+    limits::{Enforcer, LimitChain, Resource},
+    share::Share,
 };
 
-use super::{capacity, limits_view};
+use super::capacity;
 
 /// What one call asks. The origin is the question's, not a run's: this verb starts nothing.
 #[derive(Debug, PartialEq, Eq)]
@@ -179,13 +177,13 @@ fn render(
                 (Resource::Cpu, admitted.cpu),
                 (Resource::Pids, admitted.pids),
             ] {
-                lines.push(format!("  {}", sizing_line(chain, resource, &sizing)));
+                lines.push(format!("  {}", words::sizing(chain, resource, &sizing)));
             }
         }
         Answer::Refused(refusals) => {
             lines.push(format!("admit: {asked} — refused"));
             for refusal in refusals.iter() {
-                lines.push(format!("  {}", refusal_line(chain, refusal)));
+                lines.push(format!("  {}", words::refusal(chain, refusal)));
             }
         }
     }
@@ -197,155 +195,6 @@ fn render(
     );
     lines.push(format!("plain: {}", plain(answer, offer_note.is_some())));
     lines
-}
-
-fn resource_name(resource: Resource) -> &'static str {
-    match resource {
-        Resource::Memory => "memory",
-        Resource::Cpu => "cpu",
-        // Kernel tasks: processes and their threads, which is what `pids.max` counts.
-        Resource::Pids => "tasks",
-    }
-}
-
-fn amount(resource: Resource, value: u64) -> String {
-    match resource {
-        Resource::Memory => format!("{value} bytes"),
-        Resource::Cpu => format!("{value} millis"),
-        Resource::Pids => format!("{value} tasks"),
-    }
-}
-
-fn level(chain: &LimitChain, at: Level) -> &'static str {
-    match at {
-        Level::Machine => "the machine",
-        Level::Boundary(index) => chain
-            .boundaries
-            .get(index)
-            .map_or("a boundary", |boundary| limits_view::kind(boundary.kind)),
-    }
-}
-
-fn limit_words(chain: &LimitChain, of: &LimitRef) -> String {
-    // The machine's own size is physics, nobody's rule (`Owner::limit_owner` is `None`): it is
-    // named as the device's size, never "by" anyone.
-    if of.enforcer == Enforcer::Machine {
-        return format!("{}: this device's own size", limits_view::knob(of.knob));
-    }
-    format!(
-        "{} by {} at {}",
-        limits_view::knob(of.knob),
-        limits_view::enforcer(of.enforcer),
-        level(chain, of.at)
-    )
-}
-
-fn owner_words(chain: &LimitChain, owner: &Owner) -> String {
-    match owner {
-        Owner::Governing(of) => limit_words(chain, of),
-        Owner::Share { share: None, .. } => "no share declared".to_owned(),
-        Owner::Share {
-            share: Some(share), ..
-        } if share.get() == 0 => "the declared share is 0/1000".to_owned(),
-        Owner::Share {
-            share: Some(share),
-            of: Some(of),
-        } => format!(
-            "this device's share {}/1000 of {}",
-            share.get(),
-            limit_words(chain, of)
-        ),
-        Owner::Share {
-            share: Some(share),
-            of: None,
-        } => format!(
-            "this device's share {}/1000 of an unknown limit",
-            share.get()
-        ),
-    }
-}
-
-fn use_words(resource: Resource, owner: &Owner, in_use: Option<u64>) -> String {
-    match (resource, owner, in_use) {
-        (Resource::Cpu, _, _) => "load not compared".to_owned(),
-        // The two memory measures differ; each figure says which it is.
-        (Resource::Memory, Owner::Governing(of), Some(used)) if of.at == Level::Machine => format!(
-            "in use (MemTotal less MemAvailable) {}",
-            amount(resource, used)
-        ),
-        (Resource::Memory, Owner::Governing(_), Some(used)) => {
-            format!("in use (working set) {}", amount(resource, used))
-        }
-        // Against a share, the figure is what carried work uses.
-        (_, Owner::Share { .. }, Some(used)) => {
-            format!("in use by carried work {}", amount(resource, used))
-        }
-        (_, _, Some(used)) => format!("in use {}", amount(resource, used)),
-        (_, _, None) => "in use unknown".to_owned(),
-    }
-}
-
-fn sizing_line(chain: &LimitChain, resource: Resource, sizing: &Sizing) -> String {
-    let name = resource_name(resource);
-    match sizing {
-        Sizing::Sized {
-            limit,
-            owner,
-            in_use,
-            incomplete,
-        } => format!(
-            "{name}: fits — limit {} ({}); {}{}",
-            amount(resource, *limit),
-            owner_words(chain, owner),
-            use_words(resource, owner, *in_use),
-            if *incomplete {
-                "; a tighter limit may exist unseen"
-            } else {
-                ""
-            }
-        ),
-        Sizing::Unsized(Unsized::NotRequested) => format!("{name}: not requested"),
-        Sizing::Unsized(Unsized::LimitUnknown) => {
-            format!("{name}: admitted unsized — the limit is unknown")
-        }
-        Sizing::Unsized(Unsized::UseUnknown { limit, owner }) => format!(
-            "{name}: admitted unsized — limit {} ({}); in use unknown",
-            amount(resource, *limit),
-            owner_words(chain, owner)
-        ),
-    }
-}
-
-fn kind_words(kind: RefusalKind) -> &'static str {
-    match kind {
-        RefusalKind::NeverFits => "never fits",
-        RefusalKind::DoesNotFitNow => "does not fit now",
-        RefusalKind::NothingOffered => "nothing offered",
-        RefusalKind::Unknown(UnknownWhat::Limit) => "unknown: the limit",
-        RefusalKind::Unknown(UnknownWhat::Incomplete) => {
-            "unknown: a tighter limit may exist unseen"
-        }
-        RefusalKind::Unknown(UnknownWhat::Use) => "unknown: what is in use",
-        RefusalKind::Unknown(UnknownWhat::CarriedUse) => "unknown: what carried work already uses",
-        RefusalKind::Unknown(UnknownWhat::Request) => "unknown: the run requests nothing",
-    }
-}
-
-fn refusal_line(chain: &LimitChain, refusal: &Refusal) -> String {
-    let resource = refusal.resource;
-    format!(
-        "{}: {} — requested {}; limit {} ({}); {}",
-        resource_name(resource),
-        kind_words(refusal.kind),
-        refusal
-            .requested
-            .map_or("nothing".to_owned(), |value| amount(resource, value)),
-        refusal
-            .limit
-            .map_or("unknown".to_owned(), |value| amount(resource, value)),
-        owner_words(chain, &refusal.owner),
-        use_words(resource, &refusal.owner, refusal.in_use)
-    )
 }
 
 /// One sentence for a person.
@@ -360,7 +209,7 @@ fn plain(answer: &Answer, offer_unread: bool) -> String {
         }
         Answer::Refused(refusals) => refusals.first(),
     };
-    let name = resource_name(refusal.resource);
+    let name = words::resource(refusal.resource);
     match (refusal.kind, refusal.owner) {
         (RefusalKind::NeverFits, Owner::Governing(of)) if of.enforcer == Enforcer::Machine => {
             format!(
@@ -407,7 +256,9 @@ fn plain(answer: &Answer, offer_unread: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ark_core::limits::{CgroupState, CoresSource, Governed, Governing, Hard, Knob, Unseen};
+    use ark_core::limits::{
+        CgroupState, CoresSource, Governed, Governing, Hard, Knob, Level, Unseen,
+    };
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
