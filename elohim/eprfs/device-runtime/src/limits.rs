@@ -1,7 +1,8 @@
 //! The one reader of the limit chain: what limit this device answers to.
 //!
-//! `epr device` capacity and the ark supervisor's fingerprint both read through [`sense`]; the
-//! pure fold and every type live in `ark_core::limits`. This module only collects file text:
+//! `epr device` capacity and the ark supervisor's fingerprint read through [`sense`], and the ark
+//! CLI's admission shadow (`ark task run` under `GATE_ADMIT=shadow`) through [`sense_with`] and
+//! [`sense_use_with`]; the pure fold and every type live in `ark_core::limits`. This module only collects file text:
 //! `/proc/meminfo`, `/proc/cpuinfo`, the scheduler's parallelism, DMI vendor names,
 //! `/proc/self/cgroup`, `/proc/self/mountinfo` (the cgroup2 mount's root), and then every cgroup-v2 level from this process's own leaf up to the
 //! visible root (`memory.max`, `memory.high`, `cpu.max`, `cpuset.cpus.effective`, `pids.max`,
