@@ -1,4 +1,5 @@
 //! Session CLI: bind the device-private envelope and join each facet at its authority.
+use crate::flow::ledger_view::LocalFlowStore;
 use crate::{
     actor, covenant, device_key,
     flow::{memory::recall, note},
@@ -8,7 +9,7 @@ use elohim_device_runtime::{
     bin_store,
     envelope::{self, Envelope, Store},
 };
-use elohim_epr_rea::{FlowRecord, FlowStore, SidecarFlowStore};
+use elohim_epr_rea::{FlowRecord, FlowStore};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -788,7 +789,7 @@ fn claims(record: &Envelope) -> Result<Vec<Value>> {
     if !record.repository.join(".eprfs/status/flows.jsonl").exists() {
         return Ok(vec![]);
     }
-    let store = SidecarFlowStore::open(&record.repository).map_err(err)?;
+    let store = LocalFlowStore::open(&record.repository).map_err(err)?;
     let key = format!("session:{}", record.covenant_session());
     store
         .records()
@@ -884,7 +885,7 @@ fn close(store: &Store, mut record: Envelope) -> Result<Envelope> {
         );
         // A crash can happen after the flow append and before the envelope checkpoint. Re-read
         // the existing authority by this stable reason, even if git HEAD moved during the retry.
-        let store = SidecarFlowStore::open(&record.repository).map_err(err)?;
+        let store = LocalFlowStore::open(&record.repository).map_err(err)?;
         record.witness = store
             .records()
             .map_err(err)?

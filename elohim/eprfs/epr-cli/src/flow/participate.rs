@@ -6,7 +6,7 @@
 //! says so.
 //!
 //! **Opens nothing that creates (P15).** The flow log is read as bytes and decoded with
-//! [`decode_flow_records`]; `SidecarFlowStore::open` is never called. Habits come through
+//! [`crate::flow::ledger_view::decode`] (the local view); the store is never opened. Habits come through
 //! [`registers::read_habits`]. Standing is read from captured roster and actor-log bytes
 //! ([`crate::actor::device_state_snapshot`]), writing no root pin. Capacity is the device's own
 //! `berth room cargo --json`, which is read-only and store-free. Moorings and sibling moorings
@@ -26,7 +26,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use cid::Cid;
-use elohim_epr_rea::{decode_flow_records, CommitmentState, FlowEvent, FlowRecord};
+use elohim_epr_rea::{CommitmentState, FlowEvent, FlowRecord};
 use serde::{Deserialize, Serialize};
 
 use super::intend::{own_state, OwnState, INTENT_TAG};
@@ -661,7 +661,7 @@ fn read_flows(root: &Path) -> FlowSnapshot {
             Some("an unterminated last line (an append in progress) was not read".to_string()),
         )
     };
-    decode_flow_records(complete)
+    crate::flow::ledger_view::decode(complete)
         .map(super::station_crossing::local_records)
         .map(|records| (records, partial))
         .map_err(|error| format!("{FLOW_LOG_REL} could not be decoded: {error}"))

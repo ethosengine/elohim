@@ -18,7 +18,6 @@ use std::path::{Path, PathBuf};
 use cid::Cid;
 use elohim_epr_rea::{
     atom_cid, AgentRef, Commitment, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb,
-    SidecarFlowStore,
 };
 use serde::{Deserialize, Serialize};
 
@@ -80,7 +79,7 @@ pub fn local_records(records: Vec<(Cid, FlowRecord)>) -> Vec<(Cid, FlowRecord)> 
 ///
 /// When the store cannot be opened or read.
 pub fn local_records_at(root: &Path) -> FlowResult<Vec<(Cid, FlowRecord)>> {
-    Ok(local_records(SidecarFlowStore::open(root)?.records()?))
+    Ok(super::ledger_view::LocalFlowStore::open(root)?.records()?)
 }
 
 /// Whether an event was folded from another device.
@@ -121,7 +120,11 @@ const SLOTS: [(&str, bool); 12] = [
 ///
 /// The first way `event` departs from the schema.
 pub fn validate(event: &FlowEvent) -> Result<(), String> {
-    let bytes = serde_json::to_vec(event).map_err(|e| e.to_string())?;
+    // The bound is on the origin's bytes: a receiver's `via:` is not counted (review of
+    // 592cddbc25, finding 10), so what passed the wire still reads after it folds.
+    let mut origin = event.clone();
+    origin.classified_as.retain(|slot| !slot.starts_with(VIA));
+    let bytes = serde_json::to_vec(&origin).map_err(|e| e.to_string())?;
     if bytes.len() > MAX_EVENT_BYTES {
         return Err(format!(
             "the event is {} bytes, over {MAX_EVENT_BYTES}",
@@ -483,6 +486,20 @@ pub fn incarnation_of(records: &[(Cid, FlowRecord)]) -> Option<(usize, Cid, Stri
         })
 }
 
+/// Whether an incarnation record carries the fields [`incarnation_event`] writes: a 128-bit hex
+/// nonce, a device and a full commit id.
+fn marker_is_sound(record: &FlowRecord) -> bool {
+    let FlowRecord::Event(event) = record else {
+        return false;
+    };
+    let hex = |text: &str, lengths: &[usize]| {
+        lengths.contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
+    };
+    slot(&event.classified_as, "nonce:").is_some_and(|nonce| hex(nonce, &[32]))
+        && slot(&event.classified_as, "device:").is_some_and(|device| !device.is_empty())
+        && slot(&event.classified_as, DECLARED_AT).is_some_and(|commit| hex(commit, &[40, 64]))
+}
+
 /// What one repair pass found and did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -501,6 +518,13 @@ pub struct Repair {
     pub appended: usize,
     /// Station records whose envelope in this store differs from the one derived now.
     pub divergent: usize,
+    /// Station records whose envelope would break the closed schema (over its byte bound even
+    /// without prose): not crossed, and their station stops there (review of 592cddbc25,
+    /// finding 10).
+    pub unencodable: usize,
+    /// A check of a store with no incarnation yet: what its first write would back-fill was not
+    /// assessed, so `missing` does not count it.
+    pub unassessed: bool,
 }
 
 /// How a pass may write.
@@ -510,6 +534,9 @@ pub enum Mode {
     Write,
     /// Write nothing; count what is missing.
     Check,
+    /// [`Mode::Write`], refused under the store's lock when the store already holds crossing
+    /// events of its own: the backfill runs once, in the incarnation pass (§5).
+    Backfill,
 }
 
 /// The station addresses declared in the tree of `commit` in `root`'s repository: the stations
@@ -533,24 +560,35 @@ pub fn ensure_crossings(
 ) -> FlowResult<Repair> {
     // A check writes nothing: no log is created, and no coordination lock is taken.
     if mode == Mode::Check && !root.join(".eprfs/status/flows.jsonl").is_file() {
-        return Ok(Repair::default());
+        return Ok(Repair {
+            unassessed: true,
+            ..Repair::default()
+        });
     }
-    let store = SidecarFlowStore::open(root)?;
+    let store = super::ledger_view::open_raw_for_crossing(root)?;
     let mut tx = match mode {
-        Mode::Write => Some(store.transaction()?),
+        Mode::Write | Mode::Backfill => Some(store.transaction()?),
         Mode::Check => None,
     };
     let mut records = match &tx {
         Some(tx) => tx.records()?,
         None => store.records()?,
     };
+    if mode == Mode::Backfill && has_crossings(&records) {
+        return Err(FlowError::InvalidArguments(
+            "--backfill is refused: this store already holds crossing events, and its backfill \
+             ran in its incarnation pass; use --repair"
+                .into(),
+        ));
+    }
     let mut repair = Repair::default();
     let mut pending: Vec<FlowRecord> = Vec::new();
     let (at, incarnation, commit) = match incarnation_of(&records) {
         Some(found) => found,
         None if mode == Mode::Check => {
-            // No incarnation yet: what the first write would back-fill is not counted here, only
-            // that the store has not been incarnated.
+            // No incarnation yet: what the first write would back-fill is not counted here, and
+            // the result says so.
+            repair.unassessed = true;
             return Ok(repair);
         }
         None => {
@@ -573,6 +611,12 @@ pub fn ensure_crossings(
             (records.len() - 1, cid, commit)
         }
     };
+    if !repair.incarnated && !marker_is_sound(&records[at].1) {
+        return Err(FlowError::Unavailable(format!(
+            "the store's incarnation record {incarnation} lacks its nonce or its declared-at \
+             commit; its crossings need review before any repair"
+        )));
+    }
     repair.incarnation = Some(incarnation.to_string());
     // This store's own envelopes, by the record they carry.
     let mut existing: HashMap<Cid, Cid> = HashMap::new();
@@ -591,31 +635,52 @@ pub fn ensure_crossings(
     let mut declared: Option<BTreeSet<String>> = None;
     let mut reader = Reader::default();
     let mut prev: HashMap<Cid, Cid> = HashMap::new();
+    // Review of 592cddbc25, finding 7: a source record a restored ledger repeats crosses once, and
+    // a station whose held envelope differs from the one derived now stops there: no later record
+    // of it is chained to an envelope this pass did not hold or stage.
+    let mut seen: HashSet<Cid> = HashSet::new();
+    let mut stopped: HashSet<Cid> = HashSet::new();
     for (index, (cid, record)) in records.iter().enumerate() {
         let Some(station) = reader.read(cid, record) else {
             continue;
         };
+        if !seen.insert(station.record) || stopped.contains(&station.intent) {
+            continue;
+        }
         if index < at {
-            if declared.is_none() {
-                declared = Some(declared_at(&commit)?);
-            }
-            if !declared
-                .as_ref()
-                .is_some_and(|set| set.contains(&station.address))
-            {
-                continue;
+            // A pre-incarnation record already carried crossed in the backfill; only one without
+            // its envelope asks the declared-at tree.
+            if !existing.contains_key(&station.record) {
+                if declared.is_none() {
+                    declared = Some(declared_at(&commit)?);
+                }
+                if !declared
+                    .as_ref()
+                    .is_some_and(|set| set.contains(&station.address))
+                {
+                    continue;
+                }
             }
             repair.backfill += 1;
         }
         let event = crossing_event(&station, &incarnation, prev.get(&station.intent));
+        if validate(&event).is_err() {
+            repair.unencodable += 1;
+            stopped.insert(station.intent);
+            continue;
+        }
         let envelope = FlowRecord::Event(event);
         let envelope_cid = envelope.cid()?;
         match existing.get(&station.record) {
             Some(found) if *found == envelope_cid => repair.crossed += 1,
-            Some(_) => repair.divergent += 1,
+            Some(_) => {
+                repair.divergent += 1;
+                stopped.insert(station.intent);
+                continue;
+            }
             None => {
                 repair.missing += 1;
-                if mode == Mode::Write {
+                if mode != Mode::Check {
                     pending.push(envelope);
                 }
             }
@@ -743,9 +808,11 @@ pub fn declared_at_commit(root: &Path, commit: &str) -> FlowResult<BTreeSet<Stri
 // Authority over the served store (§7).
 // ---------------------------------------------------------------------------------------------
 
-/// Whether a command at `root` holds authority over the served store: this device's peer
-/// recorded a store, its canonical root is `root`, `root` is not a linked worktree, and its log
-/// exists. Unlike `intend::served_store_guard`, no recorded store refuses (§7).
+/// Whether a command at `root` holds authority over the served store: the command runs in the
+/// checkout `root` names, this device's peer recorded a store, its canonical root is `root`,
+/// `root` is not a linked worktree, and the recorded log is exactly `root`'s own log and exists.
+/// Unlike `intend::served_store_guard`, no recorded store refuses (§7). Every writing entry point
+/// (serve, repair, backfill, check) asks this before it opens the store.
 ///
 /// # Errors
 ///
@@ -755,16 +822,56 @@ pub fn served_store_authority(root: &Path) -> FlowResult<()> {
     let dir = crate::peer::peer_dir().map_err(|error| {
         FlowError::Unavailable(format!("this device's peer directory: {error}"))
     })?;
-    served_store_authority_in(&dir, root)
+    served_store_authority_in(&dir, invoking_checkout().as_deref(), root)
 }
 
-/// [`served_store_authority`] against the head table in `dir`.
+/// The checkout this process was invoked in: the top level of the repository holding the current
+/// directory, canonical. `None` outside a repository.
+pub fn invoking_checkout() -> Option<PathBuf> {
+    let dir = std::env::current_dir().ok()?;
+    let output = crate::process::build_command("git", &["rev-parse", "--show-toplevel"], &dir, &[])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    std::fs::canonicalize(String::from_utf8_lossy(&output.stdout).trim()).ok()
+}
+
+/// [`served_store_authority`] against the head table in `dir`, for a command invoked in
+/// `invoking` (review of 592cddbc25, finding 3: `--root` never carries authority to another
+/// checkout).
 ///
 /// # Errors
 ///
 /// As [`served_store_authority`].
 #[cfg(feature = "peer")]
-pub fn served_store_authority_in(dir: &Path, root: &Path) -> FlowResult<()> {
+pub fn served_store_authority_in(
+    dir: &Path,
+    invoking: Option<&Path>,
+    root: &Path,
+) -> FlowResult<()> {
+    let requested = std::fs::canonicalize(root).map_err(|error| {
+        FlowError::Unavailable(format!("{} cannot be resolved ({error})", root.display()))
+    })?;
+    match invoking {
+        Some(here) if here == requested => {}
+        Some(here) => {
+            return Err(FlowError::Unavailable(format!(
+                "this command runs in {}; --root {} names another checkout, and only a command \
+                 run in that checkout crosses its station records",
+                here.display(),
+                requested.display()
+            )))
+        }
+        None => {
+            return Err(FlowError::Unavailable(format!(
+                "this command runs outside any checkout; only a command run in {} crosses its \
+                 station records",
+                requested.display()
+            )))
+        }
+    }
     let table = eprfs_peer::HeadTable::load(dir).map_err(|error| {
         FlowError::Unavailable(format!(
             "the head table in {} is unreadable ({error}); restart `epr peer serve`",
@@ -778,12 +885,11 @@ pub fn served_store_authority_in(dir: &Path, root: &Path) -> FlowResult<()> {
                 .into(),
         ));
     };
-    let requested = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let served_root = std::fs::canonicalize(&served.root).unwrap_or(served.root);
     if requested != served_root {
         return Err(FlowError::Unavailable(format!(
             "this device's peer serves the store at {}; station records in {} do not cross — \
-             run the command with --root {}",
+             run the command in {}",
             served_root.display(),
             requested.display(),
             served_root.display()
@@ -795,21 +901,50 @@ pub fn served_store_authority_in(dir: &Path, root: &Path) -> FlowResult<()> {
             requested.display()
         )));
     }
-    if !served.log.is_file() {
+    let own_log = requested.join(".eprfs/status/flows.jsonl");
+    let recorded = std::fs::canonicalize(&served.log).ok();
+    if recorded.is_none() || recorded != std::fs::canonicalize(&own_log).ok() {
         return Err(FlowError::Unavailable(format!(
-            "the served store's log `{}` is missing; restart `epr peer serve`",
-            served.log.display()
+            "the served store's log `{}` is missing or is not {}; restart `epr peer serve`",
+            served.log.display(),
+            own_log.display()
         )));
     }
     Ok(())
 }
 
+/// The flow log's length in bytes; 0 when it is absent.
+pub fn ledger_len(root: &Path) -> u64 {
+    std::fs::metadata(root.join(".eprfs/status/flows.jsonl")).map_or(0, |m| m.len())
+}
+
+/// Whether a station record was appended at or after byte `before` of the store at `root`. When the
+/// store cannot be read, the answer is yes: the repair pass then says why.
+#[cfg(feature = "peer")]
+fn appended_station_record(root: &Path, before: u64) -> bool {
+    let Ok(prefix) = super::ledger_view::LocalFlowStore::open(root)
+        .and_then(|store| store.records_with_offsets())
+    else {
+        return true;
+    };
+    let mut reader = Reader::default();
+    prefix
+        .records
+        .iter()
+        .any(|(offset, cid, record)| reader.read(cid, record).is_some() && *offset >= before)
+}
+
 /// Run the repair pass for the store at `root` when this command holds authority over it, after a
-/// station verb. Silent without authority; a failure is a warning, never the verb's failure.
-pub fn after_verb(root: &Path) {
+/// station verb that appended a station record at or after byte `before` (review of 592cddbc25,
+/// finding 6: a no-op or a non-station note crosses nothing). Silent without authority; a failure
+/// is a warning, never the verb's failure.
+pub fn after_verb(root: &Path, before: u64) {
     #[cfg(feature = "peer")]
     {
-        if served_store_authority(root).is_err() {
+        if ledger_len(root) == before || served_store_authority(root).is_err() {
+            return;
+        }
+        if !appended_station_record(root, before) {
             return;
         }
         let device = match crate::device_key::DeviceKey::open() {
@@ -821,7 +956,7 @@ pub fn after_verb(root: &Path) {
         }
     }
     #[cfg(not(feature = "peer"))]
-    let _ = root;
+    let _ = (root, before);
 }
 
 /// [`ensure_crossings`] with the commit-tree declaration reader and a random nonce.
@@ -863,6 +998,109 @@ fn random_nonce() -> [u8; 16] {
 // ---------------------------------------------------------------------------------------------
 // The serve statement and the binding cache (§6).
 // ---------------------------------------------------------------------------------------------
+
+/// Where `epr peer serve` keeps, in its peer directory, the incarnations it has served.
+pub const SERVED_STORES: &str = "served-stores.json";
+
+/// One repository's served incarnations under one steward chain.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ServedSet {
+    repository: String,
+    chain_root: String,
+    stores: Vec<String>,
+}
+
+/// Every served set a peer directory holds (review of 592cddbc25, finding 5): a statement names one
+/// repository and lists only the stores served for it under its chain, so switching the checkout
+/// a device serves never signs one repository's stores into another's statement.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ServedStores {
+    sets: Vec<ServedSet>,
+}
+
+/// Add `incarnation` to the set served for `repository` under `chain_root` in `dir`, replacing the
+/// file atomically, and return that set (grow-only, in the order served).
+///
+/// # Errors
+///
+/// When an existing file cannot be read or parsed (it is never treated as empty), or the new set
+/// cannot be saved. A caller signs no statement after an error.
+pub fn record_served_store(
+    dir: &Path,
+    repository: &str,
+    chain_root: &str,
+    incarnation: &str,
+) -> FlowResult<Vec<String>> {
+    let path = dir.join(SERVED_STORES);
+    let mut served: ServedStores = match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+            FlowError::Unavailable(format!(
+                "the served-store set {} does not parse ({error}); no statement is signed",
+                path.display()
+            ))
+        })?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ServedStores::default(),
+        Err(error) => {
+            return Err(FlowError::Unavailable(format!(
+                "the served-store set {} is unreadable ({error}); no statement is signed",
+                path.display()
+            )))
+        }
+    };
+    let at = match served
+        .sets
+        .iter()
+        .position(|set| set.repository == repository && set.chain_root == chain_root)
+    {
+        Some(at) => at,
+        None => {
+            served.sets.push(ServedSet {
+                repository: repository.to_string(),
+                chain_root: chain_root.to_string(),
+                stores: Vec::new(),
+            });
+            served.sets.len() - 1
+        }
+    };
+    if !served.sets[at].stores.iter().any(|s| s == incarnation) {
+        served.sets[at].stores.push(incarnation.to_string());
+        let bytes = serde_json::to_vec_pretty(&served)?;
+        write_atomically(&path, &bytes).map_err(|error| {
+            FlowError::Unavailable(format!(
+                "the served-store set {} was not saved ({error}); no statement is signed",
+                path.display()
+            ))
+        })?;
+    }
+    Ok(served.sets.swap_remove(at).stores)
+}
+
+/// Replace `path` with `bytes`: written and synced beside it, then renamed over it.
+fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let temporary = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    let result = (|| {
+        let mut file = std::fs::File::create(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&temporary, path)?;
+        if let Ok(dir) = std::fs::File::open(dir) {
+            let _ = dir.sync_all();
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
 
 /// What `epr peer serve` signs with the device key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1068,6 +1306,7 @@ struct Crossed {
     prev: Option<Cid>,
     verdict: Option<String>,
     supersedes: Option<Cid>,
+    wording: Option<String>,
 }
 
 impl Crossed {
@@ -1091,6 +1330,7 @@ impl Crossed {
             prev: cid_slot(s, "prev:"),
             verdict: slot(s, "verdict:").map(str::to_string),
             supersedes: cid_slot(s, "supersedes:"),
+            wording: slot(s, "wording:").map(str::to_string),
         })
     }
 }
@@ -1108,6 +1348,8 @@ pub struct CrossedReading {
     pub claimed: bool,
     /// Whether the chain is bound (§6); an unbound chain only informs.
     pub bound: bool,
+    /// The sending store's incarnation.
+    pub store: String,
 }
 
 /// Every crossed station reading for the ledger `records` of the checkout at `root`.
@@ -1119,10 +1361,10 @@ pub fn readings(
     let cache = BindingCache::load(root);
     let admitted = admission_now(&cache);
     let repository = super::repository_agent(root).map(|a| a.0).ok();
-    let addresses: BTreeSet<String> = declared
+    let addresses: BTreeMap<String, String> = declared
         .stations
         .iter()
-        .map(|s| s.address.clone())
+        .map(|s| (s.address.clone(), s.wording.clone()))
         .collect();
     readings_with(
         records,
@@ -1136,20 +1378,28 @@ pub fn readings(
 /// Whether a bound crossed standing claim covers `address` in the checkout at `root`, and the
 /// device that holds it.
 pub fn claimed_elsewhere_at(root: &Path, address: &str) -> Option<String> {
-    let records = SidecarFlowStore::open(root).ok()?.records().ok()?;
+    let records = super::ledger_view::open_raw_for_crossing(root)
+        .ok()?
+        .records()
+        .ok()?;
     let declared = stations::declared(root);
     claimed_elsewhere(&readings(root, &records, &declared)).remove(address)
 }
 
-/// [`readings`] with the binding inputs named.
+/// [`readings`] with the binding inputs named. `declared` maps each station address declared
+/// here to its current wording digest (empty when unknown).
+///
+/// One reading per (store, station) lineage, whichever admitted devices served it (review of
+/// 592cddbc25, finding 8): each envelope binds through its own sender, copies of one origin
+/// envelope are one record, and two different successors of one record read contested.
 pub fn readings_with(
     records: &[(Cid, FlowRecord)],
-    declared: &BTreeSet<String>,
+    declared: &BTreeMap<String, String>,
     cache: &BindingCache,
     admitted: &dyn Fn(&str) -> bool,
     repository: Option<&str>,
 ) -> Vec<CrossedReading> {
-    let mut chains: BTreeMap<(String, Cid, Cid), Vec<Crossed>> = BTreeMap::new();
+    let mut chains: BTreeMap<(Cid, Cid), Vec<Crossed>> = BTreeMap::new();
     let mut labels: HashMap<Cid, String> = HashMap::new();
     for (_, record) in records {
         let FlowRecord::Event(e) = record else {
@@ -1166,57 +1416,109 @@ pub fn readings_with(
                 .entry(crossed.intent)
                 .or_insert_with(|| address.to_string());
         }
-        let key = (crossed.device.clone(), crossed.store, crossed.intent);
-        let chain = chains.entry(key).or_default();
-        // The join is on `record:` after `via:` is removed: a re-served copy is the same record.
-        if !chain.iter().any(|held| held.cid == crossed.cid) {
-            chain.push(crossed);
-        }
+        chains
+            .entry((crossed.store, crossed.intent))
+            .or_default()
+            .push(crossed);
     }
-    let declared_here: HashMap<Cid, String> = declared
+    let declared_here: HashMap<Cid, (String, String)> = declared
         .iter()
-        .filter_map(|address| {
+        .filter_map(|(address, wording)| {
             let (habit, name) = address.rsplit_once('/')?;
             intent_for(habit, name)
                 .ok()
-                .map(|(cid, _)| (cid, address.clone()))
+                .map(|(cid, _)| (cid, (address.clone(), wording.clone())))
         })
         .collect();
     let mut out = Vec::new();
-    for ((device, store, intent), chain) in chains {
-        let label = short_device(&device);
+    for ((store, intent), chain) in chains {
         let here = declared_here.get(&intent);
         let address = here
-            .cloned()
+            .map(|(address, _)| address.clone())
             .or_else(|| labels.get(&intent).cloned())
             .unwrap_or_else(|| intent.to_string());
-        let bound = binding_of(&device, &store, cache, admitted, repository);
+        let devices: BTreeSet<String> = chain.iter().map(|c| c.device.clone()).collect();
+        let mut why = None;
+        let bound_devices: BTreeSet<String> = devices
+            .iter()
+            .filter(
+                |device| match binding_of(device, &store, cache, admitted, repository) {
+                    Ok(()) => true,
+                    Err(reason) => {
+                        why.get_or_insert(reason);
+                        false
+                    }
+                },
+            )
+            .cloned()
+            .collect();
+        let shown = bound_devices
+            .iter()
+            .next()
+            .or_else(|| devices.iter().next())
+            .cloned()
+            .unwrap_or_default();
+        let label = short_device(&shown);
         let mut reading = CrossedReading {
             address,
-            device: device.clone(),
+            device: shown.clone(),
             lines: Vec::new(),
             claimed: false,
             bound: false,
+            store: store.to_string(),
         };
-        if let Err(why) = bound {
-            reading.lines.push(format!("crossed, not bound ({why})"));
+        if bound_devices.is_empty() {
+            reading.lines.push(format!(
+                "crossed, not bound ({})",
+                why.unwrap_or("no device of it binds")
+            ));
             out.push(reading);
             continue;
         }
-        if here.is_none() {
+        let Some((_, wording)) = here else {
             reading
                 .lines
                 .push(format!("not declared here (from {label})"));
             out.push(reading);
             continue;
+        };
+        // Only bound senders' envelopes read; a copy of one origin envelope is one record.
+        let mut lineage: Vec<Crossed> = Vec::new();
+        for crossed in chain {
+            if bound_devices.contains(&crossed.device)
+                && !lineage.iter().any(|held| held.cid == crossed.cid)
+            {
+                lineage.push(crossed);
+            }
         }
-        match prefix(&chain) {
+        if bound_devices.len() > 1 {
+            reading.lines.push(format!(
+                "served by {} devices: {}",
+                bound_devices.len(),
+                bound_devices
+                    .iter()
+                    .map(|d| short_device(d))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        match prefix(&lineage) {
             Err(()) => reading.lines.push(format!("contested on {label}")),
             Ok((prefix, pending)) => {
                 reading.bound = true;
                 let state = replay(&prefix);
                 reading.claimed = state.claimed;
                 reading.lines.extend(state.lines(&label));
+                // Review of 592cddbc25, finding 10: a claim made against other wording of the
+                // station does not take it off this device's work.
+                if let (true, Some(sealed)) = (state.claimed, state.wording.as_deref()) {
+                    if !wording.is_empty() && sealed != wording {
+                        reading.claimed = false;
+                        reading.lines.push(format!(
+                            "claimed on {label} against other wording; actionable here"
+                        ));
+                    }
+                }
                 if pending > 0 {
                     reading
                         .lines
@@ -1227,6 +1529,18 @@ pub fn readings_with(
         out.push(reading);
     }
     out
+}
+
+/// Whether `device`'s records of `store` bind now in the checkout at `root` (§6): the device is
+/// admitted, its cached statement verifies, names this repository and lists the store.
+pub fn bound_now(root: &Path, device: &str, store: &str) -> bool {
+    let Ok(store) = store.parse::<Cid>() else {
+        return false;
+    };
+    let cache = BindingCache::load(root);
+    let admitted = admission_now(&cache);
+    let repository = super::repository_agent(root).map(|a| a.0).ok();
+    binding_of(device, &store, &cache, &*admitted, repository.as_deref()).is_ok()
 }
 
 /// Checks 1 to 3 of §6: the device is admitted now, its cached statement names this repository
@@ -1303,6 +1617,8 @@ struct State {
     acceptance: Option<String>,
     history: usize,
     unjoined: usize,
+    /// The standing claim's sealed wording digest, when it carries one.
+    wording: Option<String>,
 }
 
 impl State {
@@ -1349,12 +1665,15 @@ fn replay(prefix: &[Crossed]) -> State {
         .map(|c| c.commitment)
         .collect();
     // The newest commitment decides; a claim a later `supersedes:` names is history.
-    let current = prefix
+    let current_claim = prefix
         .iter()
         .rev()
-        .find(|c| c.kind == "claim" && !superseded.contains(&c.record))
-        .map(|c| c.commitment);
-    let mut state = State::default();
+        .find(|c| c.kind == "claim" && !superseded.contains(&c.record));
+    let current = current_claim.map(|c| c.commitment);
+    let mut state = State {
+        wording: current_claim.and_then(|c| c.wording.clone()),
+        ..State::default()
+    };
     let mut accepts: Vec<&Crossed> = Vec::new();
     for crossed in prefix {
         if crossed.kind == "claim" {

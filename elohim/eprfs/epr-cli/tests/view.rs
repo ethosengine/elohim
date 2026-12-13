@@ -426,3 +426,93 @@ fn selected_capture_always_retains_governance_even_when_subject_glob_excludes_it
         .bytes
         .contains_key("tasks/.epr-meta/manifest.md"));
 }
+
+/// Review of 592cddbc25, finding 1: a captured view decodes its flow sources through the local
+/// view. A folded crossing envelope on the reviewed commitment, carrying `supersedes:` without
+/// `purpose:acceptance`, leaves the captured reconciliation exactly as it was.
+#[test]
+fn a_folded_envelope_in_a_captured_flow_source_changes_no_reading() {
+    use elohim_epr_cli::flow::station_crossing::{crossing_event, StationRecord};
+    let root = fixture("workshop");
+    let scope = body_cid(&fs::read_to_string(root.path().join("tasks/table.md")).unwrap());
+    let spec = ResourceSpec {
+        classified_as: vec!["gap:open".into(), "build-table".into()],
+        quantity: None,
+    };
+    let mut log = String::new();
+    let intent = add_record(
+        &mut log,
+        FlowRecord::Intent(Intent {
+            action: ReaVerb::Produce,
+            resource_spec: spec.clone(),
+            in_scope_of: scope,
+            raised_by: AgentRef("maker".into()),
+        }),
+    );
+    let promise = add_record(
+        &mut log,
+        FlowRecord::Commitment(Commitment {
+            action: ReaVerb::Produce,
+            provider: AgentRef("maker".into()),
+            receiver: AgentRef("owner".into()),
+            resource_spec: spec,
+            in_scope_of: scope,
+            valid_from: None,
+            valid_until: None,
+            state: CommitmentState::Active,
+            satisfies: vec![intent],
+            bound: None,
+        }),
+    );
+    add_record(
+        &mut log,
+        FlowRecord::Event(FlowEvent {
+            action: ReaVerb::Cite,
+            provider: AgentRef("maker".into()),
+            receiver: AgentRef("owner".into()),
+            resource: promise,
+            quantity: Magnitude::Count {
+                value: 1.0,
+                unit: "run-note".into(),
+            },
+            process: None,
+            in_scope_of: scope,
+            fulfills: vec![],
+            satisfies: vec![],
+            occurred_at: "2026-10-13T00:00:00Z".into(),
+            classified_as: vec![
+                "run:verdict".into(),
+                "table".into(),
+                "verdict:approved".into(),
+            ],
+        }),
+    );
+    write(root.path(), "evidence/acts.jsonl", &log);
+    let experience = |root: &Path| {
+        project(root, "view.json").unwrap().projection.subjects[0].readings["experience"].clone()
+    };
+    let before = experience(root.path());
+    let station = StationRecord {
+        kind: "claim",
+        record: promise,
+        commitment: promise,
+        intent,
+        address: "h/a".into(),
+        evidence: None,
+        verdict: None,
+        supersedes: Some(body_cid("an older claim on the sibling")),
+        wording: None,
+        prose: None,
+        provider: AgentRef("maker".into()),
+        receiver: AgentRef("owner".into()),
+        in_scope_of: scope,
+        occurred_at: "2026-12-13T00:00:00Z".into(),
+    };
+    let mut envelope = crossing_event(&station, &body_cid("a sibling store"), None);
+    envelope
+        .classified_as
+        .push("via:did:key:z6MkSiblingDeviceForTheFixture".into());
+    add_record(&mut log, FlowRecord::Event(envelope));
+    write(root.path(), "evidence/acts.jsonl", &log);
+    assert_eq!(before, experience(root.path()));
+}

@@ -22,11 +22,12 @@
 //! document verbatim rather than transcribed. A projection a human has to retype is not a
 //! projection.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use cid::Cid;
-use elohim_epr_rea::{FlowRecord, FlowStore, SidecarFlowStore};
+use elohim_epr_rea::{FlowRecord, FlowStore};
 use serde::Serialize;
 
 use super::read::{
@@ -108,8 +109,8 @@ pub struct LedgerStation {
 /// happened here yet" is a true and useful answer, and refusing it would make the verb unusable
 /// on exactly the atoms a status section is started for.
 pub fn ledger(root: &Path, target: &str) -> FlowResult<LedgerResult> {
-    let store = SidecarFlowStore::open(root)?;
-    let records = super::station_crossing::local_records(store.records()?);
+    let store = LocalFlowStore::open(root)?;
+    let records = store.records()?;
     let (cid, label) = resolve_target(root, target, &records)?;
 
     // A station's records are scoped to its habit, not to this document's body, so a filter on the

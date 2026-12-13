@@ -1,5 +1,6 @@
 //! Brit-facing Git adapter: existing acceptance grants one pinned, local fast-forward.
 //! No new authority store: the flow append lock fences cooperative acceptance writers.
+use crate::flow::ledger_view::LocalFlowStore;
 use std::{
     io::Write,
     path::Path,
@@ -7,7 +8,7 @@ use std::{
 };
 
 use cid::Cid;
-use elohim_epr_rea::{FlowRecord, FlowStore, SidecarFlowStore};
+use elohim_epr_rea::{FlowRecord, FlowStore};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -259,7 +260,7 @@ fn quality_gate(root: &Path, plan: &Integration) -> Result<()> {
 /// Integrate one locally approved acceptance; only the target ref may be changed.
 pub fn integrate(root: &Path, selected: &Cid) -> Result<serde_json::Value> {
     let root = git::discover_root(root)?;
-    let store = SidecarFlowStore::open(&root).map_err(flow_error)?;
+    let store = LocalFlowStore::open(&root).map_err(flow_error)?;
     let plan = accepted(&root, selected, &store.records().map_err(flow_error)?)?;
     validate_git(&root, &plan)?;
     let changes = git::changes_against(&root, &plan.target_commit)?;

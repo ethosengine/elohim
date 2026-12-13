@@ -41,6 +41,7 @@ pub(crate) mod grant;
 pub(super) mod proposal;
 pub(super) mod watcher;
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -49,7 +50,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use cid::Cid;
 use elohim_epr_rea::{
     AgentRef, Bound, Commitment, CommitmentState, FlowEvent, FlowRecord, FlowStore, ReaVerb,
-    ResourceSpec, SidecarFlowStore,
+    ResourceSpec,
 };
 use serde::Serialize;
 
@@ -445,7 +446,7 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
     let receiver = repository_agent(root)?;
     let scope = repository_scope(root)?;
 
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
     let now_ms = unix_ms();
     let now_s = now_ms / 1000;
@@ -715,7 +716,7 @@ pub fn write_decline(root: &Path, request: &DeclineRequest<'_>) -> FlowResult<Ca
     let receiver = repository_agent(root)?;
     let scope = repository_scope(root)?;
 
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
     if let Some(first) = records.iter().find_map(|(cid, record)| match record {
         FlowRecord::Event(event) => claim_from_event(*cid, event, request.admits, request.me)
@@ -930,7 +931,7 @@ pub fn write_release(root: &Path, request: &ReleaseRequest<'_>) -> FlowResult<Re
     let receiver = repository_agent(root)?;
     let scope = repository_scope(root)?;
 
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
     let claims: Vec<Claim> = records
         .iter()
@@ -1066,7 +1067,7 @@ fn release_record(
 /// The store's own read errors.
 pub fn fold_records(root: &Path) -> FlowResult<Vec<(Cid, FlowRecord)>> {
     if root.join(".eprfs/status/flows.jsonl").is_file() {
-        Ok(SidecarFlowStore::open(root)?.records()?)
+        Ok(LocalFlowStore::open(root)?.records()?)
     } else {
         Ok(Vec::new())
     }

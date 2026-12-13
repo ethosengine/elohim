@@ -29,13 +29,13 @@
 //! machine — three internal [`execute`] calls over one session — so it is dispatched exactly
 //! where a single `execute()` call would be, and the caller's usual accounting/encoding/exit-code
 //! plumbing applies to its aggregate view unchanged.
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::BTreeMap;
 
 use cid::Cid;
 use elohim_epr::verdict::{CheckOutcome, CheckWitness, Decision, Verdict, Witness};
 use elohim_epr_rea::{
     atom_cid, parse_agent_ref, AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb,
-    SidecarFlowStore,
 };
 
 use super::discovery::identifier_words;
@@ -267,7 +267,7 @@ pub(super) fn sample(
         occurred_at,
     };
 
-    let mut store = SidecarFlowStore::open(&args.root)?.transaction()?;
+    let mut store = LocalFlowStore::open(&args.root)?.transaction()?;
     let existing = store.records()?;
     let record = FlowRecord::Event(event.clone());
     let event_cid = record.cid()?;
@@ -467,6 +467,26 @@ fn judge_self_refusal(session: &str, json_output: bool) -> FlowResult<ExitCode> 
     Ok(ExitCode::from(2))
 }
 
+/// Whether `event` is a journey `sample` recorded: a `Consume` of the bank question by its reader,
+/// received by the executor's steward seat, metered in bytes under the recipe it ran, carrying
+/// exactly the four `env:` slots, the first naming its own provider as reader.
+fn is_recall_sample(event: &FlowEvent) -> bool {
+    let keys: Vec<&str> = event
+        .classified_as
+        .iter()
+        .filter_map(|slot| slot.strip_prefix("env:"))
+        .filter_map(|pair| pair.split_once('=').map(|(key, _)| key))
+        .collect();
+    event.action == ReaVerb::Consume
+        && event.receiver.0 == SAMPLE_RECEIVER
+        && event.process == Some(event.in_scope_of)
+        && matches!(&event.quantity, Magnitude::Count { unit, .. } if unit == "bytes")
+        && event.classified_as.len() == ENV_SLOT_KEYS.len()
+        && keys == ENV_SLOT_KEYS
+        && event.classified_as.first().map(String::as_str)
+            == Some(format!("env:reader={}", event.provider.0).as_str())
+}
+
 /// The whole of `judge`'s work: resolve arguments, load the sampled event, decide self-judge vs.
 /// a genuine second seat, and — for a genuine seat — write the verdict note and its fold and
 /// render the view. Every early exit here is an ordinary `FlowResult::Err`, caught by the caller.
@@ -497,7 +517,7 @@ fn judge_inner(args: &Args, contract: &Contract) -> FlowResult<JudgeOutcome> {
         .trim()
         .parse()
         .map_err(|_| refused("--event is not a CID"))?;
-    let store = SidecarFlowStore::open(&args.root)?;
+    let store = LocalFlowStore::open(&args.root)?;
     let event = store
         .records()?
         .into_iter()
@@ -507,6 +527,11 @@ fn judge_inner(args: &Args, contract: &Contract) -> FlowResult<JudgeOutcome> {
             _ => None,
         })
         .ok_or_else(|| refused("--event does not name a recorded FlowEvent"))?;
+    // Review of 592cddbc25, finding 2: only a journey `sample` recorded is judged. Any other
+    // event (a folded crossing envelope, a gate verdict, a note) writes no verdict and no fold.
+    if !is_recall_sample(&event) {
+        return Err(refused("--event does not name a recall sample"));
+    }
 
     if seat == event.provider.0 {
         return Ok(JudgeOutcome::SelfJudge);

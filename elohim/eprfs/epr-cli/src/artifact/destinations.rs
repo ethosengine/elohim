@@ -63,8 +63,7 @@ pub(super) fn flow(root: &Path) -> ArtifactResult<()> {
     if path.exists() {
         let file = std::fs::File::open(&path)?;
         file.lock_shared()?;
-        elohim_epr_rea::decode_flow_records(&std::fs::read_to_string(&path)?)
-            .map_err(unrecorded)?;
+        crate::flow::ledger_view::decode(&std::fs::read_to_string(&path)?).map_err(unrecorded)?;
     }
     Ok(())
 }

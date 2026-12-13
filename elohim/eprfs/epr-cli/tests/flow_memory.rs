@@ -607,7 +607,9 @@ fn contribution_bounds_existing_native_log_before_note_reader_runs() {
     );
     std::fs::File::create(root.join(".eprfs/status/flows.jsonl"))
         .unwrap()
-        .set_len(33554433)
+        // Over the physical ceiling (4 x the 32 MiB local budget): refused before any read. The
+        // local budget itself counts local records only (review of 592cddbc25, finding 11).
+        .set_len(4 * 33554432 + 1)
         .unwrap();
     assert!(memory::execute(
         root,

@@ -12,11 +12,12 @@ pub mod recall;
 mod supersession;
 mod validation;
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::path::Path;
 use std::process::ExitCode;
 
 use cid::Cid;
-use elohim_epr_rea::{FlowRecord, FlowStore, ReaVerb, SidecarFlowStore};
+use elohim_epr_rea::{FlowRecord, FlowStore, ReaVerb};
 use eprfs_agent::memory::{
     Affiliation, AffiliationStanding, Contribution, Feedback, FileRef, Graduation, Locality,
     ProjectionRequest,
@@ -554,10 +555,8 @@ pub fn execute_with(root: &Path, operation: &str, opts: &Options) -> FlowResult<
                     }
                 })
                 .ok_or_else(|| refused("independent native review is unavailable"))?;
-            if review.action != ReaVerb::Cite
-                || review.resource != body_cid(&source.text)
-                || !review.classified_as.iter().any(|v| v == "run:verdict")
-                || !review.classified_as.iter().any(|v| v == "verdict:approved")
+            let reviewed = body_cid(&source.text);
+            if !native_verdict(review, &reviewed, "approved")
                 || review.provider.0 == assertion.author
             {
                 return Err(refused(
@@ -569,9 +568,15 @@ pub fn execute_with(root: &Path, operation: &str, opts: &Options) -> FlowResult<
                 .iter()
                 .position(|(cid, _)| cid.to_string() == request.review)
                 .unwrap_or(0);
-            if records[review_pos + 1..].iter().any(|(_, record)| matches!(record, FlowRecord::Event(e)
-                if e.resource == review.resource && e.classified_as.iter().any(|v| v == "verdict:changes-requested"))) {
-                return Err(refused("a later contrary native verdict requires renewed review"));
+            // Review of 592cddbc25, finding 2: only a native verdict is contrary review; an event
+            // that merely shares the resource and a slot is not.
+            if records[review_pos + 1..].iter().any(|(_, record)| {
+                matches!(record, FlowRecord::Event(e)
+                if native_verdict(e, &reviewed, "changes-requested"))
+            }) {
+                return Err(refused(
+                    "a later contrary native verdict requires renewed review",
+                ));
             }
             let (affiliation_cid, approver) =
                 steward_approval(&governance, &review.provider.0, &assertion.author)?;
@@ -672,7 +677,7 @@ fn record(
 ) -> FlowResult<Value> {
     // Bound the existing note reader too, not just projection's cached sidecar fold.
     if reader.root.join(".eprfs/status/flows.jsonl").exists() {
-        reader.sidecar(".eprfs/status/flows.jsonl")?;
+        reader.check_flows_budget()?;
     }
     // Validate the exact target again immediately before the existing write boundary.
     reader.unchanged(expected)?;
@@ -724,6 +729,17 @@ fn observed(
 /// ONE spelling, consulted by the writer's reader (`observed`) and by import's idempotence check
 /// alike. Two spellings of this string is how "the record was written but the re-run wrote it
 /// again" happens — and the second write is invisible, because both are valid records.
+/// A native verdict `verdict` on `resource`: a `Cite` of exactly that resource, written as a
+/// `run:verdict` with the named verdict, and never a crossing envelope.
+fn native_verdict(event: &elohim_epr_rea::FlowEvent, resource: &Cid, verdict: &str) -> bool {
+    let named = format!("verdict:{verdict}");
+    event.action == ReaVerb::Cite
+        && event.resource == *resource
+        && !crate::flow::station_crossing::is_crossing_envelope(event)
+        && event.classified_as.iter().any(|v| v == "run:verdict")
+        && event.classified_as.contains(&named)
+}
+
 fn contribution_reason(request_cid: &str, collective_cid: &str) -> String {
     format!(
         "{CONTRIBUTION_REASON_PREFIX}{request_cid} under {collective_cid}; unreviewed, no acceptance"
@@ -781,7 +797,7 @@ impl ContributionActs {
         if !root.join(".eprfs/status/flows.jsonl").exists() {
             return Ok(Self { keys, verdicts });
         }
-        for (record_cid, record) in SidecarFlowStore::open(root)?.records()? {
+        for (record_cid, record) in LocalFlowStore::open(root)?.records()? {
             let FlowRecord::Event(event) = record else {
                 continue;
             };

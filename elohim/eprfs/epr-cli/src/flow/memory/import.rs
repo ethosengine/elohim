@@ -58,6 +58,7 @@
 //! recorded, the entry is `skipped` and nothing is opened. Re-running import over a drained
 //! directory appends zero events and rewrites zero files.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
@@ -1155,14 +1156,14 @@ struct Misattributed {
 }
 
 fn misattributed_migrations(root: &Path) -> FlowResult<Vec<Misattributed>> {
-    use elohim_epr_rea::{FlowRecord, FlowStore, ReaVerb, SidecarFlowStore};
+    use elohim_epr_rea::{FlowRecord, FlowStore, ReaVerb};
     if !root.join(".eprfs/status/flows.jsonl").exists() {
         return Ok(Vec::new());
     }
     // manifest cid → (count, misattributed act CIDs, any act correctly attributed)
     let mut by_manifest: std::collections::BTreeMap<String, (usize, Vec<String>, bool)> =
         std::collections::BTreeMap::new();
-    for (cid, record) in SidecarFlowStore::open(root)?.records()? {
+    for (cid, record) in LocalFlowStore::open(root)?.records()? {
         let FlowRecord::Event(event) = record else {
             continue;
         };

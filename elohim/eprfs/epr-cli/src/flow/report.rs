@@ -37,12 +37,13 @@
 //! stays distinct because `skipped` has no honest spelling in a five-valued gate enum, and
 //! collapsing it onto `info` is precisely the "unmeasured reads as fine" failure.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use cid::Cid;
-use elohim_epr_rea::{FlowRecord, FlowStore, SidecarFlowStore};
+use elohim_epr_rea::{FlowRecord, FlowStore};
 use serde::Serialize;
 
 use super::measures::{
@@ -2020,7 +2021,7 @@ pub(super) fn read_folds(root: &Path) -> FlowResult<Vec<Fold>> {
     if !root.join(".eprfs/status/flows.jsonl").exists() {
         return Ok(Vec::new());
     }
-    let records = super::station_crossing::local_records(SidecarFlowStore::open(root)?.records()?);
+    let records = LocalFlowStore::open(root)?.records()?;
     Ok(folds_from_records(&records))
 }
 

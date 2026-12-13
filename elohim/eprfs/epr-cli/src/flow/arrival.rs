@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use cid::Cid;
-use elohim_epr_rea::{FlowRecord, FlowStore, SidecarFlowStore};
+use elohim_epr_rea::{FlowRecord, FlowStore};
 use serde::{Deserialize, Serialize};
 
 use super::{reconciliation, registers, station_order, stations, FlowResult};
@@ -85,6 +85,17 @@ pub struct Unclaimed {
     pub next: Option<Next>,
 }
 
+/// A bound crossed standing claim on a local candidate, as the pass found it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrossedClaim {
+    pub address: String,
+    /// The sending device's did:key.
+    pub device: String,
+    /// The sending store's incarnation.
+    pub store: String,
+}
+
 /// The pass's file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,11 +110,20 @@ pub struct Pass {
     /// partial reading is never presented as the whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
-    /// Sending device → the open stations under the active habits a bound crossed claim of that
-    /// device stands on (station-records-cross design §8): left out of `count` and `next`. The
-    /// reader re-checks each device's admission and drops the rows of one no longer admitted.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub elsewhere: BTreeMap<String, Vec<String>>,
+    /// Every open station under the active habits that `count` counts, in the order `next` is
+    /// chosen: the complete local candidates (review of 592cddbc25, finding 4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranked: Vec<Next>,
+    /// The candidates a bound crossed standing claim stood on when the pass ran (design §8). The
+    /// reader applies each only if it still holds when it renders: the device admitted, its
+    /// statement still binding, and the chain still claimed. Then the station leaves the rendered
+    /// count and `next`; otherwise it stays.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crossed_claims: Vec<CrossedClaim>,
+    /// The flow log's length in bytes when the pass ran: a reader that finds it longer re-reads
+    /// the crossed chains before applying a claim.
+    #[serde(default)]
+    pub ledger_end: u64,
     /// The devices station records have folded from, as their short did:key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folded_from: Vec<String>,
@@ -117,7 +137,9 @@ impl Pass {
             sessions: BTreeMap::new(),
             unclaimed: Unclaimed::default(),
             unavailable: None,
-            elsewhere: BTreeMap::new(),
+            ranked: Vec::new(),
+            crossed_claims: Vec::new(),
+            ledger_end: 0,
             folded_from: Vec::new(),
         }
     }
@@ -149,20 +171,23 @@ pub fn pass(root: &Path, at: u64) -> Pass {
         Ok(register) => register,
         Err(error) => return Pass::unavailable(at, format!("habit register unreadable: {error}")),
     };
-    let all_records = match SidecarFlowStore::open(root).and_then(|store| store.records()) {
-        Ok(records) => records,
-        Err(error) => return Pass::unavailable(at, format!("flow ledger unreadable: {error}")),
-    };
-    // Crossed records only inform: a bound crossed standing claim leaves its station out of the
-    // unclaimed count and out of `next`, and nothing else (design §8).
+    let ledger_end = super::station_crossing::ledger_len(root);
+    let all_records =
+        match super::ledger_view::open_raw_for_crossing(root).and_then(|store| store.records()) {
+            Ok(records) => records,
+            Err(error) => return Pass::unavailable(at, format!("flow ledger unreadable: {error}")),
+        };
+    // Crossed records only inform: a bound crossed standing claim is recorded beside its
+    // candidate, and the reader applies it when it renders (design §8).
     let crossed = super::station_crossing::readings(root, &all_records, &declared);
-    let claimed_elsewhere: BTreeMap<&str, &str> = crossed
+    let claimed_elsewhere: BTreeMap<&str, (&str, &str)> = crossed
         .iter()
         .filter(|r| r.bound && r.claimed)
-        .map(|r| (r.address.as_str(), r.device.as_str()))
+        .map(|r| (r.address.as_str(), (r.device.as_str(), r.store.as_str())))
         .collect();
     let records = super::station_crossing::local_records(all_records.clone());
     let mut out = Pass::empty(at);
+    out.ledger_end = ledger_end;
     out.folded_from = folded_from(&all_records);
     let active: Vec<&registers::HabitEntry> = register.iter().filter(|h| h.active).collect();
     out.unclaimed.active_habits = active.iter().map(|h| h.id.clone()).collect();
@@ -216,12 +241,14 @@ pub fn pass(root: &Path, at: u64) -> Pass {
                 };
                 if plate.excludes(&station.path, &station.requires_env, doc) {
                     out.unclaimed.excluded += 1;
-                } else if let Some(device) = claimed_elsewhere.get(station.address.as_str()) {
-                    out.elsewhere
-                        .entry((*device).to_string())
-                        .or_default()
-                        .push(station.address.clone());
                 } else {
+                    if let Some((device, store)) = claimed_elsewhere.get(station.address.as_str()) {
+                        out.crossed_claims.push(CrossedClaim {
+                            address: station.address.clone(),
+                            device: (*device).to_string(),
+                            store: (*store).to_string(),
+                        });
+                    }
                     candidates.push(station);
                 }
             }
@@ -241,32 +268,35 @@ pub fn pass(root: &Path, at: u64) -> Pass {
         .map(|w| w.on())
         .unwrap_or_default()
     };
-    out.unclaimed.next = candidates
+    let mut ranked: Vec<(&stations::Station, Vec<String>)> =
+        candidates.into_iter().map(|s| (s, waiting_on(s))).collect();
+    ranked.sort_by(|(a, wa), (b, wb)| {
+        (
+            !wa.is_empty(),
+            priority(&a.habit),
+            &a.path,
+            a.line,
+            &a.address,
+        )
+            .cmp(&(
+                !wb.is_empty(),
+                priority(&b.habit),
+                &b.path,
+                b.line,
+                &b.address,
+            ))
+    });
+    out.ranked = ranked
         .into_iter()
-        .map(|s| (s, waiting_on(s)))
-        .min_by(|(a, wa), (b, wb)| {
-            (
-                !wa.is_empty(),
-                priority(&a.habit),
-                &a.path,
-                a.line,
-                &a.address,
-            )
-                .cmp(&(
-                    !wb.is_empty(),
-                    priority(&b.habit),
-                    &b.path,
-                    b.line,
-                    &b.address,
-                ))
-        })
         .map(|(s, waiting_on)| Next {
             address: s.address.clone(),
             path: s.path.clone(),
             line: s.line,
             title: s.title.clone(),
             waiting_on,
-        });
+        })
+        .collect();
+    out.unclaimed.next = out.ranked.first().cloned();
     out
 }
 
@@ -346,14 +376,15 @@ pub fn render(
     render_with(file, session, generation, now, &|_| false)
 }
 
-/// [`render`], with the admission check the reader re-makes for every device a crossed row names
-/// (design §6): the rows of a device not admitted now are dropped.
+/// [`render`], with the check the reader re-makes for every crossed claim the pass recorded
+/// (design §6, §8): a claim whose device is no longer admitted, whose statement no longer binds or
+/// whose chain no longer stands is dropped, and its station is counted and can be `next` again.
 pub fn render_with(
     file: Option<Result<Vec<u8>, String>>,
     session: &str,
     generation: &Generation,
     now: u64,
-    admitted: &dyn Fn(&str) -> bool,
+    holds: &dyn Fn(&CrossedClaim) -> bool,
 ) -> Vec<String> {
     let bytes = match file {
         None => {
@@ -419,15 +450,31 @@ pub fn render_with(
     if own.is_none() && earlier.is_empty() {
         lines.push("  this session holds no station claim here".to_string());
     }
-    lines.push(unclaimed_line(&pass.unclaimed));
-    for (device, addresses) in &pass.elsewhere {
-        if admitted(device) {
-            lines.push(format!(
-                "  claimed on {}: {} (crossed records; information, not counted here)",
-                super::station_crossing::short_device(device),
-                addresses.len()
-            ));
-        }
+    let mut elsewhere: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for claim in pass.crossed_claims.iter().filter(|claim| holds(claim)) {
+        elsewhere
+            .entry(claim.device.as_str())
+            .or_default()
+            .insert(claim.address.as_str());
+    }
+    let away: BTreeSet<&str> = elsewhere.values().flatten().copied().collect();
+    let mut unclaimed = pass.unclaimed.clone();
+    if !pass.ranked.is_empty() {
+        let kept: Vec<&Next> = pass
+            .ranked
+            .iter()
+            .filter(|next| !away.contains(next.address.as_str()))
+            .collect();
+        unclaimed.count = kept.len();
+        unclaimed.next = kept.first().map(|next| (*next).clone());
+    }
+    lines.push(unclaimed_line(&unclaimed));
+    for (device, addresses) in &elsewhere {
+        lines.push(format!(
+            "  claimed on {}: {} (crossed records; information, not counted here)",
+            super::station_crossing::short_device(device),
+            addresses.len()
+        ));
     }
     lines
 }
@@ -494,9 +541,40 @@ pub fn arrival(root: &Path, session: &str) -> Vec<String> {
         Some(label) => Generation::Live(label),
         None => Generation::SuccessorPending,
     };
-    let admitted =
-        super::station_crossing::admission_now(&super::station_crossing::BindingCache::load(root));
-    render_with(file, session, &generation, now(), &*admitted)
+    let at_pass = file
+        .as_ref()
+        .and_then(|file| file.as_ref().ok())
+        .and_then(|bytes| serde_json::from_slice::<Pass>(bytes).ok())
+        .map_or(0, |pass| pass.ledger_end);
+    // The crossed chains as they read now, re-read only when the log has grown since the pass.
+    let current: std::cell::OnceCell<Vec<super::station_crossing::CrossedReading>> =
+        std::cell::OnceCell::new();
+    let holds = |claim: &CrossedClaim| {
+        if !super::station_crossing::bound_now(root, &claim.device, &claim.store) {
+            return false;
+        }
+        if super::station_crossing::ledger_len(root) == at_pass {
+            return true;
+        }
+        current
+            .get_or_init(|| {
+                super::ledger_view::open_raw_for_crossing(root)
+                    .and_then(|store| store.records())
+                    .map(|records| {
+                        super::station_crossing::readings(root, &records, &stations::declared(root))
+                    })
+                    .unwrap_or_default()
+            })
+            .iter()
+            .any(|r| {
+                r.bound
+                    && r.claimed
+                    && r.address == claim.address
+                    && r.device == claim.device
+                    && r.store == claim.store
+            })
+    };
+    render_with(file, session, &generation, now(), &holds)
 }
 
 /// `epr flow stations --arrival [--session <id>] [--root DIR]`: the arriving session's stations,
@@ -576,6 +654,50 @@ mod tests {
             ..Unclaimed::default()
         };
         pass
+    }
+
+    /// Review of 592cddbc25, finding 4: the pass keeps every local candidate, and a crossed claim
+    /// is applied only while it still holds when the pass file is read. Revoking the sibling (or a
+    /// fork, or a statement that no longer lists the store) restores both the count and `next`.
+    #[test]
+    fn a_revoked_crossed_claim_restores_the_count_and_next_from_the_same_pass_file() {
+        let root = tempfile::tempdir().unwrap();
+        let next = |address: &str, line: usize| Next {
+            address: address.into(),
+            path: "plans/p.md".into(),
+            line,
+            title: "the station".into(),
+            waiting_on: Vec::new(),
+        };
+        let mut pass = fixture();
+        pass.ranked = vec![next("h/A", 3), next("h/D", 12)];
+        pass.unclaimed.count = 2;
+        pass.unclaimed.next = Some(next("h/A", 3));
+        pass.crossed_claims = vec![CrossedClaim {
+            address: "h/A".into(),
+            device: "did:key:z6MkSibling".into(),
+            store: "bafy-store".into(),
+        }];
+        write(root.path(), &pass).unwrap();
+        let read = || Some(Ok(std::fs::read(root.path().join(ARRIVAL_REL)).unwrap()));
+        let live = Generation::Live("s1".into());
+
+        let bound = render_with(read(), "s1", &live, 1_000, &|_| true).join("\n");
+        assert!(bound.contains("(h): 1 ("), "{bound}");
+        assert!(bound.contains("next: h/D"), "{bound}");
+        assert!(bound.contains("claimed on "), "{bound}");
+
+        let revoked = render_with(read(), "s1", &live, 1_000, &|_| false).join("\n");
+        assert!(revoked.contains("(h): 2 ("), "{revoked}");
+        assert!(revoked.contains("next: h/A"), "{revoked}");
+        assert!(!revoked.contains("claimed on "), "{revoked}");
+
+        // Without the crossing reader at all, the complete local candidates read.
+        let plain = render(read(), "s1", &live, 1_000).join("\n");
+        assert!(
+            plain.contains("(h): 2 (") && plain.contains("next: h/A"),
+            "{plain}"
+        );
     }
 
     /// T7b: a predecessor holding several stations is given one claim command per station, up to

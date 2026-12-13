@@ -1,8 +1,9 @@
 //! Exercise the actual recorder/producer boundary in a disposable private store.
 //! A witness is a rebuildable check, never a release, participant claim or admission.
 use super::{load_policy, policy_root, Result};
+use crate::flow::ledger_view::LocalFlowStore;
 use crate::flow::memory::recall::{bounded_command, ProcessOutcome};
-use elohim_epr_rea::{feedback::Policy, FlowRecord, FlowStore, SidecarFlowStore};
+use elohim_epr_rea::{feedback::Policy, FlowRecord, FlowStore};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -544,7 +545,7 @@ fn check_private_bytes(root: &Path) -> Checked<()> {
 }
 
 fn check_proposal(root: &Path, intent: &str, occurrence: &str) -> Checked<()> {
-    let records = SidecarFlowStore::open(root)
+    let records = LocalFlowStore::open(root)
         .and_then(|store| store.records())
         .map_err(|_| failed("Native proposal evidence is unreadable."))?;
     let valid = match records.as_slice() {
@@ -620,7 +621,7 @@ mod tests {
         let root = tempfile::tempdir().expect("fixture");
         let occurrence = atom_cid(&"occurrence").expect("address");
         let other = atom_cid(&"other").expect("address");
-        let mut store = SidecarFlowStore::open(root.path()).expect("store");
+        let mut store = LocalFlowStore::open(root.path()).expect("store");
         let mut intent = Intent {
             action: ReaVerb::Produce,
             raised_by: AgentRef("agent:probe@fixture".into()),

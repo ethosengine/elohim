@@ -981,7 +981,7 @@ fn ledger_records(root: &Path) -> Result<Vec<(cid::Cid, elohim_epr_rea::FlowReco
     } else {
         text.rfind('\n').map_or(0, |at| at + 1)
     };
-    elohim_epr_rea::decode_flow_records(&text[..end])
+    super::ledger_view::decode(&text[..end])
         .map_err(|error| format!("{FLOW_LOG_REL} could not be decoded: {error}"))
 }
 

@@ -2,6 +2,7 @@
 //! the developer value chain: lineage (walk_back) and frontier (walk_forward + the
 //! directly-scoped, still-open intents/commitments a change here leaves on the plate).
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,7 +11,7 @@ use chrono::{DateTime, Duration, Utc};
 use cid::Cid;
 use elohim_epr_rea::{
     Commitment, CommitmentState, FlowRecord, FlowStore, FlowWalk, Frontier, Intent, Lineage,
-    Process, SidecarFlowStore,
+    Process,
 };
 use serde::Serialize;
 
@@ -179,8 +180,8 @@ fn intent_view(labels: &Labels, cid: &Cid, i: &Intent) -> IntentView {
 }
 
 pub fn walk(root: &Path, rel_path: &str) -> FlowResult<WalkResult> {
-    let store = SidecarFlowStore::open(root)?;
-    let records = super::station_crossing::local_records(store.records()?);
+    let store = LocalFlowStore::open(root)?;
+    let records = store.records()?;
     let mut result = walk_with_records(root, rel_path, &records)?;
     attach_evidence(root, &records, &mut result, Utc::now())?;
     Ok(result)
@@ -249,7 +250,7 @@ pub(crate) fn walk_with_records(
     } else {
         HashSet::new()
     };
-    for (rcid, record) in super::station_crossing::local_records(store.records()?) {
+    for (rcid, record) in store.records()? {
         match record {
             FlowRecord::Intent(i) if i.in_scope_of == cid || station_intents.contains(&rcid) => {
                 scoped_intents.push(intent_view(&labels, &rcid, &i));
@@ -496,9 +497,9 @@ pub struct StatusResult {
 }
 
 pub fn status(root: &Path) -> FlowResult<StatusResult> {
-    let store = SidecarFlowStore::open(root)?;
+    let store = LocalFlowStore::open(root)?;
     let labels = load_labels(root);
-    let records = super::station_crossing::local_records(store.records()?);
+    let records = store.records()?;
 
     let events = records
         .iter()
@@ -1778,7 +1779,7 @@ fn cid_event_view(cid: &Cid, e: &elohim_epr_rea::FlowEvent) -> CidEventView {
 
 /// Walk the record `cid` names. Refuses a CID this sidecar holds no Process or Intent for.
 pub fn walk_cid(root: &Path, cid: &Cid) -> FlowResult<CidWalk> {
-    let records = super::station_crossing::local_records(SidecarFlowStore::open(root)?.records()?);
+    let records = LocalFlowStore::open(root)?.records()?;
     let record = records
         .iter()
         .find(|(c, _)| c == cid)

@@ -15,15 +15,13 @@
 //! `epr flow reconcile --map <file>`. The reader is [`attach`], which every screen that shows
 //! station history calls once over its declarations.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use cid::Cid;
-use elohim_epr_rea::{
-    decode_flow_records, AgentRef, FlowEvent, FlowRecord, FlowStore, Intent, Magnitude, ReaVerb,
-    SidecarFlowStore,
-};
+use elohim_epr_rea::{AgentRef, FlowEvent, FlowRecord, FlowStore, Intent, Magnitude, ReaVerb};
 use serde::Serialize;
 
 use super::stations::{self, Declared, Station};
@@ -160,7 +158,7 @@ fn ledger_rows(bytes: &[u8]) -> Vec<(Cid, FlowRecord)> {
         let line = &bytes[start..start + end + 1];
         start += end + 1;
         if let Ok(text) = std::str::from_utf8(line) {
-            if let Ok(decoded) = decode_flow_records(text) {
+            if let Ok(decoded) = crate::flow::ledger_view::decode(text) {
                 rows.extend(decoded);
             }
         }
@@ -473,7 +471,7 @@ pub fn map(
     let now = DateTime::parse_from_rfc3339(&admitted_at)
         .map_err(|e| refuse(format!("the admission instant could not be read back: {e}")))?
         .with_timezone(&Utc);
-    let snapshot = super::station_crossing::local_records(SidecarFlowStore::open(root)?.records()?);
+    let snapshot = LocalFlowStore::open(root)?.records()?;
     let index = intent_index(&snapshot, &other_records(root));
 
     let mut admitted: Vec<Admitted> = Vec::new();
@@ -578,8 +576,8 @@ pub fn map(
     let scope = super::repository_scope(root)?;
 
     // ── under the append lock: no mapping of the same intent to a different station. ──
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
-    let records = super::station_crossing::local_records(store.records()?);
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
+    let records = store.records()?;
     // The batch is the request's content: every row's pair, the clause and the session.
     let pairs: BTreeSet<(String, String)> = admitted
         .iter()
@@ -1362,7 +1360,7 @@ pub fn gap_id_station_here(root: &Path, on: &str) -> FlowResult<Option<String>> 
     if !contains(&bytes, needle.as_bytes()) {
         return Ok(None);
     }
-    let records = super::station_crossing::local_records(SidecarFlowStore::open(root)?.records()?);
+    let records = LocalFlowStore::open(root)?.records()?;
     gap_id_station(root, &records, on)
 }
 

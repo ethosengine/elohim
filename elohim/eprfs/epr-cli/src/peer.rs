@@ -67,7 +67,11 @@ const GATE_VERDICT_MEASURE: &str = "gate-verdict@1";
 /// --cross` adds [`ARTIFACT_PRODUCE_MEASURE`] and nothing else writes it. A device holding such
 /// records under a policy that does not cross them is told so at `serve` start and in `status`;
 /// berth and gate measures are left out because some of their kinds stay local by design.
-const CROSSING_INTENT_MEASURES: [&str; 2] = [ARTIFACT_PRODUCE_MEASURE, DEV_LANDING_MEASURE];
+const CROSSING_INTENT_MEASURES: [&str; 3] = [
+    ARTIFACT_PRODUCE_MEASURE,
+    DEV_LANDING_MEASURE,
+    crate::flow::station_crossing::MEASURE,
+];
 
 /// The landing plane's measure. Of its kinds only a carry grant (the grant or void Cite) and a
 /// carrier record are crossing intent here: a sibling's lander admits a carried verdict only from
@@ -78,7 +82,7 @@ const DEV_LANDING_INTENT_KINDS: [&str; 2] = ["grant", "carried"];
 
 /// This device's own crossing-intent records in the flow store at `root` that `allow` withholds.
 fn withheld_crossings(root: &Path, allow: &CrossingAllowList) -> PeerResult<Vec<WithheldCrossing>> {
-    let store = elohim_epr_rea::SidecarFlowStore::open(root)
+    let store = crate::flow::ledger_view::open_raw_for_crossing(root)
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?;
     let events = store
         .events()
@@ -1201,7 +1205,7 @@ pub fn missing_shape_lines(allow: &CrossingAllowList) -> Vec<String> {
         .map(|(measure, shape)| {
             format!(
                 "missing shape: {measure} is listed under berth.channel.shaped with shape \
-                 `{shape}`, which this binary does not register — none of it crosses"
+                 `{shape}`, which this binary does not register for it — none of it crosses"
             )
         })
         .collect()
@@ -1225,12 +1229,10 @@ fn is_this_checkout(root: &Path) -> bool {
     }
 }
 
-/// Where `epr peer serve` keeps the incarnations it has served, so its statement only grows.
-const SERVED_STORES: &str = "served-stores.json";
-
-/// After the daemon recorded its store: repair the store's crossing events (unless `--root` named
-/// another checkout), then sign the serve statement and place it at `channel/binding`
-/// (station-records-cross design §6, §7). Every failure is a line, never a refusal to serve.
+/// After the daemon recorded its store: repair the store's crossing events, then sign the serve
+/// statement and place it at `channel/binding` (station-records-cross design §6, §7). A `--root`
+/// naming another checkout repairs nothing and signs nothing (review of 592cddbc25, finding 3).
+/// Every failure is a line, never a refusal to serve.
 fn serve_crossings(
     root: &Path,
     foreign_root: bool,
@@ -1241,18 +1243,19 @@ fn serve_crossings(
     slot: &eprfs_peer::BindingSlot,
 ) {
     use crate::flow::station_crossing as crossing;
-    let repair = if foreign_root {
-        crossing::repair_at(root, did, crossing::Mode::Check).inspect(|repair| {
-            eprintln!(
-                "epr peer: --root names another checkout; its station records are not repaired \
-                 here — {} without a crossing event",
-                repair.missing
-            );
-        })
-    } else {
-        crossing::served_store_authority_in(peer_dir, root)
-            .and_then(|()| crossing::repair_at(root, did, crossing::Mode::Write))
-    };
+    if foreign_root {
+        eprintln!(
+            "epr peer: --root names another checkout; its station records are not crossed from \
+             here and no serve statement is placed — run epr peer serve in that checkout"
+        );
+        return;
+    }
+    let repair = crossing::served_store_authority_in(
+        peer_dir,
+        crossing::invoking_checkout().as_deref(),
+        root,
+    )
+    .and_then(|()| crossing::repair_at(root, did, crossing::Mode::Write));
     let repair = match repair {
         Ok(repair) => repair,
         Err(error) => {
@@ -1278,19 +1281,6 @@ fn serve_crossings(
             repair.appended
         );
     }
-    let mut stores: Vec<String> = std::fs::read(peer_dir.join(SERVED_STORES))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    if !stores.contains(&incarnation) {
-        stores.push(incarnation.clone());
-        if let Err(error) = serde_json::to_vec_pretty(&stores)
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| std::fs::write(peer_dir.join(SERVED_STORES), bytes))
-        {
-            eprintln!("epr peer: the served-store list was not saved: {error}");
-        }
-    }
     let repository = match crate::flow::repository_agent(root) {
         Ok(agent) => agent.0,
         Err(error) => {
@@ -1298,6 +1288,14 @@ fn serve_crossings(
             return;
         }
     };
+    let stores =
+        match crossing::record_served_store(peer_dir, &repository, chain_root, &incarnation) {
+            Ok(stores) => stores,
+            Err(error) => {
+                eprintln!("epr peer: no serve statement: {error}");
+                return;
+            }
+        };
     let statement = crossing::Statement {
         version: crossing::STATEMENT_VERSION.to_string(),
         device: did.to_string(),
@@ -1688,7 +1686,7 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
         .store
         .as_ref()
         .filter(|place| place.log.is_file())
-        .and_then(|place| elohim_epr_rea::SidecarFlowStore::open(&place.root).ok())
+        .and_then(|place| crate::flow::ledger_view::open_raw_for_crossing(&place.root).ok())
         .and_then(|store| lease_events(&store).ok());
     let mut devices = Vec::new();
     let mut node_id = None;
@@ -1793,7 +1791,7 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
         .store
         .as_ref()
         .filter(|place| place.log.is_file())
-        .and_then(|place| elohim_epr_rea::SidecarFlowStore::open(&place.root).ok())
+        .and_then(|place| crate::flow::ledger_view::LocalFlowStore::open(&place.root).ok())
         .and_then(|store| store.events().ok())
         .map(|events| {
             eprfs_peer::artifact_gate_counts(
@@ -2114,7 +2112,7 @@ fn leases(options: &Options) -> PeerResult<ExitCode> {
             log.display()
         )));
     }
-    let store = elohim_epr_rea::SidecarFlowStore::open(&root)
+    let store = crate::flow::ledger_view::open_raw_for_crossing(&root)
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?;
     let events = lease_events(&store)?;
     let mut view = steward_lease_view(&did, &events, &table, &admission, now, settlement)?;
@@ -2472,7 +2470,7 @@ pub(crate) fn sibling_verdicts(
             log.display()
         )));
     }
-    let store = elohim_epr_rea::SidecarFlowStore::open(&root)
+    let store = crate::flow::ledger_view::LocalFlowStore::open(&root)
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?;
     Ok(store
         .events()
@@ -2743,7 +2741,7 @@ pub fn custody_artifacts(root: &Path, handle: Option<&str>) -> PeerResult<Siblin
             served_root: root,
         });
     }
-    let store = elohim_epr_rea::SidecarFlowStore::open(&root)
+    let store = crate::flow::ledger_view::LocalFlowStore::open(&root)
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?;
     let rows = store
         .events()
@@ -2987,7 +2985,7 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
             )))
         }
     }
-    let store = elohim_epr_rea::SidecarFlowStore::open(&root)
+    let store = crate::flow::ledger_view::LocalFlowStore::open(&root)
         .map_err(|error| PeerCliError::Peer(PeerError::FlowStore(error)))?;
     let records = store
         .records()
@@ -3617,7 +3615,7 @@ pub fn fold(options: &Options, from: &str, root: &str) -> PeerResult<eprfs_peer:
         .get(from)
         .map(|head| head.root.clone());
     let key = PeerKey::load_or_generate(&device.peer_dir)?;
-    let store = elohim_epr_rea::SidecarFlowStore::open(&options.root)
+    let store = crate::flow::ledger_view::open_raw_for_crossing(&options.root)
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?;
     let reader = device.key.did_key();
     let state_dir = device.peer_dir.clone();
@@ -3657,6 +3655,14 @@ pub fn fold(options: &Options, from: &str, root: &str) -> PeerResult<eprfs_peer:
         .quarantined
         .extend(report.quarantined.iter().map(|entry| entry.cid.to_string()));
     table.save(&device.peer_dir)?;
+    // Review of 592cddbc25, finding 9: a one-shot fold has no verified head sequence to cache a
+    // statement under, so it says the binding still waits for the daemon.
+    if report.binding.is_some() {
+        eprintln!(
+            "epr peer: the sender's serve statement was read but not cached: a one-shot fold has \
+             no verified head sequence; the serving daemon caches it from an accepted head"
+        );
+    }
     Ok(report)
 }
 

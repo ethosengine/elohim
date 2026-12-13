@@ -50,12 +50,13 @@
 //! The withdrawn records themselves stay in the sidecar untouched, and the count of them is
 //! reported rather than silently subtracted.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
 use cid::Cid;
-use elohim_epr_rea::{DepEdge, FlowRecord, FlowStore, Magnitude, SidecarFlowStore};
+use elohim_epr_rea::{DepEdge, FlowRecord, FlowStore, Magnitude};
 use serde::Serialize;
 
 use super::edges::governor_label;
@@ -239,7 +240,7 @@ pub fn retract(
             root.display()
         )));
     }
-    let records = super::station_crossing::local_records(SidecarFlowStore::open(root)?.records()?);
+    let records = LocalFlowStore::open(root)?.records()?;
 
     // ── Gate 1: the record exists, and it is a DepEdge. ──
     let Some((_, record)) = records.iter().find(|(known, _)| known == &cid) else {

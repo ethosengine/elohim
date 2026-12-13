@@ -80,11 +80,12 @@
 //! honest run whose attestation read-back did not verify, so `emitGateVerdict` wrote none: fail
 //! closed by design.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::path::Path;
 
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use cid::Cid;
-use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, ReaVerb, SidecarFlowStore};
+use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, ReaVerb};
 
 use super::{env_values, AdmitRequest, VerdictSource};
 use crate::flow::carry::grant::one_slot;
@@ -464,7 +465,7 @@ pub(crate) fn write_record_once(
     let FlowRecord::Event(candidate) = &event else {
         unreachable!("intend::event_record always builds an event")
     };
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
     let claim = records.iter().find_map(|(cid, existing)| match existing {
         FlowRecord::Commitment(commitment) if cid == &record.carry => {

@@ -28,6 +28,7 @@ mod habit_census;
 pub mod habits;
 pub mod intend;
 pub mod ledger;
+pub mod ledger_view;
 pub mod mapping;
 pub mod measures;
 pub mod memory;
@@ -711,11 +712,16 @@ fn crossing_after(
     args: &[String],
     verb: fn(&[String]) -> FlowResult<ExitCode>,
 ) -> FlowResult<ExitCode> {
+    // A preview writes nothing, so it crosses nothing (review of 592cddbc25, finding 6).
+    if args.iter().any(|arg| arg == "--dry-run") {
+        return verb(args);
+    }
+    let before = parse_global(args)
+        .ok()
+        .map(|(opts, _)| station_crossing::ledger_len(&opts.root));
     let result = verb(args);
-    if result.is_ok() {
-        if let Ok((opts, _)) = parse_global(args) {
-            station_crossing::after_verb(&opts.root);
-        }
+    if let (true, Some(before), Ok((opts, _))) = (result.is_ok(), before, parse_global(args)) {
+        station_crossing::after_verb(&opts.root, before);
     }
     result
 }
@@ -2691,31 +2697,23 @@ fn run_station_cross(opts: &GlobalOpts, rest: &[String]) -> FlowResult<ExitCode>
     let mode = match rest {
         [flag] if flag == "--check" => station_crossing::Mode::Check,
         [flag] if flag == "--repair" => station_crossing::Mode::Write,
-        [flag] if flag == "--backfill" => {
-            // The backfill runs once, in the incarnation pass; after it a second root would read
-            // contested on every sibling (§5).
-            let records = elohim_epr_rea::FlowStore::records(
-                &elohim_epr_rea::SidecarFlowStore::open(&opts.root)?,
-            )?;
-            if station_crossing::has_crossings(&records) {
-                return Err(FlowError::InvalidArguments(
-                    "--backfill is refused: this store already holds crossing events, and its \
-                     backfill ran in its incarnation pass; use --repair"
-                        .into(),
-                ));
-            }
-            station_crossing::Mode::Write
-        }
+        // The backfill runs once, in the incarnation pass; after it a second root would read
+        // contested on every sibling (§5). The pass refuses it under the store's lock.
+        [flag] if flag == "--backfill" => station_crossing::Mode::Backfill,
         _ => return Err(FlowError::InvalidArguments(USAGE.into())),
     };
+    // Every mode, a check too, is asked for authority before the store is opened: `--root` never
+    // carries it to another checkout (review of 592cddbc25, finding 3). A check needs no key.
     #[cfg(feature = "peer")]
     let device = {
-        if mode == station_crossing::Mode::Write {
-            station_crossing::served_store_authority(&opts.root)?;
+        station_crossing::served_store_authority(&opts.root)?;
+        if mode == station_crossing::Mode::Check {
+            String::new()
+        } else {
+            crate::device_key::DeviceKey::open()
+                .map_err(|e| FlowError::Unavailable(format!("this device's key: {e}")))?
+                .did_key()
         }
-        crate::device_key::DeviceKey::open()
-            .map_err(|e| FlowError::Unavailable(format!("this device's key: {e}")))?
-            .did_key()
     };
     #[cfg(not(feature = "peer"))]
     let device: String = {
@@ -2730,7 +2728,14 @@ fn run_station_cross(opts: &GlobalOpts, rest: &[String]) -> FlowResult<ExitCode>
         println!(
             "station crossings: incarnation {}{}; {} crossed, {} missing, {} appended, {} \
              backfilled, {} divergent",
-            repair.incarnation.as_deref().unwrap_or("none yet"),
+            repair
+                .incarnation
+                .as_deref()
+                .unwrap_or(if repair.unassessed {
+                    "none yet (backfill unassessed)"
+                } else {
+                    "none yet"
+                }),
             if repair.incarnated {
                 " (written now)"
             } else {

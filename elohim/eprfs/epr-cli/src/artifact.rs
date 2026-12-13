@@ -26,12 +26,13 @@
 //! System linkers enter only through a recorded selection; rustc's full identity accounts for
 //! its bundled linker. `put` checks the ELF linker witness before recording any build evidence.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use elohim_epr_rea::{AgentRef, SidecarFlowStore};
+use elohim_epr_rea::AgentRef;
 use eprfs_core::{
     BlobCid, DerivationBasis, DerivationKey, DerivationRecord, EprRef, KeyInput, MethodDescriptor,
     TreePath, View, Witness,
@@ -1580,7 +1581,7 @@ fn record_artifact(
     destinations::brit(repo)?;
     // Open and lock the flow log before content writes, then validate again under that lock.
     use elohim_epr_rea::FlowStore;
-    let flow = SidecarFlowStore::open(&flow_root).map_err(unrecorded)?;
+    let flow = LocalFlowStore::open(&flow_root).map_err(unrecorded)?;
     let mut transaction = flow.transaction().map_err(unrecorded)?;
     let previous = transaction.records().map_err(unrecorded)?;
     // Reach is derived from what was hashed into the key and the method, never from an argument

@@ -3789,3 +3789,61 @@ fn a_folded_envelope_citing_a_local_commitment_changes_no_local_reading() {
         .starts_with("station state is this device's ledger and what has folded from "));
     assert_ne!(after["scope"], LEDGER_SCOPE);
 }
+
+/// Review of 592cddbc25, finding 1: a folded envelope whose `resource` IS the accepted local
+/// commitment, carrying `supersedes:` without `purpose:acceptance`, changes no local reading. The
+/// station stays accepted, and the placement count, the backlog and the context reconciliation
+/// read exactly as before the fold.
+#[test]
+fn a_folded_envelope_on_an_accepted_commitment_leaves_acceptance_placement_and_backlog() {
+    use elohim_epr_cli::flow::station_crossing::{crossing_event, StationRecord};
+    let fx = Fixture::new();
+    fx.actor("agent:reviewer@claude-opus-5-5", REVIEW_SESSION);
+    let a = accepting(&fx, None, (REVIEW_SESSION, None));
+    fx.ok(&accept_args(A, &a));
+    assert_eq!(state_of(&fx, PLAN, A), "accepted");
+    let read = || {
+        (
+            fx.ok(&["flow", "context", PLAN, "--json"])["reconciliation"].clone(),
+            fx.ok(&["flow", "report", "placement", "--json"])["gaps"].clone(),
+            fx.ok(&["flow", "backlog", "--json"]),
+        )
+    };
+    let before = read();
+    assert!(!before.1.is_null(), "the placement report carries its gaps");
+    let commitment: cid::Cid = a.commitment.parse().unwrap();
+    let (intent, _) = stations::intent_for("push-gate-pays-once", "A").unwrap();
+    let record = StationRecord {
+        kind: "claim",
+        record: commitment,
+        commitment,
+        intent,
+        address: A.to_string(),
+        evidence: None,
+        verdict: None,
+        supersedes: Some(flow::body_cid("an older claim on the sibling")),
+        wording: None,
+        prose: None,
+        provider: AgentRef("agent:implementer@elsewhere".into()),
+        receiver: AgentRef("repo:fixture/stations".into()),
+        in_scope_of: flow::habits::habit_resource("push-gate-pays-once").unwrap(),
+        occurred_at: "2026-12-13T00:00:00Z".into(),
+    };
+    let mut event = crossing_event(&record, &flow::body_cid("a sibling store"), None);
+    assert_eq!(
+        event.resource, commitment,
+        "the envelope is on the commitment"
+    );
+    event
+        .classified_as
+        .push("via:did:key:z6MkSiblingDeviceForTheFixture".into());
+    SidecarFlowStore::open(&fx.root)
+        .unwrap()
+        .append(FlowRecord::Event(event))
+        .unwrap();
+    assert_eq!(state_of(&fx, PLAN, A), "accepted");
+    let after = read();
+    assert_eq!(before.0, after.0, "reconciliation moved");
+    assert_eq!(before.1, after.1, "the placement count moved");
+    assert_eq!(before.2, after.2, "the backlog moved");
+}

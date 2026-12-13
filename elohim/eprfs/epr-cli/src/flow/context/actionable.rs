@@ -538,6 +538,7 @@ impl WorkQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flow::ledger_view::LocalFlowStore;
     use crate::flow::reconciliation::{Assertion, CommitmentEvidence};
     fn assertion(gap: &str) -> Assertion {
         Assertion {
@@ -696,14 +697,13 @@ mod tests {
     fn context_preserves_owner_and_revised_source_never_reclaims_old_work() {
         use elohim_epr_rea::{
             AgentRef, Commitment, CommitmentState, FlowStore, Intent, ReaVerb, ResourceSpec,
-            SidecarFlowStore,
         };
         let dir = tempfile::tempdir().unwrap();
         let text = "- [ ] Deliver
 ";
         std::fs::write(dir.path().join("plan.md"), text).unwrap();
         let scope = crate::flow::body_cid(text);
-        let mut store = SidecarFlowStore::open(dir.path()).unwrap();
+        let mut store = LocalFlowStore::open(dir.path()).unwrap();
         let spec = ResourceSpec {
             classified_as: vec!["gap:open".into(), "plan#1".into()],
             quantity: None,

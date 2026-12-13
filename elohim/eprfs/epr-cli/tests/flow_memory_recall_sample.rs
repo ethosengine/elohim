@@ -604,3 +604,73 @@ fn the_contract_declares_the_rule_sample_reads_reached_by() {
         "the declaration moved the contract to v23"
     );
 }
+
+/// Review of 592cddbc25, finding 2: `judge` judges only a journey `sample` recorded. A folded
+/// crossing envelope (transport) and a local event that is no sample are both refused, and neither
+/// writes a verdict or a fold.
+#[test]
+fn judge_refuses_any_event_that_is_not_a_recall_sample() {
+    use elohim_epr_rea::{AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb};
+    let dir = common::repo_with_bank();
+    let event = |slots: Vec<String>| FlowEvent {
+        action: ReaVerb::Cite,
+        provider: AgentRef("agent:implementer@elsewhere".into()),
+        receiver: AgentRef("repo:fixture".into()),
+        resource: elohim_epr_cli::flow::body_cid("a commitment"),
+        quantity: Magnitude::Count {
+            value: 1.0,
+            unit: "station-record".into(),
+        },
+        process: None,
+        in_scope_of: elohim_epr_cli::flow::body_cid("a scope"),
+        fulfills: vec![],
+        satisfies: vec![],
+        occurred_at: "2026-12-13T00:00:00Z".into(),
+        classified_as: slots,
+    };
+    let folded = FlowRecord::Event(event(vec![
+        "station:record".into(),
+        "bafy-intent".into(),
+        "measure:station-record@1".into(),
+        "via:did:key:z6MkSiblingDeviceForTheFixture".into(),
+    ]));
+    let local = FlowRecord::Event(event(vec!["run:note".into()]));
+    let mut store = elohim_epr_rea::SidecarFlowStore::open(dir.path()).unwrap();
+    let cids = [
+        store.append(folded).unwrap().to_string(),
+        store.append(local).unwrap().to_string(),
+    ];
+    let ledger = dir.path().join(".eprfs/status/flows.jsonl");
+    let length = std::fs::metadata(&ledger).unwrap().len();
+    for (at, cid) in cids.iter().enumerate() {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_epr"))
+            .env_remove("ELOHIM_SESSION_ID")
+            .env("EPR_PROC_ROOT", dir.path().join("no-proc"))
+            .args(["flow", "memory", "recall", "judge"])
+            .args(["--event", cid])
+            .args(["--as", "agent:seat@claude-opus-5"])
+            .args(["--mistaken", "1"])
+            .args(["--reason", "not a journey"])
+            .args(["--root", &dir.path().to_string_lossy()])
+            .output()
+            .expect("epr runs");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_ne!(out.status.code(), Some(0), "{text}");
+        // The envelope is not in the local view at all; the local event is no sample.
+        let expected = if at == 0 {
+            "does not name a recorded FlowEvent"
+        } else {
+            "does not name a recall sample"
+        };
+        assert!(text.contains(expected), "{text}");
+        assert_eq!(
+            std::fs::metadata(&ledger).unwrap().len(),
+            length,
+            "nothing was written: {text}"
+        );
+    }
+}

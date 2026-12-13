@@ -88,6 +88,7 @@
 //!   three weeks or three years depending on a divisor the type no longer holds. It is printed
 //!   with its basis attached and never reaches [`equilibrium_verdict`].
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
@@ -97,8 +98,8 @@ use cid::Cid;
 pub use elohim_epr::measure::Period;
 use elohim_epr_rea::{
     atom_cid, stock_over_window_within, AgentRef, AlgedonicKind, Commitment, CommitmentState,
-    FlowEvent, FlowRecord, FlowStore, Magnitude, PinnedRef, ReaVerb, SidecarFlowStore, Stock,
-    StockError, Window, Within,
+    FlowEvent, FlowRecord, FlowStore, Magnitude, PinnedRef, ReaVerb, Stock, StockError, Window,
+    Within,
 };
 use serde::Serialize;
 
@@ -1014,8 +1015,8 @@ fn refusal_line(reason: &RefusalReason) -> String {
 /// Read-only end to end: opens the sidecar, reads `records()`, folds, returns. Nothing is
 /// appended, so this is safe to run against a shared worktree while other work is in flight.
 pub fn stocks(root: &Path, window: &Window, names: &[StockName]) -> FlowResult<StocksOutcome> {
-    let store = SidecarFlowStore::open(root)?;
-    let records = super::station_crossing::local_records(store.records()?);
+    let store = LocalFlowStore::open(root)?;
+    let records = store.records()?;
     let labels = load_labels(root);
 
     let mut reports = Vec::with_capacity(names.len());

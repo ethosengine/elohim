@@ -11,13 +11,12 @@
 //! its only bound there is content deduplication: the same (verdict, kind, outcome, method, run)
 //! from this device is written once.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use cid::Cid;
-use elohim_epr_rea::{
-    AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb, SidecarFlowStore,
-};
+use elohim_epr_rea::{AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb};
 use serde::Serialize;
 
 use super::measures::{self, MeasureRef, Registry};
@@ -303,7 +302,7 @@ pub fn enrich(root: &Path, request: &EnrichmentRequest<'_>) -> FlowResult<Enrich
     // Target selection and tuple lookup use the store's shared read. The exclusive transaction is
     // acquired only for the append, so a large fold never blocks unrelated readers while it is
     // being scanned.
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
     store.append(record)?;
     Ok(receipt(true, cid, verdict, kind, outcome, &fields, device))
 }
@@ -333,8 +332,8 @@ fn resolve_target_with_records(
         ))
     })?;
     let device = device_key.did_key();
-    let store = SidecarFlowStore::open(root)?;
-    let records = super::station_crossing::local_records(store.records()?);
+    let store = LocalFlowStore::open(root)?;
+    let records = store.records()?;
     let admits = |writer: &str| {
         crate::actor::standing_here(root).is_some_and(|standing| {
             standing.device == device

@@ -1,3 +1,4 @@
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Read;
@@ -6,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use cid::Cid;
 use elohim_epr_rea::{
     atom_cid, parse_agent_ref, parse_participant_ref, FlowRecord, FlowStore, ParticipantRef,
-    SidecarFlowStore, ROOT_COLLECTIVE_DECLARATION,
+    ROOT_COLLECTIVE_DECLARATION,
 };
 use eprfs_agent::memory::{
     agent_role, Affiliation, AffiliationStanding, Collective, Contribution, Feedback, FileRef,
@@ -26,6 +27,13 @@ const DECLARATION_TAIL: &str = ".epr-meta/collective.json";
 /// How deep a chain of child collectives may nest before the walk is refused.
 const MAX_NESTING: usize = 8;
 const MAX_BYTES: usize = 262144;
+/// The local read budget of one native sidecar, in bytes (32 MiB).
+const LOCAL_READ_BUDGET: u64 = 33554432;
+/// The physical ceiling of the flow ledger, local records and transport together (128 MiB): a file
+/// over it is refused before any of it is read, so the local count never reads an unbounded file.
+const FLOWS_READ_CEILING: u64 = 4 * LOCAL_READ_BUDGET;
+/// The flow ledger, relative to the repository root.
+const FLOWS_LOG: &str = ".eprfs/status/flows.jsonl";
 const MAX_FILES: usize = 32;
 
 #[derive(Clone)]
@@ -572,6 +580,7 @@ pub struct Reader {
     bytes: usize,
     records: Option<Vec<(Cid, FlowRecord)>>,
     sidecar_bytes: u64,
+    transport_bytes: u64,
 }
 
 impl Reader {
@@ -582,6 +591,7 @@ impl Reader {
             bytes: 0,
             records: None,
             sidecar_bytes: 0,
+            transport_bytes: 0,
         })
     }
 
@@ -659,18 +669,44 @@ impl Reader {
 
     pub fn sidecar(&self, path: &str) -> FlowResult<()> {
         let full = self.path(path)?;
-        if std::fs::metadata(full)?.len() > 33554432 {
+        if std::fs::metadata(full)?.len() > LOCAL_READ_BUDGET {
             return Err(refused("native sidecar exceeds 32MiB local read budget"));
         }
         Ok(())
     }
 
+    /// Bound the flow ledger by its local records only (review of 592cddbc25, finding 11):
+    /// crossing envelopes folded from a sibling are transport, reported beside the local bytes and
+    /// never counted against the 32 MiB local read budget.
+    pub fn flows_budget(&mut self) -> FlowResult<()> {
+        let (local, transport) = self.check_flows_budget()?;
+        self.sidecar_bytes = local;
+        self.transport_bytes = transport;
+        Ok(())
+    }
+
+    /// The local and transport bytes of the flow ledger, refused when the local bytes exceed the
+    /// budget (see [`Self::flows_budget`]).
+    pub fn check_flows_budget(&self) -> FlowResult<(u64, u64)> {
+        let full = self.path(FLOWS_LOG)?;
+        if std::fs::metadata(&full).map_or(0, |m| m.len()) > FLOWS_READ_CEILING {
+            return Err(refused(
+                "native flow sidecar exceeds its 128MiB read ceiling, before its local records \
+                 are counted",
+            ));
+        }
+        let (local, transport) = crate::flow::ledger_view::local_text(&self.root)?
+            .map_or((0, 0), |text| (text.local_bytes(), text.transport_bytes));
+        if local > LOCAL_READ_BUDGET {
+            return Err(refused("local flow ledger exceeds 32MiB local read budget"));
+        }
+        Ok((local, transport))
+    }
+
     pub fn records(&mut self) -> FlowResult<&[(Cid, FlowRecord)]> {
         if self.records.is_none() {
-            self.sidecar(".eprfs/status/flows.jsonl")?;
-            self.sidecar_bytes =
-                std::fs::metadata(self.root.join(".eprfs/status/flows.jsonl"))?.len();
-            self.records = Some(SidecarFlowStore::open(&self.root)?.records()?);
+            self.flows_budget()?;
+            self.records = Some(LocalFlowStore::open(&self.root)?.records()?);
         }
         Ok(self.records.as_deref().unwrap_or(&[]))
     }
@@ -1209,7 +1245,7 @@ impl Reader {
     }
 
     pub fn usage(&self) -> Value {
-        json!({"sourceFiles":self.files.len(),"sourceBytes":self.bytes,"nativeSidecarBytes":self.sidecar_bytes,
+        json!({"sourceFiles":self.files.len(),"sourceBytes":self.bytes,"nativeSidecarBytes":self.sidecar_bytes,"transportSidecarBytes":self.transport_bytes,
             "accounting":"Unique input bytes; write-boundary fingerprint reread and existing native sidecar evaluation are additional bounded work."})
     }
 }

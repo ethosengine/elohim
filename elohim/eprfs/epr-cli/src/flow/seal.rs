@@ -3,9 +3,10 @@
 //! `reseal` supersedes this file's stale outgoing cite-seal edges, `hold` records a
 //! declared deviation. All timestamps are git-derived — never a wall-clock read.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::path::{Path, PathBuf};
 
-use elohim_epr_rea::{DepEdge, EdgeStatus, FlowRecord, FlowStore, Governor, SidecarFlowStore};
+use elohim_epr_rea::{DepEdge, EdgeStatus, FlowRecord, FlowStore, Governor};
 use serde::Serialize;
 
 use super::edges::{edge_verdict, governor_label, EdgeIndex, Verdict};
@@ -203,7 +204,7 @@ pub fn reseal(
 ) -> FlowResult<Vec<SealOutcome>> {
     let from = rel_under(root, file)?;
     let on_rel = on.map(|target| rel_under(root, target)).transpose()?;
-    let store = SidecarFlowStore::open(root)?;
+    let store = LocalFlowStore::open(root)?;
     let index = EdgeIndex::build(root, &store)?;
 
     // Candidate slots: this file's outgoing sidecar cite-seal edges (skip governed/held/doc).
@@ -324,12 +325,12 @@ pub fn hold(
 }
 
 fn append_edge(root: &Path, action: &str, edge: DepEdge) -> FlowResult<SealOutcome> {
-    let mut store = SidecarFlowStore::open(root)?;
+    let mut store = LocalFlowStore::open(root)?;
     append_edge_to(&mut store, action, edge)
 }
 
 fn append_edge_to(
-    store: &mut SidecarFlowStore,
+    store: &mut LocalFlowStore,
     action: &str,
     edge: DepEdge,
 ) -> FlowResult<SealOutcome> {

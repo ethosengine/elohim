@@ -28,12 +28,12 @@
 //! the SAME tree appends nothing and reports `appended: false`, and that check runs BEFORE the
 //! duplicate refusal so an idempotent re-run is never mistaken for a second claimant.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::path::{Path, PathBuf};
 
 use cid::Cid;
 use elohim_epr_rea::{
     AgentRef, Commitment, CommitmentState, FlowRecord, FlowStore, Intent, ReaVerb, ResourceSpec,
-    SidecarFlowStore,
 };
 use serde::Serialize;
 
@@ -208,8 +208,8 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
         (None, None) => None,
     };
 
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
-    let records = super::station_crossing::local_records(store.records()?);
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
+    let records = store.records()?;
     let (intent_cid, intent) = match &station {
         Some(station) => station.intent()?,
         None => resolve_intent(root, on, &records)?,

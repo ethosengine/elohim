@@ -146,7 +146,7 @@ pub use serve_decision::{
     GATE_REACH_SLOT, GATE_ROW_SLOT, LADDER_UNBUILT, REACH_LEVELS, REACH_SLOT,
 };
 pub use serves::{ArtifactServeList, CARRIER_AUDIENCE_PREFIX, STEWARD_AUDIENCE};
-pub use shape::{is_shaped_only, ShapeRegistry, ShapeValidator, SHAPED_ONLY};
+pub use shape::{designated_shape, is_shaped_only, ShapeRegistry, ShapeValidator, SHAPED_ONLY};
 pub use steward_scope::{
     Settlement, StewardScope, DEFAULT_CONFIRM_WAIT_S, DEFAULT_FENCE_MARGIN_S, DEFAULT_MAX_SKEW_S,
 };

@@ -11,6 +11,7 @@
 //! `observation-gap`, so it is visibly inert rather than silently live. A matching pin still
 //! applies no effect in this slice (slice 9 turns effects on).
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -247,14 +248,14 @@ fn classifier(f: &Flags, ctx: &Ctx) -> Classifier {
 /// unreadable, never silently the older approval.
 fn pinned_cid(root: &Path, is_steward: &dyn Fn(&str) -> bool) -> Pin {
     use chrono::DateTime;
-    use elohim_epr_rea::{FlowStore, SidecarFlowStore};
+    use elohim_epr_rea::FlowStore;
 
     use crate::flow::read::{is_note, note_view};
 
     if !root.join(".eprfs/status/flows.jsonl").exists() {
         return Pin::None;
     }
-    let records = match SidecarFlowStore::open(root).and_then(|s| s.records()) {
+    let records = match LocalFlowStore::open(root).and_then(|s| s.records()) {
         Ok(r) => r,
         Err(e) => return Pin::Unreadable(e.to_string()),
     };
@@ -308,14 +309,14 @@ fn pinned_cid(root: &Path, is_steward: &dyn Fn(&str) -> bool) -> Pin {
 /// by their note CID. The reason JSON must carry `purpose: "dialogue-stasis-away"` and a parsable
 /// RFC 3339 `expiresAt`; a ruling missing either is not away. A reference not in this list is not away: unverifiable absence is never granted.
 fn away_rulings(root: &Path, is_steward: &dyn Fn(&str) -> bool) -> Vec<AwayRuling> {
-    use elohim_epr_rea::{FlowStore, SidecarFlowStore};
+    use elohim_epr_rea::FlowStore;
 
     use crate::flow::read::{is_note, note_view};
 
     if !root.join(".eprfs/status/flows.jsonl").exists() {
         return Vec::new();
     }
-    let Ok(records) = SidecarFlowStore::open(root).and_then(|s| s.records()) else {
+    let Ok(records) = LocalFlowStore::open(root).and_then(|s| s.records()) else {
         return Vec::new();
     };
     records
@@ -1227,7 +1228,7 @@ mod tests {
     // ---- slice 6: policy loader, pin check and live refusal ---------------------------------
 
     use elohim_epr_rea::{
-        atom_cid, AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb, SidecarFlowStore,
+        atom_cid, AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb,
     };
 
     /// The default policy, as the committed file spells it.
@@ -1309,7 +1310,7 @@ mod tests {
             ],
             occurred_at: at.into(),
         };
-        SidecarFlowStore::open(dir)
+        LocalFlowStore::open(dir)
             .unwrap()
             .append(FlowRecord::Event(event))
             .unwrap()

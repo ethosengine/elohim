@@ -56,7 +56,43 @@ struct Fixture {
     acceptance: String,
     source: String,
     target: String,
+    promise: cid::Cid,
 }
+/// A sibling's crossing envelope as it folds here, on `promise` itself: a superseding claim, whose
+/// `resource` is the commitment and which carries `supersedes:` without `purpose:acceptance`
+/// (review of 592cddbc25, finding 1).
+fn folded_envelope(promise: cid::Cid) -> FlowRecord {
+    use elohim_epr_cli::flow::station_crossing::{crossing_event, StationRecord};
+    let (intent, _) = flow::stations::intent_for("push-gate-pays-once", "A").unwrap();
+    let record = StationRecord {
+        kind: "claim",
+        record: promise,
+        commitment: promise,
+        intent,
+        address: "push-gate-pays-once/A".into(),
+        evidence: None,
+        verdict: None,
+        supersedes: Some(flow::body_cid("an older claim on the sibling")),
+        wording: None,
+        prose: None,
+        provider: AgentRef("agent:implementer@elsewhere".into()),
+        receiver: AgentRef("repo:fixture/standalone".into()),
+        in_scope_of: flow::body_cid("The intended feature"),
+        occurred_at: "2026-12-13T00:00:00Z".into(),
+    };
+    let mut event = crossing_event(&record, &flow::body_cid("a sibling store"), None);
+    assert_eq!(event.resource, promise);
+    event
+        .classified_as
+        .push("via:did:key:z6MkSiblingDeviceForTheFixture".into());
+    FlowRecord::Event(event)
+}
+
+/// The sidecar line a fold appends for `record`.
+fn sidecar_line(record: &FlowRecord) -> String {
+    serde_json::json!({"cid": record.cid().unwrap().to_string(), "record": record}).to_string()
+}
+
 fn evaluator_bin() -> String {
     std::env::var("EPR_INTEGRATION_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_epr").into())
 }
@@ -207,6 +243,8 @@ fn fixture(mode: &str) -> Fixture {
         "Exercised actual integration",
     )
     .unwrap();
+    let fold_line = sidecar_line(&folded_envelope(promise));
+    assert!(!fold_line.contains('\''), "the line is quoted for sh");
     let gate: Vec<String> = match mode {
         "disable-hooks" => vec![
             "git".into(),
@@ -215,6 +253,12 @@ fn fixture(mode: &str) -> Fixture {
             "/dev/null".into(),
         ],
         "fail" => vec!["git".into(), "diff".into(), "--invalid-gate-option".into()],
+        // A sibling's envelope folds while the gates run, before the locked re-read.
+        "fold-during-gate" => vec![
+            "sh".into(),
+            "-c".into(),
+            format!("printf '%s\\n' '{fold_line}' >> .eprfs/status/flows.jsonl"),
+        ],
         "timeout" => vec!["sleep".into(), "30".into()],
         "source-moved" => vec![
             "git".into(),
@@ -288,6 +332,7 @@ fn fixture(mode: &str) -> Fixture {
         acceptance,
         source,
         target,
+        promise,
     }
 }
 
@@ -312,6 +357,39 @@ fn accepted_integration_moves_only_target_and_replay_refuses() {
         !f.run().status.success(),
         "old approval cannot replay onto changed target"
     );
+}
+
+/// Review of 592cddbc25, finding 1: a folded crossing envelope whose `resource` is the accepted
+/// commitment and which carries `supersedes:` is transport, never local evidence. Folded before
+/// integration it leaves the first read accepting; folded during the gates it leaves the read under
+/// the final lock unchanged; either way the target moves.
+#[test]
+fn a_folded_envelope_on_the_accepted_commitment_moves_neither_integration_read() {
+    let before = fixture("pass");
+    let mut store = SidecarFlowStore::open(before.dir.path()).unwrap();
+    store.append(folded_envelope(before.promise)).unwrap();
+    let result = before.run();
+    assert!(
+        result.status.success(),
+        "the first read: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(before.target(), before.source);
+
+    let during = fixture("fold-during-gate");
+    let ledger = during.dir.path().join(".eprfs/status/flows.jsonl");
+    let length = fs::metadata(&ledger).unwrap().len();
+    let result = during.run();
+    assert!(
+        result.status.success(),
+        "the locked re-read: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        fs::metadata(&ledger).unwrap().len() > length,
+        "the gate folded the envelope"
+    );
+    assert_eq!(during.target(), during.source);
 }
 
 #[test]

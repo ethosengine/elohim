@@ -5,6 +5,7 @@
 //! `raise` event.  Verification copies that local event into the crossing `intent` event; landing,
 //! withdrawal and dismissal are later observations of the same resource.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,7 +14,7 @@ use chrono::{SecondsFormat, Utc};
 use cid::Cid;
 use elohim_epr_rea::{
     AgentRef, FlowEvent, FlowRecord, FlowStore, Intent, Magnitude, MemoryFlowStore, ReaVerb,
-    ResourceSpec, SidecarFlowStore,
+    ResourceSpec,
 };
 use serde::Serialize;
 
@@ -320,7 +321,7 @@ pub fn intend(root: &Path, request: &IntendRequest<'_>) -> FlowResult<IntendOutc
         ));
     }
 
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
     let common = EventCommon {
         provider: &provider,

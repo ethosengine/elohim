@@ -1,11 +1,10 @@
 //! Custody queries and local divergence observations over the existing Produce flow.
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 
-use elohim_epr_rea::{
-    AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb, SidecarFlowStore,
-};
+use elohim_epr_rea::{AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb};
 use eprfs_core::BlobCid;
 use eprfs_peer::{family_variants, fold_holders, HolderSelection, Requires, SiblingRecord};
 
@@ -408,7 +407,7 @@ pub(super) fn record_divergence(
     }
     let local_error =
         |e: elohim_epr_rea::FabricError| ArtifactError::Gap(format!("fetch gap: local-store: {e}"));
-    let store = SidecarFlowStore::open(root).map_err(local_error)?;
+    let store = LocalFlowStore::open(root).map_err(local_error)?;
     // Serialize the check and append: simultaneous fetches cannot duplicate the observation.
     let mut flow = store.transaction().map_err(local_error)?;
     let key_slot = format!("env:key={key}");
@@ -497,7 +496,7 @@ mod tests {
                 });
             }
         });
-        let store = SidecarFlowStore::open(root.path()).unwrap();
+        let store = LocalFlowStore::open(root.path()).unwrap();
         assert_eq!(store.events().unwrap().len(), 1);
         // A genuinely new output set is new evidence, even for the same chosen output/key.
         let mut changed = chosen.clone();

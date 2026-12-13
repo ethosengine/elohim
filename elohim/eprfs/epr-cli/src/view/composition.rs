@@ -383,8 +383,9 @@ pub(super) fn project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flow::ledger_view::LocalFlowStore;
     use elohim_epr_rea::{
-        Commitment, CommitmentState, FlowRecord, FlowStore, ReaVerb, ResourceSpec, SidecarFlowStore,
+        Commitment, CommitmentState, FlowRecord, FlowStore, ReaVerb, ResourceSpec,
     };
     #[test]
     fn evidence_appearing_after_child_capture_refuses_the_composition() {
@@ -392,7 +393,7 @@ mod tests {
         let root = dir.path();
         let subject = "---\nid: task\nstatus: open\n---\nTask body\n";
         std::fs::write(root.join("task.md"), subject).unwrap();
-        let mut store = SidecarFlowStore::open(root).unwrap();
+        let mut store = LocalFlowStore::open(root).unwrap();
         store
             .append(FlowRecord::Commitment(Commitment {
                 action: ReaVerb::Produce,

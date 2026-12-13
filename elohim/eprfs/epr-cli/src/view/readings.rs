@@ -68,7 +68,7 @@ impl<'a> Inputs<'a> {
                         .flows
                         .entry(name.clone())
                         .or_default()
-                        .extend(elohim_epr_rea::decode_flow_records(text).map_err(invalid)?),
+                        .extend(crate::flow::ledger_view::decode(text).map_err(invalid)?),
                     ArtifactReader::Actors => {
                         for (cid, record) in
                             elohim_epr_rea::decode_actor_records(text).map_err(invalid)?

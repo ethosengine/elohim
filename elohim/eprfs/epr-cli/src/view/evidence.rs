@@ -58,7 +58,7 @@ pub(super) fn capture(
         }
         for path in &files[binding] {
             records.extend(
-                elohim_epr_rea::decode_flow_records(
+                crate::flow::ledger_view::decode(
                     std::str::from_utf8(&capture.bytes[path]).map_err(invalid)?,
                 )
                 .map_err(invalid)?,

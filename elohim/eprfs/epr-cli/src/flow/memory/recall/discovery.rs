@@ -1307,6 +1307,47 @@ fn read_bootstrap_input(
     Ok(Some(data))
 }
 
+/// The flow ledger's local lines as a bootstrap input (review of 592cddbc25, finding 11): crossing
+/// envelopes folded from a sibling are transport and never part of the input digest or its
+/// budget, so a fold leaves this projection's inputs unchanged.
+fn read_bootstrap_flows(
+    root: &Path,
+    contract: &Contract,
+    usage: &mut Value,
+    omissions: &mut Vec<String>,
+) -> FlowResult<Option<Vec<u8>>> {
+    if confine_under(root, &root.join(FLOWS_REL)).is_err() {
+        omissions.push(format!(
+            "{FLOWS_REL} escapes the repository; omitted from projection inputs"
+        ));
+        return Ok(None);
+    }
+    let text = match crate::flow::ledger_view::local_text(root) {
+        Ok(Some(text)) => text,
+        Ok(None) => {
+            omissions.push(format!(
+                "{FLOWS_REL} is absent; omitted from projection inputs"
+            ));
+            return Ok(None);
+        }
+        Err(error) => {
+            omissions.push(format!(
+                "{FLOWS_REL} could not be read as a ledger ({error}); omitted from projection inputs"
+            ));
+            return Ok(None);
+        }
+    };
+    let data = text.text.into_bytes();
+    if data.len() > contract.limit_usize("habit_register_bytes") {
+        omissions.push(format!(
+            "{FLOWS_REL} exceeds its declared budget; omitted from projection inputs"
+        ));
+        return Ok(None);
+    }
+    add_usage(usage, &json!({"flows_register_bytes": data.len()}));
+    Ok(Some(data))
+}
+
 /// `genesis/manifests/habits.yaml`, fail-closed (fix round 1, finding 2): unlike
 /// [`read_bootstrap_input`], there is no "proceed without it" for the register itself — an absent,
 /// unreadable, or over-budget register REFUSES the whole `open`, naming the path and the fault, so
@@ -1593,14 +1634,7 @@ pub(super) fn bootstrap_projection(
     })?;
     inputs.push(json!({"path": HABITS_REL, "cid": BlobCid::compute_raw(&habits_data).to_string()}));
 
-    if let Some(data) = read_bootstrap_input(
-        root,
-        contract,
-        FLOWS_REL,
-        "flows_register_bytes",
-        usage,
-        &mut omissions,
-    )? {
+    if let Some(data) = read_bootstrap_flows(root, contract, usage, &mut omissions)? {
         inputs.push(json!({"path": FLOWS_REL, "cid": BlobCid::compute_raw(&data).to_string()}));
     }
 

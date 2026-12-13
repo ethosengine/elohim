@@ -25,6 +25,7 @@
 //! Lane reports never enter as live state: a lane's result becomes a reading when it is recorded
 //! in the atom with its run id as evidence.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -35,8 +36,7 @@ use elohim_epr::measure::{ClaimKind, Confidence, Interval, MeasureKind, Period, 
 use elohim_epr_rea::{
     atom_cid, compose, coverage_time, level_evidence, recurring_return, AgentRef,
     AlgedonicEvidence, Bound, Commitment, CommitmentState, Composed, Composition, FlowEvent,
-    FlowRecord, FlowStore, Magnitude, Part, PinnedRef, ReaVerb, ResourceSpec, SidecarFlowStore,
-    Window,
+    FlowRecord, FlowStore, Magnitude, Part, PinnedRef, ReaVerb, ResourceSpec, Window,
 };
 use serde::Serialize;
 use serde_yaml::Value;
@@ -1401,7 +1401,7 @@ pub fn spend(
     };
     let record = FlowRecord::Event(event);
     let record_cid = record.cid()?;
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
     let appended = !store.records()?.iter().any(|(cid, _)| *cid == record_cid);
     if appended {
         store.append(record)?;

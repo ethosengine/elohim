@@ -53,12 +53,12 @@
 //! `--as`: substituting the author for an identity the caller explicitly named would mint a
 //! record asserting that someone else spoke.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::path::{Path, PathBuf};
 
 use cid::Cid;
 use elohim_epr_rea::{
     parse_acting_participant, AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb,
-    SidecarFlowStore,
 };
 use serde::Serialize;
 
@@ -1158,8 +1158,8 @@ fn note_with_claim_guard_with_runner(
     } else {
         None
     };
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
-    let records = super::station_crossing::local_records(store.records()?);
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
+    let records = store.records()?;
     // The repository-root subject is admitted on the STRUCTURED arm only. Scoping it to
     // `observation.is_some()` is what keeps every prose note's address exactly where it is: a
     // `.`-targeted prose note has always been an `UnknownResource` refusal, and quietly making it
@@ -2718,7 +2718,7 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.actor.as_deref(), Some("agent:investigator@fixture"));
         assert_eq!(outcome.actor_claim, Some(original.0.to_string()));
-        let records = SidecarFlowStore::open(root).unwrap().records().unwrap();
+        let records = LocalFlowStore::open(root).unwrap().records().unwrap();
         let FlowRecord::Event(event) = &records[0].1 else {
             panic!("event expected")
         };
@@ -2736,11 +2736,7 @@ mod tests {
         )
         .is_err());
         assert_eq!(
-            SidecarFlowStore::open(root)
-                .unwrap()
-                .records()
-                .unwrap()
-                .len(),
+            LocalFlowStore::open(root).unwrap().records().unwrap().len(),
             1
         );
     }

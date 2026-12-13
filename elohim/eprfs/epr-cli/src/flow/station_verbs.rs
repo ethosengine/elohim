@@ -51,11 +51,12 @@
 //!   have swallowed the station as prose), and `add` refuses a newline or another control
 //!   character in any of its options.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use cid::Cid;
-use elohim_epr_rea::{FlowRecord, FlowStore, SidecarFlowStore};
+use elohim_epr_rea::{FlowRecord, FlowStore};
 use serde::Serialize;
 
 use super::station_files::LineClass;
@@ -1269,8 +1270,7 @@ pub fn seal(
         .iter()
         .filter(|s| habits.contains(&s.habit) && s.declaration.is_some())
         .collect();
-    let records =
-        super::station_crossing::local_records(SidecarFlowStore::open(ledger_root)?.records()?);
+    let records = LocalFlowStore::open(ledger_root)?.records()?;
     let mut out = SealOutcome {
         plan: plan.to_string(),
         rows: Vec::new(),

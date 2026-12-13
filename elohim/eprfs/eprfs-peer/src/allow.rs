@@ -137,12 +137,17 @@ impl CrossingAllowList {
     {
         self.crosses.remove(measure);
         self.legacy_refused.remove(measure);
+        // A reserved measure is checked only by its designated validator: another registered
+        // shape named for it leaves it without one, so none of it crosses.
+        let designated = crate::shape::designated_shape(measure).is_none_or(|d| d == shape);
         self.shaped.insert(
             measure.to_string(),
             ShapedMeasure {
                 kinds: kinds.into_iter().map(Into::into).collect(),
                 shape: shape.to_string(),
-                validator: self.registry.get(shape).cloned(),
+                validator: designated
+                    .then(|| self.registry.get(shape).cloned())
+                    .flatten(),
             },
         );
         self

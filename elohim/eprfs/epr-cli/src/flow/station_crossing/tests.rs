@@ -2,7 +2,7 @@
 //! the one repair pass with its incarnation and backfill, the serve statement and its cache, and
 //! how a receiver reads crossed chains. Every store here is a scratch repository.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 
@@ -129,6 +129,9 @@ fn append(root: &Path, record: FlowRecord) -> Cid {
 fn records(root: &Path) -> Vec<(Cid, FlowRecord)> {
     SidecarFlowStore::open(root).unwrap().records().unwrap()
 }
+
+/// A declared-at commit as an incarnation marker carries it (40 hex).
+const COMMIT_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 fn repair(root: &Path, mode: Mode, declared: &[&str]) -> Repair {
     let declared: BTreeSet<String> = declared.iter().map(|s| s.to_string()).collect();
@@ -335,7 +338,14 @@ fn the_repair_pass_is_idempotent_and_derives_identical_bytes() {
 #[test]
 fn a_check_writes_nothing_and_counts_what_is_missing() {
     let b = checkout();
-    assert_eq!(repair(b.path(), Mode::Check, &[]), Repair::default());
+    // An absent store reads unassessed: nothing is missing yet, and nothing was judged.
+    assert_eq!(
+        repair(b.path(), Mode::Check, &[]),
+        Repair {
+            unassessed: true,
+            ..Repair::default()
+        }
+    );
     assert!(!b.path().join(".eprfs/status/flows.jsonl").exists());
     repair(b.path(), Mode::Write, &[]);
     five_kinds(b.path(), "approved");
@@ -410,7 +420,7 @@ fn an_interrupted_incarnation_pass_repaired_picks_the_same_backfill() {
         AgentRef(REPO.into()),
         scope(),
         "2026-12-13T09:30:00Z",
-        "commit-a",
+        COMMIT_A,
         [1u8; 16],
     )
     .unwrap();
@@ -427,11 +437,7 @@ fn an_interrupted_incarnation_pass_repaired_picks_the_same_backfill() {
         || unreachable!("no second incarnation"),
     )
     .unwrap();
-    assert_eq!(
-        asked,
-        vec!["commit-a"],
-        "judged against the recorded commit"
-    );
+    assert_eq!(asked, vec![COMMIT_A], "judged against the recorded commit");
     assert_eq!(
         (done.backfill, done.appended, done.incarnated),
         (1, 1, false)
@@ -520,7 +526,11 @@ struct Read {
 }
 
 fn read(records: &[(Cid, FlowRecord)], cache: &BindingCache, admitted: bool) -> Vec<Read> {
-    let declared: BTreeSet<String> = ["h/a".to_string(), "h/b".to_string()].into();
+    let declared: BTreeMap<String, String> = [
+        ("h/a".to_string(), String::new()),
+        ("h/b".to_string(), String::new()),
+    ]
+    .into();
     readings_with(records, &declared, cache, &|_| admitted, Some(REPO))
         .into_iter()
         .map(|r| Read {
@@ -573,7 +583,7 @@ fn a_standing_claim_reads_claimed_on_and_is_not_actionable() {
     });
     let readings = readings_with(
         &records,
-        &["h/a".to_string()].into(),
+        &[("h/a".to_string(), String::new())].into(),
         &cache,
         &|_| true,
         Some(REPO),
@@ -733,4 +743,164 @@ fn a_gap_holds_the_prefix_and_a_fork_reads_contested() {
     let readings = read(&records, &cache, true);
     assert_eq!(readings[0].lines, vec![format!("contested on {device}")]);
     assert!(!readings[0].claimed, "a fork withdraws what it had shown");
+}
+
+// --- review of 592cddbc25: the Phase B fixes ------------------------------------------------------
+
+/// Finding 3: `--root` never carries authority to another checkout. The invoking checkout is
+/// compared before the head table is even read.
+#[cfg(feature = "peer")]
+#[test]
+fn authority_refuses_a_root_other_than_the_invoking_checkout() {
+    let a = checkout();
+    let b = checkout();
+    let peer_dir = tempfile::tempdir().unwrap();
+    let here = std::fs::canonicalize(a.path()).unwrap();
+    let error = served_store_authority_in(peer_dir.path(), Some(&here), b.path())
+        .expect_err("another checkout");
+    assert!(
+        error.to_string().contains("names another checkout"),
+        "{error}"
+    );
+    let error = served_store_authority_in(peer_dir.path(), None, b.path())
+        .expect_err("outside any checkout");
+    assert!(
+        error.to_string().contains("outside any checkout"),
+        "{error}"
+    );
+    // The invoking checkout itself passes that step, and is refused only for the served store.
+    let error = served_store_authority_in(peer_dir.path(), Some(&here), a.path())
+        .expect_err("no served store recorded");
+    assert!(error.to_string().contains("no served store"), "{error}");
+}
+
+/// Finding 5: the served-store set is kept per repository and steward chain, grows only, is
+/// replaced whole, and an unreadable set is never read as empty.
+#[test]
+fn the_served_store_set_is_per_repository_and_chain_and_never_read_as_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        record_served_store(dir.path(), "repo:one", "root", "s1").unwrap(),
+        vec!["s1".to_string()]
+    );
+    // Switching the served repository signs only its own stores.
+    assert_eq!(
+        record_served_store(dir.path(), "repo:two", "root", "s2").unwrap(),
+        vec!["s2".to_string()]
+    );
+    assert_eq!(
+        record_served_store(dir.path(), "repo:one", "another-root", "s3").unwrap(),
+        vec!["s3".to_string()]
+    );
+    assert_eq!(
+        record_served_store(dir.path(), "repo:one", "root", "s4").unwrap(),
+        vec!["s1".to_string(), "s4".to_string()]
+    );
+    assert_eq!(
+        record_served_store(dir.path(), "repo:one", "root", "s1").unwrap(),
+        vec!["s1".to_string(), "s4".to_string()],
+        "an incarnation already listed is not added twice"
+    );
+    let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(
+        leftovers,
+        vec![SERVED_STORES.to_string()],
+        "no temporary file is left"
+    );
+    std::fs::write(dir.path().join(SERVED_STORES), b"[\"s1\"").unwrap();
+    assert!(record_served_store(dir.path(), "repo:one", "root", "s5").is_err());
+    assert_eq!(
+        std::fs::read(dir.path().join(SERVED_STORES)).unwrap(),
+        b"[\"s1\"",
+        "an unreadable set is left as it was"
+    );
+}
+
+/// Finding 7: a source record a restored ledger repeats crosses once, and its station's chain
+/// stays whole.
+#[test]
+fn a_repeated_source_record_crosses_once() {
+    let b = incarnated();
+    let c = claim("h/a", "2026-12-13T10:00:00Z", None);
+    let first = append(b.path(), c.clone());
+    let second = append(b.path(), c);
+    assert_eq!(first, second, "the same record twice");
+    append(b.path(), fulfil(&first, "2026-12-13T10:01:00Z"));
+    let done = repair(b.path(), Mode::Write, &[]);
+    assert_eq!(done.appended, 2, "{done:?}");
+    assert_eq!(envelopes(b.path()).len(), 2);
+    let again = repair(b.path(), Mode::Write, &[]);
+    assert_eq!((again.appended, again.divergent), (0, 0), "{again:?}");
+}
+
+/// Finding 8: one store's chain served by two admitted devices reads as one lineage, its copies of
+/// one origin envelope one record.
+#[test]
+fn copies_served_by_two_devices_read_as_one_lineage() {
+    let b = incarnated();
+    append(b.path(), claim("h/a", "2026-12-13T10:00:00Z", None));
+    let done = repair(b.path(), Mode::Write, &[]);
+    let store = done.incarnation.unwrap();
+    let a = checkout();
+    let mut records = Vec::new();
+    for name in ["b1", "b2"] {
+        let key = device_key(b.path(), name);
+        let did = key.did_key();
+        let signed = statement(&key, REPO, vec![store.clone()]);
+        cache_statement(a.path(), &did, 1, "r1", &signed.to_bytes(), None).unwrap();
+        records.extend(folded(b.path(), &did));
+    }
+    let cache = BindingCache::load(a.path());
+    let readings = read(&records, &cache, true);
+    assert_eq!(readings.len(), 1, "one lineage");
+    assert!(readings[0].bound && readings[0].claimed);
+    assert!(
+        readings[0].lines[0].starts_with("served by 2 devices"),
+        "{:?}",
+        readings[0].lines
+    );
+}
+
+/// Finding 10: the byte bound is on the origin's bytes, so an envelope just under it still reads
+/// after a receiver appends `via:`; and a claim against other wording does not take the station.
+#[test]
+fn the_bound_is_on_origin_bytes_and_other_wording_does_not_take_the_station() {
+    let b = incarnated();
+    append(b.path(), claim("h/a", "2026-12-13T10:00:00Z", None));
+    repair(b.path(), Mode::Write, &[]);
+    let (_, mut origin) = envelopes(b.path()).remove(0);
+    while serde_json::to_vec(&origin).unwrap().len() < MAX_EVENT_BYTES - 8 {
+        origin.occurred_at.push('0');
+    }
+    let mut folded = origin.clone();
+    folded
+        .classified_as
+        .push("via:did:key:z6MkSiblingDeviceForTheFixture".into());
+    assert!(serde_json::to_vec(&folded).unwrap().len() > MAX_EVENT_BYTES);
+    assert_eq!(validate(&folded), Ok(()));
+
+    let (records, cache, _) = crossed(|b| {
+        let (intent, _) = intent_for("h", "a").unwrap();
+        let mut c = claim("h/a", "2026-12-13T10:00:00Z", None);
+        if let FlowRecord::Commitment(commitment) = &mut c {
+            commitment
+                .resource_spec
+                .classified_as
+                .push(format!("{}sealed-elsewhere", stations::WORDING_SLOT));
+            assert!(commitment.satisfies.contains(&intent));
+        }
+        append(b, c);
+    });
+    let declared: BTreeMap<String, String> =
+        [("h/a".to_string(), "current-here".to_string())].into();
+    let readings = readings_with(&records, &declared, &cache, &|_| true, Some(REPO));
+    assert!(readings[0].bound);
+    assert!(!readings[0].claimed, "{:?}", readings[0].lines);
+    assert!(readings[0]
+        .lines
+        .iter()
+        .any(|l| l.contains("against other wording")));
 }

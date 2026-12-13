@@ -3,13 +3,14 @@
 //! (spec §4, §5). Deterministic + idempotent: identity is the canonical body CID and all
 //! timestamps come from git — never `now()`.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use cid::Cid;
 use elohim_epr_rea::{
     atom_cid, AgentRef, Bound, Commitment, CommitmentState, FlowEvent, FlowRecord, FlowStore,
-    Intent, Magnitude, PinnedRef, Process, ProcessSpec, ReaVerb, ResourceSpec, SidecarFlowStore,
+    Intent, Magnitude, PinnedRef, Process, ProcessSpec, ReaVerb, ResourceSpec,
 };
 use eprfs_core::BlobCid;
 use serde::{Deserialize, Serialize};
@@ -163,7 +164,7 @@ pub fn project(root: &Path, recipes: &Path) -> FlowResult<ProjectSummary> {
     derive_backlog(root, &mut deriv)?;
 
     // Dedupe against the existing sidecar, then append the new records.
-    let sidecar = SidecarFlowStore::open(root)?;
+    let sidecar = LocalFlowStore::open(root)?;
     let mut store = sidecar.transaction()?;
     let recorded = store.records()?;
     let existing: HashSet<Cid> = recorded.iter().map(|(cid, _)| *cid).collect();

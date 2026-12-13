@@ -5,6 +5,7 @@
 //! Verification is read-only by default. Only the explicit `--void-on-failure` path consumes a
 //! failed result to append the observation, feedback, and crossing void.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
@@ -12,8 +13,7 @@ use std::process::ExitCode;
 use chrono::{DateTime, SecondsFormat, Utc};
 use cid::Cid;
 use elohim_epr_rea::{
-    decode_flow_records, AgentRef, Commitment, CommitmentState, FlowRecord, FlowStore, ReaVerb,
-    ResourceSpec, SidecarFlowStore,
+    AgentRef, Commitment, CommitmentState, FlowRecord, FlowStore, ReaVerb, ResourceSpec,
 };
 use serde::Serialize;
 
@@ -96,7 +96,7 @@ pub(crate) fn write_commitment_once(root: &Path, clause: &GrantClause) -> FlowRe
         bound: None,
     });
     let commitment_cid = commitment.cid()?;
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
     if let Some((existing, _)) = commitments_for_clause_in(&records, &clause.cid).first() {
         return Err(FlowError::InvalidArguments(format!(
@@ -186,7 +186,7 @@ pub(crate) fn write_void_once(
         .steward
         .clone()
         .unwrap_or_else(|| runner.to_string());
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
     if grant_is_voided(&records, &commitment) {
         return Ok(false);
@@ -1052,7 +1052,7 @@ pub(crate) fn read_records(root: &Path) -> FlowResult<Vec<(Cid, FlowRecord)>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(source) => return Err(FlowError::Read { path, source }),
     };
-    Ok(decode_flow_records(&text)?)
+    Ok(crate::flow::ledger_view::decode(&text)?)
 }
 
 fn clause_identity(status: &GrantClauseStatus) -> Option<&GrantClause> {

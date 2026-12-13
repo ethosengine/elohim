@@ -19,13 +19,12 @@
 //! `berth.channel.crosses` allow-list in `pool-policy.json` names
 //! (`eprfs_peer::CrossingAllowList::admits`, which `epr peer serve` applies when it projects the
 //! channel), and [`USE_MEASURE`] is not among them.
+use crate::flow::ledger_view::LocalFlowStore;
 use std::{io::Read, path::Path};
 
 use chrono::{SecondsFormat, Utc};
 use cid::Cid;
-use elohim_epr_rea::{
-    AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb, SidecarFlowStore,
-};
+use elohim_epr_rea::{AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb};
 use serde::Deserialize;
 
 use crate::{
@@ -270,7 +269,7 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
     });
     // Deliberately no existence check: each call is one draw.
     let cid = event.cid()?;
-    SidecarFlowStore::open(root)?.transaction()?.append(event)?;
+    LocalFlowStore::open(root)?.transaction()?.append(event)?;
     Ok(cid)
 }
 

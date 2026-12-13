@@ -1,20 +1,20 @@
 //! Feedback proposes on the existing flow plane; execution admission stays with the launcher.
 use super::{required, Result};
+use crate::flow::ledger_view::LocalFlowStore;
 use cid::Cid;
 use elohim_epr_rea::{
     feedback::{experiences, Feedback, Policy, Response},
     feedback_store::FeedbackStore,
     AgentRef, Commitment, CommitmentState, FlowRecord, FlowStore, Intent, ReaVerb, ResourceSpec,
-    SidecarFlowStore,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
 pub(super) fn check_commitment(root: &Path, cid: &Cid) -> Result<Commitment> {
-    if !SidecarFlowStore::probe(root)? {
+    if !LocalFlowStore::probe(root)? {
         return Err("waiting: no existing development commitments".into());
     }
-    SidecarFlowStore::open(root)?
+    LocalFlowStore::open(root)?
         .commitments()?
         .into_iter()
         .find(|(id, _)| id == cid)
@@ -34,7 +34,7 @@ pub(super) fn propose(
     let cid: Cid = required(options, "id")?.parse()?;
     let actor = required(options, "as")?;
     let objective = required(options, "objective")?;
-    let flows = SidecarFlowStore::open(root)?;
+    let flows = LocalFlowStore::open(root)?;
     let mut tx = flows.transaction()?;
     let entries = tx.feedback_records(policy.clone())?;
     if !entries
@@ -80,8 +80,8 @@ pub(super) fn triage(
         .map(String::as_str)
         .unwrap_or("report")))?;
     let entries = store.read()?;
-    let flows = if SidecarFlowStore::probe(root)? {
-        SidecarFlowStore::open(root)?.records()?
+    let flows = if LocalFlowStore::probe(root)? {
+        LocalFlowStore::open(root)?.records()?
     } else {
         vec![]
     };

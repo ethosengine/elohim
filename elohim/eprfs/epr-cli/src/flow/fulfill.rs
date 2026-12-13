@@ -47,14 +47,13 @@
 //! re-examining the atom-CID dedupe — the state-machine already advanced. `--dry-run` runs the
 //! full matching pass and skips only the append.
 
+use crate::flow::ledger_view::{LocalFlowStore, LocalFlowTransaction};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use cid::Cid;
-use elohim_epr_rea::store::SidecarFlowTransaction;
 use elohim_epr_rea::{
     AgentRef, CommitmentState, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb,
-    SidecarFlowStore,
 };
 use serde::{Deserialize, Serialize};
 
@@ -193,8 +192,8 @@ pub fn fulfill(
     })?;
     let report: SprintReport = serde_json::from_str(&text)?;
 
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
-    let records = super::station_crossing::local_records(store.records()?);
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
+    let records = store.records()?;
 
     // Index open scenario commitments: `classified_as == ["a2o:scenario-green", <path>]`,
     // state Active. `classified_as[1]` is the repo-relative feature-file path
@@ -579,8 +578,8 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
     let status = gate_status(request.status)?;
     let named = named_identity(request.actor.as_ref.as_deref())?;
 
-    let mut store = SidecarFlowStore::open(root)?.transaction()?;
-    let records = super::station_crossing::local_records(store.records()?);
+    let mut store = LocalFlowStore::open(root)?.transaction()?;
+    let records = store.records()?;
     let (commit_cid, commitment) = resolve_commitment(root, on, &records)?;
     // The one station join (P2c ruling 1), read from the commitment and never from whether its
     // intent record is present (P2b ruling 3). A label that disagrees with `satisfies` is
@@ -989,7 +988,7 @@ fn retry_command(
 fn tick_station_line(
     root: &Path,
     address: &str,
-    ledger: &SidecarFlowTransaction,
+    ledger: &LocalFlowTransaction,
     before_rename: &mut dyn FnMut(),
 ) -> Result<String, String> {
     let declared = super::stations::declared(root);
@@ -1064,7 +1063,7 @@ fn tick_file(
     habit: &str,
     name: &str,
     every: bool,
-    _ledger: &SidecarFlowTransaction,
+    _ledger: &LocalFlowTransaction,
     before_rename: &mut dyn FnMut(),
 ) -> Result<String, String> {
     let tick = |text: &str| -> Result<(Vec<usize>, Option<String>), String> {
@@ -1334,8 +1333,8 @@ mod tests {
     }
 
     /// The flow ledger's transaction on `root`: the lock a tick is held under.
-    fn ledger(root: &Path) -> SidecarFlowTransaction {
-        SidecarFlowStore::open(root).unwrap().transaction().unwrap()
+    fn ledger(root: &Path) -> LocalFlowTransaction {
+        LocalFlowStore::open(root).unwrap().transaction().unwrap()
     }
 
     /// P2b ruling 5: the line is found on the bytes as they stand at the rename, so a reorder

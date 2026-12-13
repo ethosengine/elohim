@@ -24,6 +24,7 @@
 //! is derived, as the station design derives neither of two lines that declare one name, and the
 //! reader reports it. `CLUSTERS.md` is the directory's map (its `.epr-meta`) and not an item.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -428,11 +429,11 @@ fn tally(items: &[Reading]) -> (BTreeMap<String, usize>, BTreeMap<String, usize>
 
 /// The ledger's records, without creating a ledger that is absent (a read verb writes nothing).
 fn ledger_records(root: &Path) -> (Option<Vec<(Cid, elohim_epr_rea::FlowRecord)>>, String) {
-    use elohim_epr_rea::{FlowStore, SidecarFlowStore};
+    use elohim_epr_rea::FlowStore;
     if !root.join(".eprfs/status/flows.jsonl").exists() {
         return (Some(Vec::new()), "absent".to_string());
     }
-    match SidecarFlowStore::open(root).and_then(|s| s.records()) {
+    match LocalFlowStore::open(root).and_then(|s| s.records()) {
         Ok(r) => (Some(r), "read".to_string()),
         Err(e) => (None, format!("unreadable: {e}")),
     }

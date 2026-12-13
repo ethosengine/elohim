@@ -22,6 +22,15 @@ pub fn is_shaped_only(measure: &str) -> bool {
     SHAPED_ONLY.contains(&measure)
 }
 
+/// The one validator a [`SHAPED_ONLY`] measure may be checked by: the shape of its own name. A
+/// policy naming any other registered shape for it admits none of it.
+pub fn designated_shape(measure: &str) -> Option<&'static str> {
+    SHAPED_ONLY
+        .iter()
+        .copied()
+        .find(|reserved| *reserved == measure)
+}
+
 /// One shape's validator: `Ok` when the event holds the closed schema, else why not.
 pub type ShapeValidator = dyn Fn(&FlowEvent) -> Result<(), String> + Send + Sync;
 

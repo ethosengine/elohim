@@ -35,13 +35,14 @@
 //! times out or prints something other than the declared JSON writes NOTHING and reports
 //! `refused`: a crashed detector is not a measured zero.
 
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use elohim_epr_rea::{FlowRecord, FlowStore, SidecarFlowStore};
+use elohim_epr_rea::{FlowRecord, FlowStore};
 use serde::{Deserialize, Serialize};
 
 use super::measures::{DeclaredProbe, Emits, MeasureRef, ProbeKind, Registry};
@@ -169,7 +170,7 @@ pub fn rulings(root: &Path) -> FlowResult<BTreeMap<(String, String), Ruling>> {
     if !root.join(".eprfs/status/flows.jsonl").exists() {
         return Ok(out);
     }
-    let records = SidecarFlowStore::open(root)?.records()?;
+    let records = LocalFlowStore::open(root)?.records()?;
     for (seq, (cid, record)) in records.into_iter().enumerate() {
         let FlowRecord::Event(event) = record else {
             continue;

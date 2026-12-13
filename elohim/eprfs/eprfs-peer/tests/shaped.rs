@@ -87,6 +87,25 @@ fn a_shaped_measure_crosses_only_with_its_validator_registered_and_held() {
     assert!(!allow.admits(&folded));
 }
 
+/// Review of 592cddbc25: a reserved measure is checked only by its designated validator. A policy
+/// naming another registered shape for it admits none of it, even an event that shape accepts.
+#[test]
+fn a_reserved_measure_takes_only_its_designated_validator() {
+    let shapes = registry().with("lenient@1", |_: &FlowEvent| Ok(()));
+    let policy = serde_json::json!({"berth": {"channel": {"shaped": {
+        STATION: {"kinds": ["claim"], "shape": "lenient@1"}
+    }}}});
+    let allow = CrossingAllowList::from_policy(&policy, &shapes).expect("policy");
+    assert!(!allow.admits(&station_event("claim", true)));
+    assert!(!allow.admits(&station_event("claim", false)));
+    assert_eq!(
+        allow.missing_shapes(),
+        vec![(STATION.to_string(), "lenient@1".to_string())]
+    );
+    assert_eq!(eprfs_peer::designated_shape(STATION), Some(STATION));
+    assert_eq!(eprfs_peer::designated_shape("dev-berth-events@1"), None);
+}
+
 #[test]
 fn a_malformed_shaped_section_is_a_policy_error() {
     for bad in [

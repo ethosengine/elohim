@@ -1,10 +1,11 @@
 //! Read-only, edge-paged concern projection over the existing merged native graph.
 //! Drift is a reason to investigate, never a substantive conflict or permission to reseal.
+use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
-use elohim_epr_rea::{Governor, MemoryFlowStore, SidecarFlowStore};
+use elohim_epr_rea::{Governor, MemoryFlowStore};
 use serde::Serialize;
 
 use super::edges::{self, EdgeIndex, EdgePlane, SealForm, Verdict};
@@ -112,9 +113,9 @@ pub fn concerns_with(
     let scope = if scope.is_empty() { ".".into() } else { scope };
     let sidecar_present = root.join(".eprfs/status/flows.jsonl").exists();
     let index = if sidecar_present {
-        EdgeIndex::build(&root, &SidecarFlowStore::open(&root)?)?
+        EdgeIndex::build(&root, &LocalFlowStore::open(&root)?)?
     } else {
-        // SidecarFlowStore::open initializes a missing store. A concern read must not.
+        // LocalFlowStore::open initializes a missing store. A concern read must not.
         EdgeIndex::build(&root, &MemoryFlowStore::default())?
     };
     let mut omissions = vec![
@@ -382,7 +383,7 @@ pub fn corrections(root: &Path, since: Option<&str>) -> FlowResult<Corrections> 
     let mut issues = Vec::new();
     let sidecar = root.join(".eprfs/status/flows.jsonl");
     let records = if sidecar.exists() {
-        SidecarFlowStore::open(root)?.records()?
+        LocalFlowStore::open(root)?.records()?
     } else {
         // Asking a question must not create a store.
         issues.push("correction ledger is missing".to_string());

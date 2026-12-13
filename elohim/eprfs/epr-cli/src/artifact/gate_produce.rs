@@ -1,13 +1,12 @@
 //! Record one native named-suite output as a Produce on the existing gate verdict channel.
 //! Brit verifies both local notes. The signed result tree contains the exact result.json
 //! bytes that cross with the record, so the consumer can check the output independently.
+use crate::flow::ledger_view::LocalFlowStore;
 use std::{io::Read, path::Path};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use cid::Cid;
-use elohim_epr_rea::{
-    AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb, SidecarFlowStore,
-};
+use elohim_epr_rea::{AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb};
 use eprfs_core::{
     encode_tree, BlobCid, DerivationBasis, DerivationRecord, KeyInput, TreeEntry, TreeEntryKind,
     TreeLimits, TreeNode, Witness,
@@ -160,7 +159,7 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
     super::crossing_fits(&event).map_err(invalid)?;
     // Every field is derived from immutable inputs. Retrying the same receipt has the same CID.
     let cid = event.cid()?;
-    let mut transaction = SidecarFlowStore::open(root)?.transaction()?;
+    let mut transaction = LocalFlowStore::open(root)?.transaction()?;
     if !transaction
         .records()?
         .iter()

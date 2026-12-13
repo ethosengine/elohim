@@ -20,7 +20,7 @@ mod actionable;
 use std::path::Path;
 
 use cid::Cid;
-use elohim_epr_rea::{CommitmentState, FlowRecord, FlowStore, SidecarFlowStore};
+use elohim_epr_rea::{CommitmentState, FlowRecord, FlowStore};
 use serde::Serialize;
 
 use super::read::{commitment_latest_event, notes_across, NoteSource, NoteView};
@@ -169,7 +169,7 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
         Ok(agent) => (Some(agent.0), None),
         Err(error) => (None, Some(error.to_string())),
     };
-    let store = SidecarFlowStore::open(root)?;
+    let store = super::ledger_view::open_raw_for_crossing(root)?;
     // Envelopes are read only by the crossing readings; every other section reads the local
     // ledger (station-records-cross design §3).
     let all_records = store.records()?;
