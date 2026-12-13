@@ -1,0 +1,610 @@
+//! Whether `epr device supervise` starts ark in a delegated systemd user scope, and the watch
+//! that proves the pid it records is ark.
+//!
+//! A scope gives ark a cgroup of its own that the bounding driver can delegate to its children.
+//! It is taken only when it cannot shorten ark's life: a user scope belongs to the user manager,
+//! which stops at logout unless the user lingers. So the scope is taken when linger is on for
+//! this user, or when this supervise already runs under the user manager (its own cgroup is
+//! under `user@<uid>.service`, so a plain ark would end at logout anyway). Otherwise ark starts
+//! plainly, where supervise runs.
+//!
+//! Every input the decision reads is a field of [`Host`], so tests choose them and never read
+//! this device's linger state or cgroup.
+
+use std::{
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// `systemd-run`'s arguments for ark's scope, before `--description`.
+pub(super) const SCOPE_ARGS: [&str; 5] = ["--user", "--scope", "--quiet", "-p", "Delegate=yes"];
+/// How long `systemd-run` may take to answer the probe, or to exec ark.
+pub(super) const SCOPE_WAIT: Duration = Duration::from_secs(5);
+/// How long ark itself must stay up, counted from the moment the recorded pid is ark.
+pub(super) const START_WATCH: Duration = Duration::from_millis(1500);
+/// The only places `systemd-run` is taken from; never `PATH`.
+pub(super) const SYSTEMD_RUN_PATHS: [&str; 3] = [
+    "/usr/bin/systemd-run",
+    "/bin/systemd-run",
+    "/run/current-system/sw/bin/systemd-run",
+];
+/// Where systemd records that a user lingers (one empty file per user name).
+const LINGER_DIR: &str = "/var/lib/systemd/linger";
+
+/// What decides whether ark gets a scope.
+pub(super) struct Host {
+    /// `XDG_RUNTIME_DIR`, where the user manager's private socket lives.
+    pub(super) runtime_dir: Option<OsString>,
+    /// The linger directory ([`LINGER_DIR`] on a real host).
+    pub(super) linger_dir: PathBuf,
+    /// This user's name, the file linger is recorded under.
+    pub(super) user: Option<String>,
+    pub(super) uid: u32,
+    /// This process's cgroup v2 path (the `0::` line of `/proc/self/cgroup`).
+    pub(super) own_cgroup: Option<String>,
+    /// The candidates for `systemd-run`, in order ([`SYSTEMD_RUN_PATHS`] on a real host).
+    pub(super) systemd_run_paths: Vec<PathBuf>,
+}
+
+impl Host {
+    /// This process, as it runs.
+    pub(super) fn here() -> Self {
+        // SAFETY: getuid cannot fail and touches no memory.
+        let uid = unsafe { libc::getuid() };
+        Self {
+            runtime_dir: std::env::var_os("XDG_RUNTIME_DIR"),
+            linger_dir: PathBuf::from(LINGER_DIR),
+            user: user_name(uid),
+            uid,
+            own_cgroup: fs::read_to_string("/proc/self/cgroup")
+                .ok()
+                .and_then(|text| {
+                    text.lines()
+                        .find_map(|line| line.strip_prefix("0::"))
+                        .map(str::to_owned)
+                }),
+            systemd_run_paths: SYSTEMD_RUN_PATHS.iter().map(PathBuf::from).collect(),
+        }
+    }
+}
+
+/// A delegated scope ark can be started in: `<systemd_run> <args…> <ark> run …`.
+#[derive(Debug, Clone)]
+pub(super) struct Scope {
+    pub(super) systemd_run: PathBuf,
+    /// Everything between `systemd-run` and ark ([`SCOPE_ARGS`], the description, `--`).
+    pub(super) args: Vec<OsString>,
+}
+
+/// The scope ark can be started in, or why it starts plainly (one line).
+///
+/// Detection is a stat of the user manager's private socket, `$XDG_RUNTIME_DIR/systemd/private`:
+/// one syscall that cannot hang, and absent where there is no user manager. Then the lifetime
+/// rule (module docs), then `systemd-run` from [`Host::systemd_run_paths`] alone, then one bounded
+/// `systemd-run … -- true` ([`SCOPE_WAIT`], killed on expiry), so a manager that refuses
+/// delegation is found here, not mistaken for ark dying at once.
+pub(super) fn delegated_scope(host: &Host, description: &str) -> Result<Scope, String> {
+    let runtime = host
+        .runtime_dir
+        .as_ref()
+        .filter(|dir| !dir.is_empty())
+        .ok_or("XDG_RUNTIME_DIR is unset, so no systemd user manager is reachable")?;
+    let socket = Path::new(runtime).join("systemd/private");
+    let is_socket = fs::metadata(&socket).is_ok_and(|meta| {
+        use std::os::unix::fs::FileTypeExt;
+        meta.file_type().is_socket()
+    });
+    if !is_socket {
+        return Err(format!(
+            "no systemd user manager: {} is not a socket",
+            socket.display()
+        ));
+    }
+    outlives_logout(host)?;
+    let systemd_run = host
+        .systemd_run_paths
+        .iter()
+        .find(|path| executable(path))
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "no systemd-run at {}",
+                host.systemd_run_paths
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })?;
+    probe_scope(&systemd_run)?;
+    let mut args: Vec<OsString> = SCOPE_ARGS.iter().map(OsString::from).collect();
+    args.extend(["--description".into(), description.into(), "--".into()]);
+    Ok(Scope { systemd_run, args })
+}
+
+/// Whether a user scope lives as long as a plain ark would: linger is on for this user, or this
+/// process already runs under the user manager.
+pub(super) fn outlives_logout(host: &Host) -> Result<(), String> {
+    let lingers = host
+        .user
+        .as_ref()
+        .is_some_and(|user| host.linger_dir.join(user).exists());
+    let manager = format!("/user@{}.service/", host.uid);
+    let under_manager = host
+        .own_cgroup
+        .as_ref()
+        .is_some_and(|cgroup| cgroup.contains(&manager));
+    if lingers || under_manager {
+        return Ok(());
+    }
+    Err(
+        "the user manager stops at logout (no linger), and this supervise does not run under it, \
+         so a scope would end ark at logout"
+            .into(),
+    )
+}
+
+/// One `systemd-run --user --scope -p Delegate=yes -- true`, bounded by [`SCOPE_WAIT`].
+fn probe_scope(systemd_run: &Path) -> Result<(), String> {
+    let mut probe = Command::new(systemd_run)
+        .args(SCOPE_ARGS)
+        .args(["--", "true"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{}: {e}", systemd_run.display()))?;
+    let deadline = Instant::now() + SCOPE_WAIT;
+    loop {
+        if let Some(status) = probe.try_wait().map_err(|e| e.to_string())? {
+            if status.success() {
+                return Ok(());
+            }
+            let mut said = String::new();
+            if let Some(mut stderr) = probe.stderr.take() {
+                use std::io::Read;
+                let _ = stderr.read_to_string(&mut said);
+            }
+            return Err(format!(
+                "systemd-run refused a delegated scope ({status}): {}",
+                said.lines().next().unwrap_or("").trim()
+            ));
+        }
+        if Instant::now() >= deadline {
+            let _ = probe.kill();
+            let _ = probe.wait();
+            return Err(format!(
+                "systemd-run did not answer within {}s",
+                SCOPE_WAIT.as_secs()
+            ));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// What the start watch saw of a freshly spawned ark.
+#[derive(Debug)]
+pub(super) enum Watched {
+    /// The recorded pid runs the verified ark, and stayed up a full [`START_WATCH`] from the
+    /// moment it was ark.
+    Running,
+    /// Under a scope, the pid never ran ark: `systemd-run` refused the scope and exited, or never
+    /// exec'd ark within [`SCOPE_WAIT`] and was stopped. The caller starts ark plainly.
+    ScopeFailed(String),
+}
+
+/// Watch a fresh spawn of `ark`, plainly or under `systemd_run`.
+///
+/// "This is ark" is decided positively: `/proc/<pid>/exe` is `ark`, the verified binary this
+/// start was given. Under a scope the pid is `systemd-run` until it has asked the user manager
+/// for the scope and exec'd ark in the same process; [`START_WATCH`] is counted from the moment
+/// the pid is ark, so ark always gets a full watch however long `systemd-run` took. A pid that
+/// exits is read before it is reaped: its `/proc/<pid>/stat` name (the executed file's name,
+/// kept by the zombie) says whether `systemd-run` exited before ark ran (the scope failed) or
+/// ark exec'd and died within one poll (ark failed, and is not retried plainly).
+pub(super) fn watch_start(
+    child: &mut Child,
+    systemd_run: Option<&Path>,
+    ark: &Path,
+    log_path: &Path,
+) -> Result<Watched, String> {
+    let pid = child.id();
+    let began = Instant::now();
+    let mut ark_since: Option<Instant> = None;
+    loop {
+        if ark_since.is_none() && runs_binary(pid, ark) {
+            ark_since = Some(Instant::now());
+        }
+        if let Some(name) = exited_as(pid) {
+            let status = child.wait().map_err(|e| e.to_string())?;
+            let words = |lines| super::tail(log_path, lines);
+            let ark_died = |how: &str| {
+                Err(format!(
+                    "REFUSED: ark {how} ({status}); its last words:\n{}",
+                    words(8)
+                ))
+            };
+            let Some(systemd_run) = systemd_run.filter(|_| ark_since.is_none()) else {
+                return ark_died("exited at once");
+            };
+            if name == comm_of(ark) && name != comm_of(systemd_run) {
+                return ark_died("exec'd under the scope and exited within one poll");
+            }
+            if name == comm_of(systemd_run) {
+                return Ok(Watched::ScopeFailed(format!(
+                    "systemd-run exited {status} before ark ran: {}",
+                    words(2).replace('\n', " | ")
+                )));
+            }
+            return Ok(Watched::ScopeFailed(format!(
+                "the scoped pid exited {status} as {name:?}, neither systemd-run nor ark: {}",
+                words(2).replace('\n', " | ")
+            )));
+        }
+        match ark_since {
+            Some(since) if since.elapsed() >= START_WATCH => return Ok(Watched::Running),
+            Some(_) => {}
+            None if systemd_run.is_none() => {
+                // A plain spawn returns after exec, so a live pid that is not ark is not ark.
+                stop_own_child(child);
+                return Err(format!(
+                    "REFUSED: pid {pid} does not run {}; nothing was recorded",
+                    ark.display()
+                ));
+            }
+            None if began.elapsed() >= SCOPE_WAIT => {
+                stop_own_child(child);
+                return Ok(Watched::ScopeFailed(format!(
+                    "systemd-run did not start ark within {}s and was stopped",
+                    SCOPE_WAIT.as_secs()
+                )));
+            }
+            None => {}
+        }
+        // Tight while the pid may still be systemd-run, so an ark that refuses at once is seen.
+        thread::sleep(Duration::from_millis(if ark_since.is_some() {
+            100
+        } else {
+            5
+        }));
+    }
+}
+
+/// SIGKILL and reap a child of this process (never anyone else's).
+fn stop_own_child(child: &mut Child) {
+    if let Ok(raw) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: plain integers; `child` is our own unreaped child, so its pid cannot have been
+        // recycled.
+        unsafe { libc::kill(raw, libc::SIGKILL) };
+    }
+    let _ = child.wait();
+}
+
+/// Whether `pid` executes `binary` now (`/proc/<pid>/exe`, against the binary's real path).
+pub(super) fn runs_binary(pid: u32, binary: &Path) -> bool {
+    let Ok(exe) = fs::read_link(format!("/proc/{pid}/exe")) else {
+        return false;
+    };
+    let want = fs::canonicalize(binary).unwrap_or_else(|_| binary.to_owned());
+    exe == want
+}
+
+/// For a child of this process that has exited and is not yet reaped, the name it exited as
+/// (`/proc/<pid>/stat` field 2); `None` while it runs. Never reaps.
+fn exited_as(pid: u32) -> Option<String> {
+    let id = libc::id_t::try_from(pid).ok()?;
+    // SAFETY: an all-zero siginfo_t is valid; waitid writes it and nothing else, and WNOWAIT
+    // leaves the child unreaped for `Child::wait`.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let waited = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            id,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    // SAFETY: si_pid is set by waitid for WEXITED; zero means nothing has exited.
+    if waited != 0 || unsafe { info.si_pid() } == 0 {
+        return None;
+    }
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let open = stat.find('(')?;
+    let close = stat.rfind(')')?;
+    stat.get(open + 1..close).map(str::to_owned)
+}
+
+/// The name the kernel gives a process executing `path` (its file name, at most 15 bytes).
+fn comm_of(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut end = name.len().min(15);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name[..end].to_owned()
+}
+
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+/// This uid's user name, from the password database.
+fn user_name(uid: u32) -> Option<String> {
+    let mut buf = vec![0 as libc::c_char; 4096];
+    // SAFETY: an all-zero passwd is valid; getpwuid_r fills it, pointing into `buf`.
+    let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: every pointer is to a live local of the stated size.
+    let rc = unsafe { libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr(), buf.len(), &mut found) };
+    if rc != 0 || found.is_null() || pwd.pw_name.is_null() {
+        return None;
+    }
+    // SAFETY: pw_name points into `buf`, NUL-terminated by getpwuid_r.
+    let name = unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) };
+    name.to_str().ok().map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host whose every input is a fixture: a runtime dir with a real socket where the user
+    /// manager's would be, a linger dir, user `steward` uid 4242, and `systemd-run` taken only
+    /// from `bin` (a copy of `/bin/true` there answers the probe).
+    struct Fixture {
+        _runtime: tempfile::TempDir,
+        _socket: std::os::unix::net::UnixListener,
+        linger: tempfile::TempDir,
+        bin: tempfile::TempDir,
+        host: Host,
+    }
+
+    const MANAGER: &str = "/user.slice/user-4242.slice/user@4242.service/app.slice/term.scope";
+    const SESSION: &str = "/user.slice/user-4242.slice/session-3.scope";
+
+    fn fixture(lingers: bool, under_manager: bool) -> Fixture {
+        let runtime = tempfile::tempdir().unwrap();
+        fs::create_dir(runtime.path().join("systemd")).unwrap();
+        let socket =
+            std::os::unix::net::UnixListener::bind(runtime.path().join("systemd/private")).unwrap();
+        let linger = tempfile::tempdir().unwrap();
+        if lingers {
+            fs::write(linger.path().join("steward"), b"").unwrap();
+        }
+        let bin = tempfile::tempdir().unwrap();
+        fs::copy("/bin/true", bin.path().join("systemd-run")).unwrap();
+        let host = Host {
+            runtime_dir: Some(runtime.path().as_os_str().to_owned()),
+            linger_dir: linger.path().to_owned(),
+            user: Some("steward".into()),
+            uid: 4242,
+            own_cgroup: Some(if under_manager { MANAGER } else { SESSION }.into()),
+            systemd_run_paths: vec![bin.path().join("systemd-run")],
+        };
+        Fixture {
+            _runtime: runtime,
+            _socket: socket,
+            linger,
+            bin,
+            host,
+        }
+    }
+
+    /// Rule A, all four ways: the scope is taken when linger is on or supervise already runs
+    /// under the user manager, and refused, in one line naming logout, when neither holds.
+    #[test]
+    fn a_scope_is_taken_only_when_it_cannot_shorten_arks_life() {
+        for (lingers, under_manager, taken) in [
+            (true, true, true),
+            (true, false, true),
+            (false, true, true),
+            (false, false, false),
+        ] {
+            let fixture = fixture(lingers, under_manager);
+            let decided = delegated_scope(&fixture.host, "ark for a test");
+            assert_eq!(
+                decided.is_ok(),
+                taken,
+                "linger {lingers} under manager {under_manager}: {decided:?}"
+            );
+            match decided {
+                Ok(scope) => {
+                    assert_eq!(scope.systemd_run, fixture.bin.path().join("systemd-run"));
+                    let args: Vec<_> = scope.args.iter().map(|a| a.to_str().unwrap()).collect();
+                    assert_eq!(&args[..SCOPE_ARGS.len()], SCOPE_ARGS);
+                    assert_eq!(
+                        &args[SCOPE_ARGS.len()..],
+                        ["--description", "ark for a test", "--"]
+                    );
+                }
+                Err(why) => {
+                    assert!(!why.contains('\n'), "{why}");
+                    assert!(
+                        why.contains("the user manager stops at logout (no linger)"),
+                        "{why}"
+                    );
+                }
+            }
+        }
+        // Another uid's manager is not this user's.
+        let mut other = fixture(false, true);
+        other.host.uid = 4243;
+        assert!(outlives_logout(&other.host).is_err());
+        // Linger is read under this user's name only.
+        let mut renamed = fixture(true, false);
+        renamed.host.user = Some("someone-else".into());
+        assert!(outlives_logout(&renamed.host).is_err());
+        assert!(renamed.linger.path().join("steward").exists());
+    }
+
+    #[test]
+    fn no_runtime_dir_means_no_scope_and_no_wait() {
+        let started = Instant::now();
+        for runtime_dir in [None, Some(OsString::new())] {
+            let mut fixture = fixture(true, true);
+            fixture.host.runtime_dir = runtime_dir;
+            let why = delegated_scope(&fixture.host, "d").unwrap_err();
+            assert!(why.contains("XDG_RUNTIME_DIR is unset"), "{why}");
+        }
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_runtime_dir_without_the_managers_socket_means_no_scope() {
+        let runtime = tempfile::tempdir().unwrap();
+        fs::create_dir(runtime.path().join("systemd")).unwrap();
+        // A plain file where the socket would be is not a manager.
+        fs::write(runtime.path().join("systemd/private"), b"").unwrap();
+        let mut fixture = fixture(true, true);
+        fixture.host.runtime_dir = Some(runtime.path().as_os_str().to_owned());
+        let why = delegated_scope(&fixture.host, "d").unwrap_err();
+        assert!(why.contains("is not a socket"), "{why}");
+    }
+
+    /// `systemd-run` comes from the fixed list alone: one on `PATH` (as the test process has) is
+    /// never taken, and none at the listed paths is a plain start.
+    #[test]
+    fn systemd_run_is_taken_only_from_the_fixed_paths() {
+        assert_eq!(
+            SYSTEMD_RUN_PATHS,
+            [
+                "/usr/bin/systemd-run",
+                "/bin/systemd-run",
+                "/run/current-system/sw/bin/systemd-run"
+            ]
+        );
+        let mut fixture = fixture(true, true);
+        let nowhere = fixture.bin.path().join("absent/systemd-run");
+        fixture.host.systemd_run_paths = vec![nowhere.clone()];
+        let why = delegated_scope(&fixture.host, "d").unwrap_err();
+        assert_eq!(why, format!("no systemd-run at {}", nowhere.display()));
+    }
+
+    #[test]
+    fn a_manager_that_refuses_delegation_is_named_by_the_probe() {
+        let mut fixture = fixture(true, true);
+        let refusing = fixture.bin.path().join("refusing/systemd-run");
+        fs::create_dir(refusing.parent().unwrap()).unwrap();
+        fs::write(
+            &refusing,
+            "#!/bin/sh\necho 'Failed to start transient scope unit: Access denied' >&2; exit 1\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&refusing, fs::Permissions::from_mode(0o755)).unwrap();
+        fixture.host.systemd_run_paths = vec![refusing];
+        let why = delegated_scope(&fixture.host, "d").unwrap_err();
+        assert!(why.contains("refused a delegated scope"), "{why}");
+        assert!(why.contains("Access denied"), "{why}");
+    }
+
+    #[test]
+    fn a_systemd_run_that_never_answers_the_probe_is_stopped_at_the_bound() {
+        let mut fixture = fixture(true, true);
+        // A copy of sleep: it takes `--user` as an error, so a copy of sh stops itself instead.
+        let silent = fixture.bin.path().join("silent/systemd-run");
+        fs::create_dir(silent.parent().unwrap()).unwrap();
+        fs::write(&silent, "#!/bin/sh\nkill -STOP $$\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&silent, fs::Permissions::from_mode(0o755)).unwrap();
+        fixture.host.systemd_run_paths = vec![silent];
+        let started = Instant::now();
+        let why = delegated_scope(&fixture.host, "d").unwrap_err();
+        assert!(why.contains("did not answer within 5s"), "{why}");
+        assert!(started.elapsed() < SCOPE_WAIT + Duration::from_secs(3));
+    }
+
+    /// Spawn a copy of `/bin/sh` named `name` running `body`, and wait until it has exited
+    /// (a zombie, not reaped), so the watch's first look finds it gone.
+    fn exited_child(dir: &Path, name: &str, body: &str) -> (Child, PathBuf) {
+        let path = dir.join(name);
+        fs::copy("/bin/sh", &path).unwrap();
+        let child = Command::new(&path).args(["-c", body]).spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let state = fs::read_to_string(format!("/proc/{}/stat", child.id())).unwrap();
+            if state
+                .rsplit(") ")
+                .next()
+                .is_some_and(|rest| rest.starts_with('Z'))
+            {
+                return (child, path);
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The exited pid's name says which failed: `systemd-run` exiting before ark ran fails the
+    /// scope (and ark is started plainly by the caller); ark exec'd and dead within one poll is
+    /// ark's own failure, said as such, and never retried plainly.
+    #[test]
+    fn an_early_exit_says_whether_systemd_run_or_ark_exited() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("ark.log");
+        fs::write(&log, "Failed to start transient scope unit\n").unwrap();
+        let ark = dir.path().join("ark");
+        fs::copy("/bin/sh", &ark).unwrap();
+
+        let (mut child, systemd_run) = exited_child(dir.path(), "systemd-run", "exit 1");
+        let watched = watch_start(&mut child, Some(&systemd_run), &ark, &log).unwrap();
+        let Watched::ScopeFailed(why) = watched else {
+            panic!("{watched:?}")
+        };
+        assert!(why.starts_with("systemd-run exited"), "{why}");
+        assert!(why.contains("before ark ran"), "{why}");
+        assert!(
+            why.contains("Failed to start transient scope unit"),
+            "{why}"
+        );
+
+        // The stand-in for ark exec'd in the scoped pid: here, the pid was ark when it died.
+        let (mut child, _) = exited_child(dir.path(), "ark", "exit 3");
+        let refused = watch_start(&mut child, Some(&systemd_run), &ark, &log).unwrap_err();
+        assert!(
+            refused.contains("ark exec'd under the scope and exited within one poll"),
+            "{refused}"
+        );
+    }
+
+    /// "This is ark" is positive: a plain pid whose exe is not the ark binary it was given (a
+    /// script's exe is its interpreter) is refused and stopped, never recorded.
+    #[test]
+    fn a_pid_that_does_not_run_the_given_ark_is_never_taken_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("ark.log");
+        let ark = dir.path().join("ark");
+        fs::write(&ark, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&ark, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut child = Command::new(&ark).spawn().unwrap();
+        let pid = child.id();
+        let refused = watch_start(&mut child, None, &ark, &log).unwrap_err();
+        assert!(
+            refused.contains(&format!("pid {pid} does not run")),
+            "{refused}"
+        );
+        assert!(
+            child.try_wait().unwrap().is_some(),
+            "the pid was stopped and reaped"
+        );
+        assert!(!runs_binary(pid, &ark));
+    }
+
+    #[test]
+    fn a_name_is_the_kernels_fifteen_bytes() {
+        assert_eq!(comm_of(Path::new("/usr/bin/systemd-run")), "systemd-run");
+        assert_eq!(
+            comm_of(Path::new("/x/a-very-long-binary-name")),
+            "a-very-long-bin"
+        );
+    }
+}

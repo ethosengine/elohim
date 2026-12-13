@@ -51,8 +51,6 @@ fn ark_pool_slot() -> Option<PathBuf> {
 /// Margin past the longest declared shutdown grace before a stop is called failed: ark
 /// signals each child, waits its grace, then reaps and writes its passport.
 const STOP_MARGIN: Duration = Duration::from_secs(10);
-/// How long a fresh ark is watched for an immediate refusal (bad berth, bad manifest).
-const START_WATCH: Duration = Duration::from_millis(1500);
 /// Two clocks (the kernel's boot-relative start tick and ark's epoch stamp) disagree by
 /// rounding; a pid whose start is further than this from the passport's is someone else.
 const START_TOLERANCE_MS: u64 = 2_000;
@@ -62,6 +60,9 @@ const HANDOVER_WAIT: Duration = Duration::from_secs(20);
 type Outcome<T> = Result<T, String>;
 
 mod receipt;
+mod scope;
+
+use scope::{delegated_scope, watch_start, Host, Scope, Watched};
 
 /// Whether supervise speaks on stderr: a `bin` verb's stdout is its JSON, which a restart's lines
 /// must not precede.
@@ -1829,19 +1830,23 @@ fn start_ark(
     head_cid: &str,
     ark: &Path,
 ) -> Outcome<Started> {
-    start_ark_in(data_root, head, head_cid, ark, &|name| {
-        std::env::var_os(name)
-    })
+    let description = format!("ark for {}", data_root.display());
+    let scope = if std::env::var_os(SCOPE_VAR).is_some_and(|value| value == "off") {
+        Err(format!("{SCOPE_VAR}=off"))
+    } else {
+        delegated_scope(&Host::here(), &description)
+    };
+    start_ark_in(data_root, head, head_cid, ark, scope)
 }
 
-/// [`start_ark`] reading the scope's environment (`EPR_ARK_SCOPE`, `XDG_RUNTIME_DIR`, `PATH`)
-/// through `env`.
+/// [`start_ark`] with the scope already decided: `Ok` starts ark under it, `Err` says in one line
+/// why ark starts plainly.
 fn start_ark_in(
     data_root: &Path,
     head: &RuntimeManifest,
     head_cid: &str,
     ark: &Path,
-    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+    scope: Result<Scope, String>,
 ) -> Outcome<Started> {
     if let Some((name, pid)) = live_orphan(data_root) {
         return Err(format!(
@@ -1875,9 +1880,8 @@ fn start_ark_in(
         &serde_json::to_vec_pretty(&berth).map_err(|e| e.to_string())?,
     )?;
     let log_path = data_root.join("ark.log");
-    let description = format!("ark for {} incarnation {incarnation}", data_root.display());
-    let mut scope = match delegated_scope(env) {
-        Ok(systemd_run) => Some(systemd_run),
+    let mut scope = match scope {
+        Ok(scope) => Some(scope),
         Err(why) => {
             say!("device ark: ark runs without a cgroup of its own ({why})");
             None
@@ -1886,17 +1890,18 @@ fn start_ark_in(
     loop {
         let mut command = ark_command(
             ark,
-            scope.as_deref().map(|run| (run, description.as_str())),
+            scope.as_ref(),
             &manifest_path,
             &berth_path,
             data_root,
             &log_path,
         )?;
+        let systemd_run = scope.as_ref().map(|scope| scope.systemd_run.as_path());
         let mut child = command
             .spawn()
-            .map_err(|e| format!("{}: {e}", scope.as_deref().unwrap_or(ark).display()))?;
+            .map_err(|e| format!("{}: {e}", systemd_run.unwrap_or(ark).display()))?;
         let pid = child.id();
-        match watch_start(&mut child, scope.as_deref(), &log_path)? {
+        match watch_start(&mut child, systemd_run, ark, &log_path)? {
             Watched::Running => {
                 let start_ticks = proc_stat(pid)
                     .map(|(_, ticks)| ticks)
@@ -1922,89 +1927,14 @@ fn start_ark_in(
     }
 }
 
-/// What the start watch saw of a freshly spawned ark.
-enum Watched {
-    /// The recorded pid is ark itself, and it outlived the watch.
-    Running,
-    /// `systemd-run` never became ark (it refused the scope, or never answered and was
-    /// stopped); ark is started plainly instead.
-    ScopeFailed(String),
-}
-
-/// Watch a fresh spawn for [`START_WATCH`]. Under a scope the spawned pid is `systemd-run`
-/// until it has asked the user manager for the scope and exec'd ark in the same process (so
-/// the pid, and the start tick the kernel stamped at fork, are ark's from then on). `spawn`
-/// returns only after `systemd-run` itself was exec'd, so the pid is `systemd-run` until
-/// `/proc/<pid>/exe` names anything else, which is ark's command (a binary, or the interpreter
-/// of a script ark). The pid is recorded only after that: a `systemd-run` that exits first
-/// refused the scope, and one that has not exec'd by [`SCOPE_WAIT`] is stopped (it is our own
-/// child, and ark has not started under it). Either way the caller starts ark plainly.
-fn watch_start(
-    child: &mut std::process::Child,
-    systemd_run: Option<&Path>,
-    log_path: &Path,
-) -> Outcome<Watched> {
-    let pid = child.id();
-    let started = Instant::now();
-    let mut is_ark = systemd_run.is_none();
-    loop {
-        if let (false, Some(systemd_run)) = (is_ark, systemd_run) {
-            is_ark = fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| {
-                exe != fs::canonicalize(systemd_run).unwrap_or_else(|_| systemd_run.to_owned())
-            });
-        }
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            if !is_ark {
-                return Ok(Watched::ScopeFailed(format!(
-                    "systemd-run exited {status} before ark ran: {}",
-                    tail(log_path, 2).replace('\n', " | ")
-                )));
-            }
-            return Err(format!(
-                "REFUSED: ark exited at once ({status}); its last words:\n{}",
-                tail(log_path, 8)
-            ));
-        }
-        let elapsed = started.elapsed();
-        if is_ark && elapsed >= START_WATCH {
-            return Ok(Watched::Running);
-        }
-        if !is_ark && elapsed >= SCOPE_WAIT {
-            if let Ok(raw) = libc::pid_t::try_from(pid) {
-                // SAFETY: plain integers; `pid` is our own unreaped child, so it cannot have
-                // been recycled.
-                unsafe { libc::kill(raw, libc::SIGKILL) };
-            }
-            let _ = child.wait();
-            return Ok(Watched::ScopeFailed(format!(
-                "systemd-run did not start ark within {}s and was stopped",
-                SCOPE_WAIT.as_secs()
-            )));
-        }
-        // Tight while the pid may still be systemd-run, so an ark that refuses at once is
-        // seen as ark before it exits.
-        thread::sleep(Duration::from_millis(if is_ark { 100 } else { 5 }));
-    }
-}
-
-/// Whether `pid` executes `binary` now (`/proc/<pid>/exe`, against the binary's real path).
-#[cfg(test)]
-fn runs_binary(pid: u32, binary: &Path) -> bool {
-    let Ok(exe) = fs::read_link(format!("/proc/{pid}/exe")) else {
-        return false;
-    };
-    let want = fs::canonicalize(binary).unwrap_or_else(|_| binary.to_owned());
-    exe == want
-}
-
-/// The command that starts ark: `<ark> run …`, or the same behind `systemd-run --user --scope
-/// --quiet -p Delegate=yes --description <…> --` when a delegated scope is available.
+/// The command that starts ark: `<ark> run …`, or the same behind the scope's `systemd-run`
+/// and its arguments ([`scope::SCOPE_ARGS`], the description, `--`) when a scope is taken.
 /// `systemd-run --scope` keeps its own environment and execs ark in place, so `EPR_BIN_TOOLS`,
 /// the removed `EPR_BIN`, the null stdin, the log and the working directory reach ark as set
 /// here, and `setsid` (run before `systemd-run` execs) is ark's session too.
 fn ark_command(
     ark: &Path,
-    scope: Option<(&Path, &str)>,
+    scope: Option<&Scope>,
     manifest_path: &Path,
     berth_path: &Path,
     data_root: &Path,
@@ -2016,14 +1946,9 @@ fn ark_command(
         .open(log_path)
         .map_err(|e| format!("{}: {e}", log_path.display()))?;
     let mut command = match scope {
-        Some((systemd_run, description)) => {
-            let mut command = Command::new(systemd_run);
-            command
-                .args(SCOPE_ARGS)
-                .arg("--description")
-                .arg(description)
-                .arg("--")
-                .arg(ark);
+        Some(scope) => {
+            let mut command = Command::new(&scope.systemd_run);
+            command.args(&scope.args).arg(ark);
             command
         }
         None => Command::new(ark),
@@ -2057,86 +1982,8 @@ fn ark_command(
     Ok(command)
 }
 
-/// `systemd-run`'s arguments for ark's scope, before `--description`.
-const SCOPE_ARGS: [&str; 5] = ["--user", "--scope", "--quiet", "-p", "Delegate=yes"];
 /// The operator's switch: `EPR_ARK_SCOPE=off` starts ark plainly.
 const SCOPE_VAR: &str = "EPR_ARK_SCOPE";
-/// How long `systemd-run` may take to answer the probe, or to exec ark.
-const SCOPE_WAIT: Duration = Duration::from_secs(5);
-
-/// The `systemd-run` that can give ark a delegated user scope, or why there is none.
-///
-/// Detection is a stat of the user manager's private socket, `$XDG_RUNTIME_DIR/systemd/private`
-/// (the socket `systemctl --user` and `systemd-run --user` reach the manager on): it costs one
-/// syscall, cannot hang, and is absent in a container with no user manager. With
-/// `XDG_RUNTIME_DIR` unset nothing is probed at all. Only then is one bounded
-/// `systemd-run … -- true` asked for a delegated scope ([`SCOPE_WAIT`], killed on expiry), so
-/// a manager that refuses delegation is found here, not mistaken for ark dying at once.
-fn delegated_scope(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Outcome<PathBuf> {
-    if env(SCOPE_VAR).is_some_and(|value| value == "off") {
-        return Err(format!("{SCOPE_VAR}=off"));
-    }
-    let runtime = env("XDG_RUNTIME_DIR")
-        .filter(|dir| !dir.is_empty())
-        .ok_or("XDG_RUNTIME_DIR is unset, so no systemd user manager is reachable")?;
-    let socket = Path::new(&runtime).join("systemd/private");
-    let is_socket = fs::metadata(&socket).is_ok_and(|meta| {
-        use std::os::unix::fs::FileTypeExt;
-        meta.file_type().is_socket()
-    });
-    if !is_socket {
-        return Err(format!(
-            "no systemd user manager: {} is not a socket",
-            socket.display()
-        ));
-    }
-    let systemd_run = env("PATH")
-        .into_iter()
-        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
-        .map(|dir| dir.join("systemd-run"))
-        .find(|p| executable(p))
-        .ok_or("systemd-run is not on PATH")?;
-    probe_scope(&systemd_run)?;
-    Ok(systemd_run)
-}
-
-/// One `systemd-run --user --scope -p Delegate=yes -- true`, bounded by [`SCOPE_WAIT`].
-fn probe_scope(systemd_run: &Path) -> Outcome<()> {
-    let mut probe = Command::new(systemd_run)
-        .args(SCOPE_ARGS)
-        .args(["--", "true"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("{}: {e}", systemd_run.display()))?;
-    let deadline = Instant::now() + SCOPE_WAIT;
-    loop {
-        if let Some(status) = probe.try_wait().map_err(|e| e.to_string())? {
-            if status.success() {
-                return Ok(());
-            }
-            let mut said = String::new();
-            if let Some(mut stderr) = probe.stderr.take() {
-                use std::io::Read;
-                let _ = stderr.read_to_string(&mut said);
-            }
-            return Err(format!(
-                "systemd-run refused a delegated scope ({status}): {}",
-                said.lines().next().unwrap_or("").trim()
-            ));
-        }
-        if Instant::now() >= deadline {
-            let _ = probe.kill();
-            let _ = probe.wait();
-            return Err(format!(
-                "systemd-run did not answer within {}s",
-                SCOPE_WAIT.as_secs()
-            ));
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-}
 
 /// The longest a stop waits for ark, whatever a manifest declares: a declared grace above this
 /// is read as this. Ten minutes outlasts any real shutdown and keeps a wait a person can see end.
@@ -2627,17 +2474,6 @@ mod tests {
     #[cfg(unix)]
     use crate::fork_test::park_child_before_exec;
 
-    fn env_of<'a>(
-        pairs: &'a [(&'a str, &'a str)],
-    ) -> impl Fn(&str) -> Option<std::ffi::OsString> + 'a {
-        move |name| {
-            pairs
-                .iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| (*value).into())
-        }
-    }
-
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
@@ -2646,89 +2482,16 @@ mod tests {
         path
     }
 
-    /// A runtime dir holding a real socket where the user manager's would be.
-    fn runtime_with_socket() -> (tempfile::TempDir, std::os::unix::net::UnixListener) {
-        let runtime = tempfile::tempdir().unwrap();
-        fs::create_dir(runtime.path().join("systemd")).unwrap();
-        let socket =
-            std::os::unix::net::UnixListener::bind(runtime.path().join("systemd/private")).unwrap();
-        (runtime, socket)
-    }
-
-    #[test]
-    fn the_operator_declines_the_scope_before_anything_is_probed() {
-        let why = delegated_scope(&env_of(&[
-            ("EPR_ARK_SCOPE", "off"),
-            ("XDG_RUNTIME_DIR", "/nonexistent"),
-        ]))
-        .unwrap_err();
-        assert_eq!(why, "EPR_ARK_SCOPE=off");
-    }
-
-    #[test]
-    fn no_runtime_dir_means_no_scope_and_no_wait() {
-        let started = Instant::now();
-        for pairs in [&[][..], &[("XDG_RUNTIME_DIR", "")][..]] {
-            let why = delegated_scope(&env_of(pairs)).unwrap_err();
-            assert!(why.contains("XDG_RUNTIME_DIR is unset"), "{why}");
+    /// A stand-in `systemd-run`: a copy of `/bin/sh` under that name (so `/proc/<pid>/exe` is
+    /// the copy, never `/bin/sh`), given `-c <body>` before ark. `exec "$0" "$@"` in the body
+    /// execs ark in the same pid, as `systemd-run --scope` does.
+    fn stand_in_scope(dir: &Path, body: &str) -> Scope {
+        let systemd_run = dir.join("systemd-run");
+        fs::copy("/bin/sh", &systemd_run).unwrap();
+        Scope {
+            systemd_run,
+            args: vec!["-c".into(), body.into()],
         }
-        assert!(started.elapsed() < Duration::from_secs(1));
-    }
-
-    #[test]
-    fn a_runtime_dir_without_the_managers_socket_means_no_scope() {
-        let runtime = tempfile::tempdir().unwrap();
-        fs::create_dir(runtime.path().join("systemd")).unwrap();
-        // A plain file where the socket would be is not a manager.
-        fs::write(runtime.path().join("systemd/private"), b"").unwrap();
-        let dir = runtime.path().to_str().unwrap();
-        let why = delegated_scope(&env_of(&[("XDG_RUNTIME_DIR", dir)])).unwrap_err();
-        assert!(why.contains("is not a socket"), "{why}");
-    }
-
-    #[test]
-    fn a_manager_without_systemd_run_means_no_scope() {
-        let (runtime, _socket) = runtime_with_socket();
-        let empty = tempfile::tempdir().unwrap();
-        let why = delegated_scope(&env_of(&[
-            ("XDG_RUNTIME_DIR", runtime.path().to_str().unwrap()),
-            ("PATH", empty.path().to_str().unwrap()),
-        ]))
-        .unwrap_err();
-        assert!(why.contains("systemd-run is not on PATH"), "{why}");
-    }
-
-    #[test]
-    fn a_manager_that_refuses_delegation_is_named_by_the_probe() {
-        let (runtime, _socket) = runtime_with_socket();
-        let bin = tempfile::tempdir().unwrap();
-        script(
-            bin.path(),
-            "systemd-run",
-            "echo 'Failed to start transient scope unit: Access denied' >&2; exit 1",
-        );
-        let why = delegated_scope(&env_of(&[
-            ("XDG_RUNTIME_DIR", runtime.path().to_str().unwrap()),
-            ("PATH", bin.path().to_str().unwrap()),
-        ]))
-        .unwrap_err();
-        assert!(why.contains("refused a delegated scope"), "{why}");
-        assert!(why.contains("Access denied"), "{why}");
-    }
-
-    #[test]
-    fn a_systemd_run_that_never_answers_is_stopped_at_the_bound() {
-        let (runtime, _socket) = runtime_with_socket();
-        let bin = tempfile::tempdir().unwrap();
-        script(bin.path(), "systemd-run", "exec sleep 60");
-        let started = Instant::now();
-        let why = delegated_scope(&env_of(&[
-            ("XDG_RUNTIME_DIR", runtime.path().to_str().unwrap()),
-            ("PATH", bin.path().to_str().unwrap()),
-        ]))
-        .unwrap_err();
-        assert!(why.contains("did not answer within 5s"), "{why}");
-        assert!(started.elapsed() < SCOPE_WAIT + Duration::from_secs(3));
     }
 
     #[test]
@@ -2740,15 +2503,13 @@ mod tests {
             dir.path().join("ark.log"),
         );
         let ark = Path::new("/opt/ark");
-        let scoped = ark_command(
-            ark,
-            Some((Path::new("/usr/bin/systemd-run"), "ark for d incarnation 3")),
-            &manifest,
-            &berth,
-            dir.path(),
-            &log,
-        )
-        .unwrap();
+        let scope = Scope {
+            systemd_run: PathBuf::from("/usr/bin/systemd-run"),
+            args: ["--user", "--scope", "--description", "ark for d", "--"]
+                .map(std::ffi::OsString::from)
+                .to_vec(),
+        };
+        let scoped = ark_command(ark, Some(&scope), &manifest, &berth, dir.path(), &log).unwrap();
         let plain = ark_command(ark, None, &manifest, &berth, dir.path(), &log).unwrap();
         let args = |c: &Command| -> Vec<String> {
             c.get_args()
@@ -2764,10 +2525,10 @@ mod tests {
             "--berth".to_owned(),
             berth.display().to_string(),
         ];
-        let mut wrapped: Vec<String> = SCOPE_ARGS.iter().map(|a| (*a).to_owned()).collect();
-        wrapped.extend(
-            ["--description", "ark for d incarnation 3", "--", "/opt/ark"].map(str::to_owned),
-        );
+        let mut wrapped: Vec<String> = ["--user", "--scope", "--description", "ark for d", "--"]
+            .map(str::to_owned)
+            .to_vec();
+        wrapped.push("/opt/ark".to_owned());
         wrapped.extend(run.clone());
         assert_eq!(args(&scoped), wrapped);
         assert_eq!(args(&plain), run);
@@ -2782,117 +2543,269 @@ mod tests {
         }
     }
 
-    /// One start and stop through the seam `supervise` uses, with a stand-in ark: a copy of
-    /// `/bin/sh` named `ark` that runs `<data_root>/run` (its first argument), so
-    /// `/proc/<pid>/exe` is the stand-in itself, as it is for the real ark. Under a systemd user
-    /// manager the first start lands in a delegated scope of its own; with `EPR_ARK_SCOPE=off`,
-    /// or with no manager, ark starts plainly. Either way the recorded pid and start tick are
-    /// ark's, ark sees the supervise environment and its own session, and a stop ends it (and,
-    /// scoped, the scope is collected).
+    /// A data root and a stand-in ark for [`start_ark_in`]: a copy of `/bin/sh` named `ark`
+    /// that runs `<data_root>/run` (its first argument), so `/proc/<pid>/exe` is the stand-in
+    /// itself, as it is for the real ark. `run` is `body`.
+    struct Fixture {
+        _bin: tempfile::TempDir,
+        _root: tempfile::TempDir,
+        ark: PathBuf,
+        data_root: PathBuf,
+        head: RuntimeManifest,
+        head_cid: String,
+    }
+
+    fn fixture(body: &str) -> Fixture {
+        let bin = tempfile::tempdir().unwrap();
+        let ark = bin.path().join("ark");
+        fs::copy("/bin/sh", &ark).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let data_root = root.path().join("device");
+        fs::create_dir(&data_root).unwrap();
+        script(&data_root, "run", body);
+        // The stand-in never reads its manifest; the head only has to be one ark accepts.
+        let head = RuntimeManifest {
+            processes: vec![ark_core::ChildSpec {
+                name: "child".into(),
+                kind: ark_core::manifest::ProcessKind::Native,
+                artifact: ArtifactRef::Pinned {
+                    cid: None,
+                    sha256: "0".repeat(64),
+                    bytes: None,
+                },
+                argv: vec!["{artifact}".into()],
+                ..ark_core::ChildSpec::default()
+            }],
+            ..RuntimeManifest::default()
+        };
+        let head_cid = head.cid().unwrap();
+        Fixture {
+            _bin: bin,
+            _root: root,
+            ark,
+            data_root,
+            head,
+            head_cid,
+        }
+    }
+
+    /// A stand-in ark that records itself, then runs until SIGTERM.
+    const RECORDING_ARK: &str = "echo \"$$\" > \"$PWD/pid\"\n\
+         cut -d' ' -f6 /proc/$$/stat > \"$PWD/sid\"\n\
+         cat /proc/$$/cgroup > \"$PWD/cgroup\"\n\
+         tr '\\0' '\\n' < /proc/$$/environ > \"$PWD/environ\"\n\
+         readlink /proc/$$/fd/0 > \"$PWD/stdin\"\n\
+         echo \"$@\" > \"$PWD/argv\"\n\
+         trap 'echo stopped > \"$PWD/stopped\"; exit 0' TERM\n\
+         while :; do sleep 0.1; done";
+
+    fn own_cgroup() -> String {
+        let own = fs::read_to_string("/proc/self/cgroup").unwrap();
+        own.lines()
+            .find_map(|l| l.strip_prefix("0::"))
+            .unwrap()
+            .to_owned()
+    }
+
+    /// The cgroup the stand-in ark recorded for itself.
+    fn ark_cgroup(data_root: &Path) -> String {
+        let cgroup = fs::read_to_string(data_root.join("cgroup")).unwrap();
+        cgroup
+            .lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .unwrap()
+            .to_owned()
+    }
+
+    /// Stop the stand-in through `stop_ark` and see it gone (and its scope collected).
+    fn stop_and_see_gone(fixture: &Fixture, started: &Started, cgroup: &str, scoped: bool) {
+        stop_ark(&fixture.data_root, started).unwrap();
+        let read = |name: &str| fs::read_to_string(fixture.data_root.join(name)).unwrap();
+        assert_eq!(read("stopped").trim(), "stopped");
+        assert!(running(&fixture.data_root).unwrap().is_none());
+        if scoped {
+            let dir = PathBuf::from(format!("/sys/fs/cgroup{cgroup}"));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while dir.exists() {
+                assert!(Instant::now() < deadline, "{} outlived ark", dir.display());
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+
+    /// No process left running a stand-in at `path`.
+    fn none_runs(path: &Path) -> bool {
+        let want = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .all(|entry| fs::read_link(entry.path().join("exe")).map_or(true, |exe| exe != want))
+    }
+
+    /// One start and stop through the seam `supervise` uses. With this host's real scope
+    /// decision, the first start lands in a delegated scope of its own when one is available
+    /// (the unit is `run-p<pid>-…`, so its name carries the recorded pid: the pid systemd-run
+    /// ran as is the pid recorded); declined, ark starts plainly. Either way the recorded pid and
+    /// start tick are ark's, ark sees the supervise environment and its own session, and a stop
+    /// ends it (and, scoped, the scope is collected).
     #[test]
     fn start_ark_records_ark_itself_in_its_own_scope_or_plainly() {
-        let scope_available = delegated_scope(&|name| std::env::var_os(name)).is_ok();
-        let real = |name: &str| std::env::var_os(name);
-        let off = |name: &str| {
-            if name == SCOPE_VAR {
-                Some("off".into())
-            } else {
-                std::env::var_os(name)
-            }
-        };
-        type Env<'a> = &'a dyn Fn(&str) -> Option<std::ffi::OsString>;
-        let cases: [(Env, bool); 2] = [(&real, scope_available), (&off, false)];
-        for (env, scoped) in cases {
-            let bin = tempfile::tempdir().unwrap();
-            let ark = bin.path().join("ark");
-            fs::copy("/bin/sh", &ark).unwrap();
-            let data_root = tempfile::tempdir().unwrap();
-            let data_root = data_root.path().join("device");
-            fs::create_dir(&data_root).unwrap();
-            script(
-                &data_root,
-                "run",
-                "echo \"$$\" > \"$PWD/pid\"\n\
-                 cut -d' ' -f6 /proc/$$/stat > \"$PWD/sid\"\n\
-                 cat /proc/$$/cgroup > \"$PWD/cgroup\"\n\
-                 tr '\\0' '\\n' < /proc/$$/environ > \"$PWD/environ\"\n\
-                 readlink /proc/$$/fd/0 > \"$PWD/stdin\"\n\
-                 echo \"$@\" > \"$PWD/argv\"\n\
-                 trap 'echo stopped > \"$PWD/stopped\"; exit 0' TERM\n\
-                 while :; do sleep 0.1; done",
-            );
-            // The stand-in never reads its manifest; the head only has to be one ark accepts.
-            let head = RuntimeManifest {
-                processes: vec![ark_core::ChildSpec {
-                    name: "child".into(),
-                    kind: ark_core::manifest::ProcessKind::Native,
-                    artifact: ArtifactRef::Pinned {
-                        cid: None,
-                        sha256: "0".repeat(64),
-                        bytes: None,
-                    },
-                    argv: vec!["{artifact}".into()],
-                    ..ark_core::ChildSpec::default()
-                }],
-                ..RuntimeManifest::default()
+        for decide in ["host", "declined"] {
+            let fixture = fixture(RECORDING_ARK);
+            let scope = match decide {
+                "host" => delegated_scope(&Host::here(), "ark for a test"),
+                _ => Err("declined by the test".to_owned()),
             };
-            let head_cid = head.cid().unwrap();
-            let started = start_ark_in(&data_root, &head, &head_cid, &ark, env).unwrap();
-            let read = |name: &str| fs::read_to_string(data_root.join(name)).unwrap();
+            let scoped = scope.is_ok();
+            let started = start_ark_in(
+                &fixture.data_root,
+                &fixture.head,
+                &fixture.head_cid,
+                &fixture.ark,
+                scope,
+            )
+            .unwrap();
+            let read = |name: &str| fs::read_to_string(fixture.data_root.join(name)).unwrap();
             assert_eq!(read("pid").trim(), started.pid.to_string());
             assert_eq!(
                 read("sid").trim(),
                 started.pid.to_string(),
                 "ark leads its session"
             );
-            assert!(runs_binary(started.pid, &ark));
+            assert!(scope::runs_binary(started.pid, &fixture.ark));
             assert_eq!(
                 proc_stat(started.pid).map(|(_, t)| t),
                 Some(started.start_ticks)
             );
-            let recorded: Started =
-                serde_json::from_slice(&fs::read(data_root.join("supervise.json")).unwrap())
-                    .unwrap();
+            let recorded: Started = serde_json::from_slice(
+                &fs::read(fixture.data_root.join("supervise.json")).unwrap(),
+            )
+            .unwrap();
             assert_eq!(recorded.pid, started.pid);
             let environ = read("environ");
             let tools = format!(
                 "EPR_BIN_TOOLS={}",
-                data_root.join("manifest.json").display()
+                fixture.data_root.join("manifest.json").display()
             );
             assert!(environ.lines().any(|line| line == tools), "{environ}");
             assert!(!environ.lines().any(|line| line.starts_with("EPR_BIN=")));
             assert_eq!(read("stdin").trim(), "/dev/null");
             assert!(read("argv").starts_with("--manifest "));
-            let cgroup = read("cgroup");
-            let ark_cgroup = cgroup
-                .lines()
-                .find_map(|line| line.strip_prefix("0::"))
-                .unwrap()
-                .to_owned();
-            let own = fs::read_to_string("/proc/self/cgroup").unwrap();
-            let own = own.lines().find_map(|l| l.strip_prefix("0::")).unwrap();
+            let cgroup = ark_cgroup(&fixture.data_root);
             eprintln!(
-                "start_ark: pid {} scoped {scoped} cgroup {ark_cgroup}",
+                "start_ark ({decide}): pid {} scoped {scoped} cgroup {cgroup}",
                 started.pid
             );
             if scoped {
-                assert!(ark_cgroup.ends_with(".scope"), "{ark_cgroup}");
-                assert_ne!(ark_cgroup, own, "ark has a cgroup of its own");
+                assert!(cgroup.ends_with(".scope"), "{cgroup}");
+                assert_ne!(cgroup, own_cgroup(), "ark has a cgroup of its own");
+                let unit = cgroup.rsplit('/').next().unwrap();
+                assert!(
+                    unit.starts_with(&format!("run-p{}-", started.pid)),
+                    "the scope unit {unit} names the recorded pid {}",
+                    started.pid
+                );
             } else {
-                assert_eq!(ark_cgroup, own, "a plain ark stays where supervise runs");
+                assert_eq!(
+                    cgroup,
+                    own_cgroup(),
+                    "a plain ark stays where supervise runs"
+                );
             }
-            stop_ark(&data_root, &started).unwrap();
-            assert_eq!(read("stopped").trim(), "stopped");
-            assert!(running(&data_root).unwrap().is_none());
-            if scoped {
-                let dir = PathBuf::from(format!("/sys/fs/cgroup{ark_cgroup}"));
-                let deadline = Instant::now() + Duration::from_secs(10);
-                while dir.exists() {
-                    assert!(Instant::now() < deadline, "{} outlived ark", dir.display());
-                    thread::sleep(Duration::from_millis(50));
-                }
-            }
+            stop_and_see_gone(&fixture, &started, &cgroup, scoped);
         }
+    }
+
+    /// A scope whose `systemd-run` exits before ark ran fails the scope, and ark then starts
+    /// plainly: the recorded pid is the plain ark, in supervise's own cgroup.
+    #[test]
+    fn a_systemd_run_that_exits_before_ark_ran_is_followed_by_a_plain_start() {
+        let fixture = fixture(RECORDING_ARK);
+        let stand_in = tempfile::tempdir().unwrap();
+        let scope = stand_in_scope(stand_in.path(), "exit 7");
+        let started = start_ark_in(
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &fixture.ark,
+            Ok(scope.clone()),
+        )
+        .unwrap();
+        assert!(scope::runs_binary(started.pid, &fixture.ark));
+        let cgroup = ark_cgroup(&fixture.data_root);
+        assert_eq!(
+            cgroup,
+            own_cgroup(),
+            "the plain start stays where supervise runs"
+        );
+        assert!(none_runs(&scope.systemd_run));
+        stop_and_see_gone(&fixture, &started, &cgroup, false);
+    }
+
+    /// A scope whose `systemd-run` never execs ark is stopped at [`scope::SCOPE_WAIT`] (it is our
+    /// own child), and ark then starts plainly.
+    #[test]
+    fn a_systemd_run_that_never_execs_ark_is_stopped_and_followed_by_a_plain_start() {
+        let fixture = fixture(RECORDING_ARK);
+        let stand_in = tempfile::tempdir().unwrap();
+        // It stops itself: its exe stays the stand-in, it holds no child, it burns nothing.
+        let scope = stand_in_scope(stand_in.path(), "kill -STOP $$");
+        let began = Instant::now();
+        let started = start_ark_in(
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &fixture.ark,
+            Ok(scope.clone()),
+        )
+        .unwrap();
+        assert!(began.elapsed() >= scope::SCOPE_WAIT);
+        assert!(scope::runs_binary(started.pid, &fixture.ark));
+        assert!(
+            none_runs(&scope.systemd_run),
+            "the stopped stand-in was killed"
+        );
+        let cgroup = ark_cgroup(&fixture.data_root);
+        assert_eq!(cgroup, own_cgroup());
+        stop_and_see_gone(&fixture, &started, &cgroup, false);
+    }
+
+    /// Ark gets a full start watch from the moment the pid is ark, however long `systemd-run`
+    /// took: an ark that dies one second after a one-second `systemd-run` is refused (counted
+    /// from the spawn it would have read as up), and one that stays is recorded as the pid
+    /// `systemd-run` exec'd it in.
+    #[test]
+    fn ark_gets_its_own_full_start_watch_under_a_slow_scope() {
+        let stand_in = tempfile::tempdir().unwrap();
+        let slow = stand_in_scope(stand_in.path(), "sleep 1; exec \"$0\" \"$@\"");
+
+        let dying = fixture("sleep 1; exit 3");
+        let refused = start_ark_in(
+            &dying.data_root,
+            &dying.head,
+            &dying.head_cid,
+            &dying.ark,
+            Ok(slow.clone()),
+        )
+        .unwrap_err();
+        assert!(refused.contains("REFUSED: ark exited at once"), "{refused}");
+
+        let staying = fixture(RECORDING_ARK);
+        let began = Instant::now();
+        let started = start_ark_in(
+            &staying.data_root,
+            &staying.head,
+            &staying.head_cid,
+            &staying.ark,
+            Ok(slow),
+        )
+        .unwrap();
+        assert!(began.elapsed() >= Duration::from_secs(1) + scope::START_WATCH);
+        let read = |name: &str| fs::read_to_string(staying.data_root.join(name)).unwrap();
+        assert_eq!(read("pid").trim(), started.pid.to_string());
+        assert!(scope::runs_binary(started.pid, &staying.ark));
+        let cgroup = ark_cgroup(&staying.data_root);
+        stop_and_see_gone(&staying, &started, &cgroup, false);
     }
 
     /// A declared grace no clock can hold (u64::MAX ms) neither panics nor hangs the stop: it is
