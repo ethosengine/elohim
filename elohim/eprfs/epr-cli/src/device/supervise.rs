@@ -574,7 +574,7 @@ fn child_identity_on(
     started: &Started,
     only: Option<&str>,
 ) -> Outcome<Identity> {
-    let Some(passport) = load_passport(data_root) else {
+    let Some(passport) = load_passport(data_root)? else {
         return Ok(Identity::NoLiveChild);
     };
     let registry = manifest_store::registry(head).map_err(|e| e.to_string())?;
@@ -1591,21 +1591,24 @@ fn settle(
         .iter()
         .filter(|p| channel_tool(&p.artifact) != Some(tool))
     {
-        let row = load_passport(data_root)
-            .and_then(|p| p.processes.into_iter().find(|row| row.name == other.name));
-        let state = match row {
-            Some(row)
-                if row
-                    .pid
-                    .is_some_and(|pid| proc_ppid(pid) == Some(started.pid)) =>
+        let state = match load_passport(data_root) {
+            Err(error) => format!("unknown ({error})"),
+            Ok(passport) => match passport
+                .and_then(|p| p.processes.into_iter().find(|row| row.name == other.name))
             {
-                if other.readiness.is_empty() || row.ready {
-                    "ready"
-                } else {
-                    "not ready"
+                Some(row)
+                    if row
+                        .pid
+                        .is_some_and(|pid| proc_ppid(pid) == Some(started.pid)) =>
+                {
+                    if other.readiness.is_empty() || row.ready {
+                        "ready".to_owned()
+                    } else {
+                        "not ready".to_owned()
+                    }
                 }
-            }
-            _ => "not running",
+                _ => "not running".to_owned(),
+            },
         };
         say!(
             "device ark: {} ({}) restarted with the ark: {state}; not judged for this landing",
@@ -1652,7 +1655,9 @@ fn child_release(
 ) -> Option<String> {
     let registry = manifest_store::registry(head).ok()?;
     let store = Store::from_environment(tool, &registry).ok()?;
-    load_passport(data_root)?
+    // An unreadable passport names itself through `wait_landed`, which `settle` reads first.
+    load_passport(data_root)
+        .ok()??
         .processes
         .iter()
         .filter(|row| {
@@ -1874,7 +1879,7 @@ fn wait_landed(
         if !is_same_process(started.pid, started.start_ticks) {
             return Err((begun.elapsed(), "ark exited".into()));
         }
-        let passport = load_passport(data_root);
+        let passport = load_passport(data_root).map_err(|error| (begun.elapsed(), error))?;
         let now = epoch_ms();
         let mut waiting = Vec::new();
         let mut overdue = Vec::new();
@@ -2078,7 +2083,7 @@ fn start_ark_in(
     replaces_scoped: bool,
 ) -> Outcome<Started> {
     let StartPlan { scope, decline } = plan;
-    if let Some((name, pid)) = live_orphan(data_root) {
+    if let Some((name, pid)) = live_orphan(data_root)? {
         return Err(format!(
             "REFUSED: {name} (pid {pid}) from an earlier ark still runs without it; a second \
              ark would start a second {name} — stop pid {pid}, then supervise again"
@@ -2128,7 +2133,7 @@ fn start_ark_in(
         // A plain retry after a failed scope asks for an orphan again: the failed attempt took
         // time, and a second ark must never start beside a child an earlier one left running.
         if std::mem::replace(&mut retry, true) {
-            if let Some((name, pid)) = live_orphan(data_root) {
+            if let Some((name, pid)) = live_orphan(data_root)? {
                 return Err(format!(
                     "REFUSED: {name} (pid {pid}) from an earlier ark still runs without it; a \
                      second ark would start a second {name} — stop pid {pid}, then supervise \
@@ -2605,7 +2610,7 @@ fn refuse_foreign(data_root: &Path, pid: u32, runs: &str) -> String {
 pub(crate) fn read_status(data_root: &Path, head: &RuntimeManifest) -> Outcome<Status> {
     let head_cid = head.cid().map_err(|e| e.to_string())?;
     let started = running(data_root)?;
-    let passport = load_passport(data_root);
+    let passport = load_passport(data_root)?;
     let processes = match (&started, &passport) {
         (Some(_), Some(passport)) => passport
             .processes
@@ -2814,8 +2819,28 @@ pub(crate) fn check(checkout: &Path, diagnose: bool) -> (bool, String, Option<St
     )
 }
 
-fn load_passport(data_root: &Path) -> Option<Passport> {
-    serde_json::from_slice(&fs::read(data_root.join("ark/passport.json")).ok()?).ok()
+/// Ark's passport, `None` only when there is none. A passport that is present but cannot be read
+/// or parsed is an error, never an absent passport: reading it as absent would hide a child ark
+/// still runs (an orphan, a stale binary) behind "no live child".
+fn load_passport(data_root: &Path) -> Outcome<Option<Passport>> {
+    let path = data_root.join("ark/passport.json");
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(unreadable_passport(&path, &e.to_string())),
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|e| unreadable_passport(&path, &e.to_string()))
+}
+
+/// The one line for a passport that is present and unreadable.
+fn unreadable_passport(path: &Path, error: &str) -> String {
+    format!(
+        "REFUSED: {} is present but unreadable ({error}); it is not read as an absent passport, \
+         so nothing that depends on which children ark runs proceeds",
+        path.display()
+    )
 }
 
 /// Incarnation is monotone across restarts. A passport that exists but cannot say its count
@@ -2838,14 +2863,16 @@ fn carried_incarnation(data_root: &Path) -> Outcome<u64> {
 }
 
 /// A child named in the passport that is still the process the passport started.
-fn live_orphan(data_root: &Path) -> Option<(String, u32)> {
-    let passport = load_passport(data_root)?;
-    passport.processes.into_iter().find_map(|p| {
+fn live_orphan(data_root: &Path) -> Outcome<Option<(String, u32)>> {
+    let Some(passport) = load_passport(data_root)? else {
+        return Ok(None);
+    };
+    Ok(passport.processes.into_iter().find_map(|p| {
         let pid = p.pid?;
         let started = p.started_at_epoch_ms?;
         let actual = proc_started_epoch_ms(pid)?;
         (actual.abs_diff(started) <= START_TOLERANCE_MS).then_some((p.name, pid))
-    })
+    }))
 }
 
 /// Every live `ark run … --berth <berth>` on this host, whoever started it.
@@ -4136,6 +4163,38 @@ mod tests {
         }
         assert_eq!(expired_watch_grant(&args[..5], |_| unreachable!()), None);
         assert_eq!(expired_watch_grant(&args[1..], |_| unreachable!()), None);
+    }
+
+    #[test]
+    fn a_passport_present_but_unreadable_is_not_absent() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(
+            load_passport(root.path()).unwrap().is_none(),
+            "none is absent"
+        );
+        assert!(live_orphan(root.path()).unwrap().is_none());
+        fs::create_dir_all(root.path().join("ark")).unwrap();
+        let path = root.path().join("ark/passport.json");
+        fs::write(&path, b"{ not a passport").unwrap();
+        let refused = load_passport(root.path()).unwrap_err();
+        assert!(
+            refused.starts_with(&format!(
+                "REFUSED: {} is present but unreadable (",
+                path.display()
+            )),
+            "{refused}"
+        );
+        assert!(
+            !["remove", "delete", "rm "]
+                .iter()
+                .any(|word| refused.contains(word)),
+            "the message never suggests deleting the passport: {refused}"
+        );
+        assert_eq!(live_orphan(root.path()).unwrap_err(), refused);
+        // A passport that cannot be read at all (a directory in its place) is no absent one either.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(load_passport(root.path()).is_err());
     }
 
     #[test]
