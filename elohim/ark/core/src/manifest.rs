@@ -17,6 +17,12 @@ pub const MANIFEST_SCHEMA_REQUIRE_TIER: u32 = 2;
 /// Schema key used when a runtime manifest becomes an EPR Manifest payload.
 pub const MANIFEST_KIND: &str = "runtime-manifest";
 
+/// AQ: the longest shutdown grace a child may declare, in milliseconds. A manifest declaring more
+/// is refused where it is validated (never clamped), so whoever waits for ark's stop (ark itself,
+/// and `epr device supervise`, whose hard bound is this plus a margin) can hold every declared
+/// grace. Ten minutes outlasts any real shutdown and keeps a wait a person can see end.
+pub const MAX_SHUTDOWN_GRACE_MS: u64 = 600_000;
+
 /// A content-addressed declaration of the processes occupying one berth.
 ///
 /// KEPT rather than projected onto [`elohim_epr_rea::model::ProcessSpec`]: that is the VF
@@ -689,6 +695,15 @@ impl RuntimeManifest {
                     process.name
                 )));
             }
+            // AQ: refused, never clamped, so no stop of ark outlasts its waiters' bound.
+            let grace = process.policy.shutdown.grace_ms;
+            if grace > MAX_SHUTDOWN_GRACE_MS {
+                return Err(ManifestError::Invalid(format!(
+                    "process {} declares shutdown grace_ms {grace}, above the bound \
+                     {MAX_SHUTDOWN_GRACE_MS} ms that a stop of ark is waited out to",
+                    process.name
+                )));
+            }
             if let Some(ceiling) = process
                 .quota
                 .as_ref()
@@ -921,6 +936,30 @@ mod tests {
             ..Default::default()
         });
         manifest
+    }
+
+    /// AQ: a grace at [`MAX_SHUTDOWN_GRACE_MS`] is accepted; one millisecond more is refused,
+    /// naming the child, the value and the bound, never clamped.
+    #[test]
+    fn a_shutdown_grace_above_the_bound_is_refused_naming_child_value_and_bound() {
+        let mut manifest = RuntimeManifest::from_json(&minimal_manifest_json()).unwrap();
+        manifest.processes[0].policy.shutdown.grace_ms = MAX_SHUTDOWN_GRACE_MS;
+        assert_eq!(manifest.validate(), Ok(()));
+        let name = manifest.processes[0].name.clone();
+        manifest.processes[0].policy.shutdown.grace_ms = MAX_SHUTDOWN_GRACE_MS + 1;
+        assert_eq!(
+            manifest.validate(),
+            Err(ManifestError::Invalid(format!(
+                "process {name} declares shutdown grace_ms 600001, above the bound 600000 ms \
+                 that a stop of ark is waited out to"
+            )))
+        );
+        assert_eq!(manifest.processes[0].policy.shutdown.grace_ms, 600_001);
+        let json = serde_json::to_string(&manifest).unwrap();
+        assert!(matches!(
+            RuntimeManifest::from_json(&json),
+            Err(ManifestError::Invalid(_))
+        ));
     }
 
     #[test]

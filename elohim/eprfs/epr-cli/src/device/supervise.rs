@@ -2988,9 +2988,10 @@ fn ark_command(
     Ok(command)
 }
 
-/// The longest a stop waits for ark, whatever a manifest declares: a declared grace above this
-/// is read as this. Ten minutes outlasts any real shutdown and keeps a wait a person can see end.
-const MAX_STOP_GRACE: Duration = Duration::from_secs(600);
+/// AQ: the longest grace a child may declare, ark core's own bound, which a manifest declaring
+/// more is refused at (at declaration and wherever a manifest is read), so [`STOP_BOUND`] holds
+/// every honest stop. A grace above it read from an unvalidated file is still read as this.
+const MAX_STOP_GRACE: Duration = Duration::from_millis(ark_core::manifest::MAX_SHUTDOWN_GRACE_MS);
 
 /// Refuse, in one line naming the ark pid, an invocation from under the running ark (`started`)
 /// that asks for what only someone outside ark may ask: `--no-enforcement`, `--no-scope`, or a
@@ -6208,8 +6209,9 @@ mod tests {
         stop_and_see_gone(&staying, &started, &cgroup, false);
     }
 
-    /// A declared grace no clock can hold (u64::MAX ms) neither panics nor hangs the stop: it is
-    /// read at the stated maximum, and an ark that stops at once is stopped at once.
+    /// A declared grace no clock can hold (u64::MAX ms) neither panics nor hangs the stop: the
+    /// clamp reads it at the stated maximum, a manifest file declaring it is refused on read (AQ),
+    /// and an ark that stops at once is stopped at once.
     #[test]
     fn a_huge_declared_grace_cannot_make_the_stop_panic_or_hang() {
         assert_eq!(stop_wait(u64::MAX), MAX_STOP_GRACE + STOP_MARGIN);
@@ -6691,6 +6693,31 @@ mod tests {
                 pid: old.pid,
                 start_ticks: old.start_ticks
             }])
+        );
+    }
+
+    /// AQ: epr's grace bound is ark core's constant, and a manifest declaring one millisecond
+    /// more is refused where `stop_ark_by` reads it, never clamped into a shorter wait.
+    #[test]
+    fn the_stop_grace_bound_is_arks_and_a_longer_grace_is_refused() {
+        assert_eq!(
+            MAX_STOP_GRACE,
+            Duration::from_millis(ark_core::manifest::MAX_SHUTDOWN_GRACE_MS)
+        );
+        assert_eq!(STOP_BOUND, MAX_STOP_GRACE + STOP_MARGIN);
+        let fixture = fixture(RECORDING_ARK);
+        let mut head = fixture.head.clone();
+        head.processes[0].policy.shutdown.grace_ms = ark_core::manifest::MAX_SHUTDOWN_GRACE_MS;
+        let at = serde_json::to_string(&head).unwrap();
+        assert!(RuntimeManifest::from_json(&at).is_ok());
+        head.processes[0].policy.shutdown.grace_ms += 1;
+        let above = serde_json::to_string(&head).unwrap();
+        let refused = RuntimeManifest::from_json(&above).unwrap_err().to_string();
+        assert!(
+            refused.contains(&format!("process {} declares", head.processes[0].name))
+                && refused.contains("600001")
+                && refused.contains("600000 ms"),
+            "{refused}"
         );
     }
 
