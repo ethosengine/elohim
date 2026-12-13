@@ -51,7 +51,8 @@ pub(crate) struct Row {
     pub(crate) session: Option<String>,
     pub(crate) from: Option<String>,
     pub(crate) to: Option<String>,
-    /// `ready`, `not-ready` or `skipped`.
+    /// `ready`, `not-ready`, `failed`, `skipped`, `refused` (before anything stopped) or
+    /// `carried` (handed to a user unit, `reason` naming it).
     pub(crate) outcome: String,
     /// Why a restart was skipped or did not come up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,6 +107,11 @@ fn append(data_root: &Path, row: &Row) -> Result<(), String> {
         .open(&path)
         .and_then(|mut file| file.write_all(&line))
         .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// How many rows this data root's receipt holds (0 when it has none).
+pub(crate) fn count(data_root: &Path) -> usize {
+    fs::read_to_string(data_root.join(RECEIPT)).map_or(0, |text| text.lines().count())
 }
 
 /// The newest restart row this data root holds.
