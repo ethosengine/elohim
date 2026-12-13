@@ -94,7 +94,52 @@ struct Started {
     manifest_cid: String,
     ark: PathBuf,
     started_at_epoch_ms: u64,
+    /// This start declined enforcement (`--no-enforcement`): ark ran with `ARK_ENFORCEMENT=off`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    declined_enforcement: bool,
+    /// This start declined the scope (`--no-scope`): ark started plainly.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    declined_scope: bool,
 }
+
+impl Started {
+    fn declined(&self) -> Decline {
+        Decline {
+            enforcement: self.declined_enforcement,
+            scope: self.declined_scope,
+        }
+    }
+}
+
+/// What the operator declined for one start of ark. It is an argument of that one `epr device
+/// supervise` invocation, never an environment variable and never carried: a restart epr makes
+/// itself starts with enforcement on and the scope by detection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Decline {
+    /// `--no-enforcement`: ark is started with `ARK_ENFORCEMENT=off`.
+    enforcement: bool,
+    /// `--no-scope`: ark is started plainly, without a delegated scope.
+    scope: bool,
+}
+
+impl Decline {
+    /// The arguments that ask for this decline, for a line that says how to ask again.
+    fn flags(self) -> String {
+        let mut flags = Vec::new();
+        if self.enforcement {
+            flags.push("--no-enforcement");
+        }
+        if self.scope {
+            flags.push("--no-scope");
+        }
+        flags.join(" ")
+    }
+}
+
+/// The operator's switches over one ark. epr never hands them to ark from its own environment
+/// (it removes both, then sets `ARK_ENFORCEMENT=off` only for `--no-enforcement`), and a
+/// manifest process may not declare either.
+pub(super) const SUPERVISE_SWITCHES: [&str; 2] = ["ARK_ENFORCEMENT", "EPR_ARK_SCOPE"];
 
 /// One supervised child as the passport reports it.
 #[derive(Debug, Clone, Serialize)]
@@ -132,6 +177,7 @@ struct Options {
     root: Option<PathBuf>,
     data_root: Option<PathBuf>,
     handover: bool,
+    decline: Decline,
 }
 
 pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
@@ -142,6 +188,7 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         root: None,
         data_root: None,
         handover: false,
+        decline: Decline::default(),
     };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -150,6 +197,8 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
             "--stop" => opts.stop = true,
             "--json" => opts.json = true,
             "--handover" => opts.handover = true,
+            "--no-enforcement" => opts.decline.enforcement = true,
+            "--no-scope" => opts.decline.scope = true,
             "--root" | "--data-root" => {
                 let value = iter
                     .next()
@@ -175,6 +224,12 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         return Err(
             "--handover belongs to a supervise that starts ark, not --status or --stop".into(),
         );
+    }
+    if opts.decline != Decline::default() && (opts.status || opts.stop) {
+        return Err(format!(
+            "{} belongs to a supervise that starts ark, not --status or --stop",
+            opts.decline.flags()
+        ));
     }
     let checkout = here_checkout();
     let data_root = opts
@@ -212,23 +267,36 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         release_lease(berth.as_deref());
         return Ok(ExitCode::SUCCESS);
     }
-    supervise_recorded(&data_root, &head, berth.as_deref(), opts.handover, "hand")
+    supervise_recorded(
+        &data_root,
+        &head,
+        berth.as_deref(),
+        opts.handover,
+        Some(opts.decline),
+        "hand",
+    )
 }
 
 pub(super) fn usage() -> &'static str {
-    "usage: epr device supervise [--handover] [--status [--json] | --stop] \
-     [--root <device root>] [--data-root <path>]\n  \
+    "usage: epr device supervise [--handover] [--no-enforcement] [--no-scope] \
+     [--status [--json] | --stop] [--root <device root>] [--data-root <path>]\n  \
      (ark runs this device's declared manifest from <main checkout>/.eprfs/status/ark/device; \
      a moved head or a child running other bytes than its channel's current reloads it by \
      restart; --handover interrupts an `epr peer serve` this ark did not start so the \
-     declared one can take its serve lock)"
+     declared one can take its serve lock; --no-enforcement starts ark with enforcement declined \
+     and --no-scope starts it without a delegated scope, for this start only: a restart epr makes \
+     itself does not carry either)"
 }
 
+/// `decline` is the hand invocation's explicit request (`Some`), which restarts a current ark
+/// started with a different decline; an automatic supervise passes `None` and never restarts an
+/// ark only to drop its decline.
 fn supervise(
     data_root: &Path,
     head: &RuntimeManifest,
     berth: Option<&Path>,
     handover: bool,
+    decline: Option<Decline>,
 ) -> Outcome<ExitCode> {
     let head_cid = head.cid().map_err(|e| e.to_string())?;
     let started = running(data_root)?;
@@ -252,8 +320,18 @@ fn supervise(
     // At the head, the manifest alone cannot say a child is current: ark resolves `bin:` at
     // each spawn, so a child started before a landing still runs the bytes it was started on.
     let mut stale_binary = false;
+    let redecline = started.as_ref().is_some_and(|started| {
+        started.manifest_cid == head_cid && decline.is_some_and(|d| d != started.declined())
+    });
     if let Some(started) = &started {
-        if started.manifest_cid == head_cid && holder.is_some() {
+        if started.manifest_cid == head_cid && redecline {
+            say!(
+                "device ark: running pid {} at current manifest {head_cid}, started with {}; \
+                 restarting it as asked",
+                started.pid,
+                describe(started.declined())
+            );
+        } else if started.manifest_cid == head_cid && holder.is_some() {
             say!(
                 "device ark: running pid {} at current manifest {head_cid}, but an epr peer \
                  serve it did not start holds the serve lock; handing over, then restarting",
@@ -322,7 +400,13 @@ fn supervise(
             None => error,
         };
         if let Some(started) = &started {
-            if stale_binary {
+            if redecline {
+                say!(
+                    "device ark: stopping pid {} to start it with {}",
+                    started.pid,
+                    describe(decline.unwrap_or_default())
+                );
+            } else if stale_binary {
                 say!(
                     "device ark: stopping pid {} (manifest {head_cid}) to start current bytes",
                     started.pid
@@ -336,7 +420,15 @@ fn supervise(
             }
             stop_ark(data_root, started).map_err(interrupted)?;
         }
-        start_ark(data_root, head, &head_cid, &ark).map_err(interrupted)
+        start_ark(
+            data_root,
+            head,
+            &head_cid,
+            &ark,
+            decline.unwrap_or_default(),
+            started.as_ref(),
+        )
+        .map_err(interrupted)
     })();
     match result {
         Ok(started) => {
@@ -818,6 +910,7 @@ pub(crate) fn after_landing(checkout: &Path) -> Outcome<()> {
         &head,
         lease_tool(checkout).as_deref(),
         false,
+        None,
         "arrival",
     )
     .map(|_| ())
@@ -834,6 +927,7 @@ fn supervise_recorded(
     head: &RuntimeManifest,
     berth: Option<&Path>,
     handover: bool,
+    decline: Option<Decline>,
     trigger: &str,
 ) -> Outcome<ExitCode> {
     let before = running(data_root)?;
@@ -856,7 +950,7 @@ fn supervise_recorded(
         Some(_) => Some(RestartTurn::take(data_root)?),
         None => None,
     };
-    let supervised = supervise(data_root, head, berth, handover);
+    let supervised = supervise(data_root, head, berth, handover, decline);
     drop(turn);
     let (Some(before), Some(stale)) = (before, stale) else {
         return supervised;
@@ -1224,7 +1318,14 @@ pub(crate) fn after_landed(
     if let Err(error) = stop_ark(&data_root, &started) {
         return failed(error);
     }
-    let restarted = match start_ark(&data_root, &head, &head_cid, &ark) {
+    let restarted = match start_ark(
+        &data_root,
+        &head,
+        &head_cid,
+        &ark,
+        Decline::default(),
+        Some(&started),
+    ) {
         Ok(restarted) => restarted,
         Err(error) => {
             return failed(format!(
@@ -1825,19 +1926,59 @@ pub(crate) fn child_behind(checkout: &Path) -> bool {
         )
 }
 
+/// Start ark with `decline` (this start's own; never read from the environment). When
+/// `previous` declined something this start does not, one line says the decline is not carried
+/// and how to decline again.
 fn start_ark(
     data_root: &Path,
     head: &RuntimeManifest,
     head_cid: &str,
     ark: &Path,
+    decline: Decline,
+    previous: Option<&Started>,
 ) -> Outcome<Started> {
+    if let Some(line) = previous.and_then(|previous| dropped_decline(previous.declined(), decline))
+    {
+        say!("{line}");
+    }
     let description = format!("ark for {}", data_root.display());
-    let scope = if std::env::var_os(SCOPE_VAR).is_some_and(|value| value == "off") {
-        Err(format!("{SCOPE_VAR}=off"))
+    let scope = if decline.scope {
+        Err("the operator declined it with --no-scope".to_owned())
     } else {
         delegated_scope(&Host::here(), &description)
     };
-    start_ark_in(data_root, head, head_cid, ark, scope)
+    start_ark_in(data_root, head, head_cid, ark, scope, decline)
+}
+
+/// What a start declines, for a person.
+fn describe(decline: Decline) -> String {
+    match (decline.enforcement, decline.scope) {
+        (false, false) => "enforcement on and the scope by detection".into(),
+        (true, false) => "enforcement declined".into(),
+        (false, true) => "the scope declined".into(),
+        (true, true) => "enforcement and the scope declined".into(),
+    }
+}
+
+/// The one line a start says when the previous start declined something it does not.
+fn dropped_decline(previous: Decline, now: Decline) -> Option<String> {
+    let dropped = Decline {
+        enforcement: previous.enforcement && !now.enforcement,
+        scope: previous.scope && !now.scope,
+    };
+    (dropped != Decline::default()).then(|| {
+        format!(
+            "device ark: the earlier start declined {} ({}); this start does not carry it — \
+             decline again with `epr device supervise {}`",
+            match (dropped.enforcement, dropped.scope) {
+                (true, true) => "enforcement and the scope",
+                (true, false) => "enforcement",
+                _ => "the scope",
+            },
+            dropped.flags(),
+            dropped.flags()
+        )
+    })
 }
 
 /// [`start_ark`] with the scope already decided: `Ok` starts ark under it, `Err` says in one line
@@ -1848,6 +1989,7 @@ fn start_ark_in(
     head_cid: &str,
     ark: &Path,
     scope: Result<Scope, String>,
+    decline: Decline,
 ) -> Outcome<Started> {
     if let Some((name, pid)) = live_orphan(data_root) {
         return Err(format!(
@@ -1892,6 +2034,7 @@ fn start_ark_in(
         let mut command = ark_command(
             ark,
             scope.as_ref(),
+            decline.enforcement,
             &manifest_path,
             &berth_path,
             data_root,
@@ -1913,6 +2056,8 @@ fn start_ark_in(
                     manifest_cid: head_cid.to_owned(),
                     ark: ark.to_owned(),
                     started_at_epoch_ms: epoch_ms(),
+                    declined_enforcement: decline.enforcement,
+                    declined_scope: decline.scope,
                 };
                 write_atomic(
                     &data_root.join("supervise.json"),
@@ -1936,6 +2081,7 @@ fn start_ark_in(
 fn ark_command(
     ark: &Path,
     scope: Option<&Scope>,
+    decline_enforcement: bool,
     manifest_path: &Path,
     berth_path: &Path,
     data_root: &Path,
@@ -1970,6 +2116,14 @@ fn ark_command(
         .stdin(Stdio::null())
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
         .stderr(log);
+    // The operator's switches never travel by environment: neither reaches ark from whoever ran
+    // supervise, and enforcement is declined only for this start's own --no-enforcement.
+    for switch in SUPERVISE_SWITCHES {
+        command.env_remove(switch);
+    }
+    if decline_enforcement {
+        command.env("ARK_ENFORCEMENT", "off");
+    }
     // SAFETY: `setsid` is async-signal-safe and touches no memory of the parent; it only
     // detaches the child from this terminal's session so the ark outlives the shell.
     unsafe {
@@ -1982,9 +2136,6 @@ fn ark_command(
     }
     Ok(command)
 }
-
-/// The operator's switch: `EPR_ARK_SCOPE=off` starts ark plainly.
-const SCOPE_VAR: &str = "EPR_ARK_SCOPE";
 
 /// The longest a stop waits for ark, whatever a manifest declares: a declared grace above this
 /// is read as this. Ten minutes outlasts any real shutdown and keeps a wait a person can see end.
@@ -2559,8 +2710,17 @@ mod tests {
                 .map(std::ffi::OsString::from)
                 .to_vec(),
         };
-        let scoped = ark_command(ark, Some(&scope), &manifest, &berth, dir.path(), &log).unwrap();
-        let plain = ark_command(ark, None, &manifest, &berth, dir.path(), &log).unwrap();
+        let scoped = ark_command(
+            ark,
+            Some(&scope),
+            false,
+            &manifest,
+            &berth,
+            dir.path(),
+            &log,
+        )
+        .unwrap();
+        let plain = ark_command(ark, None, false, &manifest, &berth, dir.path(), &log).unwrap();
         let args = |c: &Command| -> Vec<String> {
             c.get_args()
                 .map(|a| a.to_string_lossy().into_owned())
@@ -2591,6 +2751,124 @@ mod tests {
             assert!(envs.contains(&(std::ffi::OsStr::new("EPR_BIN"), None)));
             assert_eq!(command.get_current_dir(), Some(dir.path()));
         }
+    }
+
+    /// E1, E2: neither switch reaches ark from whoever ran supervise, scoped or plain; only this
+    /// start's own --no-enforcement sets `ARK_ENFORCEMENT=off`, and nothing ever sets the scope's.
+    #[test]
+    fn the_switches_never_reach_ark_by_environment_and_only_a_decline_sets_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (manifest, berth, log) = (
+            dir.path().join("manifest.json"),
+            dir.path().join("berth.json"),
+            dir.path().join("ark.log"),
+        );
+        let scope = Scope {
+            systemd_run: PathBuf::from("/usr/bin/systemd-run"),
+            args: vec![],
+        };
+        for scoped in [None, Some(&scope)] {
+            for declined in [false, true] {
+                let command = ark_command(
+                    Path::new("/opt/ark"),
+                    scoped,
+                    declined,
+                    &manifest,
+                    &berth,
+                    dir.path(),
+                    &log,
+                )
+                .unwrap();
+                let env = |key: &str| {
+                    command
+                        .get_envs()
+                        .find(|(k, _)| *k == std::ffi::OsStr::new(key))
+                        .map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+                };
+                assert_eq!(env("EPR_ARK_SCOPE"), Some(None), "always removed");
+                assert_eq!(
+                    env("ARK_ENFORCEMENT"),
+                    Some(declined.then(|| "off".to_owned())),
+                    "scoped {} declined {declined}",
+                    scoped.is_some()
+                );
+            }
+        }
+        // start_ark decides the scope from its argument alone: the supervise source names the
+        // scope's switch once, in the list it strips and refuses, and reads no environment for it.
+        let source = include_str!("supervise.rs");
+        let body = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
+        assert_eq!(body.matches("\"EPR_ARK_SCOPE\"").count(), 1);
+        assert!(!body.contains("var_os(SCOPE"));
+    }
+
+    /// E2: the switches are arguments of the invocation that starts ark, and refused beside
+    /// --status or --stop (before anything is read or started).
+    #[test]
+    fn the_decline_arguments_belong_to_a_start() {
+        for (args, flag) in [
+            (["--no-enforcement", "--status"], "--no-enforcement"),
+            (["--no-scope", "--stop"], "--no-scope"),
+        ] {
+            let args: Vec<String> = args.map(str::to_owned).to_vec();
+            let refused = run(&args).unwrap_err();
+            assert!(
+                refused.contains(&format!("{flag} belongs to a supervise that starts ark")),
+                "{refused}"
+            );
+        }
+        assert!(usage().contains("--no-enforcement"));
+        assert!(usage().contains("--no-scope"));
+    }
+
+    /// E3: a decline is not carried. A record written before the field existed reads as no
+    /// decline, and a start that drops an earlier decline says so in one line with the cure.
+    #[test]
+    fn a_decline_is_recorded_and_a_restart_that_drops_it_says_so() {
+        let old: Started = serde_json::from_str(
+            r#"{"pid":1,"startTicks":2,"manifestCid":"c","ark":"/a","startedAtEpochMs":3}"#,
+        )
+        .unwrap();
+        assert_eq!(old.declined(), Decline::default());
+        let both = Decline {
+            enforcement: true,
+            scope: true,
+        };
+        let record = Started {
+            declined_enforcement: true,
+            ..Started::default()
+        };
+        let json = serde_json::to_string(&record).unwrap();
+        assert!(json.contains("\"declinedEnforcement\":true"), "{json}");
+        assert!(!json.contains("declinedScope"), "{json}");
+
+        assert_eq!(
+            dropped_decline(Decline::default(), Decline::default()),
+            None
+        );
+        assert_eq!(dropped_decline(both, both), None);
+        let line = dropped_decline(both, Decline::default()).unwrap();
+        assert!(!line.contains('\n'));
+        assert!(
+            line.contains("declined enforcement and the scope"),
+            "{line}"
+        );
+        assert!(
+            line.contains("decline again with `epr device supervise --no-enforcement --no-scope`"),
+            "{line}"
+        );
+        let line = dropped_decline(
+            both,
+            Decline {
+                enforcement: false,
+                scope: true,
+            },
+        )
+        .unwrap();
+        assert!(
+            line.contains("declined enforcement (--no-enforcement)"),
+            "{line}"
+        );
     }
 
     /// A data root and a stand-in ark for [`start_ark_in`]: a copy of `/bin/sh` named `ark`
@@ -2713,6 +2991,7 @@ mod tests {
                 &fixture.head_cid,
                 &fixture.ark,
                 scope,
+                Decline::default(),
             )
             .unwrap();
             let read = |name: &str| fs::read_to_string(fixture.data_root.join(name)).unwrap();
@@ -2779,6 +3058,7 @@ mod tests {
             &fixture.head_cid,
             &fixture.ark,
             Ok(scope.clone()),
+            Decline::default(),
         )
         .unwrap();
         assert!(scope::runs_binary(started.pid, &fixture.ark));
@@ -2807,6 +3087,7 @@ mod tests {
             &fixture.head_cid,
             &fixture.ark,
             Ok(scope.clone()),
+            Decline::default(),
         )
         .unwrap();
         assert!(began.elapsed() >= scope::SCOPE_WAIT);
@@ -2836,6 +3117,7 @@ mod tests {
             &dying.head_cid,
             &dying.ark,
             Ok(slow.clone()),
+            Decline::default(),
         )
         .unwrap_err();
         assert!(refused.contains("REFUSED: ark exited at once"), "{refused}");
@@ -2848,6 +3130,7 @@ mod tests {
             &staying.head_cid,
             &staying.ark,
             Ok(slow),
+            Decline::default(),
         )
         .unwrap();
         assert!(began.elapsed() >= Duration::from_secs(1) + scope::START_WATCH);
@@ -3012,6 +3295,7 @@ mod tests {
             manifest_cid: "bafy".into(),
             ark: ark.clone(),
             started_at_epoch_ms: 0,
+            ..Started::default()
         };
         write_atomic(
             &dir.path().join("supervise.json"),
@@ -3041,6 +3325,7 @@ mod tests {
             manifest_cid: "bafy".into(),
             ark: "/bin/true".into(),
             started_at_epoch_ms: 0,
+            ..Started::default()
         };
         write_atomic(
             &dir.path().join("supervise.json"),
