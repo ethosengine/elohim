@@ -3431,94 +3431,140 @@ mod tests {
             .all(|entry| fs::read_link(entry.path().join("exe")).map_or(true, |exe| exe != want))
     }
 
-    /// One start and stop through the seam `supervise` uses. With this host's real scope
-    /// decision, the first start lands in a delegated scope of its own when one is available
-    /// (the unit is `run-p<pid>-…`, so its name carries the recorded pid: the pid systemd-run
-    /// ran as is the pid recorded); declined, ark starts plainly. Either way the recorded pid and
-    /// start tick are ark's, ark sees the supervise environment and its own session, and a stop
-    /// ends it (and, scoped, the scope is collected).
+    /// What every start must show, scoped or not: the recorded pid and start tick are ark's,
+    /// ark leads its own session, sees the supervise environment, reads /dev/null, and was given
+    /// its manifest.
+    fn assert_ark_itself(fixture: &Fixture, started: &Started) {
+        let read = |name: &str| fs::read_to_string(fixture.data_root.join(name)).unwrap();
+        assert_eq!(read("pid").trim(), started.pid.to_string());
+        assert_eq!(
+            read("sid").trim(),
+            started.pid.to_string(),
+            "ark leads its session"
+        );
+        assert!(scope::runs_binary(started.pid, &fixture.ark));
+        assert_eq!(
+            proc_stat(started.pid).map(|(_, t)| t),
+            Some(started.start_ticks)
+        );
+        let recorded: Started =
+            serde_json::from_slice(&fs::read(fixture.data_root.join("supervise.json")).unwrap())
+                .unwrap();
+        assert_eq!(recorded.pid, started.pid);
+        assert_eq!(recorded.scoped, started.scoped);
+        let environ = read("environ");
+        let tools = format!(
+            "EPR_BIN_TOOLS={}",
+            fixture.data_root.join("manifest.json").display()
+        );
+        assert!(environ.lines().any(|line| line == tools), "{environ}");
+        assert!(!environ.lines().any(|line| line.starts_with("EPR_BIN=")));
+        assert!(!environ.lines().any(|line| line.starts_with("ARK_BIN=")));
+        assert_eq!(read("stdin").trim(), "/dev/null");
+        assert!(read("argv").starts_with("--manifest "));
+    }
+
+    /// One plain start and stop through the seam `supervise` uses; it holds on every host. The
+    /// start says in one line why it has no scope, the recorded pid is ark itself, it stays in
+    /// supervise's own cgroup, and a stop ends it.
     #[test]
-    fn start_ark_records_ark_itself_in_its_own_scope_or_plainly() {
-        for decide in ["host", "declined"] {
-            let fixture = fixture(RECORDING_ARK);
-            let scope = match decide {
-                "host" => delegated_scope(&Host::here(), "ark for a test"),
-                _ => Err("declined by the test".to_owned()),
-            };
-            let scoped = scope.is_ok();
-            let why = scope.as_ref().err().cloned();
-            let mut said = Vec::new();
-            let started = start_ark_in(
-                &mut said,
-                &fixture.data_root,
-                &fixture.head,
-                &fixture.head_cid,
-                &fixture.ark,
-                StartPlan {
-                    scope: scope,
-                    decline: Decline::default(),
-                },
-                false,
-            )
-            .unwrap();
-            assert_eq!(started.scoped, scoped);
-            let said = String::from_utf8(said).unwrap();
-            match &why {
-                Some(why) => assert_eq!(
-                    said,
-                    format!("device ark: ark runs without a cgroup of its own ({why})\n"),
-                    "a plain start says why in one line"
-                ),
-                None => assert_eq!(said, "", "a scoped start says nothing"),
+    fn start_ark_records_ark_itself_when_it_starts_plainly() {
+        let fixture = fixture(RECORDING_ARK);
+        let mut said = Vec::new();
+        let started = start_ark_in(
+            &mut said,
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &fixture.ark,
+            StartPlan {
+                scope: Err("declined by the test".to_owned()),
+                decline: Decline::default(),
+            },
+            false,
+        )
+        .unwrap();
+        assert!(!started.scoped);
+        assert_eq!(
+            String::from_utf8(said).unwrap(),
+            "device ark: ark runs without a cgroup of its own (declined by the test)\n"
+        );
+        assert_ark_itself(&fixture, &started);
+        let cgroup = ark_cgroup(&fixture.data_root);
+        assert_eq!(
+            cgroup,
+            own_cgroup(),
+            "a plain ark stays where supervise runs"
+        );
+        stop_and_see_gone(&fixture, &started, &cgroup, false);
+    }
+
+    /// One start under this host's real scope decision, where a scope is taken; where none is
+    /// (no user manager, no linger), it says so in one line and does not run. Containment is
+    /// proven by membership, not by a unit's name: the pid's own cgroup is in a `.scope` that is
+    /// not this test's, and that scope's `cgroup.procs` lists the pid. A stop ends ark and the
+    /// scope is collected.
+    #[test]
+    fn start_ark_runs_ark_in_a_scope_of_its_own_where_one_is_taken() {
+        let scope = match delegated_scope(&Host::here(), "ark for a test") {
+            Ok(scope) => scope,
+            Err(why) => {
+                eprintln!("start_ark scoped: not run, this host takes no scope ({why})");
+                return;
             }
-            let read = |name: &str| fs::read_to_string(fixture.data_root.join(name)).unwrap();
-            assert_eq!(read("pid").trim(), started.pid.to_string());
+        };
+        let fixture = fixture(RECORDING_ARK);
+        let mut said = Vec::new();
+        let started = start_ark_in(
+            &mut said,
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &fixture.ark,
+            StartPlan {
+                scope: Ok(scope),
+                decline: Decline::default(),
+            },
+            false,
+        )
+        .unwrap();
+        let live = fs::read_to_string(format!("/proc/{}/cgroup", started.pid)).unwrap();
+        let live = live
+            .lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .unwrap()
+            .to_owned();
+        let contained = || {
+            assert!(started.scoped);
             assert_eq!(
-                read("sid").trim(),
-                started.pid.to_string(),
-                "ark leads its session"
+                String::from_utf8(said.clone()).unwrap(),
+                "",
+                "a scoped start says nothing"
             );
-            assert!(scope::runs_binary(started.pid, &fixture.ark));
-            assert_eq!(
-                proc_stat(started.pid).map(|(_, t)| t),
-                Some(started.start_ticks)
+            assert_ark_itself(&fixture, &started);
+            let scope = live
+                .match_indices('/')
+                .map(|(at, _)| &live[..at])
+                .chain(std::iter::once(live.as_str()))
+                .find(|prefix| prefix.ends_with(".scope"))
+                .unwrap_or_else(|| panic!("{live} is in no .scope"));
+            let own = own_cgroup();
+            assert!(
+                own != scope && !own.starts_with(&format!("{scope}/")),
+                "{scope} is this test's own ({own})"
             );
-            let recorded: Started = serde_json::from_slice(
-                &fs::read(fixture.data_root.join("supervise.json")).unwrap(),
-            )
-            .unwrap();
-            assert_eq!(recorded.pid, started.pid);
-            let environ = read("environ");
-            let tools = format!(
-                "EPR_BIN_TOOLS={}",
-                fixture.data_root.join("manifest.json").display()
-            );
-            assert!(environ.lines().any(|line| line == tools), "{environ}");
-            assert!(!environ.lines().any(|line| line.starts_with("EPR_BIN=")));
-            assert_eq!(read("stdin").trim(), "/dev/null");
-            assert!(read("argv").starts_with("--manifest "));
-            let cgroup = ark_cgroup(&fixture.data_root);
-            eprintln!(
-                "start_ark ({decide}): pid {} scoped {scoped} cgroup {cgroup}",
+            let procs = fs::read_to_string(format!("/sys/fs/cgroup{scope}/cgroup.procs")).unwrap();
+            assert!(
+                procs.lines().any(|pid| pid == started.pid.to_string()),
+                "{scope}/cgroup.procs does not list {}: {procs}",
                 started.pid
             );
-            if scoped {
-                assert!(cgroup.ends_with(".scope"), "{cgroup}");
-                assert_ne!(cgroup, own_cgroup(), "ark has a cgroup of its own");
-                let unit = cgroup.rsplit('/').next().unwrap();
-                assert!(
-                    unit.starts_with(&format!("run-p{}-", started.pid)),
-                    "the scope unit {unit} names the recorded pid {}",
-                    started.pid
-                );
-            } else {
-                assert_eq!(
-                    cgroup,
-                    own_cgroup(),
-                    "a plain ark stays where supervise runs"
-                );
-            }
-            stop_and_see_gone(&fixture, &started, &cgroup, scoped);
+        };
+        let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(contained));
+        eprintln!("start_ark scoped: pid {} cgroup {live}", started.pid);
+        stop_and_see_gone(&fixture, &started, &live, true);
+        if let Err(panic) = held {
+            std::panic::resume_unwind(panic);
         }
     }
 
