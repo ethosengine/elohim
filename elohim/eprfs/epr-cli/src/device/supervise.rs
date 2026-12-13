@@ -202,6 +202,12 @@ pub(crate) struct Status {
     incarnation: Option<u64>,
     witnesses: usize,
     processes: Vec<ChildStatus>,
+    /// What a running ark was started declining (absent when none runs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    declined: Option<String>,
+    /// The passport is present and unreadable: what the record proves is still said, and this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    passport_error: Option<String>,
 }
 
 struct Options {
@@ -283,7 +289,11 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         } else {
             print_status(&status);
         }
-        return Ok(ExitCode::SUCCESS);
+        return Ok(if status.passport_error.is_some() {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        });
     }
     let berth = lease_tool(&checkout);
     if opts.stop {
@@ -450,6 +460,9 @@ fn supervise(
         }
         return Ok(ExitCode::SUCCESS);
     }
+    // S: the passport is read and judged before anything is stopped; unreadable, the running
+    // ark is left alone.
+    load_passport(data_root)?;
     preflight(head)?;
     let (ark, ark_source) = ark_bin(data_root)?;
     let leased = claim_lease(berth, &head_cid)?;
@@ -1280,7 +1293,8 @@ pub(crate) fn after_landed(
         return skip(stale, reason);
     }
     // The hand command's own refusals, before anything is claimed or stopped.
-    let refused = refuse_declared_launcher_env(&head)
+    let refused = load_passport(&data_root)
+        .and_then(|_| refuse_declared_launcher_env(&head))
         .and_then(|()| peer_serve_preflight(&head, &data_root, Some(&started), false).map(|_| ()))
         .and_then(|()| {
             let berth = data_root.join("berth.json");
@@ -2753,7 +2767,10 @@ fn refuse_foreign(data_root: &Path, pid: u32, runs: &str) -> String {
 pub(crate) fn read_status(data_root: &Path, head: &RuntimeManifest) -> Outcome<Status> {
     let head_cid = head.cid().map_err(|e| e.to_string())?;
     let started = running(data_root)?;
-    let passport = load_passport(data_root)?;
+    let (passport, passport_error) = match load_passport(data_root) {
+        Ok(passport) => (passport, None),
+        Err(error) => (None, Some(error)),
+    };
     let processes = match (&started, &passport) {
         (Some(_), Some(passport)) => passport
             .processes
@@ -2780,16 +2797,46 @@ pub(crate) fn read_status(data_root: &Path, head: &RuntimeManifest) -> Outcome<S
         pid: started.as_ref().map(|s| s.pid),
         current: started.as_ref().is_some_and(|s| s.manifest_cid == head_cid),
         scoped: started.as_ref().is_some_and(|s| s.scoped),
+        declined: started.as_ref().map(|s| describe(s.declined())),
         manifest_cid: started.map(|s| s.manifest_cid),
         declares_processes: !head.processes.is_empty(),
         head_cid,
         incarnation: passport.map(|p| p.incarnation),
         witnesses,
         processes,
+        passport_error,
     })
 }
 
 fn print_status(status: &Status) {
+    print!("{}", status_text(status));
+}
+
+/// What `--status` prints, one line per fact.
+fn status_text(status: &Status) -> String {
+    let mut out = String::new();
+    macro_rules! println {
+        ($($arg:tt)*) => {{
+            out.push_str(&format!($($arg)*));
+            out.push('\n');
+        }};
+    }
+    if let Some(error) = &status.passport_error {
+        match status.pid {
+            Some(pid) if status.running => println!(
+                "device ark: running pid {pid} (proven ark), {}, started with {}",
+                if status.scoped {
+                    "scoped"
+                } else {
+                    "not scoped"
+                },
+                status.declined.as_deref().unwrap_or("-")
+            ),
+            _ => println!("device ark: no ark runs for this data root"),
+        }
+        println!("device ark: {error}");
+        return out;
+    }
     if !status.running {
         println!(
             "device ark: stopped (head {}{})",
@@ -2800,7 +2847,7 @@ fn print_status(status: &Status) {
                 ", which declares no process"
             }
         );
-        return;
+        return out;
     }
     println!(
         "device ark: running pid {} incarnation {} — manifest {} {} (head {})",
@@ -2834,6 +2881,7 @@ fn print_status(status: &Status) {
         status.witnesses,
         status.data_root.join("berth.json").display()
     );
+    out
 }
 
 /// Use the same sole-failure rule as the watcher. Missing evidence, revocation
@@ -2873,6 +2921,10 @@ pub(crate) fn check(checkout: &Path, diagnose: bool) -> (bool, String, Option<St
         Ok(status) => status,
         Err(error) => return (false, error, cure),
     };
+    // The way out is in the line itself; no cure names a command that refuses on this passport.
+    if let Some(error) = status.passport_error {
+        return (false, error, None);
+    }
     if !status.declares_processes && !status.running {
         return (
             true,
@@ -2967,23 +3019,32 @@ pub(crate) fn check(checkout: &Path, diagnose: bool) -> (bool, String, Option<St
 /// still runs (an orphan, a stale binary) behind "no live child".
 fn load_passport(data_root: &Path) -> Outcome<Option<Passport>> {
     let path = data_root.join("ark/passport.json");
+    let ark = || running(data_root).ok().flatten().map(|started| started.pid);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(unreadable_passport(&path, &e.to_string())),
+        Err(e) => return Err(unreadable_passport(&path, &e.to_string(), ark())),
     };
     serde_json::from_slice(&bytes)
         .map(Some)
-        .map_err(|e| unreadable_passport(&path, &e.to_string()))
+        .map_err(|e| unreadable_passport(&path, &e.to_string(), ark()))
 }
 
 /// The one line for a passport that is present and unreadable.
-fn unreadable_passport(path: &Path, error: &str) -> String {
-    format!(
-        "REFUSED: {} is present but unreadable ({error}); it is not read as an absent passport, \
-         so nothing that depends on which children ark runs proceeds",
-        path.display()
-    )
+fn unreadable_passport(path: &Path, error: &str, ark: Option<u32>) -> String {
+    let path = path.display();
+    match ark {
+        Some(pid) => format!(
+            "REFUSED: {path} is present but unreadable ({error}); ark pid {pid} runs for this data \
+             root and rewrites its passport itself, so it was left alone and nothing was stopped"
+        ),
+        None => format!(
+            "REFUSED: {path} is present but unreadable ({error}); no ark runs for this data root. \
+             Way out: check that no ark and none of its children run for this data root, move \
+             the file aside and keep it (mv {path} {path}.unreadable), then run `epr device \
+             supervise` again; the incarnation count starts again"
+        ),
+    }
 }
 
 /// Incarnation is monotone across restarts. A passport that exists but cannot say its count
@@ -2993,13 +3054,7 @@ fn carried_incarnation(data_root: &Path) -> Outcome<u64> {
     match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice::<Passport>(&bytes)
             .map(|p| p.incarnation)
-            .map_err(|e| {
-                format!(
-                    "REFUSED: {} carries no readable incarnation ({e}); remove it only if this \
-                     data root is deliberately re-seeded",
-                    path.display()
-                )
-            }),
+            .map_err(|e| unreadable_passport(&path, &e.to_string(), None)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
@@ -4411,6 +4466,83 @@ mod tests {
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
         assert!(load_passport(root.path()).is_err());
+    }
+
+    /// S: the refusal names the file and the error and says whether an ark runs for this data
+    /// root; with none running it gives the way out, never deleting the file.
+    #[test]
+    fn an_unreadable_passport_is_refused_saying_whether_ark_runs() {
+        let path = Path::new("/d/ark/passport.json");
+        assert_eq!(
+            unreadable_passport(path, "EOF", Some(42)),
+            "REFUSED: /d/ark/passport.json is present but unreadable (EOF); ark pid 42 runs for \
+             this data root and rewrites its passport itself, so it was left alone and nothing \
+             was stopped"
+        );
+        assert_eq!(
+            unreadable_passport(path, "EOF", None),
+            "REFUSED: /d/ark/passport.json is present but unreadable (EOF); no ark runs for this \
+             data root. Way out: check that no ark and none of its children run for this data \
+             root, move the file aside and keep it (mv /d/ark/passport.json \
+             /d/ark/passport.json.unreadable), then run `epr device supervise` again; the \
+             incarnation count starts again"
+        );
+    }
+
+    /// S: with a moved head and an unreadable passport, supervise refuses before the stop and
+    /// the running ark is left alone (this also pins read-before-stop); `--status` still says
+    /// what the record proves, then the passport error on its own line.
+    #[test]
+    fn an_unreadable_passport_leaves_a_running_ark_alone() {
+        let fixture = fixture(RECORDING_ARK);
+        let started = start_ark_in(
+            &mut Vec::new(),
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &fixture.ark,
+            StartPlan {
+                scope: Err("declined by the test".to_owned()),
+                decline: Decline::default(),
+            },
+            false,
+        )
+        .unwrap();
+        fs::create_dir_all(fixture.data_root.join("ark")).unwrap();
+        let path = fixture.data_root.join("ark/passport.json");
+        fs::write(&path, b"{ not a passport").unwrap();
+        let mut moved = fixture.head.clone();
+        moved.processes[0].name = "moved".into();
+        let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let refused =
+                supervise(&fixture.data_root, None, &moved, None, false, None).unwrap_err();
+            assert!(
+                refused.contains(&format!("ark pid {} runs for this data root", started.pid)),
+                "{refused}"
+            );
+            assert!(
+                running(&fixture.data_root).unwrap().is_some(),
+                "ark was stopped"
+            );
+            assert!(!fixture.data_root.join("stopped").exists());
+            let status = read_status(&fixture.data_root, &moved).unwrap();
+            let text = status_text(&status);
+            let lines: Vec<_> = text.lines().collect();
+            assert_eq!(
+                lines[0],
+                format!(
+                    "device ark: running pid {} (proven ark), not scoped, started with \
+                     enforcement on and the scope by detection",
+                    started.pid
+                )
+            );
+            assert!(lines[1].starts_with("device ark: REFUSED: "), "{text}");
+            assert_eq!(lines.len(), 2, "{text}");
+        }));
+        stop_ark(&fixture.data_root, &started).unwrap();
+        if let Err(panic) = held {
+            std::panic::resume_unwind(panic);
+        }
     }
 
     #[test]
