@@ -153,8 +153,6 @@ authenticates. (2) `OwnProduce::from_local_lookup` takes two bare CIDs and looks
 
 - [x] **A4 — `just mesh preflight` prints one admitted-or-refused line per mesh binary** (serves dataplane-convergence)
 
-Verify: preflight output on both devices; a deliberately foreign binary is refused with its axis.
-
 State (2026-11-14): part 1 done (238528a6a): `ark host admit --requires <file>` prints one
 admitted or REFUSED line naming the axis and required value; a declared `avx512f` requirement is
 refused on ethosengine. Part 2, the preflight lines, is blocked: no epr verb returns a recorded
@@ -215,13 +213,9 @@ State (2026-11-14, lane K tick): part 1 met (DELTAs 11-11e, 11-11f): `Produce` c
 
 - [x] **K4 — a second output under one key narrows the holders (to the set's named CID, or by trust policy) and is recorded as divergence evidence, instead of refusing the fetch** (serves dataplane-convergence)
 
-Verify: a test with two differing outputs under one key fetches from the agreeing holder and records one divergence observation.
-
 State (2026-11-14, lane K tick): met (329883371, DELTA 11-11c): eprfs-peer 160 and CLI 1,385 tests. A tied holder count refuses; that choice is open to the steward, not a defect against this verify.
 
 - [x] **K5 — holder lookup by output CID over the same `Produce` fold, and a fewer-than-N-holders warning read from it** (serves dataplane-convergence)
-
-Verify: a lookup by `env:output` returns the same holders as the key lookup for a single-variant family.
 
 State (2026-11-14, lane K tick): met (329883371, DELTA 11-11c): `holders --output` matches the key lookup for a single-variant family in its regressions.
 
@@ -273,8 +267,6 @@ State (2026-11-14, lane K tick): met at test level. A real offline foreign cargo
 
 Seat (2026-11-14): the highest-capability seat the runtime offers designs and reviews this item (on the Claude runtime today, a subagent started with model `fable`); implementation may be handed down as packets. It is the one item in this plan where a mistake widens who can draw bytes.
 
-Verify: with an unchanged `pool-policy.json`, an admitted device of the person draws a `self` floor (an unattributed floor is `self`) and a `self` mesh build without a new grant row; a `private` artifact, or one with an input the derivation cannot classify, refuses; a record with no `env:reach` slot is served only by a `serves` row naming its method, as today; a `serves` row whose audience excludes the requester denies even when reach allows; nothing above `self` is served under H12.
-
 State (2026-11-15): met. Packets 1-3 on dev (serve decision 361dfc65e/ed5105feb; gate 1d9b4c221/a159c5e4d; writer 48332ee2c/555183948), each reviewed by the design seat. Rulings Q1, Q2, Q4 recorded in rulings-2026-11-12.md; Q3 (exit criterion) open. Packet 4, the two-device receipt (`evidence/k12-p4-two-device-receipt.json`): shem's daemon on the 555183948 epr, pool-policy unchanged; ethosengine, on its unchanged release, drew shem's `self` v2 floor (method `sysroot-pack`, which has no serves row and was refused before K12) and a `self` doorway mesh build by exact output; shem's artifactGate went reachDraws 0 to 2. The other verify clauses are shown by tests, not live: private and unclassified refuse, slotless only by its row, a narrowing row denies, nothing above `self`. The 'old slotless floor refused' leg is moot because the floor kept its manifest. Open: ethosengine's daemon still runs pre-K12 (that device cannot fetch dev; steward decision), so the reverse direction is untested; a `private` record's brit build note is still written and pushable (steward question).
 
 ## Lane V — variant sets and conformance (spec §7, §7.1; rungs H4, H9; reviews G2, G3, B5)
@@ -283,19 +275,13 @@ Chain: S2 → spec §7 and §7.1 → the variant-set document, the daemon, the b
 
 - [ ] **V1 — a content-addressed `VariantSet` document; `ArtifactRef` and `RuntimeManifest` may pin one; the berth records the variant its device resolved** (serves dataplane-convergence)
 
-Verify: one manifest CID resolves to different variants on the two devices; both berth records shown.
-
 - [ ] **V2 — a conformance suite as a pinned `ProcessSpec`; a run's result recorded as an `Affirm` or `Dismiss` flow event on the variant CID naming the suite CID and the proven bundle names** (serves sprint-lands-each-closure-once)
 
 - [ ] **V3 — a second admission path in the fetch daemon for adapted variants: set CID and member CID with no key, with typed refusals `not-in-set`, `set-not-accepted`, `attestation-insufficient`** (serves dataplane-convergence)
 
-Verify: one admitted and three refused fetches, each refusal naming its reason; output and chunk CID checks unchanged.
-
 - [ ] **V4 — landing a set member as a device tool is judged by membership in an accepted set, through an explicit recorded transition shaped like the bin store's lineage rebase** (serves sprint-lands-each-closure-once)
 
 - [ ] **V6 — contribution to a binary family as an attributed, valued event (spec §7 framing): an adapted variant, a packed floor or a replication of a family's leaves is recorded as a `Commitment` naming the collective (an ordinary, network-type `Collective`; nothing binary-specific), reusing the commons-pool-as-collective-party shape (no new entry type), with REA `EconomicEvent`s when others draw on it. BLOCKED on the commons-pool slice (held, no habit) and on elohim-storage's per-object custody and collection health (`arch-dataplane-refactor-backlog` row 23)** (serves dataplane-convergence)
-
-Verify: an adapted variant appended to a family on one device is credited to its contributor; a second device's fetch of it records a draw against the collective; the family's health reads the collection-health fold from elohim-storage, not an artifact-store count.
 
 ## Lane P — placement, measure and rakia (spec §7.3, §10; rung H5; H10)
 
@@ -313,29 +299,19 @@ Chain: spec §9 rails → the algedonic design → ark's witness and the a2o rep
 
 - [ ] **F1 — the five rails (attributed, addressed subject, declared kind and reach, one identity derivation, pain folded from a declared bound) proposed to the algedonic design's steward as an amendment to `2026-08-10-algedonic-feedback-signal-design.md`** (serves dataplane-convergence)
 
-Verify: the amendment is in the algedonic spec with its steward's ruling noted, or the refusal and its reason are recorded on this plan.
-
 - [ ] **F2 — an audit table in this plan's lane F report: each feedback implementation (CI, runtime and deprecation ledgers, gate tap, ark witness, brit attestations, `epr flow` notes, storage observations, a2o sprint reports, brit command use) against the five rails** (serves dataplane-convergence)
-
-Verify: every implementation has a row with file references; each failed rail names the smallest change that would meet it.
 
 - [ ] **F3 — ark's death witness names the variant CID and the contradicted `Requires` clause (additive fields); `ExitClass` gains illegal-instruction and loader-failure classes** (serves workspace-device-arrival)
 
 - [ ] **F4 — convert one: the a2o sprint-report reporter also records each finding as a flow observation on the household attestation's system-under-test CID, following the Jenkins bridge and brit parity-observation pattern; the 12-hex fingerprint stays as an index key** (serves dataplane-convergence)
 
-Verify: one household run's findings are read back with `epr flow` by subject CID and kind, alongside a ci finding projected by the Jenkins bridge.
-
 - [ ] **F5 — the misfits recorded as open decisions on the rails amendment, not forced: witness identity for a node, service or ark; a verb for failure distinct from dismissal; close-by-delete in the runtime ledger vs append-only records** (serves dataplane-convergence)
-
-Verify: each misfit has an owner and a stated question in the algedonic spec or this plan.
 
 ## Lane X — named, not scheduled
 
 - [ ] **X1 — name the seed's members (`epr`, `brit`, `ark`, the cargo toolchain for a sibling-less bootstrap) and measure their size on both devices** (serves workspace-device-arrival)
 
 - [ ] **X2 — open frontier, each a later plan: second architecture (rung H6), the `Wasm` driver (H7), one accelerator axis (H8), the immune loop on two devices (H11), a finding reach narrower than the steward's crossing (review B4), and commons-rung holders for wider reach (review G4)** (serves dataplane-convergence)
-
-Verify: each frontier item has a named home (backlog entry or spec section) before this plan closes.
 
 - [ ] **X3 — the one-click devspace as a consumer of these floor checks (steward's vision, 2026-11-12; a later plan, with lvi)** (serves workspace-device-arrival)
 
@@ -356,17 +332,11 @@ update offer → one walk taken end to end by an agent.
 
 - [ ] **V5 — probation before adoption: a new variant becomes current only after a health window; a death in the window restores the previous variant automatically, records the witness, and withdraws the variant's claim for that host class** (serves dataplane-convergence)
 
-Verify: under emulation, a v3 variant adopted on a v2 host dies with an illegal instruction, the previous variant is running again with no person acting, and the witness names the variant and the ISA clause.
-
 - [ ] **R1 — the update offer filters by admission: an update is presented only when one of its variants is admitted on this device; otherwise the person is told a newer version exists that this device cannot run yet, and why** (serves workspace-device-arrival)
 
 - [ ] **R2 — the walk as a recipe: propose a `host-reconciliation` process specification for `.claude/epr-meta/recipes.yaml` with one stage per step of spec §7.6 (exception, restore, pain, finding, variant, proof, reach) and the floor checks as edge validators; the registry's steward rules before it lands** (serves dataplane-convergence)
 
-Verify: the proposed recipe is in the item's report with each validator named against an existing check or a gap item in this plan; the steward's ruling is recorded as a note on this plan.
-
 - [ ] **R3 — dogfood one walk: an agent takes a real failure (the v3-on-v2 case from K6 or V5) through every step of the recipe, recording each step as a `Process` under it, and stops where a step's gap is still open, naming it** (serves dataplane-convergence)
-
-Verify: `epr flow ledger` on the walk's first record shows the chain of steps taken; the report lists the step where it stopped and the gap item that blocks it.
 
 ## Lane C — channels (spec §7.7; appended 2026-11-10)
 
@@ -380,25 +350,15 @@ steward-space head move → a repair reused by a second device.
 
 - [ ] **S5 — a story for reuse through a channel: one device's elohim repairs a variant and publishes it on a repair channel at the steward's reach; a second device of the same class follows that channel and adopts the repair after probation; a third device of another class follows it and is told nothing there fits it** (serves dataplane-convergence)
 
-Verify: `@concern:dataplane-convergence`; one fresh blind reader returns READY with no correctness finding.
-
 - [ ] **S6 — the next scenarios in the unseen-device arc, extending S3's `devflow/unseen-device-builds-its-variant.feature` (or a new file that cites it, so the story stays in one place), for the binary as a collective (spec §7 framing): a person whose device class nobody has seen runs the family's portable variant on day one, contributes an adaptation for their hardware, and later sees that adaptation become what other devices of their class rely on, with the contribution credited to them** (serves dataplane-convergence)
-
-Verify: `@concern:dataplane-convergence`; its author runs the a2o blind-reader loop (one fresh reader returns READY with no correctness finding; S3's run does not carry over); the story speaks of a generic collective and names no artifact-store-specific mechanism the framing table does not map to an existing EPR concept.
 
 - [ ] **C1 — a channel head names a variant-set CID: resolve ark's `ArtifactRef::Channel` through the device's declared `follows`, reusing storage's release-channel id rule (`elohim/elohim-storage/src/release_channel.rs`) and the steward-space compare-and-swap head move** (serves dataplane-convergence)
 
-Verify: one channel head resolves to different admitted variants on the two devices; a stale head move is refused and the second writer re-reads and appends.
-
 - [ ] **C2 — creating a channel records its steward, reach (private by default), family and suite; a repair channel is opened by the R3 walk for its adapted variant** (serves dataplane-convergence)
-
-Verify: the R3 walk's report names the repair channel and its record; the channel is not readable outside its reach.
 
 - [ ] **C3 — selection over the union of a device's followed channels for one family, preferring the release channel unless the person or the elohim chose the repair; switching follows passes probation** (serves workspace-device-arrival)
 
 - [ ] **C4 — channel discovery inside the steward's devices (channel id, family, suite; not followers), and the commons-reach listing named as a missing node with the commons rung of spec §7.2** (serves dataplane-convergence)
-
-Verify: an elohim on one device lists the channels carrying a family from the steward space; the missing node for commons reach is recorded in the spec or the backlog.
 
 ## Lane G and late items (appended 2026-11-14)
 
@@ -417,8 +377,6 @@ when another carries one (shem's v2 floor has one of each, journal "The floor").
 no slot at all answers `unmeasured` with exit 0 and a distinct line, so the preflight can print
 it without treating it as a refusal. The `self` answer is the only source A5 accepts for an
 own-build claim.
-
-Verify: on both devices the verb returns the mesh storage binary's requirement and `self: true`; for a sibling's fetched output it returns `self: false`; an output with no slot prints `unmeasured`.
 
 State (2026-11-19): built on shem and landed by ethosengine as landing 37 (35b5c996c). The live A4
 run on ethosengine read the real mesh records through it, and A5's `OwnProduce` is built only
