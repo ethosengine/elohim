@@ -1827,10 +1827,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-13 (still unwired; same topic, unlanded): a sixth review round. Correction to the fifth round's line: its "(a real run carried it and brought up a new ark)" was false for the bounded-leaf restart. That run ended `failed` with no ark; the new ark came from the hand run from a grandchild of ark. In this round both are real runs at the final head: the leaf deferral writes `carried`, then the unit's own `ready` row naming the unit, and a new ark comes up; the grandchild hand run does the same. A carried unit is named after its asker (pid and start tick passed to it) on both sides, and a hand-over is spent by the unit's own row. Once a stop is asked, ark does not spawn a dead child again (measured: a child dying as the stop arrived had cost about 7.4 s and an extra spawn). The restarter waits a hard bound past the manifest's grace and never sends SIGKILL; at that bound it says `failed`, naming the pid that still runs. Every stop records what it signalled, so the outcome is `refused` only when nothing was signalled. The restart log and receipt are opened non-blocking, never through a symlink, and only as regular files; a FIFO receipt refuses the carried unit with nothing stopped. A deferral unit with nothing to restart says why. New tests cover the grandchild hand run and each of these, and each was shown to fail with its fix removed (s10 logs). Recorded, not built: the AL 7 and AO 5 follow-ons. The device manifest still declares no bound, and no `checks:` are declared.
-    evidence-fingerprint: sha256:4f05c1a2cefd7d5d
-    evidence-bytes: 9851
-    evidence-entries: 10
+      DELTA 2026-12-13 (still unwired; same topic, unlanded): a seventh, closing review round of the restart path. Claimed for it only that the honest path is carried, finished and recorded truthfully: production waits to the hard stop bound whatever manifest.json says; a declared grace above ark core's MAX_SHUTDOWN_GRACE_MS is refused where it is declared, never clamped; a stop that reached the bound writes `failed` on the arrival trigger and for a carried unit; a carried hand unit writes `ready` only once every declared child of the new ark is ready, with the seconds it took; a cancelled respawn is no longer listed as a restart and its idle is announced. Not claimed: availability against a child of ark's own uid and pid namespace, which can stop ark or block a restart directly (recorded once on the supervise seam row; closed only by the sandbox tier). The device manifest still declares no bound, and no `checks:` are declared.
+    evidence-fingerprint: sha256:651a8393c14fcbd5
+    evidence-bytes: 10788
+    evidence-entries: 11
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then

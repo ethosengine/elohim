@@ -2554,8 +2554,25 @@ decisionPoints:
   - path: elohim/eprfs/epr-cli/src/device/supervise.rs
     testName: a_passport_present_but_unreadable_is_not_absent
     kind: unit
-  gapNote: The integration story runs only when ARK_BIN names a built ark; the eprfs gate does not build
-    the elohim workspace's ark, so it is exercised by hand until one gate builds both.
+  gapNote: 'The integration story runs only when ARK_BIN names a built ark; the eprfs gate does not build
+    the elohim workspace''s ark, so it is exercised by hand until one gate builds both. AU, the class
+    recorded and not chased: every child ark runs has ark''s own uid and shares its pid namespace, so
+    such a child can stop ark or a carried unit directly (SIGKILL, SIGSTOP), hold restart.lock with
+    flock, or put a FIFO or a huge sparse file where the restart path reads. Known instances: a held
+    restart.lock; a FIFO at restart.lock, manifest.json, supervise.json or passport.json; a sparse or
+    unreadable restarts.jsonl (every carried unit then refuses, and epr device status shows no
+    history); a forged or replayed carried row; a signal sent straight to ark or to a unit. Hardening
+    one file at a time does not change what that child can do to the device''s availability, so
+    availability against such a child is not claimed. What closes it is children under another uid
+    or in their own pid namespace (the sandbox tier). What is claimed for the restart path is only
+    that the honest path is carried, finished and recorded truthfully. Also recorded, not built: an
+    in-line restart killed from outside during the stop wait (a tool timeout, Ctrl-C) leaves ark
+    signalled and nothing to start the new one, the window now being the hard bound, cured by the
+    next epr device supervise; a first start that begins during a stop still gets a full grace; a
+    death while Dying closes as a clean stop whatever its class (ark core lifecycle.rs); a torn last
+    line of restarts.jsonl joins the next append and both rows are lost; a replayed carried row
+    after a reboot hands over when the earlier unit never wrote; restarts.jsonl is read whole and
+    has no size bound.'
 - name: device::status::device_supervisor
   kind: verdict-fn
   sourceLocation:
