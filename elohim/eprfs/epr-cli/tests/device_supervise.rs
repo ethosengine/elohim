@@ -3332,3 +3332,101 @@ fn switches_in_supervises_environment_decline_nothing() {
         .ok(&["device", "supervise", "--stop"])
         .contains("stopped"));
 }
+
+/// Y: a carried restart whose head is not the one its asker judged refuses before any stop, in
+/// one line naming both CIDs, writes a `refused` row, and the running ark keeps running.
+#[test]
+fn a_carried_restart_on_a_head_its_asker_did_not_judge_stops_nothing() {
+    let Some(fx) = fixture() else {
+        eprintln!(
+            "a_carried_restart_on_a_head_its_asker_did_not_judge_stops_nothing: SKIPPED, no \
+             built ark (ARK_BIN unset)"
+        );
+        return;
+    };
+    fx.ok(&[
+        "device",
+        "run",
+        "epr",
+        "--ready-line",
+        READY,
+        "--",
+        "-c",
+        &script("y"),
+    ]);
+    let head = fx.head();
+    assert!(fx.ok(&["device", "supervise"]).contains("started pid"));
+    let pid = fx.status()["pid"].as_u64().unwrap();
+    let judged = "bafyreiaskerjudgedanotherhead";
+    let output = fx.epr(&[
+        "device",
+        "supervise",
+        "--expect-head",
+        judged,
+        "--carried",
+        "arrival",
+    ]);
+    assert!(!output.status.success(), "{}", text(&output));
+    let said = stderr(&output);
+    let line = said
+        .lines()
+        .find(|l| l.contains("REFUSED"))
+        .unwrap_or_else(|| panic!("{said}"));
+    assert!(line.contains(&head) && line.contains(judged), "{line}");
+    assert!(
+        line.contains(&format!("ark pid {pid} still runs")),
+        "{line}"
+    );
+    assert!(alive(pid), "the refusal stopped ark pid {pid}");
+    assert_eq!(fx.status()["pid"].as_u64(), Some(pid));
+    let row = rows(&fx).pop().expect("a refused row");
+    assert_eq!(
+        (row["outcome"].as_str(), row["trigger"].as_str()),
+        (Some("refused"), Some("arrival"))
+    );
+}
+
+/// AC: a carried restart keeps the record's declines: an ark started with `--no-scope` is
+/// current, and a carried supervise at the judged head neither restarts it nor drops the
+/// decline (a hand supervise asking for no decline would restart it to drop it).
+#[test]
+fn a_carried_restart_keeps_the_recorded_decline() {
+    let Some(fx) = fixture() else {
+        eprintln!(
+            "a_carried_restart_keeps_the_recorded_decline: SKIPPED, no built ark (ARK_BIN unset)"
+        );
+        return;
+    };
+    fx.ok(&[
+        "device",
+        "run",
+        "epr",
+        "--ready-line",
+        READY,
+        "--",
+        "-c",
+        &script("ac"),
+    ]);
+    assert!(fx
+        .ok(&["device", "supervise", "--no-scope"])
+        .contains("started pid"));
+    let pid = fx.status()["pid"].as_u64().unwrap();
+    wait_for("the resident to become ready", || {
+        let status = fx.status();
+        (status["processes"][0]["ready"] == true).then_some(status)
+    });
+    let head = fx.head();
+    let carried = fx.ok(&[
+        "device",
+        "supervise",
+        "--expect-head",
+        &head,
+        "--carried",
+        "hand",
+    ]);
+    assert!(carried.contains("current manifest"), "{carried}");
+    assert_eq!(fx.status()["pid"].as_u64(), Some(pid), "{carried}");
+    let record: Value =
+        serde_json::from_slice(&fs::read(fx.data_root().join("supervise.json")).unwrap()).unwrap();
+    assert_eq!(record["declinedScope"], true, "{record}");
+}
