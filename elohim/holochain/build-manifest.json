@@ -415,8 +415,8 @@
           "cargo-build-storage"
         ],
         "run": {
-          "kind": "just",
-          "recipe": "gate",
+          "kind": "root-just",
+          "recipe": "_gate-elohim-storage",
           "cargo": {
             "workspace": "elohim/elohim-storage",
             "profile": "dev",

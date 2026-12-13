@@ -1067,6 +1067,7 @@ function execRootFixture(t) {
         row.path.startsWith('elohim/ark/')) files.set(row.path, row.mode);
   }
   for (const [path, { mode }] of Object.entries(declared.programs)) files.set(path, mode);
+  for (const [path, { mode }] of Object.entries(declared.recipes)) files.set(path, mode);
   for (const path of [...Object.keys(declared.data), 'justfile', 'package.json', 'elohim/sdk/schemas/scripts/check-dna.mjs']) {
     if (!files.has(path)) files.set(path, '100644');
   }
@@ -1366,6 +1367,93 @@ test('F3b: the live corpus driver stops on a missing workspace or a failed test 
   assert.equal(run().status, 7);
   rmSync(join(root, 'elohim/eprfs'), { recursive: true });
   assert.equal(run().status, 1);
+});
+
+test('F3b: storage admits source only and holds its driver, image checker and Cargo profile', { skip }, t => {
+  const { root, base: fixture } = execRootFixture(t);
+  const project = 'elohim-storage';
+  const dir = 'elohim/elohim-storage';
+  const config = dir + '/.cargo/config.toml';
+  const driver = 'genesis/orchestrator/gate-elohim-storage.sh';
+  const checker = 'scripts/ci/check-image-include-targets.py';
+  const manifest = 'elohim/holochain/build-manifest.json';
+  git(root, ['switch', '-qc', 'storage', fixture]);
+  const base = commitFiles(root, {
+    [config]: readFileSync(join(import.meta.dirname, '../..', config), 'utf8'),
+    [dir + '/Cargo.toml']: '[package]\nname = "elohim-storage"\nversion = "0.1.0"\n',
+  }, 'storage profile and workspace');
+  const expect = (commit, extra = {}) => execRootExpectation({ root, execRoot: base, commit, project, env: { ...env, ...extra } });
+  const change = commitFiles(root, { [dir + '/src/lib.rs']: '// candidate\n' }, 'storage source only');
+  const result = expect(change);
+  assert.equal(result.ok, true, result.why);
+  for (const side of [result.trusted, result.candidate]) {
+    assert.deepEqual(side.lookups.cargo.cwds, [dir]);
+    assert.deepEqual(side.lookups.cargo.audited, ['.cargo/config.toml', config]);
+  }
+  for (const name of ['CDPATH', 'GLOBIGNORE', 'BASH_ENV', 'CARGO_TARGET_DIR_OVERRIDE']) {
+    const answer = expect(change, { [name]: 'override' });
+    assert.equal(answer.ok, false, name);
+  }
+  const original = path => git(root, ['show', base + ':' + path]) + '\n';
+  const spec = JSON.parse(original(manifest));
+  const cargo = spec.gate.projects[project].run.cargo;
+  assert.equal(cargo.env.CARGO_BUILD_JOBS, '1');
+  assert.equal(cargo.rustflags, '--cfg getrandom_backend="custom"');
+  cargo.env.CARGO_BUILD_JOBS = '2';
+  for (const [path, text] of [
+    [driver, original(driver) + '# changed\n'],
+    [checker, original(checker) + '# changed\n'],
+    [manifest, JSON.stringify(spec)],
+    ['justfile', original('justfile').replace('bash ' + driver, 'bash ' + driver + ' --extra')],
+    [config, original(config) + '[build]\nrustc-wrapper = "changed"\n'],
+    [dir + '/.cargo/config', '[build]\njobs = 2\n'],
+    ['elohim/.cargo/config.toml', '[build]\njobs = 2\n'],
+    [dir + '/rust-toolchain.toml', '[toolchain]\nchannel = "stable"\n'],
+  ]) {
+    git(root, ['switch', '-q', '--detach', base]);
+    const answer = expect(commitFiles(root, { [path]: text }, 'change ' + path));
+    assert.equal(answer.ok, false, path);
+  }
+});
+
+test('F3b: storage matches the six standalone checks and keeps running after a failure', { skip }, t => {
+  const { root } = execRootFixture(t);
+  const dir = join(root, 'elohim/elohim-storage');
+  const file = join(dir, 'justfile');
+  mkdirSync(join(dir, 'migrations/2026-12-13-110000_first'), { recursive: true });
+  mkdirSync(join(dir, 'src'));
+  writeFileSync(file, readFileSync(join(import.meta.dirname, '../../elohim/elohim-storage/justfile')));
+  writeFileSync(join(dir, 'Dockerfile'), 'FROM scratch AS builder\nFROM builder AS check\n');
+  const { cargo } = JSON.parse(readFileSync(join(root, 'elohim/holochain/build-manifest.json'))).gate.projects['elohim-storage'].run;
+  // Trace the compiler commands without a build. Run the real migration and image checks.
+  for (const tool of ['cargo', 'node']) {
+    writeFileSync(join(root, tool), [
+      '#!/bin/sh',
+      'printf "%s %s %s %s" "$0" "$PWD" "$CARGO_BUILD_JOBS" "$RUSTFLAGS"',
+      'for arg do printf " <%s>" "$arg"; done',
+      'echo',
+      'if [ "$1" = fmt ]; then exit "$FMT_EXIT"; fi',
+    ].join('\n'), { mode: 0o755 });
+  }
+  const run = (standalone, fmt = 0) => spawnSync(JUST, standalone
+    ? ['--justfile', file, 'jobs_flag=', 'gate'] : ['_gate-elohim-storage'], {
+    cwd: standalone ? dir : root, encoding: 'utf8',
+    env: { PATH: root + ':' + PATH, ...cargo.env, RUSTFLAGS: cargo.rustflags, FMT_EXIT: String(fmt) },
+  });
+  const trace = result => result.stdout.replaceAll('../../genesis/', root + '/genesis/');
+  const old = run(true);
+  const current = run(false);
+  assert.equal(old.status, 0, old.stderr);
+  assert.equal(current.status, 0, current.stderr);
+  assert.equal(trace(current), trace(old));
+  assert.equal(current.stdout.match(/^gate-steps: running /gm)?.length, 6);
+  mkdirSync(join(dir, 'migrations/2026-12-13-110000_second'));
+  writeFileSync(join(dir, 'src/lib.rs'), 'const X: &str = include_str!("../missing.txt");\n');
+  const failed = run(false, 7);
+  assert.equal(failed.status, 7, failed.stderr);
+  assert.match(failed.stderr, /duplicate diesel migration/);
+  assert.match(failed.stderr, /MISSING in stage 'builder'/);
+  assert.match(failed.stdout, /<test> <--no-fail-fast>/);
 });
 
 // ---------------------------------------------------------------- F3b: steward-node under its recipe contract

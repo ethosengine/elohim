@@ -24,6 +24,7 @@ export const EPRFS_PROGRAMS = [
 export const RECIPE_PROGRAMS = Object.freeze({
   '_gate-eprfs': Object.freeze([...EPRFS_PROGRAMS]),
   '_gate-eprfs-live-corpus': Object.freeze(['genesis/orchestrator/gate-eprfs-live-corpus.sh']),
+  '_gate-elohim-storage': Object.freeze(['genesis/orchestrator/gate-elohim-storage.sh', 'scripts/ci/check-image-include-targets.py']),
   '_gate-memory-ceremony': Object.freeze(['genesis/orchestrator/gate-memory-ceremony.sh']),
   '_gate-steward-node': Object.freeze(['genesis/orchestrator/gate-steward-node.sh']),
 });

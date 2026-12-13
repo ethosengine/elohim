@@ -177,10 +177,9 @@ function cargoEnvironmentRows(env, project, declared, unresolved) {
 }
 
 // H6/H3: from each cargo working directory up to the checkout root, the commit holds no cargo
-// configuration or toolchain file other than the audited root configuration, no symlinked or
+// configuration or toolchain file other than pinned configs for this recipe, no symlinked or
 // non-directory `.cargo`, and every component of the working directory is a committed directory.
-function committedCargoRows(tree, cwds, observed, unresolved) {
-  const cargo = declaration.lookup.cargo;
+function committedCargoRows(tree, cwds, observed, unresolved, cargo) {
   const names = [...cargo.configNames, ...cargo.toolchainNames];
   const checked = new Set();
   for (const cwd of cwds) {
@@ -238,6 +237,7 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
   // workspace when it holds a committed Cargo.toml, else the project directory). The carrier holds
   // each one's ancestry to the cargo lookup declaration on disk at both ends of a carried run.
   const cargoCwds = new Set();
+  const lookup = structuredClone(declaration.lookup);
   let unavailable = false;
   const finish = () => {
     const rows = [...inputs.values()].sort(([a], [b]) => byteOrder(a, b));
@@ -246,7 +246,7 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
       inputs: rows,
       unresolved: [...unresolved].sort(byteOrder),
       unavailable,
-      lookup: structuredClone(declaration.lookup),
+      lookup,
       cargoCwds: [...cargoCwds].sort(byteOrder),
       digest: unresolved.size || unavailable ? null
         : createHash('sha256').update(JSON.stringify(rows)).digest('hex'),
@@ -302,8 +302,17 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
       cargoCwds.add(manifest?.type === 'blob' ? workspace : project.dir);
     }
     // A recipe contract's cargo working directories (gate-recipe-key.mjs) are held the same way.
-    for (const cwd of recipeCargoCwds) cargoCwds.add(cwd);
-    if (cargoCwds.size) committedCargoRows(tree, [...cargoCwds], observed, unresolved);
+    // Only a bound recipe can opt into its own workspace profile. Hold its mode and
+    // bytes like the root config and give the watcher the same path for both disk checks.
+    const programs = { ...declaration.programs };
+    for (const cwd of new Set(recipeCargoCwds)) {
+      cargoCwds.add(cwd);
+      if (!Object.hasOwn(lookup.cargo.workspaceConfigs, cwd)) continue;
+      const path = cwd + '/.cargo/config.toml';
+      programs[path] = lookup.cargo.workspaceConfigs[cwd];
+      lookup.cargo.audited.push(path);
+    }
+    if (cargoCwds.size) committedCargoRows(tree, [...cargoCwds], observed, unresolved, lookup.cargo);
     // pnpm expected entries are installed by trusted tooling. The commit may not
     // fill any of these resolver locations, including by replacing a parent.
     const nodeLookup = declaration.lookup.node;
@@ -316,7 +325,7 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
       }
     }
     const selected = new Set([
-      INVENTORY, DECLARATION, ...Object.keys(declaration.programs), ...Object.keys(declaration.data),
+      INVENTORY, DECLARATION, ...Object.keys(programs), ...Object.keys(declaration.data),
       ...SIBLING_REUSE_GOVERNANCE_PATHS.filter(path => !path.includes('*')),
     ]);
     const ark = declaration.lookup.ark;
@@ -390,7 +399,7 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
       }
       cargoEnvironmentRows(env, project, declared, unresolved);
     }
-    for (const [path, { mode, sha256, site }] of Object.entries(declaration.programs)) {
+    for (const [path, { mode, sha256, site }] of Object.entries(programs)) {
       const text = source(path);
       if (text !== null && (inputs.get(path)[1] !== mode ||
           createHash('sha256').update(text).digest('hex') !== sha256)) {

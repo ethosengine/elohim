@@ -822,6 +822,9 @@ _gate-eprfs:
 _gate-eprfs-live-corpus:
     bash genesis/orchestrator/gate-eprfs-live-corpus.sh
 
+_gate-elohim-storage:
+    bash genesis/orchestrator/gate-elohim-storage.sh
+
 # The steward-node gate: fmt, lint and test of steward/node, in that directory; see the script (F3b:
 # one audited program a carrier's start check binds; gate-bootstrap-inventory.json `recipes`).
 _gate-steward-node:
