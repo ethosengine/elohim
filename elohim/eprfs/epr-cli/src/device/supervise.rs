@@ -3525,6 +3525,42 @@ mod tests {
         assert_eq!(manager(&plain, "DBUS_SESSION_BUS_ADDRESS"), None);
     }
 
+    /// W6: `start_ark` derives "replaces a scoped ark" from the previous record's `scoped`, and
+    /// only from it: a scoped previous ark yields the second line, an unscoped one or none does
+    /// not.
+    #[test]
+    fn start_ark_says_it_replaces_a_scoped_ark_only_from_the_previous_record() {
+        for previous_scoped in [Some(true), Some(false), None] {
+            let fixture = fixture(RECORDING_ARK);
+            let previous = previous_scoped.map(|scoped| Started {
+                scoped,
+                ..Started::default()
+            });
+            let mut said = Vec::new();
+            let started = start_ark(
+                &mut said,
+                &fixture.data_root,
+                &fixture.head,
+                &fixture.head_cid,
+                &fixture.ark,
+                StartPlan {
+                    scope: Err("no systemd user manager here".to_owned()),
+                    decline: Decline::default(),
+                },
+                previous.as_ref(),
+            )
+            .unwrap();
+            let said = String::from_utf8(said).unwrap();
+            assert_eq!(
+                said.contains("the ark this start replaces ran in a scope of its own"),
+                previous_scoped == Some(true),
+                "{previous_scoped:?}: {said}"
+            );
+            let cgroup = ark_cgroup(&fixture.data_root);
+            stop_and_see_gone(&fixture, &started, &cgroup, false);
+        }
+    }
+
     /// L: a start records whether ark runs in a scope of its own, `--status` reads it, and a
     /// start that comes up unscoped where the ark it replaces was scoped says so, and why, in a
     /// line of its own (not the dropped-decline line).
