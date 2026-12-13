@@ -3228,7 +3228,13 @@ fn a_landing_restart_drops_an_earlier_decline_and_says_so() {
 /// environment carries neither switch.
 #[test]
 fn switches_in_supervises_environment_decline_nothing() {
-    let Some(fx) = fixture() else { return };
+    let Some(fx) = fixture() else {
+        eprintln!(
+            "switches_in_supervises_environment_decline_nothing: SKIPPED, no built ark \
+             (ARK_BIN unset); the decline-by-environment proof did not run"
+        );
+        return;
+    };
     fx.ok(&[
         "device",
         "run",
