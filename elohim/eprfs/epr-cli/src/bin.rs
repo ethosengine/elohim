@@ -668,7 +668,14 @@ fn restart_after_landing(
         return None;
     }
     use crate::device::supervise::{after_landed, AfterLanding};
-    match after_landed(repo, trigger, tool, after.as_deref(), None) {
+    match after_landed(
+        repo,
+        trigger,
+        tool,
+        after.as_deref(),
+        None,
+        crate::device::supervise::Caller::InLine,
+    ) {
         AfterLanding::Untouched => None,
         AfterLanding::Reported(report) => Some(report.json()),
     }

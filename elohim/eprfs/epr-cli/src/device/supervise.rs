@@ -462,6 +462,8 @@ fn supervise(
 ) -> Outcome<ExitCode> {
     let head_cid = head.cid().map_err(|e| e.to_string())?;
     let started = running(data_root)?;
+    // AE 5: what this invocation asked, before a child of ark's ask is set aside.
+    let asked = decline;
     let mut decline = decline;
     if let Some(started) = &started {
         refuse_from_under_ark(
@@ -539,10 +541,9 @@ fn supervise(
             }
         }
     }
-    // R: a stop this process would not outlive is carried by a user unit of its own, or
+    // R, AE: a stop this process would not outlive is carried by a user unit of its own, or
     // refused, before anything is claimed or stopped.
     if let Some(started) = &started {
-        let children = declared_children(data_root, started);
         let canonical = fs::canonicalize(data_root).unwrap_or_else(|_| data_root.to_owned());
         // Y, AC: the unit acts only on the head judged here, under this trigger, and keeps the
         // record's declines. No `--root`: a child of ark naming one was refused above.
@@ -562,12 +563,15 @@ fn supervise(
             Path::new("/proc"),
             &Host::here(),
             started,
-            &children,
+            Caller::InLine,
             proc_stat(std::process::id()).map(|(_, ticks)| ticks),
             &args,
         );
         if let Some(line) = record_hand_carry(&canonical, trigger, carried)? {
             say!("{line}");
+            if let Some(line) = uncarried_decline(asked, started.declined()) {
+                say!("{line}");
+            }
             return Ok(ExitCode::SUCCESS);
         }
     }
@@ -1303,6 +1307,7 @@ pub(crate) fn after_landed(
     tool: &str,
     landed: Option<&str>,
     expect: Option<&str>,
+    caller: Caller,
 ) -> AfterLanding {
     let Some(device) = device_checkout(checkout) else {
         say!(
@@ -1465,9 +1470,9 @@ pub(crate) fn after_landed(
         }
         Err(error) => return skip(stale, error),
     };
-    // R: a restart this process would not outlive is carried by a user unit of its own, which
-    // waits for this process to exit and then runs this same restart; or it is refused, as a
-    // failed restart, before anything is claimed or stopped.
+    // R, AE: a restart this process would not outlive is carried by a user unit of its own,
+    // which waits for this process to exit and then runs this same restart; or it is refused
+    // before anything is claimed or stopped. The deferred worker restarts in place.
     let own = std::process::id();
     let own_ticks = proc_stat(own).map(|(_, ticks)| ticks);
     let mut carried: Vec<std::ffi::OsString> = ["bin", "restart-after", "--tool", tool, "--repo"]
@@ -1491,7 +1496,7 @@ pub(crate) fn after_landed(
         Path::new("/proc"),
         &Host::here(),
         &started,
-        &declared_children(&data_root, &started),
+        caller,
         own_ticks,
         &carried,
     ) {
@@ -1670,7 +1675,7 @@ pub(crate) fn defer_after_landed(
     parent: u32,
 ) -> AfterLanding {
     let Some((_, ticks)) = proc_stat(parent) else {
-        return after_landed(checkout, trigger, tool, landed, None);
+        return after_landed(checkout, trigger, tool, landed, None, Caller::InLine);
     };
     let skipped = |reason: String| {
         say!("device ark: restart not deferred: {reason}; cure: epr device supervise");
@@ -1691,6 +1696,9 @@ pub(crate) fn defer_after_landed(
             cure: Some("epr device supervise".into()),
         })
     };
+    if let Some(reported) = defer_carried(checkout, trigger, tool, landed, (parent, ticks)) {
+        return reported;
+    }
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(error) => return skipped(format!("this epr cannot name itself: {error}")),
@@ -1762,6 +1770,78 @@ fn worker_output(data_root: Option<PathBuf>) -> (Stdio, Stdio) {
 /// The deferred worker's output file, beside ark.log in the data root.
 pub(crate) const WORKER_LOG: &str = "restart-after.log";
 
+/// AE 4: a deferral asked from a leaf of the running ark, carried now by a user unit that waits
+/// for `parent` (its `carried` row written), or refused now (its `refused` row written); `None`
+/// when no ark runs here or this process sits in no leaf of it, and the worker waits as before.
+fn defer_carried(
+    checkout: &Path,
+    trigger: &str,
+    tool: &str,
+    landed: Option<&str>,
+    (parent, ticks): (u32, u64),
+) -> Option<AfterLanding> {
+    let data_root = device_checkout(checkout)?.join(DATA_REL);
+    let started = running(&data_root).ok().flatten()?;
+    let mut args: Vec<std::ffi::OsString> = ["bin", "restart-after", "--tool", tool, "--repo"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    args.push(checkout.as_os_str().to_owned());
+    for (flag, value) in [
+        ("--trigger", trigger.to_owned()),
+        ("--wait-pid", parent.to_string()),
+        ("--wait-start", ticks.to_string()),
+    ] {
+        args.extend([flag.into(), value.into()]);
+    }
+    if let Some(cid) = landed {
+        args.extend(["--cid".into(), cid.into()]);
+    }
+    let own_ticks = proc_stat(std::process::id()).map(|(_, ticks)| ticks);
+    let (outcome, reason, cure) = match defer_from_leaf(
+        Path::new("/proc"),
+        &Host::here(),
+        &started,
+        own_ticks,
+        &args,
+    ) {
+        Ok(None) => return None,
+        Ok(Some(Carried { line, unit })) => {
+            say!("{line}");
+            ("carried", unit, None)
+        }
+        Err(line) => {
+            say!("device ark: {line}");
+            ("refused", line, Some("epr device supervise".to_owned()))
+        }
+    };
+    receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
+        &data_root,
+        outcome,
+        Some(reason.clone()),
+        0,
+    );
+    Some(AfterLanding::Reported(Report {
+        outcome,
+        from: None,
+        to: landed.map(str::to_owned),
+        seconds: 0,
+        reason: Some(reason),
+        cure,
+    }))
+}
+
+/// AE 5: the one line saying a carried caller's own decline flags are not given: the unit keeps
+/// what the record declines. `None` when it asked for none.
+fn uncarried_decline(asked: Option<Decline>, record: Decline) -> Option<String> {
+    let asked = asked.filter(|asked| *asked != Decline::default())?;
+    Some(format!(
+        "device ark: {} not carried: the carried restart keeps what the record declines ({})",
+        asked.flags(),
+        describe(record)
+    ))
+}
+
 /// The deferred worker (`epr bin restart-after`): wait for `parent` (that very process, by its
 /// start tick `parent_ticks`) to exit, then [`after_landed`]. A parent still running after `wait` (the
 /// worker's is [`DEFERRED_WAIT`]) is not restarted under: the receipt says so and names the
@@ -1801,7 +1881,7 @@ pub(crate) fn after_parent_exit(
         }
         thread::sleep(Duration::from_millis(200));
     }
-    after_landed(checkout, trigger, tool, landed, expect)
+    after_landed(checkout, trigger, tool, landed, expect, Caller::Worker)
 }
 
 /// Record one outcome: `(outcome, stale, observed release, seconds, reason, cure)`.
@@ -2730,32 +2810,35 @@ fn ark_above(proc_root: &Path, started: &Started) -> Option<u32> {
     None
 }
 
-/// Z: the ark pid whose stop would take this process with it, read under `proc_root`, and
-/// nothing wider. What ark's stop reaches (ark/supervisor/src at fix round four; s8 zb.log):
-///
-/// - a declared child itself (`children`, the passport's pids whose parent is ark): ark signals
-///   it, and kills it after its grace;
-/// - a process in a declared child's own process group: ark makes a bounded child the leader of
-///   a group of its own and signals that group (an unbounded child shares ark's group, which ark
-///   never signals);
-/// - a process in a leaf of this ark (a cgroup beside ark's own `ark-<berth>-supervisor` leaf
-///   whose name carries the same `ark-<berth>-` prefix, or under one): ark writes the leaf's
-///   `cgroup.kill` whenever anything remains in it after its child exits, on every stop, with or
-///   without escalation.
-///
-/// Not reached, so `None`: the holder (the cgroup that holds ark's leaves), ark's own supervisor
-/// leaf, a sibling cgroup that is no leaf of this ark, a process ark merely adopted as a
-/// subreaper, and a process in an unbounded child's session or group (ark's own) that is
-/// neither of the above: ark's stop signals none of them. Not a security boundary.
-fn dies_with_ark(proc_root: &Path, started: &Started, children: &[u32]) -> Option<u32> {
-    let own = status_field(proc_root, "self", "Pid:");
-    let parent = status_field(proc_root, "self", "PPid:");
-    if own.is_some_and(|own| children.contains(&own)) && parent == Some(started.pid) {
-        return Some(started.pid);
-    }
-    if status_field(proc_root, "self", "NSpgid:").is_some_and(|group| children.contains(&group)) {
-        return Some(started.pid);
-    }
+/// Who asks for a restart that stops ark, as the code path knows it (AE): the person's own
+/// supervise or a landing that restarts in line, or the deferred worker deciding after the process
+/// it waited for has exited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Caller {
+    /// `epr device supervise` by hand, or a landing that restarts in line.
+    InLine,
+    /// The deferred worker (`epr bin restart-after`): a child of ark only by adoption, which ark's
+    /// stop sends nothing; its output already goes to `restart-after.log`. It restarts in place.
+    Worker,
+}
+
+/// `(pid, parent, process group)` from `<proc_root>/<who>/stat`, every id read in the one pid
+/// namespace that procfs shows (AE 3: never `NSpgid`). The command name may hold `) `, so the
+/// fields are read after its last `) `.
+fn stat_ids(proc_root: &Path, who: &str) -> Option<(u32, u32, u32)> {
+    let text = fs::read_to_string(proc_root.join(who).join("stat")).ok()?;
+    let pid = text.split_whitespace().next()?.parse().ok()?;
+    let mut rest = text.rsplit_once(") ")?.1.split_whitespace().skip(1);
+    let parent = rest.next()?.parse().ok()?;
+    let group = rest.next()?.parse().ok()?;
+    Some((pid, parent, group))
+}
+
+/// Whether this process sits in a leaf of the running ark other than ark's own supervisor leaf:
+/// a cgroup beside `ark-<berth>-supervisor` whose name carries the same `ark-<berth>-` prefix, or
+/// under one. Ark kills such a leaf when its child exits (s9 run.log, AE step 4) and on every
+/// stop (s8 zb.log). False for an ark with no supervisor leaf of its own.
+fn in_arks_leaf(proc_root: &Path, started: &Started) -> bool {
     let cgroup_of = |who: &str| {
         fs::read_to_string(proc_root.join(who).join("cgroup"))
             .ok()?
@@ -2763,46 +2846,60 @@ fn dies_with_ark(proc_root: &Path, started: &Started, children: &[u32]) -> Optio
             .find_map(|line| line.strip_prefix("0::"))
             .map(str::to_owned)
     };
-    let arks = cgroup_of(&started.pid.to_string())?;
-    let (holder, supervisor) = arks.rsplit_once('/')?;
-    let prefix = supervisor.strip_suffix("supervisor")?;
-    if holder.is_empty() || !prefix.starts_with("ark-") || !prefix.ends_with('-') {
-        return None;
-    }
-    let own_cgroup = cgroup_of("self")?;
-    let below = own_cgroup.strip_prefix(holder)?.strip_prefix('/')?;
-    let leaf = below.split('/').next()?;
-    (leaf.starts_with(prefix) && leaf != supervisor).then_some(started.pid)
+    let leaf = || {
+        let arks = cgroup_of(&started.pid.to_string())?;
+        let (holder, supervisor) = arks.rsplit_once('/')?;
+        let prefix = supervisor.strip_suffix("supervisor")?;
+        if holder.is_empty() || !prefix.starts_with("ark-") || !prefix.ends_with('-') {
+            return None;
+        }
+        let own_cgroup = cgroup_of("self")?;
+        let below = own_cgroup.strip_prefix(holder)?.strip_prefix('/')?;
+        let leaf = below.split('/').next()?;
+        Some(leaf.starts_with(prefix) && leaf != supervisor)
+    };
+    leaf().unwrap_or(false)
 }
 
-/// The last number on `key`'s line of `<proc_root>/<who>/status` (`NSpgid:` lists one per pid
-/// namespace, this one's last).
-fn status_field(proc_root: &Path, who: &str, key: &str) -> Option<u32> {
-    fs::read_to_string(proc_root.join(who).join("status"))
-        .ok()?
-        .lines()
-        .find_map(|line| line.strip_prefix(key))?
-        .split_whitespace()
-        .last()?
-        .parse()
-        .ok()
-}
-
-/// The pids of the running ark's declared children as its passport names them, each still a
-/// child of that ark. Unreadable, none: the leaf rule of [`dies_with_ark`] still holds.
-fn declared_children(data_root: &Path, started: &Started) -> Vec<u32> {
-    load_passport(data_root)
-        .ok()
-        .flatten()
-        .map(|passport| {
-            passport
-                .processes
-                .iter()
-                .filter_map(|process| process.pid)
-                .filter(|pid| proc_ppid(*pid) == Some(started.pid))
-                .collect()
-        })
-        .unwrap_or_default()
+/// AE: the ark pid whose stop this process, asking in line, may not outlive, read under
+/// `proc_root`; `None` when it stays in place. Not "what ark's stop signals" (round four's
+/// question): a declared child told to stop commonly takes its own descendants with it (it
+/// forwards the signal, a parent-death signal fires, or the pipe a descendant writes to closes),
+/// and epr cannot know which. So, needing no passport, this process is carried when:
+///
+/// - its parent chain reaches ark (any descendant, a direct child included);
+/// - it sits in a leaf of this ark other than the supervisor leaf ([`in_arks_leaf`]);
+/// - its process group is not ark's and that group's leader is a child of ark.
+///
+/// Otherwise in place: a shell in the holder cgroup of an unscoped ark is no descendant and is
+/// neither carried nor refused (Z5(c)). Every id comes from `/proc/<pid>/stat` ([`stat_ids`]).
+/// Not a security boundary.
+fn under_arks_stop(proc_root: &Path, started: &Started) -> Option<u32> {
+    let ark = started.pid;
+    let (_, parent, group) = stat_ids(proc_root, "self")?;
+    let descends = || {
+        let mut who = parent;
+        for _ in 0..64 {
+            if who == ark {
+                return true;
+            }
+            if who <= 1 {
+                return false;
+            }
+            match stat_ids(proc_root, &who.to_string()) {
+                Some((_, next, _)) => who = next,
+                None => return false,
+            }
+        }
+        false
+    };
+    let led_by_a_child = || {
+        let arks_group = stat_ids(proc_root, &ark.to_string()).map(|(_, _, group)| group);
+        arks_group != Some(group)
+            && stat_ids(proc_root, &group.to_string())
+                .is_some_and(|(_, leader_parent, _)| leader_parent == ark)
+    };
+    (descends() || in_arks_leaf(proc_root, started) || led_by_a_child()).then_some(ark)
 }
 
 /// R: the one line a restart that would die with ark is refused with, before anything stops.
@@ -2814,31 +2911,54 @@ fn refuse_dying_line(pid: u32, why: &str) -> String {
     )
 }
 
-/// R: when this process would die with the ark a restart stops, carry the restart in a user
-/// unit of its own (`Ok(Some(carried))`, the line and the unit) or refuse before anything stops
-/// (`Err(line)`); `Ok(None)` when nothing above would stop this process.
+/// R, AE: when `caller` asks in line from under the ark a restart stops ([`under_arks_stop`]),
+/// carry the restart in a user unit of its own (`Ok(Some(carried))`, the line and the unit) or
+/// refuse before anything stops (`Err(line)`); `Ok(None)` when it restarts in place: the deferred
+/// worker always does (AE), and so does a caller ark's stop does not take.
 fn carry_from_under_ark(
     proc_root: &Path,
     host: &Host,
     started: &Started,
-    children: &[u32],
+    caller: Caller,
     own_ticks: Option<u64>,
     args: &[std::ffi::OsString],
 ) -> Result<Option<Carried>, String> {
-    let Some(pid) = dies_with_ark(proc_root, started, children) else {
+    if caller == Caller::Worker {
+        return Ok(None);
+    }
+    let Some(pid) = under_arks_stop(proc_root, started) else {
         return Ok(None);
     };
+    carry_unit(host, own_ticks, args, |unit| {
+        format!(
+            "device ark: this runs under ark pid {pid}, which would stop it with itself; the \
+             restart continues in user unit {unit}.service (journalctl --user -u {unit})"
+        )
+    })
+    .map(Some)
+    .map_err(|why| refuse_dying_line(pid, &why))
+}
+
+/// Hand `args` to a user unit of its own named for this process and its start tick `own_ticks`,
+/// running this very epr ([`carry_exe`]): the carried restart and the line `said` says of it, or
+/// why it could not be carried (one line).
+fn carry_unit(
+    host: &Host,
+    own_ticks: Option<u64>,
+    args: &[std::ffi::OsString],
+    said: impl Fn(&str) -> String,
+) -> Result<Carried, String> {
     // AB 6: the unit waits for this very process, named by its start tick; never tick 0.
     let Some(ticks) = own_ticks else {
-        return Err(refuse_dying_line(
-            pid,
-            "this process's own start tick is unreadable, so the unit could not tell it from a \
-             reused pid",
-        ));
+        return Err(
+            "this process's own start tick is unreadable, so the unit could not tell it \
+                    from a reused pid"
+                .into(),
+        );
     };
     let unit = format!("epr-device-restart-{}-{ticks}", std::process::id());
     let env = |key: &str| std::env::var(key).ok();
-    let carried = std::env::current_exe()
+    std::env::current_exe()
         .map_err(|error| format!("this epr cannot name itself: {error}"))
         .and_then(carry_exe)
         .and_then(|exe| {
@@ -2847,17 +2967,45 @@ fn carry_from_under_ark(
         })
         .and_then(|command| {
             scope::run_carry(command, &format!("{unit}.service"), scope::CARRY_WAIT)
-        });
-    match carried {
-        Ok(()) => Ok(Some(Carried {
-            line: format!(
-                "device ark: this runs under ark pid {pid}, which would stop it with itself; the \
-                 restart continues in user unit {unit}.service (journalctl --user -u {unit})"
-            ),
+        })
+        .map(|()| Carried {
+            line: said(&unit),
             unit: format!("{unit}.service"),
-        })),
-        Err(why) => Err(refuse_dying_line(pid, &why.replace('\n', " "))),
+        })
+        .map_err(|why| why.replace('\n', " "))
+}
+
+/// AE 4: a deferral asked from a leaf of the running ark (a bounded child or below it) cannot
+/// wait in a worker there: ark kills the leaf when its child exits, and on every stop (s9 run.log,
+/// AE step 4). It is carried at the moment it is asked, by a user unit that waits for the pid as
+/// a landing's does (`Ok(Some)`), or refused there when no user manager can carry it (`Err`).
+/// `Ok(None)` outside such a leaf: the worker waits as before.
+fn defer_from_leaf(
+    proc_root: &Path,
+    host: &Host,
+    started: &Started,
+    own_ticks: Option<u64>,
+    args: &[std::ffi::OsString],
+) -> Result<Option<Carried>, String> {
+    if !in_arks_leaf(proc_root, started) {
+        return Ok(None);
     }
+    let pid = started.pid;
+    carry_unit(host, own_ticks, args, |unit| {
+        format!(
+            "device ark: this runs in a leaf of ark pid {pid}, which ark kills when its child \
+             exits; the deferred restart waits in user unit {unit}.service (journalctl --user -u \
+             {unit})"
+        )
+    })
+    .map(Some)
+    .map_err(|why| {
+        format!(
+            "REFUSED: this runs in a leaf of ark pid {pid}, which ark kills when its child exits, \
+             and no user manager can carry the deferred restart ({why}); the ark keeps running \
+             and the landed binary waits; run `epr device supervise` from outside ark"
+        )
+    })
 }
 
 /// AB 3: the binary a carried unit runs, refused when it was replaced since this process
@@ -4435,105 +4583,56 @@ mod tests {
         .unwrap();
     }
 
-    /// Z: who would die with ark is exactly who ark's stop reaches (ark/supervisor/src read at
-    /// fix round four, and the s8 zb.log runs): a leaf of this ark, a declared child, a declared
-    /// child's own process group. The holder, ark's own supervisor leaf, a sibling cgroup,
-    /// another berth's leaf, an adopted orphan and a process in ark's own group or session are
-    /// not reached.
+    /// Z, AE: the leaf rule. A leaf of this ark, or below one, is killed with its child and on
+    /// every stop; the holder itself, ark's own supervisor leaf, a sibling cgroup, another
+    /// berth's leaf and an ark with no supervisor leaf of its own are not leaves of this ark.
     #[test]
-    fn a_restart_dies_with_ark_only_where_arks_stop_reaches() {
+    fn a_leaf_of_this_ark_is_known_by_its_prefix_beside_the_supervisor_leaf() {
         const SCOPE: &str = "/user.slice/user@4242.service/app.slice/run-p100.scope";
-        let ark = |scoped| Started {
+        let ark = Started {
             pid: 100,
-            scoped,
+            scoped: true,
             ..Started::default()
         };
         let sup = format!("{SCOPE}/ark-ab-supervisor");
-        let dies = |own: &str, ark_cgroup: &str, scoped: bool, children: &[u32]| {
+        let leaf = |own: &str, ark_cgroup: &str| {
             let tree = proc_tree(&[("self", own, 1), ("100", ark_cgroup, 1)]);
-            dies_with_ark(tree.path(), &ark(scoped), children)
+            in_arks_leaf(tree.path(), &ark)
         };
-        // Outside: another session.
-        assert_eq!(dies("/user.slice/session-3.scope", &sup, true, &[]), None);
-        // In a leaf of this ark, and below one: killed with the leaf on any stop.
-        assert_eq!(
-            dies(&format!("{SCOPE}/ark-ab-peer-0"), &sup, true, &[]),
-            Some(100)
-        );
-        assert_eq!(
-            dies(&format!("{SCOPE}/ark-ab-peer-0/x"), &sup, true, &[]),
-            Some(100)
-        );
-        assert_eq!(
-            dies(
-                "/x.slice/y.service/ark-ab-carry-watch",
-                "/x.slice/y.service/ark-ab-supervisor",
-                false,
-                &[]
-            ),
-            Some(100)
-        );
-        // The holder itself (a shell in the scope of an ark), ark's own supervisor leaf, a
-        // sibling cgroup and another berth's leaf: ark's stop never kills them.
-        assert_eq!(dies(SCOPE, &sup, true, &[]), None, "the holder");
-        assert_eq!(dies(&sup, &sup, true, &[]), None, "ark's own leaf");
-        assert_eq!(
-            dies(&format!("{SCOPE}/other"), &sup, true, &[]),
-            None,
-            "a sibling"
-        );
-        assert_eq!(
-            dies(&format!("{SCOPE}/ark-cd-peer-0"), &sup, true, &[]),
-            None,
+        assert!(!leaf("/user.slice/session-3.scope", &sup));
+        assert!(leaf(&format!("{SCOPE}/ark-ab-peer-0"), &sup));
+        assert!(leaf(&format!("{SCOPE}/ark-ab-peer-0/x"), &sup));
+        assert!(leaf(
+            "/x.slice/y.service/ark-ab-carry-watch",
+            "/x.slice/y.service/ark-ab-supervisor"
+        ));
+        assert!(!leaf(SCOPE, &sup), "the holder");
+        assert!(!leaf(&sup, &sup), "ark's own leaf");
+        assert!(!leaf(&format!("{SCOPE}/other"), &sup), "a sibling");
+        assert!(
+            !leaf(&format!("{SCOPE}/ark-cd-peer-0"), &sup),
             "another berth"
         );
-        assert_eq!(
-            dies(&format!("{SCOPE}-other/ark-ab-peer-0"), &sup, true, &[]),
-            None
-        );
-        // An ancestor cgroup, and an ark with no supervisor leaf of its own.
-        assert_eq!(
-            dies(
-                "/x.slice",
-                "/x.slice/y.service/ark-ab-supervisor",
-                false,
-                &[]
-            ),
-            None
-        );
-        assert_eq!(
-            dies(
-                "/user.slice/session-3.scope",
-                "/user.slice/session-3.scope",
-                false,
-                &[]
-            ),
-            None
-        );
+        assert!(!leaf(&format!("{SCOPE}-other/ark-ab-peer-0"), &sup));
+        assert!(!leaf("/x.slice", "/x.slice/y.service/ark-ab-supervisor"));
+        assert!(!leaf(
+            "/user.slice/session-3.scope",
+            "/user.slice/session-3.scope"
+        ));
+    }
 
-        // By the passport: a declared child of ark is signalled, and its own group is.
-        let child = proc_tree(&[("self", "/s", 100), ("100", "/s", 1)]);
-        as_self(child.path(), 70, 100, 70);
-        assert_eq!(dies_with_ark(child.path(), &ark(false), &[70]), Some(100));
-        assert_eq!(
-            dies_with_ark(child.path(), &ark(false), &[]),
-            None,
-            "a child of ark the passport does not declare (an adopted orphan) is not signalled"
-        );
-        let in_group = proc_tree(&[("self", "/s", 70), ("70", "/s", 100), ("100", "/s", 1)]);
-        as_self(in_group.path(), 71, 70, 70);
-        assert_eq!(
-            dies_with_ark(in_group.path(), &ark(false), &[70]),
-            Some(100)
-        );
-        // An unbounded child's own process: ark's group and session, which ark never signals.
-        let unbounded = proc_tree(&[("self", &sup, 70), ("70", &sup, 100), ("100", &sup, 1)]);
-        as_self(unbounded.path(), 71, 70, 100);
-        assert_eq!(dies_with_ark(unbounded.path(), &ark(true), &[70]), None);
-        // Left the child's session and sits in no leaf ark kills.
-        let left = proc_tree(&[("self", &sup, 1), ("100", &sup, 1)]);
-        as_self(left.path(), 72, 1, 72);
-        assert_eq!(dies_with_ark(left.path(), &ark(true), &[70]), None);
+    /// AE 3: the ids come from `stat`, all in one namespace, read after the command name's last
+    /// `) `; a `status` that says otherwise (another namespace's `NSpgid`) is not read.
+    #[test]
+    fn the_ids_are_read_from_stat_in_one_namespace() {
+        let tree = proc_ids(&[("self", 70, 100, 70, "/s")]);
+        fs::write(
+            tree.path().join("self/status"),
+            "Pid:\t9\nPPid:\t9\nNSpgid:\t9 70\n",
+        )
+        .unwrap();
+        assert_eq!(stat_ids(tree.path(), "self"), Some((70, 100, 70)));
+        assert_eq!(stat_ids(tree.path(), "absent"), None);
     }
 
     /// Z step 4: authority asks "is the asker one of ark's children". A deferred worker, once
@@ -4582,13 +4681,171 @@ mod tests {
                     .is_some_and(|s| s.contains("ARK_BIN=") && s.contains("ignored")),
                 "scoped={scoped}: {said:?}"
             );
-            // Not one ark's stop reaches: no carry, no refusal.
+            // AE: the worker is a child of ark by adoption, which the rule alone would carry;
+            // the code path knows it is the worker, and the worker restarts in place.
+            let worker_ids =
+                proc_ids(&[("self", 300, 100, 300, &own), ("100", 100, 1, 100, &arks)]);
+            assert_eq!(under_arks_stop(worker_ids.path(), &ark), Some(100));
+            let mut unreachable = Host::here();
+            unreachable.runtime_dir = PathBuf::from("/nonexistent-runtime");
             assert_eq!(
-                dies_with_ark(worker.path(), &ark, &[70]),
-                None,
+                carry_from_under_ark(
+                    worker_ids.path(),
+                    &unreachable,
+                    &ark,
+                    Caller::Worker,
+                    Some(9),
+                    &[]
+                ),
+                Ok(None),
                 "scoped={scoped}"
             );
         }
+    }
+
+    /// A fixture `/proc` whose every entry carries its ids in one namespace, as `/proc/<pid>/stat`
+    /// does (and, for the readers that still use it, `status`): (who, pid, parent, group, cgroup).
+    fn proc_ids(entries: &[(&str, u32, u32, u32, &str)]) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        for (who, pid, ppid, group, cgroup) in entries {
+            let dir = root.path().join(who);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("cgroup"), format!("0::{cgroup}\n")).unwrap();
+            fs::write(
+                dir.join("status"),
+                format!("Name:\tx\nState:\tS\nPid:\t{pid}\nPPid:\t{ppid}\nNSpgid:\t{group}\n"),
+            )
+            .unwrap();
+            fs::write(
+                dir.join("stat"),
+                format!("{pid} (a name) with) S {ppid} {group} {group} 0 -1 0 0 0 0 0\n"),
+            )
+            .unwrap();
+        }
+        root
+    }
+
+    /// AE: the hand path's fixtures. A scoped ark 100 whose supervisor leaf holds its unbounded
+    /// children; the reachable manager is absent, so "carried" shows as the refusal before the
+    /// stop and "in place" as `Ok(None)`.
+    const AE_SCOPE: &str = "/user.slice/user@4242.service/app.slice/run-p100.scope";
+
+    fn ae_sup() -> String {
+        format!("{AE_SCOPE}/ark-ab-supervisor")
+    }
+
+    fn ae_hand(tree: &tempfile::TempDir) -> Result<Option<Carried>, String> {
+        let ark = Started {
+            pid: 100,
+            scoped: true,
+            ..Started::default()
+        };
+        let mut unreachable = Host::here();
+        unreachable.runtime_dir = PathBuf::from("/nonexistent-runtime");
+        carry_from_under_ark(
+            tree.path(),
+            &unreachable,
+            &ark,
+            Caller::InLine,
+            Some(9),
+            &[],
+        )
+    }
+
+    /// AE: a grandchild under an unbounded declared child (ark's group, the supervisor leaf) is
+    /// carried: a declared child told to stop commonly takes its descendants with it (s9
+    /// run.log, AE step 1: the watcher pass SIGKILLed the caller).
+    #[test]
+    fn a_grandchild_under_an_unbounded_child_is_carried() {
+        let sup = ae_sup();
+        let tree = proc_ids(&[
+            ("self", 90, 80, 100, &sup),
+            ("80", 80, 70, 100, &sup),
+            ("70", 70, 100, 100, &sup),
+            ("100", 100, 1, 100, &sup),
+        ]);
+        assert!(ae_hand(&tree).is_err(), "{:?}", ae_hand(&tree));
+    }
+
+    /// AE: a direct child of ark is carried with no passport naming it.
+    #[test]
+    fn a_direct_child_is_carried_without_a_passport() {
+        let sup = ae_sup();
+        let tree = proc_ids(&[("self", 70, 100, 100, &sup), ("100", 100, 1, 100, &sup)]);
+        assert!(ae_hand(&tree).is_err(), "{:?}", ae_hand(&tree));
+    }
+
+    /// AE: a process whose group is led by a child of ark is carried, though it left ark's tree
+    /// and cgroup.
+    #[test]
+    fn a_group_led_by_a_child_of_ark_is_carried() {
+        let sup = ae_sup();
+        let tree = proc_ids(&[
+            ("self", 75, 1, 70, "/user.slice/elsewhere.scope"),
+            ("70", 70, 100, 70, &format!("{AE_SCOPE}/ark-ab-peer-0")),
+            ("100", 100, 1, 100, &sup),
+        ]);
+        assert!(ae_hand(&tree).is_err(), "{:?}", ae_hand(&tree));
+    }
+
+    /// AE, Z5(c): a shell in the holder cgroup, outside ark's tree, stays in place.
+    #[test]
+    fn a_shell_in_the_holder_outside_arks_tree_is_not_carried() {
+        let sup = ae_sup();
+        let tree = proc_ids(&[
+            ("self", 60, 50, 50, AE_SCOPE),
+            ("50", 50, 1, 50, AE_SCOPE),
+            ("100", 100, 1, 100, &sup),
+        ]);
+        assert_eq!(ae_hand(&tree), Ok(None));
+    }
+
+    /// AE 4: a deferral asked from a leaf of this ark (a bounded child) is carried at the ask, or
+    /// refused there when no manager can carry it; one asked from ark's supervisor leaf (an
+    /// unbounded child) waits in its worker as before.
+    #[test]
+    fn a_deferral_from_a_bounded_childs_leaf_is_carried_or_refused_at_the_ask() {
+        let sup = ae_sup();
+        let ark = Started {
+            pid: 100,
+            scoped: true,
+            ..Started::default()
+        };
+        let mut unreachable = Host::here();
+        unreachable.runtime_dir = PathBuf::from("/nonexistent-runtime");
+        let bounded = proc_ids(&[
+            ("self", 71, 70, 70, &format!("{AE_SCOPE}/ark-ab-c9-child-0")),
+            ("100", 100, 1, 100, &sup),
+        ]);
+        let refused =
+            defer_from_leaf(bounded.path(), &unreachable, &ark, Some(9), &[]).unwrap_err();
+        assert!(
+            refused.starts_with("REFUSED: this runs in a leaf of ark pid 100, which ark kills"),
+            "{refused}"
+        );
+        assert!(refused.contains("no systemd user manager"), "{refused}");
+        let unbounded = proc_ids(&[("self", 71, 70, 100, &sup), ("100", 100, 1, 100, &sup)]);
+        assert_eq!(
+            defer_from_leaf(unbounded.path(), &unreachable, &ark, Some(9), &[]),
+            Ok(None)
+        );
+    }
+
+    /// AE 5: a carried caller's own decline flags are said, in one line, not to be carried; a
+    /// caller that asked for none hears nothing.
+    #[test]
+    fn a_carried_callers_decline_is_said_not_to_be_carried() {
+        let scope = Decline {
+            enforcement: false,
+            scope: true,
+        };
+        assert_eq!(
+            uncarried_decline(Some(scope), Decline::default()).unwrap(),
+            "device ark: --no-scope not carried: the carried restart keeps what the record \
+             declines (enforcement on and the scope by detection)"
+        );
+        assert_eq!(uncarried_decline(Some(Decline::default()), scope), None);
+        assert_eq!(uncarried_decline(None, scope), None);
     }
 
     /// R: the refusal says the ark keeps running, the landed binary waits, and the way out.
@@ -4604,23 +4861,37 @@ mod tests {
              is not a socket); the ark keeps running and the landed binary waits; run `epr \
              device supervise` from outside ark"
         );
-        let below = proc_tree(&[("self", "/s", 100), ("100", "/s", 1)]);
-        as_self(below.path(), 70, 100, 70);
+        let below = proc_ids(&[("self", 70, 100, 70, "/s"), ("100", 100, 1, 100, "/s")]);
         let ark = Started {
             pid: 100,
             ..Started::default()
         };
         let mut unreachable = Host::here();
         unreachable.runtime_dir = PathBuf::from("/nonexistent-runtime");
-        let refused = carry_from_under_ark(below.path(), &unreachable, &ark, &[70], Some(9), &[])
-            .unwrap_err();
+        let refused = carry_from_under_ark(
+            below.path(),
+            &unreachable,
+            &ark,
+            Caller::InLine,
+            Some(9),
+            &[],
+        )
+        .unwrap_err();
         assert!(
             refused.starts_with("REFUSED: this runs under ark pid 100"),
             "{refused}"
         );
-        let outside = proc_tree(&[("self", "/t", 1), ("100", "/s", 1)]);
+        let outside = proc_ids(&[("self", 60, 1, 60, "/t"), ("100", 100, 1, 100, "/s")]);
         assert_eq!(
-            carry_from_under_ark(outside.path(), &unreachable, &ark, &[70], Some(9), &[]).unwrap(),
+            carry_from_under_ark(
+                outside.path(),
+                &unreachable,
+                &ark,
+                Caller::InLine,
+                Some(9),
+                &[]
+            )
+            .unwrap(),
             None
         );
     }
@@ -4739,14 +5010,14 @@ mod tests {
         let elf = dir.path().join("epr");
         fs::copy("/bin/true", &elf).unwrap();
         assert_eq!(carry_exe(elf.clone()).unwrap(), elf);
-        let below = proc_tree(&[("self", "/s", 100), ("100", "/s", 1)]);
-        as_self(below.path(), 70, 100, 70);
+        let below = proc_ids(&[("self", 70, 100, 70, "/s"), ("100", 100, 1, 100, "/s")]);
         let ark = Started {
             pid: 100,
             ..Started::default()
         };
         let refused =
-            carry_from_under_ark(below.path(), &Host::here(), &ark, &[70], None, &[]).unwrap_err();
+            carry_from_under_ark(below.path(), &Host::here(), &ark, Caller::InLine, None, &[])
+                .unwrap_err();
         assert!(refused.contains("start tick is unreadable"), "{refused}");
         assert!(
             refused.starts_with("REFUSED: this runs under ark pid 100"),
