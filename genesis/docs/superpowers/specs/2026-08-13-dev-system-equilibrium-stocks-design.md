@@ -17,8 +17,8 @@ cites:
   - genesis/research/context-engineering-primary-sources-cross-pollination-2026-08-13.md
   - genesis/manifests/habits.yaml
   - genesis/research/meadows-systems-dynamics-cross-pollination-2026-08-11.md
-  - measure-dynamics-confidence-ontology-design | Measure Dynamics + Confidence Ontology | sha256:52d601baa6117450 | path: genesis/docs/superpowers/specs/2026-08-11-measure-dynamics-confidence-ontology-design.md
-  - epr-rea-valueflow-fabric | EPR-REA ValueFlow Fabric | sha256:29d9955364890e9d | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md
+  - "measure-dynamics-confidence-ontology-design | Measure Dynamics + Confidence Ontology | sha256:52d601baa6117450 | path: genesis/docs/superpowers/specs/2026-08-11-measure-dynamics-confidence-ontology-design.md"
+  - "epr-rea-valueflow-fabric | EPR-REA ValueFlow Fabric | sha256:c628cbc4948abb76 | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
   - genesis/data/timeline/backlog/agentic-context-tooling-consolidation-queue.md
   - elohim/epr-rea/src/stock.rs
   - elohim/epr/src/measure.rs

@@ -15,7 +15,7 @@ graduation-trigger: >-
   `satisfies` holds the row's intent, so the row reads `claimed`.
 cites:
   - "station-is-a-stage-of-its-habits-process-design | The station design this refines: a backlog intent's head is built as a station's is, and a station's Satisfies: paragraph and lineage verbs join work to an item | sha256:869baf205447c984 | path: genesis/docs/superpowers/specs/2026-12-10-station-is-a-stage-of-its-habits-process-design.md"
-  - "epr-rea-valueflow-fabric | Defines the Intent, Commitment.satisfies and FlowEvent records a backlog item and the work on it are written as | sha256:29d9955364890e9d | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
+  - "epr-rea-valueflow-fabric | Defines the Intent, Commitment.satisfies and FlowEvent records a backlog item and the work on it are written as | sha256:c628cbc4948abb76 | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
 ---
 
 # A backlog item is an intent with a stable head
