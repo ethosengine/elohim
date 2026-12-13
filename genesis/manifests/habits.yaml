@@ -1827,10 +1827,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-12 (still unwired; same parked topic, unlanded): for the orchestrator gate's Task, `ark task run` now prints in shadow (`GATE_ADMIT=shadow`, the gate's default) one stderr line saying what `ark_core::admission` would answer it as the steward's own work, read through the one limit reader; it decides nothing (exit, stdout and status records match `off` on the scripted and native paths), and no `checks:` are declared.
-    evidence-fingerprint: sha256:d9f270d502f1116c
-    evidence-bytes: 1672
-    evidence-entries: 3
+      DELTA 2026-12-12 (still unwired; same parked topic, unlanded): `ark run` now supervises with the bounding driver under the berth's lock (`elohim/ark/cli/src/main.rs`; `ARK_ENFORCEMENT=off` declines it and is recorded per child as `DeclinedByOperator`), and `epr device supervise` starts ark in a delegated systemd user scope where a user manager answers (`EPR_ARK_SCOPE=off`, or no manager, starts it plainly with one line saying why). Real runs on this Thinkpad: in the scope a child over its 64 MiB quota was killed at tier Enforced with a witness carrying `memory_peak`, one under its quota exited 0 at Enforced, and an unbounded child ran untouched; outside a scope the same children ran at Bounded by the data rlimit. The device manifest declares no bound, so the peer daemon still runs at tier None.
+    evidence-fingerprint: sha256:ab8f237ec3a699e4
+    evidence-bytes: 2479
+    evidence-entries: 4
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then
