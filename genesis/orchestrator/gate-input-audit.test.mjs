@@ -639,7 +639,10 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // (eprfs-peer/tests/transport_raw_reads.rs), measured against 9ac913e9e1. Then
   // eprfs-peer/src/lib.rs and eprfs-peer/src/transport_store.rs were named by that test's check
   // that the transport read stays crate-private (both under eprfs-peer/src, so no key cost),
-  // measured against e777536d9c.
+  // measured against e777536d9c. The rebase onto 3de35f15c6 merged the two re-pins: dev's
+  // flow_parity declarations now supply the two spec reads, so this branch adds only the epr-cli
+  // and eprfs-peer source reads, and the two bridge digests below were re-measured on the rebased
+  // tree.
   const expected = new Map([
     ['elohim-storage', '55c1b7024ee4217a0690551bd3e11b4de8c4b4d62dbe3ee98ecd11641aecbeff'],
     ['steward-node', 'c60df4cd0347f69d2eb0c132ae241310ac259f24046672f71f8ca1e9a0cc9eac'],
