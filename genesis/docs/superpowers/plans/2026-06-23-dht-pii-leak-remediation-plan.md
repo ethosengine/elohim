@@ -68,6 +68,8 @@ From the PII audit (workflow `wg3xpl4rs`, structs opened and re-verified):
 
 ### Task 1: Field-level PII-in-public-entry CI lint (warn-mode + baseline)
 
+- [ ] **PII-T1** — Field-level PII-in-public-entry CI lint (warn-mode + baseline) (serves reach-enforced-everywhere)
+
 **Files:**
 - Create: `.claude/scripts/lint/pii_public_entry_lint.py`
 - Create: `.claude/scripts/lint/pii_public_entry_baseline.json`
@@ -218,6 +220,8 @@ git commit -m "feat(lint): field-level PII-in-public-entry gate (warn-mode + bas
 
 ### Task 2: Fix the doc-vs-behavior drift
 
+- [ ] **PII-T2** — Fix the doc-vs-behavior drift (serves reach-enforced-everywhere)
+
 **Files:**
 - Modify: `elohim/holochain/dna/.../imagodei_integrity/src/lib.rs:319` (and grep siblings)
 
@@ -243,6 +247,8 @@ git commit -m "docs(imagodei): correct reach/visibility-gates-DHT drift comment"
 ```
 
 ### Task 3: Wire the lint into pre-push + CI (warn-mode)
+
+- [ ] **PII-T3** — Wire the lint into pre-push + CI (warn-mode) (serves reach-enforced-everywhere)
 
 **Files:**
 - Modify: `.husky/pre-push`
@@ -273,6 +279,8 @@ git commit -m "ci: run PII-on-public-entry lint in pre-push (warn-mode)"
 > **Build and test in sweettest only.** Deploy is a coordinated DNA migration owned by the operator (see Global Constraints + the Migration section). Do not push a DNA-hash change to `dev` expecting it to reach alpha conductors, and never force-reinstall only one of the bootstrap pair.
 
 ### Task 4: Sweettest — assert the Human DHT entry is PII-free (failing test first)
+
+- [ ] **PII-T4** — Sweettest — assert the Human DHT entry is PII-free (failing test first) (serves reach-enforced-everywhere)
 
 **Files:**
 - Test: `elohim/holochain/tests/sweettest/tests/imagodei_pii.rs` (NEW)
@@ -328,6 +336,8 @@ Expected: FAIL — either `CreateHumanInput` still requires the PII fields, or t
 
 ### Task 5: Slim `Human`/`Agent` to PII-free anchors
 
+- [ ] **PII-T5** — Slim `Human`/`Agent` to PII-free anchors (serves reach-enforced-everywhere)
+
 **Files:**
 - Modify: `imagodei_integrity/src/lib.rs:286-295` (`Human`), `:325-339` (`Agent`)
 - Modify: `imagodei/zomes/imagodei/src/lib.rs:396` (`create_human`), `:1307` (`create_agent`)
@@ -362,6 +372,8 @@ git commit -m "feat(imagodei)!: slim Human/Agent to PII-free DHT anchors (DNA mi
 
 ### Task 6: Coarsen `NodeRegistration` location on the public entry
 
+- [ ] **PII-T6** — Coarsen `NodeRegistration` location on the public entry (serves reach-enforced-everywhere)
+
 **Files:**
 - Modify: `node-registry/.../node_registry_integrity/src/lib.rs:70-71`
 - Test: `elohim/holochain/tests/sweettest/tests/node_registry_pii.rs` (NEW)
@@ -395,6 +407,8 @@ git commit -m "feat(node-registry)!: coarsen public NodeRegistration location to
 
 ### Task 7: Projection home + handler for profile PII (the safe door)
 
+- [ ] **PII-T7** — Projection home + handler for profile PII (the safe door) (serves reach-enforced-everywhere)
+
 **Files:**
 - Modify: `elohim/elohim-storage/src/services/...` (a `profile`/`human_profiles` projection mirroring `contributor_presences`)
 - Create: `elohim/elohim-storage/src/migrations/<ts>_human_profiles/` (Diesel) — header comment `-- Source of truth: local projection (PII; reach-gated read)`
@@ -421,11 +435,15 @@ git commit -m "feat(storage,doorway): route profile PII through the projection d
 
 ### Task 8: Regenerate TS bindings + reconcile consumers
 
+- [ ] **PII-T8** — Regenerate TS bindings + reconcile consumers (serves reach-enforced-everywhere)
+
 - [ ] **Step 1:** Run `cargo test export_bindings` (storage) and `pnpm run schema:codegen:ts` as applicable; rebuild affected TS types for the slimmed `Human`/`Agent`/`NodeRegistration`.
 - [ ] **Step 2:** Fix Angular adapters/consumers that read `human.displayName` from the DHT view so they read the projection profile view instead (`app/elohim-app/.../imagodei`). Run `pnpm exec vitest run` on touched specs → PASS.
 - [ ] **Step 3:** Commit: `git commit -m "chore(sdk,app): reconcile TS to PII-free identity views"`.
 
 ### Task 9: Flip the lint to error-mode (ratchet) for the drained entries
+
+- [ ] **PII-T9** — Flip the lint to error-mode (ratchet) for the drained entries (serves reach-enforced-everywhere)
 
 - [ ] **Step 1:** Re-run `python3 .claude/scripts/lint/pii_public_entry_lint.py --update-baseline` — the baseline should now drop Human/Agent/NodeRegistration entries (they're clean), leaving only the Phase 3 items (HumanRelationship, ContributorPresence).
 - [ ] **Step 2:** In `.husky/pre-push`, change the warn `|| echo` to a hard failure for DNA/integrity changes: `python3 .claude/scripts/lint/pii_public_entry_lint.py --check` (no `|| echo`).
@@ -436,6 +454,8 @@ git commit -m "feat(storage,doorway): route profile PII through the projection d
 ## Phase 2 — Close the read-side gap (NO DNA change; parallelizable with Phase 1)
 
 ### Task 10: Enforce reach on storage projection read routes (`http-reach-enforcement-gap`)
+
+- [ ] **PII-T10** — Enforce reach on storage projection read routes (`http-reach-enforcement-gap`) (serves reach-enforced-everywhere)
 
 **Files:**
 - Modify: `elohim/elohim-storage/src/api/...` and/or `doorway-service/.../routes/...` (every projection read route)
