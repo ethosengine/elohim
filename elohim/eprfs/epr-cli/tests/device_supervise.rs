@@ -3179,3 +3179,45 @@ fn a_supervise_switch_is_refused_as_a_declared_env_offline() {
         assert_eq!(fx.status()["running"], false, "nothing started");
     }
 }
+
+/// E3 through a real landing: an ark the operator started with `--no-enforcement` is restarted
+/// by the landing (after_landed) with enforcement on, the follow says once that the earlier
+/// decline is not carried and how to decline again, and the record no longer carries it.
+#[test]
+fn a_landing_restart_drops_an_earlier_decline_and_says_so() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    let declined = fx.ok(&["device", "supervise", "--no-enforcement"]);
+    assert!(declined.contains("restarting it as asked"), "{declined}");
+    let record = |fx: &Fixture| -> Value {
+        serde_json::from_slice(&fs::read(fx.data_root().join("supervise.json")).unwrap()).unwrap()
+    };
+    assert_eq!(record(fx)["declinedEnforcement"], true);
+    let (_, y) = lane.next("y");
+    // The declined ark's child is up before the landing, so the landing has a child to move.
+    ready_child(fx, "the declined ark's child");
+    let followed = lane.follow_with(&[]);
+    let said = text(&followed);
+    assert!(followed.status.success(), "{said}");
+    assert!(
+        said.contains(&format!("current is {y}; restarting")),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "the earlier start declined enforcement (--no-enforcement); this start does not \
+             carry it — decline again with `epr device supervise --no-enforcement`"
+        ),
+        "{said}"
+    );
+    let after = record(fx);
+    assert!(after.get("declinedEnforcement").is_none(), "{after}");
+    let pid = after["pid"].as_u64().unwrap();
+    let environ = fs::read(format!("/proc/{pid}/environ")).unwrap();
+    assert!(
+        !environ
+            .split(|b| *b == 0)
+            .any(|kv| kv.starts_with(b"ARK_ENFORCEMENT=")),
+        "the restarted ark runs with enforcement on"
+    );
+}

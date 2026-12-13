@@ -3373,3 +3373,4 @@ decisionPoints:
   - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: the_decline_arguments_belong_to_a_start, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_decline_is_recorded_and_a_restart_that_drops_it_says_so, kind: unit}
   - {path: elohim/eprfs/epr-cli/tests/device_supervise.rs, testName: a_supervise_switch_is_refused_as_a_declared_env_offline, kind: integration}
+  - {path: elohim/eprfs/epr-cli/tests/device_supervise.rs, testName: a_landing_restart_drops_an_earlier_decline_and_says_so, kind: integration}
