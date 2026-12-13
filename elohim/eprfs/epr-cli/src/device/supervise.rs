@@ -1320,16 +1320,20 @@ pub(crate) fn after_landed(
         })
         .and_then(|()| preflight(&head))
         .and_then(|()| {
-            refuse_from_under_ark(
+            landing_ark(
                 Path::new("/proc"),
+                &data_root,
                 &started,
-                Decline::default(),
-                ark_bin_named(),
+                std::env::var_os("ARK_BIN"),
             )
-        })
-        .and_then(|()| ark_bin(&data_root).map(|(ark, _)| ark));
+        });
     let ark = match refused {
-        Ok(ark) => ark,
+        Ok((ark, ignored)) => {
+            if let Some(line) = ignored {
+                say!("{line}");
+            }
+            ark
+        }
         Err(error) => return skip(stale, error),
     };
     // R: a restart this process would not outlive is carried by a user unit of its own, which
@@ -2427,6 +2431,35 @@ fn refuse_from_under_ark(
     }
 }
 
+/// U: the ark a landing restart starts, and the one line to say when `ARK_BIN` was ignored.
+/// From under the running ark (`started`, read under `proc_root`) an `ARK_BIN` is ignored and ark
+/// is resolved as if it were unset: a child of ark does not choose the ark that replaces its own,
+/// and a landing restart is not refused for an environment it inherited. A hand supervise from
+/// a child with `ARK_BIN` set is still refused ([`refuse_from_under_ark`]). A guard against a
+/// child's mistake, not a security boundary.
+fn landing_ark(
+    proc_root: &Path,
+    data_root: &Path,
+    started: &Started,
+    explicit: Option<std::ffi::OsString>,
+) -> Outcome<(PathBuf, Option<String>)> {
+    let named = explicit.filter(|v| !v.is_empty());
+    match (named, ark_above(proc_root, started)) {
+        (Some(named), Some(pid)) => {
+            let (ark, source) = ark_bin_from(data_root, None)?;
+            let said = format!(
+                "device ark: ARK_BIN={} ignored: this landing restart runs under ark pid {pid}, \
+                 and a child of ark does not choose the ark that replaces its own; ark is {} \
+                 ({source})",
+                Path::new(&named).display(),
+                ark.display()
+            );
+            Ok((ark, Some(said)))
+        }
+        (named, _) => ark_bin_from(data_root, named).map(|(ark, _)| (ark, None)),
+    }
+}
+
 /// Whether this invocation names its ark by `ARK_BIN`.
 fn ark_bin_named() -> bool {
     std::env::var_os("ARK_BIN").is_some_and(|value| !value.is_empty())
@@ -3176,7 +3209,15 @@ fn recorded_ark(data_root: &Path) -> Option<PathBuf> {
 /// `ARK_BIN`, else the ark this data root last started (see [`recorded_ark`]), else the pool
 /// slot `hc-mesh.sh` prefers, else `ark` on PATH — with the name of the rule that chose it.
 fn ark_bin(data_root: &Path) -> Outcome<(PathBuf, &'static str)> {
-    if let Some(explicit) = std::env::var_os("ARK_BIN").filter(|v| !v.is_empty()) {
+    ark_bin_from(data_root, std::env::var_os("ARK_BIN"))
+}
+
+/// [`ark_bin`] with `ARK_BIN`'s value given (`None` or empty: as if unset).
+fn ark_bin_from(
+    data_root: &Path,
+    explicit: Option<std::ffi::OsString>,
+) -> Outcome<(PathBuf, &'static str)> {
+    if let Some(explicit) = explicit.filter(|v| !v.is_empty()) {
         return explicit_ark(PathBuf::from(explicit)).map(|path| (path, "ARK_BIN"));
     }
     if let Some(recorded) = recorded_ark(data_root) {
@@ -4550,6 +4591,61 @@ mod tests {
         let canonical = fs::canonicalize(root.path()).unwrap();
         assert_eq!(data_root_arg(&root.path().to_string_lossy()), canonical);
         assert!(data_root_arg(".").is_absolute());
+    }
+
+    /// U: a landing restart from under ark ignores `ARK_BIN`, resolves ark as if it were unset
+    /// and says so in one line; from outside ark `ARK_BIN` is taken. A hand supervise from a
+    /// child with `ARK_BIN` set is still refused.
+    #[test]
+    fn a_landing_restart_from_under_ark_ignores_ark_bin_and_says_so() {
+        let data_root = tempfile::tempdir().unwrap();
+        let recorded = data_root.path().join("recorded-ark");
+        fs::copy("/bin/true", &recorded).unwrap();
+        let named = data_root.path().join("named-ark");
+        fs::copy("/bin/true", &named).unwrap();
+        let ark = Started {
+            pid: 100,
+            ark: recorded.clone(),
+            ..Started::default()
+        };
+        write_atomic(
+            &data_root.path().join("supervise.json"),
+            &serde_json::to_vec(&ark).unwrap(),
+        )
+        .unwrap();
+        let below = proc_tree(&[("self", "/s", 100), ("100", "/s", 1)]);
+        let (chosen, said) = landing_ark(
+            below.path(),
+            data_root.path(),
+            &ark,
+            Some(named.clone().into_os_string()),
+        )
+        .unwrap();
+        assert_eq!(chosen, recorded);
+        assert_eq!(
+            said.as_deref(),
+            Some(
+                format!(
+                    "device ark: ARK_BIN={} ignored: this landing restart runs under ark pid 100, \
+                     and a child of ark does not choose the ark that replaces its own; ark is {} \
+                     (recorded in supervise.json)",
+                    named.display(),
+                    recorded.display()
+                )
+                .as_str()
+            )
+        );
+        let outside = proc_tree(&[("self", "/t", 1), ("100", "/s", 1)]);
+        let (chosen, said) = landing_ark(
+            outside.path(),
+            data_root.path(),
+            &ark,
+            Some(named.clone().into_os_string()),
+        )
+        .unwrap();
+        assert_eq!((chosen, said), (named, None));
+        // The hand path is unchanged: a child naming ARK_BIN is refused.
+        assert!(refuse_from_under_ark(below.path(), &ark, Decline::default(), true).is_err());
     }
 
     #[test]
