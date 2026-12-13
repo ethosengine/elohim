@@ -80,3 +80,5 @@ DELTA 2026-11-01 (status stays RED; Jenkins observation): Genesis #1719 archived
 DELTA 2026-11-11 (RED preserved): S1 refines the harvest's four stations into `compute/measure-on-a-peer.feature`, `peer-executed-stage.feature` and `ci-runner-stewarded.feature`; the provider selects a variant it can run or refuses before launch, and missing compatibility evidence never becomes permission to launch. One fresh blind read per file under the steward-granted floor; the one correctness finding (a grant assertion after the submission) is fixed. Steps are unbound (@wip); P1-P2 wire them.
 
 DELTA 2026-11-23 (status unchanged; reported by ethosengine d6cfb7e1; landing pending): F4-ask slice 1 — a miss names the project, closure and p90 a peer needs to run that gate for the announcer; device B Verify is pending on self/shem-f4-landing.
+
+DELTA 2026-12-13 (status unchanged): the 2R review plan for enrolling the orchestrator gate (`genesis/docs/superpowers/plans/2026-12-13-carried-gate-enrollment-review-plan.md`) was drafted by a design seat and its citations checked by an independent seat; no run or measurement has been made.

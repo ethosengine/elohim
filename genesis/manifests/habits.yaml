@@ -2467,10 +2467,10 @@ habits:
       - "a2o @concern:measure-runs-on-a-peer (genesis/a2o/features/compute/measure-on-a-peer.feature; default profile: cd genesis/a2o && npx cucumber-js --tags '@concern:measure-runs-on-a-peer')"
       - "python3 -m unittest genesis.agentic.berth_test (the --class measure refusal case: a measure-class claim on the dev berth is refused exit 3, naming just measure as the alternative — landing in parallel under lane D1)"
     evidence: >
-      DELTA 2026-11-23 (status unchanged; reported by ethosengine d6cfb7e1; landing pending): F4-ask slice 1 — a miss names the project, closure and p90 a peer needs to run that gate for the announcer; device B Verify is pending on self/shem-f4-landing.
-    evidence-fingerprint: sha256:debf976d1efb75ac
-    evidence-bytes: 14162
-    evidence-entries: 17
+      DELTA 2026-12-13 (status unchanged): the 2R review plan for enrolling the orchestrator gate (`genesis/docs/superpowers/plans/2026-12-13-carried-gate-enrollment-review-plan.md`) was drafted by a design seat and its citations checked by an independent seat; no run or measurement has been made.
+    evidence-fingerprint: sha256:6b2ad9d557ce4219
+    evidence-bytes: 14456
+    evidence-entries: 18
     guard: >
       Regression risks: (1) a RUN_CLASSES vocabulary that drifts from `pipeline-registry.mjs:45`
       (`build|deploy|verify|measure|profile`) — the berth `--class` flag and this habit's checks
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-13 (roll push, Shem). The one landing that changed a governance-class path (`elohim/eprfs/eprfs-peer/src/fetch.rs`) reused nothing: 34 of 34 gates ran in full and the hook took 16,020 s, with elohim-storage cold at 4,460 s. The rule held as written: `gate-governance-paths.mjs` lists all of `elohim/eprfs/eprfs-peer/**`, so one changed file in the peer crate withdrew reuse from every gate, schema and TypeScript gates included. That is the measured cost of the list's width. Record: backlog `steward-device-arrival-open-items` row 262.
-    evidence-fingerprint: sha256:08a755157ed2bd3b
-    evidence-bytes: 59788
-    evidence-entries: 67
+      DELTA 2026-12-13 (status unchanged): the 3R review plan for observed-input reuse across stewards (`genesis/docs/superpowers/plans/2026-12-13-observed-input-reuse-across-stewards-review-plan.md`) was drafted by a design seat and its citations checked by an independent seat; no run or measurement has been made.
+    evidence-fingerprint: sha256:be9c4c3af02f4c3a
+    evidence-bytes: 60100
+    evidence-entries: 68
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
