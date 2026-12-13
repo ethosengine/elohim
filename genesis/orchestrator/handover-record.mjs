@@ -256,6 +256,8 @@ export function postMisses(record, projects, {
   if (!judged?.base) throw new Error(judged?.why || 'integration merge base unavailable');
   const tree = run(spawn, 'git', ['rev-parse', `${record.head}^{tree}`], root).trim();
   if (!OID.test(tree)) throw new Error('head tree unavailable');
+  const baseTree = run(spawn, 'git', ['rev-parse', `${judged.base}^{tree}`], root).trim();
+  if (!OID.test(baseTree)) throw new Error('base tree unavailable');
 
   const closures = new Map();
   const misses = [];
@@ -297,7 +299,7 @@ export function postMisses(record, projects, {
     : resolveBinary('epr', ['EPR_BIN'], env);
   if (!epr) throw new Error('epr not on EPR_BIN or PATH');
   const raiseArgs = [
-    'flow', 'intend', '--change', parsed.id, '--tree', tree, '--base', judged.base,
+    'flow', 'intend', '--change', parsed.id, '--tree', tree, '--base', baseTree,
     '--class', judged.class || 'low',
   ];
   for (const [project, closure] of closures) raiseArgs.push('--closure', `${project}=${closure}`);

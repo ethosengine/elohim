@@ -603,6 +603,20 @@ if [ -n "$BERTH_TARGETS" ]; then
     echo "[pre-push] REFUSED: epr is required before any gate — run: epr device arrive, or set EPR_BIN=<path>"
     exit 1
   fi
+  # Check before the lane probe or gate recording can recreate a missing device log.
+  if [ -f "$BERTH_DEVICE_KEY" ] && [[ " $BERTH_TARGETS " == *" dev "* ]]; then
+    CHANNEL_COMMON=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
+    CHANNEL_ROOT=$HOOK_WORK_TREE
+    if [ "${CHANNEL_COMMON##*/}" = .git ]; then CHANNEL_ROOT=${CHANNEL_COMMON%/.git}; fi
+    CHANNEL_LOG="$CHANNEL_ROOT/.eprfs/status/flows.jsonl"
+    if [ ! -f "$CHANNEL_LOG" ] || [ ! -r "$CHANNEL_LOG" ]; then
+      # The device may serve another checkout. The native lease reader follows that binding.
+      if ! "$BERTH_EPR" peer leases --root "$CHANNEL_ROOT" --json >/dev/null; then
+        echo "[pre-push] REFUSED: the device's flow store $CHANNEL_LOG is unreachable — run: epr peer status, restore the served log and restart epr peer serve"
+        exit 1
+      fi
+    fi
+  fi
   [ -n "$PUSH_IS_HANDOVER" ] || berth_lane_probe
   # The orchestrator's own tag grammar (genesis/orchestrator/commit-tag-parser.mjs): [build:a,b-c].
   if grep -qiE '\[build:([a-z,-]*,)?(edge|all)(,[a-z,-]*)?\]' <<<"$BERTH_MESSAGES"; then
@@ -1342,6 +1356,7 @@ phase_l_fetch_base() { # target, the base git sent
 
 phase_l_moved() { # target, pushed sha, the base git sent
   local new=$PHASE_L_BASE head upstream out files p rc tmp reused=0 ran=0 failed=""
+  local check_start regated_s=0
   [ "$1" = dev ] ||
     phase_l_refuse "[pre-push] REFUSED: $1 moved to ${new:0:12} since this push was prepared; rebase onto it and push again"
   phase_l_release_now moved
@@ -1368,15 +1383,17 @@ phase_l_moved() { # target, pushed sha, the base git sent
   export GATE_NARROW_BASE=ok
   tmp=$(mktemp)
   for p in ${PROJECTS-}; do
+    check_start=$SECONDS
     (cd "$HOOK_WORK_TREE" && GATE_RUN_KIND=pre-push node genesis/orchestrator/gate-runner.mjs --target "$p") 2>&1 |
       tee "$tmp"
     rc=${PIPESTATUS[0]}
     if [ "$rc" -ne 0 ]; then
       failed="$failed $p"
-    elif grep -q 'reused' "$tmp"; then
+    elif awk -v project="$p" '$1 == "[gate]" && $2 == project && $3 == "reused:" { hit = 1 } END { exit !hit }' "$tmp"; then
       reused=$((reused + 1))
     else
       ran=$((ran + 1))
+      regated_s=$((regated_s + SECONDS - check_start))
     fi
   done
   rm -f "$tmp"
@@ -1384,6 +1401,12 @@ phase_l_moved() { # target, pushed sha, the base git sent
     phase_l_refuse "[pre-push] REFUSED: candidate rebased to ${head:0:12} is red on the moved base:$failed"
   fi
   echo "[pre-push] Phase L: rebased to ${head:0:12} on ${new:0:12}: $reused reused, $ran ran"
+  if [ -n "${LANDING_OWN_CHANGE:-}" ] && [ "$2" = "$LIVE_DEV_SHA" ]; then
+    GATE_RUN_KIND=pre-push node "$HOOK_WORK_TREE/genesis/orchestrator/landing-intent.mjs" \
+      --root "$HOOK_WORK_TREE" --head "$head" --base "$new" --rebased-from "$2" \
+      --change "$LANDING_OWN_CHANGE" --prior-intent "$GATE_LANDING_INTENT" --regated-s "$regated_s" --projects "${PROJECTS:-}" ||
+      echo "[pre-push] rebased landing intent could not be confirmed; inspect its resume ref before retrying" >&2
+  fi
   echo "[pre-push] REFUSED: candidate moved to $head; push again"
   PHASE_L_DONE=moved
   exit 1
@@ -1712,11 +1735,13 @@ LIVE_SHA="${LIVE_DEV_SHA:-$LIVE_SHA}"
 
 # Only the tuple returned by ordinary intent preparation can be settled by the landing agent.
 # An explicitly supplied intent or a sibling hand-over is a carrier hint only.
-if [ -n "$LIVE_DEV_SHA" ] && [ "${LANDING_INTENT:-on}" != off ] && [ -z "${GATE_LANDING_INTENT+x}" ]; then
-  read -r GATE_LANDING_INTENT LANDING_OWN_CHANGE < <(node genesis/orchestrator/landing-intent.mjs \
-    --head "$LIVE_DEV_SHA" --root "$HOOK_WORK_TREE" --base "$LIVE_DEV_BASE")
+prepare_landing_intent() {
+  [ -z "${PREGATE_FAILED:-}" ] || return 0
+  [ -n "$LIVE_DEV_SHA" ] && [ "${LANDING_INTENT:-on}" != off ] && [ -z "${GATE_LANDING_INTENT+x}" ] || return 0
+  read -r GATE_LANDING_INTENT LANDING_OWN_CHANGE < <(GATE_RUN_KIND=pre-push node genesis/orchestrator/landing-intent.mjs \
+    --head "$LIVE_DEV_SHA" --root "$HOOK_WORK_TREE" --base "$LIVE_DEV_BASE" --projects "${1:-}")
   [ -z "$GATE_LANDING_INTENT" ] || export GATE_LANDING_INTENT
-fi
+}
 
 # Live gate events: every red this push raises — a check below, the preflight, or a line a gate
 # prints — is appended to a run log on this device as it happens, so the session that started the
@@ -1836,6 +1861,7 @@ pass_or_refuse() {
     echo "[pre-push] REFUSED: red before the gates:$PREGATE_FAILED (above)." >&2
     exit 1
   fi
+  prepare_landing_intent
   hook_pass
 }
 # ── Red recorder end
@@ -2964,6 +2990,8 @@ gate_step_reading "$T2_STATUS" t2-receipt ran \
   "$((SECONDS - READING_STARTED_S))" "$READING_STARTED_AT" "$READING_ENDED_AT"
 T2_STATUS=$?
 [ "$T2_STATUS" -eq 0 ] || leg_red t2-receipt "household serving receipt refused (exit $T2_STATUS, above)"
+
+prepare_landing_intent "$PROJECTS"
 
 # ── Hand-over lane: every seconds check above has run ────────────
 # What follows is long: PVC reclamation, the project gate recipes, the household epr landing (dev

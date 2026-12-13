@@ -12,8 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chrono::{SecondsFormat, Utc};
 use cid::Cid;
 use elohim_epr_rea::{
-    AgentRef, FlowEvent, FlowRecord, FlowStore, Intent, Magnitude, ReaVerb, ResourceSpec,
-    SidecarFlowStore,
+    AgentRef, FlowEvent, FlowRecord, FlowStore, Intent, Magnitude, MemoryFlowStore, ReaVerb,
+    ResourceSpec, SidecarFlowStore,
 };
 use serde::Serialize;
 
@@ -63,11 +63,84 @@ pub struct RaiseRequest<'a> {
     pub chain_len: Option<u64>,
     pub supersedes: Option<&'a str>,
     pub session: Option<&'a str>,
+    pub rebase: Option<VerifiedRebase>,
 }
 
 pub struct VerifiedRequest<'a> {
     pub intent: &'a str,
     pub gate_s: Option<u64>,
+    pub rebase: Option<VerifiedRebase>,
+}
+
+/// A rechecked candidate on the device's verification event. Its trees and closures still
+/// identify the intent. The commit and measured seconds identify this particular check.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifiedRebase {
+    pub from: String,
+    pub commit: String,
+    pub regated_s: u64,
+}
+
+impl VerifiedRebase {
+    pub(super) fn parse(
+        from: Option<String>,
+        commit: Option<String>,
+        seconds: Option<u64>,
+    ) -> FlowResult<Option<Self>> {
+        match (from, commit, seconds) {
+            (None, None, None) => Ok(None),
+            (Some(from), Some(commit), Some(regated_s)) => {
+                validate_oid(&from, "--rebased-from")?;
+                validate_oid(&commit, "--commit")?;
+                if from == commit {
+                    return Err(FlowError::InvalidArguments(
+                        "a rebase must name two different commits".into(),
+                    ));
+                }
+                Ok(Some(Self {
+                    from,
+                    commit,
+                    regated_s,
+                }))
+            }
+            _ => Err(FlowError::InvalidArguments(
+                "verified rebase needs --rebased-from, --commit and --regated-s together".into(),
+            )),
+        }
+    }
+
+    pub(crate) fn from_env(env: &BTreeMap<&str, &str>) -> FlowResult<Option<Self>> {
+        let seconds = env
+            .get("regated_s")
+            .map(|value| value.parse::<u64>())
+            .transpose()
+            .map_err(|_| {
+                FlowError::InvalidArguments("invalid recheck seconds on verified intent".into())
+            })?;
+        Self::parse(
+            env.get("rebased_from").map(|v| (*v).to_owned()),
+            env.get("commit").map(|v| (*v).to_owned()),
+            seconds,
+        )
+    }
+}
+
+#[test]
+fn malformed_rebase_is_never_an_ordinary_verification() {
+    let from = "a".repeat(40);
+    let head = "b".repeat(40);
+    let mut slots = BTreeMap::new();
+    assert_eq!(VerifiedRebase::from_env(&slots).unwrap(), None);
+    slots.insert("rebased_from", from.as_str());
+    slots.insert("commit", head.as_str());
+    assert!(VerifiedRebase::from_env(&slots).is_err());
+    slots.insert("regated_s", "malformed");
+    assert!(VerifiedRebase::from_env(&slots).is_err());
+    slots.insert("regated_s", "0");
+    assert!(VerifiedRebase::from_env(&slots).unwrap().is_some());
+    slots.remove("rebased_from");
+    assert!(VerifiedRebase::from_env(&slots).is_err());
 }
 
 pub struct MissesRequest<'a> {
@@ -258,7 +331,10 @@ pub fn intend(root: &Path, request: &IntendRequest<'_>) -> FlowResult<IntendOutc
         attribution: &attribution,
     };
     match &request.mode {
-        IntendMode::Raise(req) => raise(root, req, &records, &mut store, &common),
+        IntendMode::Raise(req) => match &req.rebase {
+            Some(movement) => rebase(root, req, movement, records, &mut store, &common),
+            None => raise(root, req, &records, &mut store, &common),
+        },
         IntendMode::Verified(req) => verified(root, req, &records, &mut store, &common),
         IntendMode::Misses(req) => misses(root, req, &records, &mut store, &common),
         IntendMode::Land(req) => land(root, req, &records, &mut store, &common),
@@ -570,6 +646,99 @@ fn append_raise_event(
     })
 }
 
+/// Publish the rebased intent and its verification as one native sidecar batch. A retry can
+/// recover the checkout's resume ref from this event if the hook stopped after this transaction.
+fn rebase(
+    root: &Path,
+    request: &RaiseRequest<'_>,
+    movement: &VerifiedRebase,
+    mut records: Vec<(Cid, FlowRecord)>,
+    store: &mut impl FlowStore,
+    common: &EventCommon<'_>,
+) -> FlowResult<IntendOutcome> {
+    let previous = parse_cid(request.supersedes.ok_or_else(|| {
+        FlowError::InvalidArguments(
+            "a rebase must name its previous own intent with --supersedes".into(),
+        )
+    })?)?;
+    let mut pending = MemoryFlowStore::new();
+    let mut result = raise(root, request, &records, &mut pending, common)?;
+    if result.state.as_deref() != Some("live") {
+        return Err(FlowError::InvalidArguments(
+            "a rebase needs a live candidate".into(),
+        ));
+    }
+    let current = parse_cid(&result.intent)?;
+    if current != previous && result.superseded.as_deref() != request.supersedes {
+        return Err(FlowError::InvalidArguments(
+            "live candidate belongs to another predecessor".into(),
+        ));
+    }
+    if own_state(&records, &previous) != OwnState::Live {
+        let replay = result.superseded.as_deref() == request.supersedes
+            && latest_verification(&records, &current)
+                .map(|event| VerifiedRebase::from_env(&event_env(event)))
+                .transpose()?
+                .flatten()
+                .as_ref()
+                == Some(movement);
+        if !replay {
+            return Err(FlowError::InvalidArguments(
+                "previous intent is no longer live".into(),
+            ));
+        }
+    } else if let Some(prior) = latest_verification(&records, &previous)
+        .map(|event| VerifiedRebase::from_env(&event_env(event)))
+        .transpose()?
+        .flatten()
+    {
+        if movement.regated_s < prior.regated_s {
+            return Err(FlowError::InvalidArguments(
+                "accumulated recheck seconds cannot decrease".into(),
+            ));
+        }
+        if prior.commit != movement.from && !(current == previous && &prior == movement) {
+            return Err(FlowError::InvalidArguments(
+                "rebase starts at a different verified commit".into(),
+            ));
+        }
+    }
+    records.extend(pending.records()?);
+    let confirmation = verified(
+        root,
+        &VerifiedRequest {
+            intent: &result.intent,
+            gate_s: None,
+            rebase: Some(movement.clone()),
+        },
+        &records,
+        &mut pending,
+        common,
+    )?;
+    let batch: Vec<_> = pending
+        .records()?
+        .into_iter()
+        .map(|(_, record)| record)
+        .collect();
+    if !batch.is_empty() {
+        store.append_batch(batch)?;
+    }
+    result.mode = "rebase";
+    result.appended |= confirmation.appended;
+    result.event = confirmation.event;
+    Ok(result)
+}
+
+fn latest_verification<'a>(
+    records: &'a [(Cid, FlowRecord)],
+    intent: &Cid,
+) -> Option<&'a FlowEvent> {
+    records.iter().rev().find_map(|(_, record)| match record {
+        FlowRecord::Event(event) if is_own_event(event, intent, "intent") => Some(event),
+        _ => None,
+    })
+}
+
 fn verified(
     root: &Path,
     request: &VerifiedRequest<'_>,
@@ -584,17 +753,34 @@ fn verified(
             request.intent
         ))
     })?;
-    if let Some(existing) = own_event(records, &intent, "intent") {
-        return Ok(outcome_from_event(OutcomeEvent {
-            mode: "verified",
-            root,
-            intent: &intent,
-            change: &data.change,
-            event: existing,
-            appended: false,
-            superseded: data.supersedes,
-            state: None,
-        }));
+    let latest = latest_verification(records, &intent);
+    if let Some(existing) = latest {
+        let previous = VerifiedRebase::from_env(&event_env(existing))?;
+        if let (Some(prior), Some(next)) = (&previous, &request.rebase) {
+            if prior != next && prior.commit != next.from {
+                return Err(FlowError::InvalidArguments(format!(
+                    "latest verified candidate is {}; the next rebase must start there",
+                    prior.commit
+                )));
+            }
+        }
+        if request.rebase.is_none() || previous.as_ref() == request.rebase.as_ref() {
+            return Ok(outcome_from_event(OutcomeEvent {
+                mode: "verified",
+                root,
+                intent: &intent,
+                change: &data.change,
+                event: existing,
+                appended: false,
+                superseded: data.supersedes,
+                state: None,
+            }));
+        }
+    }
+    if request.rebase.is_some() && own_state(records, &intent) != OwnState::Live {
+        return Err(FlowError::InvalidArguments(
+            "a rebased candidate needs a live own intent".into(),
+        ));
     }
     let raise = raise_event(records, &intent).ok_or_else(|| {
         FlowError::InvalidArguments(format!(
@@ -619,6 +805,11 @@ fn verified(
     }
     if let Some(gate_s) = request.gate_s {
         env.insert("gate_s".to_string(), gate_s.to_string());
+    }
+    if let Some(rebase) = &request.rebase {
+        env.insert("rebased_from".into(), rebase.from.clone());
+        env.insert("commit".into(), rebase.commit.clone());
+        env.insert("regated_s".into(), rebase.regated_s.to_string());
     }
     let event = event_record("intent", ReaVerb::Cite, intent, vec![], env, common);
     let event_cid = event.cid()?;
@@ -738,6 +929,20 @@ fn land(
     }
     let (intent, data) = target(records, request.intent)?;
     let mut env = settlement_env(records, &data.change);
+    if let Some(movement) = latest_verification(records, &intent)
+        .map(|event| VerifiedRebase::from_env(&event_env(event)))
+        .transpose()?
+        .flatten()
+    {
+        if request.commit != movement.commit
+            || request.landed_as != "moved"
+            || request.regated_s != Some(movement.regated_s)
+        {
+            return Err(FlowError::InvalidArguments(
+                "settlement must match the verified rebased commit and recheck seconds".into(),
+            ));
+        }
+    }
     env.insert("commit".to_string(), request.commit.to_string());
     env.insert("landed_as".to_string(), request.landed_as.to_string());
     env.insert("tip".to_string(), request.tip.to_string());
@@ -1046,19 +1251,19 @@ fn own_event<'a>(
     kind: &str,
 ) -> Option<&'a FlowEvent> {
     records.iter().find_map(|(_, record)| match record {
-        FlowRecord::Event(event)
-            if event.resource == *intent
-                && !event
-                    .classified_as
-                    .iter()
-                    .any(|value| value.starts_with(VIA_PREFIX))
-                && slot(&event.classified_as, MEASURE_SLOT_PREFIX) == Some(LANDING_MEASURE)
-                && slot(&event.classified_as, REASON_SLOT_PREFIX) == Some(kind) =>
-        {
-            Some(event)
-        }
+        FlowRecord::Event(event) if is_own_event(event, intent, kind) => Some(event),
         _ => None,
     })
+}
+
+fn is_own_event(event: &FlowEvent, intent: &Cid, kind: &str) -> bool {
+    event.resource == *intent
+        && !event
+            .classified_as
+            .iter()
+            .any(|value| value.starts_with(VIA_PREFIX))
+        && slot(&event.classified_as, MEASURE_SLOT_PREFIX) == Some(LANDING_MEASURE)
+        && slot(&event.classified_as, REASON_SLOT_PREFIX) == Some(kind)
 }
 
 fn matching_misses_event<'a>(

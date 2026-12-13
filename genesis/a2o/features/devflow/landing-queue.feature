@@ -8,8 +8,9 @@ Feature: The landing queue — each change is checked once, against the dev it w
       it, the push is refused once with "push again", and the second push lands with no check;
     - when something ahead of a change in the queue changes, only the checks whose inputs changed run
       again;
-    - a queue the device cannot read is never read as an empty queue: the push checks against dev
-      alone and says so;
+    - a missing epr tool or an unreachable device flow store stops the push before any check;
+    - when the store is available but the queue listing fails, the push checks against dev alone
+      and reports why it could not read the queue;
     - a change is recorded as landed only when the server has it.
 
   The words this story uses, so it can be read cold.
@@ -26,7 +27,8 @@ Feature: The landing queue — each change is checked once, against the dev it w
   - A CHECK (also "gate") is the test a project must pass before its change may land. A PROJECT is a
     directory the repository declares as checked, with the command that checks it. This repository
     has one project, "app". Its check fails only when both "app/left.txt" and "app/right.txt" exist,
-    and every time it runs it logs when it ran, so a scenario can count checks.
+    and every time it runs it logs when it ran, so a scenario can count checks. In the two
+    moved-dev scenarios each app check takes at least one second so its cost is visible in whole seconds.
   - A commit's TREE is its content snapshot, the files and nothing else. Two commits with
     different parents or messages but identical files have the same tree.
   - Every check is identified by its KEY: a fingerprint of everything the check reads. Here "app"
@@ -47,12 +49,14 @@ Feature: The landing queue — each change is checked once, against the dev it w
     commit-message hook adds to each commit. It names the change across rebases, so the same change
     keeps its name when its commit is rewritten.
   - A LANDING INTENT is the record a push writes first: "this change, with this tree, checked on top
-    of this base, wants to land". It holds the Change-Id, the tree, the BASE (the dev it was checked
+    of this base, wants to land". It holds the Change-Id, the tree, the BASE (the tree ID of the dev commit it was checked
     on top of), the change class (below) and the key of each project. Its identity is its CONTENT
     ADDRESS (CID: a content identifier, the hash-derived name the repository's tools give every
     record), computed from those fields, so raising the same intent twice yields the same record
     and the second raise appends nothing. The device writes it to its own flow store, and its peer daemon (below) tells matthew's other
-    devices.
+    devices. A new dev commit changes the tip even if its tree is identical. The hook rebases
+    onto that new commit and asks for another push. An unchanged base tree, candidate tree and
+    set of check keys preserve the original ordinary intent.
   - The QUEUE is the set of live intents this device can read: its own, and those its sibling
     devices have announced. An intent is LIVE until it is landed, withdrawn, dismissed or replaced
     by a newer intent for the same change (SUPERSEDED). A new intent may also name an earlier
@@ -78,8 +82,9 @@ Feature: The landing queue — each change is checked once, against the dev it w
 
   The two phases of a push
 
-  - PHASE V runs the checks without acquiring a landing lease. It raises the push's intent, computes the chain and
-    the predicted base, and runs the checks. When every check passes it prints
+  - PHASE V runs the checks without acquiring a landing lease. It computes the chain and predicted
+    base, then the selected check keys. It raises the intent with those fields before running the
+    checks. There is no provisional intent. When every check passes it prints
     "PRE-PUSH GATE: ALL CLEAR", the line that ends Phase V.
   - PHASE L is the landing. Only here does the push claim "dev-integration", the lock every
     checkout and device of matthew's honours before moving dev. The claim carries a time limit
@@ -92,8 +97,9 @@ Feature: The landing queue — each change is checked once, against the dev it w
     on the server before recording a landing.
   - When Phase L finds that dev moved after Phase V (something else landed first), it first releases
     the lease it acquired for this push. Outside that claim, the hook rebases the change onto the
-    new dev in place, checks it again only where a key changed, raises its new intent, and REFUSES
-    the push with "candidate moved to" the rebased commit and "push again". The hook cannot change
+    new dev in place and reruns only checks whose keys changed. After these checks pass, Phase L
+    records verification on the original intent if its fields are unchanged. Otherwise it raises a
+    replacement that supersedes the original. In both cases Phase L REFUSES the push with "candidate moved to" the rebased commit and "push again". The hook cannot change
     which commit git is sending, so this one refusal is owed. The second push finds its own intent
     already checked and lands with no check.
   - A RESUME POINT is a reference the hook keeps for each change in flight
@@ -174,7 +180,7 @@ Feature: The landing queue — each change is checked once, against the dev it w
 
   - "act:host" means the scenarios run on one workspace host, both devices inside one container.
     "requires:epr-cli" means they need the repository's epr tool. "wip" marks a scenario whose hook
-    behaviour is not built yet; every scenario here is wip until its behaviour is observed. The tag
+    behaviour still awaits verification. Scenarios without that tag run as acceptance checks. The tag
     "concern:sprint-lands-each-closure-once" ties them to the habit they are the proof for.
   - Not observed here, and proven by unit tests of the queue's ordering instead: the device leg of
     the tie (one device has one identity) and the limit of 4 intents (five live intents would take
@@ -196,7 +202,6 @@ Feature: The landing queue — each change is checked once, against the dev it w
 
   Rule: One checkout, alone (a queue of one)
 
-    @wip
     Scenario Outline: A push is refused before any check runs, naming the cure
       Given <condition>
       When session "claude-1" pushes a change to "app/change.txt" to dev
@@ -212,6 +217,7 @@ Feature: The landing queue — each change is checked once, against the dev it w
     Scenario: A push alone raises its intent first, is checked against dev, and holds the lock only to land
       When session "claude-1" pushes a change to "app/change.txt" to dev
       Then the first queue line of the push raises a landing intent for the commit's Change-Id on dev's current tip, with a chain of 0, before any check line
+      And the original candidate has exactly one app check before the push takes the landing lease
       And every check of "app" finished before the push claimed "dev-integration"
       And the push reports "dev-integration" held for less than 120 seconds, a generous bound for a loaded test host
       And within 15 seconds of the push exiting, device A records the intent as landed "ff", with 0 seconds checked again
@@ -252,34 +258,37 @@ Feature: The landing queue — each change is checked once, against the dev it w
       When session "claude-1" pushes a change to "app/change.txt" to dev
       Then the push exits non-zero
       And within 15 seconds no session holds "dev-integration"
+      And the observer finishes without confirming the pushed commit on dev
+      And dev on the server has not moved
       And device A has no landed record for the intent
       And the change's resume point is still there, and the intent is still live in device A's queue
 
-    @wip
     Scenario: A change whose dev moved is rebased and checked once; the push is refused, and the second push lands with no check
       Given session "holder-1" is moored on device A and holds "dev-integration" for 600 seconds
       When session "claude-1" pushes a change to "app/change.txt" to dev
+      And the original candidate has exactly one app check before the push takes the landing lease
       And while that push waits for "dev-integration", another commit changing "app/other.txt" lands on dev on the server
       And session "holder-1" releases "dev-integration"
       Then the push rebases the change onto the new dev in place, checks "app" once more, and is refused with "candidate moved to" the rebased commit and "push again"
       And the hook released its landing claim before starting the rebase and repeating the "app" check
+      And on device A the original intent is superseded and the rebased intent is live
       When session "claude-1" pushes again
-      Then the second push finds its own intent and raises no other, and device A's queue lists the intent once
+      Then the second push lands the rebased commit and raises no third intent
       And "app" is not checked again
-      And device A records the intent as landed "moved", with more than 0 seconds checked again
+      And device A records the rebased intent as landed "moved", with more than 0 seconds checked again
       And the landed commit carries exactly one "Change-Id:" line
 
-    @wip
     Scenario: A change whose tree is unchanged by a move of dev is not checked again; the push is refused once and the second lands
       Given session "holder-1" is moored on device A and holds "dev-integration" for 600 seconds
       When session "claude-1" pushes a change to "app/change.txt" to dev
+      And the original candidate has exactly one app check before the push takes the landing lease
       And while that push waits for "dev-integration", an empty commit that changes no file lands on dev on the server
       And session "holder-1" releases "dev-integration"
       Then the push rebases the change, whose tree is the one already checked, and is refused with "candidate moved to" and "push again" without checking "app" again
       When session "claude-1" pushes again
       Then the second push lands as a fast-forward and "app" is not checked again
+      And device A records exactly one intent for that Change-Id across both pushes, landed "moved" with 0 seconds checked again
 
-    @wip
     Scenario: A commit without a Change-Id lands without a place in the queue, and says how to get one
       Given session "claude-1" commits a change to "app/change.txt" with the commit-message hook skipped, so the commit has no Change-Id
       When session "claude-1" pushes it to dev
@@ -295,11 +304,12 @@ Feature: The landing queue — each change is checked once, against the dev it w
       And device A holds a withdraw record for the intent, written by device A
       And the change's resume point is still there
 
-    @wip
     Scenario Outline: A queue the device cannot read is read as dev alone, and said so, never as an empty queue
-      Given the push reaches an epr tool that <fault>
+      Given device A has a live intent adding "app/queued.txt" on the current dev
+      And the push reaches an epr tool that <fault>
       When session "claude-1" pushes a change to "app/change.txt" to dev
       Then the push prints that the queue is unreadable, with the reason, and that it checks against dev
+      And the only app check sees dev plus "app/change.txt" without "app/queued.txt"
       And no line of the push says the queue is empty
       And the push lands
 

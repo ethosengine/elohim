@@ -61,13 +61,19 @@ type MarkerSet = Record<string, Marker>;
 
 interface IntentSettlement {
   kind?: string;
+  landedAs?: string;
+  regatedS?: number;
+  commit?: string;
 }
 
 interface LandingIntent {
   change?: string;
   intent?: string;
+  closures: Record<string, string>;
   state?: string;
   settled?: IntentSettlement[];
+  supersedes?: string;
+  rebase?: { from: string; commit: string; regatedS: number };
 }
 
 interface AdvisoryIntent {
@@ -117,6 +123,7 @@ export async function landingHousehold(): Promise<LandingFixture> {
     installLandingHooks(d);
     d.extraEnv = {
       ...d.extraEnv,
+      TMPDIR: d.dir,
       BRIT_STUB_AGENT: `${'a'.repeat(63)}${d.label === 'A' ? 'a' : 'b'}`,
     };
     symlinkSync(join(repository, 'node_modules'), join(d.dir, 'node_modules'));
@@ -233,7 +240,7 @@ export function moveBase(f: LandingFixture, path: string | null): string {
       message: `move dev with ${path}`,
     });
   }
-  must(git(f.seed, ['push', '--no-verify', 'origin', 'HEAD:dev']), 'move dev');
+  must(git(f.seed, ['push', '--no-verify', f.origin, 'HEAD:dev']), 'move dev');
   return must(git(f.seed, ['rev-parse', 'HEAD']), 'read moved dev').stdout.trim();
 }
 

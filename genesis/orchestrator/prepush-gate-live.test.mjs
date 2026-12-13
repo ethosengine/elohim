@@ -301,14 +301,32 @@ test("live_run_real_cli_retries_an_unwritable_close_then_warns_without_changing_
   assert.match(warnings[0], /was not closed \(failed\): \[gate-live\] could not close /);
 });
 
+test("only a clean selected-project path prepares the landing after all pre-gate legs", () => {
+  const prepare = slice("prepare_landing_intent() {", "# Live gate events:");
+  const call = 'prepare_landing_intent "$PROJECTS"';
+  const receipt = HOOK.lastIndexOf('leg_red t2-receipt');
+  assert.ok(receipt > 0 && HOOK.indexOf(call) > receipt, "intent preparation precedes the receipt verdict");
+  assert.equal(HOOK.indexOf(call), HOOK.lastIndexOf(call));
+  for (const failed of ["preflight", "t2-receipt", ""]) {
+    const result = spawnSync("bash", ["-c", [
+      prepare, 'unset GATE_LANDING_INTENT', 'LIVE_DEV_SHA=abc', 'PROJECTS=app',
+      'node() { echo "intent change"; }', call, 'echo "$GATE_LANDING_INTENT $LANDING_OWN_CHANGE"',
+    ].join("\n")], { encoding: "utf8", env: { PATH: process.env.PATH, PREGATE_FAILED: failed } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), failed ? "" : "intent change");
+  }
+});
+
 test("a pre-gate red is live at once, the push continues, and an early pass still refuses", (t) => {
   const dir = fixture(t);
   writeFileSync(join(dir, "genesis/orchestrator/gate-preflight.mjs"), "process.stdout.write('continue\\n');\n");
   const r = spawnSync("bash", ["-c", script(`HOOK_WORK_TREE='${dir}'`, PRELUDE, OPEN_BLOCK, RED_BLOCK,
+    'prepare_landing_intent() { echo PREPARED-INTENT; }',
     'leg_red habit-register "habits.yaml stale"', "echo AFTER-RED", "pass_or_refuse")],
     { cwd: dir, env: env(), encoding: "utf8", timeout: 15000 });
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.ok(r.stdout.includes("AFTER-RED"), "continue: the next check still runs");
+  assert.doesNotMatch(r.stdout, /PREPARED-INTENT/, "a refused early pass must not prepare a landing intent");
   assert.ok(r.stderr.includes("red before the gates: habit-register"), r.stderr);
   const events = eventsOf(runsOf(dir)[0]);
   const red = events.find((e) => e.kind === "failure");

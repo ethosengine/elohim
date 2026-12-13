@@ -8,7 +8,11 @@ import { CHANGE_ID_RE, parseChangeId } from './commit-tag-parser.mjs';
 import { deviceEprResolution } from './device-epr.mjs';
 import { changeClass } from './gate-change-class.mjs';
 import { MARKERS } from './gate-landing-markers.mjs';
-import { deviceRoot, resolveBin } from './gate-evidence.mjs';
+import { landingBaseTrees } from './gate-landing-base.mjs';
+import { deviceRoot, gateKeyMaterial, resolveBin } from './gate-evidence.mjs';
+import { resolveGateInputs } from './gate-inputs.mjs';
+import { gateChildEnv } from './gate-runner.mjs';
+import { loadGateRegistry } from './pipeline-registry.mjs';
 
 const DEFAULT_TIMEOUT_S = 5;
 // Queue reads include the device's retained settled misses, even for a live-only query.
@@ -68,9 +72,34 @@ function checked(spawn, command, args, context) {
   return result.stdout.trim();
 }
 
+// Use the selector's projects and the runner's input policy. No verdict-store lookup is needed.
+function selectedKeys(projects, head, { root, env, spawn }) {
+  if (!projects.length) return {};
+  const registry = loadGateRegistry(root);
+  const closures = Object.create(null);
+  for (const name of new Set(projects)) {
+    const project = registry.get(name);
+    if (!project) throw new Error(`unknown selected gate ${name}`);
+    // An attested pin has an upstream check and no local recipe closure.
+    if (project.run.kind === 'attested') continue;
+    const childEnv = gateChildEnv(project, env, root);
+    const britBin = resolveBin('brit', ['BRIT_BIN'], childEnv);
+    const inputs = resolveGateInputs({ env: childEnv, britBin, spawn, log: () => {} });
+    const material = gateKeyMaterial(project, {
+      root, env: childEnv, commit: head, spawn, britBin, inputs,
+      cargoEnv: JSON.parse(childEnv.GATE_CARGO_ENV || '{}'),
+    });
+    if (!/^[0-9a-f]{64}$/.test(material.key)) {
+      throw new Error(`${name} closure: ${material.line || 'unavailable'}`);
+    }
+    closures[name] = material.key;
+  }
+  return closures;
+}
+
 // Only announce the base actually checked. A queued predecessor needs its tree materialized
 // before a gate could attest it. Existing hand-over hints may still be carried in that case.
-function prepareOrdinary({ change, head, base, existing, liveCount, siblingView, epr, store, spawn, context }) {
+function prepareOrdinary({ change, head, base, existing, liveRows, siblingView, epr, store, spawn, context, projects, keysFor }) {
   if (!OID.test(head) || !OID.test(base) || /^0+$/.test(base)) return { intent: null, reason: 'dev base unavailable' };
   const { root } = context;
   const git = args => checked(spawn, 'git', args, context);
@@ -82,48 +111,116 @@ function prepareOrdinary({ change, head, base, existing, liveCount, siblingView,
 
   const ref = 'refs/landing/' + change;
   if (existing && (!existing.own || existing.tree !== tree || existing.base !== baseTree ||
-      existing.chainLen !== 0 || existing.moved || Object.keys(existing.closures ?? {}).length)) {
+      existing.chainLen !== 0 || existing.moved || existing.class !== judged.class)) {
     return { intent: existing.intent, reason: 'carrying existing intent without settling it' };
   }
-  if (!existing && liveCount !== 0) {
-    return { intent: null, reason: 'live queue requires a predecessor decision' };
+  // The first predecessor must start on the advertised dev tree. An unreadable base
+  // leaves that question open, so keep the existing conservative response for it.
+  if (!existing && liveRows.length) {
+    const bases = landingBaseTrees(liveRows.map(row => row.base), { ...context, spawn });
+    if (liveRows.some(row => !bases.has(row.base) || bases.get(row.base) === baseTree)) {
+      return { intent: null, reason: 'live queue requires a predecessor decision' };
+    }
   }
 
   // A resume point belongs to a single immutable candidate, including on retries.
   // Never change a ref owned by a different push of the same Change-Id.
   const current = run(spawn, 'git', ['show-ref', '--verify', '--hash', ref], context);
   const previous = current.stdout?.trim();
-  if (previous && previous !== head) return { intent: null, reason: 'another candidate owns the resume point' };
+  // The native rebase batch can commit before the hook updates its local resume ref.
+  // Finish that exact compare-and-set when the next push presents the verified commit.
+  const recovering = existing?.rebase?.commit === head && previous === existing.rebase.from;
+  const wrongRebase = existing?.rebase && (!previous || existing.rebase.commit !== head);
+  if (wrongRebase || (previous && previous !== head && !recovering)) {
+    return { intent: null, reason: 'another candidate owns the resume point' };
+  }
+  const closures = keysFor(projects, head, { ...context, spawn });
+  const selected = Object.entries(closures);
+  const recorded = Object.entries(existing?.closures ?? {});
+  if (recorded.length && ((!recovering && previous !== head) || recorded.length !== selected.length ||
+      recorded.some(([name, key]) => closures[name] !== key))) {
+    return { intent: existing.intent, reason: 'carrying existing intent without settling it' };
+  }
+  // Only upgrade an earlier unkeyed ordinary raise while its exact candidate owns the resume ref.
+  const upgrade = existing && recorded.length === 0 && selected.length > 0;
+  if (upgrade && previous !== head) return { intent: existing.intent, reason: 'unkeyed intent has no matching resume point' };
+  if (git(['rev-parse', '--verify', 'HEAD']) !== head) {
+    return { intent: null, reason: 'checked-out HEAD differs from the candidate whose inputs were keyed' };
+  }
   const raised = JSON.parse(checked(spawn, epr, [
     'flow', 'intend', '--change', change, '--tree', tree, '--base', baseTree,
+    ...selected.flatMap(([project, key]) => ['--closure', `${project}=${key}`]),
+    ...(upgrade ? ['--supersedes', existing.intent] : []),
     '--class', judged.class, '--chain-len', '0', '--predicted-base', 'dev', '--root', store, '--json',
   ], context));
   if (!CID.test(raised.intent) || raised.change !== change || raised.state !== 'live') {
     throw new Error('native raise did not return a live own intent for this change');
   }
-  if (previous !== head) git(['update-ref', ref, head, '0'.repeat(head.length)]);
+  if (previous !== head) git(['update-ref', ref, head, previous || '0'.repeat(head.length)]);
   return { intent: raised.intent, ownChange: change,
     reason: raised.appended ? 'ordinary landing' : 'resuming ordinary landing',
     marker: MARKERS.intent.format(raised.intent, change, base.slice(0, 12), 0,
       siblingView === false ? 'dev (sibling queue unavailable)' : 'dev') };
 }
 
-function settleOrdinary({ root, head, change, intent, env = process.env, spawn = spawnSync }) {
-  if (!OID.test(head) || !CID.test(intent) || !CHANGE_ID_RE.test(change)) throw new Error('invalid settlement tuple');
+function ownQueue(root, env, spawn) {
   const context = { root, env, timeout: timeoutMs(env) };
   const store = deviceRoot(root, spawn);
   const epr = deviceCommand(env);
   if (!epr) throw new Error('no executable device epr');
+  const queue = JSON.parse(checked(spawn, epr, ['peer', 'intents', '--all', '--json', '--root', store],
+    { ...context, maxBuffer: QUEUE_MAX_BYTES }));
+  if (queue.error || !Array.isArray(queue.intents)) throw new Error('own landing queue unavailable');
+  return { context, store, epr, queue };
+}
+
+export function rebaseOrdinary({ root, head, from, base, change, intent, projects, seconds, env = process.env, spawn = spawnSync }) {
+  if (![head, from, base].every(id => OID.test(id)) || head === from || !CID.test(intent) ||
+      !CHANGE_ID_RE.test(change) || !Number.isSafeInteger(seconds) || seconds < 0) throw new Error('invalid rebase tuple');
+  const { context, store, epr, queue } = ownQueue(root, env, spawn);
+  const git = args => checked(spawn, 'git', args, context);
+  const ref = 'refs/landing/' + change;
+  if (git(['rev-parse', '--verify', ref]) !== from || git(['rev-parse', '--verify', 'HEAD']) !== head) {
+    throw new Error('resume point or rebased checkout changed');
+  }
+  if (parseChangeId(git(['show', '-s', '--format=%B', head])).id !== change) throw new Error('rebased Change-Id changed');
+  const before = git(['rev-parse', from + '^{tree}']);
+  const prior = queue.intents.find(row => row.own && row.intent === intent && row.change === change &&
+    row.tree === before && row.state === 'live' && row.chainLen === 0);
+  if (!prior || (prior.rebase && prior.rebase.commit !== from)) throw new Error('previous own landing intent unavailable');
+  const judged = changeClass({ root, head, integrationTip: base, spawn });
+  if (judged.base !== base) throw new Error('rebased head does not descend from the observed dev');
+  const tree = git(['rev-parse', head + '^{tree}']);
+  const baseTree = git(['rev-parse', base + '^{tree}']);
+  const closures = selectedKeys(projects, head, { root, env, spawn });
+  if (git(['rev-parse', '--verify', 'HEAD']) !== head) throw new Error('checkout moved while rebase inputs were keyed');
+  const regated = seconds + (prior.rebase?.regatedS || 0);
+  if (!Number.isSafeInteger(regated)) throw new Error('invalid accumulated recheck time');
+  const raised = JSON.parse(checked(spawn, epr, ['flow', 'intend', '--change', change, '--tree', tree, '--base', baseTree,
+    '--class', judged.class, '--chain-len', '0', '--predicted-base', 'dev', '--supersedes', intent,
+    '--rebased-from', from, '--commit', head, '--regated-s', String(regated),
+    ...Object.entries(closures).flatMap(([name, key]) => ['--closure', `${name}=${key}`]), '--root', store, '--json'], context));
+  if (raised.mode !== 'rebase' || !CID.test(raised.intent) || raised.state !== 'live' || raised.change !== change) {
+    throw new Error('native rebase did not confirm the live candidate');
+  }
+  git(['update-ref', ref, head, from]);
+  return raised.intent;
+}
+
+function settleOrdinary({ root, head, change, intent, env = process.env, spawn = spawnSync }) {
+  if (!OID.test(head) || !CID.test(intent) || !CHANGE_ID_RE.test(change)) throw new Error('invalid settlement tuple');
+  const { context, store, epr, queue } = ownQueue(root, env, spawn);
   const ref = 'refs/landing/' + change;
   const git = args => checked(spawn, 'git', args, context);
   if (git(['rev-parse', '--verify', ref]) !== head) throw new Error('resume point changed');
-  const queue = JSON.parse(checked(spawn, epr, ['peer', 'intents', '--all', '--json', '--root', store],
-    { ...context, maxBuffer: QUEUE_MAX_BYTES }));
   const tree = git(['rev-parse', head + '^{tree}']);
   const row = queue.intents.find(r => r.intent === intent && r.own && r.change === change && r.tree === tree);
   if (queue.error || !row || !['live', 'landed'].includes(row.state)) throw new Error('own landing intent unavailable');
+  if (row.rebase && (row.rebase.commit !== head || !Number.isSafeInteger(row.rebase.regatedS) || row.rebase.regatedS < 0)) {
+    throw new Error('verified rebase does not cover the landed commit');
+  }
   checked(spawn, epr, ['flow', 'intend', '--land', intent, '--tip', head, '--commit', head,
-    '--landed-as', 'ff', '--regated-s', '0', '--root', store, '--json'], context);
+    '--landed-as', row.rebase ? 'moved' : 'ff', '--regated-s', String(row.rebase?.regatedS ?? 0), '--root', store, '--json'], context);
   git(['update-ref', '-d', ref, head]);
 }
 
@@ -131,7 +228,7 @@ function settleOrdinary({ root, head, change, intent, env = process.env, spawn =
  * Find the one live intent associated with `head`, preferring an exact open-miss commit match over
  * the commit's Change-Id. The device projection is read once and failures never escape.
  */
-export function findLandingIntent({ head, root, base, env = process.env, spawn = spawnSync }) {
+export function findLandingIntent({ head, root, base, projects = [], keysFor = selectedKeys, env = process.env, spawn = spawnSync }) {
   try {
     const timeout = timeoutMs(env);
     const epr = deviceCommand(env);
@@ -141,19 +238,22 @@ export function findLandingIntent({ head, root, base, env = process.env, spawn =
     const read = run(spawn, epr, ['peer', 'intents', '--json', '--root', store], {
       root, env, timeout, maxBuffer: QUEUE_MAX_BYTES,
     });
-    if (read.error) return { intent: null, reason: `intent read failed: ${read.error}` };
+    const unreadable = reason => ({
+      intent: null, reason, ...(base ? { marker: MARKERS.degraded.format(reason) } : {}),
+    });
+    if (read.error) return unreadable(`intent read failed: ${read.error}`);
 
     let output;
     try {
       output = JSON.parse(read.stdout);
     } catch {
-      return { intent: null, reason: 'intent read returned unparseable JSON' };
+      return unreadable('intent read returned unparseable JSON');
     }
     if (!output || typeof output !== 'object' || !Array.isArray(output.intents) || !Array.isArray(output.misses)) {
-      return { intent: null, reason: 'intent read returned an unrecognized JSON shape' };
+      return unreadable('intent read returned an unrecognized JSON shape');
     }
     if (typeof output.error === 'string' && output.error.trim()) {
-      return { intent: null, reason: `intent read failed: ${oneLine(output.error, 'unknown error')}` };
+      return unreadable(`intent read failed: ${oneLine(output.error, 'unknown error')}`);
     }
 
     const live = new Map(output.intents
@@ -180,12 +280,16 @@ export function findLandingIntent({ head, root, base, env = process.env, spawn =
       return result;
     }
 
-    const byChange = uniqueIntents([...live.values()]
+    const liveRows = [...live.values()];
+    const byChange = uniqueIntents(liveRows
       .filter(row => row.change === change.id)
       .map(row => row.intent));
     if (base && (byChange.length === 0 || (byChange.length === 1 && live.get(byChange[0]).own))) {
+      if (byChange.length && [...output.misses, ...(output.settledMisses ?? [])].some(miss => miss.intent === byChange[0])) {
+        return { intent: byChange[0], reason: 'carrying hand-over intent without settling it' };
+      }
       return prepareOrdinary({ change: change.id, head, base, existing: live.get(byChange[0]),
-        liveCount: live.size, siblingView: output.siblingsRead, epr, store, spawn,
+        liveRows, siblingView: output.siblingsRead, epr, store, spawn, projects, keysFor,
         context: { root, env, timeout } });
     }
     if (byChange.length === 1) {
@@ -209,7 +313,13 @@ function cli(argv) {
     settleOrdinary({ head, root: resolve(root), intent: option('--settle'), change: option('--change') });
     return { reason: 'recorded ordinary landing ' + head.slice(0, 12) };
   }
-  return findLandingIntent({ head, root: resolve(root), base: option('--base') });
+  const projects = (option('--projects') || '').trim().split(/\s+/).filter(Boolean);
+  if (argv.includes('--rebased-from')) {
+    const intent = rebaseOrdinary({ root: resolve(root), head, from: option('--rebased-from'), base: option('--base'),
+      change: option('--change'), intent: option('--prior-intent'), projects, seconds: Number(option('--regated-s') ?? NaN) });
+    return { reason: 'verified rebased landing intent ' + intent };
+  }
+  return findLandingIntent({ head, root: resolve(root), base: option('--base'), projects });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

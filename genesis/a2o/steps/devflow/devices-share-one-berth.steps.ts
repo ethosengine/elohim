@@ -56,6 +56,7 @@ import {
   ROSTER,
   run,
   runSync,
+  scenarioHouseholds as fixtures,
   spawnTracked,
   startDaemon,
   STEWARD,
@@ -67,7 +68,6 @@ import {
 import { holdWithoutEpr } from './epr-binary.js';
 
 const LOCAL_TAG = `${TAG} and not @requires:shem`;
-const fixtures = new WeakMap<object, Fixture>();
 
 // Wall-clock bounds only catch a hang; each `epr` call parses the whole flow store, so a loaded
 // runner is slow. "At once" stays well under the 10-second confirm wait it is contrasted with.

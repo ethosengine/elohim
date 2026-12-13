@@ -450,6 +450,76 @@ fn verified_writes_one_crossing_intent_cite() {
 }
 
 #[test]
+fn rebase_keeps_or_supersedes_the_atom_and_replays_the_same_verification() {
+    let fixture = Fixture::new();
+    let raised = fixture.raise(CHANGE);
+    let original = raised["intent"].as_str().unwrap();
+    let third = "3123456789abcdef0123456789abcdef01234567";
+    let verify = |prior: &str, from: &str, head: &str, base: &str, seconds: &str| {
+        fixture.epr(&[
+            "--change",
+            CHANGE,
+            "--tree",
+            TREE,
+            "--base",
+            base,
+            "--class",
+            "low",
+            "--closure",
+            "eprfs=abcdef",
+            "--supersedes",
+            prior,
+            "--rebased-from",
+            from,
+            "--commit",
+            head,
+            "--regated-s",
+            seconds,
+        ])
+    };
+    let same_tree = success_json(verify(original, TREE, BASE, BASE, "0"));
+    assert_eq!(same_tree["intent"], original);
+    assert_eq!(same_tree["mode"], "rebase");
+    assert_eq!(
+        success_json(verify(original, TREE, BASE, BASE, "0"))["appended"],
+        false
+    );
+    let changed = success_json(verify(original, BASE, third, third, "7"));
+    assert_ne!(changed["intent"], original);
+    assert_eq!(changed["superseded"], original);
+    let records = fixture.records();
+    let (cid, record) = records.last().unwrap();
+    assert_eq!(changed["event"], cid.to_string());
+    let announcement = event(record);
+    assert!(landing_allow().admits(announcement));
+    assert_eq!(env(announcement, "rebased_from"), Some(BASE));
+    assert_eq!(env(announcement, "commit"), Some(third));
+    assert_eq!(env(announcement, "regated_s"), Some("7"));
+    let replay = success_json(verify(original, BASE, third, third, "7"));
+    assert_eq!(replay["event"], changed["event"]);
+    assert_eq!(replay["appended"], false);
+    assert!(!verify(original, TREE, BASE, BASE, "0").status.success());
+    let live = changed["intent"].as_str().unwrap();
+    assert!(!verify(live, third, BASE, third, "6").status.success());
+    assert!(!fixture
+        .epr(&[
+            "--land",
+            live,
+            "--tip",
+            third,
+            "--commit",
+            third,
+            "--landed-as",
+            "ff",
+            "--regated-s",
+            "7"
+        ])
+        .status
+        .success());
+    assert_eq!(fixture.records().len(), records.len());
+}
+
+#[test]
 fn misses_accepts_root_and_json_writes_exact_crossing_event_and_is_idempotent() {
     let fixture = Fixture::new();
     let raised = fixture.raise(CHANGE);

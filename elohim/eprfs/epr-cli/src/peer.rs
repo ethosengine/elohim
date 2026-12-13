@@ -2554,6 +2554,8 @@ struct LandingIntent {
     chain_len: Option<u64>,
     predicted_base: Option<String>,
     verified_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rebase: Option<crate::flow::intend::VerifiedRebase>,
     moved: Option<bool>,
     regated_s: Option<u64>,
     session: Option<String>,
@@ -2835,7 +2837,7 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
     for (event, via) in &events {
         let kind = one_slot(event, KIND_SLOT).unwrap_or_default();
         if kind == "raise" || kind == "intent" {
-            join_announcement(&mut rows, event, via.as_deref(), me.as_deref(), &table);
+            join_announcement(&mut rows, event, via.as_deref(), me.as_deref(), &table)?;
         }
     }
 
@@ -2990,6 +2992,7 @@ fn intent_from_atom(
         chain_len: None,
         predicted_base: None,
         verified_at: None,
+        rebase: None,
         moved: None,
         regated_s: None,
         session: None,
@@ -3015,19 +3018,18 @@ fn join_announcement(
     via: Option<&str>,
     me: Option<&str>,
     table: &HeadTable,
-) {
+) -> PeerResult<()> {
     let env = landing_env(event);
     let writer = via.or(me);
     let key = (announcer_key(writer), event.resource.to_string());
     if let Some(row) = rows.get_mut(&key) {
-        apply_announcement(row, &env, one_slot(event, KIND_SLOT) == Some("intent"));
-        return;
+        return apply_announcement(row, &env, one_slot(event, KIND_SLOT) == Some("intent"));
     }
     if one_slot(event, KIND_SLOT) != Some("intent") {
-        return;
+        return Ok(());
     }
     let Some(change) = env.get("change") else {
-        return;
+        return Ok(());
     };
     let writer_owned = writer.map(str::to_string);
     let mut row = LandingIntent {
@@ -3046,6 +3048,7 @@ fn join_announcement(
         chain_len: None,
         predicted_base: None,
         verified_at: None,
+        rebase: None,
         moved: None,
         regated_s: None,
         session: None,
@@ -3055,15 +3058,16 @@ fn join_announcement(
         store_index: None,
         settled: Vec::new(),
     };
-    apply_announcement(&mut row, &env, true);
+    apply_announcement(&mut row, &env, true)?;
     rows.insert(key, row);
+    Ok(())
 }
 
 fn apply_announcement(
     row: &mut LandingIntent,
     env: &std::collections::BTreeMap<&str, &str>,
     verified: bool,
-) {
+) -> PeerResult<()> {
     row.raised_at = env.get("at").and_then(|value| unix_slot_ms(value));
     row.dseq = env.get("dseq").and_then(|value| value.parse().ok());
     row.chain_len = env.get("chain_len").and_then(|value| value.parse().ok());
@@ -3071,8 +3075,11 @@ fn apply_announcement(
     row.session = env.get("session").map(|value| (*value).to_string());
     if verified {
         row.verified = true;
+        row.rebase = crate::flow::intend::VerifiedRebase::from_env(env)
+            .map_err(|error| PeerCliError::InvalidArguments(error.to_string()))?;
         row.verified_at = env.get("verified_at").and_then(|value| unix_slot_ms(value));
     }
+    Ok(())
 }
 
 fn apply_settlement(row: &mut LandingIntent, event: &FlowEvent, kind: &str) {
