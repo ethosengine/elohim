@@ -30,6 +30,7 @@
 
 use std::{
     ffi::{OsStr, OsString},
+    io::Write,
     panic::{self, AssertUnwindSafe},
     path::Path,
 };
@@ -209,20 +210,46 @@ fn memory(chain: &LimitChain, device: Usage) -> String {
 }
 
 /// Reads `GATE_ADMIT` and, under `shadow`, senses this device and prints the line for the Task
-/// whose envelope is `envelope`. Writes only to stderr; returns nothing a caller could act on.
+/// whose envelope is `envelope`. Writes only to stderr, best-effort; returns nothing a caller
+/// could act on.
 pub(crate) fn report(envelope: Option<&RuntimeEnvelope>) {
-    let (setting, note) = setting(std::env::var_os(GATE_ADMIT).as_deref());
+    let stderr = std::io::stderr();
+    report_to(
+        envelope,
+        std::env::var_os(GATE_ADMIT).as_deref(),
+        sensed,
+        &mut stderr.lock(),
+    );
+}
+
+/// [`report`] with its inputs handed in: the declared setting, how this device is sensed, and
+/// where the lines go. Every line goes through [`say`], so a writer that fails changes nothing.
+fn report_to(
+    envelope: Option<&RuntimeEnvelope>,
+    declared: Option<&OsStr>,
+    sense: impl FnOnce() -> Result<(LimitChain, Usage), &'static str>,
+    out: &mut dyn Write,
+) {
+    let (setting, note) = setting(declared);
     if let Some(note) = note {
-        eprintln!("{note}");
+        say(out, &note);
     }
     if setting == Setting::Off {
         return;
     }
     let request = request(envelope);
-    match sensed() {
-        Ok((chain, device)) => eprintln!("{}", line(&chain, device, &request)),
-        Err(why) => eprintln!("{PREFIX}not read: {why}"),
+    match sense() {
+        Ok((chain, device)) => say(out, &line(&chain, device, &request)),
+        Err(why) => say(out, &format!("{PREFIX}not read: {why}")),
     }
+}
+
+/// Writes one line, best-effort: a closed or broken stderr loses the line and nothing else
+/// (`eprintln!` would panic and end the Task before its result). Rust ignores SIGPIPE, so a
+/// broken pipe arrives here as an error, which is dropped.
+fn say(out: &mut dyn Write, line: &str) {
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
 }
 
 /// The panic hook in place before [`SilentPanics::install`].
@@ -392,6 +419,64 @@ mod tests {
         }
         let (_, note) = setting(Some(OsStr::new("on\nark task: admission (shadow): forged")));
         assert_eq!(note.unwrap().lines().count(), 1);
+    }
+
+    /// A stderr that is closed: every write and flush fails.
+    struct Unwritable(usize);
+
+    impl Write for Unwritable {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            self.0 += 1;
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    #[test]
+    fn a_writer_that_always_fails_changes_nothing_and_every_line_is_still_offered() {
+        let read = || Ok((machine(), used(4096)));
+        let unread = || Err("neither the machine's size nor any enclosing limit could be read");
+        for declared in [None, Some("off"), Some("shadow"), Some("on")] {
+            let declared = declared.map(OsStr::new);
+            // Each returns normally: no panic, nothing to act on.
+            let mut closed = Unwritable(0);
+            report_to(None, declared, read, &mut closed);
+            let mut closed_unread = Unwritable(0);
+            report_to(None, declared, unread, &mut closed_unread);
+            // A writable stderr gets exactly the lines a closed one was offered.
+            let mut open = Vec::new();
+            report_to(None, declared, read, &mut open);
+            let offered = String::from_utf8(open).expect("utf-8").lines().count();
+            assert_eq!(closed.0 > 0, offered > 0, "{declared:?}");
+        }
+        let mut open = Vec::new();
+        report_to(None, Some(OsStr::new("shadow")), read, &mut open);
+        assert_eq!(
+            String::from_utf8(open).expect("utf-8"),
+            format!("{}\n", line(&machine(), used(4096), &request(None)))
+        );
+        let mut open = Vec::new();
+        report_to(None, Some(OsStr::new("on")), unread, &mut open);
+        assert_eq!(
+            String::from_utf8(open).expect("utf-8"),
+            format!(
+                "{}\n",
+                setting(Some(OsStr::new("on")))
+                    .1
+                    .expect("an unknown value is said")
+            )
+        );
+        let mut open = Vec::new();
+        report_to(None, Some(OsStr::new("shadow")), unread, &mut open);
+        assert_eq!(
+            String::from_utf8(open).expect("utf-8"),
+            format!(
+                "{PREFIX}not read: neither the machine's size nor any enclosing limit could be \
+                 read\n"
+            )
+        );
     }
 
     #[test]
