@@ -14,6 +14,7 @@
 //! Declaration is not enforcement: ark reports `EffectiveTier::None`. Supervision here
 //! means restart and witnessed deaths, never a bound. The workspace RAM guard and the
 //! berth lease remain the only enforcers.
+use crate::flow::carry::grant::{verify_grant, GrantCheck, GrantCheckBasis, VerifyTarget};
 use ark_core::{declaration, ArtifactRef, Berth, Passport, RuntimeManifest};
 use elohim_device_runtime::{
     bin_store::{file_cid, Store},
@@ -2051,9 +2052,32 @@ fn print_status(status: &Status) {
     );
 }
 
+/// Use the same sole-failure rule as the watcher. Missing evidence, revocation
+/// and unrelated commands must not turn into an instruction to renew a grant.
+fn expired_watch_grant(
+    argv: &[String],
+    audit: impl FnOnce(&str) -> Option<Vec<GrantCheck>>,
+) -> Option<&str> {
+    if argv.get(1..4)? != ["flow", "carry", "watch"] {
+        return None;
+    }
+    let mut grants = argv[4..].windows(2).filter(|pair| pair[0] == "--grant");
+    let cid = grants.next()?[1].as_str();
+    if grants.next().is_some() {
+        return None;
+    }
+    let checks = audit(cid)?;
+    let mut failures = checks.iter().filter(|check| !check.passed);
+    let failure = failures.next()?;
+    (failure.check == "grant has not expired"
+        && failure.basis == GrantCheckBasis::Content
+        && failures.next().is_none())
+    .then_some(cid)
+}
+
 /// The arrival line: running at the head with every child ready, or a cure. Never refused —
 /// the device works without a supervisor; it only loses restart and witnessed deaths.
-pub(crate) fn check(checkout: &Path) -> (bool, String, Option<String>) {
+pub(crate) fn check(checkout: &Path, diagnose: bool) -> (bool, String, Option<String>) {
     let cure = Some("epr device supervise".to_owned());
     let head = match super::declaration::store(None, None, None)
         .and_then(|s| s.read().map_err(|e| e.to_string()))
@@ -2110,6 +2134,32 @@ pub(crate) fn check(checkout: &Path) -> (bool, String, Option<String>) {
         .map(|p| p.name.as_str())
         .collect();
     if !waiting.is_empty() {
+        // The peer restart check also asks about readiness. Audit the binding only
+        // for the supervisor's own status line, against the served checkout.
+        let expired = head
+            .processes
+            .iter()
+            .find(|p| diagnose && p.name == "carry-watch" && waiting.contains(&"carry-watch"))
+            .and_then(|child| {
+                expired_watch_grant(&child.argv, |cid| {
+                    verify_grant(&main_checkout(checkout), VerifyTarget::Commitment(cid))
+                        .ok()
+                        .map(|audit| audit.checks)
+                })
+            });
+        if let Some(cid) = expired {
+            let cure = "Check for a replacement Commitment on this device. If needed, have the \
+                        steward renew grantsCarry in a local Claude Code session. Redeclare \
+                        carry-watch with the verified Commitment and run epr device supervise.";
+            return (
+                false,
+                format!(
+                    "not ready: {} (carry-watch grant expired: {cid})",
+                    waiting.join(", ")
+                ),
+                Some(cure.into()),
+            );
+        }
         return (
             false,
             format!("not ready: {}", waiting.join(", ")),
@@ -2412,6 +2462,47 @@ mod tests {
         }
         release.release();
         child.join();
+    }
+
+    #[test]
+    fn carry_watch_expiry_needs_one_conclusive_failure_on_the_bound_grant() {
+        let args = ["{artifact}", "flow", "carry", "watch", "--grant", "bound"].map(String::from);
+        let expired = GrantCheck {
+            check: "grant has not expired",
+            passed: false,
+            basis: GrantCheckBasis::Content,
+            voids: false,
+            detail: String::new(),
+        };
+        assert_eq!(
+            expired_watch_grant(&args, |cid| {
+                assert_eq!(cid, "bound");
+                Some(vec![expired.clone()])
+            }),
+            Some("bound")
+        );
+        let healthy = GrantCheck {
+            passed: true,
+            ..expired.clone()
+        };
+        let unreadable = GrantCheck {
+            basis: GrantCheckBasis::Unreadable,
+            ..expired.clone()
+        };
+        let revoked = GrantCheck {
+            check: "no void names the Commitment",
+            ..expired.clone()
+        };
+        for result in [
+            None,
+            Some(vec![healthy]),
+            Some(vec![unreadable]),
+            Some(vec![expired, revoked]),
+        ] {
+            assert_eq!(expired_watch_grant(&args, |_| result), None);
+        }
+        assert_eq!(expired_watch_grant(&args[..5], |_| unreachable!()), None);
+        assert_eq!(expired_watch_grant(&args[1..], |_| unreachable!()), None);
     }
 
     #[test]

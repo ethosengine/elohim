@@ -1572,7 +1572,7 @@ fn packs_check(root: &Path) -> Check {
 /// Absence degrades and never refuses: local work goes on without a supervisor, losing only
 /// restart and witnessed deaths (local-first). Like every arrival line, it is a read.
 fn supervisor_check(root: &Path) -> Check {
-    let (ok, detail, cure) = super::supervise::check(root);
+    let (ok, detail, cure) = super::supervise::check(root, true);
     Check::new(
         "device supervisor",
         if ok { State::Ok } else { State::Degraded },
@@ -1669,7 +1669,7 @@ fn peer_daemon_check(root: &Path) -> Check {
         // every child ready again (row 35, F1).
         Some(RestartNote::Degraded { note, cure }) => {
             check.detail.push_str(&note);
-            if !super::supervise::check(root).0 {
+            if !super::supervise::check(root, false).0 {
                 check.state = State::Degraded;
                 check.cure = Some(cure);
             }

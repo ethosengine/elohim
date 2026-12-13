@@ -1870,10 +1870,10 @@ habits:
         ARK_BIN must name a built ark: without it this test returns successfully
         without asserting the live story)
     evidence: >
-      DELTA 2026-11-16 (RED preserved; a landed epr restarted shem's daemon with no restart command): dev d6ae8e422 carries S2e (34b2fdabe: a run carries HOME and the XDG directories; supervise reuses the ark recorded in `supervise.json`) and S2f (d6ae8e422: arrival asks the supervisor when a supervised child is behind current). Observed on shem at 2026-11-16T20:27Z: `epr device arrive` from a checkout at d6ae8e422; its detached worker followed epr from bafyreigsgjencdbhaekaqlneug3fkk62nz4v67setefbebwy7i7hrdvbam to bafyreiag33pwujbzryh3qj35iupj2uon3wc3ttqqjodbxogyg3sdky6imy, printed `epr moved; asking the device ark to run it`, and supervise stopped ark pid 3853767 and started ark pid 2080406 from the ark `recorded in supervise.json`; the peer child went from pid 3854906 to 2080518 at incarnation 3; `epr peer status` read daemon CID equal to CLI CID at the new head; `just status device` read `ok peer daemon` and `ok device supervisor`. Nobody typed a supervise or restart command. What failed first: at 34b2fdabe a direct `epr bin follow` moved current and left the child on the old bytes, and the next arrival asked nothing; S2f is the fix, and its new path (a child already behind, nothing moved by arrival) has unit evidence only (`a_child_left_behind_by_a_move_outside_arrival_asks_the_supervisor_once`), not a live observation. Still owed, so this stays red: the same observation on ethosengine; the worker's restart printed `no berth session resolvable; supervising unleased`, so the restarted ark holds no device-ark lease of its own; `epr bin follow` alone still does not ask the supervisor; arrival from a checkout behind dev refuses `non-descendant` and restarts nothing.
-    evidence-fingerprint: sha256:140adafcb470d361
-    evidence-bytes: 6259
-    evidence-entries: 4
+      DELTA 2026-12-13 (C3 readiness). On Ethosengine the installed just status device showed only a waiting carry-watch. The candidate identified its expired grant bafyreicqrwxo3kug5kntnl3s4vudfsyhjsjgd7ydhpcfyoaaip64wjv4qq from the served checkout and named renewal and redeclaration. The focused Rust test kept a healthy grant, unreadable evidence, a second failure and unrelated commands out of that diagnosis. No grant or supervisor state was changed.
+    evidence-fingerprint: sha256:d4df246b33673a03
+    evidence-bytes: 6711
+    evidence-entries: 5
     guard: >-
       Fixture evidence is not evidence of adoption on this workspace's real chain.
       The fixture disables berth leasing with EPR_BERTH_BIN empty, so it cannot prove
