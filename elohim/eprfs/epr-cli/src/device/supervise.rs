@@ -558,8 +558,14 @@ fn supervise(
         if handover {
             args.push("--handover".into());
         }
-        let carried =
-            carry_from_under_ark(Path::new("/proc"), &Host::here(), started, &children, &args);
+        let carried = carry_from_under_ark(
+            Path::new("/proc"),
+            &Host::here(),
+            started,
+            &children,
+            proc_stat(std::process::id()).map(|(_, ticks)| ticks),
+            &args,
+        );
         if let Some(line) = record_hand_carry(&canonical, trigger, carried)? {
             say!("{line}");
             return Ok(ExitCode::SUCCESS);
@@ -1463,6 +1469,7 @@ pub(crate) fn after_landed(
     // waits for this process to exit and then runs this same restart; or it is refused, as a
     // failed restart, before anything is claimed or stopped.
     let own = std::process::id();
+    let own_ticks = proc_stat(own).map(|(_, ticks)| ticks);
     let mut carried: Vec<std::ffi::OsString> = ["bin", "restart-after", "--tool", tool, "--repo"]
         .into_iter()
         .map(Into::into)
@@ -1471,10 +1478,8 @@ pub(crate) fn after_landed(
     for (flag, value) in [
         ("--trigger", trigger.to_owned()),
         ("--wait-pid", own.to_string()),
-        (
-            "--wait-start",
-            proc_stat(own).map_or(0, |(_, t)| t).to_string(),
-        ),
+        // AB 6: an unreadable tick refuses the carry below; never `--wait-start 0`.
+        ("--wait-start", own_ticks.unwrap_or_default().to_string()),
     ] {
         carried.extend([flag.into(), value.into()]);
     }
@@ -1487,6 +1492,7 @@ pub(crate) fn after_landed(
         &Host::here(),
         &started,
         &declared_children(&data_root, &started),
+        own_ticks,
         &carried,
     ) {
         Ok(None) => {}
@@ -2771,34 +2777,31 @@ fn carry_from_under_ark(
     host: &Host,
     started: &Started,
     children: &[u32],
+    own_ticks: Option<u64>,
     args: &[std::ffi::OsString],
 ) -> Result<Option<Carried>, String> {
     let Some(pid) = dies_with_ark(proc_root, started, children) else {
         return Ok(None);
     };
-    let ticks = proc_stat(std::process::id()).map_or(0, |(_, ticks)| ticks);
+    // AB 6: the unit waits for this very process, named by its start tick; never tick 0.
+    let Some(ticks) = own_ticks else {
+        return Err(refuse_dying_line(
+            pid,
+            "this process's own start tick is unreadable, so the unit could not tell it from a \
+             reused pid",
+        ));
+    };
     let unit = format!("epr-device-restart-{}-{ticks}", std::process::id());
     let env = |key: &str| std::env::var(key).ok();
     let carried = std::env::current_exe()
         .map_err(|error| format!("this epr cannot name itself: {error}"))
+        .and_then(carry_exe)
         .and_then(|exe| {
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
             scope::restart_unit(host, &unit, &cwd, &exe, args, &env)
         })
-        .and_then(|mut command| {
-            let out = command
-                .stdin(Stdio::null())
-                .output()
-                .map_err(|error| format!("systemd-run did not run: {error}"))?;
-            if out.status.success() {
-                Ok(())
-            } else {
-                Err(format!(
-                    "systemd-run {}: {}",
-                    out.status,
-                    String::from_utf8_lossy(&out.stderr).trim()
-                ))
-            }
+        .and_then(|command| {
+            scope::run_carry(command, &format!("{unit}.service"), scope::CARRY_WAIT)
         });
     match carried {
         Ok(()) => Ok(Some(Carried {
@@ -2810,6 +2813,22 @@ fn carry_from_under_ark(
         })),
         Err(why) => Err(refuse_dying_line(pid, &why.replace('\n', " "))),
     }
+}
+
+/// AB 3: the binary a carried unit runs, refused when it was replaced since this process
+/// started (`/proc/self/exe` then ends in ` (deleted)`) or is no executable file.
+fn carry_exe(exe: PathBuf) -> Result<PathBuf, String> {
+    use std::os::unix::ffi::OsStrExt;
+    if exe.as_os_str().as_bytes().ends_with(b" (deleted)") {
+        return Err(format!(
+            "this epr ({}) was replaced on disk since it started, so a unit cannot run it",
+            exe.display()
+        ));
+    }
+    if !executable(&exe) {
+        return Err(format!("{} is not an executable file", exe.display()));
+    }
+    Ok(exe)
 }
 
 /// A restart handed to a user unit: the line said, and the unit that carries it.
@@ -4548,15 +4567,15 @@ mod tests {
         };
         let mut unreachable = Host::here();
         unreachable.runtime_dir = PathBuf::from("/nonexistent-runtime");
-        let refused =
-            carry_from_under_ark(below.path(), &unreachable, &ark, &[70], &[]).unwrap_err();
+        let refused = carry_from_under_ark(below.path(), &unreachable, &ark, &[70], Some(9), &[])
+            .unwrap_err();
         assert!(
             refused.starts_with("REFUSED: this runs under ark pid 100"),
             "{refused}"
         );
         let outside = proc_tree(&[("self", "/t", 1), ("100", "/s", 1)]);
         assert_eq!(
-            carry_from_under_ark(outside.path(), &unreachable, &ark, &[70], &[]).unwrap(),
+            carry_from_under_ark(outside.path(), &unreachable, &ark, &[70], Some(9), &[]).unwrap(),
             None
         );
     }
@@ -4655,6 +4674,39 @@ mod tests {
             note_for(&row("failed", "x"), None),
             RestartNote::Degraded { .. }
         ));
+    }
+
+    /// AB 3 and 6: a carry is refused before the stop when this epr was replaced on disk or is
+    /// not executable, and when its own start tick is unreadable.
+    #[test]
+    fn a_carry_that_cannot_run_is_refused_before_the_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let replaced = dir.path().join("epr (deleted)");
+        fs::copy("/bin/true", &replaced).unwrap();
+        assert!(carry_exe(replaced)
+            .unwrap_err()
+            .contains("replaced on disk"));
+        let plain = dir.path().join("plain");
+        fs::write(&plain, b"x").unwrap();
+        assert!(carry_exe(plain)
+            .unwrap_err()
+            .contains("not an executable file"));
+        let elf = dir.path().join("epr");
+        fs::copy("/bin/true", &elf).unwrap();
+        assert_eq!(carry_exe(elf.clone()).unwrap(), elf);
+        let below = proc_tree(&[("self", "/s", 100), ("100", "/s", 1)]);
+        as_self(below.path(), 70, 100, 70);
+        let ark = Started {
+            pid: 100,
+            ..Started::default()
+        };
+        let refused =
+            carry_from_under_ark(below.path(), &Host::here(), &ark, &[70], None, &[]).unwrap_err();
+        assert!(refused.contains("start tick is unreadable"), "{refused}");
+        assert!(
+            refused.starts_with("REFUSED: this runs under ark pid 100"),
+            "{refused}"
+        );
     }
 
     /// AA step 3: the hand path's carry writes `carried` naming the unit, or `refused` with the

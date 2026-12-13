@@ -155,13 +155,25 @@ pub(super) fn restart_unit(
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Command, String> {
     manager_socket(host)?;
+    // AB 1: a unit in a manager that stops at logout would end the restart with it.
+    outlives_logout(host).map_err(|why| {
+        format!(
+            "{why}; a carried restart would end there too; cure: loginctl enable-linger {}",
+            host.user.as_deref().unwrap_or("$USER")
+        )
+    })?;
     let mut command = Command::new(systemd_run(host)?);
+    // AB 4: the working directory reaches systemd-run as its own bytes.
+    let mut working = OsString::from("--working-directory=");
+    working.push(cwd);
     command
         .arg("--user")
         .arg(format!("--unit={unit}"))
         .args(["--collect", "--quiet"])
+        // AB 2: an exec failure fails systemd-run itself, before the caller returns.
+        .arg("--property=Type=exec")
         .arg("--description=epr device restart carried outside ark")
-        .arg(format!("--working-directory={}", cwd.display()));
+        .arg(working);
     for key in RESTART_ENV {
         if let Some(value) = env(key) {
             command.arg(format!("--setenv={key}={value}"));
@@ -170,6 +182,50 @@ pub(super) fn restart_unit(
     command.arg("--").arg(program).args(args);
     reach_manager(&mut command, &host.runtime_dir);
     Ok(command)
+}
+
+/// AB 5: how long the carry's `systemd-run` may take to say the unit started.
+pub(super) const CARRY_WAIT: Duration = Duration::from_secs(10);
+
+/// AB 5: run the carry's `systemd-run` bounded by `wait` (its stderr to an unnamed file): `Ok`
+/// when it exits 0, else the refusal. At the deadline it is killed and the carry refused, naming
+/// the unit, which may have been started: it waits for the caller to exit and acts only on the
+/// head the caller judged, and `systemctl --user stop <unit>` ends it.
+pub(super) fn run_carry(mut command: Command, unit: &str, wait: Duration) -> Result<(), String> {
+    let mut stderr = tempfile::tempfile().map_err(|e| format!("carry stderr: {e}"))?;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(
+            stderr
+                .try_clone()
+                .map_err(|e| format!("carry stderr: {e}"))?,
+        )
+        .spawn()
+        .map_err(|error| format!("systemd-run did not run: {error}"))?;
+    let deadline = Instant::now() + wait;
+    loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            if status.success() {
+                return Ok(());
+            }
+            let mut said = String::new();
+            if stderr.seek(SeekFrom::Start(0)).is_ok() {
+                let _ = stderr.read_to_string(&mut said);
+            }
+            return Err(format!("systemd-run {status}: {}", one_line(&said)));
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "systemd-run did not answer within {}s; unit {unit} may have started \
+                 (systemctl --user stop {unit})",
+                wait.as_secs()
+            ));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// The user manager's private socket, `<runtime dir>/systemd/private`, is there: one stat that
@@ -582,7 +638,7 @@ mod tests {
     /// With no manager socket it is refused in one line.
     #[test]
     fn a_restart_unit_carries_only_the_named_variables() {
-        let fixture = fixture(false, false);
+        let fixture = fixture(true, false);
         let env = |key: &str| match key {
             "ARK_BIN" | "ARK_ENFORCEMENT" | "EPR_ARK_SCOPE" | "LD_PRELOAD" => Some("x".into()),
             "EPR_BERTH_BIN" => Some("/b/berth".into()),
@@ -611,6 +667,7 @@ mod tests {
                 "--unit=epr-device-restart-7-9",
                 "--collect",
                 "--quiet",
+                "--property=Type=exec",
                 "--description=epr device restart carried outside ark",
                 "--working-directory=/work",
                 "--setenv=ELOHIM_SESSION_ID=s",
@@ -643,6 +700,89 @@ mod tests {
         .unwrap_err();
         assert!(refused.starts_with("no systemd user manager"), "{refused}");
         assert!(!refused.contains('\n'));
+    }
+
+    /// AB 1: without linger, and not under the user manager, the carry is refused before the
+    /// stop and the line names the cure; under the manager it is taken.
+    #[test]
+    fn a_restart_unit_that_would_end_at_logout_is_refused() {
+        let args = ["device".into(), "supervise".into()];
+        let env = |_: &str| None;
+        let alone = fixture(false, false);
+        let refused = restart_unit(
+            &alone.host,
+            "u",
+            Path::new("/"),
+            Path::new("/e/epr"),
+            &args,
+            &env,
+        )
+        .unwrap_err();
+        assert!(
+            refused.contains("cure: loginctl enable-linger steward"),
+            "{refused}"
+        );
+        assert!(!refused.contains('\n'), "{refused}");
+        let managed = fixture(false, true);
+        restart_unit(
+            &managed.host,
+            "u",
+            Path::new("/"),
+            Path::new("/e/epr"),
+            &args,
+            &env,
+        )
+        .unwrap();
+    }
+
+    /// AB 4: a working directory that is not UTF-8 reaches systemd-run byte for byte.
+    #[test]
+    fn a_restart_units_working_directory_keeps_its_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let fixture = fixture(true, false);
+        let cwd = Path::new(std::ffi::OsStr::from_bytes(b"/w\xff"));
+        let command = restart_unit(
+            &fixture.host,
+            "u",
+            cwd,
+            Path::new("/e/epr"),
+            &[],
+            &|_: &str| None,
+        )
+        .unwrap();
+        assert!(command
+            .get_args()
+            .any(|arg| arg.as_bytes() == b"--working-directory=/w\xff"));
+    }
+
+    /// AB 5: a `systemd-run` that does not answer is killed at the deadline and the carry is
+    /// refused naming the unit; one that exits 0 is taken; one that fails says its stderr.
+    #[test]
+    fn a_carry_that_does_not_answer_is_refused_at_its_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let slow = dir.path().join("slow");
+        fs::write(&slow, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        let mut perms = fs::metadata(&slow).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+        fs::set_permissions(&slow, perms).unwrap();
+        crate::fork_test::settle_exec(&slow, &[]);
+        let begun = Instant::now();
+        let refused =
+            run_carry(Command::new(&slow), "u.service", Duration::from_millis(300)).unwrap_err();
+        assert!(begun.elapsed() < Duration::from_secs(10), "{refused}");
+        assert!(
+            refused.starts_with("systemd-run did not answer within 0s"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("systemctl --user stop u.service"),
+            "{refused}"
+        );
+        run_carry(Command::new("/bin/true"), "u", CARRY_WAIT).unwrap();
+        let mut failing = Command::new("/bin/sh");
+        failing.args(["-c", "echo nope >&2; exit 3"]);
+        let said = run_carry(failing, "u", CARRY_WAIT).unwrap_err();
+        assert!(said.contains("nope"), "{said}");
     }
 
     /// R, on this host: a carried restart runs in a unit of its own, outside this test's
