@@ -175,7 +175,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "305b1092dbba55918bfd5ab1f77c9a25923b916859cc6cdfe97a717a15b300c6",
+      "sha256": "af344e64edcca6d3f23e24470e3d07d3565f57aa857dcadb723ebf2956ea7328",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
