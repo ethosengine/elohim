@@ -489,20 +489,24 @@ test('GATE_ADMIT reaches ark as shadow unless the gate set it; off and anything 
     warn: () => {},
   });
   for (const [env, expected] of [[{}, 'shadow'], [{ GATE_ADMIT: 'off' }, 'off'], [{ GATE_ADMIT: 'shadow' }, 'shadow'], [{ GATE_ADMIT: 'on' }, 'off']]) {
-    // gate-runner spawns ark with this very object as its environment.
-    const childEnv = { EPR_BIN: '/bin/epr', ...env };
+    // The gate's shared child env never carries it (gateChildEnv strips an inherited one); the
+    // copy prepareTask returns for the ark spawn alone does.
+    const childEnv = { EPR_BIN: '/bin/epr' };
     const task = prepare(env, childEnv);
     assert.equal(task.why, undefined);
-    assert.equal(childEnv.GATE_ADMIT, expected, JSON.stringify(env));
+    assert.equal(task.env.GATE_ADMIT, expected, JSON.stringify(env));
+    assert.equal(task.env.EPR_BIN, '/bin/epr', 'the ark env is the shared env plus the setting');
+    assert.deepEqual(childEnv, { EPR_BIN: '/bin/epr' }, 'the shared env is not mutated');
     // The setting travels in the environment, never as an argument an older ark would refuse.
     assert.ok(!task.argv.some(arg => /admit/i.test(arg)), task.argv.join(' '));
     const request = JSON.parse(readFileSync(join(dirname(task.status), 'request.json'), 'utf8'));
     assert.equal(request.child.env.GATE_ADMIT, undefined);
   }
-  // A Task that cannot be prepared sets nothing.
+  // A Task that cannot be prepared sets nothing and hands back no env.
   const untouched = { EPR_BIN: '/bin/epr' };
-  prepareTask(orchestrator, { root: dir, env: { ARK_BIN: ark }, childEnv: untouched, evidence: { line: 'miss' } });
+  const missed = prepareTask(orchestrator, { root: dir, env: { ARK_BIN: ark }, childEnv: untouched, evidence: { line: 'miss' } });
   assert.equal(untouched.GATE_ADMIT, undefined);
+  assert.equal(missed.env, undefined);
 });
 
 test('an unknown GATE_ADMIT is said once per gate run on stderr, named printable and short, whether or not ark is reached', t => {

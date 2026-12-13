@@ -679,6 +679,10 @@ export function gateChildEnv(project, baseEnv, root = ROOT, { warn = defaultTarg
   // A caller's JUST_NO_DEPS or JUST_DRY_RUN (any JUST_* setting) would turn a gate recipe into a
   // no-op that exits 0; the recipe is the manifest's, never the caller's.
   for (const k of Object.keys(childEnv)) if (k.startsWith('JUST_')) delete childEnv[k];
+  // GATE_ADMIT is ark's admission setting, handed to the `ark task run` spawn alone (prepareTask
+  // returns that env); no gate child inherits it, so neither the recipe, the direct run nor the
+  // exit-75 direct fallback sees it, and it enters no key.
+  delete childEnv.GATE_ADMIT;
   if (declared && Object.keys(declared).length > 0) {
     childEnv.GATE_CARGO_ENV = JSON.stringify(declared);
   } else {
@@ -2565,7 +2569,7 @@ export function runProject(project, printOnly, namesOnly, {
   let answer = null;
   try {
     if (task) {
-      ran = gateSpawn(project, task.bin, task.argv, { cwd: root, stdio: 'inherit', env: childEnv }, { spawn, env, tap });
+      ran = gateSpawn(project, task.bin, task.argv, { cwd: root, stdio: 'inherit', env: task.env }, { spawn, env, tap });
       // A stopped Task never falls back to the direct path: the stop ends the gate, not one attempt
       // (it is reported below, once the step-times scratch is cleared).
       answer = ran.tapped?.stopped ? {} : taskAnswer(readTaskStatus(task.status), ran.result.status);
