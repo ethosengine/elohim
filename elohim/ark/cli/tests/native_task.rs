@@ -742,3 +742,57 @@ fn native_admission_shadow_is_one_stderr_line_and_changes_nothing() {
         ]
     );
 }
+
+/// Fix 2 of the admission-shadow review: the shadow's writes are best-effort. With ark's stderr a
+/// pipe whose read end is already closed (every write fails with EPIPE; Rust ignores SIGPIPE),
+/// `shadow`, an unknown value and a reader that cannot read each end exactly as `off` does: the
+/// same exit, the same stdout and the same status records. The read end is closed before the
+/// spawn, so no write can race a reader.
+#[test]
+fn native_admission_shadow_with_stderr_closed_changes_nothing() {
+    let f = Fixture::new("plain");
+    let host = f.temp.path().join("host");
+    fs::create_dir_all(host.join("proc")).expect("fixture proc");
+    fs::write(
+        host.join("proc/meminfo"),
+        "MemTotal:        8388608 kB\nMemFree:         1024 kB\nMemAvailable:    8384512 kB\n",
+    )
+    .expect("fixture meminfo");
+    let run = |admit: &str, reader_panics: bool| {
+        let _ = fs::remove_dir_all(f.run("closed"));
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        drop(reader);
+        let mut command = f.command("closed");
+        command
+            .env("EPR_UNDER_TEST", "1")
+            .env("EPR_HOST_ROOT", &host)
+            .env("GATE_ADMIT", admit)
+            .env_remove("ARK_ADMIT_READER_PANICS")
+            .stderr(writer);
+        if reader_panics {
+            command.env("ARK_ADMIT_READER_PANICS", "1");
+        }
+        let output = command.output().expect("native run");
+        let stdout: Option<Value> = serde_json::from_slice(&output.stdout)
+            .ok()
+            .map(without_times);
+        let statuses: Vec<Value> = fs::read_to_string(f.run("closed").join("status.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| without_times(serde_json::from_str(line).expect("status JSON")))
+            .collect();
+        (output.status.code(), stdout, statuses)
+    };
+    let off = run("off", false);
+    assert!(
+        off.1.is_some(),
+        "off answers on stdout even with stderr closed"
+    );
+    for (admit, reader_panics) in [("shadow", false), ("on", false), ("shadow", true)] {
+        assert_eq!(
+            run(admit, reader_panics),
+            off,
+            "GATE_ADMIT={admit} (reader panics: {reader_panics}) with stderr closed"
+        );
+    }
+}
