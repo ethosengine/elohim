@@ -16,6 +16,7 @@
 use std::{
     ffi::{OsStr, OsString},
     fs,
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
@@ -105,8 +106,8 @@ pub(super) fn reach_manager(command: &mut Command, runtime_dir: &Path) {
 /// (the runtime dir derived from the uid): one syscall that cannot hang, and absent where there
 /// is no user manager. Then the lifetime
 /// rule (module docs), then `systemd-run` from [`Host::systemd_run_paths`] alone, then one bounded
-/// `systemd-run … -- true` ([`SCOPE_WAIT`], killed on expiry), so a manager that refuses
-/// delegation is found here, not mistaken for ark dying at once.
+/// `systemd-run … -- <systemd-run> --version` ([`SCOPE_WAIT`], killed on expiry), so a manager
+/// that refuses delegation is found here, not mistaken for ark dying at once.
 pub(super) fn delegated_scope(host: &Host, description: &str) -> Result<Scope, String> {
     let socket = host.runtime_dir.join("systemd/private");
     let is_socket = fs::metadata(&socket).is_ok_and(|meta| {
@@ -167,21 +168,33 @@ pub(super) fn outlives_logout(host: &Host) -> Result<(), String> {
     )
 }
 
-/// The probe: `systemd-run --user --scope -p Delegate=yes -- true`, pointed at the manager by
-/// [`reach_manager`].
+/// The probe: `systemd-run --user --scope -p Delegate=yes -- <systemd-run> --version`, pointed
+/// at the manager by [`reach_manager`]. The scoped command is `systemd-run` itself, a binary
+/// known to be there, so the probe tests the scope and nothing else.
 pub(super) fn probe_command(systemd_run: &Path, runtime_dir: &Path) -> Command {
     let mut probe = Command::new(systemd_run);
-    probe.args(SCOPE_ARGS).args(["--", "true"]);
+    probe
+        .args(SCOPE_ARGS)
+        .arg("--")
+        .arg(systemd_run)
+        .arg("--version");
     reach_manager(&mut probe, runtime_dir);
     probe
 }
 
-/// One [`probe_command`], bounded by [`SCOPE_WAIT`].
+/// One [`probe_command`], bounded by [`SCOPE_WAIT`]. Its stderr goes to an unnamed file, read
+/// once the probe has exited or been stopped, so a descendant that keeps the stream open cannot
+/// hold the decision past the bound.
 fn probe_scope(systemd_run: &Path, runtime_dir: &Path) -> Result<(), String> {
+    let mut stderr = tempfile::tempfile().map_err(|e| format!("probe stderr: {e}"))?;
     let mut probe = probe_command(systemd_run, runtime_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(
+            stderr
+                .try_clone()
+                .map_err(|e| format!("probe stderr: {e}"))?,
+        )
         .spawn()
         .map_err(|e| format!("{}: {e}", systemd_run.display()))?;
     let deadline = Instant::now() + SCOPE_WAIT;
@@ -191,13 +204,12 @@ fn probe_scope(systemd_run: &Path, runtime_dir: &Path) -> Result<(), String> {
                 return Ok(());
             }
             let mut said = String::new();
-            if let Some(mut stderr) = probe.stderr.take() {
-                use std::io::Read;
+            if stderr.seek(SeekFrom::Start(0)).is_ok() {
                 let _ = stderr.read_to_string(&mut said);
             }
             return Err(format!(
                 "systemd-run refused a delegated scope ({status}): {}",
-                said.lines().next().unwrap_or("").trim()
+                one_line(&said)
             ));
         }
         if Instant::now() >= deadline {
@@ -210,6 +222,33 @@ fn probe_scope(systemd_run: &Path, runtime_dir: &Path) -> Result<(), String> {
         }
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Up to three non-empty lines of `said`, trimmed, joined on one line.
+pub(super) fn one_line(said: &str) -> String {
+    let lines: Vec<&str> = said
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(3)
+        .collect();
+    if lines.is_empty() {
+        "it said nothing".to_owned()
+    } else {
+        lines.join(" | ")
+    }
+}
+
+/// What `systemd-run` wrote to ark.log after `from`, the log's length when it was spawned: its
+/// own words, never an earlier ark's.
+fn said_since(log_path: &Path, from: u64) -> String {
+    let mut said = String::new();
+    if let Ok(mut log) = fs::File::open(log_path) {
+        if log.seek(SeekFrom::Start(from)).is_ok() {
+            let _ = log.take(4096).read_to_string(&mut said);
+        }
+    }
+    one_line(&said)
 }
 
 /// What the start watch saw of a freshly spawned ark.
@@ -231,12 +270,15 @@ pub(super) enum Watched {
 /// the pid is ark, so ark always gets a full watch however long `systemd-run` took. A pid that
 /// exits is read before it is reaped: its `/proc/<pid>/stat` name (the executed file's name,
 /// kept by the zombie) says whether `systemd-run` exited before ark ran (the scope failed) or
-/// ark exec'd and died within one poll (ark failed, and is not retried plainly).
+/// ark exec'd and died within one poll (ark failed, and is not retried plainly). A scope failure
+/// quotes only what was written to ark.log after `log_from` (its length at the spawn), which,
+/// ark not having run, is `systemd-run`'s own stderr.
 pub(super) fn watch_start(
     child: &mut Child,
     systemd_run: Option<&Path>,
     ark: &Path,
     log_path: &Path,
+    log_from: u64,
 ) -> Result<Watched, String> {
     let pid = child.id();
     let began = Instant::now();
@@ -263,12 +305,12 @@ pub(super) fn watch_start(
             if name == comm_of(systemd_run) {
                 return Ok(Watched::ScopeFailed(format!(
                     "systemd-run exited {status} before ark ran: {}",
-                    words(2).replace('\n', " | ")
+                    said_since(log_path, log_from)
                 )));
             }
             return Ok(Watched::ScopeFailed(format!(
                 "the scoped pid exited {status} as {name:?}, neither systemd-run nor ark: {}",
-                words(2).replace('\n', " | ")
+                said_since(log_path, log_from)
             )));
         }
         match ark_since {
@@ -563,6 +605,55 @@ mod tests {
         assert!(started.elapsed() < SCOPE_WAIT + Duration::from_secs(3));
     }
 
+    fn stand_in(dir: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        fs::create_dir_all(dir).unwrap();
+        let path = dir.join("systemd-run");
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// M: the probe asks the manager for a scope around `systemd-run` itself
+    /// (`-- <systemd-run> --version`), the binary ark's own start will run, not `true`.
+    #[test]
+    fn the_probe_runs_systemd_run_itself_under_the_scope() {
+        let mut fixture = fixture(true, true);
+        let dir = fixture.bin.path().join("recording");
+        let args = dir.join("args");
+        let recording = stand_in(&dir, &format!("printf '%s\\n' \"$@\" > {}", args.display()));
+        fixture.host.systemd_run_paths = vec![recording.clone()];
+        delegated_scope(&fixture.host, "d").unwrap();
+        let args = fs::read_to_string(&args).unwrap();
+        let args: Vec<&str> = args.lines().collect();
+        assert_eq!(
+            args[args.len() - 3..],
+            ["--", recording.to_str().unwrap(), "--version"],
+            "{args:?}"
+        );
+    }
+
+    /// M: the probe's stderr is read under the bound. A refusal whose stderr a lingering child
+    /// still holds open is named, with its words, without waiting for that child.
+    #[test]
+    fn a_refusal_whose_stderr_stays_open_is_named_within_the_bound() {
+        let mut fixture = fixture(true, true);
+        let refusing = stand_in(
+            &fixture.bin.path().join("held"),
+            "echo 'Failed to start transient scope unit: Access denied' >&2\nsleep 8 &\nexit 1",
+        );
+        fixture.host.systemd_run_paths = vec![refusing];
+        let started = Instant::now();
+        let why = delegated_scope(&fixture.host, "d").unwrap_err();
+        assert!(why.contains("refused a delegated scope"), "{why}");
+        assert!(why.contains("Access denied"), "{why}");
+        assert!(
+            started.elapsed() < SCOPE_WAIT,
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
     /// Spawn a copy of `/bin/sh` named `name` running `body`, and wait until it has exited
     /// (a zombie, not reaped), so the watch's first look finds it gone.
     fn exited_child(dir: &Path, name: &str, body: &str) -> (Child, PathBuf) {
@@ -598,7 +689,7 @@ mod tests {
         fs::copy("/bin/sh", &ark).unwrap();
 
         let (mut child, systemd_run) = exited_child(dir.path(), "systemd-run", "exit 1");
-        let watched = watch_start(&mut child, Some(&systemd_run), &ark, &log).unwrap();
+        let watched = watch_start(&mut child, Some(&systemd_run), &ark, &log, 0).unwrap();
         let Watched::ScopeFailed(why) = watched else {
             panic!("{watched:?}")
         };
@@ -611,7 +702,7 @@ mod tests {
 
         // The stand-in for ark exec'd in the scoped pid: here, the pid was ark when it died.
         let (mut child, _) = exited_child(dir.path(), "ark", "exit 3");
-        let refused = watch_start(&mut child, Some(&systemd_run), &ark, &log).unwrap_err();
+        let refused = watch_start(&mut child, Some(&systemd_run), &ark, &log, 0).unwrap_err();
         assert!(
             refused.contains("ark exec'd under the scope and exited within one poll"),
             "{refused}"
@@ -630,7 +721,7 @@ mod tests {
         fs::set_permissions(&ark, fs::Permissions::from_mode(0o755)).unwrap();
         let mut child = Command::new(&ark).spawn().unwrap();
         let pid = child.id();
-        let refused = watch_start(&mut child, None, &ark, &log).unwrap_err();
+        let refused = watch_start(&mut child, None, &ark, &log, 0).unwrap_err();
         assert!(
             refused.contains(&format!("pid {pid} does not run")),
             "{refused}"
