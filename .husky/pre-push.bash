@@ -910,6 +910,12 @@ phase_l_agent_override_wait() {
   phase_l_agent_sighting
   [[ "$PHASE_L_OUT" =~ override_at_ms=([0-9]+) ]] && ms="${BASH_REMATCH[1]}"
   phase_l_agent_token
+  # An override covers a silent sibling. When our own daemon cannot announce
+  # the claim, keep its generation for phase_l_agent_end and refuse the transfer.
+  if [[ "$PHASE_L_OUT" == *"(this device's peer daemon is not running: start it with epr peer serve)"* ]]; then
+    phase_l_agent_say say "[pre-push] Phase L: this device's peer daemon is down — run: epr peer serve"
+    return 3
+  fi
   until_s=$((start + PHASE_L_MAX))
   if [ -n "$ms" ] && [ $((ms / 1000)) -lt "$until_s" ]; then
     until_s=$((ms / 1000))
@@ -918,9 +924,6 @@ phase_l_agent_override_wait() {
   deadline=$((start + PHASE_L_MAX + 2 * (PHASE_L_CW + 1) + 2))
   phase_l_agent_say berth "$PHASE_L_OUT"
   phase_l_agent_say say "[pre-push] Phase L: override on the record; effective at $(phase_l_rfc3339 "$until_s") — waiting $((until_s - start))s"
-  if [[ "$PHASE_L_OUT" == *"epr peer serve"* ]]; then
-    phase_l_agent_say say "[pre-push] Phase L: this device's peer daemon is down — run: epr peer serve"
-  fi
   next=$((start + PHASE_L_INTERVAL))
   poll_s=${BERTH_OVERRIDE_POLL_S:-10}
   [[ "$poll_s" =~ ^[0-9]+$ ]] || poll_s=10

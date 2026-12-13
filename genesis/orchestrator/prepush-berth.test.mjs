@@ -596,15 +596,20 @@ test("the_override_deadline_puts_no_time_on_one_of_two_siblings", (t) => {
   assert.match(r.out, /REFUSED: the override did not take effect within \d+s: it waited on 2 siblings \(did:key:z6MkOtherA, did:key:z6MkOtherB\); an override covers one silent sibling; an offline override takes effect 600s/);
   assert.doesNotMatch(r.out, /REFUSED: the override did not take effect[^\n]*(last seen \d+s ago|times; last effective)/);
 });
-test("the_daemon_down_line_is_printed_during_the_override_wait", (t) => {
-  const r = runBlock(fixture(t), {
+test("a_local_daemon_outage_refuses_and_releases_the_pending_override", async (t) => {
+  const fx = fixture(t);
+  const r = runBlock(fx, {
     env: {
       BERTH_MODES: '{"dev-integration":"D"}',
       STUB_OVERRIDE_IN_MS: "500",
       BERTH_OVERRIDE_POLL_S: "1",
     },
   });
-  assert.equal(r.status, 0, r.out);
+  assert.equal(r.status, 1, r.out);
+  assert.doesNotMatch(r.out, /Phase L: override on the record|Phase L: dev-integration claimed/);
+  const c = await pollCalls(fx, (rows) => !!release(rows));
+  assert.match(argv(release(c)), /--expected-claimed-at 1001\.125$/);
+  assert.equal(claimWrites(c).length, 1);
   assert.ok(
     r.out.split("\n").some((l) => MARKERS.daemonDown.re.test(l)),
     r.out,

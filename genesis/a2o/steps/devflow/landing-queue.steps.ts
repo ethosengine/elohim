@@ -1456,7 +1456,9 @@ When(
   async function (session: string, path: string) {
     const s = state(this);
     stageChange(s, 'B', device(s, 'B').repo, path);
-    await runPush(s, 'B', device(s, 'B').repo, session, { BERTH_PREPUSH_TTL_S: '60' });
+    await runPush(s, 'B', device(s, 'B').repo, session, {
+      BERTH_PREPUSH_TTL_S: String(s.values.ttl ?? 60),
+    });
   }
 );
 
@@ -1688,23 +1690,37 @@ Then(
   "after its checks, B's push prints {string} with when it takes effect and how long it waits",
   function (message: string) {
     assert.equal(message, 'override on the record');
-    hasMarker(state(this), 'overrideWait');
+    const s = state(this);
+    const marker = hasMarker(s, 'overrideWait');
+    const lines = last(s).lines;
+    const gate = lines.findIndex(line => line.text.trim() === '[gate] app (app)');
+    const wait = lines.findIndex(line => line.text === marker[0]);
+    assert.ok(gate >= 0 && wait > gate);
+    assert.equal(gateCalls(device(s, 'B')).length - s.beforeCalls, 1);
+    assert.ok(
+      lines.some(line => line.text.includes('claiming dev-integration (ttl ' + s.values.ttl + 's)'))
+    );
+    const effective = Date.parse(marker[1]);
+    assert.ok(Number(marker[2]) > 0);
+    assert.ok(Math.abs(effective - lines[wait].at - Number(marker[2]) * 1000) < 3000);
+    s.values.effective = effective;
   }
 );
 
 Then('only after that wait does it print that it claimed {string}', function (resource: string) {
   const lines = last(state(this)).lines;
   assert.equal(resource, DEV);
-  assert.ok(
-    lines.findIndex(line => MARKERS.overrideWait.re.test(line.text)) <
-      lines.findIndex(line => MARKERS.claimed.re.test(line.text))
-  );
+  const claim = lines.find(line => MARKERS.claimed.re.test(line.text));
+  assert.ok(claim && claim.at >= Number(state(this).values.effective), text(last(state(this))));
 });
 
 Then(
   "B's change lands no later than {int} seconds after the override takes effect",
   function (seconds: number) {
-    assert.ok(last(state(this)).ms < (Number(state(this).values.ttl) + 5 + 30 + seconds) * 1000);
+    const s = state(this);
+    assert.equal(last(s).status, 0, text(last(s)));
+    assert.equal(remoteDev(s), s.pushed);
+    assert.ok(Date.now() <= Number(s.values.effective) + seconds * 1000);
   }
 );
 
@@ -1723,10 +1739,24 @@ Given("device B's peer daemon is stopped", async function () {
 
 Then(
   "the push is refused at the landing, printing that this device's peer daemon is down and naming {string}",
-  function (cure: string) {
+  async function (cure: string) {
+    const s = state(this);
+    const b = device(s, 'B');
     assert.equal(cure, 'epr peer serve');
-    assert.notEqual(last(state(this)).status, 0);
-    hasMarker(state(this), 'daemonDown');
+    assert.notEqual(last(s).status, 0, text(last(s)));
+    hasMarker(s, 'daemonDown');
+    assert.equal(gateCalls(b).length - s.beforeCalls, 1);
+    const claim = ledger(b).find(row => row.kind === 'claim' && row.resource === DEV);
+    assert.ok(claim && typeof claim.claimed_at === 'number');
+    await waitFor('refused landing releases its own generation', 15_000, () =>
+      ledger(b).some(
+        row =>
+          row.resource === DEV &&
+          row.kind === 'release' &&
+          row.session === claim.session &&
+          row.claimed_at === claim.claimed_at
+      )
+    );
   }
 );
 

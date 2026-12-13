@@ -2805,10 +2805,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-13 (F3, sibling queue). After a rejected transfer, B observed A’s verified intent and release. With A online but its commit absent, B named the missing bytes and checked its app tree once. After A stopped and its head aged past the fixture’s 20 s limit, B printed dormant. Both pushes raised a chain of zero on the advertised base and advanced the private dev ref under the regular lease (2 host scenarios, 24 steps, genesis/a2o/reports/recovery/f3-moved/siblings-release.log). A separate offline picker probe needed both the sibling tree and a matching resume ref before it could select that predecessor. Automatic materialization and the signed head remain open.
-    evidence-fingerprint: sha256:33a934106d00a513
-    evidence-bytes: 104555
-    evidence-entries: 107
+      DELTA 2026-12-13 (F3, override). With a silent sibling, the private push waited until its recorded override took effect and landed within 30 s of that time. With its own peer daemon stopped, the push used to warn and then succeed. It now refuses the explicit local outage, names epr peer serve, releases the exact pending claim, and leaves dev unchanged. Two host scenarios passed 27 steps, and the release assertion passed in a 12-step rerun (genesis/a2o/reports/recovery/f3-moved/lease-{fixed,release}.log). The earlier split probe stopped both daemons, so a repeat under this rule needs a network partition with both daemons still running.
+    evidence-fingerprint: sha256:096c780877da3ed7
+    evidence-bytes: 105199
+    evidence-entries: 108
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

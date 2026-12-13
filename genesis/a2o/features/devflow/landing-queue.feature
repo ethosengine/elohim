@@ -157,6 +157,8 @@ Feature: The landing queue — each change is checked once, against the dev it w
     have taken must have lapsed: the lock's time limit, plus the skew window, plus the berth's
     FENCE MARGIN (a few seconds the berth adds for clocks that disagree), counted from the last
     time this device folded the silent device's head. This covers exactly one silent device.
+    The pushing device needs its own peer daemon to announce its claim. If that service is down,
+    it cannot tell whether another device is silent, so it releases the claim and names the cure.
   - A HAND-OVER is a push whose every destination is a branch under "self" on the server (for
     example the branch "self" then "a1", named in the steps as the hand-over branch "a1"). It runs
     only the quick checks that take seconds (the hook's preflight and compose checks, no project
@@ -435,7 +437,6 @@ Feature: The landing queue — each change is checked once, against the dev it w
       And a push from device B skips A's intent, printing an advisory withdraw by device B
       And a push of A's change from device A lands
 
-    @wip
     Scenario: A silent device is overridden at the landing only once the override takes effect, on the record
       Given device A's peer daemon stops
       And the time limit on "dev-integration" is lowered to 30 seconds for this test
@@ -445,7 +446,6 @@ Feature: The landing queue — each change is checked once, against the dev it w
       And B's change lands no later than 30 seconds after the override takes effect
       And B's berth ledger holds an override record naming device A
 
-    @wip
     Scenario: A push whose own peer daemon is down is refused at the landing, naming the cure
       Given device B's peer daemon is stopped
       When session "codex-1" on device B pushes a change to "app/b.txt" to dev
