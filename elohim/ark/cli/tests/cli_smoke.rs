@@ -651,6 +651,122 @@ fn task_run_passes_the_child_through_and_answers_its_exit() {
     assert_eq!(answer["record"], Value::Null);
 }
 
+/// `GATE_ADMIT=shadow` prints one line saying what admission would answer the Task, read from a
+/// fixture machine, and decides nothing: the exit, the stdout and the status lines are the same as
+/// under `off`, which prints no admission line at all. An unknown value is said once and read as
+/// `off`.
+#[test]
+fn task_run_admission_shadow_is_one_stderr_line_and_changes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let host = root.path().join("host");
+    fs::create_dir_all(host.join("proc")).unwrap();
+    fs::write(
+        host.join("proc/meminfo"),
+        "MemTotal:        8388608 kB\nMemFree:         1024 kB\nMemAvailable:    8384512 kB\n",
+    )
+    .unwrap();
+    let task = task_fixture(
+        root.path(),
+        "brit-gate:fixture",
+        "printf 'out line\\n'; echo 'err line' >&2; exit 3",
+        &json!([]),
+    );
+    let run = |admit: Option<&str>| {
+        let _ = fs::remove_file(&task.status);
+        let mut command = task.command(None);
+        command
+            .env("EPR_UNDER_TEST", "1")
+            .env("EPR_HOST_ROOT", &host)
+            .env_remove("GATE_ADMIT");
+        if let Some(admit) = admit {
+            command.env("GATE_ADMIT", admit);
+        }
+        let out = command.output().unwrap();
+        let mut statuses = task.statuses();
+        // The completion time is the one field two runs may differ in.
+        for status in &mut statuses {
+            if let Some(completion) = status
+                .get_mut("value")
+                .and_then(|value| value.get_mut("completion"))
+            {
+                completion["at"] = json!(0);
+            }
+        }
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        (out.status.code(), out.stdout, statuses, stderr)
+    };
+    let admit_lines = |stderr: &str| -> Vec<String> {
+        stderr
+            .lines()
+            .filter(|line| line.starts_with("admit"))
+            .map(str::to_owned)
+            .collect()
+    };
+
+    let (off_code, off_stdout, off_statuses, off_stderr) = run(Some("off"));
+    assert_eq!(off_code, Some(3));
+    assert!(admit_lines(&off_stderr).is_empty(), "{off_stderr}");
+    let (unset_code, unset_stdout, unset_statuses, unset_stderr) = run(None);
+    assert!(admit_lines(&unset_stderr).is_empty(), "{unset_stderr}");
+    assert_eq!(
+        (unset_code, &unset_stdout, &unset_statuses),
+        (off_code, &off_stdout, &off_statuses)
+    );
+
+    let (code, stdout, statuses, stderr) = run(Some("shadow"));
+    assert_eq!(
+        (code, &stdout, &statuses),
+        (off_code, &off_stdout, &off_statuses)
+    );
+    let lines = admit_lines(&stderr);
+    assert_eq!(lines.len(), 1, "{stderr}");
+    // The fixture holds no cgroup tree, so the chain is incomplete and the line says so.
+    assert_eq!(
+        lines[0],
+        "admit (shadow): own work would be admitted unsized: the run requests no memory, cpu or \
+         tasks; governing memory limit 8589934592 bytes (MemTotal: this device's own size; a \
+         tighter limit may exist unseen), in use (MemTotal less MemAvailable) 4194304 bytes; \
+         this decided nothing"
+    );
+    // Everything else on stderr is what `off` printed.
+    let rest: Vec<&str> = stderr
+        .lines()
+        .filter(|line| !line.starts_with("admit"))
+        .collect();
+    assert_eq!(rest, off_stderr.lines().collect::<Vec<_>>());
+
+    let (code, stdout, statuses, stderr) = run(Some("on"));
+    assert_eq!(
+        (code, &stdout, &statuses),
+        (off_code, &off_stdout, &off_statuses)
+    );
+    assert_eq!(
+        admit_lines(&stderr),
+        vec!["admit: GATE_ADMIT=on is no such setting yet (shadow or off); read as off"]
+    );
+
+    // A fixture with nothing readable is said as not read, and still changes nothing.
+    let empty = root.path().join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let _ = fs::remove_file(&task.status);
+    let out = task
+        .command(None)
+        .env("EPR_UNDER_TEST", "1")
+        .env("EPR_HOST_ROOT", &empty)
+        .env("GATE_ADMIT", "shadow")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), off_code);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(
+        admit_lines(&stderr),
+        vec![
+            "admit (shadow): not read: neither the machine's size nor any enclosing limit could \
+             be read"
+        ]
+    );
+}
+
 /// A green attestation by this workspace for an unchanged tree answers the task: no child runs.
 /// The same attestation under report-only mode is not reused.
 #[test]

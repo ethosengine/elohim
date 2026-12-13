@@ -226,6 +226,9 @@ pub fn run(args: RunArgs) -> Result<u8, Failure> {
         ))?;
         return Ok(EXIT_NOT_CARRIED);
     }
+    // Carried here, so this is the steward's own work: under GATE_ADMIT=shadow, say what
+    // admission would answer. It decides nothing (src/admit_shadow.rs).
+    crate::admit_shadow::report(spec.envelope());
 
     // 3. The derivation, from brit.
     let index = BritIndex {

@@ -81,3 +81,37 @@ decisionPoints:
   concernIds: *nativeTaskConcerns
   contractTests:
   - {path: elohim/ark/cli/src/task_files.rs, testName: the_initial_inventory_must_match_the_candidate_before_execution, kind: unit}
+- name: admit_shadow::setting
+  kind: pure-decision-predicate
+  sourceLocation: {file: src/admit_shadow.rs, modulePath: ark::admit_shadow}
+  summary: Read GATE_ADMIT as shadow or off; unset is off, and any other value is said once and read as off.
+  concernIds: &admitShadowConcerns
+  - {id: C0, status: answered, justification: 'Ephemeral C: one stderr line per run; no entry, head, record, route or transport.'}
+  - {id: C1, status: answered, justification: 'Shadow decides nothing: exit, stdout and status lines match off (task_run_admission_shadow_is_one_stderr_line_and_changes_nothing).'}
+  - {id: C2, status: n-a, justification: 'No head or record moves.'}
+  - {id: C3, status: answered, justification: 'Every value of the setting has one answer; an unknown one is named and read as off.'}
+  - {id: C4, status: answered, justification: 'Unknown limits and use are said as unknown, never zero; an unreadable machine prints not read and changes nothing.'}
+  - {id: C5, status: answered, justification: 'Origin StewardsOwn comes from carried_here accepting only an OwnEnvelope grant, never from the setting or the environment.'}
+  - {id: C6a, status: answered, justification: 'One bounded read of the limit chain and use per run, only under shadow; off reads nothing.'}
+  - {id: C6b, status: n-a, justification: 'No retry; nothing is written.'}
+  - {id: C7, status: answered, justification: 'Holds nothing back and enforces nothing; the line says it decided nothing.'}
+  - {id: C8, status: answered, justification: 'The line names the answer, whose limit, its kernel file, enforcer and level kind, and no path, process or host.'}
+  - {id: C9, status: answered, justification: 'The request is read from the existing envelope.requests; no spec field is added, so no CID or derivation key moves.'}
+  - {id: C10, status: answered, justification: 'Off and unset print nothing, so existing callers see the same output.'}
+  - {id: C11, status: n-a, justification: 'No network or external provider.'}
+  - {id: C12, status: answered, justification: 'Opt-in per run by environment; gate-task.mjs passes shadow by default and off as off.'}
+  - {id: C13, status: n-a, justification: 'No authority graduates; an enforcing mode is a later, separately reviewed change.'}
+  - {id: C14, status: n-a, justification: 'Nothing persists to inspect beyond the run log.'}
+  contractTests:
+  - {path: elohim/ark/cli/src/admit_shadow.rs, testName: unset_and_off_do_nothing_shadow_reads_and_anything_else_is_said_and_read_as_off, kind: unit}
+  - {path: elohim/ark/cli/tests/cli_smoke.rs, testName: task_run_admission_shadow_is_one_stderr_line_and_changes_nothing, kind: integration}
+- name: admit_shadow::line
+  kind: verdict-fn
+  sourceLocation: {file: src/admit_shadow.rs, modulePath: ark::admit_shadow}
+  summary: Ask ark_core::admission::admit as the device's own work, undeclared offer, and say the answer and the governing memory limit in one line.
+  concernIds: *admitShadowConcerns
+  contractTests:
+  - {path: elohim/ark/cli/src/admit_shadow.rs, testName: a_task_that_requests_nothing_is_admitted_unsized_and_the_machine_governs, kind: unit}
+  - {path: elohim/ark/cli/src/admit_shadow.rs, testName: a_declared_request_is_sized_or_refused_by_whose_limit, kind: unit}
+  - {path: elohim/ark/cli/src/admit_shadow.rs, testName: an_unknown_figure_admits_own_work_unsized_and_says_which, kind: unit}
+  - {path: elohim/ark/cli/src/admit_shadow.rs, testName: a_cgroup_limit_names_its_enforcer_and_kind_never_its_path, kind: unit}
