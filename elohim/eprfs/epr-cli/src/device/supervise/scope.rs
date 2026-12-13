@@ -9,10 +9,12 @@
 //! plainly, where supervise runs.
 //!
 //! Every input the decision reads is a field of [`Host`], so tests choose them and never read
-//! this device's linger state or cgroup.
+//! this device's linger state or cgroup. None of them is read from the caller's environment: the
+//! user manager's runtime directory is `/run/user/<uid>`, derived, so a restart run from a shell
+//! without `XDG_RUNTIME_DIR` decides exactly as one run from a desktop terminal.
 
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -37,8 +39,9 @@ const LINGER_DIR: &str = "/var/lib/systemd/linger";
 
 /// What decides whether ark gets a scope.
 pub(super) struct Host {
-    /// `XDG_RUNTIME_DIR`, where the user manager's private socket lives.
-    pub(super) runtime_dir: Option<OsString>,
+    /// The user manager's runtime directory, where its private socket lives: `/run/user/<uid>`
+    /// on a real host, never `XDG_RUNTIME_DIR` from the environment.
+    pub(super) runtime_dir: PathBuf,
     /// The linger directory ([`LINGER_DIR`] on a real host).
     pub(super) linger_dir: PathBuf,
     /// This user's name, the file linger is recorded under.
@@ -56,7 +59,7 @@ impl Host {
         // SAFETY: getuid cannot fail and touches no memory.
         let uid = unsafe { libc::getuid() };
         Self {
-            runtime_dir: std::env::var_os("XDG_RUNTIME_DIR"),
+            runtime_dir: runtime_dir_of(uid),
             linger_dir: PathBuf::from(LINGER_DIR),
             user: user_name(uid),
             uid,
@@ -72,28 +75,40 @@ impl Host {
     }
 }
 
+/// The user manager's runtime directory for `uid`: `/run/user/<uid>`, where systemd puts it.
+pub(super) fn runtime_dir_of(uid: u32) -> PathBuf {
+    PathBuf::from(format!("/run/user/{uid}"))
+}
+
 /// A delegated scope ark can be started in: `<systemd_run> <args…> <ark> run …`.
 #[derive(Debug, Clone)]
 pub(super) struct Scope {
     pub(super) systemd_run: PathBuf,
     /// Everything between `systemd-run` and ark ([`SCOPE_ARGS`], the description, `--`).
     pub(super) args: Vec<OsString>,
+    /// The runtime directory `systemd-run` is pointed at ([`Host::runtime_dir`]).
+    pub(super) runtime_dir: PathBuf,
+}
+
+/// Point a `systemd-run` command at the user manager by its derived runtime directory alone:
+/// `XDG_RUNTIME_DIR` is set to it and `DBUS_SESSION_BUS_ADDRESS` is removed, so neither the
+/// caller's environment nor a session bus it names chooses which manager answers.
+pub(super) fn reach_manager(command: &mut Command, runtime_dir: &Path) {
+    command
+        .env("XDG_RUNTIME_DIR", runtime_dir)
+        .env_remove("DBUS_SESSION_BUS_ADDRESS");
 }
 
 /// The scope ark can be started in, or why it starts plainly (one line).
 ///
-/// Detection is a stat of the user manager's private socket, `$XDG_RUNTIME_DIR/systemd/private`:
-/// one syscall that cannot hang, and absent where there is no user manager. Then the lifetime
+/// Detection is a stat of the user manager's private socket, `<runtime dir>/systemd/private`
+/// (the runtime dir derived from the uid): one syscall that cannot hang, and absent where there
+/// is no user manager. Then the lifetime
 /// rule (module docs), then `systemd-run` from [`Host::systemd_run_paths`] alone, then one bounded
 /// `systemd-run … -- true` ([`SCOPE_WAIT`], killed on expiry), so a manager that refuses
 /// delegation is found here, not mistaken for ark dying at once.
 pub(super) fn delegated_scope(host: &Host, description: &str) -> Result<Scope, String> {
-    let runtime = host
-        .runtime_dir
-        .as_ref()
-        .filter(|dir| !dir.is_empty())
-        .ok_or("XDG_RUNTIME_DIR is unset, so no systemd user manager is reachable")?;
-    let socket = Path::new(runtime).join("systemd/private");
+    let socket = host.runtime_dir.join("systemd/private");
     let is_socket = fs::metadata(&socket).is_ok_and(|meta| {
         use std::os::unix::fs::FileTypeExt;
         meta.file_type().is_socket()
@@ -120,10 +135,14 @@ pub(super) fn delegated_scope(host: &Host, description: &str) -> Result<Scope, S
                     .join(", ")
             )
         })?;
-    probe_scope(&systemd_run)?;
+    probe_scope(&systemd_run, &host.runtime_dir)?;
     let mut args: Vec<OsString> = SCOPE_ARGS.iter().map(OsString::from).collect();
     args.extend(["--description".into(), description.into(), "--".into()]);
-    Ok(Scope { systemd_run, args })
+    Ok(Scope {
+        systemd_run,
+        args,
+        runtime_dir: host.runtime_dir.clone(),
+    })
 }
 
 /// Whether a user scope lives as long as a plain ark would: linger is on for this user, or this
@@ -148,11 +167,18 @@ pub(super) fn outlives_logout(host: &Host) -> Result<(), String> {
     )
 }
 
-/// One `systemd-run --user --scope -p Delegate=yes -- true`, bounded by [`SCOPE_WAIT`].
-fn probe_scope(systemd_run: &Path) -> Result<(), String> {
-    let mut probe = Command::new(systemd_run)
-        .args(SCOPE_ARGS)
-        .args(["--", "true"])
+/// The probe: `systemd-run --user --scope -p Delegate=yes -- true`, pointed at the manager by
+/// [`reach_manager`].
+pub(super) fn probe_command(systemd_run: &Path, runtime_dir: &Path) -> Command {
+    let mut probe = Command::new(systemd_run);
+    probe.args(SCOPE_ARGS).args(["--", "true"]);
+    reach_manager(&mut probe, runtime_dir);
+    probe
+}
+
+/// One [`probe_command`], bounded by [`SCOPE_WAIT`].
+fn probe_scope(systemd_run: &Path, runtime_dir: &Path) -> Result<(), String> {
+    let mut probe = probe_command(systemd_run, runtime_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -382,7 +408,7 @@ mod tests {
         let bin = tempfile::tempdir().unwrap();
         fs::copy("/bin/true", bin.path().join("systemd-run")).unwrap();
         let host = Host {
-            runtime_dir: Some(runtime.path().as_os_str().to_owned()),
+            runtime_dir: runtime.path().to_owned(),
             linger_dir: linger.path().to_owned(),
             user: Some("steward".into()),
             uid: 4242,
@@ -445,16 +471,31 @@ mod tests {
         assert!(renamed.linger.path().join("steward").exists());
     }
 
+    /// L: the runtime directory is derived from the uid, never read from the environment, and
+    /// the probe reaches the manager by it alone: `XDG_RUNTIME_DIR` set to it, the session bus
+    /// address removed.
     #[test]
-    fn no_runtime_dir_means_no_scope_and_no_wait() {
-        let started = Instant::now();
-        for runtime_dir in [None, Some(OsString::new())] {
-            let mut fixture = fixture(true, true);
-            fixture.host.runtime_dir = runtime_dir;
-            let why = delegated_scope(&fixture.host, "d").unwrap_err();
-            assert!(why.contains("XDG_RUNTIME_DIR is unset"), "{why}");
-        }
-        assert!(started.elapsed() < Duration::from_secs(1));
+    fn the_runtime_dir_is_derived_and_the_probe_reaches_the_manager_by_it_alone() {
+        // SAFETY: getuid cannot fail and touches no memory.
+        let uid = unsafe { libc::getuid() };
+        assert_eq!(
+            Host::here().runtime_dir,
+            PathBuf::from(format!("/run/user/{uid}"))
+        );
+        assert_eq!(runtime_dir_of(4242), PathBuf::from("/run/user/4242"));
+        let probe = probe_command(
+            Path::new("/usr/bin/systemd-run"),
+            Path::new("/run/user/4242"),
+        );
+        let envs: Vec<_> = probe.get_envs().collect();
+        assert!(envs.contains(&(
+            OsStr::new("XDG_RUNTIME_DIR"),
+            Some(OsStr::new("/run/user/4242"))
+        )));
+        assert!(envs.contains(&(OsStr::new("DBUS_SESSION_BUS_ADDRESS"), None)));
+        let fixture = fixture(true, true);
+        let scope = delegated_scope(&fixture.host, "d").unwrap();
+        assert_eq!(scope.runtime_dir, fixture.host.runtime_dir);
     }
 
     #[test]
@@ -464,7 +505,7 @@ mod tests {
         // A plain file where the socket would be is not a manager.
         fs::write(runtime.path().join("systemd/private"), b"").unwrap();
         let mut fixture = fixture(true, true);
-        fixture.host.runtime_dir = Some(runtime.path().as_os_str().to_owned());
+        fixture.host.runtime_dir = runtime.path().to_owned();
         let why = delegated_scope(&fixture.host, "d").unwrap_err();
         assert!(why.contains("is not a socket"), "{why}");
     }
