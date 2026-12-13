@@ -1098,7 +1098,10 @@ fn lineage_properties_json(
 // whose seed it joins on), the bundle, the key, the role, the declared lineage
 // and the constitution root. Same posture as `runtime_passport::lineage_view_for`
 // — a params struct here would be a struct with one construction site.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each argument is a distinct fact about the install with no other home; a params struct would have one construction site"
+)]
 pub async fn install_lineage(
     admin_ws: &AdminWebsocket,
     happ_path: &Path,
