@@ -1702,10 +1702,11 @@ pub(crate) fn defer_after_landed(
         .args(["--wait-pid", &parent.to_string()])
         .args(["--wait-start", &ticks.to_string()])
         .args(landed.map(|cid| ["--cid", cid]).into_iter().flatten())
-        // No stdio: the caller reads the follow's pipes to their end, and the worker outlives it.
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        // Not the caller's pipes: the caller reads the follow's to their end, and the worker
+        // outlives it. Its output goes to a file beside ark.log.
+        .stdin(Stdio::null());
+    let (stdout, stderr) = worker_output(device_checkout(checkout).map(|d| d.join(DATA_REL)));
+    command.stdout(stdout).stderr(stderr);
     // SAFETY: `setsid` is async-signal-safe and touches no memory of the parent; it only takes
     // the worker out of the caller's process group, which the caller may stop whole.
     unsafe {
@@ -1737,6 +1738,29 @@ pub(crate) fn defer_after_landed(
         Err(error) => skipped(format!("the deferred worker did not start: {error}")),
     }
 }
+
+/// AD 7: where the deferred worker's stdout and stderr go: `restart-after.log` in the data root,
+/// beside ark.log, opened once for append; nowhere when there is no data root or it cannot be
+/// opened (the worker's receipt row still says how the restart ended).
+fn worker_output(data_root: Option<PathBuf>) -> (Stdio, Stdio) {
+    let file = data_root.and_then(|root| {
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(root.join(WORKER_LOG))
+            .ok()
+    });
+    match file
+        .as_ref()
+        .map(|file| (file.try_clone(), file.try_clone()))
+    {
+        Some((Ok(out), Ok(err))) => (out.into(), err.into()),
+        _ => (Stdio::null(), Stdio::null()),
+    }
+}
+
+/// The deferred worker's output file, beside ark.log in the data root.
+pub(crate) const WORKER_LOG: &str = "restart-after.log";
 
 /// The deferred worker (`epr bin restart-after`): wait for `parent` (that very process, by its
 /// start tick `parent_ticks`) to exit, then [`after_landed`]. A parent still running after `wait` (the
@@ -2336,6 +2360,27 @@ fn start_ark_in(
     plan: StartPlan,
     replaces_scoped: bool,
 ) -> Outcome<Started> {
+    start_ark_by(
+        out,
+        data_root,
+        (head, head_cid),
+        ark,
+        plan,
+        replaces_scoped,
+        recordable_ticks,
+    )
+}
+
+/// [`start_ark_in`] with the start tick read by `ticks` (so a test can see a refusal reap).
+fn start_ark_by(
+    out: &mut dyn Write,
+    data_root: &Path,
+    (head, head_cid): (&RuntimeManifest, &str),
+    ark: &Path,
+    plan: StartPlan,
+    replaces_scoped: bool,
+    ticks: fn(u32) -> Outcome<u64>,
+) -> Outcome<Started> {
     let StartPlan { scope, decline } = plan;
     if let Some((name, pid)) = live_orphan(data_root)? {
         return Err(format!(
@@ -2427,7 +2472,7 @@ fn start_ark_in(
         let pid = child.id();
         match watch_start(&mut child, systemd_run, ark, &log_path, log_from)? {
             Watched::Running => {
-                let start_ticks = match recordable_ticks(pid) {
+                let start_ticks = match ticks(pid) {
                     Ok(ticks) => ticks,
                     Err(error) => {
                         // An exited ark is this process's child: reap it, never leave a zombie.
@@ -5295,7 +5340,44 @@ mod tests {
             let _ = Command::new("kill").arg(started.pid.to_string()).status();
             std::panic::resume_unwind(panic);
         }
-        stop_and_see_gone(&fixture, &started, &own_cgroup(), false);
+        // AD 4: a restart through the retargeted link stops the ark started before the retarget
+        // and starts the new target, which is then this ark.
+        let newer = links.path().join("newer-ark");
+        fs::copy(&fixture.ark, &newer).unwrap();
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&newer, &link).unwrap();
+        let restarted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            stop_and_see_gone(&fixture, &started, &own_cgroup(), false);
+            fs::remove_file(fixture.data_root.join("stopped")).unwrap();
+            let again = start_ark_in(
+                &mut Vec::new(),
+                &fixture.data_root,
+                &fixture.head,
+                &fixture.head_cid,
+                &link,
+                StartPlan {
+                    scope: Err("declined by the test".to_owned()),
+                    decline: Decline::default(),
+                },
+                false,
+            )
+            .unwrap();
+            assert_ne!(again.pid, started.pid);
+            assert_eq!(again.exe, Some(fs::canonicalize(&newer).unwrap()));
+            assert_eq!(
+                running(&fixture.data_root).unwrap().map(|s| s.pid),
+                Some(again.pid)
+            );
+            stop_and_see_gone(&fixture, &again, &own_cgroup(), false);
+        }));
+        if let Err(panic) = restarted {
+            // End any stand-in this test started, by its own pid, then fail.
+            let _ = Command::new("kill").arg(started.pid.to_string()).status();
+            if let Ok(text) = fs::read_to_string(fixture.data_root.join("pid")) {
+                let _ = Command::new("kill").arg(text.trim()).status();
+            }
+            std::panic::resume_unwind(panic);
+        }
     }
 
     /// T: `--data-root` is absolute from parse on, a relative one resolved against the working
@@ -5459,20 +5541,72 @@ mod tests {
         assert_eq!(ark_above(within.path(), &ark), Some(100));
     }
 
+    /// AD 7: the deferred worker's output lands in the data root beside ark.log, both streams;
+    /// with no data root it goes nowhere.
+    #[test]
+    fn the_deferred_workers_output_lands_beside_ark_log() {
+        let root = tempfile::tempdir().unwrap();
+        let (out, err) = worker_output(Some(root.path().to_owned()));
+        let status = Command::new("/bin/sh")
+            .args(["-c", "echo said; echo failed >&2"])
+            .stdout(out)
+            .stderr(err)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let log = fs::read_to_string(root.path().join(WORKER_LOG)).unwrap();
+        assert!(log.contains("said") && log.contains("failed"), "{log}");
+        let (out, _) = worker_output(None);
+        drop(out);
+    }
+
+    /// AD 5: an ark that exits between its start and its record is refused through
+    /// `start_ark_in` itself, never recorded, and reaped: no zombie is left behind.
     #[test]
     fn a_zombie_is_not_recorded_as_a_started_ark() {
-        let mut child = Command::new("/bin/true").spawn().unwrap();
-        let pid = child.id();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while proc_stat(pid).map(|(state, _)| state) != Some('Z') {
-            assert!(Instant::now() < deadline, "pid {pid} never became a zombie");
-            thread::sleep(Duration::from_millis(10));
+        use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+        static PID: AtomicU32 = AtomicU32::new(0);
+        static TICKS: AtomicU64 = AtomicU64::new(0);
+        /// Ends the stand-in and waits until it is a zombie, then reads it as a start would.
+        fn exits_first(pid: u32) -> Outcome<u64> {
+            PID.store(pid, Ordering::SeqCst);
+            let _ = Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .status();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while proc_stat(pid).map(|(state, _)| state) != Some('Z') {
+                assert!(Instant::now() < deadline, "pid {pid} never became a zombie");
+                thread::sleep(Duration::from_millis(10));
+            }
+            TICKS.store(proc_stat(pid).map_or(0, |(_, t)| t), Ordering::SeqCst);
+            recordable_ticks(pid)
         }
-        let refused = recordable_ticks(pid);
-        child.wait().unwrap();
+        let fixture = fixture(RECORDING_ARK);
+        let refused = start_ark_by(
+            &mut Vec::new(),
+            &fixture.data_root,
+            (&fixture.head, &fixture.head_cid),
+            &fixture.ark,
+            StartPlan {
+                scope: Err("declined by the test".to_owned()),
+                decline: Decline::default(),
+            },
+            false,
+            exits_first,
+        )
+        .unwrap_err();
+        let pid = PID.load(Ordering::SeqCst);
         assert_eq!(
-            refused.unwrap_err(),
+            refused,
             format!("ark pid {pid} exited before it could be recorded")
+        );
+        assert!(!fixture.data_root.join("supervise.json").exists());
+        let ticks = TICKS.load(Ordering::SeqCst);
+        assert_ne!(ticks, 0);
+        assert_ne!(
+            proc_stat(pid).map(|(_, t)| t),
+            Some(ticks),
+            "pid {pid} was left a zombie"
         );
         assert!(recordable_ticks(std::process::id()).is_ok());
     }
