@@ -518,7 +518,9 @@ decisionPoints:
     siblings in the same module plan the knob writes for a bound (high just under max, max, swap closed, oom
     group, pids, weight, a cpu ceiling only when declared, each rounded to the page and read back), choose the
     per-child fallback where no leaf exists, and turn a SIGKILL that coincides with a leaf out-of-memory kill into
-    an out-of-memory exit carrying the resource, ceiling and tier.
+    an out-of-memory exit carrying the resource, ceiling and tier. The one-line summary names the tier and a
+    refused requirement in the same lowercase words the passport uses (tier enforced; refused, requires
+    intrinsic), never a Debug spelling.
   concernIds:
   - id: C0
     status: answered
@@ -536,7 +538,7 @@ decisionPoints:
       reason this reader does not know reads as Unknown (serde other), and an unknown way reads as tier None,
       never a better tier. An achieved effective tier or a confinement this reader does not know also reads as
       Unknown (serde other) and ranks equal to None, the lowest rung, not below it. A required tier is the other
-      side and is strict: ProcessQuota::require_tier refuses at parse, naming the field, any tier this build
+      side and is strict; ProcessQuota::require_tier refuses at parse, naming the field, any tier this build
       does not know and the literal `unknown`, and meets() never meets a required Unknown whatever path built
       it, so driver::require_tier and the supervisor's re-check refuse it with no case of their own. A stored
       tier beside an unknown Applied is still trusted as written (recorded, not built).

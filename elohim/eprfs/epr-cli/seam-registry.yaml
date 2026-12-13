@@ -3365,11 +3365,10 @@ decisionPoints:
   kind: verdict-fn
   sourceLocation: {file: src/device/supervise/scope.rs, modulePath: elohim_epr_cli::device::supervise::scope}
   summary: Record a started ark only once /proc/<pid>/exe is the ark binary this start was given (a deleted binary still counts), and give it its full start watch from that moment; a systemd-run that exits before ark ran, or does not exec ark within 5 s (then stopped), is a scope failure and ark starts plainly; a pid that by then runs neither systemd-run nor ark is stopped with its group and refused, never followed by a plain ark beside it; ark that exec'd and died is refused and named as ark's.
-  gapNote: 'W2/W3: such a pid gets SIGTERM, then STOP_MARGIN (10 s), then its process group, never ark''s declared grace; the exit is observed with waitid(WNOWAIT) so the group id is not recycled before killpg. A scoped start whose pid exited as neither is still retried plainly (recorded, not built).'
+  gapNote: 'W2/W3: such a pid gets SIGTERM, then STOP_MARGIN (10 s), then its process group, never ark''s declared grace; the exit is observed with waitid(WNOWAIT) so the group id is not recycled before killpg. No test discriminates that order: a_stopped_spawn_takes_its_group_with_it passes with the leader reaped before killpg too, because the group id is only reused if the kernel hands the same pid to a new group leader inside that window, which a test cannot provoke deterministically; the order is held by reading stop_started, not by a test. A scoped start whose pid exited as neither is still retried plainly (recorded, not built).'
   concernIds: *arkScopeConcerns
   contractTests:
   - {path: elohim/eprfs/epr-cli/src/device/supervise/scope.rs, testName: a_scoped_pid_that_became_neither_is_stopped_with_its_group_and_refused, kind: unit}
-  - {path: elohim/eprfs/epr-cli/src/device/supervise/scope.rs, testName: a_stopped_spawn_takes_its_group_with_it, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/device/supervise/scope.rs, testName: a_deleted_ark_binary_is_still_ark, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_scope_failure_quotes_systemd_run_and_never_arks_log, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_systemd_run_that_exits_before_ark_ran_is_followed_by_a_plain_start, kind: unit}
@@ -3427,7 +3426,7 @@ decisionPoints:
 - name: device::supervise::refuse_from_under_ark
   kind: verdict-fn
   sourceLocation: {file: src/device/supervise.rs, modulePath: elohim_epr_cli::device::supervise}
-  summary: An invocation that descends from the running ark (its cgroup at or under a scoped ark's own scope, or the ark pid among its PPid ancestors) is refused `--no-enforcement`, `--no-scope`, and a start or landing restart with ARK_BIN set, in one line naming the ark pid; a bare supervise and --status stay allowed. Ark's environment carries no ARK_BIN, so its children inherit none. A guard against a child's mistake, not a security boundary.
+  summary: 'An invocation that descends from the running ark (its cgroup at or under a scoped ark''s own scope, or the ark pid among its PPid ancestors) is refused `--no-enforcement`, `--no-scope`, an explicit `--root` (Y 2), and a start or landing restart with ARK_BIN set, in one line naming the ark pid; a bare supervise and --status stay allowed, and the refusal writes a refused row. AC: from under ark the asked decline is treated as none, so the recorded decline is kept and a child of ark neither adds nor drops --no-scope or --no-enforcement. Ark''s environment carries no ARK_BIN, so its children inherit none. A guard against a child''s mistake, not a security boundary.'
   concernIds: *arkScopeConcerns
   contractTests:
   - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_child_of_ark_is_found_by_its_scope_or_its_ancestry, kind: unit}
@@ -3435,18 +3434,29 @@ decisionPoints:
   - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: the_scoped_command_is_systemd_run_execing_ark_with_the_supervise_environment, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: an_outer_container_scope_is_not_arks_own, kind: unit}
   - {path: elohim/eprfs/epr-cli/tests/device_supervise.rs, testName: a_child_of_ark_asking_supervise_for_a_decline_is_refused, kind: integration}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_child_of_ark_may_not_name_the_root, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_supervise_from_under_ark_keeps_the_recorded_decline, kind: unit}
+  - {path: elohim/eprfs/epr-cli/tests/device_supervise.rs, testName: a_carried_restart_keeps_the_recorded_decline, kind: integration}
   gapNote: A child that leaves ark's process tree and cgroup is not seen (setsid -f, a double fork, systemd-run --user, a cgroup move inside the delegated subtree); that is the stated limit of a guard. Ark's own scope is the innermost .scope ancestor of its cgroup, so an outer container .scope does not make every process in the container a child of ark. `--data-root <another root> --no-enforcement` from a child is not checked.
 - name: device::supervise::carry_from_under_ark
   kind: verdict-fn
   sourceLocation: {file: src/device/supervise.rs, modulePath: elohim_epr_cli::device::supervise}
-  summary: A restart asked for from where ark's stop would also stop the asker (in ark's scope, or ark among its PPid ancestors) is carried, before any stop, in a transient user unit (`epr-device-restart-<pid>-<tick>.service`) that receives only the named variables (RESTART_ENV), or, where no user manager is reachable or systemd-run refuses, is refused before the stop in one line naming ark's pid and why, with the failure row written. Applies to a hand supervise and to a landing restart; the deferred worker is handed off the same way. A guard, not a security boundary.
+  summary: 'Z: a restart is carried, before any stop, only for an asker ark''s stop would actually stop (dies_with_ark): a declared child of this ark (its pid among the passport''s children with ark as parent), a process in a declared child''s process group, or a process in a leaf of this ark other than ark''s own supervisor leaf (settle() kills every leaf on every stop). A process in the holder cgroup or a sibling, in ark''s own leaf as an unbounded child''s descendant, or that left the child''s session into no killed leaf, proceeds in place; the deferred worker is one, scoped or not. The carry is a transient user unit (`epr-device-restart-<pid>-<tick>.service`, Type=exec, RESTART_ENV only, the working directory as its own bytes) that gets --expect-head with the head the asker judged and --carried with its trigger. AB: it is refused before the stop, in one line naming ark''s pid, where the manager is unreachable, would end at logout (no linger, not under the manager; the cure loginctl enable-linger is named), this epr was replaced on disk or is not executable, the asker''s own start tick is unreadable (never --wait-start 0), or systemd-run fails or does not answer within CARRY_WAIT (10 s). AA: the hand path writes a carried row naming the unit or a refused row; a landing reports carried or refused. A guard, not a security boundary.'
   concernIds: *arkScopeConcerns
   contractTests:
-  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_restart_from_where_ark_would_stop_it_is_found, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_restart_dies_with_ark_only_where_arks_stop_reaches, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_deferred_worker_is_a_child_of_ark_scoped_or_not, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_restart_that_would_die_with_ark_is_refused_in_one_line, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: the_hand_paths_carry_is_written_down, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_carry_that_cannot_run_is_refused_before_the_stop, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/device/supervise/scope.rs, testName: a_restart_unit_carries_only_the_named_variables, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/device/supervise/scope.rs, testName: a_restart_unit_runs_outside_its_callers_cgroup, kind: unit}
-  gapNote: A carried restart reads the device head anew, and a different device's head can lead to "declares no process; stop"; no guard ties it to the head the asker judged. The arrival path carries no --root. A deferred worker's output (bin restart-after) is captured nowhere. The caller's SYSTEMD_* variables reach systemd-run. These are recorded, not built.
+  - {path: elohim/eprfs/epr-cli/src/device/supervise/scope.rs, testName: a_restart_unit_that_would_end_at_logout_is_refused, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise/scope.rs, testName: a_restart_units_working_directory_keeps_its_bytes, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise/scope.rs, testName: a_carry_that_does_not_answer_is_refused_at_its_deadline, kind: unit}
+  - {path: elohim/eprfs/epr-cli/tests/device_supervise.rs, testName: a_landing_from_a_declared_child_with_ark_bin_is_carried_and_a_new_ark_comes_up, kind: integration}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_refused_or_carried_row_reads_as_what_happened, kind: unit}
+  gapNote: 'The ruling''s "a declared child''s session" bullet is not built as a session test: an unbounded child shares ark''s own session and process group (ark is setsid and the native driver adds none), and ark never signals that session or group, so a process there that is not itself a declared child does not die with ark (run log s8, Z step 1); session membership alone would over-carry. A bounded child''s own group is caught by its NSpgid. AB 2 measured on systemd 259: a missing program exits 1 with or without Type=exec, an ENOEXEC file exits 0 without it and 1 with it. The caller''s SYSTEMD_* variables reach systemd-run (recorded, not built).'
 - name: device::supervise::load_passport
   kind: verdict-fn
   sourceLocation: {file: src/device/supervise.rs, modulePath: elohim_epr_cli::device::supervise}
@@ -3463,6 +3473,31 @@ decisionPoints:
   concernIds: *arkScopeConcerns
   contractTests:
   - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_relative_data_root_is_made_absolute_at_parse, kind: unit}
+- name: device::supervise::judged_head_refusal
+  kind: verdict-fn
+  sourceLocation: {file: src/device/supervise.rs, modulePath: elohim_epr_cli::device::supervise}
+  summary: 'Y: a carried restart acts only on the head its asker judged. The asker passes that CID as the hidden --expect-head; the unit reads the head and, when it differs (the empty head included), refuses before any stop in one line naming both CIDs and whether ark pid N still runs, and writes a refused row with the asker''s trigger. The landing unit checks the same in after_landed. --expect-head and --carried are refused with --status and --stop.'
+  concernIds: *arkScopeConcerns
+  contractTests:
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_carried_restart_refuses_a_head_its_asker_did_not_judge, kind: unit}
+  - {path: elohim/eprfs/epr-cli/tests/device_supervise.rs, testName: a_carried_restart_on_a_head_its_asker_did_not_judge_stops_nothing, kind: integration}
+  gapNote: The landing unit's refusal arm in after_landed is held by reading, not by its own test.
+- name: device::supervise::note_for
+  kind: verdict-fn
+  sourceLocation: {file: src/device/supervise.rs, modulePath: elohim_epr_cli::device::supervise}
+  summary: 'AA: a restart row says what happened. refused is its own outcome, rendered as a note naming the reason and saying ark pid N still runs (or that none runs), never Degraded and never "after the old ark stopped"; carried reads "carried by user unit <name>". A carried supervise writes its own final row when supervise wrote none: ready for a new ark, skipped when ark was current or the head declares no process, refused for an error with ark still running, failed for an error with none.'
+  concernIds: *arkScopeConcerns
+  contractTests:
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_refused_or_carried_row_reads_as_what_happened, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_carried_supervise_says_how_it_ended, kind: unit}
+  - {path: elohim/eprfs/epr-cli/tests/device_supervise.rs, testName: a_carried_restart_keeps_the_recorded_decline, kind: integration}
+- name: device::supervise::worker_output
+  kind: verdict-fn
+  sourceLocation: {file: src/device/supervise.rs, modulePath: elohim_epr_cli::device::supervise}
+  summary: 'AD 7: the deferred worker''s stdout and stderr go to restart-after.log in the data root, beside ark.log, opened once for append at spawn; with no data root, or one that cannot be opened, nowhere.'
+  concernIds: *arkScopeConcerns
+  contractTests:
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: the_deferred_workers_output_lands_beside_ark_log, kind: unit}
 - name: device::supervise::landing_ark
   kind: verdict-fn
   sourceLocation: {file: src/device/supervise.rs, modulePath: elohim_epr_cli::device::supervise}
@@ -3470,4 +3505,5 @@ decisionPoints:
   concernIds: *arkScopeConcerns
   contractTests:
   - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_landing_restart_from_under_ark_ignores_ark_bin_and_says_so, kind: unit}
-  gapNote: after_landed's call of landing_ark is pinned only by a scratch run, not a unit test; from the deferred worker the line is said where nothing captures it, and the receipt row carries the carry reason only. Which ark binary runs is still not verified against the bin store.
+  - {path: elohim/eprfs/epr-cli/tests/device_supervise.rs, testName: a_landing_from_a_declared_child_with_ark_bin_is_carried_and_a_new_ark_comes_up, kind: integration}
+  gapNote: The deferred worker's line lands in restart-after.log beside ark.log (AD 7). Which ark binary runs is still not verified against the bin store.
