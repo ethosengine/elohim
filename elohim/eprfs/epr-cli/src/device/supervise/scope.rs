@@ -14,7 +14,7 @@
 //! without `XDG_RUNTIME_DIR` decides exactly as one run from a desktop terminal.
 
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fs,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -572,10 +572,10 @@ mod tests {
         );
         let envs: Vec<_> = probe.get_envs().collect();
         assert!(envs.contains(&(
-            OsStr::new("XDG_RUNTIME_DIR"),
-            Some(OsStr::new("/run/user/4242"))
+            std::ffi::OsStr::new("XDG_RUNTIME_DIR"),
+            Some(std::ffi::OsStr::new("/run/user/4242"))
         )));
-        assert!(envs.contains(&(OsStr::new("DBUS_SESSION_BUS_ADDRESS"), None)));
+        assert!(envs.contains(&(std::ffi::OsStr::new("DBUS_SESSION_BUS_ADDRESS"), None)));
         let fixture = fixture(true, true);
         let scope = delegated_scope(&fixture.host, "d").unwrap();
         assert_eq!(scope.runtime_dir, fixture.host.runtime_dir);
