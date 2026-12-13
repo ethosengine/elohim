@@ -292,7 +292,8 @@ pub struct Options {
     /// Validate the serve start floor without taking the lock, binding, or writing.
     pub check: bool,
     /// Whether `--root` was given: a serve of another checkout than the one the command runs in
-    /// serves without repairing its crossing events (station-records-cross design §7).
+    /// is refused before the daemon starts (station-records-cross design §7; final review of
+    /// 92d865561d). A `--check` reads only and still answers for any root.
     pub root_given: bool,
 }
 
@@ -1005,6 +1006,16 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
     if options.check {
         return serve_check(&options);
     }
+    // A `--root` naming another checkout is refused before anything opens, creates or records:
+    // daemon startup opens (and can create) the served root's flow log, and that store is the
+    // other checkout's to serve (review of 592cddbc25, finding 3; final review of 92d865561d).
+    if options.root_given && !is_this_checkout(&options.root) {
+        return Err(PeerCliError::InvalidArguments(format!(
+            "--root {} names another checkout than the one this command runs in; serve it from \
+             that checkout (run epr peer serve there); nothing was opened or recorded",
+            options.root.display()
+        )));
+    }
     let device = Device::open(&options.root, options.handle.as_deref())?;
     let key = peer_key(&device)?;
     // The lock comes before anything that prints or records: a serve that loses it leaves no
@@ -1124,7 +1135,6 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
                 );
             }
         });
-    let foreign_root = options.root_given && !is_this_checkout(&options.root);
     let config = PeerConfig {
         key,
         device: did.clone(),
@@ -1174,15 +1184,7 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
             let (root, did) = (options.root.clone(), did.clone());
             let (key, slot) = (Arc::clone(&statement_key), Arc::clone(&binding_slot));
             tokio::task::spawn_blocking(move || {
-                serve_crossings(
-                    &root,
-                    foreign_root,
-                    &peer_dir,
-                    &did,
-                    &chain_root,
-                    &key,
-                    &slot,
-                )
+                serve_crossings(&root, &peer_dir, &did, &chain_root, &key, &slot)
             })
         };
         let ended = tokio::select! {
@@ -1236,11 +1238,10 @@ fn is_this_checkout(root: &Path) -> bool {
 
 /// After the daemon recorded its store: repair the store's crossing events, then sign the serve
 /// statement and place it at `channel/binding` (station-records-cross design §6, §7). A `--root`
-/// naming another checkout repairs nothing and signs nothing (review of 592cddbc25, finding 3).
+/// naming another checkout never reaches this: [`serve`] refuses it before the daemon starts.
 /// Every failure is a line, never a refusal to serve.
 fn serve_crossings(
     root: &Path,
-    foreign_root: bool,
     peer_dir: &Path,
     did: &str,
     chain_root: &str,
@@ -1248,13 +1249,6 @@ fn serve_crossings(
     slot: &eprfs_peer::BindingSlot,
 ) {
     use crate::flow::station_crossing as crossing;
-    if foreign_root {
-        eprintln!(
-            "epr peer: --root names another checkout; its station records are not crossed from \
-             here and no serve statement is placed — run epr peer serve in that checkout"
-        );
-        return;
-    }
     let repair = crossing::served_store_authority_in(
         peer_dir,
         crossing::invoking_checkout().as_deref(),

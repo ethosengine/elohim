@@ -4,7 +4,8 @@
 //! included: transport carries them, and only epr-cli's local-ledger view reads them away. Every
 //! open of the store in this crate goes through [`open_transport_store`], so a reader of local
 //! records never opens it here by accident (confirm review of the Phase B fixes;
-//! `tests/transport_raw_reads.rs` holds the rule).
+//! `tests/transport_raw_reads.rs` holds the rule). It is crate-private, so no other crate can open
+//! the store around its own reading of it (final review of 92d865561d).
 
 use std::path::Path;
 
@@ -15,6 +16,6 @@ use elohim_epr_rea::{FabricError, SidecarFlowStore};
 /// # Errors
 ///
 /// When the store cannot be opened.
-pub fn open_transport_store(root: &Path) -> Result<SidecarFlowStore, FabricError> {
+pub(crate) fn open_transport_store(root: &Path) -> Result<SidecarFlowStore, FabricError> {
     SidecarFlowStore::open(root)
 }

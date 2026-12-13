@@ -353,11 +353,100 @@ pub fn write(root: &Path, pass: &Pass) -> std::io::Result<()> {
     })
 }
 
+/// The versions of the pass file this reader knows to be earlier than [`VERSION`]. Such a file is
+/// never trusted (an `@1` pass could carry a count that crossed claims had lowered): the reader
+/// says the headline pass is recomputing it, and that pass replaces it. Any other version is a
+/// later binary's: it reads as unreadable and no pass of this binary overwrites it (final review of
+/// 92d865561d).
+const EARLIER: [&str; 1] = ["stations-arrival@1"];
+
+/// The headline writers' lock beside the pass file: one replacement at a time.
+const ARRIVAL_LOCK_REL: &str = ".eprfs/status/stations-arrival.lock";
+
+/// The `version` a pass file's bytes declare, when they parse as JSON and carry one.
+fn file_version(bytes: &[u8]) -> Option<String> {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()?
+        .get("version")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// The pass file's bytes, `None` when it is absent.
+fn current_file(root: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(root.join(ARRIVAL_REL)) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// What [`replace`] did with a pass.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Replaced {
+    /// The pass is the file now.
+    Written,
+    /// The file was left as it is, for the reason given.
+    Kept(String),
+}
+
+/// Replace the pass file with `pass`, under the headline writers' lock, only when the file is still
+/// the `before` this pass began from (compare and replace: a pass that a concurrent writer finished
+/// after this one began is never replaced by this older reading) and never when it is a later
+/// binary's version.
+///
+/// # Errors
+///
+/// When the lock, the file or the replacement cannot be read or written.
+pub fn replace(root: &Path, pass: &Pass, before: Option<&[u8]>) -> std::io::Result<Replaced> {
+    let lock_path = root.join(ARRIVAL_LOCK_REL);
+    if let Some(parent) = lock_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)?;
+    lock.lock()?;
+    let replaced = (|| {
+        let current = current_file(root)?;
+        if current.as_deref() != before {
+            return Ok(Replaced::Kept(
+                "another pass wrote it after this one began; its reading is newer and is kept"
+                    .to_string(),
+            ));
+        }
+        if let Some(version) = current.as_deref().and_then(file_version) {
+            if version != VERSION && !EARLIER.contains(&version.as_str()) {
+                return Ok(Replaced::Kept(format!(
+                    "it is `{version}`, a version this binary does not know; a later binary's \
+                     pass is never overwritten"
+                )));
+            }
+        }
+        write(root, pass).map(|()| Replaced::Written)
+    })();
+    lock.unlock()?;
+    replaced
+}
+
 /// Run the pass and write its file. A failure is said on stderr and never fails the headline.
 pub fn pass_and_write(root: &Path) {
+    let before = match current_file(root) {
+        Ok(before) => before,
+        Err(error) => {
+            eprintln!("stations: arrival pass not written ({ARRIVAL_REL}): {error}");
+            return;
+        }
+    };
     let pass = pass(root, now());
-    if let Err(error) = write(root, &pass) {
-        eprintln!("stations: arrival pass not written ({ARRIVAL_REL}): {error}");
+    match replace(root, &pass, before.as_deref()) {
+        Ok(Replaced::Written) => {}
+        Ok(Replaced::Kept(reason)) => {
+            eprintln!("stations: arrival pass not written ({ARRIVAL_REL}): {reason}");
+        }
+        Err(error) => eprintln!("stations: arrival pass not written ({ARRIVAL_REL}): {error}"),
     }
 }
 
@@ -528,23 +617,22 @@ fn first_words(text: &str, n: usize) -> String {
 /// `epr flow stations --arrival --session <id>`: read the pass file once and print this
 /// session's lines.
 pub fn arrival(root: &Path, session: &str) -> Vec<String> {
-    let mut file = match std::fs::read(root.join(ARRIVAL_REL)) {
+    let file = match std::fs::read(root.join(ARRIVAL_REL)) {
         Ok(bytes) => Some(Ok(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => Some(Err(error.to_string())),
     };
-    // A file of an earlier version is recomputed here, never trusted (an `@1` pass could carry a
-    // count that crossed claims had lowered).
-    let stale = matches!(&file, Some(Ok(bytes)) if serde_json::from_slice::<serde_json::Value>(bytes)
-        .ok()
-        .and_then(|value| value.get("version").and_then(|v| v.as_str()).map(str::to_string))
-        .is_some_and(|version| version != VERSION));
-    if stale {
-        let fresh = pass(root, now());
-        if let Err(error) = write(root, &fresh) {
-            eprintln!("stations: arrival pass not rewritten ({ARRIVAL_REL}): {error}");
+    // A file of a known earlier version is never trusted, and this reader runs no pass of its own:
+    // it sits inside the two-second arrival hook, so the headline pass recomputes the file (final
+    // review of 92d865561d). A later version falls through and reads as unreadable.
+    if let Some(Ok(bytes)) = &file {
+        if let Some(version) = file_version(bytes).filter(|v| EARLIER.contains(&v.as_str())) {
+            return vec![format!(
+                "stations: arrival pass is `{version}`, an earlier version this reader never \
+                 trusts; recomputing: the SessionStart headline pass (`epr flow report \
+                 --headline`) rewrites it at `{VERSION}`"
+            )];
         }
-        file = serde_json::to_vec(&fresh).ok().map(Ok);
     }
     let generation = match crate::session_envelope::arrival_generation(session) {
         Some(label) => Generation::Live(label),
@@ -708,21 +796,81 @@ mod tests {
         );
     }
 
-    /// Confirm review of the Phase B fixes: an `@1` file (which a crossed claim could have
-    /// lowered) is recomputed by the reader, never trusted, and is rewritten at this version.
+    /// Final review of 92d865561d: an `@1` file is never trusted and the reader runs no pass (it
+    /// sits in the two-second arrival hook); it says the headline pass is recomputing, and the
+    /// headline pass replaces it.
     #[test]
-    fn an_earlier_version_file_is_recomputed_never_trusted() {
+    fn an_earlier_version_file_is_recomputed_by_the_headline_pass_never_trusted() {
         let root = tempfile::tempdir().unwrap();
         let mut old = fixture();
         old.version = "stations-arrival@1".into();
         old.unclaimed.count = 0;
         old.unclaimed.next = None;
         write(root.path(), &old).unwrap();
-        let lines = arrival(root.path(), "s1").join("\n");
-        assert!(!lines.contains("(h): 0 ("), "{lines}");
+        let before = std::fs::read(root.path().join(ARRIVAL_REL)).unwrap();
+        let lines = arrival(root.path(), "s1");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("recomputing"), "{lines:?}");
+        assert!(!lines[0].contains("(h): 0 ("), "{lines:?}");
+        assert_eq!(
+            std::fs::read(root.path().join(ARRIVAL_REL)).unwrap(),
+            before,
+            "the reader never writes"
+        );
+        assert_eq!(
+            replace(root.path(), &fixture(), Some(&before)).unwrap(),
+            Replaced::Written
+        );
         let now: Pass =
             serde_json::from_slice(&std::fs::read(root.path().join(ARRIVAL_REL)).unwrap()).unwrap();
         assert_eq!(now.version, VERSION);
+    }
+
+    /// Final review of 92d865561d: a later binary's version reads as unreadable and is never
+    /// overwritten, by the reader or by a headline pass.
+    #[test]
+    fn a_later_version_file_is_unreadable_and_never_overwritten() {
+        let root = tempfile::tempdir().unwrap();
+        let mut later = fixture();
+        later.version = "stations-arrival@3".into();
+        write(root.path(), &later).unwrap();
+        let before = std::fs::read(root.path().join(ARRIVAL_REL)).unwrap();
+        let lines = arrival(root.path(), "s1");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("unreadable"), "{lines:?}");
+        assert!(matches!(
+            replace(root.path(), &fixture(), Some(&before)).unwrap(),
+            Replaced::Kept(reason) if reason.contains("stations-arrival@3")
+        ));
+        assert_eq!(
+            std::fs::read(root.path().join(ARRIVAL_REL)).unwrap(),
+            before
+        );
+    }
+
+    /// Final review of 92d865561d: a pass never replaces a file another pass wrote after it began.
+    #[test]
+    fn a_pass_never_replaces_a_newer_concurrent_pass() {
+        let root = tempfile::tempdir().unwrap();
+        let began_from = None;
+        let mut newer = fixture();
+        newer.at = 2_000;
+        write(root.path(), &newer).unwrap();
+        let written = std::fs::read(root.path().join(ARRIVAL_REL)).unwrap();
+        let mut older = fixture();
+        older.at = 1_000;
+        assert!(matches!(
+            replace(root.path(), &older, began_from).unwrap(),
+            Replaced::Kept(reason) if reason.contains("another pass")
+        ));
+        assert_eq!(
+            std::fs::read(root.path().join(ARRIVAL_REL)).unwrap(),
+            written
+        );
+        assert_eq!(
+            replace(root.path(), &older, Some(&written)).unwrap(),
+            Replaced::Written
+        );
     }
 
     /// T7b: a predecessor holding several stations is given one claim command per station, up to

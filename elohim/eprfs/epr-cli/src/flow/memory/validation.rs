@@ -1,4 +1,3 @@
-use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Read;
@@ -6,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use cid::Cid;
 use elohim_epr_rea::{
-    atom_cid, parse_agent_ref, parse_participant_ref, FlowRecord, FlowStore, ParticipantRef,
+    atom_cid, parse_agent_ref, parse_participant_ref, FlowRecord, ParticipantRef,
     ROOT_COLLECTIVE_DECLARATION,
 };
 use eprfs_agent::memory::{
@@ -672,27 +671,24 @@ impl Reader {
         Ok(())
     }
 
-    /// Bound the flow ledger by its local records only (review of 592cddbc25, finding 11):
-    /// crossing envelopes folded from a sibling are transport, reported beside the local bytes and
-    /// never counted against the 32 MiB local read budget.
-    pub fn flows_budget(&mut self) -> FlowResult<()> {
-        let (local, transport) = self.check_flows_budget()?;
-        self.sidecar_bytes = local;
-        self.transport_bytes = transport;
-        Ok(())
+    /// The local and transport bytes of the flow ledger, refused when the local bytes exceed the
+    /// budget. The ledger is bounded by its local records only (review of 592cddbc25, finding
+    /// 11): crossing envelopes folded from a sibling are transport, reported beside the local bytes
+    /// and never counted against the 32 MiB local read budget.
+    pub fn check_flows_budget(&self) -> FlowResult<(u64, u64)> {
+        Ok(self
+            .bounded_flows()?
+            .map_or((0, 0), |text| (text.local_bytes(), text.transport_bytes)))
     }
 
-    /// The local and transport bytes of the flow ledger, refused when the local bytes exceed the
-    /// budget (see [`Self::flows_budget`]).
-    pub fn check_flows_budget(&self) -> FlowResult<(u64, u64)> {
+    /// The flow ledger's local lines, read once within the budget; refused when the local bytes
+    /// exceed it. The budget is on local bytes, read line by line and stopped at the budget;
+    /// transport bytes are reported apart and never refuse (confirm review of the Phase B fixes).
+    fn bounded_flows(&self) -> FlowResult<Option<crate::flow::ledger_view::LocalText>> {
         self.path(FLOWS_LOG)?;
-        // The budget is on local bytes, read line by line and stopped at the budget; transport
-        // bytes are reported apart and never refuse (confirm review of the Phase B fixes).
         match crate::flow::ledger_view::local_text_within(&self.root, LOCAL_READ_BUDGET)? {
-            None => Ok((0, 0)),
-            Some(crate::flow::ledger_view::Bounded::Within(text)) => {
-                Ok((text.local_bytes(), text.transport_bytes))
-            }
+            None => Ok(None),
+            Some(crate::flow::ledger_view::Bounded::Within(text)) => Ok(Some(text)),
             Some(crate::flow::ledger_view::Bounded::Over) => Err(refused(
                 "native flow sidecar exceeds its 32MiB local read budget (local records only; \
                  transport bytes are not counted)",
@@ -700,10 +696,21 @@ impl Reader {
         }
     }
 
+    /// The ledger's local records, decoded from the very text the budget admitted: the ledger is
+    /// never read a second time, so neither an append after the check nor the whole physical log
+    /// reaches this reader (final review of 92d865561d).
     pub fn records(&mut self) -> FlowResult<&[(Cid, FlowRecord)]> {
         if self.records.is_none() {
-            self.flows_budget()?;
-            self.records = Some(LocalFlowStore::open(&self.root)?.records()?);
+            let text = self.bounded_flows()?;
+            let (local, transport) = text
+                .as_ref()
+                .map_or((0, 0), |text| (text.local_bytes(), text.transport_bytes));
+            self.sidecar_bytes = local;
+            self.transport_bytes = transport;
+            self.records = Some(match text {
+                Some(text) => crate::flow::ledger_view::decode(&text.text)?,
+                None => Vec::new(),
+            });
         }
         Ok(self.records.as_deref().unwrap_or(&[]))
     }
@@ -1605,6 +1612,46 @@ pub fn strings(values: &[String], name: &str, count: usize, max: usize) -> FlowR
 #[cfg(test)]
 mod repository_scope_tests {
     use super::*;
+
+    /// Final review of 92d865561d: the records come from the text the budget admitted, local
+    /// lines only, with the sizes of that same read.
+    #[test]
+    fn records_are_the_text_the_budget_admitted() {
+        use elohim_epr_rea::{AgentRef, FlowEvent, FlowStore as _, Magnitude, ReaVerb};
+        let event = |slot: &str, note: &str| {
+            FlowRecord::Event(FlowEvent {
+                action: ReaVerb::Cite,
+                provider: AgentRef("agent:fixture@test".into()),
+                receiver: AgentRef("repo:fixture".into()),
+                resource: crate::flow::body_cid(note),
+                quantity: Magnitude::Count {
+                    value: 1.0,
+                    unit: "note".into(),
+                },
+                process: None,
+                in_scope_of: crate::flow::body_cid("scope"),
+                fulfills: vec![],
+                satisfies: vec![],
+                occurred_at: "2026-12-13T00:00:00Z".into(),
+                classified_as: slot.split(' ').map(str::to_string).collect(),
+            })
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = crate::flow::ledger_view::LocalFlowStore::open(dir.path()).unwrap();
+        let local = store.append(event("run:note", "local")).unwrap();
+        store
+            .append(event(
+                "station:record measure:station-record@1 via:did:key:z6MkB",
+                "transport",
+            ))
+            .unwrap();
+        let physical = std::fs::metadata(store.log_path()).unwrap().len();
+        let mut reader = Reader::new(dir.path()).unwrap();
+        let records: Vec<Cid> = reader.records().unwrap().iter().map(|(c, _)| *c).collect();
+        assert_eq!(records, vec![local]);
+        assert!(reader.transport_bytes > 0);
+        assert_eq!(reader.sidecar_bytes + reader.transport_bytes, physical);
+    }
     #[test]
     fn omission_rule_follows_each_repository_without_changing_wire_validation() {
         let mut affiliation: Affiliation = serde_json::from_value(serde_json::json!({

@@ -6,10 +6,10 @@
 //! incarnation marker are transport: they say what another device holds, and they are never local
 //! evidence. Every CLI reader opens or decodes the store through this module, so the default is
 //! the local view: [`LocalFlowStore`] (and its [`LocalFlowTransaction`]) and [`decode`] leave every
-//! envelope out, and [`local_text`] gives the local bytes for size budgets and input digests.
+//! envelope out, and [`local_text_within`] gives the local bytes for size budgets and input digests.
 //!
 //! Crossing and transport are the only readers that need the envelopes. They ask by name:
-//! [`open_raw_for_crossing`] and [`decode_raw_for_crossing`]. A structural test below refuses a
+//! [`open_raw_for_crossing`]. A structural test below refuses a
 //! direct `SidecarFlowStore::open` or `decode_flow_records` anywhere else in this crate's
 //! non-test code.
 
@@ -170,13 +170,20 @@ pub enum Bounded {
 
 /// The local records of the flow log as text, read line by line and stopped as soon as the local
 /// bytes pass `budget`: the physical log is never decoded whole first, and transport bytes (crossing
-/// envelopes) never count against the budget (confirm review of the Phase B fixes). A line longer
-/// than the budget is over it, whatever it holds. A torn final line (no newline) is not a record,
-/// as the store's own prefix reader treats it. `None` when the log is absent; never creates one.
+/// envelopes) never count against the budget (confirm review of the Phase B fixes).
+///
+/// The end of the log is captured once, under the store's shared lock, exactly as the store's own
+/// prefix reader captures it: an append holds the exclusive lock for its whole batch, so that end
+/// is a batch boundary, and nothing appended after it is read (final review of 92d865561d). Inside
+/// that prefix a line with no newline is damage, not an append in progress, and it is refused as
+/// the native decoder refuses it. Each line is classified before the budget applies, so a
+/// transport line, however long, never makes the read `Over`. `None` when the log is absent; never
+/// creates one.
 ///
 /// # Errors
 ///
-/// When the log cannot be read or a complete line does not decode.
+/// When the log cannot be read, shrinks while it is read, ends in an unterminated line, or a line
+/// does not decode.
 pub fn local_text_within(root: &Path, budget: u64) -> Result<Option<Bounded>> {
     use std::io::{BufRead as _, Read as _};
     // Neither the store's probe nor its open: the probe reads the whole log, and the open creates
@@ -186,23 +193,26 @@ pub fn local_text_within(root: &Path, budget: u64) -> Result<Option<Bounded>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let mut reader = std::io::BufReader::new(file);
+    file.lock_shared()?;
+    let end = file.metadata().map(|metadata| metadata.len());
+    file.unlock()?;
+    let end = end?;
+    let mut reader = std::io::BufReader::new(file.take(end));
     let mut text = Vec::new();
     let mut transport_bytes = 0u64;
+    let mut consumed = 0u64;
     let mut line = Vec::new();
     loop {
         line.clear();
-        let read = (&mut reader)
-            .take(budget.saturating_add(1))
-            .read_until(b'\n', &mut line)?;
+        let read = reader.read_until(b'\n', &mut line)?;
         if read == 0 {
             break;
         }
+        consumed += read as u64;
         if !line.ends_with(b"\n") {
-            if read as u64 > budget {
-                return Ok(Some(Bounded::Over));
-            }
-            break;
+            return Err(elohim_epr_rea::FabricError::Decode(
+                "unterminated record log".into(),
+            ));
         }
         let decoded = std::str::from_utf8(&line)
             .map_err(|error| elohim_epr_rea::FabricError::Decode(error.to_string()))?;
@@ -215,6 +225,11 @@ pub fn local_text_within(root: &Path, budget: u64) -> Result<Option<Bounded>> {
             return Ok(Some(Bounded::Over));
         }
         text.extend_from_slice(&line);
+    }
+    if consumed != end {
+        return Err(elohim_epr_rea::FabricError::Decode(
+            "flow log shrank while reading an append-only prefix".into(),
+        ));
     }
     let text = String::from_utf8(text)
         .map_err(|error| elohim_epr_rea::FabricError::Decode(error.to_string()))?;
@@ -239,11 +254,13 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     /// The forms that read the flow store around this boundary.
-    const RAW_FORMS: [&str; 4] = [
+    const RAW_FORMS: [&str; 5] = [
         "SidecarFlowStore::open(",
         "decode_flow_records(",
         "SidecarFlowTransaction",
         "flow_contents(",
+        // eprfs-peer's transport read is crate-private there; it is never a way around this view.
+        "open_transport_store",
     ];
 
     fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -316,6 +333,80 @@ mod tests {
             super::local_text_within(dir.path(), 4096).unwrap(),
             Some(super::Bounded::Over)
         ));
+    }
+
+    /// Final review of 92d865561d: a torn tail inside the captured prefix is refused as the native
+    /// decoder refuses it, and a transport line longer than the whole budget is classified first,
+    /// so it never makes the read `Over`.
+    #[test]
+    fn a_torn_tail_refuses_and_a_long_transport_line_is_never_over() {
+        use elohim_epr_rea::FlowStore as _;
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = super::LocalFlowStore::open(dir.path()).unwrap();
+        store.append(event(&["run:note"], "local")).unwrap();
+        store
+            .append(event(
+                &[
+                    "station:record",
+                    "measure:station-record@1",
+                    "via:did:key:z6MkB",
+                    &"x".repeat(4096),
+                ],
+                "transport",
+            ))
+            .unwrap();
+        let physical = std::fs::metadata(store.log_path()).unwrap().len();
+        let local = match super::local_text_within(dir.path(), 1024).unwrap() {
+            Some(super::Bounded::Within(text)) => text,
+            other => panic!("a long transport line is not over a 1 KiB budget: {other:?}"),
+        };
+        assert!(local.transport_bytes > 4096);
+        assert_eq!(local.local_bytes() + local.transport_bytes, physical);
+        let mut log = std::fs::OpenOptions::new()
+            .append(true)
+            .open(store.log_path())
+            .unwrap();
+        std::io::Write::write_all(&mut log, b"{\"cid\":\"torn").unwrap();
+        let refused = super::local_text_within(dir.path(), 1024).unwrap_err();
+        assert!(
+            refused.to_string().contains("unterminated record log"),
+            "{refused}"
+        );
+    }
+
+    /// Final review of 92d865561d: the read captures the log's end under the store's shared lock.
+    /// While a writer holds the exclusive lock with half a line written, the read waits, then sees
+    /// the whole batch; without the lock it would read a torn line.
+    #[test]
+    fn the_read_captures_its_end_at_a_batch_boundary() {
+        use elohim_epr_rea::FlowStore as _;
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = super::LocalFlowStore::open(dir.path()).unwrap();
+        store.append(event(&["run:note"], "first")).unwrap();
+        let path = store.log_path().to_path_buf();
+        let line = {
+            let scratch = tempfile::tempdir().unwrap();
+            let mut other = super::LocalFlowStore::open(scratch.path()).unwrap();
+            other.append(event(&["run:note"], "second")).unwrap();
+            std::fs::read(other.log_path()).unwrap()
+        };
+        let mut writer = std::fs::OpenOptions::new()
+            .read(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        writer.lock().unwrap();
+        let (head, tail) = line.split_at(line.len() / 2);
+        std::io::Write::write_all(&mut writer, head).unwrap();
+        let root = dir.path().to_path_buf();
+        let reading = std::thread::spawn(move || super::local_text_within(&root, 1 << 20));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::io::Write::write_all(&mut writer, tail).unwrap();
+        writer.unlock().unwrap();
+        let Some(super::Bounded::Within(text)) = reading.join().unwrap().unwrap() else {
+            panic!("two local lines are within 1 MiB");
+        };
+        assert_eq!(text.text.lines().count(), 2, "{}", text.text);
     }
 
     /// Every CLI reader goes through this module: no other non-test source opens or decodes the

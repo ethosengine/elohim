@@ -605,11 +605,34 @@ fn contribution_bounds_existing_native_log_before_note_reader_runs() {
         "genesis/assertion.json",
         &assertion(root, "workspace"),
     );
-    std::fs::File::create(root.join(".eprfs/status/flows.jsonl"))
-        .unwrap()
-        // One line past the 32 MiB local budget: refused at the budget, before the rest is read.
-        .set_len(33554433)
-        .unwrap();
+    // Local lines past the 32 MiB local budget: refused at the budget, before the rest is read.
+    // Each line is a real local record (an unterminated or undecodable log is refused as damage
+    // before any budget applies, as the native decoder refuses it).
+    let line = {
+        use elohim_epr_rea::FlowStore as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let record = elohim_epr_rea::FlowRecord::Event(elohim_epr_rea::FlowEvent {
+            action: elohim_epr_rea::ReaVerb::Cite,
+            provider: elohim_epr_rea::AgentRef("agent:fixture@test".into()),
+            receiver: elohim_epr_rea::AgentRef("repo:fixture".into()),
+            resource: elohim_epr_cli::flow::body_cid("bulk"),
+            quantity: elohim_epr_rea::Magnitude::Count {
+                value: 1.0,
+                unit: "note".into(),
+            },
+            process: None,
+            in_scope_of: elohim_epr_cli::flow::body_cid("scope"),
+            fulfills: vec![],
+            satisfies: vec![],
+            occurred_at: "2026-12-13T00:00:00Z".into(),
+            classified_as: vec!["run:note".into(), "x".repeat(1 << 16)],
+        });
+        let mut store = elohim_epr_rea::SidecarFlowStore::open(scratch.path()).unwrap();
+        store.append(record).unwrap();
+        std::fs::read(scratch.path().join(".eprfs/status/flows.jsonl")).unwrap()
+    };
+    let lines = (32 << 20) / line.len() + 2;
+    std::fs::write(root.join(".eprfs/status/flows.jsonl"), line.repeat(lines)).unwrap();
     assert!(memory::execute(
         root,
         "contribute",

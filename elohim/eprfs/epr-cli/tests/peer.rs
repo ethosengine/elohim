@@ -672,6 +672,39 @@ fn serve_check_takes_no_serve_lock_and_writes_nothing() {
     );
 }
 
+/// Final review of 92d865561d: an ordinary serve of another checkout returns before daemon
+/// startup opens or creates that checkout's flow log, and records no daemon lease.
+#[test]
+fn serve_of_another_checkout_returns_before_opening_its_log() {
+    let (keys, a, _b) = household();
+    let policy = policy(keys.path());
+    let flows = a.checkout.path().join(".eprfs/status/flows.jsonl");
+    assert!(!flows.exists());
+    let out = a
+        .command()
+        .args([
+            "peer",
+            "serve",
+            "--root",
+            a.root(),
+            "--policy",
+            policy.to_str().unwrap(),
+            "--listen",
+            "127.0.0.1:0",
+        ])
+        .current_dir(std::env::temp_dir())
+        .output()
+        .expect("epr runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("names another checkout"), "{stderr}");
+    assert!(!flows.exists(), "a foreign serve never creates the log");
+    assert!(
+        !a.config.path().join("epr-store/sessions").exists(),
+        "a foreign serve records no daemon lease"
+    );
+}
+
 #[test]
 fn doctor_exercise_answers_in_one_line_from_anywhere() {
     // Outside any checkout, with no device: the exercise needs nothing but the binary.
@@ -923,6 +956,8 @@ fn refused_start_writes_no_daemon_lease_or_stranger_peer_key() {
             "--listen",
             "127.0.0.1:0",
         ])
+        // An ordinary serve runs in the checkout it serves.
+        .current_dir(a.checkout.path())
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
@@ -987,6 +1022,8 @@ fn spawn_serve(device: &Device, policy: &Path) -> Child {
             "--listen",
             "127.0.0.1:0",
         ])
+        // An ordinary serve runs in the checkout it serves.
+        .current_dir(device.checkout.path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -1095,6 +1132,8 @@ fn serve_command(device: &Device, policy: &Path) -> Command {
         "--listen",
         "127.0.0.1:0",
     ]);
+    // An ordinary serve runs in the checkout it serves.
+    command.current_dir(device.checkout.path());
     command
 }
 

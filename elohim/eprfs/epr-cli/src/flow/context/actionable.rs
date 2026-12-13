@@ -42,6 +42,32 @@ pub struct WorkItem {
     pub blockers: Vec<String>,
 }
 
+/// Add a crossed claim's annotation to each item it stands on: the item stays where the local
+/// records put it, and the annotation is worded from that local reading. A ranked item is still
+/// actionable here; a blocked one stays blocked by its local reasons (integrator decision A on the
+/// review of 592cddbc25; final review of 92d865561d). `elsewhere` maps an address to the device
+/// that claims it.
+pub fn annotate_crossed(
+    queue: &mut WorkQueue,
+    elsewhere: &std::collections::BTreeMap<String, String>,
+) {
+    for (items, standing) in [
+        (&mut queue.ranked, "still actionable here"),
+        (
+            &mut queue.blocked,
+            "it stays blocked here by its local reasons",
+        ),
+    ] {
+        for item in items.iter_mut() {
+            if let Some(device) = item.gap_id.as_ref().and_then(|a| elsewhere.get(a)) {
+                item.reasons.push(format!(
+                    "also claimed on {device} (a crossed record: information only; {standing})"
+                ));
+            }
+        }
+    }
+}
+
 pub fn derive(
     root: &Path,
     path: Option<&str>,
@@ -539,6 +565,48 @@ impl WorkQueue {
 mod tests {
     use super::*;
     use crate::flow::ledger_view::LocalFlowStore;
+    /// Final review of 92d865561d: a crossed claim's annotation never tells a locally blocked
+    /// station that it is actionable; both items stay where the local reading put them.
+    #[test]
+    fn a_crossed_annotation_is_worded_from_the_local_reading() {
+        let item = |gap: &str| WorkItem {
+            source_path: None,
+            source_cid: String::new(),
+            intent: None,
+            gap_id: Some(gap.into()),
+            naming: None,
+            habit: None,
+            priority: None,
+            authored_line: None,
+            assertion: None,
+            owners: vec![],
+            action: String::new(),
+            remaining_action: String::new(),
+            acceptance: String::new(),
+            reasons: vec![],
+            blockers: vec![],
+        };
+        let mut queue = WorkQueue {
+            method: "test",
+            scope: "test",
+            ranked: vec![item("h/a")],
+            blocked: vec![item("h/b")],
+            unknowns: vec![],
+        };
+        let elsewhere = [
+            ("h/a".to_string(), "z6MkSibl…".to_string()),
+            ("h/b".to_string(), "z6MkSibl…".to_string()),
+        ]
+        .into();
+        annotate_crossed(&mut queue, &elsewhere);
+        assert_eq!(queue.ranked.len(), 1);
+        assert_eq!(queue.blocked.len(), 1);
+        assert!(queue.ranked[0].reasons[0].ends_with("still actionable here)"));
+        let blocked = &queue.blocked[0].reasons[0];
+        assert!(blocked.contains("stays blocked here"), "{blocked}");
+        assert!(!blocked.contains("actionable"), "{blocked}");
+    }
+
     use crate::flow::reconciliation::{Assertion, CommitmentEvidence};
     fn assertion(gap: &str) -> Assertion {
         Assertion {

@@ -156,4 +156,5 @@ pub use tier::{
     TierRequest, FRAME_DEADLINE, MAX_ANSWER_FRAME_BYTES, MAX_CONCURRENT_STREAMS,
     MAX_IN_FLIGHT_STREAMS, MAX_REQUEST_FRAME_BYTES, MAX_UNADMITTED_IN_FLIGHT_STREAMS, TIER_ALPN,
 };
-pub use transport_store::open_transport_store;
+// Crate-private: the CLI reads the store through its own local-ledger view, never this raw read.
+pub(crate) use transport_store::open_transport_store;

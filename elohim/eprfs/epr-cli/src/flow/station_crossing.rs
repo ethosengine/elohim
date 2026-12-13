@@ -1067,7 +1067,17 @@ pub fn record_served_store(
             served.sets.len() - 1
         }
     };
-    if !served.sets[at].stores.iter().any(|s| s == incarnation) {
+    if served.sets[at].stores.iter().any(|s| s == incarnation) {
+        // Already listed, perhaps by an earlier attempt whose directory sync failed after its
+        // rename: the file and its directory are synced again before any statement is signed
+        // (final review of 92d865561d).
+        sync_saved(&path).map_err(|error| {
+            FlowError::Unavailable(format!(
+                "the served-store set {} is not durable ({error}); no statement is signed",
+                path.display()
+            ))
+        })?;
+    } else {
         served.sets[at].stores.push(incarnation.to_string());
         let bytes = serde_json::to_vec_pretty(&served)?;
         write_atomically(&path, &bytes).map_err(|error| {
@@ -1078,6 +1088,37 @@ pub fn record_served_store(
         })?;
     }
     Ok(served.sets.swap_remove(at).stores)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: make the next directory syncs on this thread fail, as a full or failing disk
+    /// would.
+    pub(crate) static FAIL_DIRECTORY_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn directory_sync_fails() -> bool {
+    FAIL_DIRECTORY_SYNC.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+fn directory_sync_fails() -> bool {
+    false
+}
+
+/// Sync `dir`, so that a rename inside it is durable.
+fn sync_directory(dir: &Path) -> std::io::Result<()> {
+    if directory_sync_fails() {
+        return Err(std::io::Error::other("directory sync failed (test seam)"));
+    }
+    std::fs::File::open(dir)?.sync_all()
+}
+
+/// Sync a file already saved at `path` and its directory.
+fn sync_saved(path: &Path) -> std::io::Result<()> {
+    std::fs::File::open(path)?.sync_all()?;
+    sync_directory(path.parent().unwrap_or(Path::new(".")))
 }
 
 /// Replace `path` with `bytes`: written and synced beside it, then renamed over it.
@@ -1096,7 +1137,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         std::fs::rename(&temporary, path)?;
         // The rename is durable only once its directory is: a failed sync is returned, not
         // discarded (confirm review of the Phase B fixes).
-        std::fs::File::open(dir)?.sync_all()?;
+        sync_directory(dir)?;
         Ok(())
     })();
     if result.is_err() {

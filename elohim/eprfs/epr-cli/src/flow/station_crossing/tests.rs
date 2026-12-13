@@ -904,3 +904,25 @@ fn the_bound_is_on_origin_bytes_and_other_wording_does_not_take_the_station() {
         .iter()
         .any(|l| l.contains("against other wording")));
 }
+
+/// Final review of 92d865561d: a retry after a failed directory sync syncs again before it
+/// returns the set to sign, even though the first attempt's rename already listed the incarnation.
+#[test]
+fn a_retry_after_a_failed_directory_sync_syncs_again_before_signing() {
+    let dir = tempfile::tempdir().unwrap();
+    FAIL_DIRECTORY_SYNC.with(|fail| fail.set(true));
+    let first = record_served_store(dir.path(), REPO, "chain", "bafy-store");
+    assert!(first.is_err(), "the failed sync is returned");
+    let listed = std::fs::read_to_string(dir.path().join(SERVED_STORES)).unwrap();
+    assert!(listed.contains("bafy-store"), "the rename had landed");
+    let retry = record_served_store(dir.path(), REPO, "chain", "bafy-store");
+    assert!(
+        retry.unwrap_err().to_string().contains("not durable"),
+        "a listed incarnation is synced again, so the retry fails while the sync fails"
+    );
+    FAIL_DIRECTORY_SYNC.with(|fail| fail.set(false));
+    assert_eq!(
+        record_served_store(dir.path(), REPO, "chain", "bafy-store").unwrap(),
+        vec!["bafy-store".to_string()]
+    );
+}

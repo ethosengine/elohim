@@ -412,18 +412,7 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
     // A crossed claim annotates and never suppresses: the item stays where the local records put
     // it, with one more reason (integrator decision A on the review of 592cddbc25).
     let elsewhere = super::station_crossing::claimed_elsewhere(&crossed);
-    for item in actionable
-        .ranked
-        .iter_mut()
-        .chain(actionable.blocked.iter_mut())
-    {
-        if let Some(device) = item.gap_id.as_ref().and_then(|a| elsewhere.get(a)) {
-            item.reasons.push(format!(
-                "also claimed on {device} (a crossed record: information only, still actionable \
-                 here)"
-            ));
-        }
-    }
+    actionable::annotate_crossed(&mut actionable, &elsewhere);
     // Said once for the whole output, whenever any station is shown (P2c item 10).
     // A station assertion read through a habit scope CID carries no location, so a station is
     // also recognised by its intent (P2d ruling 4).
