@@ -387,6 +387,9 @@ pub enum NotApplied {
     ShareAtOrAboveDefaultWeight,
     /// The driver that started the child bounds nothing (the native driver).
     NoBoundingDriver,
+    /// The operator declined enforcement for this ark (`ARK_ENFORCEMENT=off`): the child was
+    /// started as the native driver starts it, and nothing holds its bound.
+    DeclinedByOperator,
 }
 
 /// How one declared resource is held.

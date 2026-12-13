@@ -3409,7 +3409,7 @@ mod tests {
         with_figure.quota = Some(bounded);
         let dir = own(&format!("{}\n", std::process::id()));
         let bounding = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
-        let unbounded_driver = crate::unbounded::UnboundedDriver::default();
+        let unbounded_driver = crate::unbounded::UnboundedDriver::sense(&Berth::default(), None);
         let cases: [(&dyn Driver, &ChildSpec); 4] = [
             (&NativeDriver, &with_figure),
             (&unbounded_driver, &with_figure),
