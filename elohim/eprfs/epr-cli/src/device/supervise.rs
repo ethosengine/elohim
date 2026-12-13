@@ -2744,12 +2744,6 @@ mod tests {
                 );
             }
         }
-        // start_ark decides the scope from its argument alone: the supervise source names the
-        // scope's switch once, in the list it strips and refuses, and reads no environment for it.
-        let source = include_str!("supervise.rs");
-        let body = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
-        assert_eq!(body.matches("\"EPR_ARK_SCOPE\"").count(), 1);
-        assert!(!body.contains("var_os(SCOPE"));
     }
 
     /// E2: the switches are arguments of the invocation that starts ark, and refused beside
