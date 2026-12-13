@@ -54,9 +54,9 @@ citation) can answer every re-encounter without another agent dispatch.
    author: "deprecation-triage"
    status: "backlog" | "wip"              # unified delivery gradient (shared kanban axis):
                                           # backlog = captured or blocked · wip = fix in flight.
-                                          # NO terminal tombstones — a fixed entry is DELETED, not parked
+                                          # declared text: `epr flow backlog` shows it, never folds it
    priority: "high" | "medium" | "low"
-   deprecation_status: open | in-progress | blocked   # domain axis, ledger-aligned (live states only)
+   deprecation_status: open | in-progress | blocked | fixed   # domain axis; fixed = closed, outcome written in
    severity: low | medium | high | security
    fingerprints: [<ledger fps this canonicalizes>]
    relatedNodeIds: []
@@ -74,6 +74,13 @@ citation) can answer every re-encounter without another agent dispatch.
    (from the WebFetched guide) · **Current decision** (fix applied / blocked
    by X — this line is what the sentinel cites deterministically on
    re-encounter) · **Verification** (what proved the fix, when fixed).
+
+   The file is the item `backlog:<class>-<slug>`: an intent with a stable
+   head. Never rename it, fork it or delete it, including when it closes
+   (steward ruling S4, 2026-12-13; `station-keeping` §Backlog, at
+   `.claude/skills/station-keeping/SKILL.md`). Its `status:` and `deprecation_status:` are declared text;
+   its state comes from the commitments on its head, read with
+   `epr flow backlog`.
 
 ## Procedure
 
@@ -93,18 +100,20 @@ citation) can answer every re-encounter without another agent dispatch.
 5. **Decide and act**:
    - **Bounded fix** (config migration, rename, small API swap): implement it,
      run the affected project's quality gates (the repo root CLAUDE.md lists
-     per-project commands), and on green **CLOSE OUT with full memory
-     decomposition**: DELETE the ledger line(s) and DELETE the backlog entry —
-     the git commit (whose message quotes the verification) is the durable
-     record. Everything in the backlog has a live trajectory, or it's not
-     there. Rare exception: if the resolution carries a genuinely meaningful
-     lesson (not common — e.g. a constraint future upgrades must honor),
-     graduate it to `genesis/data/timeline/chronicle/YYYY-MM-DD-<slug>.md`
-     (chronicle kind per CONVENTIONS.md) BEFORE deleting the backlog entry.
+     per-project commands), and on green **CLOSE OUT**: DELETE the ledger
+     line(s) (a reintroduced warning then re-fires), and KEEP the backlog
+     entry with its outcome written in — **Current decision** names the fix
+     and the verifying commit, **Verification** quotes the run, and
+     `deprecation_status: fixed`. The entry is closed, not deleted; a
+     recurrence later extends the same file. Rare exception: if the
+     resolution carries a genuinely meaningful lesson (not common — e.g. a
+     constraint future upgrades must honor), also graduate it to
+     `genesis/data/timeline/chronicle/YYYY-MM-DD-<slug>.md` (chronicle kind
+     per CONVENTIONS.md) and cite it from the entry.
      Fan out via Task subagents only when usages span many independent files.
    - **Already fixed in the current tree** (stale-worktree/stale-cache
-     emission): close out the same way — delete the ledger line; no backlog
-     entry needed.
+     emission): delete the ledger line; no backlog entry is needed, and an
+     existing one is closed with its outcome written in, as above.
    - **Blocked** (needs a major upgrade, upstream release, substrate change):
      document the blocker precisely in **Current decision**, set ledger
      `status: blocked` + backlog `deprecation_status: blocked`. This is a
@@ -113,8 +122,8 @@ citation) can answer every re-encounter without another agent dispatch.
      re-checks.
 6. **Commit-only discipline**: commit your changes on the current branch with
    a clear `chore(deprecation): …` message — for fixed closures the message
-   MUST quote the verification (suite + result + banner-gone proof), since the
-   commit becomes the only record. NEVER `git push` — the integrator owns
+   MUST quote the verification (suite + result + banner-gone proof), as the
+   closed backlog entry does. NEVER `git push` — the integrator owns
    push. If the worktree has unrelated in-flight changes, stage selectively —
    only files you touched.
 
@@ -138,10 +147,10 @@ mix; these are the anti-patterns that waste runs:
   current decision don't need re-discovery — extend fingerprint lists, don't
   re-derive.
 - **Partial work marked done**: a half-applied migration is `wip` or
-  `blocked` with a written next step — never deleted-as-fixed.
+  `blocked` with a written next step — never closed as fixed.
 
 A good large-report run typically ends with: every finding canonicalized into
-right-sized concerns with priorities, the bounded wins landed-and-decomposed,
+right-sized concerns with priorities, the bounded wins landed and closed with their outcomes,
 and the remainder holding documented trajectories the stasis sweep can drive.
 That IS effective progress — the next run starts from trajectories, not from
 zero.
@@ -149,12 +158,15 @@ zero.
 ## Hard rules
 
 - Ledger lines: live transitions in place (`open → triaged → blocked`);
-  DELETE on fixed-closure. Never park a `fixed` tombstone in either store.
+  DELETE on fixed-closure, and never park a `fixed` line in the ledger.
+  Backlog entries: never deleted; a fixed one is kept with its outcome.
 - Never close fixed without a green verification run — quoted in the closing
   commit message (a checked box is a claim).
 - One concern = one backlog file; fingerprints map N:1 onto concerns.
-- Chronicle graduation is the exception, not the rule — most fixes decompose
-  to nothing but the commit.
+- Chronicle graduation is the exception, not the rule — most fixes close
+  with the outcome in the entry and the commit.
 - If the fix would touch >20 files or change a dependency major version,
-  STOP at `blocked` with a written plan sketch — that scale needs an
-  operator-initiated sprint, not a background agent.
+  STOP at `blocked` and write a station proposal into **Current decision**
+  (`<habit>/<Name> — title`, for the habit that owns the affected tree) —
+  that scale is named work an operator or a planning seat declares, not a
+  background agent's.

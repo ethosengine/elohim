@@ -18,11 +18,17 @@ This sweep is the **deliberate drain**: it walks both stores to stasis the way
 **Stasis** additionally requires no actionable Dependabot package cluster;
 unpatchable or blocked clusters retain their documented blockers and stay open
 until the harvester observes closure. For the warning ledger, stasis := it is EMPTY, or contains only `blocked` entries with a
-still-valid, documented blocker in their canonical backlog entry. Fixed items
-DECOMPOSE at close (ledger line + backlog entry deleted; the verifying commit
-is the record; rare chronicle graduation) — everything in the backlog has a
-live trajectory or a status, or it's not there. Terminal tombstones in either
-store are themselves an incoherence to repair.
+still-valid, documented blocker in their canonical backlog entry. A fixed
+item closes at the ledger: its ledger line is deleted (so a reintroduced
+warning re-fires), and its backlog item is KEPT with the outcome written in —
+the verification and the verifying commit in **Current decision** and
+**Verification** (rare chronicle graduation still applies). A backlog item is
+an intent with a stable head: it is never deleted to close it (steward ruling
+S4, 2026-12-13; the backlog design §5; `station-keeping` §Backlog, at
+`.claude/skills/station-keeping/SKILL.md`). A closed item with its outcome is not a tombstone; its
+`status:` fields are declared text, and its state is read with
+`epr flow backlog`. A `fixed` line parked in the ledger is an incoherence to
+repair.
 
 ## The loop
 
@@ -65,10 +71,11 @@ file whose frontmatter `fingerprints:` includes it and whose
 only). The entry's `status:` field carries the unified delivery gradient
 (`backlog`/`wip` — captured-or-blocked / fix-in-flight) so the shared
 `delivery-status-distribution.py` projection and /converge rank deprecation
-concerns like every other backlog item. Any `fixed`/`stable` tombstone parked
-in either store is a missed decomposition — close it out (delete; chronicle
-first only if genuinely meaningful). Incoherence = the first thing to fix (it
-breaks the deterministic citation).
+concerns like every other backlog item. Any `fixed`/`stable` line parked in
+the ledger is a missed close — delete the ledger line and write the outcome
+into its backlog item, which is kept (chronicle first only if genuinely
+meaningful). Incoherence = the first thing to fix (it breaks the
+deterministic citation).
 
 ### 2. Pick highest-leverage work
 

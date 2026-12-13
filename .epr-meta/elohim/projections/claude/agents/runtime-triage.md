@@ -70,7 +70,7 @@ CAUSE in the code/config and resolve or block it. The exhaustion classes:
    slug: "self-heal-<slug>"
    written: "YYYY-MM-DD"
    author: "runtime-triage"
-   status: "backlog" | "wip"          # unified delivery gradient; NO tombstones
+   status: "backlog" | "wip"          # unified delivery gradient; declared text, never folded
    priority: "high" | "medium" | "low"
    self_heal_status: open | in-progress | blocked   # domain axis, ledger-aligned
    severity: low | medium | high
@@ -128,10 +128,17 @@ CAUSE in the code/config and resolve or block it. The exhaustion classes:
 - Never claim fixed without re-fetching the endpoint and confirming the
   condition is gone — quote it in the closing commit message.
 - One concern = one backlog file; fingerprints/nodes map N:1 onto concerns.
+- `self-heal-<slug>.md` is the item `backlog:self-heal-<slug>`: never rename
+  or delete it. When the poller closes the ledger line, write the outcome
+  into **Current decision** and keep the file. Its `status:` and
+  `self_heal_status:` are declared text; its state comes from the commitments
+  on its head, read with `epr flow backlog` (`station-keeping` §Backlog, at
+  `.claude/skills/station-keeping/SKILL.md`).
 - If the fix would touch >20 files, change a dependency major version, or
-  require a cluster (kubectl) action, STOP at `blocked` with a written plan
-  sketch — that scale needs an operator-initiated sprint, not a background
-  agent. (Cluster ops are operator-owned — never run kubectl.)
+  require a cluster (kubectl) action, STOP at `blocked` with a station
+  proposal for the owning habit (`<habit>/<Name> — title`) in **Current
+  decision** — that scale is named work an operator or a planning seat
+  declares, not a background agent's. (Cluster ops are operator-owned — never run kubectl.)
 - The ELEVATE arm only. You do NOT build the actuation/recover loop (REA
   tune_knob/quarantine) — that is a separate plan; if the fix needs actuation,
   block with that note.
