@@ -625,12 +625,18 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // the whole fixtures directory; the pin refused it. Computed against 3e555c3b1d (the producer, whose
   // five digests equal dev 1db0d18688's): each read set differs by those two paths and nothing was
   // removed; elohim-storage, steward-node and elohim-ark did not move.
+  // 2026-12-12 (envelope topic): all five gained five reads, elohim/ark/core/src/{admission,
+  // admission_words,enforce,limits,share}.rs, the new ark-core modules its cfg(test) purity boundary in
+  // src/lib.rs embeds by name (the crate's own sources, scanned for denied packages). cargo-bridge and
+  // jenkins-bridge also gained elohim/eprfs/epr-cli/src/device/device-offer.schema.json, which
+  // src/device/capacity.rs embeds (the device offer is checked against it). Computed against dev
+  // c4f4c241c8: each read set differs from that dev's by those paths and nothing was removed.
   const expected = new Map([
-    ['elohim-storage', '55c1b7024ee4217a0690551bd3e11b4de8c4b4d62dbe3ee98ecd11641aecbeff'],
-    ['steward-node', 'c60df4cd0347f69d2eb0c132ae241310ac259f24046672f71f8ca1e9a0cc9eac'],
-    ['elohim-ark', '22254ea20725fa50ead5bd29c97937335a6fa25b2442c25cb592d114c7349012'],
-    ['cargo-bridge', 'ab01e09da9a1da5932feabf706e0189a351d070db7dc91f51de2c8a626676105'],
-    ['jenkins-bridge', '8435bdc951fd174965c99c4d5dc9c179630e3903f84c67106e37ec37b99b6198'],
+    ['elohim-storage', '67e6e7f39644d301580847ee6ce51afeb5b08cabecc053b9c209e25fbdcf9f7a'],
+    ['steward-node', 'e44521bce493e79048fdbbfc4d19c753a8689c5262c2c352235246047c7a0839'],
+    ['elohim-ark', '065a55ffa9ec5efc8520f22e8d28b698f6057f4f65b3bdb74a2b580370d81911'],
+    ['cargo-bridge', '39a84b972b25689fcf249d9c63f5c1424fb73f13f1f2f68027a7f5b74720b657'],
+    ['jenkins-bridge', '35b38ee453ed949dffe7e242cbd46045850d053e6fedd86a61785b8404ab2287'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
