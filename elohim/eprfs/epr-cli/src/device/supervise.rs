@@ -4531,11 +4531,11 @@ mod tests {
                 "no longer this ark"
             );
         }));
-        if held.is_err() {
+        if let Err(panic) = held {
             // Not this ark by the old rule: end the stand-in by its own pid, which this test
             // started, then fail.
             let _ = Command::new("kill").arg(started.pid.to_string()).status();
-            std::panic::resume_unwind(held.unwrap_err());
+            std::panic::resume_unwind(panic);
         }
         stop_and_see_gone(&fixture, &started, &own_cgroup(), false);
     }
