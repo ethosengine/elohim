@@ -2535,10 +2535,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-13 (moved HOME). ThinkPad reported that c0d8c70ca passed the two wrapper tests but changed native.closureCid when HOME moved. With both default Cargo and Rustup homes held fixed it reported equal keys in 8.7 s. The test now keeps those directories fixed on both sides to preserve the offline metadata inputs.
-    evidence-fingerprint: sha256:7de94321ec41035a
-    evidence-bytes: 8020
-    evidence-entries: 17
+      DELTA 2026-12-13 (row 263, fence shadow). The regression reproduced a judge refusal for .agents/skills/deliver/SKILL.md. All 432 focused tests passed after the shadow began checking regular documents against the declared gate and step inputs, project directory, recipe and audited reads. With the 294 reads of eprfs-live-corpus the shadow excluded that file and kept genesis/docs/input.md, CLAUDE.md and the Rust style guide fenced. Missing coverage, link modes and judge imports still refuse. Admission and the closure key are unchanged.
+    evidence-fingerprint: sha256:653f9f69dd03cc35
+    evidence-bytes: 8560
+    evidence-entries: 18
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;

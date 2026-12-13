@@ -44,6 +44,43 @@ test('an unclassified changed path is J and refuses with that path named', () =>
     `[gate] fixture fence-scope (shadow): would refuse: J path ${path}`);
 });
 
+test('only unrelated regular documentation falls outside a complete gate read set', () => {
+  const inputs = {
+    dir: 'app', recipePath: 'recipes/build.md', sources: ['docs/**', 'src/*.md'],
+    steps: [{ sources: ['docs/**', 'src/*.md'], buildProcess: ['build.md@run'] }],
+    gate: { sources: ['gate-data/**'] },
+    reads: { scope: 'paths', oids: [{ path: 'data' }, { path: '**/CLAUDE.md' }] },
+  };
+  const doc = '.agents/skills/deliver/SKILL.md';
+  const inspect = (path, coverage = inputs, modes = ['100644', '100644']) =>
+    evaluateFenceScope({ project, key, paths: [path], candidates: [green], destination,
+      inputs: coverage, modes: { [path]: modes } }).answer;
+  assert.equal(inspect(doc), 'not-applicable');
+  assert.equal(inspect('other.md', inputs, ['000000', '100644']), 'not-applicable');
+  for (const path of ['docs/file.md', 'src/read.md', 'data/read.md', 'app/x.md',
+    'a/CLAUDE.md', 'recipes/build.md', 'genesis/docs/rust-style-guide.md',
+    'a/.epr-meta/manifest.md', 'build.md', 'gate-data/input.md', '.husky/example.md', 'unknown.js']) {
+    assert.equal(inspect(path), 'would-refuse', path);
+  }
+  for (const reads of [null, { scope: 'tree' }, { scope: 'paths' }, { scope: 'paths', oids: [{}] }]) {
+    assert.equal(inspect(doc, { ...inputs, reads }), 'would-refuse');
+  }
+  assert.equal(inspect(doc, { ...inputs, sources: null }), 'would-refuse');
+  assert.equal(inspect(doc, { ...inputs, steps: [] }), 'would-refuse');
+  assert.equal(inspect(doc, { ...inputs, sources: ['**/*.md'] }), 'would-refuse');
+  assert.equal(inspect(doc, { ...inputs, dir: '.' }), 'would-refuse');
+  const imported = evaluateFenceScope({ project, key, paths: [doc], candidates: [green],
+    destination: { ...destination, imports: new Set([doc]) }, inputs,
+    modes: { [doc]: ['100644', '100644'] } });
+  assert.equal(imported.answer, 'would-refuse');
+  for (const modes of [null, ['120000', '100644'], ['100644', '160000'], ['100755', '100755']]) {
+    assert.equal(inspect(doc, inputs, modes), 'would-refuse');
+  }
+  const mixed = evaluateFenceScope({ project, key, paths: [doc, 'docs/file.md'],
+    candidates: [green], destination, inputs, modes: { [doc]: ['100644', '100644'] } });
+  assert.deepEqual(mixed.paths, ['docs/file.md']);
+});
+
 test('an S change becomes a J refusal unless the reader is an admitted store release', () => {
   const scene = {
     project, key, paths: ['elohim/eprfs/eprfs-peer/src/fetch.rs'], candidates: [green], destination,

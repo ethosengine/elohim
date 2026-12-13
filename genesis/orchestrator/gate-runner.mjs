@@ -2276,6 +2276,16 @@ export function runProject(project, printOnly, namesOnly, {
   // what it would have done. It receives only the observer copy decideReuse already exposes. The
   // paid verdict is added to its child gate-reading row only after this gate finishes.
   let fenceScopeReading = null;
+  // The two readings share this raw diff and their existing push budget.
+  let modes;
+  const withModes = (range, bounded) => {
+    if (!range?.base || !range.files.length) return range;
+    if (modes === undefined) {
+      const raw = bounded('git', ['diff', '--raw', '--no-abbrev', '--no-renames', '-z', range.base, gateCommit], { cwd: root, encoding: 'utf8' });
+      modes = raw?.status === 0 ? rawModes(raw.stdout) : null;
+    }
+    return { ...range, modes };
+  };
   const fenceScopeStarted = clock();
   if (fenceScopeOn && observedSiblings?.candidates?.length) {
     const state = { dropped: false };
@@ -2292,7 +2302,8 @@ export function runProject(project, printOnly, namesOnly, {
       const range = pushRange({ root, gateCommit, spawn: bounded });
       sharedReadShadowBudget.check('fence-scope');
       const result = fenceScopeShadow({
-        project: project.name, key: evidence.key, range,
+        project: project.name, key: evidence.key, inputs: evidence.fenceInputs,
+        range: evidence.fenceInputs?.reads?.scope === 'paths' ? withModes(range, bounded) : range,
         candidates: observedSiblings.candidates, root, env, spawn: bounded,
       });
       sharedReadShadowBudget.check('fence-scope');
@@ -2348,14 +2359,8 @@ export function runProject(project, printOnly, namesOnly, {
       const bounded = (command, args, options) => sharedReadShadowBudget.spawn(spawn, 'grade', command, args, options);
       const check = () => sharedReadShadowBudget.check('grade');
       const unread = [];
-      let range = pushRange({ root, gateCommit, spawn: bounded });
+      const range = withModes(pushRange({ root, gateCommit, spawn: bounded }), bounded);
       check();
-      // Each changed path's git mode, from git: a gitlink or a symlink is never read by its name.
-      if (range?.base && range.files.length > 0) {
-        const raw = bounded('git', ['diff', '--raw', '--no-abbrev', '--no-renames', '-z', range.base, gateCommit], { cwd: root, encoding: 'utf8' });
-        check();
-        range = { ...range, modes: raw?.status === 0 ? rawModes(raw.stdout) : null };
-      }
       // This workspace's key: the one the reuse decision read, else one bounded brit-build-ref call.
       const gradeSelf = selfId ?? selfAgentId(root, bounded, signerOptions);
       check();

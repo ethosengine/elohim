@@ -12,6 +12,10 @@
 
 import { posix } from 'node:path';
 import { deviceEprResolution } from './device-epr.mjs';
+import { classifyChange } from './gate-grade.mjs';
+import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
+import { isReadPattern, readCovers } from './gate-input-audit.mjs';
+import { stripFunctionSuffix } from './gate-inputs.mjs';
 
 export const FENCE_SCOPE_TABLE = 'genesis/orchestrator/gate-fence-scope.json';
 export const FENCE_SCOPE_DESTINATION = 'origin/dev';
@@ -123,13 +127,47 @@ const unknownJudge = path =>
   /^genesis\/orchestrator\/gate-[^/]*\.mjs$/.test(path)
   || /^genesis\/orchestrator\/suite-[^/]*$/.test(path);
 
+// Over-approximate globs by their literal parent. A wildcard in the first
+// component can reach the whole tree. Basename walks have their own grammar.
+function couldRead(pattern, path) {
+  if (typeof pattern !== 'string' || !pattern || pattern.includes('\\') ||
+      posix.normalize(pattern) !== pattern || pattern.startsWith('/') || pattern.startsWith('..')) return true;
+  if (isReadPattern(pattern)) return path.split('/').includes(pattern.slice(3));
+  const parts = pattern.split('/');
+  const wildcard = parts.findIndex(part => /[^a-zA-Z0-9_.-]/.test(part));
+  return readCovers(wildcard < 0 ? pattern : parts.slice(0, wildcard).join('/') || '.', path);
+}
+
+// A missing audit, suite inventory or whole-tree key proves no exclusion.
+function unrelatedDocument(path, inputs, modes) {
+  if (!path.endsWith('.md') || path.includes('\uFFFD') || path.split('/').includes('.epr-meta')) return false;
+  const pair = modes?.[path];
+  if (!Array.isArray(pair) || pair.length !== 2 || !pair.includes('100644') ||
+      !pair.every(mode => mode === '100644' || mode === '000000')) return false;
+  if (classifyChange({ base: true, files: [path], modes },
+    { isGovernance: isSiblingGovernancePath }).cls !== 'documentation') return false;
+  const { dir, recipePath, reads, sources, steps, gate } = inputs ?? {};
+  if (reads?.scope !== 'paths' || !Array.isArray(reads.oids) ||
+      !Array.isArray(sources) || !Array.isArray(steps) || !steps.length) return false;
+  if (couldRead(dir, path) || couldRead(recipePath, path) ||
+      sources.some(source => couldRead(source, path)) ||
+      reads.oids.some(row => couldRead(row?.path, path))) return false;
+  for (const declaration of gate ? [...steps, gate] : steps) {
+    if (!Array.isArray(declaration?.sources) || declaration.sources.some(p => couldRead(p, path))) return false;
+    const programs = declaration.buildProcess ?? [];
+    if (!Array.isArray(programs) || programs.some(p => typeof p !== 'string' ||
+      couldRead(stripFunctionSuffix(p), path))) return false;
+  }
+  return true;
+}
+
 /** J wins over K and S: an R1 file remains judge material even inside the substrate tree. */
-export function classifyFencePath(path, { table, imports = new Set() }) {
+export function classifyFencePath(path, { table, imports = new Set() }, inputs, modes) {
   if (imports.has(path) || table.judge.exact.includes(path) || unknownJudge(path)) return 'J';
   if (table.keyed.exact.includes(path)) return 'K';
   if (table.substrate.exact.includes(path)
       || table.substrate.prefixes.some(prefix => path.startsWith(prefix))) return 'S';
-  return 'J';
+  return unrelatedDocument(path, inputs, modes) ? null : 'J';
 }
 
 const matchingGreen = (candidate, project, key) => candidate?.source === 'sibling'
@@ -137,7 +175,7 @@ const matchingGreen = (candidate, project, key) => candidate?.source === 'siblin
 
 /** Pure classification of one observed sibling read and one push range. */
 export function evaluateFenceScope({
-  project, key, paths = [], candidates = [], destination, readerAdmitted = false,
+  project, key, paths = [], candidates = [], destination, readerAdmitted = false, inputs, modes,
 }) {
   if (candidates.length === 0) return null;
   if (!candidates.some(candidate => matchingGreen(candidate, project, key))) {
@@ -146,7 +184,7 @@ export function evaluateFenceScope({
   if (destination.state === 'absent') {
     return { answer: 'would-refuse', paths: [FENCE_SCOPE_TABLE], reason: 'table-absent' };
   }
-  const classified = paths.map(path => ({ path, cls: classifyFencePath(path, destination) }))
+  const classified = paths.map(path => ({ path, cls: classifyFencePath(path, destination, inputs, modes) }))
     .filter(row => row.cls);
   const judges = classified.filter(row => row.cls === 'J');
   if (judges.length) {
@@ -191,7 +229,7 @@ export function fenceScopeStep(project, reading) {
  * `range` is supplied by gate-runner's bounded, cached push-range reader.
  */
 export function fenceScopeShadow({
-  project, key, range, candidates, root, env = process.env, spawn,
+  project, key, range, candidates, root, env = process.env, spawn, inputs,
   resolveReader = deviceEprResolution,
 }) {
   if (fenceScopeMode(env) === 'off' || !Array.isArray(candidates) || candidates.length === 0) return null;
@@ -209,6 +247,6 @@ export function fenceScopeShadow({
     if (hasSubstrate) readerAdmitted = resolveReader({ env, warn: () => {} }).source === 'head';
   }
   return evaluateFenceScope({
-    project, key, paths: range?.files || [], candidates, destination, readerAdmitted,
+    project, key, paths: range?.files || [], candidates, destination, readerAdmitted, inputs, modes: range?.modes,
   });
 }

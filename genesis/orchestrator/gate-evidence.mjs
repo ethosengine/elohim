@@ -280,12 +280,13 @@ function recipeAt(project, root, commit, spawn) {
   return { path: 'justfile', blob: manifestBlob(root, commit, 'justfile', spawn) };
 }
 
-function stepSources(project, root, commit, spawn) {
+function stepInputs(project, root, commit, spawn) {
   try {
     const path = relative(root, resolve(root, project.manifestPath)).split('\\').join('/');
     const manifest = JSON.parse(gitRead(root, ['show', `${commit}:${path}`], spawn));
-    const sources = project.steps.flatMap(step => manifest.steps[step].inputs.sources);
-    return sources.every(source => typeof source === 'string') ? sources : null;
+    const steps = project.steps.map(step => manifest.steps[step].inputs);
+    const sources = steps.flatMap(inputs => inputs.sources);
+    return sources.every(source => typeof source === 'string') ? { sources, steps } : null;
   } catch {
     return null;
   }
@@ -562,7 +563,7 @@ export const GATE_EXHAUST = Object.freeze([
  * against the WORKING TREE. When these differ, a verdict must not be recorded against the
  * commit, and a hit for the commit says nothing about the bytes about to be gated.
  */
-export function dirtyPaths(project, { root, spawn = spawnSync, commit = 'HEAD', sources = stepSources(project, root, commit, spawn), recipePath = recipeAt(project, root, commit, spawn).path, reads = { scope: 'tree' } }) {
+export function dirtyPaths(project, { root, spawn = spawnSync, commit = 'HEAD', sources = stepInputs(project, root, commit, spawn)?.sources, recipePath = recipeAt(project, root, commit, spawn).path, reads = { scope: 'tree' } }) {
   if (!sources) return null;
   // A basename read (`**\/.epr-meta`) is a glob pathspec, so a NEW untracked match anywhere is dirt too.
   const pathspec = path => (isReadPattern(path) ? `:(glob)${path}` : path);
@@ -1403,7 +1404,8 @@ export function gateKeyMaterials(project, {
     for (const [piece, oid] of Object.entries({ recipeFile: recipe.blob, runner, dirTree })) {
       if (!oid) return { error: `unavailable (${piece} absent at ${String(commit).slice(0, 9)})` };
     }
-    const sources = gateOnly ? project.inputs.sources : stepSources(project, root, commit, spawn);
+    const declared = gateOnly ? null : stepInputs(project, root, commit, spawn);
+    const sources = gateOnly ? project.inputs.sources : declared?.sources ?? null;
     const tree = gitRead(root, ['rev-parse', `${commit}^{tree}`], spawn)?.trim() || null;
     if (!tree) return { error: `unavailable (read tree absent at ${String(commit).slice(0, 9)})` };
     // Finding 6: a gate that declares it reads this device's epr keys its head; a gate whose own
@@ -1426,7 +1428,7 @@ export function gateKeyMaterials(project, {
       shared.rustc.set(rustcCacheKey, rustcHash(project, root, env, cargoEnv, spawn, execution));
     }
     return {
-      nativeKey: native?.key, fp, blob, recipe, runner, compilerTools, dirTree, sources, tree,
+      nativeKey: native?.key, fp, blob, recipe, runner, compilerTools, dirTree, sources, tree, steps: declared?.steps,
       cargoConfig: manifestBlob(root, commit, '.cargo/config.toml', spawn),
       rustc: shared.rustc.get(rustcCacheKey),
       deviceEpr,
@@ -1536,7 +1538,7 @@ export function gateKeyMaterials(project, {
       closure: {
         project: project.name, key, material, britBin,
         fingerprints: suiteNamed ? [] : common.fp.fingerprints,
-        nativeKey: common.nativeKey, sources: common.sources, recipePath: common.recipe.path,
+        nativeKey: common.nativeKey, sources: common.sources, steps: common.steps, recipePath: common.recipe.path,
         reads, scope,
         ...(suite ? { suite: { inventory: suite.inventory, packages: suite.packages, node: suite.node,
           commit: suite.commit, matcher: suite.matcher } } : {}),
@@ -1594,6 +1596,10 @@ export function gateEvidence(project, { env = process.env, root, commit, cargoEn
     // What gate-inputs' shadow compares with: the brit that keyed this and the step fingerprints.
     britBin,
     fingerprints,
+    // Reuse the key's declarations in the shadow without changing the key material.
+    fenceInputs: suite || dirty?.length !== 0 || checkoutMismatch ? null : {
+      dir: project.dir, recipePath, reads, sources, steps: closure.steps, gate: project.inputs,
+    },
     rows: found.rows,
     unverifiable: found.unverifiable,
     misplaced: found.misplaced,
