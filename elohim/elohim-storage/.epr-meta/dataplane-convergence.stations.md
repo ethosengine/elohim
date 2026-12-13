@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: dataplane-convergence
-version: 3
+version: 4
 ---
 
 - **A4-declare-fanout** — retire the DECLARE_ONLY fan-out from the App pipeline; verifyProjectedHeads stays as the measurement
@@ -175,3 +175,25 @@ version: 3
 - **CF-T2** — **Task 2 deliverable: two peers holding the same notarized head with drifted blob pointers converge on one pointer after a sweep, with no head move and no per-host write; the final scenario's served-versus-declared assertion holds on both doorways.**
 
 - **CF-T3** — **Task 3 deliverable: scenario 2 asserts propagation-not-upload as an executable step, and the assertion fails if the landing EPR reached `elohim.host` by a direct per-host upload.**
+
+- **IR-G1** — #1 — Backend wiring: Phase 11 (already on dev at 1dc7ed385) @requires:harbor-registry @requires:alpha-cluster-6peer
+
+- **IR-G2** — #2 — HTTP /blob dual-format: Plan 2 (`2026-05-10-iroh-http-blob-graduation.md`) @requires:harbor-registry @requires:alpha-cluster-6peer
+
+- **IR-G3** — #3 — Seeder dual-write: Plan 3 (`2026-05-10-iroh-seeder-dual-write.md`) @requires:harbor-registry @requires:alpha-cluster-6peer
+
+- **IR-G6.1** — **Step 1: Add nightly stage to orchestrator** @requires:harbor-registry @requires:alpha-cluster-6peer
+
+- **IR-G6.2** — **Step 2: Define divergence criteria in runbook** @requires:harbor-registry @requires:alpha-cluster-6peer
+
+- **IR-G6.3** — **Step 3: Soak start commit** @requires:harbor-registry @requires:alpha-cluster-6peer
+
+- **IR-G6.4** — **Step 4: Track soak progress** @requires:harbor-registry @requires:alpha-cluster-6peer
+
+- **IR-G8.1** — **Step 1: Write the stress test** — mirror `tests/bench_blob_perf.rs` shape; iterate 10k times per transport; collect histogram; print sorted percentiles @requires:harbor-registry @requires:alpha-cluster-6peer
+
+- **IR-G8.2** — **Step 2: Run baseline on libp2p** — capture p50/p95/p99 numbers for comparison @requires:harbor-registry @requires:alpha-cluster-6peer
+
+- **IR-G8.3** — **Step 3: Run iroh stress** — assert p99(iroh) ≤ p99(libp2p) within 10% (loopback bench shows iroh wins p50 by 4×–290×; p99 should stay ≤ libp2p without much slack) @requires:harbor-registry @requires:alpha-cluster-6peer
+
+- **IR-G8.4** — **Step 4: Commit** with the result table embedded in the test as a doc comment @requires:harbor-registry @requires:alpha-cluster-6peer
