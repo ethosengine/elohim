@@ -1,0 +1,164 @@
+{
+  "_comment": [
+    "Station push-gate-pays-once/CD-always-run (design: genesis/docs/superpowers/specs/2026-11-23-change-detection-one-reading-design.md, section 3.2 and the CD-always-run note).",
+    "One row for every pre-push leg the hook names in GATE_READING_LEGS (.husky/pre-push.bash). A leg is one of three classes:",
+    "  path      — the hook runs it only when a changed path matches; `guard` is hook text that must stand within 150 lines before the leg's first reading call.",
+    "  selection — the hook runs it only when gate selection names a project; `guard` as for path.",
+    "  always    — no change test stands in front of it; it carries a written `reason`, an `owner` (habit:<id> of genesis/manifests/habits.yaml) and a `retire_when`.",
+    "A leg whose GATE_READING_LEGS policy is not `none` has a key, needs no reason, and its row here is retired.",
+    "always-run-legs.test.mjs fails for a leg with neither a key nor a row, for an always row missing any of the three, for a guard the hook no longer holds, and for a row naming no leg.",
+    "Gate projects are not legs here: each is selected (a change test) and is either keyed for reuse or withheld with a written reason in genesis/agentic/pool-policy.json gate_reuse (gate-reuse-coverage.test.mjs).",
+    "Steps inside a selected gate (the scoped rust-style comparison before reuse, and the shadows) follow gate selection; the pre-reuse comparison is station CD-rust-style-once's.",
+    "Placed here, not in pool-policy.json beside the withheld list as the design note says: pool-policy.json is a governance input of every gate, so a row change there re-keys them all. Who owns this registry is the design's open question 2; until the steward rules, each row's owner is the habit the leg serves.",
+    "Print the always-run list: node genesis/orchestrator/always-run-legs.mjs"
+  ],
+  "hook": ".husky/pre-push.bash",
+  "legs": {
+    "submodules": {
+      "class": "always",
+      "reason": "Its input is the checkout's submodule state, which no change test of the pushed range can see: an absent or unpinned attested submodule makes later gates read manifests the push does not carry (2026-10-27: refused at 104 s after eprfs had spent 5231 s). It is a git read of gitlinks and refuses before any gate starts.",
+      "owner": "habit:pin-attestation",
+      "retire_when": "when worktree preparation records a keyed submodule-state receipt for the checked-out commit and the hook reads that receipt instead of the gitlinks"
+    },
+    "security-paydown": {
+      "class": "always",
+      "reason": "It judges the pushed range against the device-local alert ledger (.claude/data/dependabot-findings.jsonl), which the range cannot show; it is offline Python, per eligible ref, and refuses only under SECURITY_PAYDOWN=strict.",
+      "owner": "habit:security-alerts-close-in-flight",
+      "retire_when": "when native epr flow sense owns the paydown judgement (the script's own retire line) and keys it on the range and the alert ledger"
+    },
+    "rust-style": {
+      "class": "path",
+      "guard": "if rust_style_range_untouched \"$STYLE_BASE\" \"$LOCAL_SHA\"; then"
+    },
+    "input-policy": {
+      "class": "always",
+      "reason": "One brit capability probe per push, written to a file every gate child reads instead of probing again; it decides nothing (GATE_INPUTS=shadow, no on) and saves more than it costs.",
+      "owner": "habit:push-gate-pays-once",
+      "retire_when": "when the input class is read from the keyed gate manifests with no capability probe, or when GATE_INPUTS has no reader left and the shadow is removed"
+    },
+    "fleet-roll": {
+      "class": "always",
+      "reason": "A seconds-cheap reading of each pushed ref's own range against CI's graph: a push to dev or main must not roll the fleet unasked, and a push that selects no gate project can still deploy, so it cannot sit behind selection.",
+      "owner": "habit:careless-reds-cost-seconds",
+      "retire_when": "when the orchestrator pipeline itself refuses an Edge deploy whose range carries no [edge:roll], so the hook check may move behind a build-manifest path selector"
+    },
+    "doc-cut": {
+      "class": "always",
+      "reason": "Reads each pushed range's documents against the destination; a documents-only push selects no gate project, so it cannot sit behind selection (five landings cut documents on 2026-11-21). It takes seconds.",
+      "owner": "habit:careless-reds-cost-seconds",
+      "retire_when": "when the hook runs it only when the pushed changed paths name a .md, .feature or .yaml document, making it a path leg"
+    },
+    "station-check": {
+      "class": "always",
+      "reason": "A push that changes only a stations file selects no gate project, so the check of a stations file's history cannot sit behind selection; it asks epr once and takes seconds.",
+      "owner": "habit:careless-reds-cost-seconds",
+      "retire_when": "when the hook runs it only when the pushed changed paths name a stations file or a habit atom, making it a path leg"
+    },
+    "station-tick": {
+      "class": "always",
+      "reason": "Warn-only: a ticked box with no fulfilment in this checkout's ledger is reported on any push, since a stations file selects no gate; GATE_STATION_TICK=off skips it.",
+      "owner": "habit:careless-reds-cost-seconds",
+      "retire_when": "when the hook runs it only when the pushed changed paths name a stations file or a plan, or when it becomes a refusal once records cross devices (station design 2026-12-10, section 14) and takes a selector with it"
+    },
+    "package-projections": {
+      "class": "path",
+      "guard": "if echo \"$CHANGED\" | grep -qE \"^\\.epr-meta/elohim/|^\\.claude/skills/"
+    },
+    "hook-boundary-tests": {
+      "class": "path",
+      "guard": "if echo \"$CHANGED\" | grep -qE \"^\\.claude/hooks/\"; then"
+    },
+    "habit-register": {
+      "class": "path",
+      "guard": "if echo \"$CHANGED\" | grep -qE \"\\.habit\\.md$|"
+    },
+    "agentic-library-harnesses": {
+      "class": "path",
+      "guard": "if echo \"$CHANGED\" | grep -qE \"^\\.claude/scripts/\"; then"
+    },
+    "ci-ignore": {
+      "class": "always",
+      "reason": "It is the filter every later change test reads: it decides which changed paths count as source, so only the change list itself can stand in front of it. One node start.",
+      "owner": "habit:push-gate-pays-once",
+      "retire_when": "when gate selection applies .ci-ignore inside its own reading of the change list, so the hook runs no separate filter"
+    },
+    "elohim-agent-test": {
+      "class": "path",
+      "guard": "printf '%s\\n' \"$CHANGED\" | grep -qE '^elohim/sdk/domains/elohim-agent/|"
+    },
+    "project-selection": {
+      "class": "always",
+      "reason": "It is the change test for every gate project: it reads the change list against the build manifests and the oracle, so a change test in front of it would be itself.",
+      "owner": "habit:push-gate-pays-once",
+      "retire_when": "when CD-reading gives this leg a key over the change list, manifests and oracle, and an unchanged key reuses its last selection"
+    },
+    "preflight": {
+      "class": "selection",
+      "guard": "if [ -n \"$PROJECTS\" ]; then"
+    },
+    "humans-presences": {
+      "class": "path",
+      "guard": "if echo \"$CHANGED\" | grep -qE \"genesis/data/humans/|genesis/data/presences/\"; then"
+    },
+    "cid-artifacts": {
+      "class": "path",
+      "guard": "if echo \"$CHANGED\" | grep -qE \"^genesis/docs/content/elohim-protocol/|^genesis/data/lamad/content/\"; then"
+    },
+    "device-archetypes": {
+      "class": "path",
+      "guard": "if echo \"$CHANGED\" | grep -qE \"genesis/data/devices/\"; then"
+    },
+    "deployments-conformance": {
+      "class": "path",
+      "guard": "if echo \"$CHANGED\" | grep -qE \"genesis/orchestrator/data/deployments\\.json|"
+    },
+    "runtime-manifest-pins": {
+      "class": "path",
+      "guard": "if [ -z \"$PUSH_IS_HANDOVER\" ] && echo \"$CHANGED\" | grep -qE \"$RUNTIME_PINS_PATHS\"; then"
+    },
+    "account-packages": {
+      "class": "path",
+      "guard": "if echo \"$CHANGED\" | grep -qE \"genesis/data/account-packages/|"
+    },
+    "ci-ignore-freshness": {
+      "class": "path",
+      "guard": "if echo \"$CHANGED\" | grep -qE \"(^|/)\\.epr-meta(/|$)|^\\.ci-ignore$\"; then"
+    },
+    "epr-meta-compose": {
+      "class": "always",
+      "reason": "The backstop for commits made with --no-verify: it evaluates the .epr-meta rules over the whole push range in pure Python (milliseconds), and any changed path can break a rule, so no path selector can stand in front of it.",
+      "owner": "habit:dev-system-equilibrium",
+      "retire_when": "when each commit in a pushed range carries a readable pre-commit compose verdict, so the leg runs only on commits without one"
+    },
+    "t2-receipt": {
+      "class": "always",
+      "reason": "The receipt script owns the policy and its own path test (SERVING_RE and DATAPLANE_RE in genesis/orchestrator/scripts/t2-receipt.sh); the hook hands it every push so a mandatory serving refusal is never lost to a hook selector that drifts from those expressions.",
+      "owner": "habit:push-delivers-within-budget",
+      "retire_when": "when the hook asks the script's own path test, read from the script, before invoking it, making it a path leg"
+    },
+    "sweettest": {
+      "class": "always",
+      "reason": "A decision over the selected set and the destination, not a check: it drops sweettest-check off pushes that do not name dev or main (SKIP_SWEETTEST, RUN_SWEETTEST). It costs a grep.",
+      "owner": "habit:push-gate-pays-once",
+      "retire_when": "when sweettest-check's destination tiering is declared on its gate project and applied by the runner, so the hook has no tiering leg"
+    },
+    "resource-check": {
+      "class": "selection",
+      "guard": "if [ -z \"$PROJECTS\" ]; then"
+    },
+    "epr-landing": {
+      "class": "selection",
+      "guard": "! echo \" $PROJECTS \" | grep -q \" eprfs \""
+    },
+    "brit-advisory": {
+      "class": "path",
+      "guard": "git diff --name-only \"$BRIT_BASE\" HEAD -- elohim/brit .brit"
+    },
+    "handover-record": {
+      "class": "always",
+      "reason": "A hand-over's only success is its record: it is written for every hand-over push once the seconds checks are green, whatever the push changed.",
+      "owner": "habit:devices-share-one-berth",
+      "retire_when": "when the native hand-over verb writes the record itself, or hand-overs are retired"
+    }
+  }
+}

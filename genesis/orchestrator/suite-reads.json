@@ -223,6 +223,7 @@
       {"file": "prepush-self.test.mjs", "reads": [".ci-ignore", ".husky/pre-push.bash", "genesis/orchestrator/push-changed-files.sh"]},
       {"file": "read-select-hook.test.mjs", "reads": [".husky/pre-push.bash", "genesis/orchestrator/push-changed-files.sh"]},
       {"file": "prepush-reading.test.mjs", "reads": [".husky/pre-push.bash"]},
+      {"file": "always-run-legs.test.mjs", "reads": [".husky/pre-push.bash", "genesis/manifests/habits.yaml"]},
       {"file": "handover-record.test.mjs", "reads": [".ci-ignore", "genesis/agentic/pool-policy.json"]},
       {"file": "suite-list.test.mjs", "reads": [".gitmodules"]},
       {"file": "suite-env.test.mjs", "reads": []}
