@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { loadGateRegistry } from './pipeline-registry.mjs';
-import { clearAdmitNote } from './gate-task.mjs';
+import { clearAdmitNote, prepareTask } from './gate-task.mjs';
 import { discoverManifests, loadManifests } from './manifest-utils.mjs';
 import {
   appendGateReadings,
@@ -3713,8 +3713,11 @@ test('a recipe that reads the head undeclared exits 1 with the cure and records 
 });
 
 test('GATE_ADMIT reaches the ark spawn alone: the direct run, its exit-75 fallback and the Task spec never see it', t => {
+  // runProject hands prepareTask no warn, so the once-per-process note for the unknown value would
+  // reach the real stderr of the gate running this suite: say it here, silently, first.
   clearAdmitNote();
   t.after(clearAdmitNote);
+  prepareTask({ name: 'fixture' }, { env: { GATE_ADMIT: 'on' }, evidence: { line: 'miss' }, warn: () => {} });
   // What ark is asked to key: the spec call and its request and material, with this run's scratch
   // (its fixture root, timestamped task directory and observation record) named alike.
   const specArgsOf = run => {
