@@ -258,7 +258,7 @@
     "copy-artifacts-target.test.mjs": "run by no gate (found by E11, green at 90ac778f9)",
     "deploy-intent-commit.test.mjs": "run by no gate (found by E11, green at 90ac778f9)",
     "non-dev-publishes-nothing.test.mjs": "run by no gate (found by E11, green at 90ac778f9)",
-    "pending-deploy.test.mjs": "run by no gate (found by E11); RED at 90ac778f9: the daily cron queues behind an active release instead of aborting it",
+    "pending-deploy.test.mjs": "run by no gate (found by E11); was RED at 90ac778f9 on a cron literal the Jenkinsfile later made a dev-only ternary; assertion corrected 2026-12-13, 29 of 29",
     "prepush-notes-skip.test.mjs": "run by no gate (found by E11); RED at 90ac778f9: notes_ref_is_skipped_and_branch_ref_still_gated_by_the_pushed_ref_loop",
     "worktree-prep.test.mjs": "run by no gate (found by E11, green at 90ac778f9)"
   }

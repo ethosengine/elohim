@@ -535,7 +535,9 @@ describe('orchestrator Jenkinsfile wiring', () => {
   });
 
   test('the daily cron queues behind an active release instead of aborting it', () => {
-    assert.match(jf, /cron\('0 9 \* \* \*'\)/);
+    // The cron is declared for dev alone since the ternary at the triggers block; a PR or another
+    // branch gets the empty schedule.
+    assert.match(jf, /cron\(!env\.CHANGE_ID && env\.BRANCH_NAME == 'dev' \? '0 9 \* \* \*' : ''\)/);
     assert.match(jf, /disableConcurrentBuilds\(\)/);
     assert.doesNotMatch(jf, /disableConcurrentBuilds\(abortPrevious:\s*true\)/);
     assert.match(jf, /milestone\(ordinal: 1, label: 'Build Started'\)/);
