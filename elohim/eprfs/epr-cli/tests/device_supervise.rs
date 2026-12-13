@@ -3221,3 +3221,46 @@ fn a_landing_restart_drops_an_earlier_decline_and_says_so() {
         "the restarted ark runs with enforcement on"
     );
 }
+
+/// P: the switches reach ark only as this start's own arguments. Supervise run with
+/// `EPR_ARK_SCOPE=off` and `ARK_ENFORCEMENT=off` in its environment (a real process, never an
+/// in-process `set_var`) declines neither: the record carries no decline, and ark's own
+/// environment carries neither switch.
+#[test]
+fn switches_in_supervises_environment_decline_nothing() {
+    let Some(fx) = fixture() else { return };
+    fx.ok(&[
+        "device",
+        "run",
+        "epr",
+        "--ready-line",
+        READY,
+        "--",
+        "-c",
+        &script("p"),
+    ]);
+    let started = fx.epr_with(
+        &["device", "supervise"],
+        &[
+            ("EPR_ARK_SCOPE", OsStr::new("off")),
+            ("ARK_ENFORCEMENT", OsStr::new("off")),
+        ],
+    );
+    assert!(started.status.success(), "{}", stderr(&started));
+    let record: Value =
+        serde_json::from_slice(&fs::read(fx.data_root().join("supervise.json")).unwrap()).unwrap();
+    assert!(record.get("declinedEnforcement").is_none(), "{record}");
+    assert!(record.get("declinedScope").is_none(), "{record}");
+    let pid = record["pid"].as_u64().unwrap();
+    let environ = fs::read(format!("/proc/{pid}/environ")).unwrap();
+    for switch in [&b"ARK_ENFORCEMENT="[..], &b"EPR_ARK_SCOPE="[..]] {
+        assert!(
+            !environ.split(|b| *b == 0).any(|kv| kv.starts_with(switch)),
+            "ark inherited {}",
+            String::from_utf8_lossy(switch)
+        );
+    }
+    assert!(fx
+        .ok(&["device", "supervise", "--stop"])
+        .contains("stopped"));
+}
