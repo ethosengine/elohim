@@ -26,7 +26,7 @@ const FABRIC_SPEC: &str =
 
 #[test]
 fn cite_fingerprints_match_the_rust_body_encoder() {
-    // The spec and the seven cite targets its frontmatter names; a new cite must be declared.
+    // The spec and its direct cite targets. Declare each new target here.
     // gate-reads: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md
     // gate-reads: genesis/docs/superpowers/specs/2026-07-10-epr-meta-native-capability-dogfood-and-graph-design.md
     // gate-reads: genesis/docs/content/elohim-protocol/architecture/2026-05-24-records-lifecycle-design.md
@@ -35,6 +35,8 @@ fn cite_fingerprints_match_the_rust_body_encoder() {
     // gate-reads: genesis/docs/superpowers/plans/2026-06-08-epr-acquisition-slice2a-rea-rails-plan.md
     // gate-reads: genesis/docs/superpowers/specs/2026-07-12-epr-meta-kinship-lineage-reconciliation-design.md
     // gate-reads: genesis/docs/superpowers/specs/2026-07-02-epr-meta-policy-registry-measure-design.md
+    // gate-reads: genesis/docs/superpowers/specs/2026-12-10-station-is-a-stage-of-its-habits-process-design.md
+    // gate-reads: genesis/docs/superpowers/specs/2026-12-12-backlog-items-as-intents-design.md
     let root = repo_root();
     let spec_path = root.join(FABRIC_SPEC);
     let text = std::fs::read_to_string(&spec_path).expect("fabric spec is present");
