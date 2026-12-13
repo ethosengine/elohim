@@ -2651,26 +2651,51 @@ fn stop_wait(grace_ms: u64) -> Duration {
 /// record and a child's mistake; it is not a security boundary (whoever can write
 /// `supervise.json` can already stop ark).
 fn stop_ark(data_root: &Path, started: &Started) -> Outcome<()> {
+    stop_ark_by(data_root, started, open_pidfd, &mut |line| say!("{line}"))
+}
+
+/// `pidfd_open(pid, 0)`, owned.
+fn open_pidfd(pid: libc::pid_t) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    // SAFETY: plain integers; a pidfd names one process for as long as it is held.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let fd = i32::try_from(fd).map_err(std::io::Error::other)?;
+    // SAFETY: `fd` was just returned by pidfd_open and is owned here alone.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+}
+
+/// [`stop_ark`] with the pidfd open given (`open`, so a test can make it fail) and each line it
+/// says handed to `note`.
+fn stop_ark_by(
+    data_root: &Path,
+    started: &Started,
+    open: fn(libc::pid_t) -> std::io::Result<std::os::fd::OwnedFd>,
+    note: &mut dyn FnMut(&str),
+) -> Outcome<()> {
     let grace = fs::read_to_string(data_root.join("manifest.json"))
         .ok()
         .and_then(|text| RuntimeManifest::from_json(&text).ok())
         .map_or(20_000, |m| longest_grace(&m));
     let wait = stop_wait(grace);
     let pid = libc::pid_t::try_from(started.pid).map_err(|e| e.to_string())?;
-    use std::os::fd::{AsRawFd, FromRawFd};
-    // SAFETY: plain integers; a pidfd names one process for as long as it is held, so the
-    // checks below are about the process the signal reaches.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    if fd < 0 {
-        let error = std::io::Error::last_os_error();
-        if error.raw_os_error() == Some(libc::ESRCH) {
-            return Ok(());
+    use std::os::fd::AsRawFd;
+    // A pidfd names one process for as long as it is held, so the checks below are about the
+    // process the signal reaches.
+    // V: where no pidfd can be had (ENOSYS: an older kernel; EPERM: a seccomp or LSM policy),
+    // the same proofs run and the signal goes by pid, said once. Between the proofs and a kill
+    // by pid the pid could in principle be recycled; the start tick is read again right before
+    // the kill to keep that window as small as a pid allows.
+    let fd = match open(pid) {
+        Ok(fd) => Ok(fd),
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(()),
+        Err(error) if matches!(error.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) => {
+            Err(error)
         }
-        return Err(format!("opening ark pid {}: {error}", started.pid));
-    }
-    let fd = i32::try_from(fd).map_err(|e| e.to_string())?;
-    // SAFETY: `fd` was just returned by pidfd_open and is owned here alone.
-    let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+        Err(error) => return Err(format!("opening ark pid {}: {error}", started.pid)),
+    };
     if !is_same_process(started.pid, started.start_ticks) {
         // Gone (or recycled) since the record was read: nothing of ours to stop.
         return Ok(());
@@ -2682,15 +2707,27 @@ fn stop_ark(data_root: &Path, started: &Started) -> Outcome<()> {
             &what_runs(started.pid),
         ));
     }
-    // SAFETY: a valid pidfd, a signal number, and no siginfo.
-    let sent = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            fd.as_raw_fd(),
-            libc::SIGTERM,
-            std::ptr::null::<libc::siginfo_t>(),
-            0,
-        )
+    let sent = match &fd {
+        // SAFETY: a valid pidfd, a signal number, and no siginfo.
+        Ok(fd) => unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                fd.as_raw_fd(),
+                libc::SIGTERM,
+                std::ptr::null::<libc::siginfo_t>(),
+                0,
+            )
+        },
+        Err(_) if !is_same_process(started.pid, started.start_ticks) => return Ok(()),
+        Err(error) => {
+            note(&format!(
+                "device ark: no pidfd could be had for ark pid {} ({error}); the stop signal \
+                 went by pid, after the same proofs (start tick, executable, arguments)",
+                started.pid
+            ));
+            // SAFETY: a pid just proven to be this ark at its recorded start tick, and a signal.
+            libc::c_long::from(unsafe { libc::kill(pid, libc::SIGTERM) })
+        }
     };
     if sent != 0 {
         let error = std::io::Error::last_os_error();
@@ -4646,6 +4683,72 @@ mod tests {
         assert_eq!((chosen, said), (named, None));
         // The hand path is unchanged: a child naming ARK_BIN is refused.
         assert!(refuse_from_under_ark(below.path(), &ark, Decline::default(), true).is_err());
+    }
+
+    /// V: where `pidfd_open` fails with ENOSYS or EPERM, the stop runs the same proofs, signals
+    /// by pid and says so once; a record naming another process is still refused unsignalled.
+    #[test]
+    fn a_stop_without_a_pidfd_proves_the_same_and_signals_by_pid() {
+        fn no_pidfd(_: libc::pid_t) -> std::io::Result<std::os::fd::OwnedFd> {
+            Err(std::io::Error::from_raw_os_error(libc::ENOSYS))
+        }
+        fn not_permitted(_: libc::pid_t) -> std::io::Result<std::os::fd::OwnedFd> {
+            Err(std::io::Error::from_raw_os_error(libc::EPERM))
+        }
+        let fixture = fixture(RECORDING_ARK);
+        let started = start_ark_in(
+            &mut Vec::new(),
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &fixture.ark,
+            StartPlan {
+                scope: Err("declined by the test".to_owned()),
+                decline: Decline::default(),
+            },
+            false,
+        )
+        .unwrap();
+        // A record naming another binary is refused with no pidfd too, and nothing is signalled.
+        let elsewhere = fixture.data_root.join("other-ark");
+        fs::copy("/bin/sh", &elsewhere).unwrap();
+        let mislabelled = Started {
+            ark: elsewhere.clone(),
+            exe: Some(elsewhere),
+            ..started.clone()
+        };
+        let mut said = Vec::new();
+        let refused = stop_ark_by(&fixture.data_root, &mislabelled, not_permitted, &mut |l| {
+            said.push(l.to_owned())
+        });
+        let mut stopped_said = Vec::new();
+        let stopped = stop_ark_by(&fixture.data_root, &started, no_pidfd, &mut |l| {
+            stopped_said.push(l.to_owned())
+        });
+        if stopped.is_err() {
+            let _ = Command::new("kill").arg(started.pid.to_string()).status();
+        }
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|e| e.contains("nothing was signalled")),
+            "{refused:?}"
+        );
+        assert!(said.is_empty(), "{said:?}");
+        stopped.unwrap();
+        assert!(
+            fixture.data_root.join("stopped").exists(),
+            "no SIGTERM reached the ark"
+        );
+        assert_eq!(
+            stopped_said,
+            [format!(
+                "device ark: no pidfd could be had for ark pid {} ({}); the stop signal went \
+                 by pid, after the same proofs (start tick, executable, arguments)",
+                started.pid,
+                std::io::Error::from_raw_os_error(libc::ENOSYS)
+            )]
+        );
     }
 
     #[test]
