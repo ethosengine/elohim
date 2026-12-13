@@ -4355,7 +4355,9 @@ fn a_deferral_from_a_bounded_childs_leaf_is_carried_and_a_new_ark_comes_up() {
 /// the unbounded declared child `lander`, which ark's stop would take with it) after the head
 /// moved. It is carried before anything stops (`hand_carry`): its own `carried` row names a user
 /// unit named after it, the unit waits for it to exit, restarts ark onto the head, and writes its
-/// own `ready` row under that name; a new ark is up.
+/// own `ready` row under that name; a new ark is up. AS: that `ready` means what a landing's
+/// does: every declared child of the new ark became ready, with the seconds it took, so the
+/// status read the moment the row is seen already shows each of the three ready.
 #[test]
 fn a_hand_supervise_from_a_grandchild_of_ark_is_carried_and_a_new_ark_comes_up() {
     if let Some(why) = carry_unreachable() {
@@ -4477,6 +4479,17 @@ fn a_hand_supervise_from_a_grandchild_of_ark_is_carried_and_a_new_ark_comes_up()
         "{said}"
     );
     assert_eq!(last["outcome"], "ready", "the unit's own row: {last}");
+    let at_row = fx.status();
+    let children = at_row["processes"].as_array().cloned().unwrap_or_default();
+    assert!(
+        at_row["running"] == true
+            && at_row["manifestCid"] == json!(head)
+            && children.len() == 3
+            && children.iter().all(|p| p["ready"] == true),
+        "the unit's ready row was written before every child of the new ark was ready: \
+         {last}\nstatus then: {at_row}"
+    );
+    assert!(last["seconds"].is_u64(), "{last}");
     let now = wait_for("the new ark on the moved head", || {
         let status = fx.status();
         (status["running"] == true && status["manifestCid"] == json!(head)).then_some(status)

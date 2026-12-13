@@ -496,6 +496,7 @@ fn carried_hand(
     receipt::as_unit(&unit);
     let before = running(data_root).ok().flatten().map(|started| started.pid);
     let mut stopped = StopRecord::default();
+    let mut judged: Option<RuntimeManifest> = None;
     let result = (|| {
         wait_for_asker(asker, asker_ticks, DEFERRED_WAIT)?;
         let turn = RestartTurn::take(data_root)?;
@@ -525,7 +526,7 @@ fn carried_hand(
             return Err(line);
         }
         let berth = lease_tool(checkout);
-        supervise_recorded(
+        let supervised = supervise_recorded(
             data_root,
             opts.root.as_deref(),
             &head,
@@ -536,13 +537,33 @@ fn carried_hand(
             trigger,
             Some(turn),
             &mut stopped,
-        )
+        );
+        judged = Some(head);
+        supervised
     })();
     if !receipt::unit_wrote(data_root, &unit) {
-        let now = running(data_root).ok().flatten().map(|started| started.pid);
-        let (outcome, reason) = carried_outcome(&result, before, now, &stopped, &is_same_process);
+        let now = running(data_root).ok().flatten();
+        let pid = now.as_ref().map(|started| started.pid);
+        let (mut outcome, mut reason) =
+            carried_outcome(&result, before, pid, &stopped, &is_same_process);
+        let mut seconds = 0;
+        // AS: `ready` means what a landing's does: every child the head declares became ready
+        // under the landing's own budgets, with the seconds it took; else `not-ready`, why.
+        if let (true, Some(now), Some(head)) = (outcome == "ready", &now, &judged) {
+            match wait_children(data_root, head, now, None) {
+                Ok(took) => seconds = whole_seconds(took),
+                Err((took, why)) => {
+                    say!(
+                        "device ark: not ready after {} s ({why}); the device is degraded; \
+                         cure: epr device supervise --status",
+                        whole_seconds(took)
+                    );
+                    (outcome, reason, seconds) = ("not-ready", Some(why), whole_seconds(took));
+                }
+            }
+        }
         receipt::Row::new(trigger, None, opts.expect_head.clone())
-            .record(data_root, outcome, reason, 0);
+            .record(data_root, outcome, reason, seconds);
     }
     result
 }
@@ -2539,10 +2560,21 @@ fn wait_landed(
     started: &Started,
     tool: &str,
 ) -> Result<Duration, (Duration, String)> {
+    wait_children(data_root, head, started, Some(tool))
+}
+
+/// [`wait_landed`] for the children on `only`'s channel when given, else (AS, a carried hand
+/// restart, which lands no tool) for every child `head` declares, under the same budgets.
+fn wait_children(
+    data_root: &Path,
+    head: &RuntimeManifest,
+    started: &Started,
+    only: Option<&str>,
+) -> Result<Duration, (Duration, String)> {
     let children: Vec<&ark_core::ChildSpec> = head
         .processes
         .iter()
-        .filter(|p| channel_tool(&p.artifact) == Some(tool))
+        .filter(|p| only.is_none_or(|tool| channel_tool(&p.artifact) == Some(tool)))
         .collect();
     let millis = |duration: Duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
     let budget = |child: &ark_core::ChildSpec| {
