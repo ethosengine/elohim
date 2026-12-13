@@ -748,6 +748,18 @@ impl Holder {
 
     /// `epr peer serve <tail…>` with working directory `dir`.
     fn start_in(fx: &Fixture, dir: &Path, tail: &[String]) -> Option<Holder> {
+        Holder::start_answering(fx, dir, tail, "lambda *_: sys.exit(0)")
+    }
+
+    /// AM: a holder that ignores SIGINT and keeps the lock, so a handover's wait runs out after
+    /// its interrupt was sent.
+    fn start_deaf(fx: &Fixture, root: &Path) -> Option<Holder> {
+        let tail = ["--root".to_owned(), root.display().to_string()];
+        Holder::start_answering(fx, &fx.base.join("holder"), &tail, "signal.SIG_IGN")
+    }
+
+    /// `epr peer serve <tail…>` whose SIGINT handler is `on_int` (a Python expression).
+    fn start_answering(fx: &Fixture, dir: &Path, tail: &[String], on_int: &str) -> Option<Holder> {
         let python = python3()?;
         let dir = dir.to_owned();
         fs::create_dir_all(&dir).unwrap();
@@ -756,15 +768,17 @@ impl Holder {
         symlink(python, &link).unwrap();
         fs::write(
             dir.join("peer"),
-            "import fcntl, os, signal, sys, time\n\
-             path = os.path.join(os.environ['XDG_CONFIG_HOME'], 'epr', 'peer', 'serve.lock')\n\
-             os.makedirs(os.path.dirname(path), exist_ok=True)\n\
-             lock = open(path, 'a')\n\
-             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n\
-             signal.signal(signal.SIGINT, lambda *_: sys.exit(0))\n\
-             signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))\n\
-             print('held', flush=True)\n\
-             while True:\n    time.sleep(0.1)\n",
+            format!(
+                "import fcntl, os, signal, sys, time\n\
+                 path = os.path.join(os.environ['XDG_CONFIG_HOME'], 'epr', 'peer', 'serve.lock')\n\
+                 os.makedirs(os.path.dirname(path), exist_ok=True)\n\
+                 lock = open(path, 'a')\n\
+                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n\
+                 signal.signal(signal.SIGINT, {on_int})\n\
+                 signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))\n\
+                 print('held', flush=True)\n\
+                 while True:\n    time.sleep(0.1)\n"
+            ),
         )
         .unwrap();
         let mut child = Command::new(&link)
@@ -1037,6 +1051,52 @@ fn handover_interrupts_the_unowned_daemon_and_ark_starts_the_declared_one() {
     assert!(
         !seen.lines().any(|l| l.starts_with("BIN_STORE=")),
         "ark's scrub keeps undeclared keys out: {seen}"
+    );
+}
+
+/// AM 2, 3: a carried `--handover` unit that interrupted the unowned daemon and then failed
+/// (the daemon here ignores SIGINT and keeps the lock past its wait) writes `failed`, naming the
+/// SIGINT and that the daemon still runs. Before, with no ark signalled, it wrote `refused`
+/// ("nothing was stopped") although it had interrupted what served the device.
+#[test]
+fn a_carried_handover_that_interrupted_the_daemon_is_never_refused() {
+    let Some(fx) = fixture() else {
+        eprintln!(
+            "a_carried_handover_that_interrupted_the_daemon_is_never_refused: SKIPPED, no built ark"
+        );
+        return;
+    };
+    let config = fx.base.join("config");
+    let xdg = format!("XDG_CONFIG_HOME={}", config.display());
+    declare_peer(&fx, &[&xdg]);
+    let Some(mut holder) = Holder::start_deaf(&fx, &fx.repo) else {
+        return;
+    };
+    fx.lease(holder.pid());
+    let mut args = carried_args(&fx, &fx.head(), "hand");
+    args.push("--handover".into());
+    let unit = exited_asker_unit(&args);
+    let output = fx.epr_with(
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        &[(REAL_PROC.0, OsStr::new(REAL_PROC.1))],
+    );
+    let said = text(&output);
+    assert!(
+        said.contains(&format!("SIGINT to epr peer serve pid {}", holder.pid())),
+        "{said}"
+    );
+    assert!(!output.status.success(), "{said}");
+    assert!(holder.running(), "the daemon ignored SIGINT: {said}");
+    let row = rows(&fx).pop().expect("the unit's own row");
+    assert_eq!(row["unit"], unit.trim_end_matches(".service"), "{row}");
+    assert_eq!(row["outcome"], "failed", "{row}");
+    let reason = row["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains(&format!(
+            "epr peer serve pid {} was interrupted (SIGINT) and still runs",
+            holder.pid()
+        )),
+        "{row}"
     );
 }
 

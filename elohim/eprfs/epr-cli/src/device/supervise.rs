@@ -381,7 +381,7 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         }
         match running(&data_root)? {
             Some(started) => {
-                stop_ark(&data_root, &started)?;
+                stop_ark(&data_root, &started, &mut StopRecord::default())?;
                 say!(
                     "device ark: stopped pid {} (manifest {})",
                     started.pid,
@@ -402,6 +402,7 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         Some(opts.decline),
         "hand",
         None,
+        &mut StopRecord::default(),
     )
 }
 
@@ -486,6 +487,7 @@ fn carried_hand(
     let unit = restart_unit_name(asker, asker_ticks);
     receipt::as_unit(&unit);
     let before = running(data_root).ok().flatten().map(|started| started.pid);
+    let mut stopped = StopRecord::default();
     let result = (|| {
         wait_for_asker(asker, asker_ticks, DEFERRED_WAIT)?;
         let turn = RestartTurn::take(data_root)?;
@@ -524,44 +526,78 @@ fn carried_hand(
             None,
             trigger,
             Some(turn),
+            &mut stopped,
         )
     })();
     if !receipt::unit_wrote(data_root, &unit) {
         let now = running(data_root).ok().flatten().map(|started| started.pid);
-        let (outcome, reason) = carried_outcome(&result, before, now, stop_sent());
+        let (outcome, reason) = carried_outcome(&result, before, now, &stopped, &is_same_process);
         receipt::Row::new(trigger, None, opts.expect_head.clone())
             .record(data_root, outcome, reason, 0);
     }
     result
 }
 
-/// AH 1: whether this process sent ark a stop signal, as the supervise path reports it.
+/// AM: one signal a restart path sent, with the process it reached (pid and start tick).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StopSent {
-    /// Nothing was signalled.
-    Nothing,
-    /// A stop signal reached ark pid `pid`.
-    Signalled { pid: u32 },
+pub(crate) enum Signalled {
+    /// SIGTERM to this data root's ark ([`stop_ark`]).
+    Ark { pid: u32, start_ticks: u64 },
+    /// SIGINT to an `epr peer serve` this ark did not start, in a handover ([`hand_over`]).
+    PeerServe { pid: u32, start_ticks: u64 },
 }
 
-/// The pid this process last sent a stop signal to; 0 for none.
-static SIGNALLED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// AM: every signal a restart path sent. It travels with the call: the caller passes one down
+/// and reads it after, so nothing is kept in process-wide state and nothing outlives the call.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StopRecord(Vec<Signalled>);
 
-/// AH 1: what [`stop_ark`] sent in this process.
-fn stop_sent() -> StopSent {
-    match SIGNALLED.load(std::sync::atomic::Ordering::Relaxed) {
-        0 => StopSent::Nothing,
-        pid => StopSent::Signalled { pid },
+impl StopRecord {
+    fn sent(&mut self, signalled: Signalled) {
+        self.0.push(signalled);
+    }
+
+    /// Nothing was signalled: only then may a failure be written `refused`.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// One clause per signal, saying whether its process still runs (`runs` is given the pid
+    /// and start tick, so a recycled pid reads as gone).
+    fn said(&self, runs: &dyn Fn(u32, u64) -> bool) -> Vec<String> {
+        let state = |pid, ticks| {
+            if runs(pid, ticks) {
+                "still runs"
+            } else {
+                "is gone"
+            }
+        };
+        self.0
+            .iter()
+            .map(|signalled| match *signalled {
+                Signalled::Ark { pid, start_ticks } => {
+                    format!(
+                        "ark pid {pid} was signalled and {}",
+                        state(pid, start_ticks)
+                    )
+                }
+                Signalled::PeerServe { pid, start_ticks } => format!(
+                    "epr peer serve pid {pid} was interrupted (SIGINT) and {}",
+                    state(pid, start_ticks)
+                ),
+            })
+            .collect()
     }
 }
 
 /// AA: what a carried `device supervise` that wrote no row of its own did, from its result,
-/// the ark pid before and after it, and whether it sent a stop (AH).
+/// the ark pid before and after it, and every signal it sent (AM).
 fn carried_outcome(
     supervised: &Outcome<ExitCode>,
     before: Option<u32>,
     now: Option<u32>,
-    stop: StopSent,
+    stopped: &StopRecord,
+    runs: &dyn Fn(u32, u64) -> bool,
 ) -> (&'static str, Option<String>) {
     match (supervised, now) {
         (Ok(_), Some(pid)) if before == Some(pid) => (
@@ -576,22 +612,25 @@ fn carried_outcome(
             Some("the head declares no process; ark stopped".into()),
         ),
         (Err(error), now) => {
-            // AH: refused means nothing was stopped and the ark this unit found still runs (or
-            // none ran); a stop sent, or a different ark running now, is failed and says which.
-            let mut said = Vec::new();
-            if let StopSent::Signalled { pid } = stop {
-                let state = if now == Some(pid) {
-                    "still runs"
-                } else {
-                    "is gone"
-                };
-                said.push(format!("ark pid {pid} was signalled and {state}"));
+            // AH, AM: refused means nothing was signalled and the ark this unit found still runs
+            // (or none ran); any signal sent, or a different ark running now, is failed and says
+            // what was signalled and whether each still runs.
+            let other = now.filter(|now| Some(*now) != before);
+            if stopped.is_empty() && other.is_none() {
+                return ("refused", Some(error.clone()));
             }
-            if let Some(other) = now.filter(|now| Some(*now) != before) {
+            // A clause the error already says (the stop's own bound line names its pid) is not
+            // said twice.
+            let mut said: Vec<String> = stopped
+                .said(runs)
+                .into_iter()
+                .filter(|clause| !error.contains(clause.as_str()))
+                .collect();
+            if let Some(other) = other {
                 said.push(format!("a different ark, pid {other}, runs now"));
             }
             if said.is_empty() {
-                ("refused", Some(error.clone()))
+                ("failed", Some(error.clone()))
             } else {
                 ("failed", Some(format!("{error}; {}", said.join("; "))))
             }
@@ -641,7 +680,12 @@ pub(super) fn usage() -> &'static str {
 
 /// `decline` is the hand invocation's explicit request (`Some`), which restarts a current ark
 /// started with a different decline; an automatic supervise passes `None` and never restarts an
-/// ark only to drop its decline.
+/// ark only to drop its decline. `stopped` receives every signal it sends (AM).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "AM: the stop record is written into a value the caller passes down, never kept in \
+              process-wide state; the other arguments are the supervise call's own"
+)]
 fn supervise(
     data_root: &Path,
     root: Option<&Path>,
@@ -650,6 +694,7 @@ fn supervise(
     handover: bool,
     decline: Option<Decline>,
     trigger: &str,
+    stopped: &mut StopRecord,
 ) -> Outcome<ExitCode> {
     let head_cid = head.cid().map_err(|e| e.to_string())?;
     let started = running(data_root)?;
@@ -753,7 +798,7 @@ fn supervise(
     }
     if head.processes.is_empty() {
         if let Some(started) = &started {
-            stop_ark(data_root, started)?;
+            stop_ark(data_root, started, stopped)?;
             release_lease(berth);
             say!(
                 "device ark: the head {head_cid} declares no process; stopped pid {}",
@@ -779,7 +824,7 @@ fn supervise(
         // The holder goes first: a handover that times out leaves this device's own ark as
         // it was, never stopped for a daemon that would not stop.
         if let Some(holder) = &holder {
-            hand_over(holder)?;
+            hand_over(holder, stopped)?;
         }
         let interrupted = |error: String| match &holder {
             Some(holder) => format!(
@@ -808,7 +853,7 @@ fn supervise(
                     started.manifest_cid
                 );
             }
-            stop_ark(data_root, started).map_err(interrupted)?;
+            stop_ark(data_root, started, stopped).map_err(interrupted)?;
         }
         start_ark(
             &mut Said,
@@ -1130,8 +1175,17 @@ fn handover_wait(grace_ms: u64) -> Duration {
 }
 
 /// SIGINT to the one confirmed holder, then wait for the kernel to release its lock. Never
-/// escalates: a daemon that keeps the lock past its wait is reported, still draining.
-fn hand_over(holder: &Holder) -> Outcome<()> {
+/// escalates: a daemon that keeps the lock past its wait is reported, still draining. The
+/// SIGINT, once it reached the holder, is written into `stopped` (AM).
+fn hand_over(holder: &Holder, stopped: &mut StopRecord) -> Outcome<()> {
+    hand_over_by(holder, super::arrival::serve_lock_probe, stopped)
+}
+
+/// The serve-lock probe [`hand_over`] reads: the lock's path, and whether it is held.
+type LockProbe = fn() -> Result<(PathBuf, bool), String>;
+
+/// [`hand_over`] with the lock probe given, so a test never reads this device's own lock.
+fn hand_over_by(holder: &Holder, probe: LockProbe, stopped: &mut StopRecord) -> Outcome<()> {
     if is_same_process(holder.pid, holder.start_ticks) {
         let pid = libc::pid_t::try_from(holder.pid).map_err(|e| e.to_string())?;
         say!(
@@ -1145,12 +1199,17 @@ fn hand_over(holder: &Holder) -> Outcome<()> {
             if error.raw_os_error() != Some(libc::ESRCH) {
                 return Err(format!("signalling pid {}: {error}", holder.pid));
             }
+        } else {
+            stopped.sent(Signalled::PeerServe {
+                pid: holder.pid,
+                start_ticks: holder.start_ticks,
+            });
         }
     }
     // A deadline no clock can hold must never panic the supervisor (as in `stop_ark`).
     let deadline = Instant::now().checked_add(holder.wait);
     loop {
-        match super::arrival::serve_lock_probe() {
+        match probe() {
             Ok((_, false)) => return Ok(()),
             // Released, and already taken by the declared peer this ark was holding back.
             Ok((_, true))
@@ -1313,6 +1372,7 @@ pub(crate) fn after_landing(checkout: &Path) -> Outcome<()> {
         None,
         "arrival",
         None,
+        &mut StopRecord::default(),
     )
     .map(|_| ())
 }
@@ -1337,6 +1397,7 @@ fn supervise_recorded(
     decline: Option<Decline>,
     trigger: &str,
     held: Option<RestartTurn>,
+    stopped: &mut StopRecord,
 ) -> Outcome<ExitCode> {
     let before = running(data_root)?;
     let stale = before
@@ -1360,7 +1421,9 @@ fn supervise_recorded(
         (None, Some(_)) => Some(RestartTurn::take(data_root)?),
         (None, None) => None,
     };
-    let supervised = supervise(data_root, root, head, berth, handover, decline, trigger);
+    let supervised = supervise(
+        data_root, root, head, berth, handover, decline, trigger, stopped,
+    );
     drop(turn);
     let (Some(before), Some(stale)) = (before, stale) else {
         return supervised;
@@ -1809,7 +1872,9 @@ pub(crate) fn after_landed(
     };
     // The scope, probe included, is decided before the stop.
     let plan = plan_start(&Host::here(), &data_root, Decline::default());
-    if let Err(error) = stop_ark(&data_root, &started) {
+    // AL 4: a landing writes `failed` from the stop on; the stop's own error names the pid it
+    // signalled and that it still runs.
+    if let Err(error) = stop_ark(&data_root, &started, &mut StopRecord::default()) {
         return failed(error);
     }
     let restarted = match start_ark(
@@ -3478,15 +3543,22 @@ fn longest_grace(manifest: &RuntimeManifest) -> u64 {
         .unwrap_or(0)
 }
 
-/// How long a stop waits for ark: the longest declared grace (clamped to [`MAX_STOP_GRACE`]),
-/// plus [`STOP_MARGIN`].
+/// AL 3: how long a stop that reached ark is waited out, at most: a constant, never a value read
+/// from a file a child can write. Once ark is signalled, finishing is the only way the device has
+/// an ark again, so the restarter waits for it to be gone up to here, and starts the new one then.
+const STOP_BOUND: Duration = Duration::from_secs(MAX_STOP_GRACE.as_secs() + STOP_MARGIN.as_secs());
+
+/// The estimate of a stop: the longest declared grace (clamped to [`MAX_STOP_GRACE`]), plus
+/// [`STOP_MARGIN`]. Past it a stop says it is still waiting; it never ends the wait
+/// ([`STOP_BOUND`] does).
 fn stop_wait(grace_ms: u64) -> Duration {
     Duration::from_millis(grace_ms).min(MAX_STOP_GRACE) + STOP_MARGIN
 }
 
-/// Stop the ark `started` records: SIGTERM, then wait out the longest declared grace
-/// ([`stop_wait`]). It never escalates: an ark that will not stop is reported, because killing
-/// it would orphan the children it is still stopping. (`scope::stop_started`, which stops a fresh
+/// Stop the ark `started` records: SIGTERM, then wait for it to be gone, up to [`STOP_BOUND`],
+/// saying past the declared estimate ([`stop_wait`]) that it is still waiting. It never
+/// escalates: an ark that will not stop is reported, because killing it would orphan the
+/// children it is still stopping. The SIGTERM, once sent, is written into `stopped` (AM). (`scope::stop_started`, which stops a fresh
 /// spawn that is not yet an ark, does escalate to its process group.)
 ///
 /// The signal goes only to a pid proven to be this data root's ark, through a pidfd opened
@@ -3495,8 +3567,15 @@ fn stop_wait(grace_ms: u64) -> Duration {
 /// that pid is refused in one line and nothing is signalled. This guards against a corrupted or
 /// stale record and a child's mistake; it is not a security boundary (whoever can write
 /// `supervise.json` can already stop ark).
-fn stop_ark(data_root: &Path, started: &Started) -> Outcome<()> {
-    stop_ark_by(data_root, started, open_pidfd, &mut |line| say!("{line}"))
+fn stop_ark(data_root: &Path, started: &Started, stopped: &mut StopRecord) -> Outcome<()> {
+    stop_ark_by(
+        data_root,
+        started,
+        open_pidfd,
+        &mut |line| say!("{line}"),
+        STOP_BOUND,
+        stopped,
+    )
 }
 
 /// `pidfd_open(pid, 0)`, owned.
@@ -3512,19 +3591,24 @@ fn open_pidfd(pid: libc::pid_t) -> std::io::Result<std::os::fd::OwnedFd> {
     Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
 }
 
-/// [`stop_ark`] with the pidfd open given (`open`, so a test can make it fail) and each line it
-/// says handed to `note`.
+/// [`stop_ark`] with the pidfd open given (`open`, so a test can make it fail), each line it
+/// says handed to `note`, and the bound given (so a test takes seconds; [`stop_ark`] passes
+/// [`STOP_BOUND`]).
 fn stop_ark_by(
     data_root: &Path,
     started: &Started,
     open: fn(libc::pid_t) -> std::io::Result<std::os::fd::OwnedFd>,
     note: &mut dyn FnMut(&str),
+    bound: Duration,
+    stopped: &mut StopRecord,
 ) -> Outcome<()> {
+    // The manifest's grace only says when a still-waiting line is due; a child of the same uid
+    // can rewrite that file, so it never shortens the wait.
     let grace = fs::read_to_string(data_root.join("manifest.json"))
         .ok()
         .and_then(|text| RuntimeManifest::from_json(&text).ok())
         .map_or(20_000, |m| longest_grace(&m));
-    let wait = stop_wait(grace);
+    let estimate = stop_wait(grace);
     let pid = libc::pid_t::try_from(started.pid).map_err(|e| e.to_string())?;
     use std::os::fd::AsRawFd;
     // A pidfd names one process for as long as it is held, so the checks below are about the
@@ -3580,20 +3664,37 @@ fn stop_ark_by(
             return Err(format!("signalling ark pid {}: {error}", started.pid));
         }
     } else {
-        // AH 1: the stop reached ark; a carried unit's final row says so.
-        SIGNALLED.store(started.pid, std::sync::atomic::Ordering::Relaxed);
+        // AM: the stop reached ark; the caller's record says so.
+        stopped.sent(Signalled::Ark {
+            pid: started.pid,
+            start_ticks: started.start_ticks,
+        });
     }
-    // `wait` is at most MAX_STOP_GRACE + STOP_MARGIN, so the sum cannot overflow; checked anyway,
-    // because a deadline no clock can hold must never panic the supervisor.
-    let deadline = Instant::now().checked_add(wait);
+    let begun = Instant::now();
+    let mut due = estimate;
     while is_same_process(started.pid, started.start_ticks) {
-        if deadline.is_none_or(|deadline| Instant::now() >= deadline) {
+        let waited = begun.elapsed();
+        if waited >= bound {
+            // AL 4: something was stopped, so this is no refusal; the cure stays.
             return Err(format!(
-                "REFUSED: ark pid {} did not stop within {}s; not starting a second ark \
-                 beside it",
+                "ark pid {} was signalled and still runs {}s after its stop; not starting a \
+                 second ark beside it — wait for pid {} to exit (never kill it), then rerun \
+                 `epr device supervise`",
                 started.pid,
-                wait.as_secs()
+                waited.as_secs(),
+                started.pid
             ));
+        }
+        if waited >= due {
+            note(&format!(
+                "device ark: still waiting for ark pid {} to stop, {}s so far (its declared \
+                 grace says {}s; this waits up to {}s)",
+                started.pid,
+                waited.as_secs(),
+                estimate.as_secs(),
+                bound.as_secs()
+            ));
+            due = due.saturating_add(estimate);
         }
         thread::sleep(Duration::from_millis(100));
     }
@@ -4663,7 +4764,7 @@ mod tests {
 
     /// Stop the stand-in through `stop_ark` and see it gone (and its scope collected).
     fn stop_and_see_gone(fixture: &Fixture, started: &Started, cgroup: &str, scoped: bool) {
-        stop_ark(&fixture.data_root, started).unwrap();
+        stop_ark(&fixture.data_root, started, &mut StopRecord::default()).unwrap();
         let read = |name: &str| fs::read_to_string(fixture.data_root.join(name)).unwrap();
         assert_eq!(read("stopped").trim(), "stopped");
         assert!(running(&fixture.data_root).unwrap().is_none());
@@ -5579,31 +5680,47 @@ mod tests {
     /// AA step 4: the final row a carried `device supervise` writes when supervise wrote none.
     #[test]
     fn a_carried_supervise_says_how_it_ended() {
-        use StopSent::{Nothing, Signalled};
         let ok: Outcome<ExitCode> = Ok(ExitCode::SUCCESS);
         let err: Outcome<ExitCode> = Err("REFUSED: y".into());
+        let none = StopRecord::default();
+        let ark = |pid| {
+            let mut record = StopRecord::default();
+            record.sent(Signalled::Ark {
+                pid,
+                start_ticks: 7,
+            });
+            record
+        };
+        let runs = |_: u32, _: u64| true;
+        let gone = |_: u32, _: u64| false;
         assert_eq!(
-            carried_outcome(&ok, Some(1), Some(2), Nothing),
+            carried_outcome(&ok, Some(1), Some(2), &none, &runs),
             ("ready", None)
         );
-        assert_eq!(carried_outcome(&ok, Some(1), Some(1), Nothing).0, "skipped");
-        assert_eq!(carried_outcome(&ok, Some(1), None, Nothing).0, "skipped");
-        // AH 2: an error with nothing stopped is refused, and only that.
         assert_eq!(
-            carried_outcome(&err, Some(1), Some(1), Nothing),
+            carried_outcome(&ok, Some(1), Some(1), &none, &runs).0,
+            "skipped"
+        );
+        assert_eq!(
+            carried_outcome(&ok, Some(1), None, &none, &runs).0,
+            "skipped"
+        );
+        // AH 2: an error with nothing signalled is refused, and only that.
+        assert_eq!(
+            carried_outcome(&err, Some(1), Some(1), &none, &runs),
             ("refused", Some("REFUSED: y".to_owned()))
         );
         // An error after a stop was sent is failed, naming the pid signalled and whether it
-        // still runs: here it does (the stop timed out).
+        // still runs.
         assert_eq!(
-            carried_outcome(&err, Some(1), Some(1), Signalled { pid: 1 }),
+            carried_outcome(&err, Some(1), Some(1), &ark(1), &runs),
             (
                 "failed",
                 Some("REFUSED: y; ark pid 1 was signalled and still runs".to_owned())
             )
         );
         assert_eq!(
-            carried_outcome(&err, Some(1), None, Signalled { pid: 1 }),
+            carried_outcome(&err, Some(1), None, &ark(1), &gone),
             (
                 "failed",
                 Some("REFUSED: y; ark pid 1 was signalled and is gone".to_owned())
@@ -5611,14 +5728,14 @@ mod tests {
         );
         // A different ark running now is failed, naming it, whether or not this one signalled.
         assert_eq!(
-            carried_outcome(&err, Some(1), Some(2), Nothing),
+            carried_outcome(&err, Some(1), Some(2), &none, &runs),
             (
                 "failed",
                 Some("REFUSED: y; a different ark, pid 2, runs now".to_owned())
             )
         );
         assert_eq!(
-            carried_outcome(&err, Some(1), Some(2), Signalled { pid: 1 }),
+            carried_outcome(&err, Some(1), Some(2), &ark(1), &gone),
             (
                 "failed",
                 Some(
@@ -5628,11 +5745,32 @@ mod tests {
                 )
             )
         );
-        // The failed row reads as degraded, the refused one as a note.
-        let mut row = receipt::Row::new("hand", None, None);
-        row.outcome = "failed".into();
-        row.reason = Some("x".into());
-        assert!(matches!(note_for(&row, None), RestartNote::Degraded { .. }));
+        // AM 2: a handover's SIGINT alone makes it failed, never "nothing was stopped".
+        let mut interrupted = StopRecord::default();
+        interrupted.sent(Signalled::PeerServe {
+            pid: 9,
+            start_ticks: 3,
+        });
+        assert_eq!(
+            carried_outcome(&err, None, None, &interrupted, &runs),
+            (
+                "failed",
+                Some(
+                    "REFUSED: y; epr peer serve pid 9 was interrupted (SIGINT) and still runs"
+                        .to_owned()
+                )
+            )
+        );
+        // AL 4: the bound's own line already names the pid; it is not said twice.
+        let bound: Outcome<ExitCode> =
+            Err("ark pid 1 was signalled and still runs 610s after its stop; …".into());
+        assert_eq!(
+            carried_outcome(&bound, Some(1), Some(1), &ark(1), &runs),
+            (
+                "failed",
+                Some("ark pid 1 was signalled and still runs 610s after its stop; …".to_owned())
+            )
+        );
     }
 
     /// Y step 1: the line refusing a carried restart whose head moved names both CIDs and the
@@ -6068,7 +6206,7 @@ mod tests {
         )
         .unwrap();
         let began = Instant::now();
-        stop_ark(&fixture.data_root, &started).unwrap();
+        stop_ark(&fixture.data_root, &started, &mut StopRecord::default()).unwrap();
         assert!(began.elapsed() < Duration::from_secs(5));
     }
 
@@ -6208,8 +6346,17 @@ mod tests {
         let mut moved = fixture.head.clone();
         moved.processes[0].name = "moved".into();
         let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let refused =
-                supervise(&fixture.data_root, None, &moved, None, false, None, "hand").unwrap_err();
+            let refused = supervise(
+                &fixture.data_root,
+                None,
+                &moved,
+                None,
+                false,
+                None,
+                "hand",
+                &mut StopRecord::default(),
+            )
+            .unwrap_err();
             assert!(
                 refused.contains(&format!("ark pid {} runs for this data root", started.pid)),
                 "{refused}"
@@ -6233,7 +6380,7 @@ mod tests {
             assert!(lines[1].starts_with("device ark: REFUSED: "), "{text}");
             assert_eq!(lines.len(), 2, "{text}");
         }));
-        stop_ark(&fixture.data_root, &started).unwrap();
+        stop_ark(&fixture.data_root, &started, &mut StopRecord::default()).unwrap();
         if let Err(panic) = held {
             std::panic::resume_unwind(panic);
         }
@@ -6389,6 +6536,223 @@ mod tests {
 
     /// V: where `pidfd_open` fails with ENOSYS or EPERM, the stop runs the same proofs, signals
     /// by pid and says so once; a record naming another process is still refused unsignalled.
+    /// A stand-in ark that, on its first SIGTERM, takes `SLOW_STOP_S` seconds to go (past the
+    /// estimate a zero grace gives, [`STOP_MARGIN`]); a later one stops at once.
+    const SLOW_STOP_S: u64 = 13;
+
+    fn slow_stop_ark() -> String {
+        format!(
+            "echo \"$$\" > \"$PWD/pid\"\n\
+             if [ -e \"$PWD/slow-done\" ]; then trap 'exit 0' TERM; else \
+             trap ': > \"$PWD/slow-done\"; sleep {SLOW_STOP_S}; exit 0' TERM; fi\n\
+             while :; do sleep 0.1; done"
+        )
+    }
+
+    fn start_stand_in(fixture: &Fixture) -> Started {
+        start_ark_in(
+            &mut Vec::new(),
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &fixture.ark,
+            StartPlan {
+                scope: Err("declined by the test".to_owned()),
+                decline: Decline::default(),
+            },
+            false,
+        )
+        .unwrap()
+    }
+
+    /// The head written as `<data root>/manifest.json` with every grace set to `grace_ms`, as a
+    /// child of the same uid could rewrite it.
+    fn write_manifest_grace(fixture: &Fixture, grace_ms: u64) {
+        let mut head = fixture.head.clone();
+        for process in &mut head.processes {
+            process.policy.shutdown.grace_ms = grace_ms;
+        }
+        fs::write(
+            fixture.data_root.join("manifest.json"),
+            serde_json::to_string(&head).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// AL 3, 6: an ark that outlives the old estimate and then exits is waited out, with a
+    /// still-waiting line naming its pid and the seconds so far; the new ark then starts and the
+    /// carried row reads `ready`. The manifest says `grace_ms: 0` (an estimate of 10 s), and the
+    /// stop is still waited out past it: a file a child can write never shortens the wait.
+    #[test]
+    fn a_stop_past_its_estimate_is_waited_out_and_the_new_ark_starts() {
+        let fixture = fixture(&slow_stop_ark());
+        let old = start_stand_in(&fixture);
+        // After the start, as a child of the same uid could: ark keeps the grace it read.
+        write_manifest_grace(&fixture, 0);
+        let estimate = fs::read_to_string(fixture.data_root.join("manifest.json"))
+            .ok()
+            .and_then(|text| RuntimeManifest::from_json(&text).ok())
+            .map(|m| stop_wait(longest_grace(&m)));
+        assert_eq!(
+            estimate,
+            Some(STOP_MARGIN),
+            "the rewritten manifest reads as grace 0"
+        );
+        let mut said = Vec::new();
+        let mut stopped = StopRecord::default();
+        let begun = Instant::now();
+        let result = stop_ark_by(
+            &fixture.data_root,
+            &old,
+            open_pidfd,
+            &mut |l| said.push(l.to_owned()),
+            STOP_BOUND,
+            &mut stopped,
+        );
+        if result.is_err() {
+            let _ = Command::new("kill")
+                .args(["-KILL", &old.pid.to_string()])
+                .status();
+        }
+        assert_eq!(result, Ok(()), "{said:?}");
+        assert!(
+            begun.elapsed() > STOP_MARGIN,
+            "the stop outlived the old estimate"
+        );
+        let still = said
+            .iter()
+            .find(|l| l.contains("still waiting"))
+            .unwrap_or_else(|| panic!("a still-waiting line: {said:?}"));
+        assert!(
+            still.contains(&format!("ark pid {} to stop, 1", old.pid))
+                && still.contains("s so far"),
+            "{still}"
+        );
+        assert_eq!(
+            stopped,
+            StopRecord(vec![Signalled::Ark {
+                pid: old.pid,
+                start_ticks: old.start_ticks
+            }])
+        );
+        let new = start_stand_in(&fixture);
+        assert_ne!(new.pid, old.pid);
+        let ok: Outcome<ExitCode> = Ok(ExitCode::SUCCESS);
+        assert_eq!(
+            carried_outcome(
+                &ok,
+                Some(old.pid),
+                Some(new.pid),
+                &stopped,
+                &is_same_process
+            ),
+            ("ready", None)
+        );
+        stop_ark(&fixture.data_root, &new, &mut StopRecord::default()).unwrap();
+    }
+
+    /// AL 4, 6: at the hard bound (injected here, so the test takes seconds) the stop is
+    /// `failed`, never a refusal: the line names the pid signalled and that it still runs.
+    #[test]
+    fn a_stop_past_the_hard_bound_fails_naming_the_pid_that_still_runs() {
+        let fixture =
+            fixture("echo \"$$\" > \"$PWD/pid\"\ntrap '' TERM\nwhile :; do sleep 0.1; done");
+        let started = start_stand_in(&fixture);
+        let mut stopped = StopRecord::default();
+        let result = stop_ark_by(
+            &fixture.data_root,
+            &started,
+            open_pidfd,
+            &mut |_| {},
+            Duration::from_secs(2),
+            &mut stopped,
+        );
+        let alive = is_same_process(started.pid, started.start_ticks);
+        let _ = Command::new("kill")
+            .args(["-KILL", &started.pid.to_string()])
+            .status();
+        let error = result.unwrap_err();
+        assert!(alive, "nothing escalated past SIGTERM");
+        assert!(!error.starts_with("REFUSED"), "{error}");
+        assert!(
+            error.starts_with(&format!(
+                "ark pid {} was signalled and still runs 2s after its stop",
+                started.pid
+            )),
+            "{error}"
+        );
+        assert!(
+            error.contains("epr device supervise"),
+            "the cure stays: {error}"
+        );
+        let err: Outcome<ExitCode> = Err(error.clone());
+        assert_eq!(
+            carried_outcome(
+                &err,
+                Some(started.pid),
+                Some(started.pid),
+                &stopped,
+                &|_, _| true
+            ),
+            ("failed", Some(error))
+        );
+    }
+
+    /// AM 3: the SIGTERM `stop_ark_by` sends to a real stand-in is in the record it returns.
+    #[test]
+    fn a_stop_returns_the_signal_it_sent() {
+        let fixture = fixture(RECORDING_ARK);
+        let started = start_stand_in(&fixture);
+        let mut stopped = StopRecord::default();
+        stop_ark_by(
+            &fixture.data_root,
+            &started,
+            open_pidfd,
+            &mut |_| {},
+            STOP_BOUND,
+            &mut stopped,
+        )
+        .unwrap();
+        assert_eq!(
+            stopped,
+            StopRecord(vec![Signalled::Ark {
+                pid: started.pid,
+                start_ticks: started.start_ticks
+            }])
+        );
+    }
+
+    /// AM 3: the handover's SIGINT to a real stand-in daemon is in the record, with its pid.
+    #[test]
+    fn a_handover_returns_the_interrupt_it_sent() {
+        fn released() -> Result<(PathBuf, bool), String> {
+            Ok((PathBuf::from("/nonexistent/serve.lock"), false))
+        }
+        let mut daemon = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let pid = daemon.id();
+        let start_ticks = proc_stat(pid).unwrap().1;
+        let holder = Holder {
+            pid,
+            start_ticks,
+            lock: PathBuf::from("/nonexistent/serve.lock"),
+            wait: Duration::from_secs(2),
+            ark: None,
+        };
+        let mut stopped = StopRecord::default();
+        let result = hand_over_by(&holder, released, &mut stopped);
+        let status = daemon.wait().unwrap();
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            std::os::unix::process::ExitStatusExt::signal(&status),
+            Some(libc::SIGINT),
+            "{status}"
+        );
+        assert_eq!(
+            stopped,
+            StopRecord(vec![Signalled::PeerServe { pid, start_ticks }])
+        );
+    }
+
     #[test]
     fn a_stop_without_a_pidfd_proves_the_same_and_signals_by_pid() {
         fn no_pidfd(_: libc::pid_t) -> std::io::Result<std::os::fd::OwnedFd> {
@@ -6420,13 +6784,25 @@ mod tests {
             ..started.clone()
         };
         let mut said = Vec::new();
-        let refused = stop_ark_by(&fixture.data_root, &mislabelled, not_permitted, &mut |l| {
-            said.push(l.to_owned())
-        });
+        let mut refused_record = StopRecord::default();
+        let refused = stop_ark_by(
+            &fixture.data_root,
+            &mislabelled,
+            not_permitted,
+            &mut |l| said.push(l.to_owned()),
+            STOP_BOUND,
+            &mut refused_record,
+        );
+        assert!(refused_record.is_empty(), "nothing was signalled");
         let mut stopped_said = Vec::new();
-        let stopped = stop_ark_by(&fixture.data_root, &started, no_pidfd, &mut |l| {
-            stopped_said.push(l.to_owned())
-        });
+        let stopped = stop_ark_by(
+            &fixture.data_root,
+            &started,
+            no_pidfd,
+            &mut |l| stopped_said.push(l.to_owned()),
+            STOP_BOUND,
+            &mut StopRecord::default(),
+        );
         if stopped.is_err() {
             let _ = Command::new("kill").arg(started.pid.to_string()).status();
         }
@@ -6639,7 +7015,7 @@ mod tests {
         )
         .unwrap();
         let running_now = running(dir.path()).unwrap();
-        let stopped = stop_ark(dir.path(), &started);
+        let stopped = stop_ark(dir.path(), &started, &mut StopRecord::default());
         let alive = other.try_wait().unwrap().is_none();
         let _ = other.kill();
         let _ = other.wait();
@@ -6700,7 +7076,7 @@ mod tests {
         };
         record(&mislabelled);
         let running_now = running(&fixture.data_root).unwrap();
-        let refused = stop_ark(&fixture.data_root, &mislabelled);
+        let refused = stop_ark(&fixture.data_root, &mislabelled, &mut StopRecord::default());
         record(&started);
         let cgroup = ark_cgroup(&fixture.data_root);
         let rightly = running(&fixture.data_root).unwrap().unwrap();
