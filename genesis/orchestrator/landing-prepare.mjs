@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseChangeId } from './commit-tag-parser.mjs';
 import { changeClass } from './gate-change-class.mjs';
-import { attemptExpired, gitOracle, pickLandingBase, validRow } from './gate-landing-base.mjs';
+import { attemptExpired, VERIFIED_WINDOW_MS, gitOracle, pickLandingBase, validRow } from './gate-landing-base.mjs';
 import { ownQueue } from './landing-intent.mjs';
 
 export function predecessor(queue, dev, change, settlement, git) {
@@ -44,7 +44,7 @@ export function confirmed(queue, dev, change, policy, tip) {
 export async function awaitTransfer(base, verifiedAt, read, wait = sleep, now = Date.now) {
   let tip = read();
   for (const delay of [8_000, 22_000]) {
-    if (tip !== base || now() + delay > verifiedAt + 600_000) break;
+    if (tip !== base || now() + delay > verifiedAt + VERIFIED_WINDOW_MS) break;
     await wait(delay);
     tip = read();
   }
@@ -53,7 +53,11 @@ export async function awaitTransfer(base, verifiedAt, read, wait = sleep, now = 
 
 export async function prepare(root) {
   const run = (...args) => {
-    const r = spawnSync(process.env.BRIT_BIN || 'brit', args, { cwd: root, encoding: 'utf8', timeout: ['branch', 'switch', 'rebase'].includes(args[0]) ? 0 : 60_000 });
+    const writer = ['branch', 'switch', 'rebase', 'fetch'].includes(args[0]);
+    if (writer) args.splice(args[0] === 'branch' ? 2 : 1, 0, '--wait=30');
+    const r = spawnSync(process.env.BRIT_BIN || 'brit', args, {
+      cwd: root, encoding: 'utf8', timeout: args[0] === 'fetch' ? 90_000 : writer ? 0 : 60_000,
+    });
     if (r.error || r.status !== 0) throw r.error || new Error('brit ' + args.join(' ') + ': ' + r.stderr);
     return r.stdout.trim();
   };
@@ -83,7 +87,7 @@ export async function prepare(root) {
   };
   const predict = commit => {
     if (tree(commit) !== row.tree || changeOf(commit) !== row.change ||
-        !oracle.isAncestor(base, commit)) throw new Error('predecessor identity or ancestry mismatch');
+        !oracle.isAncestor(base, commit)) throw new Error('predecessor mismatch: inspect the offer and rebase your local change if dev moved');
     const judged = changeClass({ root, head: commit, integrationTip: base });
     if (judged.base !== base || !['0', 'low', 'channel'].includes(judged.class)) {
       throw new Error('predecessor is not eligible for chaining');
@@ -109,13 +113,14 @@ export async function prepare(root) {
     say('not confirmed within preparation window, checking dev only');
     return;
   }
-  if ((candidate && tip !== candidate) || fetch('dev') !== tip) throw new Error('dev diverged during preparation');
+  if ((candidate && tip !== candidate) || fetch('dev') !== tip) throw new Error('dev moved during preparation: inspect origin/dev and rebase your local change');
   const expected = predicted || predict(tip);
   if (oid('HEAD') !== head || run('status', '--no-write') || oracle.landingCommit(change)) {
     throw new Error('preparation requires a clean, unmoved candidate without a resume point');
   }
   // Leave the original branch intact even when the same commit was shared.
-  const branch = 'landing-' + head.slice(0, 12) + '-' + tip.slice(0, 12);
+  const branch = 'landing-' + head.slice(0, 12) + '-' + tip.slice(0, 12) + '-' + process.pid;
+  say('retaining original branch, replaying on ' + branch);
   run('branch', 'create', branch, head);
   run('switch', branch);
   if (oid('HEAD') !== head) throw new Error('candidate moved before replay');

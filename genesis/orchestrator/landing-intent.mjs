@@ -8,7 +8,7 @@ import { CHANGE_ID_RE, parseChangeId } from './commit-tag-parser.mjs';
 import { deviceEprResolution } from './device-epr.mjs';
 import { changeClass } from './gate-change-class.mjs';
 import { MARKERS } from './gate-landing-markers.mjs';
-import { attemptExpired, gitOracle, landingBaseTrees, pickLandingBase, validRow } from './gate-landing-base.mjs';
+import { attemptExpired, UNKNOWN_OWNER_WINDOW_MS, gitOracle, landingBaseTrees, pickLandingBase, validRow } from './gate-landing-base.mjs';
 import { deviceRoot, gateKeyMaterial, resolveBin } from './gate-evidence.mjs';
 import { resolveGateInputs } from './gate-inputs.mjs';
 import { gateChildEnv } from './gate-runner.mjs';
@@ -146,8 +146,14 @@ function prepareOrdinary({ change, head, base, existing, liveRows, queue, epr, s
   let skipped = [];
   if (!existing && liveRows.length) {
     const bases = landingBaseTrees(liveRows.map(row => row.base), { ...context, spawn });
-    const current = liveRows.filter(row => bases.get(row.base) === baseTree &&
-      !(row.own && Number.isSafeInteger(queue.now) && (row.verified ? attemptExpired(row, queue.now, 0) : queue.now - row.raisedAt > 3_600_000)));
+    const current = liveRows.filter(row => {
+      if (bases.get(row.base) !== baseTree) return false;
+      if (!row.own || !Number.isSafeInteger(queue.now)) return true;
+      // This projection cannot inspect another worktree's active hook. The
+      // unknown-owner cutoff never cancels that hook or takes its resume ref.
+      return row.verified ? !attemptExpired(row, queue.now, 0)
+        : queue.now - row.raisedAt <= UNKNOWN_OWNER_WINDOW_MS;
+    });
     const unknown = liveRows.some(row => !bases.has(row.base));
     if (!unknown && current.length) {
       skipped = siblingSkips(queue, current, { commit: base, tree: baseTree }, change, context, spawn);

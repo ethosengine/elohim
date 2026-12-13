@@ -58,12 +58,15 @@ export function precedesIntent(a, b, maxSkewS) {
   return a.intent < b.intent;
 }
 
+export const VERIFIED_WINDOW_MS = 600_000;
+export const UNKNOWN_OWNER_WINDOW_MS = 3_600_000;
+
 // A heartbeat proves device liveness, never that a particular push is still in flight.
 // Give a verified attempt at most one ordinary lease window. This affects prediction
 // only. Its author can still resume, withdraw or settle the immutable candidate.
 export function attemptExpired(row, now, skewS) {
   if (!row.verified) return false;
-  return !Number.isSafeInteger(row.verifiedAt) || row.verifiedAt < now - 600_000 ||
+  return !Number.isSafeInteger(row.verifiedAt) || row.verifiedAt < now - VERIFIED_WINDOW_MS ||
     row.verifiedAt > now + skewS * 1000;
 }
 
@@ -156,7 +159,7 @@ export function pickLandingBase({
     let dormant = false;
     if (row.device === me.device) {
       const live = git.ownLive(row);
-      dormant = live === false || (live === null && now - row.raisedAt > 3_600_000);
+      dormant = live === false || (live === null && now - row.raisedAt > UNKNOWN_OWNER_WINDOW_MS);
     } else {
       const age = heads.get(row.device);
       dormant = age === undefined || age === null || age > settlement.freshness_s;
