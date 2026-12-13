@@ -71,7 +71,7 @@ catch — the receipt must assert served-versus-declared per doorway too.
 - Test: cucumber dry-run clean; then the live run on the household mesh with the receipt under
   `genesis/a2o/reports/`.
 
-- [ ] **Task 1 deliverable: the final federation-deploy scenario runs un-tagged on the household mesh and its receipt proves organic convergence with both doorways serving the same head; the habit's DELTA cites the receipt.**
+- [ ] **CF-T1** — **Task 1 deliverable: the final federation-deploy scenario runs un-tagged on the household mesh and its receipt proves organic convergence with both doorways serving the same head; the habit's DELTA cites the receipt.** (serves dataplane-convergence)
 
 ### Task 2: pain-points T7 — heal the blob pointer from the head record
 
@@ -84,7 +84,7 @@ catch — the receipt must assert served-versus-declared per doorway too.
 - Test: unit tests for the pointer refresh (same head → pointer refreshed; different head → refused by
   the existing guard; unverified record → no change).
 
-- [ ] **Task 2 deliverable: two peers holding the same notarized head with drifted blob pointers converge on one pointer after a sweep, with no head move and no per-host write; the final scenario's served-versus-declared assertion holds on both doorways.**
+- [ ] **CF-T2** — **Task 2 deliverable: two peers holding the same notarized head with drifted blob pointers converge on one pointer after a sweep, with no head move and no per-host write; the final scenario's served-versus-declared assertion holds on both doorways.** (serves dataplane-convergence)
 
 ### Task 3: scenario 2's negative assertion becomes a Then
 
@@ -105,8 +105,7 @@ EPR and refuses a direct-upload provenance — so the propagation claim is measu
 narrated. Deferred out of Task 1 because scenario 2 is currently passing and is not the scenario
 that task was dispatched to bind.
 
-- [ ] **Task 3 deliverable: scenario 2 asserts propagation-not-upload as an executable step, and
-  the assertion fails if the landing EPR reached `elohim.host` by a direct per-host upload.**
+- [ ] **CF-T3** — **Task 3 deliverable: scenario 2 asserts propagation-not-upload as an executable step, and the assertion fails if the landing EPR reached `elohim.host` by a direct per-host upload.** (serves dataplane-convergence)
 
 ---
 

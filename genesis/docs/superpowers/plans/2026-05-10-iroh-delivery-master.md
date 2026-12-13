@@ -171,15 +171,15 @@ These gates are infra/docs; they don't fit the per-plan TDD shape and live here.
 - Modify: `genesis/orchestrator/Jenkinsfile` — add nightly stage `iroh-parity-nightly` triggering `cargo test --features p2p,p2p-iroh --test 'iroh_*' -- --test-threads=1` on every dev push and at midnight UTC
 - Create: `genesis/manifests/RUNBOOK-iroh-parity-soak-2026-05-10.md` — operator runbook for monitoring nightly results, what counts as a divergence, escalation path
 
-- [ ] **Step 1: Add nightly stage to orchestrator**
+- [ ] **IR-G6.1** — **Step 1: Add nightly stage to orchestrator** (serves dataplane-convergence)
 
 Insert in the `PIPELINES` map alongside existing entries. Use `cron('0 0 * * *')` trigger plus `UpstreamCause` from any change that touches `elohim/elohim-storage/src/p2p/` or `src/p2p_iroh/`.
 
-- [ ] **Step 2: Define divergence criteria in runbook**
+- [ ] **IR-G6.2** — **Step 2: Define divergence criteria in runbook** (serves dataplane-convergence)
 
 Divergence = any `iroh_*_real_backend` test fails on a build where the corresponding libp2p code path is green, OR any `iroh_*_parity` test fails. Single failure ≠ divergence (could be flake); 2 in a 7-day window = escalate to investigation.
 
-- [ ] **Step 3: Soak start commit**
+- [ ] **IR-G6.3** — **Step 3: Soak start commit** (serves dataplane-convergence)
 
 ```bash
 git add genesis/orchestrator/Jenkinsfile genesis/manifests/RUNBOOK-iroh-parity-soak-2026-05-10.md
@@ -195,7 +195,7 @@ EOF
 )"
 ```
 
-- [ ] **Step 4: Track soak progress**
+- [ ] **IR-G6.4** — **Step 4: Track soak progress** (serves dataplane-convergence)
 
 Each nightly run logs to a soak-tracker artifact. After 7 consecutive zero-divergence runs, gate #6 is closed; commit the closure note to the same RUNBOOK.
 
@@ -219,13 +219,13 @@ Each nightly run logs to a soak-tracker artifact. After 7 consecutive zero-diver
 - Create: `elohim/elohim-storage/tests/bench_blob_stress_10k.rs` — release-mode `#[ignore]` test; runs 10,000 fresh round-trips on each transport, computes p50/p95/p99
 - Modify: `justfile` — add `bench-stress` recipe
 
-- [ ] **Step 1: Write the stress test** — mirror `tests/bench_blob_perf.rs` shape; iterate 10k times per transport; collect histogram; print sorted percentiles
+- [ ] **IR-G8.1** — **Step 1: Write the stress test** — mirror `tests/bench_blob_perf.rs` shape; iterate 10k times per transport; collect histogram; print sorted percentiles (serves dataplane-convergence)
 
-- [ ] **Step 2: Run baseline on libp2p** — capture p50/p95/p99 numbers for comparison
+- [ ] **IR-G8.2** — **Step 2: Run baseline on libp2p** — capture p50/p95/p99 numbers for comparison (serves dataplane-convergence)
 
-- [ ] **Step 3: Run iroh stress** — assert p99(iroh) ≤ p99(libp2p) within 10% (loopback bench shows iroh wins p50 by 4×–290×; p99 should stay ≤ libp2p without much slack)
+- [ ] **IR-G8.3** — **Step 3: Run iroh stress** — assert p99(iroh) ≤ p99(libp2p) within 10% (loopback bench shows iroh wins p50 by 4×–290×; p99 should stay ≤ libp2p without much slack) (serves dataplane-convergence)
 
-- [ ] **Step 4: Commit** with the result table embedded in the test as a doc comment
+- [ ] **IR-G8.4** — **Step 4: Commit** with the result table embedded in the test as a doc comment (serves dataplane-convergence)
 
 ### Gate #9 — Consumer-grade soak (NEW per spec)
 
@@ -277,6 +277,17 @@ Per spec line 518: "**If iroh fails any of these, the affected plane stays libp2
 | #10 — pkarr resolver | Plan 5 | ⏳ |
 | #11 — Rollback drill | This master Wave 4 | ⏳ |
 | #12 — Column-drop migration | Per spec line 521: STAYS — no-op rename, not a drop | ✅ (no work) |
+
+### Stations under dataplane-convergence (2026-12-13)
+
+The steward narrowed this plan on 2026-12-13 to its blob-first gates (1, 2, 3, 6 and 8) under
+`dataplane-convergence` (its transport-parity check). Gate 6's and gate 8's steps above are
+stations; gates 1, 2 and 3 are named here from the tracker rows. Gate 7's kubectl steps are left
+out, and gates 4, 5, 7, 9, 10 and 11 are not stations of this habit.
+
+- [ ] **IR-G1** — #1 — Backend wiring: Phase 11 (already on dev at 1dc7ed385) (serves dataplane-convergence)
+- [ ] **IR-G2** — #2 — HTTP /blob dual-format: Plan 2 (`2026-05-10-iroh-http-blob-graduation.md`) (serves dataplane-convergence)
+- [ ] **IR-G3** — #3 — Seeder dual-write: Plan 3 (`2026-05-10-iroh-seeder-dual-write.md`) (serves dataplane-convergence)
 
 ## Dispatch shape recommendation
 

@@ -93,9 +93,9 @@ and the three cited backlog atoms. This plan argues from them; it adds no rung.
 - Consumes: `isValidateOnly()` (`Jenkinsfile:1688-1690`, already computed from `params.VALIDATE_ONLY` or `[edge:validate-only]`).
 - Produces: `runDataplaneValidation()` — no arguments, reads `env.WORKSPACE` and `isValidateOnly()`.
 
-- [x] **Step 1: extract the stage body.** Replace the two `catchError` blocks inside `container('builder') { … }` at `:2670-2687` with one line: `runDataplaneValidation()`. Keep the `container('builder')` wrapper and the stage's `when`/`post` untouched.
+- [x] **PP-T1.1** — **Step 1: extract the stage body.** Replace the two `catchError` blocks inside `container('builder') { … }` at `:2670-2687` with one line: `runDataplaneValidation()`. Keep the `container('builder')` wrapper and the stage's `when`/`post` untouched. (serves dataplane-convergence)
 
-- [x] **Step 2: write the helper** immediately after `runMeshQuiesceMeasure()`:
+- [x] **PP-T1.2** — **Step 2: write the helper** immediately after `runMeshQuiesceMeasure()`: (serves dataplane-convergence)
 
 ```groovy
 /**
@@ -134,11 +134,11 @@ def runDataplaneValidation() {
 }
 ```
 
-- [x] **Step 3: size check.** Run `bash genesis/orchestrator/scripts/check-jenkinsfile-method-size.sh`. Expected: the `elohim/holochain/Jenkinsfile` pipeline{} byte count is **below 64108** (the body left the block). Record the number in the commit message.
+- [x] **PP-T1.3** — **Step 3: size check.** Run `bash genesis/orchestrator/scripts/check-jenkinsfile-method-size.sh`. Expected: the `elohim/holochain/Jenkinsfile` pipeline{} byte count is **below 64108** (the body left the block). Record the number in the commit message. (serves dataplane-convergence)
 
-- [x] **Step 4: Groovy sanity.** Run `git diff elohim/holochain/Jenkinsfile | grep -c '^[-+]' ` and eyeball braces; then `just gate elohim/holochain` (the manifest project owning the Jenkinsfile — if the gate names no step for Groovy, say so in the commit rather than inventing one).
+- [x] **PP-T1.4** — **Step 4: Groovy sanity.** Run `git diff elohim/holochain/Jenkinsfile | grep -c '^[-+]' ` and eyeball braces; then `just gate elohim/holochain` (the manifest project owning the Jenkinsfile — if the gate names no step for Groovy, say so in the commit rather than inventing one). (serves dataplane-convergence)
 
-- [x] **Step 5: COORDSWAP defer verdict.** In `scripts/ci/fleet-coordswap.sh` `run_rolling_apply`, when `call_sync` returns `LAST_HTTP_CODE = 000` (connect refused / no route), record the peer as `deferred` instead of `failed-pre-check` / `failed-apply` and continue to the next peer instead of `return 1`; at the end, `return 4` if any peer was deferred and none failed. In `fleet-coordswap-dispatch.sh`, add a branch:
+- [x] **PP-T1.5** — **Step 5: COORDSWAP defer verdict.** In `scripts/ci/fleet-coordswap.sh` `run_rolling_apply`, when `call_sync` returns `LAST_HTTP_CODE = 000` (connect refused / no route), record the peer as `deferred` instead of `failed-pre-check` / `failed-apply` and continue to the next peer instead of `return 1`; at the end, `return 4` if any peer was deferred and none failed. In `fleet-coordswap-dispatch.sh`, add a branch: (serves dataplane-convergence)
 
 ```bash
 elif [ "$rc" -eq 4 ]; then
@@ -147,11 +147,11 @@ elif [ "$rc" -eq 4 ]; then
 
   keeping `exit 0` (warn-only by policy is unchanged).
 
-- [x] **Step 6: test the defer path without a fleet.** `bash scripts/ci/fleet-coordswap.sh --happ /dev/null --peers 'x=http://127.0.0.1:9' --apply --timeout 5 --json; echo EXIT=$?` — expected: the JSON report shows `"status":"deferred"` for peer `x` and `EXIT=4`. Then the dispatch wrapper with the same peer prints the `COORDSWAP: DEFERRED` line and exits 0.
+- [x] **PP-T1.6** — **Step 6: test the defer path without a fleet.** `bash scripts/ci/fleet-coordswap.sh --happ /dev/null --peers 'x=http://127.0.0.1:9' --apply --timeout 5 --json; echo EXIT=$?` — expected: the JSON report shows `"status":"deferred"` for peer `x` and `EXIT=4`. Then the dispatch wrapper with the same peer prints the `COORDSWAP: DEFERRED` line and exits 0. (serves dataplane-convergence)
 
-- [x] **Step 7: atom + delta.** Set the backlog atom's `status:` to `"in-tree"` and append one dated line naming the two edits. Put this in the commit message: `HABIT-DELTA: quiesce leg bounded (55 min, warn-only on deploy, strict on validate-only) + COORDSWAP deferred verdict — fleet-unproven until the next edge build shows UNSTABLE-not-ABORTED`.
+- [x] **PP-T1.7** — **Step 7: atom + delta.** Set the backlog atom's `status:` to `"in-tree"` and append one dated line naming the two edits. Put this in the commit message: `HABIT-DELTA: quiesce leg bounded (55 min, warn-only on deploy, strict on validate-only) + COORDSWAP deferred verdict — fleet-unproven until the next edge build shows UNSTABLE-not-ABORTED`. (serves dataplane-convergence)
 
-- [x] **Step 8: commit** (path-limited): the Jenkinsfile, the two scripts, the atom.
+- [x] **PP-T1.8** — **Step 8: commit** (path-limited): the Jenkinsfile, the two scripts, the atom. (serves dataplane-convergence)
 
 **Evidence that closes it (integrator, after push):** the next edge build's log shows the stage-scoped `Timeout has been exceeded` if any, final result UNSTABLE not ABORTED, and `Deploy Edge Node - Staging` runs after it; a `[edge:validate-only]` run propagates FAILURE.
 
@@ -168,19 +168,19 @@ elif [ "$rc" -eq 4 ]; then
 - Consumes: LAYERS.md act baselines (Act II = `alpha-cluster-6peer dht-anchored-content … deploy-churn …`, drops `owned-substrate`); the gate warning `MULTIPLE ACT TAGS`.
 - Produces: a federation-deploy feature the fleet lane executes.
 
-- [x] **Step 1: decide the act per LAYERS.md, not per habit.** federation-deploy asserts that TWO doorways on the alpha fleet agree — Act II ("adam's household federates; doorway B becomes adam's") by definition. Change the feature-level tag line from `@act:i` to `@act:ii`. Every scenario in the file is a two-doorway fleet claim, so no per-scenario act tags are added (two act tags on one scenario is an authoring error).
+- [x] **PP-T2.1** — **Step 1: decide the act per LAYERS.md, not per habit.** federation-deploy asserts that TWO doorways on the alpha fleet agree — Act II ("adam's household federates; doorway B becomes adam's") by definition. Change the feature-level tag line from `@act:i` to `@act:ii`. Every scenario in the file is a two-doorway fleet claim, so no per-scenario act tags are added (two act tags on one scenario is an authoring error). (serves dataplane-convergence)
 
-- [x] **Step 2: update the "Live state observed" block** with the 2026-09-02 probe (both doorways `/` → 200; blobHash `sha256-f0f0e637…` on elohim.host vs `sha256-04ae4310…` on alpha-A; same dhtAnchor) and state plainly: scenario 2's two conditions hold live; the remaining red is version divergence (the final scenario). Do not remove the 2026-06-29 baseline — it is the history.
+- [x] **PP-T2.2** — **Step 2: update the "Live state observed" block** with the 2026-09-02 probe (both doorways `/` → 200; blobHash `sha256-f0f0e637…` on elohim.host vs `sha256-04ae4310…` on alpha-A; same dhtAnchor) and state plainly: scenario 2's two conditions hold live; the remaining red is version divergence (the final scenario). Do not remove the 2026-06-29 baseline — it is the history. (serves dataplane-convergence)
 
-- [x] **Step 3: run the act gate locally.** `cd genesis/a2o && node ./scripts/gherkin-prepush-lint.mjs` (expect `parsed N feature files`, exit 0) and `pnpm scan:coverage` (expect no `MULTIPLE ACT TAGS` warning for this file).
+- [x] **PP-T2.3** — **Step 3: run the act gate locally.** `cd genesis/a2o && node ./scripts/gherkin-prepush-lint.mjs` (expect `parsed N feature files`, exit 0) and `pnpm scan:coverage` (expect no `MULTIPLE ACT TAGS` warning for this file). (serves dataplane-convergence)
 
-- [x] **Step 4: blind-reader loop.** Dispatch a fresh `blind-reader` with only the feature path and profile `a2o-story`; revise; repeat until READY.
+- [x] **PP-T2.4** — **Step 4: blind-reader loop.** Dispatch a fresh `blind-reader` with only the feature path and profile `a2o-story`; revise; repeat until READY. (serves dataplane-convergence)
 
-- [x] **Step 5: supersede D5's framing.** In the D5 atom, set `status:` to `"superseded-in-code"` and append a 2026-09-02 note: bytes are seeded once per deploy, `authorHeadOnce` + `DECLARE_ONLY` carry the head, `API_KEY_SEED` is deployed; the pointer-propagation gap it names is closed, the open item is head *election* under restart arc churn (cite `sovereign-peer-network-read-no-authorities.md`).
+- [x] **PP-T2.5** — **Step 5: supersede D5's framing.** In the D5 atom, set `status:` to `"superseded-in-code"` and append a 2026-09-02 note: bytes are seeded once per deploy, `authorHeadOnce` + `DECLARE_ONLY` carry the head, `API_KEY_SEED` is deployed; the pointer-propagation gap it names is closed, the open item is head *election* under restart arc churn (cite `sovereign-peer-network-read-no-authorities.md`). (serves dataplane-convergence)
 
-- [x] **Step 6: habit delta (commit-message line only).** `HABIT-DELTA: 2026-09-02 live probe — federation-deploy scenario 2 conditions hold on both doorways; the two serve different blobHashes (divergence, scenario 4 `@wip`); feature re-acted to `@act:ii` so the fleet lane measures it for the first time. NO status flip: caughtUp false on both, divergence open.`
+- [x] **PP-T2.6** — **Step 6: habit delta (commit-message line only).** `HABIT-DELTA: 2026-09-02 live probe — federation-deploy scenario 2 conditions hold on both doorways; the two serve different blobHashes (divergence, scenario 4 `@wip`); feature re-acted to `@act:ii` so the fleet lane measures it for the first time. NO status flip: caughtUp false on both, divergence open.` (serves dataplane-convergence)
 
-- [x] **Step 7: commit** the feature and the D5 atom.
+- [x] **PP-T2.7** — **Step 7: commit** the feature and the D5 atom. (serves dataplane-convergence)
 
 **Evidence that closes it:** the next Dataplane Validation report shows `federation-deploy` with `passed: 2` (scenarios 1–2) and the divergence scenario counted, not `pending: 2`.
 
@@ -197,17 +197,17 @@ elif [ "$rc" -eq 4 ]; then
 - Consumes: `ELOHIM_RELEASE_CHANNELS` (read by `elohim-storage` runtime-config, format `channelId` or `channelId=observe|apply|canary`); `GET /admin/adoption` on the storage peer; `GET /p2p/status`.
 - Produces: `CONDUCTOR_RELEASE_CHANNELS` env → exported as `ELOHIM_RELEASE_CHANNELS` for the storage process hc-start launches; `just dev conductor alpha` prints its preflight checklist; the receipt script prints one line per ladder station.
 
-- [x] **Step 1: preflight prints, then refuses.** Before the fork-pair refusal at `hc-start.sh:198-217`, print a checklist (one line each, `✓`/`✗`): fork `holochain`+`hc` pair found (path), `CONDUCTOR_APP_PORT` (4485 default, note the household 4445/4455/4465 range), `CONDUCTOR_ARC_FACTOR`, hApp source (`fetch-deployed-dna.sh` vs `FORCE_LOCAL_HAPP`), `DOORWAY_AUTH` posture (and whether `mongod` resolves), `CONDUCTOR_RELEASE_CHANNELS` (unset = not following). The existing refusal text stays; it now follows the checklist.
+- [x] **PP-T3.1** — **Step 1: preflight prints, then refuses.** Before the fork-pair refusal at `hc-start.sh:198-217`, print a checklist (one line each, `✓`/`✗`): fork `holochain`+`hc` pair found (path), `CONDUCTOR_APP_PORT` (4485 default, note the household 4445/4455/4465 range), `CONDUCTOR_ARC_FACTOR`, hApp source (`fetch-deployed-dna.sh` vs `FORCE_LOCAL_HAPP`), `DOORWAY_AUTH` posture (and whether `mongod` resolves), `CONDUCTOR_RELEASE_CHANNELS` (unset = not following). The existing refusal text stays; it now follows the checklist. (serves dataplane-convergence)
 
-- [x] **Step 2: channel passthrough.** In the storage launch block (`:453-480`), if `CONDUCTOR_RELEASE_CHANNELS` is set, export `ELOHIM_RELEASE_CHANNELS="$CONDUCTOR_RELEASE_CHANNELS"` for the storage process only, and print `following: <value>`; otherwise print `following: (none — set CONDUCTOR_RELEASE_CHANNELS=<channel>=observe to ride a release channel)`.
+- [x] **PP-T3.2** — **Step 2: channel passthrough.** In the storage launch block (`:453-480`), if `CONDUCTOR_RELEASE_CHANNELS` is set, export `ELOHIM_RELEASE_CHANNELS="$CONDUCTOR_RELEASE_CHANNELS"` for the storage process only, and print `following: <value>`; otherwise print `following: (none — set CONDUCTOR_RELEASE_CHANNELS=<channel>=observe to ride a release channel)`. (serves dataplane-convergence)
 
-- [x] **Step 3: justfile help.** In the `dev conductor` recipe, add the one-line usage `just dev conductor alpha [CONDUCTOR_RELEASE_CHANNELS=<channel>=observe]` to the existing comment/echo. No new recipe.
+- [x] **PP-T3.3** — **Step 3: justfile help.** In the `dev conductor` recipe, add the one-line usage `just dev conductor alpha [CONDUCTOR_RELEASE_CHANNELS=<channel>=observe]` to the existing comment/echo. No new recipe. (serves dataplane-convergence)
 
-- [x] **Step 4: receipt script.** `device-peer-receipt.ts` takes `--storage <url>` (default `http://127.0.0.1:8090`) and `--doorway <url>` (default `https://doorway-alpha.elohim.host`) and prints, one per line with a `PASS`/`FAIL`/`SKIP` and the measured value: station 1 joined (`/p2p/status` lists ≥1 remote peer, elapsed since process start), following (`/admin/adoption` lists the channel or `SKIP not following`), station 2 pulled (`SKIP` — gated on the backlog gaps, printed honestly), station 3 recognised (`SKIP` — `bind_identity` unshipped). Exit 0 if every non-SKIP line is PASS. Write it so it never starts a process.
+- [x] **PP-T3.4** — **Step 4: receipt script.** `device-peer-receipt.ts` takes `--storage <url>` (default `http://127.0.0.1:8090`) and `--doorway <url>` (default `https://doorway-alpha.elohim.host`) and prints, one per line with a `PASS`/`FAIL`/`SKIP` and the measured value: station 1 joined (`/p2p/status` lists ≥1 remote peer, elapsed since process start), following (`/admin/adoption` lists the channel or `SKIP not following`), station 2 pulled (`SKIP` — gated on the backlog gaps, printed honestly), station 3 recognised (`SKIP` — `bind_identity` unshipped). Exit 0 if every non-SKIP line is PASS. Write it so it never starts a process. (serves dataplane-convergence)
 
-- [x] **Step 5: verify without running the stack.** `bash -n app/elohim-app/scripts/hc-start.sh`; `shellcheck app/elohim-app/scripts/hc-start.sh` if available (report, do not chase pre-existing warnings); `cd genesis/a2o && pnpm exec tsx scripts/device-peer-receipt.ts --storage http://127.0.0.1:9 --doorway http://127.0.0.1:9` → every line `FAIL`/`SKIP` with a connection-refused reason, exit 1.
+- [x] **PP-T3.5** — **Step 5: verify without running the stack.** `bash -n app/elohim-app/scripts/hc-start.sh`; `shellcheck app/elohim-app/scripts/hc-start.sh` if available (report, do not chase pre-existing warnings); `cd genesis/a2o && pnpm exec tsx scripts/device-peer-receipt.ts --storage http://127.0.0.1:9 --doorway http://127.0.0.1:9` → every line `FAIL`/`SKIP` with a connection-refused reason, exit 1. (serves dataplane-convergence)
 
-- [x] **Step 6: commit.** `HABIT-DELTA: device-peer preflight checklist + release-channel passthrough + receipt script (unmeasured against alpha until the operator runs `just dev conductor alpha`)`. Commit the three files.
+- [x] **PP-T3.6** — **Step 6: commit.** `HABIT-DELTA: device-peer preflight checklist + release-channel passthrough + receipt script (unmeasured against alpha until the operator runs `just dev conductor alpha`)`. Commit the three files. (serves dataplane-convergence)
 
 **Evidence that closes it:** the operator runs `just dev conductor alpha CONDUCTOR_RELEASE_CHANNELS=<the ceremony's channel>=observe`, then `pnpm exec tsx scripts/device-peer-receipt.ts` prints station 1 PASS with its elapsed seconds and `following: <channel>`.
 
@@ -223,12 +223,12 @@ elif [ "$rc" -eq 4 ]; then
 
 **Files:** `elohim/elohim-storage/src/p2p/mod.rs` (handshake sender `:5416-5423`, receiver arms `:6675-6684`, `:6706-6715`), `src/trust_service.rs:47-53`, `src/trust_verification.rs:93-230`, `src/p2p_iroh/auth_backends.rs:190-191`, the imagodei/qahal coordinator zome (add `get_relationship_by_action` beside `get_membership_by_action` at `qahal_coordinator.rs:596` — coordinator-only, DNA-hash-neutral), `src/p2p/trust_cache.rs` tests.
 
-- [ ] Write the failing test first: a `VerifiedTrustContext` built from a handshake with empty vectors has `reach_ceiling == "unverified"` (today: `"public"`), and one built from a verified household membership has `"trusted"`.
-- [ ] Sender fills `membership_cids` / `relationship_cids` / `stewardship_cids` from the node's own rows and presents the steward agent key, not the libp2p peer id.
-- [ ] Receiver (both libp2p arms and `TrustService::handle`) calls `verify_trust_context` through `hc_registry.imagodei_client()`; `calculate_reach_ceiling` gains the commitment input (`rea_commitments` active `replicates-*` between the two agents → `trusted`).
-- [ ] One derivation function, two callers, one contract test asserting equality.
-- [ ] `just gate elohim-storage` green (`EXIT=` echoed on its own line, never judged from piped output). Then `just test mesh '@concern:trust-priced-sync'` on the household mesh: scenario 1 green is the receipt.
-- [ ] Habit delta + commit.
+- [ ] **PP-T4.1** — Write the failing test first: a `VerifiedTrustContext` built from a handshake with empty vectors has `reach_ceiling == "unverified"` (today: `"public"`), and one built from a verified household membership has `"trusted"`. (serves dataplane-convergence)
+- [ ] **PP-T4.2** — Sender fills `membership_cids` / `relationship_cids` / `stewardship_cids` from the node's own rows and presents the steward agent key, not the libp2p peer id. (serves dataplane-convergence)
+- [ ] **PP-T4.3** — Receiver (both libp2p arms and `TrustService::handle`) calls `verify_trust_context` through `hc_registry.imagodei_client()`; `calculate_reach_ceiling` gains the commitment input (`rea_commitments` active `replicates-*` between the two agents → `trusted`). (serves dataplane-convergence)
+- [ ] **PP-T4.4** — One derivation function, two callers, one contract test asserting equality. (serves dataplane-convergence)
+- [ ] **PP-T4.5** — `just gate elohim-storage` green (`EXIT=` echoed on its own line, never judged from piped output). Then `just test mesh '@concern:trust-priced-sync'` on the household mesh: scenario 1 green is the receipt. (serves dataplane-convergence)
+- [ ] **PP-T4.6** — Habit delta + commit. (serves dataplane-convergence)
 
 ### Task T5: `--sync-coordinators-once` for the T3 workspace peer
 
@@ -257,22 +257,10 @@ gains `SuppliedOnUnreachable`), tests beside them; the mesh receipt
 `genesis/a2o/scripts/peer-carried-sweep-receipt.ts` (its 2026-09-01 "structural stop" was
 exactly this branch).
 
-- [ ] **Floor (from the ceremony session, 2026-09-02):** `conductor-call-is-uncancellable`
-  (`elohim/elohim-storage/src/.epr-meta`). A caller-side timeout abandons a conductor that is
-  still running the zome call and still holding the read permit. Whatever this arm becomes,
-  the carried-supply and verify work is BOUNDED ON THE WASM SIDE before the call (in-wasm
-  deadline, partial results, `unattempted` interpreted) — never a second caller timeout.
-  Rebase the design on the current `services/release_adoption/watch.rs` first: head
-  resolution is already local-strategy and the verify path takes the head tier.
-- [ ] Failing test first: an `Unreachable` election answer with a peer hint and a fetcher
-  reaches `try_carried_election_supply`; with the flag off, behaviour is byte-identical to today.
-- [ ] `verify_carried_election` is coordinator-only, read-only, commits nothing (zome doc) — it
-  needs the local conductor to run wasm, not to answer a DHT read. Confirm with a test that a
-  conductor whose *election read* times out but whose *zome call* succeeds obeys the carried
-  election; keep every stamp guard (never-move-backwards, tier precedence) untouched.
-- [ ] Receipt: the peer-carried mesh receipt passes with the adopter's election read made to
-  time out (the fixture the 2026-09-01 attempt could not build), `obeyed{path="peer_carried"}`
-  ≥ 1. Fleet confirm: the same counter moves on alpha after the next edge deploy.
+- [ ] **PP-T6.1** — **Floor (from the ceremony session, 2026-09-02):** `conductor-call-is-uncancellable` (`elohim/elohim-storage/src/.epr-meta`). A caller-side timeout abandons a conductor that is still running the zome call and still holding the read permit. Whatever this arm becomes, the carried-supply and verify work is BOUNDED ON THE WASM SIDE before the call (in-wasm deadline, partial results, `unattempted` interpreted) — never a second caller timeout. Rebase the design on the current `services/release_adoption/watch.rs` first: head resolution is already local-strategy and the verify path takes the head tier. (serves dataplane-convergence)
+- [ ] **PP-T6.2** — Failing test first: an `Unreachable` election answer with a peer hint and a fetcher reaches `try_carried_election_supply`; with the flag off, behaviour is byte-identical to today. (serves dataplane-convergence)
+- [ ] **PP-T6.3** — `verify_carried_election` is coordinator-only, read-only, commits nothing (zome doc) — it needs the local conductor to run wasm, not to answer a DHT read. Confirm with a test that a conductor whose *election read* times out but whose *zome call* succeeds obeys the carried election; keep every stamp guard (never-move-backwards, tier precedence) untouched. (serves dataplane-convergence)
+- [ ] **PP-T6.4** — Receipt: the peer-carried mesh receipt passes with the adopter's election read made to time out (the fixture the 2026-09-01 attempt could not build), `obeyed{path="peer_carried"}` ≥ 1. Fleet confirm: the same counter moves on alpha after the next edge deploy. (serves dataplane-convergence)
 
 ### Task T7: two green rows, one head, two blob pointers — heal the pointer from the head record
 
@@ -289,14 +277,9 @@ for this id they agree and the bytes pointer drifted.
 **Files:** `src/sync/projector.rs` (the guard at `:604`), `src/services/head_adoption.rs`
 (the head-record → row patch), tests.
 
-- [ ] Failing test first: two rows, same declared head, different `blob_hash`, head record
-  naming one of them → the other row's pointer moves to the record's blob; a row whose head
-  DIFFERS from the record is untouched (heads move only through the election).
-- [ ] The pointer heal rides the existing amber path with a `reason` label
-  (`elohim_projection_heal_outcomes_total{outcome="pointer_from_head_record"}`); never writes
-  `dht_anchor_hash`; never touches a row whose head is not the record's.
-- [ ] Receipt on the mesh: stage the two-pointer state with the household seed profile, run one
-  sweep, both doorways return the same `blobHash`. Fleet confirm: the live probe.
+- [ ] **PP-T7.1** — Failing test first: two rows, same declared head, different `blob_hash`, head record naming one of them → the other row's pointer moves to the record's blob; a row whose head DIFFERS from the record is untouched (heads move only through the election). (serves dataplane-convergence)
+- [ ] **PP-T7.2** — The pointer heal rides the existing amber path with a `reason` label (`elohim_projection_heal_outcomes_total{outcome="pointer_from_head_record"}`); never writes `dht_anchor_hash`; never touches a row whose head is not the record's. (serves dataplane-convergence)
+- [ ] **PP-T7.3** — Receipt on the mesh: stage the two-pointer state with the household seed profile, run one sweep, both doorways return the same `blobHash`. Fleet confirm: the live probe. (serves dataplane-convergence)
 
 **After the push, before anyone declares a channel followed:** read `/admin/adoption` on the
 fleet — the controller's election reads are local-strategy, so a saturated conductor shows
