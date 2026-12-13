@@ -283,9 +283,44 @@ pub struct ProcessQuota {
     pub cpu_max_millis: Option<u32>,
     /// The lowest enforcement tier this child may start at. A child whose achieved tier is below
     /// it is not started, and the refusal is recorded (`ark_core::enforce`). Absent: the child
-    /// runs at whatever tier is achieved, and the achieved tier is recorded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// runs at whatever tier is achieved, and the achieved tier is recorded. Read strictly: a
+    /// tier this build does not know (and the literal `unknown`) is refused at parse, never read
+    /// as the lowest rung, which every achieved tier would meet. The passport's achieved tier
+    /// keeps its tolerance.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "required_tier"
+    )]
     pub require_tier: Option<crate::passport::EffectiveTier>,
+}
+
+/// The strict reader of `ProcessQuota::require_tier`: only a tier this build knows is a
+/// requirement, and the error names the field.
+fn required_tier<'de, D>(
+    deserializer: D,
+) -> Result<Option<crate::passport::EffectiveTier>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use crate::passport::EffectiveTier;
+    let Some(name) = Option::<String>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    let tier = match name.as_str() {
+        "enforced" => EffectiveTier::Enforced,
+        "bounded" => EffectiveTier::Bounded,
+        "delegated" => EffectiveTier::Delegated,
+        "intrinsic" => EffectiveTier::Intrinsic,
+        "none" => EffectiveTier::None,
+        other => {
+            return Err(serde::de::Error::custom(format!(
+                "require_tier `{other}` is not a tier this build knows (enforced, bounded, \
+                 delegated, intrinsic, none)"
+            )))
+        }
+    };
+    Ok(Some(tier))
 }
 
 /// Process execution model.
@@ -1142,6 +1177,37 @@ mod tests {
             read.processes[0].quota.as_ref().unwrap().require_tier,
             Some(crate::passport::EffectiveTier::Enforced)
         );
+    }
+
+    /// The required side of a tier is strict: a tier this build does not know, misspelt or newer,
+    /// is refused at parse naming the field, never read as the lowest rung (which every achieved
+    /// tier meets). The literal `unknown` is not a tier a manifest may ask for either.
+    #[test]
+    fn a_required_tier_this_build_does_not_know_is_refused_naming_the_field() {
+        for unknown in ["enforcd", "unknown", "Enforced", ""] {
+            let json = with_quota(&format!(
+                r#"{{"memory_max_bytes": 33554432, "require_tier": "{unknown}"}}"#
+            ))
+            .replacen("{\n", "{\n \"schema\": 2,\n", 1);
+            match RuntimeManifest::from_json(&json) {
+                Err(ManifestError::Json(why)) => {
+                    assert!(why.contains("require_tier"), "{unknown}: {why}");
+                }
+                other => panic!("require_tier {unknown:?} was not refused at parse: {other:?}"),
+            }
+        }
+        // Every tier this build knows still reads, and an absent or null field is no requirement.
+        for known in ["enforced", "bounded", "delegated", "intrinsic", "none"] {
+            let json = with_quota(&format!(
+                r#"{{"memory_max_bytes": 33554432, "require_tier": "{known}"}}"#
+            ))
+            .replacen("{\n", "{\n \"schema\": 2,\n", 1);
+            RuntimeManifest::from_json(&json).unwrap();
+        }
+        let null = with_quota(r#"{"memory_max_bytes": 33554432, "require_tier": null}"#);
+        let read = RuntimeManifest::from_json(&null).unwrap();
+        assert_eq!(read.processes[0].quota.as_ref().unwrap().require_tier, None);
+        assert_eq!(read.cid().unwrap(), QUOTA_MANIFEST_CID);
     }
 
     #[test]
