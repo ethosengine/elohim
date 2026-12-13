@@ -17,6 +17,8 @@ informed-by:
   - genesis/docs/content/elohim-protocol/architecture/2026-05-20-wave3-valueflows-hrea-interop-design.md
   - genesis/docs/content/elohim-protocol/architecture/2026-05-24-records-lifecycle-design.md
 cites:
+  - "station-is-a-stage-of-its-habits-process-design | Declares a station as a stage of its habit's process; the Station row of the 5.1 reconciliation | sha256:869baf205447c984 | path: genesis/docs/superpowers/specs/2026-12-10-station-is-a-stage-of-its-habits-process-design.md"
+  - "backlog-items-as-intents-design | Makes a backlog row an intent with a stable head, kept on close; the Intent row of the 5.1 reconciliation | sha256:68c737f7e657a8ab | path: genesis/docs/superpowers/specs/2026-12-12-backlog-items-as-intents-design.md"
   - "epr-meta-native-capability-dogfood-and-graph | the spec this REFINES — reserved the EprRef value-plane seam (offline usage floor, REA reconciliation ceiling) this fabric attaches; supplies the floor/ceiling shape and the espresso event anatomy | sha256:99f0bf58985ff85b | path: genesis/docs/superpowers/specs/2026-07-10-epr-meta-native-capability-dogfood-and-graph-design.md"
   - "records-lifecycle-design | canonical D3 seed — the EPR/Event/Resource state machine and the observation→crystallization gradient (1000:1) the FlowEvent→EconomicEvent split rides | sha256:cbf6fb8b0df178c7 | path: genesis/docs/content/elohim-protocol/architecture/2026-05-24-records-lifecycle-design.md"
   - "wave3-valueflows-hrea-interop-design | the D9 VF/hREA interop boundary — supplies the VF-name-alignment discipline (1:1 mechanical bridge translation) and the substrate≠app-layer warning | sha256:acf7b3bb607fa7bc | path: genesis/docs/content/elohim-protocol/architecture/2026-05-20-wave3-valueflows-hrea-interop-design.md"
@@ -208,6 +210,30 @@ governance answer to "what really needs to be validated," v1):
 Everything between joints is unmetered by default; a scope may bind a finer policy (2.4). Trust-
 legibility states (2026-07-18 atlas) are this fabric read backward: an unearned-trust state is an
 unfulfilled commitment with a declared earn-path; the gauge is fulfillment ratio.
+
+### 5.1 Reconciliation 2026-12-13: the planning ontology after stations
+
+The table above was written when a gap-item stood for an intent and a /shift Objective for a
+commitment. Since then, stations, backlog rows and the valueflow verbs have replaced those homes.
+The current mapping of the planning surface onto this fabric is as follows; every row's home is
+an existing record, and nothing new is minted.
+
+| Planning term | Fabric concept | Home |
+|---|---|---|
+| Habit | `ProcessSpec`, the recipe a behaviour keeps | `<dir>/.epr-meta/<id>.habit.md`, projected to `genesis/manifests/habits.yaml` |
+| Station | a stage of that `ProcessSpec`, ordered by `After:` edges | `<dir>/.epr-meta/<id>.stations.md`; a plan holds only reference lines |
+| Backlog row, spec gap | `Intent`, with a stable head | `genesis/data/timeline/backlog/`, read by `epr flow backlog`; a closed row is kept with its outcome |
+| Claim | `Commitment` on a station, by a registered actor | flow ledger, `epr flow claim --on <habit>/<station>` |
+| Fulfilment | the produce event that discharges it, with a report CID | `epr flow fulfill` |
+| Review, acceptance | verdicts by another actor and an appointee | `epr flow note --kind verdict` |
+| Ruling, correction, observation | notes beside the work | `epr flow note` |
+
+Anything outside these homes is loose: a ticked box with no fulfilment, a plan line no stations
+file declares, a positional `<slug>#n` record, or a decision held only in prose or private memory.
+A harness's own plan (plan mode) is a draft until each item is placed in one of these homes.
+The 2026-12-13 planning-surface catch-up brings the existing corpus in. The skills
+`station-keeping` and `valueflow-authoring` teach the verbs. The memory loops keep the surface at
+stasis.
 
 ## 6. P2P Design Gate output (summary)
 
