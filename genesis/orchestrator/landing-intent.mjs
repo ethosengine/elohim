@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Resolve a carrier hint, or prepare the device’s own ordinary fast-forward landing.
 
+import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +9,7 @@ import { CHANGE_ID_RE, parseChangeId } from './commit-tag-parser.mjs';
 import { deviceEprResolution } from './device-epr.mjs';
 import { changeClass } from './gate-change-class.mjs';
 import { MARKERS } from './gate-landing-markers.mjs';
-import { landingBaseTrees } from './gate-landing-base.mjs';
+import { gitOracle, landingBaseTrees, pickLandingBase, validRow } from './gate-landing-base.mjs';
 import { deviceRoot, gateKeyMaterial, resolveBin } from './gate-evidence.mjs';
 import { resolveGateInputs } from './gate-inputs.mjs';
 import { gateChildEnv } from './gate-runner.mjs';
@@ -97,9 +98,35 @@ function selectedKeys(projects, head, { root, env, spawn }) {
   return closures;
 }
 
+// A verified announcement crosses devices before its Git objects do. Only the
+// selector's explicit skips justify an empty chain on the advertised dev tree.
+function siblingSkips(queue, rows, dev, change, context, spawn) {
+  const me = { device: queue.device, change };
+  if (queue.siblingsRead !== true || !me.device || !Number.isSafeInteger(queue.now) ||
+      rows.some(row => !validRow(row, me) || row.own !== false || row.device === me.device ||
+        row.verified !== true || !Number.isSafeInteger(row.deviceFoldedAt))) return [];
+  const heads = new Map(rows.map(row => [row.device, Math.max(0, queue.now - row.deviceFoldedAt) / 1000]));
+  const policy = resolve(context.env.GATE_RECIPE_ROOT || context.root, 'genesis/agentic/pool-policy.json');
+  const settlement = JSON.parse(readFileSync(policy, 'utf8')).berth.channel;
+  if (![settlement.freshness_s, settlement.max_skew_s].every(n => Number.isSafeInteger(n) && n >= 0)) return [];
+  const oracle = gitOracle(context.root, (cmd, args, opts) => {
+    const read = spawn(cmd, args, { ...opts, timeout: context.timeout, env: context.env });
+    // A failed object lookup must not masquerade as a missing sibling tree.
+    if (read.error || ![0, 1].includes(read.status)) throw new Error('predecessor lookup failed');
+    return read;
+  });
+  const picked = pickLandingBase({
+    dev, queue: { ...queue, intents: rows }, me, heads, settlement, git: oracle,
+  });
+  if (picked.degraded || picked.chainLen || !picked.skipped.length ||
+      !picked.skipped.every(skip => ['bytes not on this device', 'dormant'].includes(skip.why)) ||
+      (picked.stopped.at && !picked.skipped.some(skip => skip.intent === picked.stopped.at))) return [];
+  return picked.skipped.map(skip => MARKERS.skipped.format(skip.intent, skip.why));
+}
+
 // Only announce the base actually checked. A queued predecessor needs its tree materialized
 // before a gate could attest it. Existing hand-over hints may still be carried in that case.
-function prepareOrdinary({ change, head, base, existing, liveRows, siblingView, epr, store, spawn, context, projects, keysFor }) {
+function prepareOrdinary({ change, head, base, existing, liveRows, queue, epr, store, spawn, context, projects, keysFor }) {
   if (!OID.test(head) || !OID.test(base) || /^0+$/.test(base)) return { intent: null, reason: 'dev base unavailable' };
   const { root } = context;
   const git = args => checked(spawn, 'git', args, context);
@@ -116,9 +143,15 @@ function prepareOrdinary({ change, head, base, existing, liveRows, siblingView, 
   }
   // The first predecessor must start on the advertised dev tree. An unreadable base
   // leaves that question open, so keep the existing conservative response for it.
+  let skipped = [];
   if (!existing && liveRows.length) {
     const bases = landingBaseTrees(liveRows.map(row => row.base), { ...context, spawn });
-    if (liveRows.some(row => !bases.has(row.base) || bases.get(row.base) === baseTree)) {
+    const current = liveRows.filter(row => bases.get(row.base) === baseTree);
+    const unknown = liveRows.some(row => !bases.has(row.base));
+    if (!unknown && current.length) {
+      skipped = siblingSkips(queue, current, { commit: base, tree: baseTree }, change, context, spawn);
+    }
+    if (unknown || (current.length && !skipped.length)) {
       return { intent: null, reason: 'live queue requires a predecessor decision' };
     }
   }
@@ -159,8 +192,8 @@ function prepareOrdinary({ change, head, base, existing, liveRows, siblingView, 
   if (previous !== head) git(['update-ref', ref, head, previous || '0'.repeat(head.length)]);
   return { intent: raised.intent, ownChange: change,
     reason: raised.appended ? 'ordinary landing' : 'resuming ordinary landing',
-    marker: MARKERS.intent.format(raised.intent, change, base.slice(0, 12), 0,
-      siblingView === false ? 'dev (sibling queue unavailable)' : 'dev') };
+    marker: [...skipped, MARKERS.intent.format(raised.intent, change, base.slice(0, 12), 0,
+      queue.siblingsRead === false ? 'dev (sibling queue unavailable)' : 'dev')].join('\n') };
 }
 
 function ownQueue(root, env, spawn) {
@@ -320,7 +353,7 @@ export function findLandingIntent({ head, root, base, projects = [], keysFor = s
         return { intent: byChange[0], reason: 'carrying hand-over intent without settling it' };
       }
       return prepareOrdinary({ change: change.id, head, base, existing: live.get(byChange[0]),
-        liveRows, siblingView: output.siblingsRead, epr, store, spawn, projects, keysFor,
+        liveRows, queue: output, epr, store, spawn, projects, keysFor,
         context: { root, env, timeout } });
     }
     if (byChange.length === 1) {

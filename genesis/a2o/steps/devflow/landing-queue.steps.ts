@@ -33,6 +33,7 @@ import {
   spawnTracked,
   startDaemon,
   stopDaemon,
+  verdict,
   waitFor,
 } from './devices-share-one-berth.fixture.js';
 import { holdWithoutEpr } from './epr-binary.js';
@@ -512,11 +513,15 @@ Then(
   }
 );
 
-Given('the server refuses the next push to dev', function () {
-  const s = state(this);
+function refuseNextPush(s: State) {
   const hook = join(s.f.origin, 'hooks/pre-receive');
   writeFileSync(hook, '#!/usr/bin/env bash\nexit 1\n');
   chmodSync(hook, 0o755);
+  return hook;
+}
+
+Given('the server refuses the next push to dev', function () {
+  refuseNextPush(state(this));
 });
 
 Then('the push exits non-zero', function () {
@@ -567,8 +572,7 @@ Then(
   }
 );
 
-Then('the observer finishes without confirming the pushed commit on dev', async function () {
-  const s = state(this);
+async function waitForRejection(s: State) {
   const path = join(device(s, 'A').repo, '.git/landing/settle.log');
   await waitFor(
     'observer finishes after server rejection',
@@ -583,6 +587,10 @@ Then('the observer finishes without confirming the pushed commit on dev', async 
             line.includes(`settle ${s.pushed} did-not-land dev=`)
         )
   );
+}
+
+Then('the observer finishes without confirming the pushed commit on dev', async function () {
+  await waitForRejection(state(this));
 });
 
 Then('device A has no landed record for the intent', function () {
@@ -1444,10 +1452,11 @@ Given(
 
 When(
   'session {string} on device B pushes a change to {string} to dev',
+  { timeout: 180_000 },
   async function (session: string, path: string) {
     const s = state(this);
     stageChange(s, 'B', device(s, 'B').repo, path);
-    await runPush(s, 'B', device(s, 'B').repo, session);
+    await runPush(s, 'B', device(s, 'B').repo, session, { BERTH_PREPUSH_TTL_S: '60' });
   }
 );
 
@@ -1528,17 +1537,55 @@ Then("B's intent is still live in B's queue", function () {
   assert.ok(intents(device(state(this), 'B')).intents.some(row => row.state === 'live'));
 });
 
-Given('device A has a live intent for a change device B has never fetched', async function () {
-  const s = state(this);
-  stageChange(s, 'A', device(s, 'A').repo, 'app/a.txt');
-  startPush(s, 'A', device(s, 'A').repo, 'claude-1');
-  await waitFor('A intent', 60_000, () => landingRows(device(s, 'A'), 'intent').length > 0);
-});
+Given(
+  'device A has a live intent for a change device B has never fetched',
+  { timeout: 180_000 },
+  async function () {
+    const s = state(this);
+    const a = device(s, 'A');
+    const b = device(s, 'B');
+    const commit = stageChange(s, 'A', a.repo, 'app/a.txt');
+    // A raise stays local. Let the real hook verify and announce it but keep dev at the old base.
+    const hook = refuseNextPush(s);
+    await runPush(s, 'A', a.repo, s.session, { BERTH_PREPUSH_TTL_S: '90' });
+    await waitForRejection(s);
+    rmSync(hook);
+    assert.notEqual(last(s).status, 0);
+    assert.equal(remoteDev(s), s.baseBefore);
+    const cid = hasMarker(s, 'intent')[1];
+    await foldedCurrentHead(b, a, 30_000);
+    await waitFor('B sees the live predecessor', 30_000, () =>
+      intents(b).intents.some(row => row.intent === cid && row.state === 'live')
+    );
+    await waitFor(
+      'B folds the release after rejection',
+      30_000,
+      () => verdict(b, DEV) === undefined
+    );
+    assert.notEqual(git(b.repo, ['cat-file', '-e', commit]).status, 0);
+    s.values.missingIntent = cid;
+  }
+);
 
 Then(
   "B's push skips A's intent because its commit is not on this device, and checks against dev alone",
   function () {
-    assert.equal(hasMarker(state(this), 'skipped')[2], 'bytes not on this device');
+    const s = state(this);
+    const b = device(s, 'B');
+    assert.equal(last(s).status, 0, text(last(s)));
+    checkSkippedSibling(s, 'bytes not on this device');
+    assert.ok(s.pushed && s.baseBefore);
+    assert.equal(remoteDev(s), s.pushed);
+    const calls = gateCalls(b).slice(s.beforeCalls);
+    assert.equal(calls.length, 1);
+    assert.equal(
+      calls[0].tree,
+      must(git(b.repo, ['rev-parse', s.pushed + ':app']), 'app tree').stdout.trim()
+    );
+    assert.equal(
+      must(git(b.repo, ['diff', '--name-only', s.baseBefore, s.pushed]), 'paths').stdout.trim(),
+      'app/b.txt'
+    );
   }
 );
 
@@ -1554,16 +1601,31 @@ Given(
   async function (seconds: number) {
     const s = state(this);
     await stopDaemon(device(s, 'A'));
+    const b = device(s, 'B');
+    const age = () => peerStatus(b).devices.find(row => row.device === device(s, 'A').did)?.ageS;
     await sleep((seconds + 1) * 1000);
+    assert.ok((age() ?? 0) > seconds);
   }
 );
 
-Then("B's push skips A's intent as dormant", function () {
-  assert.equal(hasMarker(state(this), 'skipped')[2], 'dormant');
+function checkSkippedSibling(s: State, why: string) {
+  const skipped = hasMarker(s, 'skipped');
+  assert.equal(skipped[1], s.values.missingIntent);
+  assert.equal(skipped[2], why);
+  const raised = hasMarker(s, 'intent');
+  assert.equal(raised[2], s.intent);
+  assert.equal(raised[3], s.baseBefore?.slice(0, 12));
+  assert.equal(raised[4], '0');
+}
+
+Then("B's push prints that it skipped A's intent as dormant", function () {
+  checkSkippedSibling(state(this), 'dormant');
 });
 
 Then("B's change lands", function () {
-  assert.equal(last(state(this)).status, 0);
+  const s = state(this);
+  assert.equal(last(s).status, 0, text(last(s)));
+  assert.equal(remoteDev(s), s.pushed);
 });
 
 When(

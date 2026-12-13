@@ -415,18 +415,16 @@ Feature: The landing queue — each change is checked once, against the dev it w
       And the push is stopped at the landing, needing "dev-integration", "held by" device A and session "claude-1"
       And B's intent is still live in B's queue
 
-    @wip
     Scenario: A sibling's intent whose commit is not on this device ends the chain at dev, said so
       Given device A has a live intent for a change device B has never fetched
       When session "codex-1" on device B pushes a change to "app/b.txt" to dev
       Then B's push skips A's intent because its commit is not on this device, and checks against dev alone
 
-    @wip
-    Scenario: A dormant sibling's intent never blocks
-      Given device A has a live intent
+    Scenario: A dormant sibling's intent never blocks the queue
+      Given device A has a live intent for a change device B has never fetched
       And device A's peer daemon stops, and device B last folded A's head more than 20 seconds ago
       When session "codex-1" on device B pushes a change to "app/b.txt" to dev
-      Then B's push skips A's intent as dormant
+      Then B's push prints that it skipped A's intent as dormant
       And B's change lands
 
     @wip

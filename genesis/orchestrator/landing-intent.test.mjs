@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { findLandingIntent, settleOrdinary, verifyOrdinary } from './landing-intent.mjs';
@@ -208,13 +209,15 @@ test('interruption withdraws only the live own candidate and leaves its resume r
 });
 
 function prepare({ intents = [], misses = [], priorRef = null, raisedState = 'live', base = BASE, checkedOut = () => HEAD,
-  baseTrees = {}, projects = [], keysFor } = {}) {
-  const fx = fixture({ intents, misses });
+  baseTrees = {}, projects = [], keysFor, projection, objectStatus = 1 } = {}) {
+  const fx = fixture({ intents, misses, peer: projection && { intents, misses, ...projection } });
+  if (projection) fx.env.GATE_RECIPE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
   const calls = [];
   const spawn = (command, args, options) => {
     calls.push(args);
     const ok = stdout => ({ status: 0, stdout, stderr: '' });
     if (command === 'git') {
+      if (args[0] === 'cat-file' && args[1] === '-e') return { status: objectStatus };
       if (args[0] === 'cat-file') {
         return ok(options.input.trimEnd().split('\n').map(query => {
           const id = query.slice(0, -7);
@@ -324,6 +327,29 @@ test('an intent on an older base does not precede an ordinary push on current de
   assert.equal(raise[raise.indexOf('--base') + 1], BASE_TREE);
   assert.equal(raise[raise.indexOf('--chain-len') + 1], '0');
   assert.deepEqual(calls.at(-1), ['update-ref', 'refs/landing/' + CHANGE, HEAD, '0'.repeat(40)]);
+});
+
+test('only an explicit sibling skip allows the hook to announce a zero-length chain', () => {
+  const projection = { device: 'did:key:zlocal', siblingsRead: true, now: 500_000 };
+  const sibling = {
+    ...intent(TWO, 'I' + '1'.repeat(40)), base: BASE_TREE, tree: '7'.repeat(40),
+    device: 'did:key:zpeer', own: false, verified: true, raisedAt: 1, deviceFoldedAt: 499_000, class: '0',
+  };
+  for (const [deviceFoldedAt, why] of [[499_000, 'bytes not on this device'], [1, 'dormant']]) {
+    const { result } = prepare({ projection, intents: [{ ...sibling, deviceFoldedAt }] });
+    assert.equal(result.ownChange, CHANGE, result.reason);
+    assert.equal(result.marker.split('\n')[0], '[pre-push] Phase V: skipped intent ' + TWO + ' — ' + why);
+    assert.match(result.marker, /chain 0: dev/);
+  }
+  for (const options of [
+    { objectStatus: 0 }, { objectStatus: 128 }, { projection: { ...projection, siblingsRead: false } },
+    ...[{ own: true }, { verified: false }, { deviceFoldedAt: null }, { device: projection.device },
+      { tree: 'invalid' }, { class: 'governance' }].map(patch => ({ intents: [{ ...sibling, ...patch }] })),
+  ]) {
+    const { result, calls } = prepare({ projection, intents: [sibling], ...options });
+    assert.equal(result.ownChange, undefined);
+    assert.ok(calls.every(args => !['flow', 'update-ref'].includes(args[0])));
+  }
 });
 
 test('a possible predecessor, another resume point, and a moved classification base each preserve the existing state', () => {
