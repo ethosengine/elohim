@@ -46,6 +46,10 @@ pub enum BoundResource {
     CpuCeiling,
     /// Process count.
     Pids,
+    /// A resource this reader does not know (written by a newer ark). Read, never written or
+    /// planned: nothing is declared, bounded or held for it here.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The figures that bound one child. Built by [`child_bound`]; a `None` was not declared.
@@ -101,6 +105,7 @@ impl ChildBound {
             BoundResource::CpuShare => u64::from(self.cpu_share_millis.unwrap_or_default()),
             BoundResource::CpuCeiling => u64::from(self.cpu_max_millis.unwrap_or_default()),
             BoundResource::Pids => u64::from(self.pids.unwrap_or_default()),
+            BoundResource::Unknown => 0,
         }
     }
 }
@@ -160,6 +165,10 @@ pub enum CgroupKnob {
     CpuWeight,
     /// `cpu.max`: the hard ceiling, quota over period.
     CpuMax,
+    /// A knob this reader does not know (written by a newer ark). Read, never planned or
+    /// written.
+    #[serde(other)]
+    Unknown,
 }
 
 impl CgroupKnob {
@@ -173,6 +182,8 @@ impl CgroupKnob {
             Self::PidsMax => "pids.max",
             Self::CpuWeight => "cpu.weight",
             Self::CpuMax => "cpu.max",
+            // Never planned, so never opened: an empty name names no file in a leaf.
+            Self::Unknown => "",
         }
     }
 
@@ -185,6 +196,7 @@ impl CgroupKnob {
             Self::PidsMax => BoundResource::Pids,
             Self::CpuWeight => BoundResource::CpuShare,
             Self::CpuMax => BoundResource::CpuCeiling,
+            Self::Unknown => BoundResource::Unknown,
         }
     }
 
@@ -194,6 +206,7 @@ impl CgroupKnob {
             BoundResource::Memory => "memory",
             BoundResource::CpuShare | BoundResource::CpuCeiling => "cpu",
             BoundResource::Pids => "pids",
+            BoundResource::Unknown => "",
         }
     }
 }
@@ -226,6 +239,7 @@ impl std::fmt::Display for Unexpressible {
             BoundResource::Memory => "bytes (one page)",
             BoundResource::CpuShare | BoundResource::CpuCeiling => "thousandths of a core",
             BoundResource::Pids => "processes",
+            BoundResource::Unknown => "of an unknown unit",
         };
         write!(
             f,
@@ -428,6 +442,10 @@ pub enum Applied {
         /// Why.
         why: NotApplied,
     },
+    /// A way this reader does not know (written by a newer ark). Read, never written; it reads as
+    /// tier None, never as a better tier than this reader can confirm.
+    #[serde(other)]
+    Unknown,
 }
 
 impl Applied {
@@ -439,7 +457,7 @@ impl Applied {
             Self::Leaf => EffectiveTier::Enforced,
             Self::Rlimit | Self::Nice { .. } | Self::Inherited { .. } => EffectiveTier::Bounded,
             Self::Outer { .. } => EffectiveTier::Delegated,
-            Self::NotApplied { .. } => EffectiveTier::None,
+            Self::NotApplied { .. } | Self::Unknown => EffectiveTier::None,
         }
     }
 }
@@ -653,6 +671,7 @@ impl Enforcement {
                     format!("not its own: an outer limit held by {enforcer:?}")
                 }
                 Applied::NotApplied { why } => format!("not applied ({why:?})"),
+                Applied::Unknown => "held in a way this reader does not know".to_string(),
             };
             let kind = if resource.resource == BoundResource::CpuShare {
                 " (a share, not a ceiling)"
@@ -769,6 +788,9 @@ pub fn fallback(
         }
         BoundResource::CpuCeiling => outer_or(NotApplied::NoRlimitForCpuCeiling),
         BoundResource::Pids => outer_or(NotApplied::ProcessRlimitIsPerUser),
+        BoundResource::Unknown => Applied::NotApplied {
+            why: NotApplied::Unknown,
+        },
     }
 }
 
@@ -783,6 +805,7 @@ pub fn outer_for(chain: &LimitChain, resource: BoundResource) -> Option<OuterEnf
         BoundResource::CpuShare => return None,
         BoundResource::CpuCeiling => governing.cpu_millis.map(|g| (g.at, g.enforcer))?,
         BoundResource::Pids => governing.pids.map(|g| (g.at, g.enforcer))?,
+        BoundResource::Unknown => return None,
     };
     let Level::Boundary(index) = at else {
         return None;
@@ -1325,6 +1348,51 @@ mod tests {
             }
         );
         assert_eq!(enforcement.resources[0].leaf_refused, Some(NoLeaf::Unknown));
+    }
+
+    /// A resource, a knob or a way of holding a resource that this reader does not know (written
+    /// by a newer ark) stays readable, and never reads as a better tier than None: an unknown way
+    /// is not a leaf, an rlimit or an outer limit.
+    #[test]
+    fn a_resource_knob_or_way_from_a_newer_ark_reads_as_unknown_never_a_better_tier() {
+        let resource: BoundResource = serde_json::from_str(r#""io_bandwidth""#).unwrap();
+        assert_eq!(resource, BoundResource::Unknown);
+        let knob: CgroupKnob = serde_json::from_str(r#""io_max""#).unwrap();
+        assert_eq!(knob, CgroupKnob::Unknown);
+        assert_eq!(knob.resource(), BoundResource::Unknown);
+        let applied: Applied = serde_json::from_str(r#"{"by": "a_way_added_later"}"#).unwrap();
+        assert_eq!(applied, Applied::Unknown);
+        assert_eq!(applied.tier(), EffectiveTier::None);
+        // Known values read as before.
+        let known: Applied = serde_json::from_str(r#"{"by": "leaf"}"#).unwrap();
+        assert_eq!(known.tier(), EffectiveTier::Enforced);
+
+        let record = r#"{
+            "tier": "none",
+            "resources": [{
+                "resource": "io_bandwidth",
+                "declared": 7,
+                "applied": {"by": "a_way_added_later"},
+                "leaf_refused": {"kind": "knob_refused", "knob": "io_max"}
+            }],
+            "leaf": false
+        }"#;
+        let enforcement: Enforcement = serde_json::from_str(record).unwrap();
+        let read = &enforcement.resources[0];
+        assert_eq!(read.resource, BoundResource::Unknown);
+        assert_eq!(read.declared, 7);
+        assert_eq!(read.applied.tier(), EffectiveTier::None);
+        assert_eq!(
+            read.leaf_refused,
+            Some(NoLeaf::KnobRefused {
+                knob: CgroupKnob::Unknown
+            })
+        );
+        assert!(
+            enforcement.summary().contains("Unknown 7"),
+            "{}",
+            enforcement.summary()
+        );
     }
 
     /// A declared share can only lower a child's weight: whatever it declares, the `cpu.weight`
