@@ -357,7 +357,12 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         release_lease(berth.as_deref());
         return Ok(ExitCode::SUCCESS);
     }
-    supervise_recorded(
+    let before = running(&data_root)
+        .ok()
+        .flatten()
+        .map(|started| started.pid);
+    let rows = receipt::count(&data_root);
+    let supervised = supervise_recorded(
         &data_root,
         opts.root.as_deref(),
         &head,
@@ -366,7 +371,41 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         // AC: a carried restart keeps its asker's decline, which is always what the record says.
         opts.carried.is_none().then_some(opts.decline),
         trigger,
-    )
+    );
+    // AA: a carried unit writes its own final row when supervise wrote none.
+    if opts.carried.is_some() && receipt::count(&data_root) == rows {
+        let now = running(&data_root)
+            .ok()
+            .flatten()
+            .map(|started| started.pid);
+        let (outcome, reason) = carried_outcome(&supervised, before, now);
+        receipt::Row::new(trigger, None, head.cid().ok()).record(&data_root, outcome, reason, 0);
+    }
+    supervised
+}
+
+/// AA: what a carried `device supervise` that wrote no row of its own did, from its result
+/// and the ark pid before and after it.
+fn carried_outcome(
+    supervised: &Outcome<ExitCode>,
+    before: Option<u32>,
+    now: Option<u32>,
+) -> (&'static str, Option<String>) {
+    match (supervised, now) {
+        (Ok(_), Some(pid)) if before == Some(pid) => (
+            "skipped",
+            Some(format!(
+                "ark pid {pid} was current at the head; nothing restarted"
+            )),
+        ),
+        (Ok(_), Some(_)) => ("ready", None),
+        (Ok(_), None) => (
+            "skipped",
+            Some("the head declares no process; ark stopped".into()),
+        ),
+        (Err(error), None) => ("failed", Some(error.clone())),
+        (Err(error), Some(_)) => ("refused", Some(error.clone())),
+    }
 }
 
 /// The triggers a carried `device supervise` may record: its asker's own.
@@ -504,12 +543,12 @@ fn supervise(
     // refused, before anything is claimed or stopped.
     if let Some(started) = &started {
         let children = declared_children(data_root, started);
-        let data_root = fs::canonicalize(data_root).unwrap_or_else(|_| data_root.to_owned());
+        let canonical = fs::canonicalize(data_root).unwrap_or_else(|_| data_root.to_owned());
         // Y, AC: the unit acts only on the head judged here, under this trigger, and keeps the
         // record's declines. No `--root`: a child of ark naming one was refused above.
         let mut args: Vec<std::ffi::OsString> =
             vec!["device".into(), "supervise".into(), "--data-root".into()];
-        args.push(data_root.into_os_string());
+        args.push(canonical.clone().into_os_string());
         args.extend([
             "--expect-head".into(),
             head_cid.clone().into(),
@@ -519,9 +558,9 @@ fn supervise(
         if handover {
             args.push("--handover".into());
         }
-        if let Some(line) =
-            carry_from_under_ark(Path::new("/proc"), &Host::here(), started, &children, &args)?
-        {
+        let carried =
+            carry_from_under_ark(Path::new("/proc"), &Host::here(), started, &children, &args);
+        if let Some(line) = record_hand_carry(&canonical, trigger, carried)? {
             say!("{line}");
             return Ok(ExitCode::SUCCESS);
         }
@@ -1199,7 +1238,8 @@ const READY_SLACK: Duration = Duration::from_secs(2);
 
 /// What a restart after a landing did, as the landing's own record carries it (row 35, F1).
 pub(crate) struct Report {
-    /// `ready`, `not-ready`, `failed` or `skipped`; `deferred` in a landing's own record when a
+    /// `ready`, `not-ready`, `failed`, `skipped`, `refused` (before anything stopped) or
+    /// `carried` (by a user unit, whose own row follows); `deferred` in a landing's own record when a
     /// worker restarts after the caller exits ([`defer_after_landed`]), whose receipt says the rest.
     pub(crate) outcome: &'static str,
     /// What the child ran before.
@@ -1450,14 +1490,15 @@ pub(crate) fn after_landed(
         &carried,
     ) {
         Ok(None) => {}
-        Ok(Some(line)) => {
+        Ok(Some(Carried { line, unit })) => {
             say!("{line}");
-            return report("carried", stale, None, 0, Some(line), None);
+            return report("carried", stale, None, 0, Some(unit), None);
         }
+        // AA: refused before anything stopped; the ark that ran still runs.
         Err(line) => {
             say!("device ark: {line}");
             return report(
-                "failed",
+                "refused",
                 stale,
                 None,
                 0,
@@ -2132,9 +2173,32 @@ pub(crate) fn restart_note(checkout: &Path) -> Option<RestartNote> {
         .map(|device| device.join(DATA_REL))
         .unwrap_or_else(|| default_data_root(checkout));
     let row = receipt::newest(&data_root)?;
+    let ark = running(&data_root)
+        .ok()
+        .flatten()
+        .map(|started| started.pid);
+    Some(note_for(&row, ark))
+}
+
+/// AA: how one restart row reads on the peer daemon line, `ark` being the pid that runs now.
+fn note_for(row: &receipt::Row, ark: Option<u32>) -> RestartNote {
     let to = row.to.as_deref().unwrap_or("-");
     let reason = row.reason.clone().unwrap_or_default();
-    Some(match row.outcome.as_str() {
+    let runs = match ark {
+        Some(pid) => format!("ark pid {pid} still runs"),
+        None => "no ark runs".to_owned(),
+    };
+    match row.outcome.as_str() {
+        // A refusal came before anything stopped: never a degraded device, never "after the
+        // old ark stopped".
+        "refused" => RestartNote::Note(format!(
+            " (the {} at {} was refused before anything stopped: {reason}; {runs})",
+            row.trigger, row.at
+        )),
+        "carried" => RestartNote::Note(format!(
+            " (the {} at {} was carried by user unit {reason})",
+            row.trigger, row.at
+        )),
         "ready" => RestartNote::Ready(format!(
             " (restarted by {} at {} in {} s)",
             row.trigger, row.at, row.seconds
@@ -2157,7 +2221,7 @@ pub(crate) fn restart_note(checkout: &Path) -> Option<RestartNote> {
             " (the {} at {} did not restart: {reason})",
             row.trigger, row.at
         )),
-    })
+    }
 }
 
 /// Whether this device's running ark, at the head manifest, holds a child on other bytes than
@@ -2700,7 +2764,7 @@ fn refuse_dying_line(pid: u32, why: &str) -> String {
 }
 
 /// R: when this process would die with the ark a restart stops, carry the restart in a user
-/// unit of its own (`Ok(Some(line))`, the line naming the unit) or refuse before anything stops
+/// unit of its own (`Ok(Some(carried))`, the line and the unit) or refuse before anything stops
 /// (`Err(line)`); `Ok(None)` when nothing above would stop this process.
 fn carry_from_under_ark(
     proc_root: &Path,
@@ -2708,7 +2772,7 @@ fn carry_from_under_ark(
     started: &Started,
     children: &[u32],
     args: &[std::ffi::OsString],
-) -> Result<Option<String>, String> {
+) -> Result<Option<Carried>, String> {
     let Some(pid) = dies_with_ark(proc_root, started, children) else {
         return Ok(None);
     };
@@ -2737,11 +2801,46 @@ fn carry_from_under_ark(
             }
         });
     match carried {
-        Ok(()) => Ok(Some(format!(
-            "device ark: this runs under ark pid {pid}, which would stop it with itself; the \
-             restart continues in user unit {unit}.service (journalctl --user -u {unit})"
-        ))),
+        Ok(()) => Ok(Some(Carried {
+            line: format!(
+                "device ark: this runs under ark pid {pid}, which would stop it with itself; the \
+                 restart continues in user unit {unit}.service (journalctl --user -u {unit})"
+            ),
+            unit: format!("{unit}.service"),
+        })),
         Err(why) => Err(refuse_dying_line(pid, &why.replace('\n', " "))),
+    }
+}
+
+/// A restart handed to a user unit: the line said, and the unit that carries it.
+#[derive(Debug, PartialEq)]
+struct Carried {
+    line: String,
+    unit: String,
+}
+
+/// AA: the hand path's carry, written down: `carried` naming the unit, or `refused` with the
+/// line, before anything stopped. Returns the line to say on success, the refusal on error.
+fn record_hand_carry(
+    data_root: &Path,
+    trigger: &str,
+    carried: Result<Option<Carried>, String>,
+) -> Result<Option<String>, String> {
+    match carried {
+        Ok(None) => Ok(None),
+        Ok(Some(Carried { line, unit })) => {
+            receipt::Row::new(trigger, None, None).record(data_root, "carried", Some(unit), 0);
+            Ok(Some(line))
+        }
+        Err(line) => {
+            receipt::Row::new(trigger, None, None).record(
+                data_root,
+                "refused",
+                Some(line.clone()),
+                0,
+            );
+            Err(line)
+        }
     }
 }
 
@@ -4522,6 +4621,89 @@ mod tests {
         let asked = Some(Decline::default());
         assert_eq!(asked_decline(below.path(), &ark, asked), None);
         assert_eq!(asked_decline(outside.path(), &ark, asked), asked);
+    }
+
+    /// AA steps 1 and 2: a refusal before anything stopped is a note naming the reason and the
+    /// ark that still runs, never degraded and never "after the old ark stopped"; a carried
+    /// restart names its unit and never reads as "did not restart".
+    #[test]
+    fn a_refused_or_carried_row_reads_as_what_happened() {
+        let row = |outcome: &str, reason: &str| {
+            let mut row = receipt::Row::new("landing", None, None);
+            row.at = "T".into();
+            row.outcome = outcome.into();
+            row.reason = Some(reason.into());
+            row
+        };
+        match note_for(&row("refused", "REFUSED: no manager"), Some(7)) {
+            RestartNote::Note(note) => assert_eq!(
+                note,
+                " (the landing at T was refused before anything stopped: REFUSED: no manager; \
+                 ark pid 7 still runs)"
+            ),
+            _ => panic!("a refusal is a note"),
+        }
+        match note_for(&row("carried", "epr-device-restart-1-2.service"), Some(7)) {
+            RestartNote::Note(note) => assert_eq!(
+                note,
+                " (the landing at T was carried by user unit epr-device-restart-1-2.service)"
+            ),
+            _ => panic!("a carry is a note"),
+        }
+        // The arms that were there stay: a failure after the stop is degraded.
+        assert!(matches!(
+            note_for(&row("failed", "x"), None),
+            RestartNote::Degraded { .. }
+        ));
+    }
+
+    /// AA step 3: the hand path's carry writes `carried` naming the unit, or `refused` with the
+    /// line, as the landing path does; nothing to carry writes nothing.
+    #[test]
+    fn the_hand_paths_carry_is_written_down() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(record_hand_carry(dir.path(), "hand", Ok(None)), Ok(None));
+        assert_eq!(receipt::count(dir.path()), 0);
+        let refused = record_hand_carry(dir.path(), "arrival", Err("REFUSED: x".into()));
+        assert_eq!(refused, Err("REFUSED: x".to_owned()));
+        let row = receipt::newest(dir.path()).unwrap();
+        assert_eq!(
+            (
+                row.trigger.as_str(),
+                row.outcome.as_str(),
+                row.reason.as_deref()
+            ),
+            ("arrival", "refused", Some("REFUSED: x"))
+        );
+        let carried = record_hand_carry(
+            dir.path(),
+            "hand",
+            Ok(Some(Carried {
+                line: "said".into(),
+                unit: "u.service".into(),
+            })),
+        );
+        assert_eq!(carried, Ok(Some("said".to_owned())));
+        let row = receipt::newest(dir.path()).unwrap();
+        assert_eq!(
+            (row.outcome.as_str(), row.reason.as_deref()),
+            ("carried", Some("u.service"))
+        );
+    }
+
+    /// AA step 4: the final row a carried `device supervise` writes when supervise wrote none.
+    #[test]
+    fn a_carried_supervise_says_how_it_ended() {
+        let ok: Outcome<ExitCode> = Ok(ExitCode::SUCCESS);
+        let err: Outcome<ExitCode> = Err("REFUSED: y".into());
+        assert_eq!(carried_outcome(&ok, Some(1), Some(2)), ("ready", None));
+        assert_eq!(carried_outcome(&ok, Some(1), Some(1)).0, "skipped");
+        assert_eq!(carried_outcome(&ok, Some(1), None).0, "skipped");
+        assert_eq!(
+            carried_outcome(&err, Some(1), Some(1)),
+            ("refused", Some("REFUSED: y".to_owned()))
+        );
+        assert_eq!(carried_outcome(&err, Some(1), None).0, "failed");
     }
 
     /// Y step 1: the line refusing a carried restart whose head moved names both CIDs and the

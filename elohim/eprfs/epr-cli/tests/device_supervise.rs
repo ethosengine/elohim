@@ -3429,4 +3429,11 @@ fn a_carried_restart_keeps_the_recorded_decline() {
     let record: Value =
         serde_json::from_slice(&fs::read(fx.data_root().join("supervise.json")).unwrap()).unwrap();
     assert_eq!(record["declinedScope"], true, "{record}");
+    // AA step 4: the carried unit wrote its own final row.
+    let row = rows(&fx).pop().expect("the carried unit's own row");
+    assert_eq!(
+        (row["trigger"].as_str(), row["outcome"].as_str()),
+        (Some("hand"), Some("skipped")),
+        "{row}"
+    );
 }
