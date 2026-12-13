@@ -45,8 +45,9 @@ use ark_core::{
 /// The environment variable that turns the shadow on.
 pub(crate) const GATE_ADMIT: &str = "GATE_ADMIT";
 
-/// Every shadow line begins with this.
-pub(crate) const PREFIX: &str = "admit (shadow): ";
+/// Every line this module prints begins with this, the unknown-setting note included, so none is
+/// read as the gate's own `GATE_CARRY_ADMIT` line (`gate-grant.mjs`).
+pub(crate) const PREFIX: &str = "ark task: admission (shadow): ";
 
 /// What `GATE_ADMIT` asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +77,7 @@ pub(crate) fn setting(value: Option<&OsStr>) -> (Setting, Option<String>) {
             (
                 Setting::Off,
                 Some(format!(
-                    "admit: {GATE_ADMIT}={shown} is no such setting yet (shadow or off); read as off"
+                    "{PREFIX}{GATE_ADMIT}={shown} is no such setting yet (shadow or off); read as off"
                 )),
             )
         }
@@ -346,9 +347,10 @@ mod tests {
             let note = note.expect("an unknown value is said");
             assert!(note.contains("is no such setting yet"), "{note}");
             assert!(note.ends_with("read as off"), "{note}");
-            assert!(!note.starts_with(PREFIX), "{note}");
+            assert!(note.starts_with(PREFIX), "{note}");
+            assert!(!note.contains("admit"), "no bare admit: {note}");
         }
-        let (_, note) = setting(Some(OsStr::new("on\nadmit (shadow): forged")));
+        let (_, note) = setting(Some(OsStr::new("on\nark task: admission (shadow): forged")));
         assert_eq!(note.unwrap().lines().count(), 1);
     }
 
@@ -357,8 +359,8 @@ mod tests {
         let text = line(&machine(), used(4096), &request(None));
         assert_eq!(
             text,
-            "admit (shadow): own work would be admitted unsized: the run requests no memory, \
-             cpu or tasks; governing memory limit 8589934592 bytes (MemTotal: this device's own \
+            "ark task: admission (shadow): own work would be admitted unsized: the run requests no \
+             memory, cpu or tasks; governing memory limit 8589934592 bytes (MemTotal: this device's own \
              size), in use (MemTotal less MemAvailable) 4096 bytes; this decided nothing"
         );
         // An envelope without requests requests nothing too; its bound is a limit, not a request.
