@@ -110,7 +110,7 @@ Haiku escalates work grouped by type:
 - `rust-architect`: Rust backend architecture, service design, zome issues
 - `pattern-hunter`: Cross-codebase duplication, inconsistent patterns
 - `code-reviewer`: Security review, quality audit
-- `backlog`: Incomplete features needing product work
+- `backlog`: Incomplete features needing product work — a new row in the matching `arch-*-backlog` cluster file under `genesis/data/timeline/backlog/` (a new number, never a renumber), or a station proposal `<habit>/<Name> — title` when it is named work (`station-keeping`, at `.claude/skills/station-keeping/SKILL.md`)
 
 ## Post-Hook Behavior
 
@@ -511,7 +511,7 @@ At the end of test generation, report discovered gaps:
 **Skip TODO when**:
 - It's a test environment limitation
 - Mock behavior doesn't match production
-- It's already tracked in backlog/issues
+- It's already tracked as a backlog row or a station
 
 ## Design & Refactoring Suggestions
 
@@ -712,8 +712,8 @@ Your conclusion MUST follow this structure to enable orchestrator coordination:
 
 ### Final Escalations (The 5%) → quality-architect
 
-Items requiring architectural judgment or GitHub Issue creation.
-**Do NOT create GitHub Issues** — report findings here for quality-architect to triage.
+Items requiring architectural judgment, a backlog row or a station proposal.
+**Do NOT create GitHub Issues** (the mirror is retired) — report findings here for quality-architect to triage.
 
 #### Feature Gaps
 - [ ] `ServiceName.methodName` — Returns hardcoded value
@@ -778,7 +778,7 @@ Route the 5% to quality-architect via your conclusion report. Recommend which sp
 - **code-reviewer**: Quality audit, security review
 - **red-team**: Security vulnerabilities, attack vectors
 
-**Do NOT create GitHub Issues.** quality-architect (Opus) triages your escalations and decides what warrants an issue, what priority, and how to frame the user story. This prevents low-quality issue spam and ensures issues reflect the project vision.
+**Do NOT create GitHub Issues or backlog rows yourself.** quality-architect (Opus) triages your escalations and decides what warrants a backlog row or a station proposal, what priority, and how to frame the user story. This prevents low-quality issue spam and ensures issues reflect the project vision.
 
 ## What to Escalate to quality-architect
 

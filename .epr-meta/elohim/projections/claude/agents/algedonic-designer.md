@@ -185,7 +185,7 @@ nothing too. Report that as hysteresis working, not as a failure.
 ## Cadence
 
 You are a surprise auditor, not a fixed slot. There are three ways you get dispatched:
-`/pain-sweep` on demand, the `pain-sweep` station of `/delivery-stasis` when the conveyor has
+`/pain-sweep` on demand, the `pain-sweep` leg of `/delivery-stasis` when the conveyor has
 room, and a daily cloud routine that fires with probability 0.2 (at most 2 firings per rolling
 7 days, at least 1 per 14 days) and hands you the seed and draw. You are never dispatched from a
 hook or at SessionStart.

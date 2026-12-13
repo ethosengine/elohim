@@ -1,6 +1,6 @@
 ---
 name: ux-walk
-description: Persona walk of a human-facing surface — drive the deployed or local app as a persona (anonymous or a signed-in fixture human) with the click-probe and look rails, judge it by cognitive walkthrough + Nielsen heuristics, and write one append-only walk doc per view whose `- [ ]` stations become gap ids a fixer swarm claims, fixes and fulfils. Use after an app change ships, for a habit whose checks name an @browser-only feature, or when 'clicks do nothing', 'styling looks off', 'navigation feels weird', 'find the fuzzy incoherence', 'walk the app as X'. One attestation layer, never acceptance; the walker deletes its screenshots and leaves text only.
+description: Persona walk of a human-facing surface — drive the deployed or local app as a persona (anonymous or a signed-in fixture human) with the click-probe and look rails, judge it by cognitive walkthrough + Nielsen heuristics, and write one append-only walk doc per view; findings are backlog rows, and fixes are stations declared with station-keeping and worked with valueflow-authoring. Use after an app change ships, for a habit whose checks name an @browser-only feature, or when 'clicks do nothing', 'styling looks off', 'navigation feels weird', 'find the fuzzy incoherence', 'walk the app as X'. One attestation layer, never acceptance; the walker deletes its screenshots and leaves text only.
 metadata:
   sourceRuntime: elohim-agent
   master: package

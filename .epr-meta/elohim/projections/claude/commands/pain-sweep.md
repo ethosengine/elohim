@@ -10,7 +10,7 @@ exhaust through its nerve endings, skips every pain a declared measure already c
 registers at most three sensors, each a 4-tuple: measure id@version · bound · concern address ·
 reader. It never fixes anything, never files a report, and never guesses an address.
 
-This is the on-demand entry. The same persona also runs as the `pain-sweep` station of
+This is the on-demand entry. The same persona also runs as the `pain-sweep` leg of
 `/delivery-stasis` (when the conveyor has room) and as a daily surprise-auditor routine that
 fires with probability 0.2. It never runs from a hook or at SessionStart.
 

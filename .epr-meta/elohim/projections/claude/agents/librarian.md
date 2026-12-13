@@ -63,8 +63,9 @@ hygiene duty, not a one-off. **Each `/converge` and each memory-ceremony, verify
    SessionStart through the budget headline alongside the decompose-due line. If the accumulator is
    absent or empty (it materializes only on drift), fall back to a direct `architecture/` directory-listing
    diff against MAP §1 — the directory-diff is always-valid, the accumulator is the cheaper signal-upgrade.
-2. **Gap-ledger honesty** — walk MAP §3's Gap Ledger: is each row's `Tracked at` pointer still a real
-   station, backlog row or path? Did any listed gap *close* (a pillar guide written, a seed
+2. **Gap-ledger honesty** — walk MAP §3's Gap Ledger: is each row's `Tracked at` pointer still real, in one
+   of three forms — a station `<habit>/<name>`, a backlog head `backlog:<slug>` or `backlog:<slug>/row-<N>`,
+   or a path? A positional `<slug>#n` id is not a pointer: propose the station or row it stands for. Did any listed gap *close* (a pillar guide written, a seed
    authored) without its row being struck? Did a new code-with-no-doc hole appear that the ledger
    doesn't list? An out-of-date gap ledger is the same lie as a stale coverage report — it claims
    honesty it no longer has.
@@ -92,7 +93,7 @@ decompose-to-zero-residue rule; NO dumping grounds, no `history/_retired/`, no `
 Each chunk routes to one of three fates: subsume into a living surface (`compact`), subsume into story subtext
 (storyteller's `graduate`), or curate-to-history / clear-to-git (`close-interval` / `forget`). Your AUTO lane
 (§5.3) is: link chunk → its canonical seed, write a history-lesson stub, retire a body → git, file residual
-work → backlog, or a station when it is named work (the `station-keeping` skill). This dissolving of a document is the compaction loop's own act, apart from stations. Canonical-seed rewrites, horizontal N-thread merges, and any deletion stay **operator-GATED**.
+work → backlog, or a station when it is named work (the `station-keeping` skill, `.claude/skills/station-keeping/SKILL.md`). This dissolving of a document is the compaction loop's own act, apart from stations. Canonical-seed rewrites, horizontal N-thread merges, and any deletion stay **operator-GATED**.
 
 Then run the **ordered MemPalace re-mine** (§5.4) on the cleaned surface — never concurrent with the dissolve:
 
@@ -235,6 +236,7 @@ What the audit produces:
 4. **Trigger-overlap pairs** — two agents whose descriptions share keyword signal, making dispatch non-deterministic
 5. **Dead-path citations** — agent body references to files/paths that no longer exist
 6. **Imperative density** — too many "MUST"/"NEVER"/"ALWAYS" markers can pre-route an agent's reasoning rather than describing its lens
+7. **Named skills the agent cannot load** — an agent body that names a skill in backticks (for example `station-keeping`) while the agent has no `Skill` tool and no preload: the body must give the skill's path (`.claude/skills/<id>/SKILL.md`) so the agent can Read it. Until AgentPackage `metadata.skillRefs` exists (a projector change, not yet built), flag a bare skill name as a dead reference; once it exists, the named skill belongs in `skillRefs`
 
 Known durable false-positive classes (do not re-flag these as real findings):
 - **TOOLS-MISMATCH** (every agent flagged) — structural mismatch between agent-frontmatter convention and the audit's grep method, not actual drift.

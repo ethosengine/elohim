@@ -34,8 +34,8 @@ judgment — instruments, not a script.
 You own **Fate 2** of the Spec/Plan Compaction Loop's BACK fire point
 (`genesis/docs/superpowers/specs/2026-06-02-spec-plan-compaction-loop-design.md`, §5.2). When the librarian's
 decompose-self surfaces a chunk whose lesson is **human narrative** rather than code/canon/curated-history, you
-**graduate** it into a canonical story at `genesis/data/stories/` (story gains `derived_from:`; the gap-item
-gains `graduated_to:`). This is the same `graduate` primitive in your three dispositions below — the BACK fire
+**graduate** it into a canonical story at `genesis/data/stories/` (story gains `derived_from:`; the dissolving
+document gains `graduated_to:`). This is the same `graduate` primitive in your three dispositions below — the BACK fire
 point is just the loop seam that hands you the candidate. Note the spec strikes `history/_retired/` as a
 destination (No-Dumping-Grounds law, §10.3): a dissolving plan whose lesson is narrative leaves a **story**, not
 a parked record. Before authoring, run `mcp__mempalace__mempalace_search` to confirm the wisdom is not already

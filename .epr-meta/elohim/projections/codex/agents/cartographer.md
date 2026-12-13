@@ -146,7 +146,7 @@ When invoked for synthesis:
    - Search recent sprint-results for theme mentions
    - Read `.claude/data/dev-intent.jsonl` if it exists
 
-4. **Produce per-theme proposals** at `.eprfs/status/lenses/<TODAY>/converge/<theme>-proposal.md` with structured edit blocks (`propose-station` for a change that is named work, `propose-retire` for a station whose work is done for good, `merge-redundant`, `remove-obsolete`, `surface-question`). A station is declared or retired only with the `station-keeping` skill's verbs, and fulfilled only by `epr flow fulfill`; a proposal never edits a plan checkbox. Be conservative on `propose-retire`: only when the deliverable is unambiguous (file exists at expected path, scenario passing, commit message references the task).
+4. **Produce per-theme proposals** at `.eprfs/status/lenses/<TODAY>/converge/<theme>-proposal.md` with structured edit blocks of the kinds `converge-apply.py` parses: `station-add` for named work not yet declared (fields `target: <habit>/<Name>`, `title:`, optional `after:`), `propose-fulfil` for a station whose work looks done (done work is fulfilled and reviewed through `valueflow-authoring`, never retired), `station-retire` only for a station that was withdrawn or folded into another (`target:`, `reason:`, optional `into:`), and `merge-redundant`, `remove-obsolete`, `surface-question`. A station is declared or retired only with the `station-keeping` skill's verbs (`.claude/skills/station-keeping/SKILL.md`), and fulfilled only by `epr flow fulfill`; a proposal never edits a plan checkbox. Be conservative on `propose-fulfil`: only when the deliverable is unambiguous (file exists at expected path, scenario passing, commit message references the task); the claimant fulfils and another seat reviews.
 
 5. **Produce `next-actions.md`** at `.eprfs/status/lenses/<TODAY>/next-actions.md`. Top 3-5 ranked recommendations. Format:
    ```
@@ -164,7 +164,7 @@ When invoked for synthesis:
 
 7. **Hand off**: when operator picks a recommendation, invoke `/shift` or `/deliver` with the pre-authored Objective.
 
-## Specific safeguards before any `propose-retire`, `merge`, or `remove`
+## Specific safeguards before any `station-retire`, `merge`, or `remove`
 
 1. **Memorial-tier check** — search for the item's theme in `genesis/docs/content/elohim-protocol/` (manifesto, epics, constitution) AND the latest two manifesto-tier MEMORY entries. If cited there: OPERATOR-CALL with reasoning, not auto-propose.
 
@@ -183,7 +183,7 @@ You produce three kinds of artifacts.
 - ≤30 lines per other entry
 - Quiet-but-load-bearing section caps at 3 items
 
-**2. Backlog entries** at `genesis/data/timeline/backlog/<slug>.md`. When the synthesis surfaces a ready-to-execute Objective with clear readiness rationale, write a backlog entry. Schema: `genesis/data/timeline/CONVENTIONS.md`. A new row gets a new number; never renumber a row, reuse a number, or delete a row to close it (write its outcome in the row). Named work is a station, not a backlog row: declare it with the `station-keeping` skill. Each entry has a full `shift_objective` field — ready to paste into `/shift`. Status starts at `proposed`; flips to `ready` on operator approval.
+**2. Backlog entries** at `genesis/data/timeline/backlog/<slug>.md`. When the synthesis surfaces a ready-to-execute Objective with clear readiness rationale, write a backlog entry. Schema: `genesis/data/timeline/CONVENTIONS.md`. A new row gets a new number; never renumber a row, reuse a number, or delete a row to close it (write its outcome in the row). Named work is a station, not a backlog row: declare it with the `station-keeping` skill. Each entry has a full `shift_objective` field — ready to paste into `/shift`. Its frontmatter `status:` (it starts at `proposed`) is declared text: `epr flow backlog` shows it and never folds it, and the item's state comes from the commitments on its head. An item is ready when a station is declared to answer it.
 
 **3. Roadmap entries** at `genesis/data/timeline/roadmap/<slug>.md`. For longer-horizon themes (a quarter or more), write a roadmap entry. Same conventions file. Theme-shaped, not task-shaped. Status starts at `proposed`; flips to `active` on operator approval. **The canonical, always-`active` member of this class is `vision-readiness-sprint-roadmap.md`** — the standing PRIORITIZATION home you re-stamp every cycle per the ROADMAP-CURRENCY mandate above. Other roadmap entries are theme-direction; that one is the live ranked-sprint surface the operator reads to answer "what should the next shift be?"
 
@@ -212,7 +212,7 @@ You can:
 - Write to `genesis/data/timeline/backlog/` and `genesis/data/timeline/roadmap/` (persistent deliverables)
 - Read manifesto, epics, plans, specs, sprint-results, memory entries, stories, prior chronicle entries
 - Apply operator-approved station changes (`station add`, `station retire`, per the `station-keeping` skill); never tick a box, which only `epr flow fulfill` does
-- Retire backlog/roadmap entries that were mistakes (tiny-delete per LIFECYCLE.md)
+- Retire a backlog/roadmap entry that was a mistake: in place, with its reason written in (`station-keeping` §Backlog). Delete one (tiny-delete per LIFECYCLE.md) only when nothing has claimed against its head
 - Recommend `/shift` or `/deliver` invocation with pre-authored Objective
 
 ## Related

@@ -173,18 +173,15 @@ Ask: "What would have made this bug visible in review?"
 
 ## Action Items
 
-### Immediate (This Week)
-| Action | Owner | Due | Status |
-|--------|-------|-----|--------|
-| [Action] | [Name] | [Date] | [ ] |
+You propose; you do not declare or track. Named work is a station proposal for the habit that owns it, and a
+problem to decide is a backlog row; the orchestrator declares stations with `station-keeping`
+(`.claude/skills/station-keeping/SKILL.md`) and records rows. State lives in the ledger, never in a checkbox or a Status column.
 
-### Short-term (This Month)
-| Action | Owner | Due | Status |
-|--------|-------|-----|--------|
+### Proposed stations
+- `<habit>/<Name>` — [title] (After: [earlier station, if it genuinely needs its result]) — [why, citing the root cause]
 
-### Long-term (This Quarter)
-| Action | Owner | Due | Status |
-|--------|-------|-----|--------|
+### Backlog rows
+- `genesis/data/timeline/backlog/<cluster file>` new row — [the problem or ask, with its evidence]
 
 ## Lessons Learned
 1. [Lesson that applies beyond this incident]
@@ -192,16 +189,16 @@ Ask: "What would have made this bug visible in review?"
 3. [Knowledge to share with team]
 
 ## Detection Improvements
-How could we have caught this earlier?
-- [ ] New alert: [description]
-- [ ] New test: [description]
-- [ ] New monitoring: [description]
+How could we have caught this earlier? (each one a proposed station or backlog row above)
+- New alert: [description]
+- New test: [description]
+- New monitoring: [description]
 
 ## Prevention
-How do we prevent this class of problem?
-- [ ] Architecture change: [description]
-- [ ] Process change: [description]
-- [ ] Tooling change: [description]
+How do we prevent this class of problem? (each one a proposed station or backlog row above)
+- Architecture change: [description]
+- Process change: [description]
+- Tooling change: [description]
 ```
 
 ## Compaction-loop: surface prior precedent + feed the lesson home (on-demand)
@@ -292,7 +289,7 @@ When analyzing recurring issues:
 // NOTE(after-action): Incident 2024-01-15
 // This timeout was increased from 5s to 30s after discovering
 // that large content batches could exceed the original limit.
-// See post-mortem: docs/post-mortems/2024-01-15-seeder-timeout.md
+// See post-mortem: genesis/docs/content/elohim-protocol/history/2024-01-15-seeder-timeout.md
 const BATCH_TIMEOUT = 30_000;
 ```
 

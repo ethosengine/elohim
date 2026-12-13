@@ -302,7 +302,7 @@ Report to user:
 ### Escalations
 - Sweep → Deep: {count}
 - Deep → Architect: {count}
-- Architect → GitHub Issues: {count}
+- Architect → backlog rows / station proposals: {count}
 ```
 
 That template is the whole report — the tables plus escalation counts. Match its length to what the campaign actually did; don't pad with per-campaign narrative, a restated prose before/after summary, or sections with nothing behind them.
@@ -346,6 +346,16 @@ The BDD gap scanner (`cd genesis/a2o && npm run scan:coverage`) produces `genesi
 **quality-architect can create campaigns from `prioritizedGaps` entries.** Each entry identifies a domain + governance layer with high conceptual density but zero executable tests. These are natural candidates for E2E coverage campaigns.
 
 To generate executable scenarios from gap report entries, use `/generate-scenarios N` where N is the number of top gaps to address.
+
+---
+
+## Campaigns that span sessions, and what a campaign finds
+
+A campaign finished inside one session needs nothing more than this skill. A campaign that spans sessions is
+named work: declare it as a station of the habit that owns the affected tree before it starts (`station-keeping`,
+at `.claude/skills/station-keeping/SKILL.md`), and claim, fulfil and review it through `valueflow-authoring`. Gaps a campaign discovers are
+backlog rows, each a new numbered row in the matching `arch-*-backlog` cluster file under
+`genesis/data/timeline/backlog/`; the team's TaskList is session-local and is not where they live.
 
 ---
 
