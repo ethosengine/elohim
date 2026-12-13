@@ -6,7 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, chownSync, copyFileSync, renameSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import fs, { chmodSync, chownSync, copyFileSync, renameSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -445,7 +446,7 @@ test('the device store is found through the tree envelope\'s epr wrapper, with n
   mkdirSync(join(root, 'bin'));
   symlinkSync(join(root, 'store', 'bin', 'bin-launch'), join(root, 'bin', 'epr'));
   // The envelope's tool directory: a wrapper that execs that epr, not a link to it.
-  mkdirSync(join(root, 'tools'));
+  mkdirSync(join(root, 'tools'), { mode: 0o700 });
   writeFileSync(join(root, 'tools', 'epr'), toolWrapper(join(root, 'bin', 'epr')), { mode: 0o755 });
   assert.equal(storeOf({ PATH: join(root, 'tools') }), join(root, 'store', 'epr'));
   assert.equal(storeOf({ PATH: join(root, 'tools') }), storeOf({ PATH: join(root, 'bin') }));
@@ -492,11 +493,33 @@ test('a wrapper-shaped epr in a group- or other-writable directory is ignored', 
 
 test('a wrapper-shaped epr owned by another uid is ignored', t => {
   const f = decoyFixture(t);
+  assert.equal(storeOf(f.env), f.other);
+  const foreign = process.getuid() === 65534 ? 65533 : 65534;
   try {
-    chownSync(f.decoy, 65534, 65534);
+    chownSync(f.decoy, foreign, fs.statSync(f.decoy).gid);
   } catch (error) {
-    t.skip(`cannot give the decoy another owner here (${error.code || error.message})`);
-    console.log(`# skipped: cannot chown the decoy to uid 65534 (${error.code || error.message})`);
+    if (error.code !== 'EPERM' && error.code !== 'EACCES') throw error;
+    // Unprivileged hosts cannot assign another owner. Vary just the uid on the
+    // decoy's open descriptor and verify that this exact descriptor was checked.
+    const target = fs.statSync(f.decoy);
+    const original = fs.fstatSync;
+    let checked = false;
+    const mock = t.mock.method(fs, 'fstatSync', (...args) => {
+      const stat = original(...args);
+      if (stat.dev === target.dev && stat.ino === target.ino) {
+        stat.uid = foreign;
+        checked = true;
+      }
+      return stat;
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.equal(storeOf(f.env), f.own);
+      assert.ok(checked);
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
     return;
   }
   assert.equal(storeOf(f.env), f.own);

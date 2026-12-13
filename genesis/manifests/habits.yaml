@@ -2500,10 +2500,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-12 (F1r, ethosengine): Replaying the signed named-suite result from `fbac5e8a8` produced `bafyreibixmazygouqpmcn3fkn7khrfwctcsughr55htaunuecc7j4c22ye` for 252.564 wall-s on its output tree. A second submission returned the same event CID. The two-device check requires Shem’s linked Use.
-    evidence-fingerprint: sha256:8717765ac9cc8cd6
-    evidence-bytes: 5215
-    evidence-entries: 10
+      DELTA 2026-12-13 (orchestrator host fixtures). Ethosengine reproduced the wrapper rejection under umask 0002. An explicit private tools directory, a foreign UID on the checked descriptor when chown is denied, and keeping the resolved bin store fixed while HOME moves gave three passing tests with that umask. The ownership test also passed with CAP_CHOWN dropped and no skip. The ThinkPad home-relative launcher still needs a run on that device.
+    evidence-fingerprint: sha256:0d2a2440ce77a0c7
+    evidence-bytes: 5662
+    evidence-entries: 11
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
