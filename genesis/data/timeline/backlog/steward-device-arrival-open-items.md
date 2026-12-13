@@ -4500,3 +4500,72 @@ Reported by the Thinkpad session on 2026-12-12 and not reproduced on shem: `carg
 ## Row 257 — two launcher tests rename a host binary to `brit`, and a multicall coreutils refuses the name (OPEN; owner: the Thinkpad session, in its envelope sprint's first slice; 2026-12-12)
 
 Reported by the Thinkpad session on 2026-12-12 and not reproduced on shem: on Ubuntu 26.04 the host's `/bin/cat` is uutils' multicall binary, which reads its own name to choose an applet and refuses `brit`, so the eprfs gate is red on the Thinkpad. Read here: `elohim/eprfs/device-runtime/tests/launcher.rs` builds its fixture tool from a host program under the tool's name (`setup("brit", Path::new("/bin/cat"))` in `the_launcher_execs_its_tool_with_sigchld_at_its_default`, and `/bin/bash` in `alias_argv_zero_and_non_utf8_arguments_survive_exec`). The tests assume a host binary that does not care what it is called. The Thinkpad session says it fixed those two in its limit-chain branch (its commit `6b54c87d8`, unlanded when this row was written) and that the same trick remains, passing there, in two more tests: `redirected_store_refuses_running_launcher_candidate` in the same file (`/bin/echo` as `epr`) and `elohim/eprfs/epr-cli/tests/bin_nonbuilder.rs` near line 593 (`/bin/true` as `bin-launch`). Those pass only because that host's `echo` and `true` accept another name. This row closes when the branch has landed, the eprfs gate is green on the Thinkpad, and the two remaining tests use a fixture program of their own.
+
+## Row 5, delta 2 (2026-12-12) — a brit rebase died before its first commit and left a replay nothing could clear (for the brit lane)
+
+On shem at 14:56Z, `brit rebase origin/dev` on a seven-commit branch (a small docs and tooling train, not the roll of row 262) failed with "No such file or directory (os error 2)" at the phase brit names pre-approved, with 0 of 7 commits consumed. `brit rebase --continue` answered "foreign replay index change", `--abort` answered "foreign replay metadata before abort", and brit refused `--retire`. The unfinished rebase then made brit refuse `brit worktree add` in every worktree of the repository, for every session. The branch itself was untouched: its tip did not move. Recovered by hand: the index was restored from brit's `index.pre-rebase` copy, the rebase journal was moved aside, and the seven commits were cherry-picked onto `origin/dev`. Evidence on shem: `genesis/local-dev/shem-small-train/brit-rebase.stuck-20261212T1456Z`. Wanted from the brit lane: a rebase that fails before consuming a commit can be aborted with no state to reconcile.
+
+## Row 246, delta 1 (2026-12-12) — two more tests of the same class, on the other two devices
+
+Both tests wait a fixed wall-clock time, both turned a gate red on a change that does not touch the code they cover, and both pass when run alone.
+
+| Test | Device | Fixed wait | What happened |
+|---|---|---|---|
+| `bin_store::tests::land_health_passes_a_candidate_frozen_with_its_runner_past_the_budget` (device-runtime) | ethosengine | the test's own freeze-timing budget | red once in a pre-push hook, where the failing run read 5 ms charged and zero freeze gaps; 12 of 12 alone. Whether a second gate ran beside it was not recorded. The same test passed in shem's own eprfs gate run at `bd3cec8cd3`. |
+| `native_fixed_candidate_and_identity` (`elohim/ark/cli/tests/native_task.rs:156`) | Thinkpad | `ready()` waits 20 s | "fixture synchronization timeout" once in `just gate elohim-ark`, while a second cargo gate ran beside it; alone it takes 15 to 21 s at load 11 and passed 3 of 3 |
+
+Each device's figures are its own session's measurement; the failures were not reproduced on shem. Owner: unassigned, as the row. Wanted, as in the row: the deadline is charged in CPU time or scaled by the device's load, not counted in wall clock.
+
+## Row 258 — `just mesh build` installs a binary and records no derivation on shem, so preflight falls back to the mtime rule (OPEN; owner: unassigned, mesh build and artifact key; 2026-12-12)
+
+On shem at 17:49Z, with dev then at `b9b154b997`, `just mesh build doorway` installed the binary and printed `[mesh build] unrecorded: the method is not described: cargo metadata --format-version 1 --locked --offline ... failed: no matching package named askama found`. No `.derivation-doorway.json` was written. `just mesh preflight` then judged both the storage and the doorway binary by the older rule, a comparison of file times ("mtime rule: method describe failed"), not by the recorded closure key. Read here, not confirmed: the step that describes the build method runs cargo offline in a clean environment whose registry index lacks the crate the build itself fetched. Until this is cured, a stale mesh binary on shem is caught only by file times. Wanted: the method is described against the registry the build used; and when the record still cannot be written, the build says so as a refusal, not as a line after a successful install.
+
+## Row 259 — three native gates lint no test code (OPEN; owner: unassigned, whoever next edits a gate recipe; 2026-12-13)
+
+Reported by the Thinkpad session and confirmed on shem at dev `c4f4c241c8`. Three gate recipes in the root `justfile` run their lint step without `--all-targets`, so clippy never reads their tests, examples or benches: `_gate-elohim-compute` (line 682), `_gate-elohim-epr` (line 687: elohim-epr, elohim-epr-rea, elohim-epr-index) and `_gate-elohim-ark` (line 697: elohim-ark-core, elohim-ark-supervisor, elohim-ark). The test steps of the last two do pass `--all-targets`, so the test code is compiled and run and a warning in it is never denied. The other native lint steps (lines 692, 857, 866, 871, 876) pass the flag. The cure is to add `--all-targets` to those three lint lines and fix what clippy then reports. Any edit to a gate recipe changes every gate's key, so the next landing after it runs every gate in full once (about 3.5 hours on shem). For that reason it is not landed alone: it rides with the next change that edits a gate recipe anyway.
+
+## Row 260 — a push inside its hook holds no visible lane claim, so a sibling session reads a free lane for hours (OPEN; owner: unassigned, berth and the pre-push hook; 2026-12-13)
+
+The roll push of row 262 ran its pre-push hook for 16,020 s. The hook claims the `dev-integration` lease only at its last phase (Phase L), after the gates, so for four and a half hours `berth status` showed the lane free and the dev tip unmoved. At 23:12Z a second session on shem read that as "the roll did not land". Its `pgrep` did not match the running `brit push`, and it started its own push to dev. It stopped its push on a berth note from the roll's session, while still inside its own hook, with nothing sent. This was a near miss, not a collision: had the second push reached Phase L first, the roll's push would have met a moved dev after 16,020 s of gates and owed a rebase and a second run of them. Wanted: a push that has entered its hook for dev or main is visible in `berth status` with its head and start time, as a declared intent and not a lease, and `berth claim dev-integration --ready` names it.
+
+## Row 261 — the orchestrator keeps its baseline when a build fails, so a push made before the rerun ends selects the deploy again (OPEN; owner: unassigned, orchestrator and the fleet-roll preflight; 2026-12-13)
+
+Observed. Edge #1978, the first CI attempt of the roll of row 262, ended FAILURE after 4,577 s inside stage Build Storage, directly after `Loaded image: docker.io/library/elohim-storage:closure-42b292ff814222c9`. Its log ends `Terminating podTemplate … Terminating withEnv`, with no error line and no post actions. That reads as the build pod being taken away; the cause was not confirmed. Orchestrator #2637 then failed ("0 pipelines completed, 7 aborted before start") and printed `NOT advancing __global__ (preserving prior 73014014)`: its baseline, the commit it measures the next change from, stayed at the roll's parent `730140143e`. The next push to dev was a documents-only landing at 00:44Z. Orchestrator #2638, started by that push, selected the whole range since the kept baseline, the roll included, and deployed it as Edge #1979. It moved the baseline only at its end (`[baseline:post] archived — __global__=c4f4c241`).
+
+Inferred from that, not tested: any push to dev between a failed deploy build and the end of its rerun selects the Edge build and deploy again, and a push that lands after the rerun's deploy stage but before its `[baseline:post]` line would roll the fleet a second time. The fleet-roll check in the pre-push preflight would not catch it, because it reads the pushed ref's own range from git objects and knows nothing of the orchestrator's baseline. Lane rule used on 2026-12-13: nothing was pushed to dev until #2638 printed its `[baseline:post]` line.
+
+Wanted: the fleet-roll check reads the orchestrator's archived baseline when it can reach it, and says so when it cannot. Not examined: a cure on the orchestrator's side.
+
+Also met, no owner yet: the Jenkins MCP log reads (`getBuildLog`, `searchBuildLog`) timed out for as long as Edge #1979 was running, so the build could be followed only by its status line and by the fleet's own endpoints.
+
+## Row 262 — the alpha roll of 2026-12-12: F2 host contract, F6 issuer preservation, F5 action codec (LANDED and deployed 2026-12-13; four readings left open, owner unassigned)
+
+The steward's word on 2026-12-12, verbatim: "Coordinate the roll and go for it. Don't leave with me". Scope: one alpha fleet roll of exactly three changes, through the ordinary hooked push and CI. F2 is the `elohim-host-contract` change that selects a host level by family. F6 (`1e0b498aa`) makes the storage reanchor sweep leave locally marked attestations for their issuer. F5 (`3d2ab7c6d5`) teaches the witness codec the schema actions `work` and `deliver-service`. The Thinkpad's envelope stack stayed out and waits for a later roll that the steward grants.
+
+| Step | What | Evidence |
+|---|---|---|
+| Candidate | `ab7c708dd5` on `730140143e`; the `[edge:roll]` tag is in its commit `96a5855104` | forge `refs/heads/dev` |
+| Serving receipt | `doorway-failover/sha256:ad8884b5af82e477`: the app-deliverability feature, 7 of 7 scenarios and 135 steps, on shem's household mesh of three peers, storage transport `dual`. The mesh was started under `MESH_ALLOW_STALE_HAPP=1`, because three DNA wasms were older than their sources. | `genesis/a2o/reports/sprint-report-household-20261212T194426Z-ab7c708d.json` on shem |
+| Push | started 19:51:31Z; hook ALL CLEAR in 16,020 s; 34 of 34 gates passed and none was reused, each printing `not reused: governance-class change: elohim/eprfs/eprfs-peer/src/fetch.rs` (`gate-governance-paths.mjs` lists all of `elohim/eprfs/eprfs-peer/**`); elohim-storage 4,460 s cold, eprfs 1,861 s, epr-storage 1,859 s, steward-node 1,425 s | settle line `2026-12-13T00:22:59Z … landed dev=ab7c708dd52d tool=brit held=9s released=ok` |
+| CI, first attempt | orchestrator #2637 FAILURE; Edge #1978 ended FAILURE in Build Storage with no error line (row 261); fleet unchanged | Jenkins |
+| CI, rerun | orchestrator #2638; Edge #1979 started 01:55:45Z, SUCCESS in 9,110 s, `hApp:OK | Push:OK | Deploy:OK`; epr #89, eprfs #322, DNA #1565 and app #1814 SUCCESS; Genesis #1815 UNSTABLE with 0 failed scenarios (api 26 passed, browser 5 passed, the rest skipped, pending or undefined), the result Genesis also carried before the roll; #2638 is UNSTABLE for that reason alone | Jenkins |
+| Validation | Edge #1980, validate-only, SUCCESS in 551 s. Its fleet-quiesce gate opened at 04:29:04Z and passed after holding 361 s; by its own scope note it measures one probe and is not fleet convergence. Its a2o run: 152 scenarios, 9 passed, 143 skipped or undefined, 0 findings. Its log shows the landing page booting at one head on both doorways. | Jenkins |
+
+The fleet, read by shem from both doorways (`doorway-alpha.elohim.host`, called alpha below, and `elohim.host`) once a minute, in `genesis/local-dev/alpha-roll-20261212/fleet-roll-churn.log` on shem:
+
+| Reading | Before | During | After (05:03Z) |
+|---|---|---|---|
+| `/health` and the landing page | 200 on both | 200 throughout, except one reading of 503 on both paths at `elohim.host` at 04:26:40Z, while its doorway restarted | 200 on both |
+| `/p2p/status` | 200 on both | 503 on both doorways from 03:48 to 03:50Z, while storage restarted | 200 on both |
+| connected peers / replication caught up / projection caught up | 6 / true / true on both | not readable during the 503s | 6 / true / true on both |
+| `divergentAnchor` | 61 on both | 31 for about five minutes on alpha after its storage restarted | 65 (alpha), 66 (`elohim.host`) |
+| `provideLoop.reanchorCaughtUp`, and pending | false on both | — | false on both; 62 (alpha), 500 (`elohim.host`) |
+
+The new storage build is what serves: `provideLoop.reanchorDeadHeldForIssuer`, a field F6 adds, is present on both doorways and reads 0, and both doorways restarted at about 04:26Z. The DNA pipeline was selected and passed; whether any DNA hash moved was not read.
+
+Left open by the roll. None has an owner; each closes when its reading is explained or moved to a row of its own.
+
+1. `reanchorCaughtUp` is false on both doorways, as before the roll. F6 touches the reanchor path and did not clear it; nothing here says it should have.
+2. `divergentAnchor` rose from 61 to 65 and 66 after Genesis began seeding at 04:42Z. Seeding is the likely cause and was not confirmed.
+3. Edge #1980 printed `seam-smoke[peer-store]: FAIL — PROBE-BROKEN — https://elohim.host/db/p2p/conductor-diagnostics HTTP:503` within about three minutes of that doorway's restart. It is the subject of backlog `probe-conductor-diagnostics-doorway-404` and was not re-read later.
+4. Orchestrator #2638's advisory log line reads `P2P [alpha]: peers=0 … WARNING - no peers connected`, while the same build's description says `P2P: alpha=ok` and both doorways answered 6 peers to shem before and after. Which of the build's two lines is wrong was not examined.
