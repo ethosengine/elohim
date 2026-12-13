@@ -2388,8 +2388,6 @@ fn ark_command(
 /// is read as this. Ten minutes outlasts any real shutdown and keeps a wait a person can see end.
 const MAX_STOP_GRACE: Duration = Duration::from_secs(600);
 
-/// How long a stop waits for ark: the longest declared grace (clamped to [`MAX_STOP_GRACE`]),
-/// plus [`STOP_MARGIN`].
 /// Refuse, in one line naming the ark pid, an invocation from under the running ark (`started`)
 /// that asks for what only someone outside ark may ask: `--no-enforcement`, `--no-scope`, or a
 /// start or restart with `ARK_BIN` set. A bare supervise and `--status` from a child stay
@@ -2631,18 +2629,22 @@ fn longest_grace(manifest: &RuntimeManifest) -> u64 {
         .unwrap_or(0)
 }
 
+/// How long a stop waits for ark: the longest declared grace (clamped to [`MAX_STOP_GRACE`]),
+/// plus [`STOP_MARGIN`].
 fn stop_wait(grace_ms: u64) -> Duration {
     Duration::from_millis(grace_ms).min(MAX_STOP_GRACE) + STOP_MARGIN
 }
 
-/// SIGTERM, then wait out the longest declared grace. Never escalates: an ark that will not
-/// stop is reported, because killing it would orphan the children it is still stopping.
-/// Stop the ark `started` records: SIGTERM, then wait out the longest declared grace.
+/// Stop the ark `started` records: SIGTERM, then wait out the longest declared grace
+/// ([`stop_wait`]). It never escalates: an ark that will not stop is reported, because killing
+/// it would orphan the children it is still stopping. (`scope::stop_started`, which stops a fresh
+/// spawn that is not yet an ark, does escalate to its process group.)
 ///
 /// The signal goes only to a pid proven to be this data root's ark, through a pidfd opened
-/// before the proof, so the process proven is the process signalled. Anything else at that pid
-/// is refused in one line and nothing is signalled. This guards against a corrupted or stale
-/// record and a child's mistake; it is not a security boundary (whoever can write
+/// before the proof, so the process proven is the process signalled; where no pidfd can be had
+/// (ENOSYS, EPERM) the same proofs run and the signal goes by pid, said once. Anything else at
+/// that pid is refused in one line and nothing is signalled. This guards against a corrupted or
+/// stale record and a child's mistake; it is not a security boundary (whoever can write
 /// `supervise.json` can already stop ark).
 fn stop_ark(data_root: &Path, started: &Started) -> Outcome<()> {
     stop_ark_by(data_root, started, open_pidfd, &mut |line| say!("{line}"))
