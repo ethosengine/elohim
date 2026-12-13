@@ -771,12 +771,19 @@ fn peer_serve_preflight(
         ark: started
             .filter(|s| is_same_process(s.pid, s.start_ticks))
             .map(|s| s.pid),
-        wait: if grace == 0 {
-            HANDOVER_WAIT
-        } else {
-            Duration::from_millis(grace) + STOP_MARGIN
-        },
+        wait: handover_wait(grace),
     }))
+}
+
+/// How long a handover waits for the interrupted holder to release its lock: the declared
+/// shutdown grace, clamped as a stop clamps it ([`stop_wait`]), or [`HANDOVER_WAIT`] when none
+/// is declared.
+fn handover_wait(grace_ms: u64) -> Duration {
+    if grace_ms == 0 {
+        HANDOVER_WAIT
+    } else {
+        stop_wait(grace_ms)
+    }
 }
 
 /// SIGINT to the one confirmed holder, then wait for the kernel to release its lock. Never
@@ -797,7 +804,8 @@ fn hand_over(holder: &Holder) -> Outcome<()> {
             }
         }
     }
-    let deadline = Instant::now() + holder.wait;
+    // A deadline no clock can hold must never panic the supervisor (as in `stop_ark`).
+    let deadline = Instant::now().checked_add(holder.wait);
     loop {
         match super::arrival::serve_lock_probe() {
             Ok((_, false)) => return Ok(()),
@@ -814,7 +822,7 @@ fn hand_over(holder: &Holder) -> Outcome<()> {
             Ok((_, true)) => {}
             Err(error) => return Err(format!("REFUSED peer-serve-unprobed: {error}")),
         }
-        if Instant::now() >= deadline {
+        if deadline.is_none_or(|deadline| Instant::now() >= deadline) {
             return Err(format!(
                 "REFUSED peer-serve-handover-timeout: {} is still held {}s after SIGINT to pid \
                  {}; it was interrupted and is probably still draining, and ark is not started \
@@ -3957,6 +3965,13 @@ mod tests {
         assert_eq!(stop_wait(u64::MAX), MAX_STOP_GRACE + STOP_MARGIN);
         assert_eq!(stop_wait(0), STOP_MARGIN);
         assert_eq!(stop_wait(1_500), Duration::from_millis(1_500) + STOP_MARGIN);
+        // The handover wait takes the same clamp; an undeclared grace waits HANDOVER_WAIT.
+        assert_eq!(handover_wait(u64::MAX), MAX_STOP_GRACE + STOP_MARGIN);
+        assert_eq!(handover_wait(0), HANDOVER_WAIT);
+        assert_eq!(
+            handover_wait(1_500),
+            Duration::from_millis(1_500) + STOP_MARGIN
+        );
 
         let fixture = fixture(RECORDING_ARK);
         let mut head = RuntimeManifest {
