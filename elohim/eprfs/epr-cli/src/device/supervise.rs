@@ -348,10 +348,13 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         .data_root
         .clone()
         .unwrap_or_else(|| default_data_root(&checkout));
-    if let (Some(trigger), Some(pid), Some(ticks)) =
+    if let (Some(trigger), Some(_), Some(_)) =
         (opts.carried.as_deref(), opts.wait_pid, opts.wait_start)
     {
-        return carried_hand(&opts, &checkout, &data_root, trigger, (pid, ticks));
+        // AK: named from its own arguments as its asker named it; the hand unit's asker is the
+        // pid it waits for.
+        let asker = unit_asker(|flag| arg_after(args, flag))?;
+        return carried_hand(&opts, &checkout, &data_root, trigger, asker);
     }
     let head = read_device_head(opts.root.clone())?;
     if opts.status {
@@ -409,9 +412,39 @@ fn read_device_head(root: Option<PathBuf>) -> Outcome<RuntimeManifest> {
         .map_err(|e| e.to_string())
 }
 
-/// AG, AJ 4: the user unit that carries a restart asked by pid `pid` at start tick `ticks`.
+/// AG, AJ 4, AK 1: the user unit that carries a restart asked by pid `pid` at start tick `ticks`.
+/// The one name on both sides: the asker starts the unit under it and its `carried` row names
+/// it ([`carry_unit`]); the unit derives it from its arguments ([`unit_asker`]) for its own rows
+/// and to find that `carried` row.
 pub(crate) fn restart_unit_name(pid: u32, ticks: u64) -> String {
     format!("epr-device-restart-{pid}-{ticks}")
+}
+
+/// AK 2: the asker a carried unit is named after, read from the unit's own arguments through
+/// `flag` (the value after a flag): `--asker-pid` and `--asker-start` where given (a deferral's
+/// unit, which waits for another pid), else the pid it waits for (`--wait-pid`, `--wait-start`),
+/// which is its asker for a hand or landing unit.
+pub(crate) fn unit_asker<'a>(flag: impl Fn(&str) -> Option<&'a str>) -> Result<(u32, u64), String> {
+    let (pid, start) = match (flag("--asker-pid"), flag("--asker-start")) {
+        (None, None) => ("--wait-pid", "--wait-start"),
+        (Some(_), Some(_)) => ("--asker-pid", "--asker-start"),
+        _ => return Err("--asker-pid and --asker-start go together".into()),
+    };
+    let number = |name: &str| {
+        flag(name)
+            .ok_or_else(|| format!("a carried unit needs {name}"))?
+            .parse::<u64>()
+            .map_err(|_| format!("{name} expects a number"))
+    };
+    let asker = u32::try_from(number(pid)?).map_err(|_| format!("{pid} is out of range"))?;
+    Ok((asker, number(start)?))
+}
+
+/// The value after `flag` in `args`, as a carried unit's own argument parser reads it.
+fn arg_after<'a, S: AsRef<std::ffi::OsStr>>(args: &'a [S], flag: &str) -> Option<&'a str> {
+    args.windows(2)
+        .find(|pair| pair[0].as_ref() == flag)
+        .and_then(|pair| pair[1].as_ref().to_str())
 }
 
 /// AI 1: the refusal of a carried unit no `carried` row names: its asker did not hand over (its
@@ -1648,25 +1681,8 @@ pub(crate) fn after_landed(
     // R, AE: a restart this process would not outlive is carried by a user unit of its own,
     // which waits for this process to exit and then runs this same restart; or it is refused
     // before anything is claimed or stopped. The deferred worker restarts in place.
-    let own = std::process::id();
-    let own_ticks = proc_stat(own).map(|(_, ticks)| ticks);
-    let mut carried: Vec<std::ffi::OsString> = ["bin", "restart-after", "--tool", tool, "--repo"]
-        .into_iter()
-        .map(Into::into)
-        .collect();
-    carried.push(checkout.as_os_str().to_owned());
-    for (flag, value) in [
-        ("--trigger", trigger.to_owned()),
-        ("--wait-pid", own.to_string()),
-        // AB 6: an unreadable tick refuses the carry below; never `--wait-start 0`.
-        ("--wait-start", own_ticks.unwrap_or_default().to_string()),
-    ] {
-        carried.extend([flag.into(), value.into()]);
-    }
-    if let Some(cid) = landed {
-        carried.extend(["--cid".into(), cid.into()]);
-    }
-    carried.extend(["--expect-head".into(), head_cid.clone().into()]);
+    let own_ticks = proc_stat(std::process::id()).map(|(_, ticks)| ticks);
+    let carried = landing_unit_args(checkout, trigger, tool, landed, &head_cid, own_ticks);
     match carry_from_under_ark(
         Path::new("/proc"),
         &Host::here(),
@@ -1962,24 +1978,8 @@ fn defer_carried(
 ) -> Option<AfterLanding> {
     let data_root = device_checkout(checkout)?.join(DATA_REL);
     let started = running(&data_root).ok().flatten()?;
-    let mut args: Vec<std::ffi::OsString> = ["bin", "restart-after", "--tool", tool, "--repo"]
-        .into_iter()
-        .map(Into::into)
-        .collect();
-    args.push(checkout.as_os_str().to_owned());
-    for (flag, value) in [
-        ("--trigger", trigger.to_owned()),
-        ("--wait-pid", parent.to_string()),
-        ("--wait-start", ticks.to_string()),
-    ] {
-        args.extend([flag.into(), value.into()]);
-    }
-    if let Some(cid) = landed {
-        args.extend(["--cid".into(), cid.into()]);
-    }
-    // AI 1: the unit acts only on this deferral's `carried` row, written below.
-    args.push("--carried".into());
     let own_ticks = proc_stat(std::process::id()).map(|(_, ticks)| ticks);
+    let args = deferral_unit_args(checkout, trigger, tool, landed, (parent, ticks), own_ticks);
     let (outcome, reason, cure) = match defer_from_leaf(
         Path::new("/proc"),
         &Host::here(),
@@ -2029,9 +2029,11 @@ fn uncarried_decline(asked: Option<Decline>, record: Decline) -> Option<String> 
 /// worker's is [`DEFERRED_WAIT`]) is not restarted under: the receipt says so and names the
 /// hand command.
 ///
-/// `carried` is a user unit an asker started (a landing's, given `expect`, or a deferral asked
-/// from ark's leaf, `--carried`): it names itself on every row (AG 2), acts only when its
-/// asker's `carried` row names it (AI 1), and always ends with a row of its own (AG 1).
+/// `carried` is the asker of a user unit (a landing's, given `expect`, or a deferral asked from
+/// ark's leaf, `--carried`), `None` for the plain worker. The unit is named after that asker
+/// (AK 1, [`unit_asker`]) on every row (AG 2), waits for it as well as for `parent` (a deferral's
+/// asker is not the pid it waits for), acts only when the asker's `carried` row names it (AI 1),
+/// and always ends with a row of its own (AG 1).
 #[allow(
     clippy::too_many_arguments,
     reason = "AI 1: whether this is a carried unit joins the worker's own arguments, as `epr bin \
@@ -2045,19 +2047,23 @@ pub(crate) fn after_parent_exit(
     (parent, parent_ticks): (u32, u64),
     wait: Duration,
     expect: Option<&str>,
-    carried: bool,
+    carried: Option<(u32, u64)>,
 ) -> AfterLanding {
-    let carried = carried || expect.is_some();
-    let unit = restart_unit_name(parent, parent_ticks);
+    let unit = carried.map(|(asker, ticks)| restart_unit_name(asker, ticks));
     // AG 2: a carried unit names itself on every row it writes.
-    if carried {
-        receipt::as_unit(&unit);
+    if let Some(unit) = unit.as_deref() {
+        receipt::as_unit(unit);
     }
+    let asker_runs = || carried.is_some_and(|(asker, ticks)| is_same_process(asker, ticks));
     let begun = Instant::now();
-    while is_same_process(parent, parent_ticks) {
+    while is_same_process(parent, parent_ticks) || asker_runs() {
         if begun.elapsed() >= wait {
+            let who = match carried.filter(|_| !is_same_process(parent, parent_ticks)) {
+                Some((asker, _)) => format!("its asker pid {asker}"),
+                None => format!("pid {parent}"),
+            };
             let reason = format!(
-                "pid {parent} still ran after {} s; nothing restarted under it",
+                "{who} still ran after {} s; nothing restarted under it",
                 wait.as_secs()
             );
             if let Some(device) = device_checkout(checkout) {
@@ -2081,9 +2087,9 @@ pub(crate) fn after_parent_exit(
     }
     let data_root = device_checkout(checkout).map(|device| device.join(DATA_REL));
     // AI 1: a carried unit acts only when its asker's `carried` row names it.
-    if let Some(data_root) = data_root.as_deref().filter(|_| carried) {
+    if let (Some(data_root), Some(unit)) = (data_root.as_deref(), unit.as_deref()) {
         if !receipt::handed_over(data_root, &format!("{unit}.service")) {
-            let line = not_handed_over(&unit);
+            let line = not_handed_over(unit);
             say!("device ark: {line}");
             receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
                 data_root,
@@ -2103,8 +2109,8 @@ pub(crate) fn after_parent_exit(
     }
     let ended = after_landed(checkout, trigger, tool, landed, expect, Caller::Worker);
     // AG 1: a carried unit with nothing to restart still ends with a row of its own.
-    if let (Some(data_root), true) = (data_root.as_deref(), carried) {
-        if !receipt::unit_wrote(data_root, &unit) {
+    if let (Some(data_root), Some(unit)) = (data_root.as_deref(), unit.as_deref()) {
+        if !receipt::unit_wrote(data_root, unit) {
             receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
                 data_root,
                 "skipped",
@@ -3180,15 +3186,7 @@ fn carry_unit(
     args: &[std::ffi::OsString],
     said: impl Fn(&str) -> String,
 ) -> Result<Carried, String> {
-    // AB 6: the unit waits for this very process, named by its start tick; never tick 0.
-    let Some(ticks) = own_ticks else {
-        return Err(
-            "this process's own start tick is unreadable, so the unit could not tell it \
-                    from a reused pid"
-                .into(),
-        );
-    };
-    let unit = restart_unit_name(std::process::id(), ticks);
+    let unit = carry_unit_name(own_ticks)?;
     let env = |key: &str| std::env::var(key).ok();
     own_exe()
         .map_err(|error| format!("this epr cannot name itself: {error}"))
@@ -3207,6 +3205,116 @@ fn carry_unit(
             unit: format!("{unit}.service"),
         })
         .map_err(|why| why.replace('\n', " "))
+}
+
+/// AK 1, 2: the name the asker starts its unit under and writes in its `carried` row: this
+/// process and its start tick `own_ticks`. AB 6: never tick 0; an unreadable tick refuses.
+fn carry_unit_name(own_ticks: Option<u64>) -> Result<String, String> {
+    let Some(ticks) = own_ticks else {
+        return Err(
+            "this process's own start tick is unreadable, so the unit could not tell it from a \
+             reused pid"
+                .into(),
+        );
+    };
+    Ok(restart_unit_name(std::process::id(), ticks))
+}
+
+/// Y, AC, AG: a hand unit's arguments (`epr device supervise`): the head judged here, under this
+/// trigger, keeping the record's declines; it waits for this process, its asker, by its start
+/// tick `own_ticks` (an unreadable tick refuses the carry, never `--wait-start 0`). No `--root`:
+/// a child of ark naming one is refused before.
+fn hand_unit_args(
+    data_root: &Path,
+    head_cid: &str,
+    trigger: &str,
+    handover: bool,
+    own_ticks: Option<u64>,
+) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> =
+        vec!["device".into(), "supervise".into(), "--data-root".into()];
+    args.push(data_root.as_os_str().to_owned());
+    args.extend([
+        "--expect-head".into(),
+        head_cid.into(),
+        "--carried".into(),
+        trigger.into(),
+        "--wait-pid".into(),
+        std::process::id().to_string().into(),
+        "--wait-start".into(),
+        own_ticks.unwrap_or_default().to_string().into(),
+    ]);
+    if handover {
+        args.push("--handover".into());
+    }
+    args
+}
+
+/// The `epr bin restart-after` arguments a carried landing or deferral unit shares: it waits
+/// for `waited` (a pid and its start tick).
+fn restart_after_args(
+    checkout: &Path,
+    trigger: &str,
+    tool: &str,
+    landed: Option<&str>,
+    (waited, waited_ticks): (u32, u64),
+) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = ["bin", "restart-after", "--tool", tool, "--repo"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    args.push(checkout.as_os_str().to_owned());
+    for (flag, value) in [
+        ("--trigger", trigger.to_owned()),
+        ("--wait-pid", waited.to_string()),
+        ("--wait-start", waited_ticks.to_string()),
+    ] {
+        args.extend([flag.into(), value.into()]);
+    }
+    if let Some(cid) = landed {
+        args.extend(["--cid".into(), cid.into()]);
+    }
+    args
+}
+
+/// R, AE: a landing unit's arguments: it waits for this process, its asker, by its start tick
+/// (AB 6: an unreadable tick refuses the carry, never `--wait-start 0`), and acts only on the
+/// head judged here (`--expect-head`).
+fn landing_unit_args(
+    checkout: &Path,
+    trigger: &str,
+    tool: &str,
+    landed: Option<&str>,
+    head_cid: &str,
+    own_ticks: Option<u64>,
+) -> Vec<std::ffi::OsString> {
+    let own = (std::process::id(), own_ticks.unwrap_or_default());
+    let mut args = restart_after_args(checkout, trigger, tool, landed, own);
+    args.extend(["--expect-head".into(), head_cid.into()]);
+    args
+}
+
+/// AE 4: a deferral unit's arguments: it waits for `waited` (the pid the follow was told to
+/// restart after), and acts only on this deferral's `carried` row (AI 1). AK 2: it is named after
+/// its asker, this process, told apart from the pid it waits for (`--asker-pid`,
+/// `--asker-start`), so two deferrals waiting for one parent never share a name.
+fn deferral_unit_args(
+    checkout: &Path,
+    trigger: &str,
+    tool: &str,
+    landed: Option<&str>,
+    waited: (u32, u64),
+    own_ticks: Option<u64>,
+) -> Vec<std::ffi::OsString> {
+    let mut args = restart_after_args(checkout, trigger, tool, landed, waited);
+    for (flag, value) in [
+        ("--asker-pid", std::process::id().to_string()),
+        ("--asker-start", own_ticks.unwrap_or_default().to_string()),
+    ] {
+        args.extend([flag.into(), value.into()]);
+    }
+    args.push("--carried".into());
+    args
 }
 
 /// AE 4: a deferral asked from a leaf of the running ark (a bounded child or below it) cannot
@@ -3303,27 +3411,8 @@ fn hand_carry(
     handover: bool,
 ) -> Result<Option<String>, String> {
     let canonical = fs::canonicalize(data_root).unwrap_or_else(|_| data_root.to_owned());
-    // Y, AC: the unit acts only on the head judged here, under this trigger, and keeps the
-    // record's declines. No `--root`: a child of ark naming one was refused above.
-    let mut args: Vec<std::ffi::OsString> =
-        vec!["device".into(), "supervise".into(), "--data-root".into()];
-    args.push(canonical.clone().into_os_string());
-    // AG: the unit waits for this process and is named by it; an unreadable tick refuses the
-    // carry below, never `--wait-start 0`.
     let own_ticks = proc_stat(std::process::id()).map(|(_, ticks)| ticks);
-    args.extend([
-        "--expect-head".into(),
-        head_cid.into(),
-        "--carried".into(),
-        trigger.into(),
-        "--wait-pid".into(),
-        std::process::id().to_string().into(),
-        "--wait-start".into(),
-        own_ticks.unwrap_or_default().to_string().into(),
-    ]);
-    if handover {
-        args.push("--handover".into());
-    }
+    let args = hand_unit_args(&canonical, head_cid, trigger, handover, own_ticks);
     let carried = carry_from_under_ark(proc_root, host, started, Caller::InLine, own_ticks, &args);
     record_hand_carry(&canonical, trigger, carried)
 }
@@ -5656,6 +5745,56 @@ mod tests {
     /// unit it may have started is stopped first (`systemctl --user stop <unit>`, beside the
     /// host's `systemd-run`); the refusal says whether that stop was confirmed and is written as
     /// `refused`.
+    /// AK 4: for each kind of carried unit, the name its asker starts it under and writes in its
+    /// `carried` row ([`carry_unit_name`]) is the name the unit derives from the arguments the
+    /// real call site builds ([`unit_asker`], as both units' parsers read them). The deferral
+    /// waits for another pid than its asker's, which is where the two used to part.
+    #[test]
+    fn a_carried_unit_is_named_after_its_asker_on_both_sides() {
+        let own_ticks = proc_stat(std::process::id()).map(|(_, ticks)| ticks);
+        let asked = carry_unit_name(own_ticks).unwrap();
+        let checkout = Path::new("/checkout");
+        // The pid a deferral was told to restart after: this process's parent, not itself.
+        let parent = proc_ppid(std::process::id()).unwrap();
+        let parent_ticks = proc_stat(parent).unwrap().1;
+        let kinds = [
+            (
+                "hand",
+                hand_unit_args(Path::new("/data"), "bafyhead", "hand", false, own_ticks),
+            ),
+            (
+                "landing",
+                landing_unit_args(
+                    checkout,
+                    "follow",
+                    "epr",
+                    Some("bafyland"),
+                    "bafyhead",
+                    own_ticks,
+                ),
+            ),
+            (
+                "deferral",
+                deferral_unit_args(
+                    checkout,
+                    "follow",
+                    "epr",
+                    Some("bafyland"),
+                    (parent, parent_ticks),
+                    own_ticks,
+                ),
+            ),
+        ];
+        for (kind, args) in kinds {
+            let (pid, ticks) = unit_asker(|flag| arg_after(&args, flag)).unwrap();
+            assert_eq!(
+                restart_unit_name(pid, ticks),
+                asked,
+                "{kind}: the unit's own name is its asker's ({args:?})"
+            );
+        }
+    }
+
     #[test]
     fn a_carry_past_its_deadline_stops_its_unit_before_it_is_refused() {
         let dir = tempfile::tempdir().unwrap();

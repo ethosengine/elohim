@@ -251,7 +251,7 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
         }
         match arg.as_str() {
             "--repair"|"--json"|"--revert"|"--rebase-lineage"|"--current"|"--pin"|"--provisional"|"--carried"=>{ flags.insert(arg.as_str()); },
-            "--tool"|"--registry"|"--store"|"--repo"|"--source-commit"|"--gate-run"|"--tree-clean"|"--commit"|"--expect"|"--expect-head"|"--reason"|"--invoked"|"--cid"|"--release"|"--closure"|"--launcher"|"--destination"|"--derivation-keys"|"--health-repo"|"--restart-after"|"--wait-pid"|"--wait-start"|"--wait-seconds"|"--trigger"=>{ options.insert(arg.as_str(),iter.next().ok_or_else(|| argument(format!("{arg} needs a value")))?.as_str()); },
+            "--tool"|"--registry"|"--store"|"--repo"|"--source-commit"|"--gate-run"|"--tree-clean"|"--commit"|"--expect"|"--expect-head"|"--reason"|"--invoked"|"--cid"|"--release"|"--closure"|"--launcher"|"--destination"|"--derivation-keys"|"--health-repo"|"--restart-after"|"--wait-pid"|"--wait-start"|"--asker-pid"|"--asker-start"|"--wait-seconds"|"--trigger"=>{ options.insert(arg.as_str(),iter.next().ok_or_else(|| argument(format!("{arg} needs a value")))?.as_str()); },
             "--help"|"-h"=>return Ok("epr bin <ingest|annotate|land|pin|resolve|status|gc|bootstrap|follow|shadows|source-state|launch|install-launcher|migrate> --tool <name> [--registry PATH] [--store PATH] [--json]; annotate requires --release <cid> --derivation-keys <json> --expect-head <commit> --repo <repo>; land requires --expect <cid|none> [--revert | --rebase-lineage --reason <text>]; follow takes [--health-repo <main checkout of --repo>] [--restart-after <pid>]".into()),
             _ if arg.starts_with('-')=>return Err(argument(format!("unknown flag {arg}"))),
             _=>positional.push(arg.as_str()),
@@ -266,9 +266,16 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
     if flags.contains("--carried") {
         return Err(argument("--carried is only valid with bin restart-after"));
     }
-    if let Some(flag) = ["--wait-pid", "--wait-start", "--wait-seconds", "--trigger"]
-        .into_iter()
-        .find(|flag| options.contains_key(flag))
+    if let Some(flag) = [
+        "--wait-pid",
+        "--wait-start",
+        "--asker-pid",
+        "--asker-start",
+        "--wait-seconds",
+        "--trigger",
+    ]
+    .into_iter()
+    .find(|flag| options.contains_key(flag))
     {
         return Err(argument(format!(
             "{flag} is only valid with bin restart-after"
@@ -726,7 +733,15 @@ fn restart_after(options: &BTreeMap<&str, &str>, carried: bool) -> Result<String
         Some(_) => std::time::Duration::from_secs(number("--wait-seconds")?),
         None => crate::device::supervise::DEFERRED_WAIT,
     };
-    use crate::device::supervise::{after_parent_exit, AfterLanding};
+    use crate::device::supervise::{after_parent_exit, unit_asker, AfterLanding};
+    let expect = options.get("--expect-head").copied();
+    // AK: a carried unit (a landing's, given the head its asker judged, or `--carried`) is named
+    // after its asker, read from these arguments as its asker wrote them.
+    let asker = if carried || expect.is_some() {
+        Some(unit_asker(|flag| options.get(flag).copied()).map_err(argument)?)
+    } else {
+        None
+    };
     let value = match after_parent_exit(
         Path::new(need("--repo")?),
         options.get("--trigger").copied().unwrap_or("follow"),
@@ -734,8 +749,8 @@ fn restart_after(options: &BTreeMap<&str, &str>, carried: bool) -> Result<String
         options.get("--cid").copied(),
         (parent, number("--wait-start")?),
         wait,
-        options.get("--expect-head").copied(),
-        carried,
+        expect,
+        asker,
     ) {
         AfterLanding::Untouched => Value::Null,
         AfterLanding::Reported(report) => report.json(),

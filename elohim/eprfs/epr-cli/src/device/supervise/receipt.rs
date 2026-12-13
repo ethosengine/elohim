@@ -134,13 +134,24 @@ fn append(data_root: &Path, row: &Row) -> Result<(), String> {
 }
 
 /// AI 1: whether an asker handed this restart over: a `carried` row whose reason names `unit`
-/// (`epr-device-restart-<pid>-<tick>.service`). A child can write the receipt, so this is a
-/// hand-over between the device's own processes, not authentication.
+/// (`epr-device-restart-<pid>-<tick>.service`). AK 3: spent once: only when the unit wrote no row
+/// of its own after it (a unit always ends with one), so a replayed or stale `carried` row, the
+/// same pid and tick after a reboot say, hands nothing over. A child can write the receipt, so
+/// this is a hand-over between the device's own processes, not authentication.
 pub(crate) fn handed_over(data_root: &Path, unit: &str) -> bool {
+    let own = unit.strip_suffix(".service").unwrap_or(unit);
     fs::read_to_string(data_root.join(RECEIPT)).is_ok_and(|text| {
         text.lines()
             .filter_map(|line| serde_json::from_str::<Row>(line).ok())
-            .any(|row| row.outcome == "carried" && row.reason.as_deref() == Some(unit))
+            .fold(false, |handed, row| {
+                if row.unit.as_deref() == Some(own) {
+                    false
+                } else if row.outcome == "carried" && row.reason.as_deref() == Some(unit) {
+                    true
+                } else {
+                    handed
+                }
+            })
     })
 }
 
@@ -226,6 +237,36 @@ mod tests {
             .unwrap()
             .contains(&format!("\"unit\":\"{unit}\"")));
         assert!(!text.lines().next().unwrap().contains("\"unit\""));
+    }
+
+    /// AK 3: a hand-over is spent once. A `carried` row naming the unit hands over only until
+    /// the unit writes a row of its own; the same `carried` row read again (the same pid and
+    /// tick after a reboot, say) hands nothing over, and a later `carried` row does again.
+    #[test]
+    fn a_hand_over_is_spent_by_the_units_own_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let unit = "epr-device-restart-5-6";
+        let service = format!("{unit}.service");
+        let mut asker = Row::new("hand", None, None);
+        asker.unit = None;
+        assert!(!handed_over(dir.path(), &service));
+        asker
+            .clone()
+            .record(dir.path(), "carried", Some(service.clone()), 0);
+        assert!(handed_over(dir.path(), &service));
+        let mut own = asker.clone();
+        own.unit = Some(unit.into());
+        own.clone().record(dir.path(), "ready", None, 0);
+        assert!(!handed_over(dir.path(), &service), "spent by its own row");
+        let mut other = asker.clone();
+        other.unit = Some("epr-device-restart-7-8".into());
+        other.record(dir.path(), "ready", None, 0);
+        assert!(
+            !handed_over(dir.path(), &service),
+            "another unit's row spends nothing back"
+        );
+        asker.record(dir.path(), "carried", Some(service.clone()), 0);
+        assert!(handed_over(dir.path(), &service), "a later hand-over");
     }
 
     /// AG 2: a row with a field this reader does not know still reads.
