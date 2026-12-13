@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -19,6 +20,7 @@ import {
   DEV,
   env,
   EPR,
+  foldedCurrentHead,
   git,
   holds,
   ledger,
@@ -31,6 +33,7 @@ import {
   spawnTracked,
   startDaemon,
   stopDaemon,
+  verdict,
   waitFor,
 } from './devices-share-one-berth.fixture.js';
 import { holdWithoutEpr } from './epr-binary.js';
@@ -510,11 +513,15 @@ Then(
   }
 );
 
-Given('the server refuses the next push to dev', function () {
-  const s = state(this);
+function refuseNextPush(s: State) {
   const hook = join(s.f.origin, 'hooks/pre-receive');
   writeFileSync(hook, '#!/usr/bin/env bash\nexit 1\n');
   chmodSync(hook, 0o755);
+  return hook;
+}
+
+Given('the server refuses the next push to dev', function () {
+  refuseNextPush(state(this));
 });
 
 Then('the push exits non-zero', function () {
@@ -565,8 +572,7 @@ Then(
   }
 );
 
-Then('the observer finishes without confirming the pushed commit on dev', async function () {
-  const s = state(this);
+async function waitForRejection(s: State) {
   const path = join(device(s, 'A').repo, '.git/landing/settle.log');
   await waitFor(
     'observer finishes after server rejection',
@@ -581,6 +587,10 @@ Then('the observer finishes without confirming the pushed commit on dev', async 
             line.includes(`settle ${s.pushed} did-not-land dev=`)
         )
   );
+}
+
+Then('the observer finishes without confirming the pushed commit on dev', async function () {
+  await waitForRejection(state(this));
 });
 
 Then('device A has no landed record for the intent', function () {
@@ -836,7 +846,20 @@ Then('device A records no landing intent for it', function () {
 });
 
 When(
-  'the push and its hook are interrupted once the first check line has printed',
+  'session {string} starts pushing a change to {string} to dev',
+  function (session: string, path: string) {
+    const s = state(this);
+    stageChange(s, 'A', s.cwd, path);
+    s.session = session;
+    s.faultEnv = { FIXTURE_TIMED_APP_CHECK: '1' };
+    startPush(s, 'A', s.cwd, session);
+    s.faultEnv = undefined;
+  }
+);
+
+When(
+  'the push and its hook are interrupted once the first app check starts',
+  { timeout: 90_000 },
   async function () {
     const s = state(this);
     assert.ok(s.pending?.child.pid);
@@ -854,30 +877,86 @@ Then(
   'the push prints that its intent was withdrawn and names {string} to resume',
   function (resume: string) {
     assert.equal(resume, 'git push origin HEAD:dev');
-    hasMarker(state(this), 'interrupted');
+    const s = state(this);
+    assert.equal(hasMarker(s, 'interrupted')[1], hasMarker(s, 'intent')[1]);
   }
 );
+
+Then('the push fails and dev on the server has not moved', function () {
+  const s = state(this);
+  assert.notEqual(last(s).status, 0);
+  assert.equal(remoteDev(s), s.baseBefore);
+});
 
 Then('device A holds a withdraw record for the intent, written by device A', function () {
   const s = state(this);
   const rows = landingRows(device(s, 'A'), 'withdraw');
-  assert.ok(rows.length > 0);
-  assert.ok((rows.at(-1)?.record.classifiedAs ?? []).includes(`via:${device(s, 'A').did}`));
+  assert.equal(rows.length, 1);
+  const view = intents(device(s, 'A'), { all: true });
+  assert.equal(view.intents.length, 1);
+  assert.equal(view.intents[0].intent, hasMarker(s, 'interrupted')[1]);
+  assert.equal(view.intents[0].state, 'withdrawn');
+  // The native fold marks imported observations with via:, never local writes.
+  const slots = rows[0].record.classifiedAs ?? [];
+  assert.equal(slots[1], s.intent);
+  assert.ok(slots.includes('env:why=interrupted'));
+  assert.ok(!slots.some(slot => slot.startsWith('via:')));
 });
 
-Then("the change's resume point is still there", function () {
+Then("the withdrawn intent is absent from device A's live queue before retry", function () {
+  const s = state(this);
+  assert.equal(intents(device(s, 'A')).intents.length, 0);
+});
+
+Then("the change's resume point still names the interrupted commit", function () {
   const s = state(this);
   assert.equal(
-    runSync(['git', 'show-ref', '--verify', `refs/landing/${s.intent}`], { cwd: s.cwd }).status,
-    0
+    must(
+      git(s.cwd, ['rev-parse', '--verify', `refs/landing/${s.intent}`]),
+      'resume point'
+    ).stdout.trim(),
+    s.pushed
   );
 });
+
+When('the same session pushes the same commit again', { timeout: 120_000 }, async function () {
+  const s = state(this);
+  await runPush(s, 'A', s.cwd, s.session);
+});
+
+Then(
+  'the retry lands that commit under a new intent naming the withdrawn predecessor and removes the resume point',
+  { timeout: 25_000 },
+  async function () {
+    const s = state(this);
+    assert.equal(last(s).status, 0, text(last(s)));
+    assert.equal(remoteDev(s), s.pushed);
+    await waitFor(
+      'resume point removed',
+      15_000,
+      () => git(s.cwd, ['show-ref', '--verify', '--quiet', `refs/landing/${s.intent}`]).status === 1
+    );
+    const rows = intents(device(s, 'A'), { all: true }).intents;
+    assert.equal(rows.length, 2);
+    const withdrawn = rows.find(row => row.state === 'withdrawn');
+    const landed = rows.find(row => row.state === 'landed');
+    assert.ok(withdrawn?.intent && landed?.intent);
+    assert.equal(landed.intent, hasMarker(s, 'intent')[1]);
+    assert.notEqual(landed.intent, withdrawn.intent);
+    assert.equal(landed.supersedes, withdrawn.intent);
+  }
+);
 
 Given('device A has a live intent adding {string} on the current dev', function (path: string) {
   const s = state(this);
   const d = device(s, 'A');
   const cwd = addWorktree(d, 'queued');
   const commit = commitChange(cwd, { path, body: 'queued', message: 'queued predecessor' });
+  raiseOnDev(s, cwd, commit, s.session);
+});
+
+function raiseOnDev(s: State, cwd: string, commit: string, session: string) {
+  const d = device(s, 'A');
   const change = changeId(cwd);
   assert.ok(change);
   const tree = must(git(cwd, ['rev-parse', 'HEAD^{tree}']), 'queued tree').stdout.trim();
@@ -904,13 +983,18 @@ Given('device A has a live intent adding {string} on the current dev', function 
         d.repo,
         '--json',
       ],
-      { cwd: d.repo, env: env(d) }
+      {
+        cwd,
+        env: env(d, { ELOHIM_SESSION_ID: session, ELOHIM_SESSION_OWNER_PID: String(process.pid) }),
+      }
     ),
     'queue predecessor'
   );
   must(git(cwd, ['update-ref', 'refs/landing/' + change, commit]), 'set resume point');
-  assert.ok(intents(d).intents.some(row => row.change === change && row.state === 'live'));
-});
+  const row = intents(d).intents.find(row => row.change === change && row.state === 'live');
+  assert.ok(row?.intent);
+  return row.intent;
+}
 
 Then(
   'the only app check sees dev plus {string} without {string}',
@@ -1028,7 +1112,7 @@ Then(
 );
 
 Then(
-  "wt-b's push rebases its change onto wt-a's commit, whose tree is the one already checked, and is refused once with {string} and {string}, without checking {string} again",
+  "wt-b's push rebases its change onto wt-a's commit, keeps the checked tree for wt-b, and is refused once with {string} and {string}, without checking {string} again",
   function (_moved: string, _again: string, project: string) {
     assert.equal(project, 'app');
     hasMarker(state(this), 'moved');
@@ -1131,47 +1215,80 @@ Given("the landing policy's skew window is {int} seconds", function (seconds: nu
 
 When(
   'session {string} in {string} and session {string} in {string} each raise an intent on the same dev, {string} apart',
+  { timeout: 60_000 },
   async function (one: string, wtOne: string, two: string, wtTwo: string, gap: string) {
     const s = state(this);
-    for (const [session, wt, path] of [
-      [one, wtOne, 'app/a.txt'],
-      [two, wtTwo, 'app/b.txt'],
-    ] as const) {
-      const cwd = s.worktrees[wt];
-      assert.ok(cwd);
-      stageChange(s, 'A', cwd, path);
-      startPush(s, 'A', cwd, session);
-      await waitFor(
-        `intent from ${session}`,
-        60_000,
-        () => landingRows(device(s, 'A'), 'raise').length >= (session === one ? 1 : 2)
-      );
-      if (session === one) await sleep(Number.parseInt(gap, 10) * 1000);
-      if (s.pending) process.kill(-(s.pending.child.pid as number), 'SIGINT');
-      await finishPush(s, session);
-    }
+    await moor(s, 'A', two);
+    const first = s.worktrees[wtOne];
+    const second = s.worktrees[wtTwo];
+    const a = stageChange(s, 'A', first, 'app/a.txt');
+    const b = stageChange(s, 'A', second, 'app/b.txt');
+    s.values.earlier = raiseOnDev(s, first, a, one);
+    await sleep(Number.parseInt(gap, 10) * 1000);
+    s.values.later = raiseOnDev(s, second, b, two);
   }
 );
 
 Then(
   "device A's raise stamps on the two intents are {string} {int} seconds apart, so the timing the test arranged really happened",
   function (side: string, seconds: number) {
-    const rows = landingRows(device(state(this), 'A'), 'raise').slice(-2);
-    const at = rows.map(row =>
-      Number(
-        (row.record.classifiedAs ?? []).find(slot => slot.startsWith('env:at='))?.split('=')[1]
-      )
+    const s = state(this);
+    const rows = intents(device(s, 'A')).intents;
+    assert.equal(rows.length, 2);
+    const earlier = rows.find(r => r.intent === s.values.earlier);
+    const later = rows.find(r => r.intent === s.values.later);
+    assert.ok(earlier && later && 'raisedAt' in earlier && 'raisedAt' in later);
+    assert.ok(typeof earlier.raisedAt === 'number' && typeof later.raisedAt === 'number');
+    const gap = later.raisedAt - earlier.raisedAt;
+    assert.ok(
+      gap > 0 && (side === 'more than' ? gap > seconds * 1000 : gap < seconds * 1000),
+      `observed gap ${gap}ms`
     );
-    const gap = Math.abs(at[1] - at[0]);
-    assert.equal(side === 'more than' ? gap > seconds * 1000 : gap < seconds * 1000, true);
   }
 );
 
-Then('both worktrees put {string} first, and print the same chain', function (_first: string) {
-  const s = state(this);
-  const chains = Object.values(s.pushes).map(outcome => MARKERS.intent.re.exec(text(outcome))?.[5]);
-  assert.equal(new Set(chains).size, 1);
-});
+Then(
+  'for a third change both worktrees print the same one-intent chain with {string} first',
+  function (first: string) {
+    const s = state(this);
+    const d = device(s, 'A');
+    const { earlier, later } = s.values;
+    assert.ok(typeof earlier === 'string' && typeof later === 'string' && earlier !== later);
+    assert.ok(first === 'the intent raised earlier' || first === 'the intent with the lower CID');
+    const lower = earlier < later ? earlier : later;
+    const expected = first === 'the intent raised earlier' ? earlier : lower;
+    const winner = s.worktrees[expected === earlier ? 'wt-a' : 'wt-b'];
+    const commit = must(git(winner, ['rev-parse', 'HEAD']), 'winning commit').stdout.trim();
+    const dev = remoteDev(s);
+    assert.equal(dev, s.f.baseSha);
+    for (const cwd of Object.values(s.worktrees)) {
+      const queue = must(
+        runSync([EPR, 'peer', 'intents', '--json', '--root', d.repo], { cwd, env: env(d) }),
+        'worktree queue'
+      );
+      const pick = spawnSync(
+        process.execPath,
+        [
+          join(repository, 'genesis/orchestrator/gate-landing-base.mjs'),
+          'pick',
+          '--dev',
+          dev,
+          '--change',
+          'I' + 'f'.repeat(40),
+          '--device',
+          d.did,
+          '--policy',
+          join(cwd, 'genesis/agentic/pool-policy.json'),
+        ],
+        { cwd, env: env(d), input: queue.stdout, encoding: 'utf8', timeout: 10_000 }
+      );
+      assert.equal(pick.status, 0, pick.stderr);
+      const result = JSON.parse(pick.stdout) as { chain: string[]; base: { commit: string } };
+      assert.deepEqual(result.chain, [expected], pick.stderr);
+      assert.equal(result.base.commit, commit);
+    }
+  }
+);
 
 Given(
   'session {string} in {string} has a live intent for a change adding {string}',
@@ -1335,19 +1452,71 @@ Given(
 
 When(
   'session {string} on device B pushes a change to {string} to dev',
+  { timeout: 180_000 },
   async function (session: string, path: string) {
     const s = state(this);
     stageChange(s, 'B', device(s, 'B').repo, path);
-    await runPush(s, 'B', device(s, 'B').repo, session);
+    await runPush(s, 'B', device(s, 'B').repo, session, {
+      BERTH_PREPUSH_TTL_S: String(s.values.ttl ?? 60),
+    });
   }
 );
 
 When(
   'session {string} on device A pushes a change to {string} to dev',
+  { timeout: 210_000 },
   async function (session: string, path: string) {
     const s = state(this);
     stageChange(s, 'A', device(s, 'A').repo, path);
-    await runPush(s, 'A', device(s, 'A').repo, session);
+    await runPush(s, 'A', device(s, 'A').repo, session, { BERTH_PREPUSH_TTL_S: '90' });
+    assert.equal(last(s).status, 0, text(last(s)));
+  }
+);
+
+async function checkSiblingLanding(s: State) {
+  const a = device(s, 'A');
+  const b = device(s, 'B');
+  const cid = hasMarker(s, 'intent')[1];
+  const read = (d: typeof a) => intents(d, { all: true }).intents.find(row => row.intent === cid);
+  await waitFor('local settlement', 15_000, () => read(a)?.state === 'landed');
+  await foldedCurrentHead(b, a, 30_000);
+  await waitFor('sibling settlement', 30_000, () => read(b)?.state === 'landed');
+  const local = read(a);
+  const sibling = read(b);
+  assert.ok(local && sibling);
+  assert.ok(
+    'own' in sibling && sibling.own === false && 'device' in sibling && sibling.device === a.did
+  );
+  for (const row of [local, sibling]) {
+    assert.ok('verified' in row && row.verified === true);
+    assert.equal(row.change, s.intent);
+    assert.match(row.closures.app, /^[a-f0-9]{64}$/);
+    assert.deepEqual(row.closures, local.closures);
+    assert.equal(row.settled?.length, 1);
+    assert.equal(row.settled[0].commit, s.pushed);
+    assert.equal(row.settled[0].landedAs, 'ff');
+  }
+}
+
+Then(
+  "device B reads A's checked intent and its landing together, with the same app key and commit as A",
+  { timeout: 90_000 },
+  async function () {
+    await checkSiblingLanding(state(this));
+  }
+);
+
+When('both peer daemons restart', { timeout: 30_000 }, async function () {
+  const s = state(this);
+  await Promise.all(Object.values(s.f.devices).map(d => stopDaemon(d)));
+  for (const d of Object.values(s.f.devices)) startDaemon(s.f, d);
+});
+
+Then(
+  "device B still reads that confirmed landing under A's intent",
+  { timeout: 90_000 },
+  async function () {
+    await checkSiblingLanding(state(this));
   }
 );
 
@@ -1370,17 +1539,55 @@ Then("B's intent is still live in B's queue", function () {
   assert.ok(intents(device(state(this), 'B')).intents.some(row => row.state === 'live'));
 });
 
-Given('device A has a live intent for a change device B has never fetched', async function () {
-  const s = state(this);
-  stageChange(s, 'A', device(s, 'A').repo, 'app/a.txt');
-  startPush(s, 'A', device(s, 'A').repo, 'claude-1');
-  await waitFor('A intent', 60_000, () => landingRows(device(s, 'A'), 'intent').length > 0);
-});
+Given(
+  'device A has a live intent for a change device B has never fetched',
+  { timeout: 180_000 },
+  async function () {
+    const s = state(this);
+    const a = device(s, 'A');
+    const b = device(s, 'B');
+    const commit = stageChange(s, 'A', a.repo, 'app/a.txt');
+    // A raise stays local. Let the real hook verify and announce it but keep dev at the old base.
+    const hook = refuseNextPush(s);
+    await runPush(s, 'A', a.repo, s.session, { BERTH_PREPUSH_TTL_S: '90' });
+    await waitForRejection(s);
+    rmSync(hook);
+    assert.notEqual(last(s).status, 0);
+    assert.equal(remoteDev(s), s.baseBefore);
+    const cid = hasMarker(s, 'intent')[1];
+    await foldedCurrentHead(b, a, 30_000);
+    await waitFor('B sees the live predecessor', 30_000, () =>
+      intents(b).intents.some(row => row.intent === cid && row.state === 'live')
+    );
+    await waitFor(
+      'B folds the release after rejection',
+      30_000,
+      () => verdict(b, DEV) === undefined
+    );
+    assert.notEqual(git(b.repo, ['cat-file', '-e', commit]).status, 0);
+    s.values.missingIntent = cid;
+  }
+);
 
 Then(
   "B's push skips A's intent because its commit is not on this device, and checks against dev alone",
   function () {
-    assert.equal(hasMarker(state(this), 'skipped')[2], 'bytes not on this device');
+    const s = state(this);
+    const b = device(s, 'B');
+    assert.equal(last(s).status, 0, text(last(s)));
+    checkSkippedSibling(s, 'bytes not on this device');
+    assert.ok(s.pushed && s.baseBefore);
+    assert.equal(remoteDev(s), s.pushed);
+    const calls = gateCalls(b).slice(s.beforeCalls);
+    assert.equal(calls.length, 1);
+    assert.equal(
+      calls[0].tree,
+      must(git(b.repo, ['rev-parse', s.pushed + ':app']), 'app tree').stdout.trim()
+    );
+    assert.equal(
+      must(git(b.repo, ['diff', '--name-only', s.baseBefore, s.pushed]), 'paths').stdout.trim(),
+      'app/b.txt'
+    );
   }
 );
 
@@ -1396,16 +1603,31 @@ Given(
   async function (seconds: number) {
     const s = state(this);
     await stopDaemon(device(s, 'A'));
+    const b = device(s, 'B');
+    const age = () => peerStatus(b).devices.find(row => row.device === device(s, 'A').did)?.ageS;
     await sleep((seconds + 1) * 1000);
+    assert.ok((age() ?? 0) > seconds);
   }
 );
 
-Then("B's push skips A's intent as dormant", function () {
-  assert.equal(hasMarker(state(this), 'skipped')[2], 'dormant');
+function checkSkippedSibling(s: State, why: string) {
+  const skipped = hasMarker(s, 'skipped');
+  assert.equal(skipped[1], s.values.missingIntent);
+  assert.equal(skipped[2], why);
+  const raised = hasMarker(s, 'intent');
+  assert.equal(raised[2], s.intent);
+  assert.equal(raised[3], s.baseBefore?.slice(0, 12));
+  assert.equal(raised[4], '0');
+}
+
+Then("B's push prints that it skipped A's intent as dormant", function () {
+  checkSkippedSibling(state(this), 'dormant');
 });
 
 Then("B's change lands", function () {
-  assert.equal(last(state(this)).status, 0);
+  const s = state(this);
+  assert.equal(last(s).status, 0, text(last(s)));
+  assert.equal(remoteDev(s), s.pushed);
 });
 
 When(
@@ -1468,23 +1690,37 @@ Then(
   "after its checks, B's push prints {string} with when it takes effect and how long it waits",
   function (message: string) {
     assert.equal(message, 'override on the record');
-    hasMarker(state(this), 'overrideWait');
+    const s = state(this);
+    const marker = hasMarker(s, 'overrideWait');
+    const lines = last(s).lines;
+    const gate = lines.findIndex(line => line.text.trim() === '[gate] app (app)');
+    const wait = lines.findIndex(line => line.text === marker[0]);
+    assert.ok(gate >= 0 && wait > gate);
+    assert.equal(gateCalls(device(s, 'B')).length - s.beforeCalls, 1);
+    assert.ok(
+      lines.some(line => line.text.includes('claiming dev-integration (ttl ' + s.values.ttl + 's)'))
+    );
+    const effective = Date.parse(marker[1]);
+    assert.ok(Number(marker[2]) > 0);
+    assert.ok(Math.abs(effective - lines[wait].at - Number(marker[2]) * 1000) < 3000);
+    s.values.effective = effective;
   }
 );
 
 Then('only after that wait does it print that it claimed {string}', function (resource: string) {
   const lines = last(state(this)).lines;
   assert.equal(resource, DEV);
-  assert.ok(
-    lines.findIndex(line => MARKERS.overrideWait.re.test(line.text)) <
-      lines.findIndex(line => MARKERS.claimed.re.test(line.text))
-  );
+  const claim = lines.find(line => MARKERS.claimed.re.test(line.text));
+  assert.ok(claim && claim.at >= Number(state(this).values.effective), text(last(state(this))));
 });
 
 Then(
   "B's change lands no later than {int} seconds after the override takes effect",
   function (seconds: number) {
-    assert.ok(last(state(this)).ms < (Number(state(this).values.ttl) + 5 + 30 + seconds) * 1000);
+    const s = state(this);
+    assert.equal(last(s).status, 0, text(last(s)));
+    assert.equal(remoteDev(s), s.pushed);
+    assert.ok(Date.now() <= Number(s.values.effective) + seconds * 1000);
   }
 );
 
@@ -1503,10 +1739,31 @@ Given("device B's peer daemon is stopped", async function () {
 
 Then(
   "the push is refused at the landing, printing that this device's peer daemon is down and naming {string}",
-  function (cure: string) {
+  async function (cure: string) {
+    const s = state(this);
+    const b = device(s, 'B');
     assert.equal(cure, 'epr peer serve');
-    assert.notEqual(last(state(this)).status, 0);
-    hasMarker(state(this), 'daemonDown');
+    assert.notEqual(last(s).status, 0, text(last(s)));
+    hasMarker(s, 'daemonDown');
+    const cid = hasMarker(s, 'intent')[1];
+    const retained = intents(b).intents.find(row => row.intent === cid);
+    assert.ok(retained?.state === 'live' && 'verified' in retained && retained.verified);
+    assert.equal(
+      must(git(b.repo, ['rev-parse', 'refs/landing/' + s.intent]), 'resume point').stdout.trim(),
+      s.pushed
+    );
+    assert.equal(gateCalls(b).length - s.beforeCalls, 1);
+    const claim = ledger(b).find(row => row.kind === 'claim' && row.resource === DEV);
+    assert.ok(claim && typeof claim.claimed_at === 'number');
+    await waitFor('refused landing releases its own generation', 15_000, () =>
+      ledger(b).some(
+        row =>
+          row.resource === DEV &&
+          row.kind === 'release' &&
+          row.session === claim.session &&
+          row.claimed_at === claim.claimed_at
+      )
+    );
   }
 );
 

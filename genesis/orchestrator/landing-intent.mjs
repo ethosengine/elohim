@@ -8,7 +8,7 @@ import { CHANGE_ID_RE, parseChangeId } from './commit-tag-parser.mjs';
 import { deviceEprResolution } from './device-epr.mjs';
 import { changeClass } from './gate-change-class.mjs';
 import { MARKERS } from './gate-landing-markers.mjs';
-import { landingBaseTrees } from './gate-landing-base.mjs';
+import { gitOracle, landingBaseTrees, pickLandingBase, validRow } from './gate-landing-base.mjs';
 import { deviceRoot, gateKeyMaterial, resolveBin } from './gate-evidence.mjs';
 import { resolveGateInputs } from './gate-inputs.mjs';
 import { gateChildEnv } from './gate-runner.mjs';
@@ -97,9 +97,36 @@ function selectedKeys(projects, head, { root, env, spawn }) {
   return closures;
 }
 
+// A verified announcement crosses devices before its Git objects do. Only the
+// selector's explicit skips justify an empty chain on the advertised dev tree.
+function siblingSkips(queue, rows, dev, change, context, spawn) {
+  const me = { device: queue.device, change };
+  if (queue.siblingsRead !== true || !me.device || !Number.isSafeInteger(queue.now) ||
+      rows.some(row => !validRow(row, me) || row.own !== false || row.device === me.device ||
+        row.verified !== true || !Number.isSafeInteger(row.deviceFoldedAt))) return [];
+  const heads = new Map(rows.map(row => [row.device, Math.max(0, queue.now - row.deviceFoldedAt) / 1000]));
+  // A change to freshness or skew cannot reclassify the queue it is joining.
+  const policy = checked(spawn, 'git', ['show', dev.commit + ':genesis/agentic/pool-policy.json'], context);
+  const settlement = JSON.parse(policy).berth.channel;
+  if (![settlement.freshness_s, settlement.max_skew_s].every(n => Number.isSafeInteger(n) && n >= 0)) return [];
+  const oracle = gitOracle(context.root, (cmd, args, opts) => {
+    const read = spawn(cmd, args, { ...opts, timeout: context.timeout, env: context.env });
+    // A failed object lookup must not masquerade as a missing sibling tree.
+    if (read.error || ![0, 1].includes(read.status)) throw new Error('predecessor lookup failed');
+    return read;
+  });
+  const picked = pickLandingBase({
+    dev, queue: { ...queue, intents: rows }, me, heads, settlement, git: oracle,
+  });
+  if (picked.degraded || picked.chainLen || !picked.skipped.length ||
+      !picked.skipped.every(skip => ['bytes not on this device', 'dormant'].includes(skip.why)) ||
+      (picked.stopped.at && !picked.skipped.some(skip => skip.intent === picked.stopped.at))) return [];
+  return picked.skipped.map(skip => MARKERS.skipped.format(skip.intent, skip.why));
+}
+
 // Only announce the base actually checked. A queued predecessor needs its tree materialized
 // before a gate could attest it. Existing hand-over hints may still be carried in that case.
-function prepareOrdinary({ change, head, base, existing, liveRows, siblingView, epr, store, spawn, context, projects, keysFor }) {
+function prepareOrdinary({ change, head, base, existing, liveRows, queue, epr, store, spawn, context, projects, keysFor }) {
   if (!OID.test(head) || !OID.test(base) || /^0+$/.test(base)) return { intent: null, reason: 'dev base unavailable' };
   const { root } = context;
   const git = args => checked(spawn, 'git', args, context);
@@ -116,9 +143,15 @@ function prepareOrdinary({ change, head, base, existing, liveRows, siblingView, 
   }
   // The first predecessor must start on the advertised dev tree. An unreadable base
   // leaves that question open, so keep the existing conservative response for it.
+  let skipped = [];
   if (!existing && liveRows.length) {
     const bases = landingBaseTrees(liveRows.map(row => row.base), { ...context, spawn });
-    if (liveRows.some(row => !bases.has(row.base) || bases.get(row.base) === baseTree)) {
+    const current = liveRows.filter(row => bases.get(row.base) === baseTree);
+    const unknown = liveRows.some(row => !bases.has(row.base));
+    if (!unknown && current.length) {
+      skipped = siblingSkips(queue, current, { commit: base, tree: baseTree }, change, context, spawn);
+    }
+    if (unknown || (current.length && !skipped.length)) {
       return { intent: null, reason: 'live queue requires a predecessor decision' };
     }
   }
@@ -159,8 +192,8 @@ function prepareOrdinary({ change, head, base, existing, liveRows, siblingView, 
   if (previous !== head) git(['update-ref', ref, head, previous || '0'.repeat(head.length)]);
   return { intent: raised.intent, ownChange: change,
     reason: raised.appended ? 'ordinary landing' : 'resuming ordinary landing',
-    marker: MARKERS.intent.format(raised.intent, change, base.slice(0, 12), 0,
-      siblingView === false ? 'dev (sibling queue unavailable)' : 'dev') };
+    marker: [...skipped, MARKERS.intent.format(raised.intent, change, base.slice(0, 12), 0,
+      queue.siblingsRead === false ? 'dev (sibling queue unavailable)' : 'dev')].join('\n') };
 }
 
 function ownQueue(root, env, spawn) {
@@ -207,17 +240,48 @@ export function rebaseOrdinary({ root, head, from, base, change, intent, project
   return raised.intent;
 }
 
-function settleOrdinary({ root, head, change, intent, env = process.env, spawn = spawnSync }) {
+function ownCandidate({ root, head, change, intent, env, spawn }) {
   if (!OID.test(head) || !CID.test(intent) || !CHANGE_ID_RE.test(change)) throw new Error('invalid settlement tuple');
   const { context, store, epr, queue } = ownQueue(root, env, spawn);
   const ref = 'refs/landing/' + change;
   const git = args => checked(spawn, 'git', args, context);
   if (git(['rev-parse', '--verify', ref]) !== head) throw new Error('resume point changed');
   const tree = git(['rev-parse', head + '^{tree}']);
-  const row = queue.intents.find(r => r.intent === intent && r.own && r.change === change && r.tree === tree);
+  const row = queue.intents.find(r => r.intent === intent && r.own === true && r.change === change && r.tree === tree);
   if (queue.error || !row || !['live', 'landed'].includes(row.state)) throw new Error('own landing intent unavailable');
   if (row.rebase && (row.rebase.commit !== head || !Number.isSafeInteger(row.rebase.regatedS) || row.rebase.regatedS < 0)) {
     throw new Error('verified rebase does not cover the landed commit');
+  }
+  return { context, store, epr, row, ref, git };
+}
+
+export function verifyOrdinary({ root, head, change, intent, projects, env = process.env, spawn = spawnSync, keysFor = selectedKeys }) {
+  const { context, store, epr, row, git } = ownCandidate({ root, head, change, intent, env, spawn });
+  if (row.state !== 'live' || !projects.length) throw new Error('no live checked candidate');
+  if (git(['rev-parse', '--verify', 'HEAD']) !== head) throw new Error('checkout moved before verification');
+  const keys = keysFor(projects, head, { ...context, spawn });
+  const selected = Object.entries(keys);
+  if (!selected.length || selected.length !== Object.keys(row.closures ?? {}).length ||
+      selected.some(([name, key]) => row.closures[name] !== key)) {
+    throw new Error('checked closures differ from the intent');
+  }
+  if (git(['rev-parse', '--verify', 'HEAD']) !== head) throw new Error('checkout moved during verification');
+  const result = JSON.parse(checked(spawn, epr, ['flow', 'intend', '--verified', intent, '--root', store, '--json'], context));
+  if (result.mode !== 'verified' || result.intent !== intent || result.change !== change || !CID.test(result.event)) {
+    throw new Error('unconfirmed verification');
+  }
+}
+
+export function settleOrdinary({ root, head, change, intent, withdraw = false, env = process.env, spawn = spawnSync }) {
+  const { context, store, epr, row, ref, git } = ownCandidate({ root, head, change, intent, env, spawn });
+  if (withdraw) {
+    if (row.state !== 'live') throw new Error('intent already landed');
+    const result = JSON.parse(checked(spawn, epr, ['flow', 'intend', '--withdraw', intent,
+      '--why', 'interrupted', '--root', store, '--json'], context));
+    if (result.mode !== 'withdraw' || result.intent !== intent || result.change !== change || !CID.test(result.event)) {
+      throw new Error('unconfirmed withdrawal');
+    }
+    return; // The resume ref stays until a confirmed transfer.
   }
   checked(spawn, epr, ['flow', 'intend', '--land', intent, '--tip', head, '--commit', head,
     '--landed-as', row.rebase ? 'moved' : 'ff', '--regated-s', String(row.rebase?.regatedS ?? 0), '--root', store, '--json'], context);
@@ -289,7 +353,7 @@ export function findLandingIntent({ head, root, base, projects = [], keysFor = s
         return { intent: byChange[0], reason: 'carrying hand-over intent without settling it' };
       }
       return prepareOrdinary({ change: change.id, head, base, existing: live.get(byChange[0]),
-        liveRows, siblingView: output.siblingsRead, epr, store, spawn, projects, keysFor,
+        liveRows, queue: output, epr, store, spawn, projects, keysFor,
         context: { root, env, timeout } });
     }
     if (byChange.length === 1) {
@@ -309,11 +373,21 @@ function cli(argv) {
   const head = option('--head');
   const root = option('--root');
   if (!head || !root) return { reason: 'usage requires --head <sha> --root <checkout>' };
+  if (argv.includes('--withdraw')) {
+    const intent = option('--withdraw');
+    settleOrdinary({ head, root: resolve(root), intent, change: option('--change'), withdraw: true });
+    return { marker: MARKERS.interrupted.format(intent), reason: 'kept resume point for ' + head.slice(0, 12) };
+  }
   if (argv.includes('--settle')) {
     settleOrdinary({ head, root: resolve(root), intent: option('--settle'), change: option('--change') });
     return { reason: 'recorded ordinary landing ' + head.slice(0, 12) };
   }
   const projects = (option('--projects') || '').trim().split(/\s+/).filter(Boolean);
+  if (argv.includes('--verify')) {
+    const intent = option('--verify');
+    verifyOrdinary({ head, root: resolve(root), intent, change: option('--change'), projects });
+    return { reason: 'verified ordinary landing intent ' + intent };
+  }
   if (argv.includes('--rebased-from')) {
     const intent = rebaseOrdinary({ root: resolve(root), head, from: option('--rebased-from'), base: option('--base'),
       change: option('--change'), intent: option('--prior-intent'), projects, seconds: Number(option('--regated-s') ?? NaN) });

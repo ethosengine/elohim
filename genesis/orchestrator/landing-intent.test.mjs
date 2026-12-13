@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { findLandingIntent } from './landing-intent.mjs';
+import { findLandingIntent, settleOrdinary, verifyOrdinary } from './landing-intent.mjs';
 
 const HEAD = 'a'.repeat(40);
 const CHANGE = `I${'b'.repeat(40)}`;
@@ -144,14 +144,81 @@ const BASE = 'c'.repeat(40);
 const TREE = 'd'.repeat(40);
 const BASE_TREE = 'e'.repeat(40);
 
+test('verification only announces the exact live own set of checked closures', () => {
+  const keys = { app: 'e'.repeat(64) };
+  const row = { ...intent(ONE), tree: TREE, own: true, closures: keys };
+  const fx = fixture({ intents: [row] });
+  let head = HEAD;
+  const calls = [];
+  const spawn = (cmd, args, opts) => {
+    const ok = stdout => ({ status: 0, stdout, stderr: '' });
+    if (args[0] === 'peer') return fx.spawn(cmd, args, opts);
+    if (args[0] === 'rev-parse') {
+      if (args[1] === '--verify') return ok(args[2] === 'HEAD' ? head : HEAD);
+      return ok(args[1] === HEAD + '^{tree}' ? TREE : '/checkout/.git');
+    }
+    calls.push(args);
+    return ok(JSON.stringify({ mode: 'verified', change: CHANGE, intent: ONE, event: TWO }));
+  };
+  const verify = keysFor => verifyOrdinary({ head: HEAD, change: CHANGE, intent: ONE, projects: ['app'],
+    root: '/checkout', env: fx.env, spawn, keysFor });
+  for (const changed of [{}, { app: 'f'.repeat(64) }, { ...keys, extra: keys.app }]) {
+    assert.throws(() => verify(() => changed), /closures differ/);
+  }
+  assert.throws(() => verify(() => { head = BASE; return keys; }), /checkout moved/);
+  head = HEAD;
+  row.own = false;
+  assert.throws(() => verify(() => keys), /unavailable/);
+  row.own = true;
+  assert.deepEqual(calls, []);
+  verify(() => keys);
+  assert.deepEqual(calls, [['flow', 'intend', '--verified', ONE, '--root', '/checkout', '--json']]);
+});
+
+test('interruption withdraws only the live own candidate and leaves its resume ref intact', () => {
+  const candidate = { ...intent(ONE), own: true, tree: TREE };
+  const receipt = { mode: 'withdraw', change: CHANGE, intent: ONE, event: TWO };
+  const calls = [];
+  function interrupt(row, ref = HEAD, record = receipt) {
+    const fx = fixture({ intents: [row] });
+    const spawn = (command, args) => {
+      const ok = stdout => ({ status: 0, stdout, stderr: '' });
+      if (args[0] === 'peer') return ok(JSON.stringify({ intents: [row] }));
+      if (args[0] === 'rev-parse') {
+        if (args[1] === '--verify') {
+          assert.equal(args[2], 'refs/landing/' + CHANGE);
+          return ok(ref);
+        }
+        return ok(args[1] === HEAD + '^{tree}' ? TREE : '/checkout/.git');
+      }
+      calls.push(args);
+      return ok(JSON.stringify(record));
+    };
+    settleOrdinary({ root: '/checkout', change: CHANGE, intent: ONE, head: HEAD, withdraw: true, env: fx.env, spawn });
+  }
+  for (const mismatch of [{ own: false }, { tree: BASE_TREE }, { state: 'landed' },
+    { state: 'superseded' }, { intent: TWO }, { rebase: { commit: BASE, regatedS: 0 } }]) {
+    assert.throws(() => interrupt({ ...candidate, ...mismatch }), /unavailable|landed|rebase/);
+  }
+  assert.throws(() => interrupt(candidate, BASE), /resume point changed/);
+  assert.deepEqual(calls, []);
+  interrupt(candidate);
+  assert.deepEqual(calls, [['flow', 'intend', '--withdraw', ONE, '--why', 'interrupted', '--root', '/checkout', '--json']]);
+  assert.throws(() => interrupt(candidate, HEAD, { ...receipt, intent: TWO }), /unconfirmed withdrawal/);
+});
+
 function prepare({ intents = [], misses = [], priorRef = null, raisedState = 'live', base = BASE, checkedOut = () => HEAD,
-  baseTrees = {}, projects = [], keysFor } = {}) {
-  const fx = fixture({ intents, misses });
+  baseTrees = {}, projects = [], keysFor, projection, objectStatus = 1 } = {}) {
+  const fx = fixture({ intents, misses, peer: projection && { intents, misses, ...projection } });
   const calls = [];
   const spawn = (command, args, options) => {
     calls.push(args);
     const ok = stdout => ({ status: 0, stdout, stderr: '' });
     if (command === 'git') {
+      if (args[0] === 'show' && args[1] === BASE + ':genesis/agentic/pool-policy.json') {
+        return ok(JSON.stringify({ berth: { channel: { freshness_s: 20, max_skew_s: 5 } } }));
+      }
+      if (args[0] === 'cat-file' && args[1] === '-e') return { status: objectStatus };
       if (args[0] === 'cat-file') {
         return ok(options.input.trimEnd().split('\n').map(query => {
           const id = query.slice(0, -7);
@@ -220,6 +287,21 @@ test('a keyed ordinary retry requires the same immutable candidate and can upgra
   }
 });
 
+test('a verified refusal keeps its resume point for the exact commit until explicit retirement', () => {
+  const keys = { app: '3'.repeat(64) };
+  const verified = { ...intent(ONE), own: true, verified: true, tree: TREE, base: BASE_TREE,
+    chainLen: 0, class: '0', closures: keys };
+  const options = { intents: [verified], projects: ['app'], keysFor: () => keys };
+  const retry = prepare({ ...options, priorRef: HEAD });
+  assert.equal(retry.result.ownChange, CHANGE);
+  assert.equal(retry.result.intent, ONE);
+  assert.ok(retry.calls.every(args => !args.includes('--supersedes') && args[0] !== 'update-ref'));
+  const amended = prepare({ ...options, priorRef: '9'.repeat(40) });
+  assert.match(amended.result.reason, /another candidate owns the resume point/);
+  assert.equal(amended.result.ownChange, undefined);
+  assert.ok(amended.calls.every(args => !['flow', 'update-ref'].includes(args[0])));
+});
+
 test('a selected gate without a resolvable key leaves no partial ordinary intent', () => {
   const { result, calls } = prepare({ projects: ['app'], keysFor() { throw new Error('app closure unavailable'); } });
   assert.match(result.reason, /app closure unavailable/);
@@ -261,6 +343,31 @@ test('an intent on an older base does not precede an ordinary push on current de
   assert.equal(raise[raise.indexOf('--base') + 1], BASE_TREE);
   assert.equal(raise[raise.indexOf('--chain-len') + 1], '0');
   assert.deepEqual(calls.at(-1), ['update-ref', 'refs/landing/' + CHANGE, HEAD, '0'.repeat(40)]);
+});
+
+test('only an explicit sibling skip allows the hook to announce a zero-length chain', () => {
+  const projection = { device: 'did:key:zlocal', siblingsRead: true, now: 500_000 };
+  const sibling = {
+    ...intent(TWO, 'I' + '1'.repeat(40)), base: BASE_TREE, tree: '7'.repeat(40),
+    device: 'did:key:zpeer', own: false, verified: true, raisedAt: 1, deviceFoldedAt: 499_000, class: '0',
+  };
+  // Exactly 20 seconds is still fresh. One millisecond later it is dormant.
+  for (const [deviceFoldedAt, why] of [[480_000, 'bytes not on this device'], [479_999, 'dormant']]) {
+    const { result, calls } = prepare({ projection, intents: [{ ...sibling, deviceFoldedAt }] });
+    assert.ok(calls.some(args => args[0] === 'show' && args[1] === BASE + ':genesis/agentic/pool-policy.json'));
+    assert.equal(result.ownChange, CHANGE, result.reason);
+    assert.equal(result.marker.split('\n')[0], '[pre-push] Phase V: skipped intent ' + TWO + ' — ' + why);
+    assert.match(result.marker, /chain 0: dev/);
+  }
+  for (const options of [
+    { objectStatus: 0 }, { objectStatus: 128 }, { projection: { ...projection, siblingsRead: false } },
+    ...[{ own: true }, { verified: false }, { deviceFoldedAt: null }, { device: projection.device },
+      { tree: 'invalid' }, { class: 'governance' }].map(patch => ({ intents: [{ ...sibling, ...patch }] })),
+  ]) {
+    const { result, calls } = prepare({ projection, intents: [sibling], ...options });
+    assert.equal(result.ownChange, undefined);
+    assert.ok(calls.every(args => !['flow', 'update-ref'].includes(args[0])));
+  }
 });
 
 test('a possible predecessor, another resume point, and a moved classification base each preserve the existing state', () => {

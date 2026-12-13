@@ -910,6 +910,12 @@ phase_l_agent_override_wait() {
   phase_l_agent_sighting
   [[ "$PHASE_L_OUT" =~ override_at_ms=([0-9]+) ]] && ms="${BASH_REMATCH[1]}"
   phase_l_agent_token
+  # An override covers a silent sibling. When our own daemon cannot announce
+  # the claim, keep its generation for phase_l_agent_end and refuse the transfer.
+  if [[ "$PHASE_L_OUT" == *"(this device's peer daemon is not running: start it with epr peer serve)"* ]]; then
+    phase_l_agent_say say "[pre-push] Phase L: this device's peer daemon is down — run: epr peer serve"
+    return 3
+  fi
   until_s=$((start + PHASE_L_MAX))
   if [ -n "$ms" ] && [ $((ms / 1000)) -lt "$until_s" ]; then
     until_s=$((ms / 1000))
@@ -918,9 +924,6 @@ phase_l_agent_override_wait() {
   deadline=$((start + PHASE_L_MAX + 2 * (PHASE_L_CW + 1) + 2))
   phase_l_agent_say berth "$PHASE_L_OUT"
   phase_l_agent_say say "[pre-push] Phase L: override on the record; effective at $(phase_l_rfc3339 "$until_s") — waiting $((until_s - start))s"
-  if [[ "$PHASE_L_OUT" == *"epr peer serve"* ]]; then
-    phase_l_agent_say say "[pre-push] Phase L: this device's peer daemon is down — run: epr peer serve"
-  fi
   next=$((start + PHASE_L_INTERVAL))
   poll_s=${BERTH_OVERRIDE_POLL_S:-10}
   [[ "$poll_s" =~ ^[0-9]+$ ]] || poll_s=10
@@ -1658,6 +1661,15 @@ hook_pass() {
   attested_decide
   attested_pins_gated
   [ -z "$PUSH_IS_HANDOVER" ] || handover_finish
+  # The local raise stays private. Announce only the complete checked candidate,
+  # before a sibling can receive its settlement and before taking the lease.
+  if [ -n "${LANDING_OWN_CHANGE:-}" ] && [ "${GATE_LOOP_OUTCOME:-}" = gates-passed ] &&
+    [ -n "${PROJECTS:-}" ] && [ "$PROJECTS" = "${LANDING_PROJECTS:-}" ]; then
+    GATE_RUN_KIND=pre-push node "$HOOK_WORK_TREE/genesis/orchestrator/landing-intent.mjs" \
+      --head "$LIVE_DEV_SHA" --root "$HOOK_WORK_TREE" --verify "$GATE_LANDING_INTENT" \
+      --change "$LANDING_OWN_CHANGE" --projects "$PROJECTS" >&2 ||
+      echo "[pre-push] could not announce the checked intent to siblings" >&2
+  fi
   [ -n "$BERTH_TARGETS" ] || { stop_point; exit 0; }
   local line local_sha remote_ref remote_sha target rc
   PHASE_L_STARTED=1
@@ -1741,6 +1753,20 @@ prepare_landing_intent() {
   read -r GATE_LANDING_INTENT LANDING_OWN_CHANGE < <(GATE_RUN_KIND=pre-push node genesis/orchestrator/landing-intent.mjs \
     --head "$LIVE_DEV_SHA" --root "$HOOK_WORK_TREE" --base "$LIVE_DEV_BASE" --projects "${1:-}")
   [ -z "$GATE_LANDING_INTENT" ] || export GATE_LANDING_INTENT
+  if [ -n "$LANDING_OWN_CHANGE" ]; then
+    LANDING_PROJECTS="${1:-}"
+    HOOK_ON_EXIT="$HOOK_ON_EXIT withdraw_interrupted_landing"
+  fi
+}
+
+# Only an ordinary push that prepared its own candidate can withdraw it. After
+# handoff the transfer observer owns the result, even if this shell is signalled.
+withdraw_interrupted_landing() {
+  case "$HOOK_EXIT_RC" in 129|130|143) ;; *) return 0 ;; esac
+  [ -z "${PHASE_L_DONE:-}" ] || return 0
+  node "$HOOK_WORK_TREE/genesis/orchestrator/landing-intent.mjs" --head "$LIVE_DEV_SHA" \
+    --root "$HOOK_WORK_TREE" --withdraw "$GATE_LANDING_INTENT" --change "$LANDING_OWN_CHANGE" >&2 ||
+    echo "[pre-push] could not confirm withdrawal of $GATE_LANDING_INTENT; check epr peer intents before retrying" >&2
 }
 
 # Live gate events: every red this push raises — a check below, the preflight, or a line a gate
