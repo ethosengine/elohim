@@ -229,3 +229,10 @@ together. Startup recovery scans retained Git worktrees; adoption by an existing
 Che workspace still requires its normal configuration update.
 
 The seed verb accepts an optional final logical ID: `just seed apply mesh content '' '<logical-id>'`. It selects existing `--ids` plus `--content-only` behavior for a bounded prerequisite; omitted targeting preserves the existing seed command. Set `SKIP_BLOB_SYNC=true` when the prerequisite must also omit global blob sync.
+
+## 2026-12-13 — prepare a predecessor before a dev push
+
+`just dev land` adds an action to the existing dev verb and no package script.
+It can prepare a local commit above a verified predecessor once the forge confirms
+that predecessor, then runs the normal hooked Brit push. The two-device acceptance
+scenario is in `genesis/a2o/features/devflow/landing-queue.feature`.

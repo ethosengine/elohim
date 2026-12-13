@@ -146,6 +146,13 @@ Runtime tool access must be checked, not inferred from package declarations.
 
 ## Build & Test Commands
 
+For one local commit with a Change-Id in a clean, prepared worktree, `just dev land`
+prepares a verified predecessor before starting the normal hooked Brit push to dev.
+The command **pushes**. Coordinate the lane first. When preparation succeeds it leaves
+the original branch intact and switches to a new local branch above the confirmed
+forge tip. If no predecessor qualifies, it pushes the current candidate normally.
+See the hc-dev-orchestrator command reference for the optional byte offer and limits.
+
 Install once with `pnpm install` (sophia is a git submodule with its own pnpm workspace); a fresh worktree runs `just dev prep`. Use the eight stable verbs (`gate` `test` `dev` `mesh` `seed` `look` `status` `codegen`) and `measure`; their parameters replace package-specific name matrices, and package scripts remain implementation details for CI and focused specialist work. `just --list` names each recipe; the argument forms (`just dev shift`, `just dev package`, `just dev notes`, `just test app`, `just look page`, `just status habits|device`, `just codegen all verify`) are in the `hc-dev-orchestrator` skill's command reference.
 
 Before any `just mesh`, `just test mesh`, `just dev conductor`, `just measure` or `MESH_*` override, load the `hc-dev-orchestrator` skill: it holds every form, the leases and the restart arms. `just mesh start` and `just test mesh` claim the household lease themselves, so do not claim it by hand first. A mesh `REFUSED` line names its own cure; read it before setting an override. Three traps nothing enforces:

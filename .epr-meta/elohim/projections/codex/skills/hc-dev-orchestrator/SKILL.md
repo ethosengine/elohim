@@ -62,6 +62,7 @@ just dev start                # isolated conductor + storage + doorway
 just dev shift start <contract.json> --runtime codex  # bounded Claude/Codex task; resume|status|stop <id>, recover; genesis/agentic/SHIFT.md
 just dev package app/elohim-app # build, check and package an Angular EPR app locally; no upload
 # EPR_APP_ADAPTER=./my-adapter.mjs just dev package ./my-client selects a local adapter
+just dev land                  # prepare one local commit and push to dev through the worktree hook
 just dev notes [publish]       # this device's build notes -> refs/notes/brit/devices/<did>/build/* on origin, fast-forward only; bare = dry run, no forge contact
 just dev conductor alpha      # T3 hybrid rung: a workspace conductor joined to alpha (fork iroh pair, CONDUCTOR_ARC_FACTOR / CONDUCTOR_APP_PORT=4485; stock 0.7 lacks the fork cross-relay preflight fix); auto-offsets to STORAGE_PORT=8095/DOORWAY_PORT=8898 and a sandbox named t3-<profile> beside an already-running household mesh
 CONDUCTOR_ADMIN_PORT=39097 just dev conductor alpha  # join-alpha enrollment/resume pins an explicit admin port (1..65535); ordinary resumes retain the recorded .hc_ports port so existing storage/doorway pairing survives; export sourced private env assignments before launching
@@ -108,6 +109,26 @@ just status habits
 just status device            # has this workspace ARRIVED as its human's device: one ok/degraded/unknown/REFUSED line per condition (epr binary · device key and its persistence basis · roster bound and whether it is published · embed model · fold attested · berth moored · peer daemon · sibling exchange · device layout, among others), each non-ok line naming its cure and a last `next step` line naming the one thing owed; exit 1 on any REFUSED
 just codegen all verify
 ```
+
+### Prepare and land a single commit
+
+`just dev land` runs a real push. Coordinate the lane and start with one local commit
+above dev, a Change-Id and a clean worktree prepared with `just dev prep`. The direct
+Brit push remains available and fixes its commit before the hook starts.
+
+The first device can offer its exact bytes at `refs/heads/self/<Change-Id>` before
+its ordinary dev push. For this optional byte offer only, set `HANDOVER_MISSES=off`
+so it does not open a second hand-over intent. The dev push still needs its normal
+checks. A verified attempt remains eligible for preparation for at most ten minutes
+from verification, even when the device stays online.
+
+The second device can predict the combined tree in memory. It waits without a
+landing lease for at most 30 seconds between forge reads. If dev stays put it
+checks its own candidate. If the expected predecessor lands, Brit creates and
+switches to a local landing branch, replays the change and checks the resulting
+tree against the prediction before pushing. The original branch stays intact.
+On a conflict or unexpected tip, inspect `brit status --no-write` and the remote
+before retrying. Never publish the prediction as a substitute for the predecessor.
 
 ## Multi-peer mesh
 
