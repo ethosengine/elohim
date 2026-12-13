@@ -2265,14 +2265,7 @@ fn start_ark_in(
             (Err(e), None) => return Err(format!("{}: {e}", ark.display())),
         };
         let pid = child.id();
-        match watch_start(
-            &mut child,
-            systemd_run,
-            ark,
-            &log_path,
-            log_from,
-            stop_wait(longest_grace(head)),
-        )? {
+        match watch_start(&mut child, systemd_run, ark, &log_path, log_from)? {
             Watched::Running => {
                 let start_ticks = match recordable_ticks(pid) {
                     Ok(ticks) => ticks,

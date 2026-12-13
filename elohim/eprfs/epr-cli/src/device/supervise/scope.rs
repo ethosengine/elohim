@@ -338,15 +338,16 @@ pub(super) enum Watched {
 ///
 /// At [`SCOPE_WAIT`] a scoped pid that is still `systemd-run` is stopped and the scope fails. A
 /// pid that has become anything else (neither `systemd-run` nor ark) may already be running
-/// something of its own, so it is stopped as an ark is stopped ([`stop_started`], `grace`) and
-/// the start is refused, naming what it ran; it is never followed by a plain start.
+/// something of its own, so it is stopped ([`stop_started`]: SIGTERM, then
+/// [`STOP_MARGIN`](super::STOP_MARGIN), then its process group), never waiting out ark's own
+/// declared grace, and the start is refused, naming what it ran; it is never followed by a plain
+/// start.
 pub(super) fn watch_start(
     child: &mut Child,
     systemd_run: Option<&Path>,
     ark: &Path,
     log_path: &Path,
     log_from: u64,
-    grace: Duration,
 ) -> Result<Watched, String> {
     let pid = child.id();
     let began = Instant::now();
@@ -404,7 +405,7 @@ pub(super) fn watch_start(
                     |_| "an executable that cannot be read".to_owned(),
                     |exe| exe.display().to_string(),
                 );
-                stop_started(child, grace);
+                stop_started(child, super::STOP_MARGIN);
                 return Err(format!(
                     "REFUSED: the scoped pid {pid} runs {runs}, neither systemd-run nor ark, \
                      after {}s; it was stopped and ark was not started plainly beside it",
@@ -911,7 +912,7 @@ mod tests {
         crate::fork_test::settle_exec(&ark, &["-c", ":"]);
 
         let (mut child, systemd_run) = exited_child(dir.path(), "systemd-run", "exit 1");
-        let watched = watch_start(&mut child, Some(&systemd_run), &ark, &log, 0, GRACE).unwrap();
+        let watched = watch_start(&mut child, Some(&systemd_run), &ark, &log, 0).unwrap();
         let Watched::ScopeFailed(why) = watched else {
             panic!("{watched:?}")
         };
@@ -924,8 +925,7 @@ mod tests {
 
         // The stand-in for ark exec'd in the scoped pid: here, the pid was ark when it died.
         let (mut child, _) = exited_child(dir.path(), "ark", "exit 3");
-        let refused =
-            watch_start(&mut child, Some(&systemd_run), &ark, &log, 0, GRACE).unwrap_err();
+        let refused = watch_start(&mut child, Some(&systemd_run), &ark, &log, 0).unwrap_err();
         assert!(
             refused.contains("ark exec'd under the scope and exited within one poll"),
             "{refused}"
@@ -942,7 +942,7 @@ mod tests {
         crate::fork_test::write_executable(&ark, "#!/bin/sh\nexec sleep 30\n");
         let mut child = Command::new(&ark).spawn().unwrap();
         let pid = child.id();
-        let refused = watch_start(&mut child, None, &ark, &log, 0, GRACE).unwrap_err();
+        let refused = watch_start(&mut child, None, &ark, &log, 0).unwrap_err();
         assert!(
             refused.contains(&format!("pid {pid} does not run")),
             "{refused}"
@@ -954,11 +954,8 @@ mod tests {
         assert!(!runs_binary(pid, &ark));
     }
 
-    /// A short stop grace for spawns the watch stops.
-    const GRACE: Duration = Duration::from_millis(300);
-
     /// N: at the bound, a scoped pid that is neither `systemd-run` nor ark (here `sleep`,
-    /// ignoring SIGTERM) is stopped with its group after the grace, and the start is refused,
+    /// ignoring SIGTERM) is stopped with its group after STOP_MARGIN, and the start is refused,
     /// naming what it ran, never failed over to a plain start.
     #[test]
     fn a_scoped_pid_that_became_neither_is_stopped_with_its_group_and_refused() {
@@ -977,8 +974,7 @@ mod tests {
             .spawn()
             .unwrap();
         let began = Instant::now();
-        let refused =
-            watch_start(&mut child, Some(&systemd_run), &ark, &log, 0, GRACE).unwrap_err();
+        let refused = watch_start(&mut child, Some(&systemd_run), &ark, &log, 0).unwrap_err();
         assert!(refused.contains("neither systemd-run nor ark"), "{refused}");
         assert!(refused.contains("sleep"), "{refused}");
         assert!(refused.contains("ark was not started plainly"), "{refused}");
@@ -986,7 +982,10 @@ mod tests {
             child.try_wait().unwrap().is_some(),
             "the pid was stopped and reaped"
         );
-        assert!(began.elapsed() < SCOPE_WAIT + Duration::from_secs(3));
+        // W3: TERM is ignored, so the stop waits STOP_MARGIN, never ark's declared grace.
+        let margin = super::super::STOP_MARGIN;
+        assert!(began.elapsed() >= SCOPE_WAIT + margin);
+        assert!(began.elapsed() < SCOPE_WAIT + margin + Duration::from_secs(3));
     }
 
     /// N: an ark whose binary was replaced or removed after it started runs `<ark> (deleted)`;
