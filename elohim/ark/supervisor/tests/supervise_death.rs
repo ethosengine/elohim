@@ -1233,10 +1233,26 @@ fn a_driver_that_started_a_child_below_its_required_tier_is_a_refused_start() {
     assert_eq!(entry.effective_tier, EffectiveTier::None);
 }
 
+/// Every state a supervisor announces, in order, as an observer sees it.
+#[derive(Default)]
+struct SeenStates(std::sync::Mutex<Vec<(String, String)>>);
+
+impl ark_supervisor::supervisor::StateObserver for SeenStates {
+    fn on_state(&self, process: &str, state: &str, _pid: Option<u32>, _incarnation: u64) {
+        self.0
+            .lock()
+            .unwrap()
+            .push((process.to_owned(), state.to_owned()));
+    }
+}
+
 /// AL 2: once ark's stop has been asked, a child that dies is not spawned again, and the stop
 /// takes no longer for it. The child dies; while its restart waits out its backoff, the stop is
 /// asked. Before this, the backoff woke early and the restart still spawned a second incarnation,
 /// which the stop then had to wait out with a fresh grace (here a stubborn one: the full grace).
+/// AT: the incident that cancelled respawn closes lists no restart that did not run, and the
+/// child's return to idle is announced like every other state, so no observer is left on
+/// `spawning`.
 #[test]
 fn a_child_that_dies_as_the_stop_is_asked_is_not_spawned_again() {
     let data_root = tempfile::tempdir().unwrap();
@@ -1267,7 +1283,8 @@ fn a_child_that_dies_as_the_stop_is_asked_is_not_spawned_again() {
     };
     let berth = berth_for(&manifest, data_root.path().into(), &["dies"]);
     let spool = reader(&berth, &manifest);
-    let supervisor = supervisor_for(&manifest, &berth);
+    let seen = std::sync::Arc::new(SeenStates::default());
+    let supervisor = supervisor_for(&manifest, &berth).with_observer(seen.clone());
     let shutdown = supervisor.shutdown_flag();
     let running = thread::spawn(move || supervisor.run());
     wait_until("the child to become ready", Duration::from_secs(10), || {
@@ -1296,4 +1313,24 @@ fn a_child_that_dies_as_the_stop_is_asked_is_not_spawned_again() {
         1,
         "the death is still witnessed and judged"
     );
+    let incidents = incidents_of(&spool, "dies");
+    assert_eq!(incidents.len(), 1, "{incidents:?}");
+    assert!(
+        matches!(incidents[0].closed, Some(IncidentClose::Stopped { .. })),
+        "{incidents:?}"
+    );
+    assert!(
+        incidents[0].restarts.is_empty(),
+        "the incident lists a restart that never ran: {:?}",
+        incidents[0].restarts
+    );
+    let last = seen
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|(process, _)| process == "dies")
+        .map(|(_, state)| state.clone());
+    assert_eq!(last.as_deref(), Some("idle"), "the last state announced");
 }

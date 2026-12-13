@@ -867,7 +867,18 @@ impl Worker {
                 // once, and the stop would wait out its whole grace. The death stays witnessed;
                 // the incident it opened closes as stopped, as a stop's does.
                 if self.restart_cancelled_by_stop() {
+                    // AT: the restart this cancels never ran, so the incident it closes does not
+                    // list it. Its intent was written ahead and stays in the intent log as the
+                    // decision it was.
+                    if let (Some(incident), Some(intent)) =
+                        (self.incident.as_mut(), self.last_intent.as_ref())
+                    {
+                        if matches!(intent.action, IntentAction::Restart { .. }) {
+                            incident.restarts.pop();
+                        }
+                    }
                     self.state = ChildState::Idle;
+                    self.notify_state();
                     self.close_incident(IncidentCloseKind::Stopped)?;
                     return Ok(Flow::Exit);
                 }
