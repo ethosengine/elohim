@@ -1648,7 +1648,9 @@ impl Driver for BoundingDriver {
     /// A bounded child is signalled as its whole tree. SIGKILL kills its leaf (`cgroup.kill`),
     /// which no process of the leaf escapes by forking; any other signal goes to its process
     /// group (the pre-exec hook made the child a group leader). Without a leaf, or when the
-    /// leaf write fails, the group is signalled, then the child alone.
+    /// leaf write fails, the group is signalled, then the child alone. The group reaches only the
+    /// processes that stayed in it: a descendant that moved to a process group of its own (by
+    /// `setsid` or `setpgid`) is reached by neither, and only a leaf's `cgroup.kill` takes it.
     fn signal(&self, pid: u32, signal: i32) -> Result<(), DriverError> {
         self.note_membership(pid);
         let leaf = {
