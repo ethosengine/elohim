@@ -2487,13 +2487,14 @@ fn ark_above(proc_root: &Path, started: &Started) -> Option<u32> {
     };
     if started.scoped {
         if let (Some(own), Some(arks)) = (cgroup_of("self"), cgroup_of(&started.pid.to_string())) {
-            // The ark's own scope: the `.scope` ancestor of its cgroup (ark may sit in a leaf
-            // of it), else its cgroup itself.
+            // The ark's own scope: the innermost `.scope` ancestor of its cgroup (ark may sit
+            // in a leaf of it, and the whole may sit inside a container's outer `.scope`), else
+            // its cgroup itself.
             let scope = arks
                 .match_indices('/')
                 .map(|(at, _)| &arks[..at])
                 .chain(std::iter::once(arks.as_str()))
-                .find(|prefix| prefix.ends_with(".scope"))
+                .rfind(|prefix| prefix.ends_with(".scope"))
                 .unwrap_or(&arks);
             if own == scope || own.starts_with(&format!("{scope}/")) {
                 return Some(started.pid);
@@ -4837,6 +4838,32 @@ mod tests {
                 std::io::Error::from_raw_os_error(libc::ENOSYS)
             )]
         );
+    }
+
+    /// W1: inside an outer container `.scope`, ark's own scope is the innermost `.scope`
+    /// ancestor of its cgroup; a process elsewhere in the container is not under ark.
+    #[test]
+    fn an_outer_container_scope_is_not_arks_own() {
+        let ark = Started {
+            pid: 100,
+            scoped: true,
+            ..Started::default()
+        };
+        let arks = "/box.scope/app.slice/run-p100-i1.scope/ark-x-supervisor";
+        let beside = proc_tree(&[
+            ("self", "/box.scope/app.slice/other.service", 1),
+            ("100", arks, 1),
+        ]);
+        assert_eq!(ark_above(beside.path(), &ark), None);
+        let within = proc_tree(&[
+            (
+                "self",
+                "/box.scope/app.slice/run-p100-i1.scope/ark-x-child-a",
+                1,
+            ),
+            ("100", arks, 1),
+        ]);
+        assert_eq!(ark_above(within.path(), &ark), Some(100));
     }
 
     #[test]
