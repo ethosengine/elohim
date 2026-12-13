@@ -539,9 +539,33 @@ pub enum StationJoin {
 }
 
 /// Where a station's state comes from, said once wherever the station group is shown (P2c item
-/// 10): station records do not cross between devices in this slice (spec §14).
-pub const LEDGER_SCOPE: &str =
-    "station state is this device's ledger; records on other devices do not cross yet";
+/// 10), followed by the devices records have folded from (station-records-cross design §8).
+pub const LEDGER_SCOPE: &str = "station state is this device's ledger and what has folded from";
+
+/// [`LEDGER_SCOPE`] with the devices named: each sibling a station record has folded from, or
+/// `no other device yet`.
+pub fn ledger_scope(records: &[(Cid, FlowRecord)]) -> String {
+    let devices: BTreeSet<String> = records
+        .iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(e)
+                if e.classified_as.first().map(String::as_str)
+                    == Some(super::station_crossing::TAG) =>
+            {
+                super::station_crossing::via(e).map(super::station_crossing::short_device)
+            }
+            _ => None,
+        })
+        .collect();
+    if devices.is_empty() {
+        format!("{LEDGER_SCOPE} no other device yet")
+    } else {
+        format!(
+            "{LEDGER_SCOPE} {}",
+            devices.into_iter().collect::<Vec<_>>().join(", ")
+        )
+    }
+}
 
 /// The refusal every writing verb gives over an incomplete declaration set (P2c ruling 5).
 pub fn require_complete(declared: &Declared) -> FlowResult<()> {

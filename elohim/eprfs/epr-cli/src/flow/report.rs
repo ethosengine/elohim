@@ -2020,7 +2020,7 @@ pub(super) fn read_folds(root: &Path) -> FlowResult<Vec<Fold>> {
     if !root.join(".eprfs/status/flows.jsonl").exists() {
         return Ok(Vec::new());
     }
-    let records = SidecarFlowStore::open(root)?.records()?;
+    let records = super::station_crossing::local_records(SidecarFlowStore::open(root)?.records()?);
     Ok(folds_from_records(&records))
 }
 

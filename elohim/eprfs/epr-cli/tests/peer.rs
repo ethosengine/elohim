@@ -221,8 +221,16 @@ fn household() -> (TempDir, Device, Device) {
 async fn flow_fold_folds_a_devices_channel_root_once_and_status_reads_it() {
     let (keys, a, b) = household();
     let policy = policy(keys.path());
-    let allow = CrossingAllowList::from_policy_file(&policy).unwrap();
-    let rules = eprfs_peer::Rules::from_policy_file(&policy).unwrap();
+    let allow = CrossingAllowList::from_policy_file(
+        &policy,
+        &elohim_epr_cli::flow::station_crossing::shape_registry(),
+    )
+    .unwrap();
+    let rules = eprfs_peer::Rules::from_policy_file(
+        &policy,
+        &elohim_epr_cli::flow::station_crossing::shape_registry(),
+    )
+    .unwrap();
 
     // B's own claim, and B's peer serving it.
     let mut b_store = SidecarFlowStore::open(b.checkout.path()).unwrap();
@@ -251,6 +259,8 @@ async fn flow_fold_folds_a_devices_channel_root_once_and_status_reads_it() {
         log: Arc::new(|_: &str| {}),
         payload_store: None,
         install: Default::default(),
+        shapes: elohim_epr_cli::flow::station_crossing::shape_registry(),
+        binding: Default::default(),
     })
     .await
     .unwrap();
@@ -341,7 +351,11 @@ async fn flow_fold_folds_a_devices_channel_root_once_and_status_reads_it() {
         root: a.checkout.path().to_path_buf(),
         log: a.checkout.path().join(".eprfs/status/flows.jsonl"),
     });
-    let status_rules = Rules::from_policy_file(&policy).unwrap();
+    let status_rules = Rules::from_policy_file(
+        &policy,
+        &elohim_epr_cli::flow::station_crossing::shape_registry(),
+    )
+    .unwrap();
     let status_digest = status_rules.digest();
     table.rules = Some(RulesState {
         digest: status_digest.clone(),
@@ -836,7 +850,12 @@ fn serve_check_reports_rules_skew_without_failing() {
     .unwrap();
     let table = HeadTable {
         rules: Some(RulesState {
-            digest: Rules::from_policy_file(&loaded_policy).unwrap().digest(),
+            digest: Rules::from_policy_file(
+                &loaded_policy,
+                &elohim_epr_cli::flow::station_crossing::shape_registry(),
+            )
+            .unwrap()
+            .digest(),
             policy: loaded_policy,
             loaded_at: 1,
             pending: None,
@@ -1900,7 +1919,11 @@ fn checked_in_allow_list() -> CrossingAllowList {
         .map(|dir| dir.join("genesis/agentic/pool-policy.json"))
         .find(|path| path.is_file())
         .expect("the repository's pool-policy.json");
-    CrossingAllowList::from_policy_file(&policy).unwrap()
+    CrossingAllowList::from_policy_file(
+        &policy,
+        &elohim_epr_cli::flow::station_crossing::shape_registry(),
+    )
+    .unwrap()
 }
 
 /// Catches: a writer that trusts or omits any of the fields the brief names (each is asserted),
@@ -2335,13 +2358,16 @@ fn save_served_table(device: &Device, root: &Path, sibling: Option<(&str, u64)>)
                 seq: 1,
                 root: project_channel(
                     &SidecarFlowStore::open(root).unwrap(),
-                    &CrossingAllowList::new([(
-                        "dev-landing@1",
-                        [
-                            "intent", "landed", "withdraw", "dismiss", "misses", "carry", "grant",
-                            "carried",
-                        ],
-                    )]),
+                    &CrossingAllowList::new(
+                        [(
+                            "dev-landing@1",
+                            [
+                                "intent", "landed", "withdraw", "dismiss", "misses", "carry",
+                                "grant", "carried",
+                            ],
+                        )],
+                        &elohim_epr_cli::flow::station_crossing::shape_registry(),
+                    ),
                 )
                 .unwrap()
                 .root()
@@ -2578,7 +2604,11 @@ fn peer_intents_joins_own_atoms_and_sibling_cites_by_intent_cid() {
 fn peer_intents_lists_a_crossed_miss_until_a_crossed_verdict_settles_it() {
     let (keys, a, b) = household();
     let policy = steward_policy(keys.path());
-    let allow = CrossingAllowList::from_policy_file(&policy).unwrap();
+    let allow = CrossingAllowList::from_policy_file(
+        &policy,
+        &elohim_epr_cli::flow::station_crossing::shape_registry(),
+    )
+    .unwrap();
     let intent = atom_cid(&"sibling-misses-intent".to_string()).unwrap();
     let miss = landing_record(
         "misses",
@@ -3159,4 +3189,39 @@ fn peer_intents_on_a_non_device_lists_own_intents_only() {
     assert_eq!(view["intents"].as_array().unwrap().len(), 1);
     assert_eq!(view["intents"][0]["intent"], own);
     assert_eq!(view["intents"][0]["own"], true);
+}
+
+/// Station-records-cross design §4 and §10 (policy pin): `station-record@1` is listed under
+/// `berth.channel.shaped` with its five kinds and its shape, never under `crosses`, and the
+/// repository's allow-list built with `epr`'s registry has no missing shape.
+#[test]
+fn the_station_record_measure_is_shaped_and_never_listed_under_crosses() {
+    // gate-reads: genesis/agentic/pool-policy.json
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|dir| dir.join("genesis/agentic/pool-policy.json"))
+        .find(|path| path.is_file())
+        .expect("the repository's pool-policy.json");
+    let policy: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("policy")).expect("policy JSON");
+    let channel = &policy["berth"]["channel"];
+    assert!(channel["crosses"].get("station-record@1").is_none());
+    assert_eq!(
+        channel["shaped"]["station-record@1"],
+        serde_json::json!({
+            "kinds": ["claim", "fulfil", "verdict", "appoint", "accept"],
+            "shape": "station-record@1"
+        })
+    );
+    let allow = checked_in_allow_list();
+    assert!(allow.missing_shapes().is_empty());
+    let none = CrossingAllowList::from_policy_file(&path, &eprfs_peer::ShapeRegistry::none())
+        .expect("policy");
+    assert_eq!(
+        none.missing_shapes(),
+        vec![(
+            "station-record@1".to_string(),
+            "station-record@1".to_string()
+        )]
+    );
 }

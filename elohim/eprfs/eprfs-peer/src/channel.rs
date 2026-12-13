@@ -36,6 +36,57 @@ pub const CHANNEL_EVENTS: &str = "channel/events";
 /// Where this device tells each author which records it did not accept.
 pub const CHANNEL_NACKS: &str = "channel/nacks";
 
+/// Where this device places its signed serve statement (station-records-cross design §6): the
+/// bytes `epr peer serve` signs with the device key, naming the stores it serves. This crate
+/// carries them and never reads them.
+pub const CHANNEL_BINDING: &str = "channel/binding";
+
+/// The largest serve statement placed or read, in bytes.
+pub const MAX_BINDING_BYTES: usize = 16 * 1024;
+
+/// The serve statement a daemon places in its channel tree, set after the daemon starts (the
+/// statement names the store incarnation `epr peer serve` writes once the daemon has recorded
+/// the store it serves). Setting it marks the tree for projection.
+#[derive(Debug, Default)]
+pub struct BindingSlot {
+    bytes: RwLock<Option<Vec<u8>>>,
+    dirty: std::sync::atomic::AtomicBool,
+}
+
+impl BindingSlot {
+    /// Place `bytes` (at most [`MAX_BINDING_BYTES`]; larger bytes are refused and nothing
+    /// changes) as the statement the next projection carries.
+    ///
+    /// # Errors
+    ///
+    /// [`PeerError::ChannelTree`] when the statement is over the bound.
+    pub fn set(&self, bytes: Vec<u8>) -> Result<(), PeerError> {
+        if bytes.len() > MAX_BINDING_BYTES {
+            return Err(PeerError::ChannelTree {
+                reason: format!(
+                    "the serve statement is {} bytes, over {MAX_BINDING_BYTES}",
+                    bytes.len()
+                ),
+            });
+        }
+        if let Ok(mut held) = self.bytes.write() {
+            *held = Some(bytes);
+            self.dirty.store(true, std::sync::atomic::Ordering::Release);
+        }
+        Ok(())
+    }
+
+    /// The statement held now.
+    pub fn get(&self) -> Option<Vec<u8>> {
+        self.bytes.read().ok().and_then(|held| held.clone())
+    }
+
+    /// Whether a statement was set since the last call.
+    pub(crate) fn take_dirty(&self) -> bool {
+        self.dirty.swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+}
+
 /// How many recent roots a [`ChannelStore`] keeps by default.
 pub const RETAINED_ROOTS: usize = 16;
 
@@ -112,6 +163,25 @@ pub fn project_channel_with_nacks<S>(
 where
     S: FlowStore + ?Sized,
 {
+    project_channel_with(store, allow, nacks, None)
+}
+
+/// [`project_channel_with_nacks`], with this device's signed serve statement at
+/// [`CHANNEL_BINDING`] when there is one.
+///
+/// # Errors
+///
+/// As [`project_channel`]; [`PeerError::ChannelTree`] when the statement is over
+/// [`MAX_BINDING_BYTES`].
+pub fn project_channel_with<S>(
+    store: &S,
+    allow: &CrossingAllowList,
+    nacks: &BTreeMap<String, NackLeaf>,
+    binding: Option<&[u8]>,
+) -> Result<ChannelTree, PeerError>
+where
+    S: FlowStore + ?Sized,
+{
     let tree_error = |reason: String| PeerError::ChannelTree { reason };
     let mut leaves = Vec::new();
     let mut entries = Vec::new();
@@ -161,23 +231,37 @@ where
         leaves.push((leaf, Bytes::from(bytes)));
     }
     let nacks_node = node(nack_entries, &mut nodes)?;
-    let channel = node(
-        vec![
-            TreeEntry {
-                name: b"events".to_vec(),
-                kind: TreeEntryKind::Directory {
-                    tree: events_node.into(),
-                },
+    let mut channel_entries = Vec::with_capacity(3);
+    if let Some(statement) = binding {
+        if statement.len() > MAX_BINDING_BYTES {
+            return Err(tree_error(format!(
+                "the serve statement is {} bytes, over {MAX_BINDING_BYTES}",
+                statement.len()
+            )));
+        }
+        let leaf = BlobCid::compute_raw(statement);
+        channel_entries.push(TreeEntry {
+            name: b"binding".to_vec(),
+            kind: TreeEntryKind::File {
+                blob: leaf.clone().into(),
+                executable: false,
             },
-            TreeEntry {
-                name: b"nacks".to_vec(),
-                kind: TreeEntryKind::Directory {
-                    tree: nacks_node.into(),
-                },
-            },
-        ],
-        &mut nodes,
-    )?;
+        });
+        leaves.push((leaf, Bytes::copy_from_slice(statement)));
+    }
+    channel_entries.push(TreeEntry {
+        name: b"events".to_vec(),
+        kind: TreeEntryKind::Directory {
+            tree: events_node.into(),
+        },
+    });
+    channel_entries.push(TreeEntry {
+        name: b"nacks".to_vec(),
+        kind: TreeEntryKind::Directory {
+            tree: nacks_node.into(),
+        },
+    });
+    let channel = node(channel_entries, &mut nodes)?;
     let child = node(
         vec![TreeEntry {
             name: b"channel".to_vec(),

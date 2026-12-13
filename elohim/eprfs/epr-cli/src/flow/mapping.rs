@@ -473,7 +473,7 @@ pub fn map(
     let now = DateTime::parse_from_rfc3339(&admitted_at)
         .map_err(|e| refuse(format!("the admission instant could not be read back: {e}")))?
         .with_timezone(&Utc);
-    let snapshot = SidecarFlowStore::open(root)?.records()?;
+    let snapshot = super::station_crossing::local_records(SidecarFlowStore::open(root)?.records()?);
     let index = intent_index(&snapshot, &other_records(root));
 
     let mut admitted: Vec<Admitted> = Vec::new();
@@ -579,7 +579,7 @@ pub fn map(
 
     // ── under the append lock: no mapping of the same intent to a different station. ──
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
-    let records = store.records()?;
+    let records = super::station_crossing::local_records(store.records()?);
     // The batch is the request's content: every row's pair, the clause and the session.
     let pairs: BTreeSet<(String, String)> = admitted
         .iter()
@@ -1362,7 +1362,7 @@ pub fn gap_id_station_here(root: &Path, on: &str) -> FlowResult<Option<String>> 
     if !contains(&bytes, needle.as_bytes()) {
         return Ok(None);
     }
-    let records = SidecarFlowStore::open(root)?.records()?;
+    let records = super::station_crossing::local_records(SidecarFlowStore::open(root)?.records()?);
     gap_id_station(root, &records, on)
 }
 

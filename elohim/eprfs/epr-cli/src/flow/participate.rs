@@ -662,6 +662,7 @@ fn read_flows(root: &Path) -> FlowSnapshot {
         )
     };
     decode_flow_records(complete)
+        .map(super::station_crossing::local_records)
         .map(|records| (records, partial))
         .map_err(|error| format!("{FLOW_LOG_REL} could not be decoded: {error}"))
 }

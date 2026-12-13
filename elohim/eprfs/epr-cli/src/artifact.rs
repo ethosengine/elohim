@@ -1330,7 +1330,10 @@ fn reach_gate_unconfirmed() -> Option<String> {
         },
         Err(e) => return Some(format!("its head table does not read: {e}")),
     };
-    match Rules::from_policy_file(&loaded.policy) {
+    match Rules::from_policy_file(
+        &loaded.policy,
+        &crate::flow::station_crossing::shape_registry(),
+    ) {
         Ok(rules) if rules.digest().as_str() == loaded.digest.as_str() => None,
         Ok(rules) => Some(format!(
             "its loaded rules digest {} is not this epr's digest {} of the same policy {}",

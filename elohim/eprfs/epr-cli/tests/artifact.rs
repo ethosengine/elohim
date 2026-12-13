@@ -510,7 +510,11 @@ async fn put_and_mount(overridden: bool, with_requires: bool) {
     // It crosses under the repository's own allow-list …
     let policy =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../genesis/agentic/pool-policy.json");
-    let allow = CrossingAllowList::from_policy_file(&policy).unwrap();
+    let allow = CrossingAllowList::from_policy_file(
+        &policy,
+        &elohim_epr_cli::flow::station_crossing::shape_registry(),
+    )
+    .unwrap();
     assert!(allow.admits(produce), "artifact-produce@1 produce crosses");
 
     // … and it is this device's local custody: the serve-blob mount indexes it from this event.

@@ -206,7 +206,10 @@ async fn real_holder(t: &Three, me: &Device, key: &PeerKey) -> RealHolder {
     let channel = Arc::new(ChannelStore::default());
     let mut policy = support::policy();
     policy["berth"]["artifacts"] = serde_json::json!({ "serves": { "mesh-build": ["steward"] }, "discloseMethod": ["mesh-build"] });
-    let serves = Rules::from_policy(&policy).expect("rules").serves().clone();
+    let serves = Rules::from_policy(&policy, &eprfs_peer::ShapeRegistry::none())
+        .expect("rules")
+        .serves()
+        .clone();
     let scope = DeviceScope::new(
         channel.clone(),
         Some(mount.clone()),
@@ -1737,7 +1740,7 @@ impl Side {
             flow_root: self.checkout.dir.path().to_path_buf(),
             roster,
             state_dir: self.state.path().to_path_buf(),
-            rules: Rules::from_policy(&policy).expect("rules"),
+            rules: Rules::from_policy(&policy, &eprfs_peer::ShapeRegistry::none()).expect("rules"),
             policy: None,
             relay: None,
             listen: Some(std::net::SocketAddrV4::new(
@@ -1753,6 +1756,8 @@ impl Side {
                 roots: vec![self.install_root()],
                 mesh_bin_pool: None,
             },
+            shapes: eprfs_peer::ShapeRegistry::none(),
+            binding: Default::default(),
         })
         .await
         .expect("daemon starts")

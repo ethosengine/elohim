@@ -209,7 +209,7 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
     };
 
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
-    let records = store.records()?;
+    let records = super::station_crossing::local_records(store.records()?);
     let (intent_cid, intent) = match &station {
         Some(station) => station.intent()?,
         None => resolve_intent(root, on, &records)?,
@@ -609,8 +609,11 @@ fn standing_claims(
 ) -> Vec<(Cid, String)> {
     let discharged: std::collections::HashSet<Cid> = records
         .iter()
+        // Only a local event's link counts: a folded one is another device's (design §4).
         .filter_map(|(_, record)| match record {
-            FlowRecord::Event(e) => Some(e.fulfills.clone()),
+            FlowRecord::Event(e) if !super::station_crossing::is_folded(e) => {
+                Some(e.fulfills.clone())
+            }
             _ => None,
         })
         .flatten()

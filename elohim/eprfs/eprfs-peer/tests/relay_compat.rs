@@ -58,7 +58,7 @@ fn config(
         flow_root: side.checkout.dir.path().to_path_buf(),
         roster: side.roster_path(),
         state_dir: side.state.path().to_path_buf(),
-        rules: Rules::from_policy(&policy()).expect("policy"),
+        rules: Rules::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none()).expect("policy"),
         policy: None,
         relay: Some(relay),
         listen: None,
@@ -68,6 +68,8 @@ fn config(
         log: Arc::new(|_line: &str| {}),
         payload_store: None,
         install: Default::default(),
+        shapes: eprfs_peer::ShapeRegistry::none(),
+        binding: Default::default(),
     }
 }
 

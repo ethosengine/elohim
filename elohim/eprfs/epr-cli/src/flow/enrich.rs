@@ -334,7 +334,7 @@ fn resolve_target_with_records(
     })?;
     let device = device_key.did_key();
     let store = SidecarFlowStore::open(root)?;
-    let records = store.records()?;
+    let records = super::station_crossing::local_records(store.records()?);
     let admits = |writer: &str| {
         crate::actor::standing_here(root).is_some_and(|standing| {
             standing.device == device

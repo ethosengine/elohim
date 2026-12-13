@@ -729,7 +729,8 @@ async fn a_daemon_without_a_policy_serves_no_artifact_by_reach() {
     .await;
     // The crossing and steward rules, and no serve policy.
     let rules = Rules::new(
-        CrossingAllowList::from_policy(&support::policy()).unwrap(),
+        CrossingAllowList::from_policy(&support::policy(), &eprfs_peer::ShapeRegistry::none())
+            .unwrap(),
         StewardScope::from_policy(&support::policy()).unwrap(),
     );
     assert!(rules.serve_policy().is_none());
@@ -756,6 +757,8 @@ async fn a_daemon_without_a_policy_serves_no_artifact_by_reach() {
         log: Arc::new(|_line: &str| {}),
         payload_store: Some(payload),
         install: Default::default(),
+        shapes: eprfs_peer::ShapeRegistry::none(),
+        binding: Default::default(),
     })
     .await
     .expect("A starts");

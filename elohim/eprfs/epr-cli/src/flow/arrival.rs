@@ -99,6 +99,14 @@ pub struct Pass {
     /// partial reading is never presented as the whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
+    /// Sending device → the open stations under the active habits a bound crossed claim of that
+    /// device stands on (station-records-cross design §8): left out of `count` and `next`. The
+    /// reader re-checks each device's admission and drops the rows of one no longer admitted.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub elsewhere: BTreeMap<String, Vec<String>>,
+    /// The devices station records have folded from, as their short did:key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folded_from: Vec<String>,
 }
 
 impl Pass {
@@ -109,6 +117,8 @@ impl Pass {
             sessions: BTreeMap::new(),
             unclaimed: Unclaimed::default(),
             unavailable: None,
+            elsewhere: BTreeMap::new(),
+            folded_from: Vec::new(),
         }
     }
 
@@ -139,11 +149,21 @@ pub fn pass(root: &Path, at: u64) -> Pass {
         Ok(register) => register,
         Err(error) => return Pass::unavailable(at, format!("habit register unreadable: {error}")),
     };
-    let records = match SidecarFlowStore::open(root).and_then(|store| store.records()) {
+    let all_records = match SidecarFlowStore::open(root).and_then(|store| store.records()) {
         Ok(records) => records,
         Err(error) => return Pass::unavailable(at, format!("flow ledger unreadable: {error}")),
     };
+    // Crossed records only inform: a bound crossed standing claim leaves its station out of the
+    // unclaimed count and out of `next`, and nothing else (design §8).
+    let crossed = super::station_crossing::readings(root, &all_records, &declared);
+    let claimed_elsewhere: BTreeMap<&str, &str> = crossed
+        .iter()
+        .filter(|r| r.bound && r.claimed)
+        .map(|r| (r.address.as_str(), r.device.as_str()))
+        .collect();
+    let records = super::station_crossing::local_records(all_records.clone());
     let mut out = Pass::empty(at);
+    out.folded_from = folded_from(&all_records);
     let active: Vec<&registers::HabitEntry> = register.iter().filter(|h| h.active).collect();
     out.unclaimed.active_habits = active.iter().map(|h| h.id.clone()).collect();
     let active_ids: BTreeSet<&str> = active.iter().map(|h| h.id.as_str()).collect();
@@ -196,6 +216,11 @@ pub fn pass(root: &Path, at: u64) -> Pass {
                 };
                 if plate.excludes(&station.path, &station.requires_env, doc) {
                     out.unclaimed.excluded += 1;
+                } else if let Some(device) = claimed_elsewhere.get(station.address.as_str()) {
+                    out.elsewhere
+                        .entry((*device).to_string())
+                        .or_default()
+                        .push(station.address.clone());
                 } else {
                     candidates.push(station);
                 }
@@ -243,6 +268,23 @@ pub fn pass(root: &Path, at: u64) -> Pass {
             waiting_on,
         });
     out
+}
+
+/// The devices crossed station records have folded from, as short did:keys.
+fn folded_from(records: &[(Cid, FlowRecord)]) -> Vec<String> {
+    let devices: std::collections::BTreeSet<String> = records
+        .iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(e)
+                if e.classified_as.first().map(String::as_str)
+                    == Some(super::station_crossing::TAG) =>
+            {
+                super::station_crossing::via(e).map(super::station_crossing::short_device)
+            }
+            _ => None,
+        })
+        .collect();
+    devices.into_iter().collect()
 }
 
 /// The station's newest commitment and the session label it names, when it names one.
@@ -301,6 +343,18 @@ pub fn render(
     generation: &Generation,
     now: u64,
 ) -> Vec<String> {
+    render_with(file, session, generation, now, &|_| false)
+}
+
+/// [`render`], with the admission check the reader re-makes for every device a crossed row names
+/// (design §6): the rows of a device not admitted now are dropped.
+pub fn render_with(
+    file: Option<Result<Vec<u8>, String>>,
+    session: &str,
+    generation: &Generation,
+    now: u64,
+    admitted: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
     let bytes = match file {
         None => {
             return vec![format!(
@@ -321,8 +375,13 @@ pub fn render(
             pass.version
         )];
     }
+    let from = if pass.folded_from.is_empty() {
+        "no other device yet".to_string()
+    } else {
+        pass.folded_from.join(", ")
+    };
     let head = format!(
-        "stations as of {} s ago, on this device only (station records do not cross devices yet)",
+        "stations as of {} s ago, from this device's ledger and what has folded from {from}",
         now.saturating_sub(pass.at)
     );
     if let Some(reason) = &pass.unavailable {
@@ -361,6 +420,15 @@ pub fn render(
         lines.push("  this session holds no station claim here".to_string());
     }
     lines.push(unclaimed_line(&pass.unclaimed));
+    for (device, addresses) in &pass.elsewhere {
+        if admitted(device) {
+            lines.push(format!(
+                "  claimed on {}: {} (crossed records; information, not counted here)",
+                super::station_crossing::short_device(device),
+                addresses.len()
+            ));
+        }
+    }
     lines
 }
 
@@ -426,7 +494,9 @@ pub fn arrival(root: &Path, session: &str) -> Vec<String> {
         Some(label) => Generation::Live(label),
         None => Generation::SuccessorPending,
     };
-    render(file, session, &generation, now())
+    let admitted =
+        super::station_crossing::admission_now(&super::station_crossing::BindingCache::load(root));
+    render_with(file, session, &generation, now(), &*admitted)
 }
 
 /// `epr flow stations --arrival [--session <id>] [--root DIR]`: the arriving session's stations,
@@ -548,7 +618,10 @@ mod tests {
         );
         let text = lines.join("\n");
         assert!(
-            text.starts_with("stations as of 412 s ago, on this device only"),
+            text.starts_with(
+                "stations as of 412 s ago, from this device's ledger and what has folded from \
+                 no other device yet:"
+            ),
             "{text}"
         );
         assert!(text.contains("  yours: h/B (plans/p.md:7)"), "{text}");
@@ -610,8 +683,8 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                "stations as of 5 s ago, on this device only (station records do not cross \
-                  devices yet): flow ledger unreadable: x"
+                "stations as of 5 s ago, from this device's ledger and what has folded from no \
+                 other device yet: flow ledger unreadable: x"
                     .to_string()
             ]
         );

@@ -219,7 +219,12 @@ fn an_arriving_session_is_shown_its_station_and_the_next_one() {
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines.len() <= 4, "{text}");
     assert!(lines[0].starts_with("stations as of "), "{text}");
-    assert!(lines[0].contains(" s ago, on this device only"), "{text}");
+    assert!(
+        lines[0].ends_with(
+            " s ago, from this device's ledger and what has folded from no other device yet:"
+        ),
+        "{text}"
+    );
     assert!(
         text.contains(&format!("  yours: in-flight/A ({PLAN}:11)")),
         "{text}"

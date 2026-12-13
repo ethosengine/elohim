@@ -194,7 +194,7 @@ pub fn fulfill(
     let report: SprintReport = serde_json::from_str(&text)?;
 
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
-    let records = store.records()?;
+    let records = super::station_crossing::local_records(store.records()?);
 
     // Index open scenario commitments: `classified_as == ["a2o:scenario-green", <path>]`,
     // state Active. `classified_as[1]` is the repo-relative feature-file path
@@ -580,7 +580,7 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
     let named = named_identity(request.actor.as_ref.as_deref())?;
 
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
-    let records = store.records()?;
+    let records = super::station_crossing::local_records(store.records()?);
     let (commit_cid, commitment) = resolve_commitment(root, on, &records)?;
     // The one station join (P2c ruling 1), read from the commitment and never from whether its
     // intent record is present (P2b ruling 3). A label that disagrees with `satisfies` is

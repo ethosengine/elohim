@@ -49,7 +49,7 @@ use crate::announce::{topic_for, Channel, HeadVerdict, REANNOUNCE_EVERY};
 use crate::blob_mount::{
     rfc3339_utc, BlobMount, DeviceScope, ServedDraw, SharedServePolicy, INDEX_RETRY_FIRST,
 };
-use crate::channel::{channel_tier_id, project_channel_with_nacks, ChannelStore};
+use crate::channel::{channel_tier_id, project_channel_with, BindingSlot, ChannelStore};
 use crate::connections::{ConnectionBook, RECOVERY_RESET};
 use crate::endpoint::bind_on;
 use crate::error::PeerError;
@@ -66,6 +66,7 @@ use crate::head_table::{FoldCoverage, FoldFailureClass, HeadTable, StorePlace};
 use crate::key::PeerKey;
 use crate::local_blob::LocalBlobContext;
 use crate::rules::{Rules, RulesDigest, RulesState};
+use crate::shape::ShapeRegistry;
 use crate::tier::{
     is_peer_stream_refusal, tier_request, TierAnswer, TierLimits, TierProtocol, TierRequest,
     TIER_ALPN,
@@ -316,12 +317,15 @@ pub struct FoldStats {
     pub tasks: u64,
     /// Calls to `folded_from` made to build a device's lazy held-CID index.
     pub store_parses: u64,
+    /// Folds that listed a sibling's whole channel because the rules changed (design §9).
+    pub relists: u64,
 }
 
 #[derive(Debug, Default)]
 struct RunStats {
     tasks: AtomicU64,
     store_parses: AtomicU64,
+    relists: AtomicU64,
     #[cfg(feature = "testing")]
     index_flow_reads: AtomicU64,
     #[cfg(feature = "testing")]
@@ -440,6 +444,44 @@ pub struct PeerConfig {
     pub payload_store: Option<Arc<dyn EprfsStorage>>,
     /// Where a queued sibling fetch may install its artifact; the default admits nothing.
     pub install: InstallScope,
+    /// The shape validators the rules are built and rebuilt with (station-records-cross design
+    /// §4), passed as the signer and verifier are: a reload builds its list under this registry.
+    pub shapes: ShapeRegistry,
+    /// What this daemon places in, and hands over from, the `channel/binding` leaf.
+    pub binding: BindingHooks,
+}
+
+/// A serve statement read from another device's channel, after a complete fold of a head the
+/// channel accepted (not a rollback, a replay or a forgery, and newer than the last folded).
+#[derive(Debug, Clone, Copy)]
+pub struct BindingSeen<'a> {
+    /// The sending device's did:key, as its signed head names it.
+    pub device: &'a str,
+    pub seq: u64,
+    pub root: &'a eprfs_core::BlobCid,
+    /// The statement's bytes, uninterpreted here.
+    pub bytes: &'a [u8],
+}
+
+/// Receives each [`BindingSeen`]: `epr peer serve` verifies the statement and caches it.
+pub type BindingSink = dyn Fn(&BindingSeen<'_>) + Send + Sync;
+
+/// The daemon's serve-statement hooks; the default places none and hands none over.
+#[derive(Clone, Default)]
+pub struct BindingHooks {
+    /// This device's own statement, placed at `channel/binding`.
+    pub own: Option<Arc<BindingSlot>>,
+    /// Where a statement read from another device is handed.
+    pub sink: Option<Arc<BindingSink>>,
+}
+
+impl std::fmt::Debug for BindingHooks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BindingHooks")
+            .field("own", &self.own.is_some())
+            .field("sink", &self.sink.is_some())
+            .finish()
+    }
 }
 
 /// A running device daemon.
@@ -486,6 +528,13 @@ impl PeerDaemon {
         let mut table = HeadTable::load(&config.state_dir)?;
         let served_head = Arc::new(RwLock::new(table.own.clone()));
         let flow = SidecarFlowStore::open(&config.flow_root).map_err(PeerError::FlowStore)?;
+        // Rules that differ from the ones the table recorded last relist every sibling once: a
+        // leaf refused under the old rules is otherwise never offered again (design §9).
+        let relist_at_start = config.policy.is_some()
+            && table
+                .rules
+                .as_ref()
+                .is_some_and(|state| state.digest != config.rules.digest());
         // The one flow store this device's channel is projected from: recorded before anything
         // is announced, so the lease view and berth read and write this store, not their own.
         table.store = Some(store_place(&config.flow_root, flow.log_path()));
@@ -586,8 +635,24 @@ impl PeerDaemon {
             }
         }
 
+        let relist: HashSet<String> = if relist_at_start {
+            admission
+                .read()
+                .map(|admission| {
+                    admission
+                        .devices()
+                        .into_iter()
+                        .filter(|device| *device != config.device)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            HashSet::new()
+        };
         let stats = Arc::new(RunStats::default());
         let run = Run {
+            relist,
             channel: Channel::new(config.device.clone(), table),
             admission,
             book,
@@ -667,6 +732,7 @@ impl PeerDaemon {
         FoldStats {
             tasks: self.stats.tasks.load(Ordering::Relaxed),
             store_parses: self.stats.store_parses.load(Ordering::Relaxed),
+            relists: self.stats.relists.load(Ordering::Relaxed),
         }
     }
 
@@ -926,12 +992,18 @@ fn ended(reason: impl Into<String>) -> PeerError {
 /// A fold task's result, back on the loop.
 struct FoldDone {
     head: ChannelHead,
+    /// Whether this fold listed the whole tree because the rules changed (design §9).
+    relisted: bool,
     /// The rules used inside this fold, which may no longer be current when it finishes.
     rules_digest: RulesDigest,
     result: Result<FoldReport, PeerError>,
 }
 
 struct Run {
+    /// The devices whose next fold lists their whole channel because the rules digest changed
+    /// since their last fold (design §9). Only the fold base is reset: `seq` and rollback state
+    /// are kept, and the held-CID filter still fetches only leaves not appended before.
+    relist: HashSet<String>,
     config: PeerConfig,
     channel: Channel,
     admission: SharedAdmission,
@@ -1872,6 +1944,19 @@ impl Run {
     /// serving: no serve policy is loaded, so no artifact is served by its row or by its reach,
     /// until a policy that reads loads again. A grant is never carried past a policy that no
     /// longer says it, and an unreadable policy is never an empty list (K12 threat T5).
+    /// Mark every admitted sibling for one whole listing on its next fold (design §9).
+    fn relist_all(&mut self) {
+        let me = self.config.device.clone();
+        if let Ok(admission) = self.admission.read() {
+            self.relist = admission
+                .devices()
+                .into_iter()
+                .filter(|device| *device != me)
+                .map(str::to_string)
+                .collect();
+        }
+    }
+
     fn reload_rules(&mut self) -> Result<(), PeerError> {
         let Some(policy) = self.config.policy.clone() else {
             return Ok(());
@@ -1881,7 +1966,7 @@ impl Run {
             return Ok(());
         }
         self.policy_stamp = now;
-        match Rules::from_policy_file(&policy) {
+        match Rules::from_policy_file(&policy, &self.config.shapes) {
             Ok(rules) => {
                 // Restored on every policy that reads, a revocation's included.
                 if let Ok(mut serves) = self.serves.write() {
@@ -1907,6 +1992,7 @@ impl Run {
                 ));
                 self.config.rules = rules;
                 self.reproject = true;
+                self.relist_all();
                 *self.channel.rules_state_mut() = Some(RulesState {
                     digest: new,
                     policy: std::fs::canonicalize(&policy).unwrap_or(policy),
@@ -2398,6 +2484,15 @@ impl Run {
     /// Re-project the channel tree when the flow store changed. A failure is recorded where
     /// `epr peer status` reads it; the last good root stays served and announced.
     fn reproject(&mut self) -> Result<(), PeerError> {
+        if self
+            .config
+            .binding
+            .own
+            .as_ref()
+            .is_some_and(|slot| slot.take_dirty())
+        {
+            self.reproject = true;
+        }
         let now = stamp(self.flow.log_path());
         if !self.reproject && now.is_some() && now == self.flow_stamp {
             return Ok(());
@@ -2412,7 +2507,13 @@ impl Run {
             .iter()
             .map(|(device, state)| (device.clone(), state.leaf()))
             .collect();
-        match project_channel_with_nacks(&self.flow, self.config.rules.allow(), &nacks) {
+        let binding = self.config.binding.own.as_ref().and_then(|slot| slot.get());
+        match project_channel_with(
+            &self.flow,
+            self.config.rules.allow(),
+            &nacks,
+            binding.as_deref(),
+        ) {
             Ok(tree) => {
                 // Only a projection that succeeded settles this state of the log; a failed one
                 // is retried after a growing wait, or at once when the log changes.
@@ -2496,10 +2597,12 @@ impl Run {
             }
             return;
         }
-        let unchanged = self
-            .channel
-            .last_folded(&head.device)
-            .is_some_and(|(_, root)| root == &head.root);
+        let relisted = self.relist.contains(&head.device);
+        let unchanged = !relisted
+            && self
+                .channel
+                .last_folded(&head.device)
+                .is_some_and(|(_, root)| root == &head.root);
         if unchanged {
             let nack = self
                 .channel
@@ -2525,10 +2628,13 @@ impl Run {
                 None => addr,
             }
         });
-        let since = self
-            .channel
-            .last_folded(&head.device)
-            .map(|(_, root)| root.clone());
+        let since = if relisted {
+            None
+        } else {
+            self.channel
+                .last_folded(&head.device)
+                .map(|(_, root)| root.clone())
+        };
         let seq = head.seq;
         let device = head.device.clone();
         let admission = self.admission.clone();
@@ -2542,6 +2648,9 @@ impl Run {
         let done = self.folds_tx.clone();
         let known = self.held.get(&device).cloned();
         self.stats.tasks.fetch_add(1, Ordering::Relaxed);
+        if relisted {
+            self.stats.relists.fetch_add(1, Ordering::Relaxed);
+        }
         let task = tokio::spawn(async move {
             let folding = async {
                 let store = SidecarFlowStore::open(&flow_root).map_err(PeerError::FlowStore)?;
@@ -2575,6 +2684,7 @@ impl Run {
             // The loop has stopped when nobody receives; nothing is left to record.
             let _ = done.send(FoldDone {
                 head,
+                relisted,
                 rules_digest,
                 result,
             });
@@ -2587,6 +2697,7 @@ impl Run {
         &mut self,
         FoldDone {
             head,
+            relisted,
             rules_digest,
             result,
         }: FoldDone,
@@ -2620,6 +2731,7 @@ impl Run {
                     folded_at,
                 );
                 self.reproject |= nack_changed;
+                self.reproject |= self.channel.unnack(&head.device, &report.outcome.held_cids);
                 self.held
                     .insert(head.device.clone(), Arc::new(report.known.clone()));
                 let coverage = if report.complete {
@@ -2634,6 +2746,19 @@ impl Run {
                 };
                 let outcome = report.outcome;
                 if report.complete {
+                    if relisted && rules_digest == self.config.rules.digest() {
+                        self.relist.remove(&head.device);
+                    }
+                    if let (Some(sink), Some(bytes)) =
+                        (&self.config.binding.sink, report.binding.as_deref())
+                    {
+                        sink(&BindingSeen {
+                            device: &head.device,
+                            seq: head.seq,
+                            root: &head.root,
+                            bytes,
+                        });
+                    }
                     self.channel.folded(
                         &head,
                         outcome.appended,

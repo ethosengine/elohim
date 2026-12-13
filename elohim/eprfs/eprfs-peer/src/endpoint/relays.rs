@@ -520,8 +520,10 @@ mod tests {
         ]);
         with_relays["berth"]["channel"]["relay_mode"] = json!("single");
 
-        let before = crate::Rules::from_policy(&base).expect("base rules");
-        let after = crate::Rules::from_policy(&with_relays).expect("rules with relay fields");
+        let before =
+            crate::Rules::from_policy(&base, &crate::ShapeRegistry::none()).expect("base rules");
+        let after = crate::Rules::from_policy(&with_relays, &crate::ShapeRegistry::none())
+            .expect("rules with relay fields");
         assert_eq!(before.digest(), after.digest());
     }
 }

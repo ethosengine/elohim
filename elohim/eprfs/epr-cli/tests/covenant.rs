@@ -498,9 +498,16 @@ fn assert_grant_crossing(event: &elohim_epr_rea::FlowEvent) {
 
     assert_eq!(event.classified_as[0], "dev-landing:grant");
     assert_eq!(event.classified_as[1], event.resource.to_string());
-    let policy = CrossingAllowList::new([("dev-landing@1", ["grant"])]);
+    let policy = CrossingAllowList::new(
+        [("dev-landing@1", ["grant"])],
+        &elohim_epr_cli::flow::station_crossing::shape_registry(),
+    );
     assert!(policy.admits(event));
-    assert!(!CrossingAllowList::new([("dev-landing@1", ["carry"])]).admits(event));
+    assert!(!CrossingAllowList::new(
+        [("dev-landing@1", ["carry"])],
+        &elohim_epr_cli::flow::station_crossing::shape_registry()
+    )
+    .admits(event));
 
     // The old writer omitted the subject on both kinds of Cite. Re-reading its signed
     // bytes must not newly export old statements whose historical voids may be unavailable.

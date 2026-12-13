@@ -1728,7 +1728,7 @@ fn peer_rules_check(root: &Path) -> Check {
 fn published_rules(root: &Path) -> Option<eprfs_peer::RulesDigest> {
     let text = roster_at(root, "refs/remotes/origin/dev", crate::peer::POLICY_REL)?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    eprfs_peer::Rules::from_policy(&value)
+    eprfs_peer::Rules::from_policy(&value, &crate::flow::station_crossing::shape_registry())
         .ok()
         .map(|rules| rules.digest())
 }
@@ -1777,7 +1777,10 @@ fn peer_rules_line(
         }
     };
     let checkout_path = root.join(crate::peer::POLICY_REL);
-    let checkout = match eprfs_peer::Rules::from_policy_file(&checkout_path) {
+    let checkout = match eprfs_peer::Rules::from_policy_file(
+        &checkout_path,
+        &crate::flow::station_crossing::shape_registry(),
+    ) {
         Ok(rules) => rules.digest(),
         Err(error) => {
             return Check::new(
@@ -2414,7 +2417,9 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        eprfs_peer::Rules::from_policy_file(path).unwrap().digest()
+        eprfs_peer::Rules::from_policy_file(path, &crate::flow::station_crossing::shape_registry())
+            .unwrap()
+            .digest()
     }
 
     // Parity: device_preflight_test.py -> native checks below:

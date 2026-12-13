@@ -2880,7 +2880,7 @@ const CLAIMED_CID: &str = "<commitment-cid>";
 
 /// The one line context prints wherever stations are shown (`LEDGER_SCOPE`).
 const LEDGER_SCOPE: &str =
-    "station state is this device's ledger; records on other devices do not cross yet";
+    "station state is this device's ledger and what has folded from no other device yet";
 
 impl Fixture {
     /// Run one printed command line through the shell, with this fixture's isolation and this
@@ -3716,4 +3716,76 @@ fn p2f_a_supersede_on_a_station_always_appends() {
     let cid = again["commitment_cid"].as_str().unwrap();
     assert!(cid != original && cid != takeover, "{again}");
     assert_eq!(state_of(&fx, PLAN, A), "claimed");
+}
+
+/// Station-records-cross confirm-3 blocker (design §3): a folded crossing envelope is never read
+/// as local evidence. A sibling's unbound claim that cites `supersedes:` this device's own
+/// commitment, and a sibling's acceptance naming that commitment, leave every local station
+/// reading, the acceptance state and the actionable queue exactly as they were; the records only
+/// appear as crossed readings, unbound, and in the scope line.
+#[test]
+fn a_folded_envelope_citing_a_local_commitment_changes_no_local_reading() {
+    use elohim_epr_cli::flow::station_crossing::{crossing_event, StationRecord};
+    let fx = Fixture::new();
+    let claim = fx.claim(A);
+    let (local, _) = commitment_of(&fx, &claim);
+    let before = fx.ok(&["flow", "context", PLAN, "--json"]);
+    let (intent, _) = stations::intent_for("push-gate-pays-once", "A").unwrap();
+    let remote = flow::body_cid("a sibling's own claim");
+    let store = flow::body_cid("a sibling's store incarnation");
+    let record =
+        |kind: &'static str, record: cid::Cid, commitment: cid::Cid, verdict: Option<&str>| {
+            StationRecord {
+                kind,
+                record,
+                commitment,
+                intent,
+                address: A.to_string(),
+                evidence: None,
+                verdict: verdict.map(str::to_string),
+                supersedes: Some(local),
+                wording: None,
+                prose: None,
+                provider: AgentRef("agent:implementer@elsewhere".into()),
+                receiver: AgentRef("repo:fixture/stations".into()),
+                in_scope_of: flow::habits::habit_resource("push-gate-pays-once").unwrap(),
+                occurred_at: "2026-12-13T00:00:00Z".into(),
+            }
+        };
+    let mut store_handle = SidecarFlowStore::open(&fx.root).unwrap();
+    let mut prev = None;
+    for station_record in [
+        record("claim", remote, remote, None),
+        record(
+            "accept",
+            flow::body_cid("a sibling's acceptance"),
+            local,
+            Some("approved"),
+        ),
+    ] {
+        let event = crossing_event(&station_record, &store, prev.as_ref());
+        prev = Some(FlowRecord::Event(event.clone()).cid().unwrap());
+        let mut folded = event;
+        folded
+            .classified_as
+            .push("via:did:key:z6MkSiblingDeviceForTheFixture".into());
+        store_handle.append(FlowRecord::Event(folded)).unwrap();
+    }
+    let after = fx.ok(&["flow", "context", PLAN, "--json"]);
+    for field in ["reconciliation", "actionable"] {
+        assert_eq!(before[field], after[field], "{field} moved: {after}");
+    }
+    assert_eq!(state_of(&fx, PLAN, A), "claimed");
+    let crossed = after["crossed"].as_array().expect("crossed readings");
+    assert_eq!(crossed.len(), 1, "{after}");
+    assert_eq!(
+        crossed[0]["bound"], false,
+        "no statement is cached: {after}"
+    );
+    assert_eq!(crossed[0]["claimed"], false);
+    assert!(after["scope"]
+        .as_str()
+        .unwrap()
+        .starts_with("station state is this device's ledger and what has folded from "));
+    assert_ne!(after["scope"], LEDGER_SCOPE);
 }

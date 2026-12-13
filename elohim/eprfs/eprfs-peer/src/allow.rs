@@ -9,13 +9,16 @@
 //! record's own fields, written by `epr flow note --env`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use elohim_epr_rea::FlowEvent;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::error::PeerError;
+use crate::shape::{ShapeRegistry, ShapeValidator};
 
 /// The slot a folded event carries naming the device it was folded from: `via:<did:key>`.
 pub const VIA_SLOT: &str = "via:";
@@ -30,89 +33,227 @@ pub const KIND_SLOT: &str = "reason:";
 const FIRST_SLOT: usize = 2;
 
 /// The measures and kinds that cross: `berth.channel.crosses` in `pool-policy.json`, shaped
-/// `{"<measure>": ["<kind>", …]}`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// `{"<measure>": ["<kind>", …]}`, and the shaped measures of `berth.channel.shaped`, shaped
+/// `{"<measure>": {"kinds": ["<kind>", …], "shape": "<shape>"}}` (station-records-cross design
+/// §4). Every list carries the shape registry it was built with: there is no list without one.
+#[derive(Clone)]
 pub struct CrossingAllowList {
     crosses: BTreeMap<String, BTreeSet<String>>,
+    shaped: BTreeMap<String, ShapedMeasure>,
+    /// Measures of [`SHAPED_ONLY`](crate::SHAPED_ONLY) listed under the legacy key, refused there.
+    legacy_refused: BTreeSet<String>,
+    registry: ShapeRegistry,
+}
+
+/// One shaped measure: its kinds, the shape that validates it, and that shape's validator when
+/// the registry holds it.
+#[derive(Clone)]
+struct ShapedMeasure {
+    kinds: BTreeSet<String>,
+    shape: String,
+    validator: Option<Arc<ShapeValidator>>,
+}
+
+impl PartialEq for CrossingAllowList {
+    fn eq(&self, other: &CrossingAllowList) -> bool {
+        self.crosses == other.crosses
+            && self.legacy_refused == other.legacy_refused
+            && self.shaped_canonical() == other.shaped_canonical()
+    }
+}
+
+impl Eq for CrossingAllowList {}
+
+impl fmt::Debug for CrossingAllowList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CrossingAllowList")
+            .field("crosses", &self.crosses)
+            .field("shaped", &self.shaped_canonical())
+            .field("legacy_refused", &self.legacy_refused)
+            .field("registry", &self.registry)
+            .finish()
+    }
+}
+
+/// A shaped measure in the rules digest: its kinds and the registered shape's name, `None` when
+/// the shape is named but not registered (it admits nothing).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct ShapedCanonical {
+    kinds: BTreeSet<String>,
+    shape: String,
+    registered: bool,
 }
 
 impl CrossingAllowList {
-    /// The list's place in `pool-policy.json`.
+    /// The legacy list's place in `pool-policy.json`.
     pub const POLICY_KEYS: [&'static str; 3] = ["berth", "channel", "crosses"];
+    /// The shaped list's place in `pool-policy.json`.
+    pub const SHAPED_POLICY_KEYS: [&'static str; 3] = ["berth", "channel", "shaped"];
 
-    /// A list from `(measure, kinds)` pairs.
-    pub fn new<M, K>(crosses: impl IntoIterator<Item = (M, K)>) -> CrossingAllowList
+    /// A list from `(measure, kinds)` pairs under the legacy key, with `shapes` for any shaped
+    /// measure added later ([`Self::with_shaped`]). A measure of
+    /// [`SHAPED_ONLY`](crate::SHAPED_ONLY) among the pairs is refused, whatever `shapes` holds.
+    pub fn new<M, K>(
+        crosses: impl IntoIterator<Item = (M, K)>,
+        shapes: &ShapeRegistry,
+    ) -> CrossingAllowList
     where
         M: Into<String>,
         K: IntoIterator,
         K::Item: Into<String>,
     {
+        let mut list = CrossingAllowList::empty(shapes);
+        for (measure, kinds) in crosses {
+            list.insert_legacy(measure.into(), kinds.into_iter().map(Into::into).collect());
+        }
+        list
+    }
+
+    /// A list that lets nothing cross, under `shapes`.
+    pub(crate) fn empty(shapes: &ShapeRegistry) -> CrossingAllowList {
         CrossingAllowList {
-            crosses: crosses
-                .into_iter()
-                .map(|(measure, kinds)| {
-                    (measure.into(), kinds.into_iter().map(Into::into).collect())
-                })
-                .collect(),
+            crosses: BTreeMap::new(),
+            shaped: BTreeMap::new(),
+            legacy_refused: BTreeSet::new(),
+            registry: shapes.clone(),
         }
     }
 
-    /// The list a parsed `pool-policy.json` declares. A policy with no `berth.channel.crosses`
-    /// declares an empty list, which lets nothing cross.
+    fn insert_legacy(&mut self, measure: String, kinds: BTreeSet<String>) {
+        if crate::shape::is_shaped_only(&measure) {
+            self.legacy_refused.insert(measure);
+        } else {
+            self.crosses.insert(measure, kinds);
+        }
+    }
+
+    /// This list with `measure` crossing shaped: its `kinds` cross only when the event holds the
+    /// `shape` this list's registry validates. A shape the registry does not hold admits nothing.
+    #[must_use]
+    pub fn with_shaped<K>(mut self, measure: &str, kinds: K, shape: &str) -> CrossingAllowList
+    where
+        K: IntoIterator,
+        K::Item: Into<String>,
+    {
+        self.crosses.remove(measure);
+        self.legacy_refused.remove(measure);
+        self.shaped.insert(
+            measure.to_string(),
+            ShapedMeasure {
+                kinds: kinds.into_iter().map(Into::into).collect(),
+                shape: shape.to_string(),
+                validator: self.registry.get(shape).cloned(),
+            },
+        );
+        self
+    }
+
+    /// The list a parsed `pool-policy.json` declares, its shaped measures validated by `shapes`.
+    /// A policy with neither `berth.channel.crosses` nor `berth.channel.shaped` declares an empty
+    /// list, which lets nothing cross.
     ///
     /// # Errors
     ///
-    /// [`PeerError::Policy`] when `crosses` is present but is not an object of string arrays.
-    pub fn from_policy(policy: &Value) -> Result<CrossingAllowList, PeerError> {
-        Self::read(policy, Path::new("pool-policy.json"))
+    /// [`PeerError::Policy`] when either key is present but malformed.
+    pub fn from_policy(
+        policy: &Value,
+        shapes: &ShapeRegistry,
+    ) -> Result<CrossingAllowList, PeerError> {
+        Self::read(policy, Path::new("pool-policy.json"), shapes)
     }
 
-    /// The list `path` (a `pool-policy.json`) declares.
+    /// The list `path` (a `pool-policy.json`) declares, its shaped measures validated by `shapes`.
     ///
     /// # Errors
     ///
     /// [`PeerError::Policy`] when the file cannot be read, is not JSON, or its list is malformed.
-    pub fn from_policy_file(path: &Path) -> Result<CrossingAllowList, PeerError> {
+    pub fn from_policy_file(
+        path: &Path,
+        shapes: &ShapeRegistry,
+    ) -> Result<CrossingAllowList, PeerError> {
         let invalid = |reason: String| PeerError::Policy {
             path: path.to_path_buf(),
             reason,
         };
         let text = std::fs::read_to_string(path).map_err(|e| invalid(e.to_string()))?;
         let policy: Value = serde_json::from_str(&text).map_err(|e| invalid(e.to_string()))?;
-        Self::read(&policy, path)
+        Self::read(&policy, path, shapes)
     }
 
-    fn read(policy: &Value, path: &Path) -> Result<CrossingAllowList, PeerError> {
-        let invalid = |reason: &str| PeerError::Policy {
+    fn read(
+        policy: &Value,
+        path: &Path,
+        shapes: &ShapeRegistry,
+    ) -> Result<CrossingAllowList, PeerError> {
+        let invalid = |keys: &[&str], reason: &str| PeerError::Policy {
             path: PathBuf::from(path),
-            reason: format!("{}: {reason}", Self::POLICY_KEYS.join(".")),
+            reason: format!("{}: {reason}", keys.join(".")),
         };
-        let Some(crosses) = Self::POLICY_KEYS
+        let mut list = CrossingAllowList::empty(shapes);
+        if let Some(crosses) = Self::POLICY_KEYS
             .iter()
             .try_fold(policy, |value, key| value.get(key))
-        else {
-            return Ok(CrossingAllowList::default());
-        };
-        let crosses = crosses
-            .as_object()
-            .ok_or_else(|| invalid("not an object of measure -> [kind]"))?;
-        let mut list = BTreeMap::new();
-        for (measure, kinds) in crosses {
-            let kinds = kinds
-                .as_array()
-                .ok_or_else(|| invalid("a measure's kinds are not an array"))?
-                .iter()
-                .map(|kind| kind.as_str().map(str::to_string))
-                .collect::<Option<BTreeSet<String>>>()
-                .ok_or_else(|| invalid("a kind is not a string"))?;
-            list.insert(measure.clone(), kinds);
+        {
+            let crosses = crosses
+                .as_object()
+                .ok_or_else(|| invalid(&Self::POLICY_KEYS, "not an object of measure -> [kind]"))?;
+            for (measure, kinds) in crosses {
+                let kinds = string_set(kinds).ok_or_else(|| {
+                    invalid(&Self::POLICY_KEYS, "a measure's kinds are not strings")
+                })?;
+                list.insert_legacy(measure.clone(), kinds);
+            }
         }
-        Ok(CrossingAllowList { crosses: list })
+        if let Some(shaped) = Self::SHAPED_POLICY_KEYS
+            .iter()
+            .try_fold(policy, |value, key| value.get(key))
+        {
+            let keys = Self::SHAPED_POLICY_KEYS;
+            let shaped = shaped
+                .as_object()
+                .ok_or_else(|| invalid(&keys, "not an object of measure -> {kinds, shape}"))?;
+            for (measure, entry) in shaped {
+                let kinds = entry
+                    .get("kinds")
+                    .and_then(string_set)
+                    .ok_or_else(|| invalid(&keys, "a shaped measure's kinds are not strings"))?;
+                let shape = entry
+                    .get("shape")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| invalid(&keys, "a shaped measure names no shape"))?;
+                list = list.with_shaped(measure, kinds, shape);
+            }
+        }
+        Ok(list)
     }
 
     /// Whether nothing crosses.
     pub fn is_empty(&self) -> bool {
         self.crosses.values().all(BTreeSet::is_empty)
+            && self
+                .shaped
+                .values()
+                .all(|shaped| shaped.kinds.is_empty() || shaped.validator.is_none())
+    }
+
+    /// The shaped measures whose shape is named but not registered, as `(measure, shape)`: none
+    /// of each crosses, and the serve start line, `epr peer status` and `epr flow fold` say so.
+    pub fn missing_shapes(&self) -> Vec<(String, String)> {
+        self.shaped
+            .iter()
+            .filter(|(_, shaped)| shaped.validator.is_none())
+            .map(|(measure, shaped)| (measure.clone(), shaped.shape.clone()))
+            .collect()
+    }
+
+    /// The measures listed under the legacy `crosses` key that cross only shaped: refused there.
+    pub fn legacy_refused(&self) -> &BTreeSet<String> {
+        &self.legacy_refused
+    }
+
+    /// The registry this list was built with, so a reload builds the next one under the same.
+    pub fn registry(&self) -> &ShapeRegistry {
+        &self.registry
     }
 
     /// Whether `event` may enter this device's channel tree (or be folded from another's).
@@ -126,6 +267,16 @@ impl CrossingAllowList {
         // A main checkout can be the served store. Its berth audit includes process-bound
         // grants even when cargo is device-local. Keep those records on their authoring device.
         if measure == crate::BERTH_EVENTS_MEASURE && carries_grant_holder(event) {
+            return false;
+        }
+        if let Some(shaped) = self.shaped.get(measure) {
+            return shaped.kinds.contains(kind)
+                && shaped
+                    .validator
+                    .as_ref()
+                    .is_some_and(|validator| validator(event).is_ok());
+        }
+        if crate::shape::is_shaped_only(measure) {
             return false;
         }
         self.crosses
@@ -172,6 +323,24 @@ impl CrossingAllowList {
     /// The ordered crossing map used to encode the rules digest.
     pub(crate) fn crosses(&self) -> &BTreeMap<String, BTreeSet<String>> {
         &self.crosses
+    }
+
+    /// The shaped measures as the rules digest names them: kinds, shape, and whether the shape
+    /// is registered (a registered shape's name joins the digest, design §4).
+    pub(crate) fn shaped_canonical(&self) -> BTreeMap<String, ShapedCanonical> {
+        self.shaped
+            .iter()
+            .map(|(measure, shaped)| {
+                (
+                    measure.clone(),
+                    ShapedCanonical {
+                        kinds: shaped.kinds.clone(),
+                        shape: shaped.shape.clone(),
+                        registered: shaped.validator.is_some(),
+                    },
+                )
+            })
+            .collect()
     }
 }
 
@@ -231,4 +400,13 @@ pub(crate) fn single_slot<'e>(event: &'e FlowEvent, prefix: &str) -> Option<&'e 
         (Some(value), None) => Some(value),
         _ => None,
     }
+}
+
+/// A JSON array of strings as a set; `None` when it is not one.
+fn string_set(value: &Value) -> Option<BTreeSet<String>> {
+    value
+        .as_array()?
+        .iter()
+        .map(|kind| kind.as_str().map(str::to_string))
+        .collect()
 }

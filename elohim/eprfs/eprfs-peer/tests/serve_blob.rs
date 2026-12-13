@@ -202,7 +202,7 @@ async fn holder(h: &Household) -> Holder {
     let mount = Arc::new(mount);
     let admission = h.shared_admission();
     let channel = Arc::new(ChannelStore::default());
-    let serves = Rules::from_policy(&serve_policy())
+    let serves = Rules::from_policy(&serve_policy(), &eprfs_peer::ShapeRegistry::none())
         .expect("rules")
         .serves()
         .clone();
@@ -398,10 +398,13 @@ async fn start_holder_with(
     port: u16,
     policy: Option<std::path::PathBuf>,
 ) -> PeerDaemon {
-    let rules = match &policy {
-        Some(path) => Rules::from_policy_file(path).expect("policy file"),
-        None => Rules::from_policy(&serve_policy()).expect("policy"),
-    };
+    let rules =
+        match &policy {
+            Some(path) => Rules::from_policy_file(path, &eprfs_peer::ShapeRegistry::none())
+                .expect("policy file"),
+            None => Rules::from_policy(&serve_policy(), &eprfs_peer::ShapeRegistry::none())
+                .expect("policy"),
+        };
     let signer = p.a.signer();
     let roster = SidecarRoster::open(side.checkout.dir.path(), HANDLE)
         .expect("roster")
@@ -424,6 +427,8 @@ async fn start_holder_with(
         log: Arc::new(|_line: &str| {}),
         payload_store: Some(side.payload()),
         install: Default::default(),
+        shapes: eprfs_peer::ShapeRegistry::none(),
+        binding: Default::default(),
     })
     .await
     .expect("A starts")
@@ -563,7 +568,9 @@ async fn an_admitted_sibling_draws_a_granted_artifact_and_the_holder_records_one
             .any(|s| s.starts_with("measure:")),
         "no measure slot"
     );
-    let crossing = CrossingAllowList::from_policy(&serve_policy()).expect("crossing");
+    let crossing =
+        CrossingAllowList::from_policy(&serve_policy(), &eprfs_peer::ShapeRegistry::none())
+            .expect("crossing");
     assert!(!crossing.admits(event), "a serve-blob Use never crosses");
     // The connection closing after the last chunk adds nothing: the session already closed.
     connection.close(iroh::endpoint::VarInt::from_u32(0), b"");
@@ -1139,7 +1146,8 @@ async fn a_swapped_manifest_cid_for_output_cid_is_refused_both_ways() {
 fn the_serve_grant_parses_its_vocabulary_and_refuses_anything_else() {
     let h = household();
     let admission = h.admission();
-    let rules = Rules::from_policy(&serve_policy()).expect("rules");
+    let rules =
+        Rules::from_policy(&serve_policy(), &eprfs_peer::ShapeRegistry::none()).expect("rules");
     assert!(rules.serves().grants(&h.b.did, GRANTED, &admission));
     assert!(!rules.serves().grants(&h.b.did, NOT_SHARED, &admission));
     assert!(!rules
@@ -1919,7 +1927,8 @@ async fn failed_reconstruction_never_blocks_the_tick() {
         flow_root: side.checkout.dir.path().to_path_buf(),
         roster,
         state_dir: side.state.path().to_path_buf(),
-        rules: Rules::from_policy(&serve_policy()).expect("policy"),
+        rules: Rules::from_policy(&serve_policy(), &eprfs_peer::ShapeRegistry::none())
+            .expect("policy"),
         policy: None,
         relay: None,
         listen: Some(local(port)),
@@ -1929,6 +1938,8 @@ async fn failed_reconstruction_never_blocks_the_tick() {
         log: Arc::new(|_line: &str| {}),
         payload_store: Some(slow),
         install: Default::default(),
+        shapes: eprfs_peer::ShapeRegistry::none(),
+        binding: Default::default(),
     })
     .await
     .expect("A starts");

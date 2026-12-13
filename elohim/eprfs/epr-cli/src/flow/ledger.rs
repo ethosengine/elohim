@@ -109,7 +109,7 @@ pub struct LedgerStation {
 /// on exactly the atoms a status section is started for.
 pub fn ledger(root: &Path, target: &str) -> FlowResult<LedgerResult> {
     let store = SidecarFlowStore::open(root)?;
-    let records = store.records()?;
+    let records = super::station_crossing::local_records(store.records()?);
     let (cid, label) = resolve_target(root, target, &records)?;
 
     // A station's records are scoped to its habit, not to this document's body, so a filter on the

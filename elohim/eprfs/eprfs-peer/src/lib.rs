@@ -67,6 +67,7 @@ mod proof;
 mod rules;
 mod serve_decision;
 mod serves;
+mod shape;
 mod steward_scope;
 mod tier;
 
@@ -86,15 +87,16 @@ pub use blob_mount::{
 /// The byte buffer artifacts are put with, so a consumer needs no bytes dependency of its own.
 pub use bytes::Bytes;
 pub use channel::{
-    channel_tier_id, project_channel, project_channel_with_nacks, ChannelStore, ChannelTree,
-    CHANNEL_EVENTS, CHANNEL_NACKS, RETAINED_ROOTS,
+    channel_tier_id, project_channel, project_channel_with, project_channel_with_nacks,
+    BindingSlot, ChannelStore, ChannelTree, CHANNEL_BINDING, CHANNEL_EVENTS, CHANNEL_NACKS,
+    MAX_BINDING_BYTES, RETAINED_ROOTS,
 };
 pub use connections::{ConnectionBook, NOT_ADMITTED, RECOVERY_RESET};
 pub use daemon::{
-    DeviceRecoveryStatus, FoldStats, PeerConfig, PeerDaemon, PeerRecoveryStatus, ProbeStatus,
-    ProjectionRetry, RetryBackoff, FOLD_DEADLINE, PROJECTION_RETRY_FIRST, PROJECTION_RETRY_MAX,
-    RECOVERY_STATUS_FILE, REJOIN_RETRY_FIRST, REJOIN_RETRY_MAX, STREAM_RETRY_FIRST,
-    STREAM_RETRY_MAX, TICK,
+    BindingHooks, BindingSeen, BindingSink, DeviceRecoveryStatus, FoldStats, PeerConfig,
+    PeerDaemon, PeerRecoveryStatus, ProbeStatus, ProjectionRetry, RetryBackoff, FOLD_DEADLINE,
+    PROJECTION_RETRY_FIRST, PROJECTION_RETRY_MAX, RECOVERY_STATUS_FILE, REJOIN_RETRY_FIRST,
+    REJOIN_RETRY_MAX, STREAM_RETRY_FIRST, STREAM_RETRY_MAX, TICK,
 };
 pub use endpoint::{bind, bind_on, peer_from_arg, relay_from_env, relay_from_value, RELAY_ENV};
 pub use error::PeerError;
@@ -144,6 +146,7 @@ pub use serve_decision::{
     GATE_REACH_SLOT, GATE_ROW_SLOT, LADDER_UNBUILT, REACH_LEVELS, REACH_SLOT,
 };
 pub use serves::{ArtifactServeList, CARRIER_AUDIENCE_PREFIX, STEWARD_AUDIENCE};
+pub use shape::{is_shaped_only, ShapeRegistry, ShapeValidator, SHAPED_ONLY};
 pub use steward_scope::{
     Settlement, StewardScope, DEFAULT_CONFIRM_WAIT_S, DEFAULT_FENCE_MARGIN_S, DEFAULT_MAX_SKEW_S,
 };

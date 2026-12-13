@@ -117,7 +117,11 @@ fn recorded(out: &Output) -> serde_json::Value {
 fn repo_allow_list() -> CrossingAllowList {
     let policy =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../genesis/agentic/pool-policy.json");
-    CrossingAllowList::from_policy_file(&policy).unwrap()
+    CrossingAllowList::from_policy_file(
+        &policy,
+        &elohim_epr_cli::flow::station_crossing::shape_registry(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -387,9 +391,12 @@ fn a_private_put_warns_unless_the_serving_daemon_is_confirmed_to_gate_reach() {
     let digest_of = |text: &str| {
         let other = f.a.root().join("other-policy.json");
         std::fs::write(&other, text).unwrap();
-        eprfs_peer::Rules::from_policy_file(&other)
-            .unwrap()
-            .digest()
+        eprfs_peer::Rules::from_policy_file(
+            &other,
+            &elohim_epr_cli::flow::station_crossing::shape_registry(),
+        )
+        .unwrap()
+        .digest()
     };
     let record = |digest: eprfs_peer::RulesDigest| {
         let mut table = eprfs_peer::HeadTable::load(&peer_dir).unwrap();
@@ -408,9 +415,12 @@ fn a_private_put_warns_unless_the_serving_daemon_is_confirmed_to_gate_reach() {
     assert!(text(&out).contains(WARNING), "{}", text(&out));
     // One that loaded exactly this binary's digest of it is confirmed: no warning.
     record(
-        eprfs_peer::Rules::from_policy_file(&policy)
-            .unwrap()
-            .digest(),
+        eprfs_peer::Rules::from_policy_file(
+            &policy,
+            &elohim_epr_cli::flow::station_crossing::shape_registry(),
+        )
+        .unwrap()
+        .digest(),
     );
     let out = f.put_with(&[], &[]);
     assert_eq!(recorded(&out)["reach"], "private");

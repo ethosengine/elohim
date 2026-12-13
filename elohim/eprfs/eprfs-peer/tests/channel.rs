@@ -73,7 +73,8 @@ async fn served_berth_store_keeps_process_grants_local() {
         }
     }
 
-    let allow = CrossingAllowList::from_policy(&policy()).expect("policy");
+    let allow = CrossingAllowList::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none())
+        .expect("policy");
     let tree = project_channel(&checkout.store(), &allow).expect("projects");
     let store = ChannelStore::default();
     store.install(&tree);
@@ -115,7 +116,8 @@ async fn channel_tree_holds_only_allowed_kinds() {
     doubled.classified_as.push(format!("measure:{MEASURE}"));
     let doubled = checkout.append(doubled);
 
-    let allow = CrossingAllowList::from_policy(&policy()).expect("policy");
+    let allow = CrossingAllowList::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none())
+        .expect("policy");
     let tree = project_channel(&checkout.store(), &allow).expect("projects");
     assert_eq!(tree.events(), 3);
 
@@ -163,7 +165,11 @@ async fn an_empty_allow_list_projects_an_empty_channel() {
     let checkout = Checkout::new();
     checkout.append(berth_event("claim", "cargo", "s1", "1.0"));
     // Default deny: a policy with no `berth.channel.crosses` lets nothing cross.
-    let allow = CrossingAllowList::from_policy(&serde_json::json!({"berth": {}})).expect("policy");
+    let allow = CrossingAllowList::from_policy(
+        &serde_json::json!({"berth": {}}),
+        &eprfs_peer::ShapeRegistry::none(),
+    )
+    .expect("policy");
     let tree = project_channel(&checkout.store(), &allow).expect("projects");
     assert_eq!(tree.events(), 0);
     let store = ChannelStore::default();
@@ -183,7 +189,8 @@ async fn an_empty_allow_list_projects_an_empty_channel() {
 #[tokio::test]
 async fn nack_leaves_are_additive_and_move_only_with_the_set() {
     let checkout = Checkout::new();
-    let allow = CrossingAllowList::from_policy(&policy()).expect("policy");
+    let allow = CrossingAllowList::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none())
+        .expect("policy");
     let device = "did:key:zAuthor";
     let nack = NackLeaf {
         refused: vec!["bafy-refused".into()],
@@ -239,7 +246,7 @@ fn a_malformed_crossing_list_is_refused_not_widened() {
     ] {
         assert!(
             matches!(
-                CrossingAllowList::from_policy(&bad),
+                CrossingAllowList::from_policy(&bad, &eprfs_peer::ShapeRegistry::none()),
                 Err(PeerError::Policy { .. })
             ),
             "{bad}"
@@ -250,7 +257,8 @@ fn a_malformed_crossing_list_is_refused_not_widened() {
 #[tokio::test]
 async fn the_store_keeps_a_bounded_number_of_roots() {
     let checkout = Checkout::new();
-    let allow = CrossingAllowList::from_policy(&policy()).expect("policy");
+    let allow = CrossingAllowList::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none())
+        .expect("policy");
     let store = ChannelStore::new(2);
     let mut roots = Vec::new();
     for i in 0..3 {

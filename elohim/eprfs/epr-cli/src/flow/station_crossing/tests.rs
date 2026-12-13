@@ -1,0 +1,736 @@
+//! Station records cross (design 2026-12-13 §3–§8, §10): the closed schema, the envelope filter,
+//! the one repair pass with its incarnation and backfill, the serve statement and its cache, and
+//! how a receiver reads crossed chains. Every store here is a scratch repository.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::Command;
+
+use cid::Cid;
+use elohim_epr_rea::{
+    AgentRef, Commitment, CommitmentState, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb,
+    ResourceSpec, SidecarFlowStore,
+};
+
+use super::*;
+use crate::device_key::DeviceKey;
+
+const REPO: &str = "repo:ethosengine/elohim";
+
+/// A scratch checkout: a repository declaration, one commit, and an empty flow store.
+fn checkout() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(dir.path().join(".epr-meta")).unwrap();
+    std::fs::write(
+        dir.path().join(".epr-meta/repository.yaml"),
+        format!("version: 1\nagent: {REPO}\n"),
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(dir.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .status()
+            .expect("git");
+        assert!(status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "fixture"]);
+    dir
+}
+
+/// A scratch checkout whose store was incarnated before any station record.
+fn incarnated() -> tempfile::TempDir {
+    let dir = checkout();
+    let done = repair(dir.path(), Mode::Write, &[]);
+    assert!(done.incarnated);
+    dir
+}
+
+fn scope() -> Cid {
+    atom_cid(&"repo-scope".to_string()).unwrap()
+}
+
+fn claim(address: &str, at: &str, supersedes: Option<&Cid>) -> FlowRecord {
+    let (habit, name) = address.rsplit_once('/').unwrap();
+    let (intent, _) = intent_for(habit, name).unwrap();
+    let mut classified_as = vec!["gap:claimed".to_string(), address.to_string()];
+    if let Some(old) = supersedes {
+        classified_as.push(format!("supersedes:{old}"));
+    }
+    FlowRecord::Commitment(Commitment {
+        action: ReaVerb::Produce,
+        provider: AgentRef("agent:implementer@test".into()),
+        receiver: AgentRef(REPO.into()),
+        resource_spec: ResourceSpec {
+            classified_as,
+            quantity: None,
+        },
+        in_scope_of: scope(),
+        valid_from: Some(at.to_string()),
+        valid_until: None,
+        state: CommitmentState::Active,
+        satisfies: vec![intent],
+        bound: None,
+    })
+}
+
+fn note(tag: &str, on: &Cid, slots: &[String], at: &str) -> FlowRecord {
+    let mut classified_as = vec![tag.to_string(), on.to_string()];
+    classified_as.extend(slots.iter().cloned());
+    FlowRecord::Event(FlowEvent {
+        action: ReaVerb::Cite,
+        provider: AgentRef("agent:reviewer@test".into()),
+        receiver: AgentRef(REPO.into()),
+        resource: *on,
+        quantity: Magnitude::Count {
+            value: 1.0,
+            unit: "run-note".into(),
+        },
+        process: None,
+        in_scope_of: scope(),
+        fulfills: Vec::new(),
+        satisfies: Vec::new(),
+        occurred_at: at.to_string(),
+        classified_as,
+    })
+}
+
+fn fulfil(commitment: &Cid, at: &str) -> FlowRecord {
+    FlowRecord::Event(FlowEvent {
+        action: ReaVerb::Produce,
+        provider: AgentRef("agent:implementer@test".into()),
+        receiver: AgentRef(REPO.into()),
+        resource: atom_cid(&format!("report body {at}")).unwrap(),
+        quantity: Magnitude::Count {
+            value: 1.0,
+            unit: "report".into(),
+        },
+        process: None,
+        in_scope_of: scope(),
+        fulfills: vec![*commitment],
+        satisfies: Vec::new(),
+        occurred_at: at.to_string(),
+        classified_as: vec!["run:fulfillment".into()],
+    })
+}
+
+fn append(root: &Path, record: FlowRecord) -> Cid {
+    SidecarFlowStore::open(root)
+        .unwrap()
+        .append(record)
+        .unwrap()
+}
+
+fn records(root: &Path) -> Vec<(Cid, FlowRecord)> {
+    SidecarFlowStore::open(root).unwrap().records().unwrap()
+}
+
+fn repair(root: &Path, mode: Mode, declared: &[&str]) -> Repair {
+    let declared: BTreeSet<String> = declared.iter().map(|s| s.to_string()).collect();
+    ensure_crossings(
+        root,
+        "did:key:z6MkDeviceB",
+        mode,
+        &mut |_| Ok(declared.clone()),
+        || [7u8; 16],
+    )
+    .expect("repair")
+}
+
+/// The five kinds on station `h/a`: a claim, its fulfilment, a verdict, an appointment and an
+/// acceptance with `verdict`.
+fn five_kinds(root: &Path, verdict: &str) -> Cid {
+    let c = append(root, claim("h/a", "2026-12-13T10:00:00Z", None));
+    let f = append(root, fulfil(&c, "2026-12-13T10:01:00Z"));
+    let review = append(
+        root,
+        note(
+            "run:verdict",
+            &c,
+            &["verdict:approved".into(), "reason:looks right".into()],
+            "2026-12-13T10:02:00Z",
+        ),
+    );
+    append(
+        root,
+        note(
+            "run:ruling",
+            &c,
+            &["appoint:bafyreiactor".into()],
+            "2026-12-13T10:03:00Z",
+        ),
+    );
+    append(
+        root,
+        note(
+            "run:verdict",
+            &c,
+            &[
+                "purpose:acceptance".into(),
+                format!("verdict:{verdict}"),
+                format!("review:{review}"),
+                format!("fulfillment:{f}"),
+            ],
+            "2026-12-13T10:04:00Z",
+        ),
+    );
+    c
+}
+
+fn envelopes(root: &Path) -> Vec<(Cid, FlowEvent)> {
+    records(root)
+        .into_iter()
+        .filter_map(|(cid, record)| match record {
+            FlowRecord::Event(e) if e.classified_as.first().map(String::as_str) == Some(TAG) => {
+                Some((cid, e))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// B's envelopes as A's fold appends them: a `via:` slot, the same CIDs inside.
+fn folded(root: &Path, device: &str) -> Vec<(Cid, FlowRecord)> {
+    envelopes(root)
+        .into_iter()
+        .map(|(_, mut e)| {
+            e.classified_as.push(format!("via:{device}"));
+            let record = FlowRecord::Event(e);
+            (record.cid().unwrap(), record)
+        })
+        .collect()
+}
+
+// --- the closed schema --------------------------------------------------------------------------
+
+#[test]
+fn every_derived_envelope_holds_the_closed_schema() {
+    let b = incarnated();
+    five_kinds(b.path(), "approved");
+    let done = repair(b.path(), Mode::Write, &[]);
+    assert_eq!(done.appended, 5, "{done:?}");
+    let kinds: Vec<String> = envelopes(b.path())
+        .iter()
+        .map(|(_, e)| {
+            validate(e).expect("valid");
+            slot(&e.classified_as, "reason:").unwrap().to_string()
+        })
+        .collect();
+    assert_eq!(kinds, KINDS);
+}
+
+#[test]
+fn the_validator_refuses_every_departure_from_the_schema() {
+    let b = incarnated();
+    five_kinds(b.path(), "approved");
+    repair(b.path(), Mode::Write, &[]);
+    let (_, good) = envelopes(b.path()).remove(1);
+    let mut cases: Vec<(&str, FlowEvent)> = Vec::new();
+    let mut linked = good.clone();
+    linked.fulfills.push(scope());
+    cases.push(("fulfills", linked));
+    let mut extra = good.clone();
+    extra.classified_as.push("note:extra".into());
+    cases.push(("extra slot", extra));
+    let mut twice = good.clone();
+    let record = twice
+        .classified_as
+        .iter()
+        .find(|s| s.starts_with("record:"))
+        .cloned()
+        .unwrap();
+    twice.classified_as.push(record);
+    cases.push(("duplicated slot", twice));
+    let mut missing = good.clone();
+    missing.classified_as.retain(|s| !s.starts_with("record:"));
+    cases.push(("missing record", missing));
+    let mut resource = good.clone();
+    resource.resource = scope();
+    cases.push(("resource is not record", resource));
+    let mut big = good.clone();
+    big.classified_as.push(format!("prose:{}", "x".repeat(399)));
+    big.provider = AgentRef("p".repeat(1800));
+    cases.push(("over 2 KiB", big));
+    let mut off = good.clone();
+    for s in &mut off.classified_as {
+        if s.starts_with("reason:") {
+            *s = "reason:ruling".into();
+        }
+    }
+    cases.push(("kind off the list", off));
+    for (why, event) in cases {
+        assert!(validate(&event).is_err(), "{why} admitted");
+    }
+    validate(&good).expect("the original passes");
+}
+
+#[test]
+fn a_station_record_measure_note_is_reserved() {
+    let mut event = FlowEvent {
+        classified_as: vec![
+            "run:observation".into(),
+            ".".into(),
+            format!("measure:{MEASURE}"),
+        ],
+        ..match fulfil(&scope(), "t") {
+            FlowRecord::Event(e) => e,
+            _ => unreachable!(),
+        }
+    };
+    assert!(is_crossing_envelope(&event));
+    event.classified_as[2] = "measure:other@1".into();
+    assert!(!is_crossing_envelope(&event));
+}
+
+// --- the envelope filter ------------------------------------------------------------------------
+
+#[test]
+fn envelopes_and_the_incarnation_are_not_local_records() {
+    let b = incarnated();
+    five_kinds(b.path(), "approved");
+    let before: Vec<Cid> = local_records(records(b.path()))
+        .iter()
+        .map(|(cid, _)| *cid)
+        .collect();
+    assert_eq!(
+        before.len(),
+        5,
+        "the incarnation record is not a local record"
+    );
+    repair(b.path(), Mode::Write, &[]);
+    let after = local_records(records(b.path()));
+    assert_eq!(
+        after.iter().map(|(cid, _)| *cid).collect::<Vec<_>>(),
+        before,
+        "the local ledger reads exactly as it did without envelopes"
+    );
+    let mut with_folded = records(b.path());
+    with_folded.extend(folded(b.path(), "did:key:z6MkOther"));
+    assert_eq!(local_records(with_folded).len(), before.len());
+}
+
+// --- the repair pass ----------------------------------------------------------------------------
+
+#[test]
+fn the_repair_pass_is_idempotent_and_derives_identical_bytes() {
+    let b = incarnated();
+    five_kinds(b.path(), "approved");
+    let first = repair(b.path(), Mode::Write, &[]);
+    assert_eq!(first.appended, 5);
+    let bytes = std::fs::read(b.path().join(".eprfs/status/flows.jsonl")).unwrap();
+    let again = repair(b.path(), Mode::Write, &[]);
+    assert_eq!((again.appended, again.crossed, again.missing), (0, 5, 0));
+    assert!(!again.incarnated);
+    assert_eq!(
+        bytes,
+        std::fs::read(b.path().join(".eprfs/status/flows.jsonl")).unwrap()
+    );
+}
+
+#[test]
+fn a_check_writes_nothing_and_counts_what_is_missing() {
+    let b = checkout();
+    assert_eq!(repair(b.path(), Mode::Check, &[]), Repair::default());
+    assert!(!b.path().join(".eprfs/status/flows.jsonl").exists());
+    repair(b.path(), Mode::Write, &[]);
+    five_kinds(b.path(), "approved");
+    repair(b.path(), Mode::Write, &[]);
+    let c = append(b.path(), claim("h/b", "2026-12-13T11:00:00Z", None));
+    append(b.path(), fulfil(&c, "2026-12-13T11:01:00Z"));
+    let log = b.path().join(".eprfs/status/flows.jsonl");
+    let bytes = std::fs::read(&log).unwrap();
+    let check = repair(b.path(), Mode::Check, &[]);
+    assert_eq!((check.missing, check.appended), (2, 0));
+    assert_eq!(bytes, std::fs::read(&log).unwrap());
+    let written = repair(b.path(), Mode::Write, &[]);
+    assert_eq!(written.appended, 2);
+}
+
+#[test]
+fn a_record_without_its_event_is_repaired_and_the_chain_holds() {
+    let b = incarnated();
+    let c = append(b.path(), claim("h/a", "2026-12-13T10:00:00Z", None));
+    repair(b.path(), Mode::Write, &[]);
+    // A verb crashed after its record: the next pass appends the event, after `c`'s.
+    let f = append(b.path(), fulfil(&c, "2026-12-13T10:01:00Z"));
+    let done = repair(b.path(), Mode::Write, &[]);
+    assert_eq!(done.appended, 1);
+    let events = envelopes(b.path());
+    let (claim_event, _) = &events[0];
+    let (_, fulfil_event) = &events[1];
+    assert_eq!(
+        slot(&fulfil_event.classified_as, "record:"),
+        Some(f.to_string().as_str())
+    );
+    assert_eq!(
+        slot(&fulfil_event.classified_as, "prev:"),
+        Some(claim_event.to_string().as_str())
+    );
+}
+
+#[test]
+fn the_incarnation_pass_backfills_only_what_its_commit_declares() {
+    let b = checkout();
+    // Before the incarnation: one station declared at the commit, one declared later.
+    let declared = append(b.path(), claim("h/a", "2026-12-13T09:00:00Z", None));
+    let later = append(b.path(), claim("h/later", "2026-12-13T09:01:00Z", None));
+    let first = repair(b.path(), Mode::Write, &["h/a"]);
+    assert!(first.incarnated);
+    assert_eq!((first.backfill, first.appended), (1, 1));
+    // After it, a fulfilment of the local-only claim crosses, rooted at itself.
+    append(b.path(), fulfil(&later, "2026-12-13T10:00:00Z"));
+    let second = repair(b.path(), Mode::Write, &["h/a"]);
+    assert_eq!(second.appended, 1);
+    let carried: Vec<String> = envelopes(b.path())
+        .iter()
+        .filter_map(|(_, e)| slot(&e.classified_as, "record:").map(str::to_string))
+        .collect();
+    assert!(carried.contains(&declared.to_string()));
+    assert!(!carried.contains(&later.to_string()));
+    let incarnation = first.incarnation.unwrap();
+    assert!(envelopes(b.path())
+        .iter()
+        .all(|(_, e)| slot(&e.classified_as, "store:") == Some(incarnation.as_str())));
+    assert!(has_crossings(&records(b.path())));
+}
+
+#[test]
+fn an_interrupted_incarnation_pass_repaired_picks_the_same_backfill() {
+    let b = checkout();
+    append(b.path(), claim("h/a", "2026-12-13T09:00:00Z", None));
+    append(b.path(), claim("h/b", "2026-12-13T09:01:00Z", None));
+    // The incarnation record was written, and the process died before its backfill.
+    let event = incarnation_event(
+        "did:key:z6MkDeviceB",
+        AgentRef(REPO.into()),
+        scope(),
+        "2026-12-13T09:30:00Z",
+        "commit-a",
+        [1u8; 16],
+    )
+    .unwrap();
+    append(b.path(), FlowRecord::Event(event));
+    let mut asked = Vec::new();
+    let done = ensure_crossings(
+        b.path(),
+        "did:key:z6MkDeviceB",
+        Mode::Write,
+        &mut |commit| {
+            asked.push(commit.to_string());
+            Ok(["h/a".to_string()].into())
+        },
+        || unreachable!("no second incarnation"),
+    )
+    .unwrap();
+    assert_eq!(
+        asked,
+        vec!["commit-a"],
+        "judged against the recorded commit"
+    );
+    assert_eq!(
+        (done.backfill, done.appended, done.incarnated),
+        (1, 1, false)
+    );
+}
+
+#[test]
+fn two_fresh_stores_with_the_same_first_record_have_distinct_incarnations() {
+    let (one, two) = (checkout(), checkout());
+    for b in [&one, &two] {
+        append(b.path(), claim("h/a", "2026-12-13T09:00:00Z", None));
+    }
+    let a = ensure_crossings(
+        one.path(),
+        "d",
+        Mode::Write,
+        &mut |_| Ok(BTreeSet::new()),
+        || [1; 16],
+    )
+    .unwrap();
+    let b = ensure_crossings(
+        two.path(),
+        "d",
+        Mode::Write,
+        &mut |_| Ok(BTreeSet::new()),
+        || [2; 16],
+    )
+    .unwrap();
+    assert_ne!(a.incarnation, b.incarnation);
+}
+
+// --- the statement and its cache ----------------------------------------------------------------
+
+fn device_key(dir: &Path, name: &str) -> DeviceKey {
+    let keys = dir.join("keys");
+    std::fs::create_dir_all(&keys).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    DeviceKey::load_or_generate(&keys.join(name)).expect("device key")
+}
+
+fn statement(key: &DeviceKey, repository: &str, stores: Vec<String>) -> SignedStatement {
+    Statement {
+        version: STATEMENT_VERSION.into(),
+        device: key.did_key(),
+        chain_root: "did:key:root".into(),
+        repository: repository.into(),
+        stores,
+    }
+    .sign(|message| key.sign(message))
+}
+
+#[test]
+fn the_cache_takes_only_a_verified_statement_from_a_higher_seq() {
+    let a = checkout();
+    let key = device_key(a.path(), "b");
+    let other = device_key(a.path(), "c");
+    let did = key.did_key();
+    let newer = statement(&key, REPO, vec!["s1".into(), "s2".into()]);
+    assert!(cache_statement(a.path(), &did, 5, "r5", &newer.to_bytes(), None).unwrap());
+    // A replayed or lower head never replaces it, even with a statement that verifies.
+    let older = statement(&key, REPO, vec!["s1".into()]);
+    assert!(!cache_statement(a.path(), &did, 5, "r5", &older.to_bytes(), None).unwrap());
+    assert!(!cache_statement(a.path(), &did, 4, "r4", &older.to_bytes(), None).unwrap());
+    assert_eq!(
+        BindingCache::load(a.path()).devices[&did].statement,
+        newer,
+        "the newer list stands"
+    );
+    // A statement signed under another key does not verify for this device.
+    let forged = statement(&other, REPO, vec!["s9".into()]);
+    let mut forged_for_b = forged.clone();
+    forged_for_b.statement.device = did.clone();
+    assert!(cache_statement(a.path(), &did, 9, "r9", &forged_for_b.to_bytes(), None).is_err());
+}
+
+// --- how a receiver reads -----------------------------------------------------------------------
+
+struct Read {
+    lines: Vec<String>,
+    claimed: bool,
+    bound: bool,
+}
+
+fn read(records: &[(Cid, FlowRecord)], cache: &BindingCache, admitted: bool) -> Vec<Read> {
+    let declared: BTreeSet<String> = ["h/a".to_string(), "h/b".to_string()].into();
+    readings_with(records, &declared, cache, &|_| admitted, Some(REPO))
+        .into_iter()
+        .map(|r| Read {
+            lines: r.lines,
+            claimed: r.claimed,
+            bound: r.bound,
+        })
+        .collect()
+}
+
+/// B's store with `build` run on it, repaired; A's view of it with B's statement cached.
+fn crossed(build: impl FnOnce(&Path)) -> (Vec<(Cid, FlowRecord)>, BindingCache, String) {
+    let b = incarnated();
+    build(b.path());
+    let done = repair(b.path(), Mode::Write, &[]);
+    let key = device_key(b.path(), "b");
+    let did = key.did_key();
+    let a = checkout();
+    let signed = statement(&key, REPO, vec![done.incarnation.unwrap()]);
+    cache_statement(a.path(), &did, 1, "r1", &signed.to_bytes(), None).unwrap();
+    (folded(b.path(), &did), BindingCache::load(a.path()), did)
+}
+
+#[test]
+fn a_bound_chain_reads_each_kind_and_counts_nothing() {
+    let (records, cache, did) = crossed(|b| {
+        five_kinds(b, "approved");
+    });
+    let device = short_device(&did);
+    let readings = read(&records, &cache, true);
+    assert_eq!(readings.len(), 1);
+    let reading = &readings[0];
+    assert!(reading.bound);
+    assert!(!reading.claimed, "a fulfilled claim is not standing");
+    assert_eq!(
+        reading.lines,
+        vec![
+            format!("fulfilled on {device}"),
+            format!("reviewed on {device}: approved"),
+            format!("appointed on {device}"),
+            format!("accepted on {device}"),
+        ]
+    );
+}
+
+#[test]
+fn a_standing_claim_reads_claimed_on_and_is_not_actionable() {
+    let (records, cache, did) = crossed(|b| {
+        append(b, claim("h/a", "2026-12-13T10:00:00Z", None));
+    });
+    let readings = readings_with(
+        &records,
+        &["h/a".to_string()].into(),
+        &cache,
+        &|_| true,
+        Some(REPO),
+    );
+    assert_eq!(
+        readings[0].lines,
+        vec![format!("claimed on {}", short_device(&did))]
+    );
+    assert_eq!(
+        claimed_elsewhere(&readings).get("h/a"),
+        Some(&short_device(&did))
+    );
+}
+
+#[test]
+fn changes_requested_reads_refused_and_a_superseded_acceptance_is_history() {
+    let (records, cache, did) = crossed(|b| {
+        let c = five_kinds(b, "changes-requested");
+        let previous = records(b)
+            .iter()
+            .rev()
+            .find_map(|(cid, r)| match r {
+                FlowRecord::Event(e) if slot(&e.classified_as, "purpose:").is_some() => Some(*cid),
+                _ => None,
+            })
+            .unwrap();
+        let review = records(b)
+            .iter()
+            .find_map(|(cid, r)| match r {
+                FlowRecord::Event(e)
+                    if e.classified_as[0] == "run:verdict"
+                        && slot(&e.classified_as, "purpose:").is_none() =>
+                {
+                    Some(*cid)
+                }
+                _ => None,
+            })
+            .unwrap();
+        append(
+            b,
+            note(
+                "run:verdict",
+                &c,
+                &[
+                    "purpose:acceptance".into(),
+                    "verdict:approved".into(),
+                    format!("review:{review}"),
+                    format!("supersedes:{previous}"),
+                ],
+                "2026-12-13T10:05:00Z",
+            ),
+        );
+    });
+    let device = short_device(&did);
+    let lines = &read(&records, &cache, true)[0].lines;
+    assert!(
+        lines.contains(&format!("accepted on {device}")),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&format!("history on {device}: 1 superseded acceptance(s)")),
+        "{lines:?}"
+    );
+    let (records, cache, did) = crossed(|b| {
+        five_kinds(b, "changes-requested");
+    });
+    let lines = &read(&records, &cache, true)[0].lines;
+    assert!(lines.contains(&format!(
+        "acceptance refused on {}: changes requested",
+        short_device(&did)
+    )));
+}
+
+#[test]
+fn unbound_records_only_inform() {
+    let (records, cache, _) = crossed(|b| {
+        append(b, claim("h/a", "2026-12-13T10:00:00Z", None));
+    });
+    // Not admitted now: a contested or revoked device's folded records stop binding.
+    let readings = read(&records, &cache, false);
+    assert!(!readings[0].bound && !readings[0].claimed);
+    assert!(readings[0].lines[0].starts_with("crossed, not bound"));
+    // No statement at all.
+    let readings = read(&records, &BindingCache::default(), true);
+    assert!(!readings[0].claimed);
+    // A statement naming another repository, or not listing the store.
+    for (repository, stores) in [("repo:other/elsewhere", None), (REPO, Some(vec![]))] {
+        let mut changed = cache.clone();
+        let held = changed.devices.values_mut().next().unwrap();
+        held.statement.statement.repository = repository.into();
+        if let Some(stores) = stores {
+            held.statement.statement.stores = stores;
+        }
+        let readings = read(&records, &changed, true);
+        assert!(!readings[0].claimed && !readings[0].bound, "{repository}");
+    }
+}
+
+#[test]
+fn an_undeclared_station_reads_not_declared_here() {
+    let (records, cache, _) = crossed(|b| {
+        append(b, claim("h/elsewhere", "2026-12-13T10:00:00Z", None));
+    });
+    let readings = read(&records, &cache, true);
+    assert!(readings[0].lines[0].starts_with("not declared here"));
+    assert!(!readings[0].claimed);
+}
+
+#[test]
+fn a_gap_holds_the_prefix_and_a_fork_reads_contested() {
+    let (mut records, cache, did) = crossed(|b| {
+        let c = append(b, claim("h/a", "2026-12-13T10:00:00Z", None));
+        append(b, fulfil(&c, "2026-12-13T10:01:00Z"));
+        append(
+            b,
+            note(
+                "run:verdict",
+                &c,
+                &["verdict:approved".into()],
+                "2026-12-13T10:02:00Z",
+            ),
+        );
+    });
+    let device = short_device(&did);
+    // Reversed delivery reads the same state.
+    let mut reversed = records.clone();
+    reversed.reverse();
+    assert_eq!(
+        read(&reversed, &cache, true)[0].lines,
+        read(&records, &cache, true)[0].lines
+    );
+    // A partial fold: the fulfilment has not arrived; the verdict waits past the gap.
+    let partial: Vec<_> = records
+        .iter()
+        .filter(|(_, r)| match r {
+            FlowRecord::Event(e) => slot(&e.classified_as, "reason:") != Some("fulfil"),
+            _ => true,
+        })
+        .cloned()
+        .collect();
+    let lines = &read(&partial, &cache, true)[0].lines;
+    assert_eq!(
+        lines,
+        &vec![
+            format!("claimed on {device}"),
+            format!("pending from {device}: 1"),
+        ]
+    );
+    // A fork a later fold reveals: a second event naming the same `prev:`.
+    let (_, FlowRecord::Event(second)) = &records[1] else {
+        panic!("an event")
+    };
+    let mut fork = second.clone();
+    fork.occurred_at = "2026-12-13T12:00:00Z".into();
+    let record = FlowRecord::Event(fork);
+    records.push((record.cid().unwrap(), record));
+    let readings = read(&records, &cache, true);
+    assert_eq!(readings[0].lines, vec![format!("contested on {device}")]);
+    assert!(!readings[0].claimed, "a fork withdraws what it had shown");
+}

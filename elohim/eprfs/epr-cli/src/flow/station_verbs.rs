@@ -1269,7 +1269,8 @@ pub fn seal(
         .iter()
         .filter(|s| habits.contains(&s.habit) && s.declaration.is_some())
         .collect();
-    let records = SidecarFlowStore::open(ledger_root)?.records()?;
+    let records =
+        super::station_crossing::local_records(SidecarFlowStore::open(ledger_root)?.records()?);
     let mut out = SealOutcome {
         plan: plan.to_string(),
         rows: Vec::new(),

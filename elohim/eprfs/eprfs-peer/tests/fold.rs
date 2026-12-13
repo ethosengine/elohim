@@ -515,7 +515,7 @@ fn raw_channel(events: Vec<(Cid, Vec<u8>)>) -> (BlobCid, RawTreeStore) {
 }
 
 fn allow() -> CrossingAllowList {
-    CrossingAllowList::from_policy(&policy()).expect("policy")
+    CrossingAllowList::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none()).expect("policy")
 }
 
 #[test]
@@ -543,7 +543,9 @@ fn receiver_crossing_drops_count_distinct_unadmitted_events_only() {
         (1, 1, 1)
     );
 
-    let rules_digest = Rules::from_policy(&policy()).expect("rules").digest();
+    let rules_digest = Rules::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none())
+        .expect("rules")
+        .digest();
     let mut channel = Channel::new("did:key:zReceiver".into(), HeadTable::default());
     assert!(channel.nack(
         rules_digest.as_str(),
@@ -1618,8 +1620,11 @@ async fn a_fold_refuses_kinds_off_its_own_allow_list() {
     b.checkout
         .append(berth_event("refuse", "cargo", "sb", "2.0"));
     // B serves with a looser list than A folds with.
-    let loose = CrossingAllowList::from_policy(&serde_json::json!({"berth": {"channel": {
-        "crosses": {"dev-berth-events@1": ["claim", "refuse"]}}}}))
+    let loose = CrossingAllowList::from_policy(
+        &serde_json::json!({"berth": {"channel": {
+        "crosses": {"dev-berth-events@1": ["claim", "refuse"]}}}}),
+        &eprfs_peer::ShapeRegistry::none(),
+    )
     .expect("policy");
     let tree = b.project(&loose);
     let (a, connection) = connect_a(&h, &b).await;
@@ -2010,7 +2015,7 @@ async fn a_self_consistent_tree_other_than_the_signed_root_is_refused_and_the_he
         flow_root: checkout.dir.path().to_path_buf(),
         roster: roster.log_path().to_path_buf(),
         state_dir: state.path().to_path_buf(),
-        rules: Rules::from_policy(&policy()).expect("rules"),
+        rules: Rules::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none()).expect("rules"),
         policy: None,
         relay: None,
         listen: None,
@@ -2020,6 +2025,8 @@ async fn a_self_consistent_tree_other_than_the_signed_root_is_refused_and_the_he
         log: Arc::new(|_line: &str| {}),
         payload_store: None,
         install: Default::default(),
+        shapes: eprfs_peer::ShapeRegistry::none(),
+        binding: Default::default(),
     })
     .await
     .expect("A daemon starts");

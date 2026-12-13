@@ -72,7 +72,7 @@ fn config(
         flow_root: side.checkout.dir.path().to_path_buf(),
         roster: side.roster_path(),
         state_dir: side.state.path().to_path_buf(),
-        rules: Rules::from_policy(&policy()).expect("policy"),
+        rules: Rules::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none()).expect("policy"),
         policy: None,
         relay: None,
         listen: Some(listen),
@@ -82,6 +82,8 @@ fn config(
         log: Arc::new(|_line: &str| {}),
         payload_store: None,
         install: Default::default(),
+        shapes: eprfs_peer::ShapeRegistry::none(),
+        binding: Default::default(),
     }
 }
 
@@ -108,6 +110,18 @@ async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
 
 fn load_key(dir: &Path) -> PeerKey {
     PeerKey::load_or_generate(dir).expect("key")
+}
+
+/// Replace `path`'s bytes in one rename, so a reader never sees the file truncated and empty:
+/// a truncate-then-write lets the daemon read an empty policy between the two, which logs a
+/// second reason the test then counts (backlog steward-device-arrival-open-items row 145).
+fn write_atomically(path: &Path, bytes: &[u8]) {
+    let dir = path.parent().expect("the policy file has a directory");
+    let mut staged = tempfile::NamedTempFile::new_in(dir).expect("staged policy");
+    std::io::Write::write_all(&mut staged, bytes).expect("write staged policy");
+    staged
+        .persist(path)
+        .expect("rename the staged policy into place");
 }
 
 #[derive(Debug, Clone)]
@@ -294,7 +308,8 @@ async fn mute_receiver_reachable_tier_probes_resubscribes_and_folds_probe_head()
     let side_a = Side::new(&rows);
     let b_checkout = Checkout::new();
     b_checkout.append(berth_event("claim", "mute-probe", "sb", "1.0"));
-    let allow = CrossingAllowList::from_policy(&policy()).expect("policy");
+    let allow = CrossingAllowList::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none())
+        .expect("policy");
     let tree = eprfs_peer::project_channel(&b_checkout.store(), &allow).expect("B projects");
     let root = tree.root().clone();
     let store = Arc::new(ChannelStore::default());
@@ -389,7 +404,8 @@ async fn forged_and_rolled_back_probe_heads_use_gossip_admission_and_are_counted
     let side_a = Side::new(&rows);
     let b_checkout = Checkout::new();
     b_checkout.append(berth_event("claim", "probe-admission", "sb", "1.0"));
-    let allow = CrossingAllowList::from_policy(&policy()).expect("policy");
+    let allow = CrossingAllowList::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none())
+        .expect("policy");
     let tree = eprfs_peer::project_channel(&b_checkout.store(), &allow).expect("B projects");
     let root = tree.root().clone();
     let store = Arc::new(ChannelStore::default());
@@ -683,7 +699,8 @@ async fn topic_wide_silence_resubscribes_once_per_ten_minutes_when_probe_is_live
     ];
     let side_a = Side::new(&rows);
     let b_checkout = Checkout::new();
-    let allow = CrossingAllowList::from_policy(&policy()).expect("policy");
+    let allow = CrossingAllowList::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none())
+        .expect("policy");
     let tree = eprfs_peer::project_channel(&b_checkout.store(), &allow).expect("B projects");
     let store = Arc::new(ChannelStore::default());
     store.install(&tree);
@@ -760,7 +777,8 @@ async fn lag_after_a_rung_resubscribe_reopens_after_stream_retry_not_silence_win
     ];
     let side_a = Side::new(&rows);
     let b_checkout = Checkout::new();
-    let allow = CrossingAllowList::from_policy(&policy()).expect("policy");
+    let allow = CrossingAllowList::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none())
+        .expect("policy");
     let tree = eprfs_peer::project_channel(&b_checkout.store(), &allow).expect("B projects");
     let store = Arc::new(ChannelStore::default());
     store.install(&tree);
@@ -960,7 +978,8 @@ async fn a_policy_edit_reloads_the_rules_and_a_comment_only_edit_does_not_flap()
         Vec::new(),
         local(free_port()),
     );
-    cfg.rules = Rules::from_policy_file(policy_file.path()).expect("initial rules");
+    cfg.rules = Rules::from_policy_file(policy_file.path(), &eprfs_peer::ShapeRegistry::none())
+        .expect("initial rules");
     cfg.policy = Some(policy_file.path().to_path_buf());
     let captured = logs.clone();
     cfg.log = Arc::new(move |line| captured.lock().expect("logs").push(line.to_string()));
@@ -978,11 +997,10 @@ async fn a_policy_edit_reloads_the_rules_and_a_comment_only_edit_does_not_flap()
         "a longer comment changes the file stamp without changing enforced rules"
     );
     comment_only["berth"]["channel"]["confirm_wait_s"] = serde_json::json!(77);
-    std::fs::write(
+    write_atomically(
         policy_file.path(),
-        serde_json::to_vec_pretty(&comment_only).expect("comment policy JSON"),
-    )
-    .expect("write comment policy");
+        &serde_json::to_vec_pretty(&comment_only).expect("comment policy JSON"),
+    );
     tokio::time::sleep(Duration::from_millis(750)).await;
     let after_comment = side.table();
     assert_eq!(after_comment.rules.expect("rules state").digest, digest_one);
@@ -998,11 +1016,10 @@ async fn a_policy_edit_reloads_the_rules_and_a_comment_only_edit_does_not_flap()
         .as_array_mut()
         .expect("kinds")
         .push(serde_json::json!("refuse"));
-    std::fs::write(
+    write_atomically(
         policy_file.path(),
-        serde_json::to_vec_pretty(&changed).expect("changed policy JSON"),
-    )
-    .expect("write changed policy");
+        &serde_json::to_vec_pretty(&changed).expect("changed policy JSON"),
+    );
     eventually("the semantic policy edit reloads", || {
         side.table()
             .rules
@@ -1017,7 +1034,7 @@ async fn a_policy_edit_reloads_the_rules_and_a_comment_only_edit_does_not_flap()
         .iter()
         .any(|line| line.contains("rules reloaded")));
 
-    std::fs::write(policy_file.path(), "{malformed").expect("write malformed policy");
+    write_atomically(policy_file.path(), b"{malformed");
     eventually("the malformed replacement is pending", || {
         side.table()
             .rules
@@ -1034,11 +1051,10 @@ async fn a_policy_edit_reloads_the_rules_and_a_comment_only_edit_does_not_flap()
             .count(),
         1
     );
-    std::fs::write(
+    write_atomically(
         policy_file.path(),
-        serde_json::to_vec_pretty(&changed).expect("restored policy JSON"),
-    )
-    .expect("restore policy");
+        &serde_json::to_vec_pretty(&changed).expect("restored policy JSON"),
+    );
     eventually("the restored policy clears pending", || {
         side.table()
             .rules
@@ -1100,7 +1116,8 @@ async fn skewed_allow_lists_settle_on_nacks_not_digest() {
         vec![addr(id_b, port_b)],
         local(port_a),
     );
-    cfg_a.rules = Rules::from_policy_file(policy_a.path()).expect("A rules");
+    cfg_a.rules = Rules::from_policy_file(policy_a.path(), &eprfs_peer::ShapeRegistry::none())
+        .expect("A rules");
     cfg_a.policy = Some(policy_a.path().to_path_buf());
     let mut cfg_b = config(
         &b,
@@ -1111,7 +1128,8 @@ async fn skewed_allow_lists_settle_on_nacks_not_digest() {
         vec![addr(id_a, port_a)],
         local(port_b),
     );
-    cfg_b.rules = Rules::from_policy_file(policy_b.path()).expect("B rules");
+    cfg_b.rules = Rules::from_policy_file(policy_b.path(), &eprfs_peer::ShapeRegistry::none())
+        .expect("B rules");
     cfg_b.policy = Some(policy_b.path().to_path_buf());
     let daemon_a = PeerDaemon::start(cfg_a).await.expect("A starts");
     let daemon_b = PeerDaemon::start(cfg_b).await.expect("B starts");
@@ -1401,7 +1419,8 @@ async fn changed_then_unchanged_heads_reuse_the_index_and_skip_idle_fold_work() 
     let side_a = Side::new(&rows);
     let b_checkout = Checkout::new();
     b_checkout.append(berth_event("claim", "dev-integration", "sb", "1.0"));
-    let allow = CrossingAllowList::from_policy(&policy()).expect("policy");
+    let allow = CrossingAllowList::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none())
+        .expect("policy");
     let b_store = Arc::new(eprfs_peer::ChannelStore::default());
     let first = eprfs_peer::project_channel(&b_checkout.store(), &allow).expect("projects");
     b_store.install(&first);
@@ -2180,7 +2199,8 @@ async fn a_started_daemon_serves_its_channel_roots_and_granted_artifact_roots_on
         local(free_port()),
     );
     let port_b = config_b.listen.expect("listen").port();
-    config_b.rules = Rules::from_policy(&serving).expect("serving policy");
+    config_b.rules =
+        Rules::from_policy(&serving, &eprfs_peer::ShapeRegistry::none()).expect("serving policy");
     config_b.payload_store = Some(payload.clone());
     let daemon_b = PeerDaemon::start(config_b).await.expect("B starts");
     eventually("B announces", || side_b.table().own.is_some()).await;
@@ -2429,7 +2449,8 @@ async fn a_contest_during_a_stalled_fold_appends_nothing_and_records_no_head() {
     // opens.
     let c_checkout = Checkout::new();
     c_checkout.append(berth_event("claim", "alpha-fleet", "sc", "1.0"));
-    let allow = CrossingAllowList::from_policy(&policy()).expect("policy");
+    let allow = CrossingAllowList::from_policy(&policy(), &eprfs_peer::ShapeRegistry::none())
+        .expect("policy");
     let tree = eprfs_peer::project_channel(&c_checkout.store(), &allow).expect("projects");
     let store = Arc::new(eprfs_peer::ChannelStore::default());
     store.install(&tree);
@@ -2712,4 +2733,311 @@ async fn a_contested_device_is_disconnected_refused_like_a_stranger_and_counted(
     daemon_a.shutdown().await;
     endpoint_c.close().await;
     endpoint_d.close().await;
+}
+
+/// Two daemons A and B, each with its own policy file: B's admits `gate-verdict@1`, A's does not
+/// until a test edits it. The returned state keeps every temporary directory alive.
+struct Skewed {
+    a: Device,
+    b: Device,
+    side_a: Side,
+    side_b: Side,
+    policy_a: tempfile::NamedTempFile,
+    cfg_a: Option<PeerConfig>,
+    cfg_b: Option<PeerConfig>,
+    keys: (tempfile::TempDir, tempfile::TempDir),
+    port_a: u16,
+    peer_b: iroh::NodeAddr,
+}
+
+fn broad_policy() -> serde_json::Value {
+    serde_json::json!({
+        "berth": {"channel": {"crosses": {
+            "dev-berth-events@1": ["claim", "release"],
+            "gate-verdict@1": ["verdict"]
+        }}}
+    })
+}
+
+fn narrow_policy() -> serde_json::Value {
+    serde_json::json!({
+        "berth": {"channel": {"crosses": {
+            "dev-berth-events@1": ["claim", "release"]
+        }}}
+    })
+}
+
+fn skewed() -> Skewed {
+    let a = device("DeviceA", 1);
+    let b = device("DeviceB", 2);
+    let keys = (
+        tempfile::tempdir().expect("A key dir"),
+        tempfile::tempdir().expect("B key dir"),
+    );
+    let (key_a, key_b) = (load_key(keys.0.path()), load_key(keys.1.path()));
+    let (id_a, id_b) = (key_a.node_id(), key_b.node_id());
+    let rows = vec![
+        genesis(&a),
+        binding(&a, &b),
+        endpoint_row(&a, &a, &key_a),
+        endpoint_row(&a, &b, &key_b),
+    ];
+    let (side_a, side_b) = (Side::new(&rows), Side::new(&rows));
+    let policy_a = tempfile::NamedTempFile::new().expect("A policy");
+    let policy_b = tempfile::NamedTempFile::new().expect("B policy");
+    write_atomically(
+        policy_a.path(),
+        &serde_json::to_vec_pretty(&narrow_policy()).expect("policy JSON"),
+    );
+    write_atomically(
+        policy_b.path(),
+        &serde_json::to_vec_pretty(&broad_policy()).expect("policy JSON"),
+    );
+    let (port_a, port_b) = (free_port(), free_port());
+    let addr = |id, port| {
+        iroh::NodeAddr::new(id).with_direct_addresses([std::net::SocketAddr::V4(local(port))])
+    };
+    let mut cfg_a = config(
+        &a,
+        &a.did,
+        key_a,
+        &side_a,
+        &[&a, &b],
+        vec![addr(id_b, port_b)],
+        local(port_a),
+    );
+    cfg_a.rules = Rules::from_policy_file(policy_a.path(), &eprfs_peer::ShapeRegistry::none())
+        .expect("A rules");
+    cfg_a.policy = Some(policy_a.path().to_path_buf());
+    let mut cfg_b = config(
+        &b,
+        &a.did,
+        key_b,
+        &side_b,
+        &[&a, &b],
+        vec![addr(id_a, port_a)],
+        local(port_b),
+    );
+    cfg_b.rules = Rules::from_policy_file(policy_b.path(), &eprfs_peer::ShapeRegistry::none())
+        .expect("B rules");
+    cfg_b.policy = Some(policy_b.path().to_path_buf());
+    // B's policy file lives as long as B's daemon: keep it with the side.
+    std::mem::forget(policy_b);
+    Skewed {
+        a,
+        b,
+        side_a,
+        side_b,
+        policy_a,
+        cfg_a: Some(cfg_a),
+        cfg_b: Some(cfg_b),
+        keys,
+        port_a,
+        peer_b: addr(id_b, port_b),
+    }
+}
+
+fn folded_via(side: &Side, device: &str) -> Vec<cid::Cid> {
+    side.checkout
+        .events()
+        .into_iter()
+        .filter(|(_, event)| via_device(event) == Some(device))
+        .map(|(cid, _)| cid)
+        .collect()
+}
+
+/// A's daemon refuses B's gate verdict under its narrow rules and records B's head; that head is
+/// folded and its refused leaf is never offered by a diff again. The refused CID sits in A's nack
+/// set for B.
+async fn refused_under_narrow_rules(s: &mut Skewed) -> (PeerDaemon, PeerDaemon, cid::Cid) {
+    let daemon_a = PeerDaemon::start(s.cfg_a.take().expect("A config"))
+        .await
+        .expect("A starts");
+    let daemon_b = PeerDaemon::start(s.cfg_b.take().expect("B config"))
+        .await
+        .expect("B starts");
+    let verdict = s
+        .side_b
+        .checkout
+        .append(event_with("gate-verdict@1", "verdict", Vec::new()));
+    let side_a = &s.side_a;
+    let b_did = s.b.did.clone();
+    eventually("A refuses B's gate verdict", || {
+        side_a
+            .table()
+            .nacks
+            .get(&b_did)
+            .is_some_and(|nack| nack.refused.contains(&verdict.to_string()))
+    })
+    .await;
+    assert!(folded_via(side_a, &b_did).is_empty());
+    (daemon_a, daemon_b, verdict)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_policy_edit_that_admits_a_refused_leaf_relists_once_and_a_comment_edit_does_not() {
+    let mut s = skewed();
+    let (daemon_a, daemon_b, verdict) = refused_under_narrow_rules(&mut s).await;
+    assert_eq!(daemon_a.fold_stats().relists, 0);
+    let digest = s.side_a.table().rules.expect("rules").digest;
+
+    write_atomically(
+        s.policy_a.path(),
+        &serde_json::to_vec_pretty(&broad_policy()).expect("policy JSON"),
+    );
+    eventually("A reloads its broadened rules", || {
+        s.side_a
+            .table()
+            .rules
+            .is_some_and(|state| state.digest != digest)
+    })
+    .await;
+    // B's next head: a diff from the last folded root would offer only this claim.
+    s.side_b
+        .checkout
+        .append(berth_event("claim", "dev-integration", "sb", "2.0"));
+    let b_did = s.b.did.clone();
+    eventually("A's full listing appends the once-refused verdict", || {
+        s.side_a.checkout.events().iter().any(|(_, event)| {
+            via_device(event) == Some(b_did.as_str())
+                && event
+                    .classified_as
+                    .iter()
+                    .any(|slot| slot == "measure:gate-verdict@1")
+        })
+    })
+    .await;
+    eventually("A's nack set for B no longer holds it", || {
+        s.side_a
+            .table()
+            .nacks
+            .get(&b_did)
+            .is_none_or(|nack| !nack.refused.contains(&verdict.to_string()))
+    })
+    .await;
+    let relists = daemon_a.fold_stats().relists;
+    assert_eq!(
+        relists, 1,
+        "one full listing per sibling per change of rules"
+    );
+
+    // A comment-only edit keeps the digest, so the next fold diffs as before.
+    let mut comment = broad_policy();
+    comment["_comment"] = serde_json::json!("words only");
+    write_atomically(
+        s.policy_a.path(),
+        &serde_json::to_vec_pretty(&comment).expect("policy JSON"),
+    );
+    tokio::time::sleep(Duration::from_millis(750)).await;
+    let before = folded_via(&s.side_a, &b_did).len();
+    s.side_b
+        .checkout
+        .append(berth_event("release", "dev-integration", "sb", "3.0"));
+    eventually("A folds B's release", || {
+        folded_via(&s.side_a, &b_did).len() > before
+    })
+    .await;
+    assert_eq!(daemon_a.fold_stats().relists, relists);
+
+    daemon_a.shutdown().await;
+    daemon_b.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_under_rules_that_admit_a_refused_leaf_relists_it() {
+    let mut s = skewed();
+    let (daemon_a, daemon_b, _verdict) = refused_under_narrow_rules(&mut s).await;
+    let restart_key = load_key_again(&s);
+    daemon_a.shutdown().await;
+    write_atomically(
+        s.policy_a.path(),
+        &serde_json::to_vec_pretty(&broad_policy()).expect("policy JSON"),
+    );
+    let mut cfg = restart_key;
+    cfg.rules = Rules::from_policy_file(s.policy_a.path(), &eprfs_peer::ShapeRegistry::none())
+        .expect("A rules");
+    let daemon_a = PeerDaemon::start(cfg).await.expect("A restarts");
+    s.side_b
+        .checkout
+        .append(berth_event("claim", "dev-integration", "sb", "2.0"));
+    let b_did = s.b.did.clone();
+    eventually(
+        "A's first fold after the restart lists the whole channel",
+        || {
+            s.side_a.checkout.events().iter().any(|(_, event)| {
+                via_device(event) == Some(b_did.as_str())
+                    && event
+                        .classified_as
+                        .iter()
+                        .any(|slot| slot == "measure:gate-verdict@1")
+            })
+        },
+    )
+    .await;
+    assert_eq!(daemon_a.fold_stats().relists, 1);
+    daemon_a.shutdown().await;
+    daemon_b.shutdown().await;
+}
+
+/// A's restart configuration: the same key, state, checkout and port.
+fn load_key_again(s: &Skewed) -> PeerConfig {
+    let key = load_key(s.keys.0.path());
+    let mut cfg = config(
+        &s.a,
+        &s.a.did,
+        key,
+        &s.side_a,
+        &[&s.a, &s.b],
+        vec![s.peer_b.clone()],
+        local(s.port_a),
+    );
+    cfg.policy = Some(s.policy_a.path().to_path_buf());
+    cfg
+}
+
+/// What a binding sink saw: the device, the accepted head's seq and the statement bytes.
+type Seen = (String, u64, Vec<u8>);
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_serve_statement_set_after_start_reaches_the_siblings_sink() {
+    let mut s = skewed();
+    let seen: Arc<Mutex<Vec<Seen>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured = seen.clone();
+    let mut cfg_a = s.cfg_a.take().expect("A config");
+    cfg_a.binding.sink = Some(Arc::new(move |binding: &eprfs_peer::BindingSeen<'_>| {
+        captured.lock().expect("seen").push((
+            binding.device.to_string(),
+            binding.seq,
+            binding.bytes.to_vec(),
+        ));
+    }));
+    let slot = Arc::new(eprfs_peer::BindingSlot::default());
+    let mut cfg_b = s.cfg_b.take().expect("B config");
+    cfg_b.binding.own = Some(slot.clone());
+    let daemon_a = PeerDaemon::start(cfg_a).await.expect("A starts");
+    let daemon_b = PeerDaemon::start(cfg_b).await.expect("B starts");
+    s.side_b
+        .checkout
+        .append(berth_event("claim", "dev-integration", "sb", "1.0"));
+    let b_did = s.b.did.clone();
+    eventually("A folds B's claim", || {
+        !folded_via(&s.side_a, &b_did).is_empty()
+    })
+    .await;
+    assert!(
+        seen.lock().expect("seen").is_empty(),
+        "no statement placed yet"
+    );
+
+    // Set after start, with no flow change: the slot alone reprojects B's channel.
+    slot.set(b"signed statement".to_vec()).expect("set");
+    eventually("A's sink receives B's statement", || {
+        seen.lock()
+            .expect("seen")
+            .iter()
+            .any(|(device, _, bytes)| *device == b_did && bytes == b"signed statement")
+    })
+    .await;
+    daemon_a.shutdown().await;
+    daemon_b.shutdown().await;
 }

@@ -166,12 +166,15 @@ fn env<'a>(event: &'a FlowEvent, key: &str) -> Option<&'a str> {
 }
 
 fn landing_allow() -> CrossingAllowList {
-    CrossingAllowList::new([(
-        "dev-landing@1",
-        [
-            "intent", "landed", "withdraw", "dismiss", "misses", "carry", "grant", "carried",
-        ],
-    )])
+    CrossingAllowList::new(
+        [(
+            "dev-landing@1",
+            [
+                "intent", "landed", "withdraw", "dismiss", "misses", "carry", "grant", "carried",
+            ],
+        )],
+        &elohim_epr_cli::flow::station_crossing::shape_registry(),
+    )
 }
 
 #[test]
@@ -908,7 +911,10 @@ fn stale_allow_list_refuses_the_row_and_the_current_one_folds_it() {
         &SidecarFlowStore::open(stale_root.path()).unwrap(),
         "did:key:sibling",
         std::slice::from_ref(&channel),
-        &CrossingAllowList::new([("gate-verdict@1", ["verdict"])]),
+        &CrossingAllowList::new(
+            [("gate-verdict@1", ["verdict"])],
+            &elohim_epr_cli::flow::station_crossing::shape_registry(),
+        ),
     )
     .unwrap();
     assert_eq!(stale.refused, 1);

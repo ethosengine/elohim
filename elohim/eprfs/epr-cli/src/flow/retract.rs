@@ -239,7 +239,7 @@ pub fn retract(
             root.display()
         )));
     }
-    let records = SidecarFlowStore::open(root)?.records()?;
+    let records = super::station_crossing::local_records(SidecarFlowStore::open(root)?.records()?);
 
     // ── Gate 1: the record exists, and it is a DepEdge. ──
     let Some((_, record)) = records.iter().find(|(known, _)| known == &cid) else {

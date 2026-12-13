@@ -1015,7 +1015,7 @@ fn refusal_line(reason: &RefusalReason) -> String {
 /// appended, so this is safe to run against a shared worktree while other work is in flight.
 pub fn stocks(root: &Path, window: &Window, names: &[StockName]) -> FlowResult<StocksOutcome> {
     let store = SidecarFlowStore::open(root)?;
-    let records = store.records()?;
+    let records = super::station_crossing::local_records(store.records()?);
     let labels = load_labels(root);
 
     let mut reports = Vec::with_capacity(names.len());

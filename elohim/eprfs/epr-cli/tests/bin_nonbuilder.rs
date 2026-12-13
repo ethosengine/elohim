@@ -770,7 +770,10 @@ fn sibling_draw(case: Offered) {
         &SidecarFlowStore::open(&reader_root).unwrap(),
         &sibling_key.did_key(),
         &sibling_events,
-        &eprfs_peer::CrossingAllowList::new([("artifact-produce@1", ["produce"])]),
+        &eprfs_peer::CrossingAllowList::new(
+            [("artifact-produce@1", ["produce"])],
+            &elohim_epr_cli::flow::station_crossing::shape_registry(),
+        ),
     )
     .unwrap();
     assert_eq!(folded.appended, 2);

@@ -147,9 +147,12 @@ pub struct ContextResult {
     /// One line saying why the path-only sections are absent, when they are.
     pub scope_note: Option<String>,
     /// Where a station's state is read from, present whenever the station group is shown:
-    /// [`super::stations::LEDGER_SCOPE`]. Station records do not cross between devices yet
-    /// (spec §14), so a station claimed on another device reads open here.
-    pub scope: Option<&'static str>,
+    /// [`super::stations::LEDGER_SCOPE`] and the devices records have folded from.
+    pub scope: Option<String>,
+    /// How each crossed station shown here reads (station-records-cross design §8): information
+    /// only, counted nowhere.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub crossed: Vec<super::station_crossing::CrossedReading>,
 }
 
 /// `epr flow context <path|cid>` with the default note window.
@@ -167,7 +170,10 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
         Err(error) => (None, Some(error.to_string())),
     };
     let store = SidecarFlowStore::open(root)?;
-    let records = store.records()?;
+    // Envelopes are read only by the crossing readings; every other section reads the local
+    // ledger (station-records-cross design §3).
+    let all_records = store.records()?;
+    let records = super::station_crossing::local_records(all_records.clone());
     let (cid, path) = resolve_target(root, target, &records)?;
 
     let labels = load_label(root, &cid);
@@ -384,6 +390,42 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
     if let Some(scope) = &habit_scope {
         actionable = actionable::for_habit(root, scope, &records, &habits, &register);
     }
+    // A station a bound crossed claim stands on is not actionable here (design §8); every other
+    // crossed reading only informs.
+    let shown: std::collections::BTreeSet<String> = declared_here
+        .iter()
+        .map(|s| s.address.clone())
+        .chain(
+            reconciliation
+                .assertions
+                .iter()
+                .filter_map(|a| a.gap_id.clone()),
+        )
+        .collect();
+    let crossed: Vec<super::station_crossing::CrossedReading> = match &declared {
+        Some(declared) => super::station_crossing::readings(root, &all_records, declared)
+            .into_iter()
+            .filter(|reading| shown.contains(&reading.address))
+            .collect(),
+        None => Vec::new(),
+    };
+    let elsewhere = super::station_crossing::claimed_elsewhere(&crossed);
+    let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut actionable.ranked)
+        .into_iter()
+        .partition(|item| {
+            item.gap_id
+                .as_ref()
+                .is_some_and(|address| elsewhere.contains_key(address))
+        });
+    actionable.ranked = kept;
+    for mut item in moved {
+        if let Some(device) = item.gap_id.as_ref().and_then(|a| elsewhere.get(a)) {
+            item.blockers.push(format!(
+                "claimed on {device} (a crossed record: information, not a claim here)"
+            ));
+        }
+        actionable.blocked.push(item);
+    }
     // Said once for the whole output, whenever any station is shown (P2c item 10).
     // A station assertion read through a habit scope CID carries no location, so a station is
     // also recognised by its intent (P2d ruling 4).
@@ -401,7 +443,7 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
             .assertions
             .iter()
             .any(|a| a.station.is_some() || station_intent(a)))
-    .then_some(super::stations::LEDGER_SCOPE);
+    .then(|| super::stations::ledger_scope(&all_records));
     Ok(ContextResult {
         repository_agent,
         repository_identity_issue,
@@ -423,6 +465,7 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
         governance,
         scope_note,
         scope,
+        crossed,
     })
 }
 
@@ -786,8 +829,13 @@ impl ContextResult {
 
         print!("{}", self.actionable.render_text(RENDER_ROWS));
         print!("{}", self.reconciliation.render_text(RENDER_ROWS));
-        if let Some(scope) = self.scope {
+        if let Some(scope) = &self.scope {
             println!("    {scope}");
+        }
+        for reading in &self.crossed {
+            for line in &reading.lines {
+                println!("    {}: {line}", reading.address);
+            }
         }
         if let Some(issue) = &self.habit_read_issue {
             println!("\n  HABIT EVIDENCE UNKNOWN — {issue}");

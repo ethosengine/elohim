@@ -103,6 +103,20 @@ impl Channel {
 
     /// Add refusals for `author` and count each newly refused crossing once. True only when the
     /// projected nack set changed.
+    /// Take out of `author`'s refusal set every CID now held from it: a leaf refused under older
+    /// rules and admitted under the current ones is no longer nacked (design §9). Whether the
+    /// set changed, so the nack leaf is reprojected.
+    pub fn unnack(&mut self, author: &str, held: &[cid::Cid]) -> bool {
+        let Some(state) = self.table.nacks.get_mut(author) else {
+            return false;
+        };
+        let mut changed = false;
+        for cid in held {
+            changed |= state.refused.remove(&cid.to_string());
+        }
+        changed
+    }
+
     pub fn nack(
         &mut self,
         rules_digest: &str,

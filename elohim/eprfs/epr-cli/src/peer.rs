@@ -282,6 +282,9 @@ pub struct Options {
     pub misses: bool,
     /// Validate the serve start floor without taking the lock, binding, or writing.
     pub check: bool,
+    /// Whether `--root` was given: a serve of another checkout than the one the command runs in
+    /// serves without repairing its crossing events (station-records-cross design §7).
+    pub root_given: bool,
 }
 
 impl Options {
@@ -310,7 +313,10 @@ impl Options {
                 PeerCliError::InvalidArguments(format!("{flag} needs a value\n{}", usage()))
             })?;
             match flag {
-                "--root" => options.root = PathBuf::from(value),
+                "--root" => {
+                    options.root = PathBuf::from(value);
+                    options.root_given = true;
+                }
                 "--handle" => options.handle = Some(value),
                 "--policy" => options.policy = Some(PathBuf::from(value)),
                 "--payload-store" => options.payload_store = Some(PathBuf::from(value)),
@@ -509,7 +515,10 @@ pub fn allow_list(options: &Options) -> PeerResult<CrossingAllowList> {
         .policy
         .clone()
         .unwrap_or_else(|| options.root.join(POLICY_REL));
-    Ok(CrossingAllowList::from_policy_file(&path)?)
+    Ok(CrossingAllowList::from_policy_file(
+        &path,
+        &crate::flow::station_crossing::shape_registry(),
+    )?)
 }
 
 #[derive(Serialize)]
@@ -552,6 +561,12 @@ struct ServeCheckOutcome {
     rules_digest: String,
     rules: &'static str,
     loaded_rules_digest: Option<String>,
+    /// Shaped measures the policy lists whose validator this binary does not register.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing_shapes: Vec<String>,
+    /// Station records in the store with no crossing event, counted without writing (design §7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    station_records_uncrossed: Option<usize>,
     /// `layout <field> = <path> (<origin>)` lines, then any `layout-override-differs` line.
     layout: Vec<String>,
     /// Where a queued fetch may install.
@@ -795,11 +810,20 @@ pub(crate) fn serve_check_with(
         .policy
         .clone()
         .unwrap_or_else(|| options.root.join(POLICY_REL));
-    let rules = match Rules::from_policy_file(&policy) {
-        Ok(rules) => rules,
-        Err(error) => return check_refusal(options, 1, "policy-invalid", error),
-    };
+    let rules =
+        match Rules::from_policy_file(&policy, &crate::flow::station_crossing::shape_registry()) {
+            Ok(rules) => rules,
+            Err(error) => return check_refusal(options, 1, "policy-invalid", error),
+        };
     let digest = rules.digest();
+    let missing_shapes = missing_shape_lines(rules.allow());
+    let station_records_uncrossed = crate::flow::station_crossing::repair_at(
+        &options.root,
+        &device.key.did_key(),
+        crate::flow::station_crossing::Mode::Check,
+    )
+    .ok()
+    .map(|repair| repair.missing);
     let loaded_rules_digest = table.rules.as_ref().map(|state| state.digest.to_string());
     let rules_state = match table.rules.as_ref() {
         Some(loaded) if loaded.digest.as_str() != digest.as_str() => "skew",
@@ -840,6 +864,8 @@ pub(crate) fn serve_check_with(
         rules_digest: digest.to_string(),
         rules: rules_state,
         loaded_rules_digest,
+        missing_shapes,
+        station_records_uncrossed,
     };
     if options.json {
         println!("{}", serde_json::to_string_pretty(&outcome)?);
@@ -861,6 +887,12 @@ pub(crate) fn serve_check_with(
             println!("{line}");
         }
         println!("install: {}", outcome.install);
+        for line in &outcome.missing_shapes {
+            println!("{line}");
+        }
+        if let Some(uncrossed) = outcome.station_records_uncrossed {
+            println!("station records without a crossing event: {uncrossed}");
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -984,7 +1016,7 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
         .policy
         .clone()
         .unwrap_or_else(|| options.root.join(POLICY_REL));
-    let rules = Rules::from_policy_file(&policy)?;
+    let rules = Rules::from_policy_file(&policy, &crate::flow::station_crossing::shape_registry())?;
     let peers = options
         .peers
         .iter()
@@ -1046,6 +1078,9 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
              {POLICY_REL} declares berth.channel.crosses"
         );
     }
+    for line in missing_shape_lines(rules.allow()) {
+        eprintln!("epr peer: {line}");
+    }
     // A warning, never a refusal: the daemon still serves what the policy does cross.
     match withheld_crossings(&options.root, rules.allow()) {
         Ok(withheld) => {
@@ -1056,7 +1091,31 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
         Err(error) => eprintln!("epr peer: withheld crossings not checked: {error}"),
     }
     let did = device.key.did_key();
-    let signer_key = device.key;
+    let signer_key = Arc::new(device.key);
+    let statement_key = Arc::clone(&signer_key);
+    let binding_slot = Arc::new(eprfs_peer::BindingSlot::default());
+    let sink_root = options.root.clone();
+    let sink_roster = device.lineage.roster.clone();
+    let sink_chain_root = device.lineage.chain_root.clone();
+    let binding_sink: Arc<eprfs_peer::BindingSink> =
+        Arc::new(move |seen: &eprfs_peer::BindingSeen<'_>| {
+            // Called only for a complete fold of a head the channel accepted (§6); the cache keeps
+            // only a higher seq.
+            if let Err(error) = crate::flow::station_crossing::cache_statement(
+                &sink_root,
+                seen.device,
+                seen.seq,
+                &seen.root.to_string(),
+                seen.bytes,
+                Some((&sink_roster, &sink_chain_root)),
+            ) {
+                eprintln!(
+                    "epr peer: serve statement from {} not cached: {error}",
+                    short(seen.device)
+                );
+            }
+        });
+    let foreign_root = options.root_given && !is_this_checkout(&options.root);
     let config = PeerConfig {
         key,
         device: did.clone(),
@@ -1074,7 +1133,14 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
         log: Arc::new(|line: &str| eprintln!("epr peer: {line}")),
         payload_store: Some(payload),
         install,
+        shapes: crate::flow::station_crossing::shape_registry(),
+        binding: eprfs_peer::BindingHooks {
+            own: Some(Arc::clone(&binding_slot)),
+            sink: Some(binding_sink),
+        },
     };
+    let chain_root = device.lineage.chain_root.clone();
+    let peer_dir = device.peer_dir.clone();
     runtime.block_on(async move {
         let mut daemon = PeerDaemon::start(config).await?;
         let stop = termination();
@@ -1091,17 +1157,164 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
             sockets.join(", "),
             device.lineage.handle
         );
+        // The daemon has recorded the store it serves: repair the store's crossing events, then
+        // sign and place the serve statement (station-records-cross design §6, §7). After the
+        // serving line and off the runtime's threads: a long ledger never delays readiness, and
+        // the statement reaches the channel at the next reprojection.
+        let crossings = {
+            let (root, did) = (options.root.clone(), did.clone());
+            let (key, slot) = (Arc::clone(&statement_key), Arc::clone(&binding_slot));
+            tokio::task::spawn_blocking(move || {
+                serve_crossings(
+                    &root,
+                    foreign_root,
+                    &peer_dir,
+                    &did,
+                    &chain_root,
+                    &key,
+                    &slot,
+                )
+            })
+        };
         let ended = tokio::select! {
             ended = daemon.wait() => Some(ended),
             _ = &mut stop => None,
         };
         daemon.shutdown().await;
+        if !crossings.is_finished() {
+            eprintln!("epr peer: the station-crossing repair was still running at shutdown");
+        }
         match ended {
             Some(ended) => ended.map_err(PeerCliError::Peer),
             None => Ok(()),
         }
     })?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// The lines naming each shaped crossing measure whose validator this binary does not register:
+/// none of such a measure crosses (station-records-cross design §4).
+pub fn missing_shape_lines(allow: &CrossingAllowList) -> Vec<String> {
+    allow
+        .missing_shapes()
+        .into_iter()
+        .map(|(measure, shape)| {
+            format!(
+                "missing shape: {measure} is listed under berth.channel.shaped with shape \
+                 `{shape}`, which this binary does not register — none of it crosses"
+            )
+        })
+        .collect()
+}
+
+/// Whether `root` is the checkout the command runs in.
+fn is_this_checkout(root: &Path) -> bool {
+    let here = std::env::current_dir().ok().and_then(|dir| {
+        let output =
+            crate::process::build_command("git", &["rev-parse", "--show-toplevel"], &dir, &[])
+                .output()
+                .ok()?;
+        output
+            .status
+            .success()
+            .then(|| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
+    });
+    match (here, std::fs::canonicalize(root)) {
+        (Some(here), Ok(root)) => std::fs::canonicalize(here).is_ok_and(|here| here == root),
+        _ => false,
+    }
+}
+
+/// Where `epr peer serve` keeps the incarnations it has served, so its statement only grows.
+const SERVED_STORES: &str = "served-stores.json";
+
+/// After the daemon recorded its store: repair the store's crossing events (unless `--root` named
+/// another checkout), then sign the serve statement and place it at `channel/binding`
+/// (station-records-cross design §6, §7). Every failure is a line, never a refusal to serve.
+fn serve_crossings(
+    root: &Path,
+    foreign_root: bool,
+    peer_dir: &Path,
+    did: &str,
+    chain_root: &str,
+    key: &DeviceKey,
+    slot: &eprfs_peer::BindingSlot,
+) {
+    use crate::flow::station_crossing as crossing;
+    let repair = if foreign_root {
+        crossing::repair_at(root, did, crossing::Mode::Check).inspect(|repair| {
+            eprintln!(
+                "epr peer: --root names another checkout; its station records are not repaired \
+                 here — {} without a crossing event",
+                repair.missing
+            );
+        })
+    } else {
+        crossing::served_store_authority_in(peer_dir, root)
+            .and_then(|()| crossing::repair_at(root, did, crossing::Mode::Write))
+    };
+    let repair = match repair {
+        Ok(repair) => repair,
+        Err(error) => {
+            eprintln!("epr peer: station records not crossed: {error}");
+            return;
+        }
+    };
+    let Some(incarnation) = repair.incarnation.clone() else {
+        eprintln!("epr peer: this store has no incarnation yet; no serve statement is placed");
+        return;
+    };
+    if repair.appended > 0 || repair.incarnated {
+        let incarnated = if repair.incarnated {
+            format!(
+                ", store incarnated as {incarnation} ({} backfilled)",
+                repair.backfill
+            )
+        } else {
+            String::new()
+        };
+        eprintln!(
+            "epr peer: station crossings: {} appended{incarnated}",
+            repair.appended
+        );
+    }
+    let mut stores: Vec<String> = std::fs::read(peer_dir.join(SERVED_STORES))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    if !stores.contains(&incarnation) {
+        stores.push(incarnation.clone());
+        if let Err(error) = serde_json::to_vec_pretty(&stores)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| std::fs::write(peer_dir.join(SERVED_STORES), bytes))
+        {
+            eprintln!("epr peer: the served-store list was not saved: {error}");
+        }
+    }
+    let repository = match crate::flow::repository_agent(root) {
+        Ok(agent) => agent.0,
+        Err(error) => {
+            eprintln!("epr peer: no serve statement: the repository agent is unreadable: {error}");
+            return;
+        }
+    };
+    let statement = crossing::Statement {
+        version: crossing::STATEMENT_VERSION.to_string(),
+        device: did.to_string(),
+        chain_root: chain_root.to_string(),
+        repository: repository.clone(),
+        stores: stores.clone(),
+    }
+    .sign(|message| key.sign(message));
+    match slot.set(statement.to_bytes()) {
+        Ok(()) => eprintln!(
+            "epr peer: serve statement: {} serves {repository} stores [{}]; incarnation \
+             {incarnation}",
+            short(did),
+            stores.join(", ")
+        ),
+        Err(error) => eprintln!("epr peer: serve statement not placed: {error}"),
+    }
 }
 
 /// One admitted device as `status` reports it.
@@ -1157,6 +1370,14 @@ struct StatusOutcome {
     /// This device's own crossing-intent records that the policy file the daemon loaded does
     /// not cross; empty when every one crosses or no daemon has recorded its store and rules.
     withheld_crossings: Vec<WithheldCrossing>,
+    /// Shaped crossing measures the loaded policy lists whose validator this binary does not
+    /// register: none of them crosses (station-records-cross design §4).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    missing_shapes: Vec<String>,
+    /// The served store's station records that have no crossing event yet (design §7); `None`
+    /// when no store is recorded or it cannot be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    station_records_uncrossed: Option<usize>,
     /// The artifact gate's exit counts over the daemon's recorded flow store, for the last
     /// `ARTIFACT_GATE_WINDOW` (K12 design §4): serves by reach, serves by method row, and outputs
     /// whose latest own custody record in the window has no reach slot. `None` when no daemon has
@@ -1435,7 +1656,10 @@ fn rules_status(loaded: Option<&RulesState>) -> Option<RulesStatus> {
         status.reason = Some(reason.clone());
         return Some(status);
     }
-    match Rules::from_policy_file(&loaded.policy) {
+    match Rules::from_policy_file(
+        &loaded.policy,
+        &crate::flow::station_crossing::shape_registry(),
+    ) {
         Ok(on_disk) if on_disk.digest().as_str() == loaded.digest.as_str() => {}
         Ok(on_disk) => {
             status.state = "reloading".into();
@@ -1537,15 +1761,34 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
     let daemon_differs = daemon_cids.iter().any(|cid| Some(cid) != cli_cid.as_ref());
     // Read against the daemon's recorded store and policy file, never this checkout's: a store
     // or policy that cannot be read is reported by the lines above, not here.
-    let withheld = match (&table.store, &table.rules) {
+    let (withheld, missing_shapes) = match (&table.store, &table.rules) {
         (Some(place), Some(state)) if place.log.is_file() => {
-            CrossingAllowList::from_policy_file(&state.policy)
-                .map_err(PeerCliError::Peer)
-                .and_then(|allow| withheld_crossings(&place.root, &allow))
-                .unwrap_or_default()
+            match CrossingAllowList::from_policy_file(
+                &state.policy,
+                &crate::flow::station_crossing::shape_registry(),
+            ) {
+                Ok(allow) => (
+                    withheld_crossings(&place.root, &allow).unwrap_or_default(),
+                    missing_shape_lines(&allow),
+                ),
+                Err(_) => (Vec::new(), Vec::new()),
+            }
         }
-        _ => Vec::new(),
+        _ => (Vec::new(), Vec::new()),
     };
+    let station_records_uncrossed = table
+        .store
+        .as_ref()
+        .filter(|place| place.log.is_file())
+        .and_then(|place| {
+            crate::flow::station_crossing::repair_at(
+                &place.root,
+                &did,
+                crate::flow::station_crossing::Mode::Check,
+            )
+            .ok()
+        })
+        .map(|repair| repair.missing);
     let artifact_gate = table
         .store
         .as_ref()
@@ -1566,6 +1809,8 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
         follow_outcomes,
         artifact_gate,
         withheld_crossings: withheld,
+        missing_shapes,
+        station_records_uncrossed,
         cli_cid,
         daemon_cids,
         daemon_differs,
@@ -1630,6 +1875,15 @@ fn render(outcome: &StatusOutcome) {
         for line in withheld_lines(&outcome.withheld_crossings, &rules.policy) {
             println!("{line}");
         }
+    }
+    for line in &outcome.missing_shapes {
+        println!("{line}");
+    }
+    if let Some(uncrossed) = outcome.station_records_uncrossed.filter(|n| *n > 0) {
+        println!(
+            "station records without a crossing event: {uncrossed} — `epr flow station cross \
+             --repair` on the served checkout"
+        );
     }
     if let Some(gate) = &outcome.artifact_gate {
         println!(
@@ -3355,6 +3609,9 @@ pub fn fold(options: &Options, from: &str, root: &str) -> PeerResult<eprfs_peer:
         }
     };
     let allow = allow_list(options)?;
+    for line in missing_shape_lines(&allow) {
+        eprintln!("epr flow fold: {line}");
+    }
     let since = HeadTable::load(&device.peer_dir)?
         .devices
         .get(from)
@@ -3682,6 +3939,8 @@ mod status_contract {
                 kind: "produce".into(),
                 events: 2,
             }],
+            missing_shapes: Vec::new(),
+            station_records_uncrossed: None,
             artifact_gate: Some(eprfs_peer::ArtifactGateCounts {
                 since: "2026-11-01T00:00:00Z".into(),
                 reach_draws: 1,
@@ -3833,9 +4092,12 @@ mod status_contract {
             serde_json::to_vec_pretty(&first).expect("policy JSON"),
         )
         .expect("write policy");
-        let loaded = Rules::from_policy_file(policy.path())
-            .expect("rules")
-            .digest();
+        let loaded = Rules::from_policy_file(
+            policy.path(),
+            &crate::flow::station_crossing::shape_registry(),
+        )
+        .expect("rules")
+        .digest();
         let state = RulesState {
             digest: loaded.clone(),
             policy: policy.path().to_path_buf(),
@@ -3915,7 +4177,10 @@ mod status_contract {
         ] {
             store.append(FlowRecord::Event(event)).expect("append");
         }
-        let stale = CrossingAllowList::new([("dev-berth-events@1", ["claim", "release"])]);
+        let stale = CrossingAllowList::new(
+            [("dev-berth-events@1", ["claim", "release"])],
+            &crate::flow::station_crossing::shape_registry(),
+        );
         let withheld = withheld_crossings(root.path(), &stale).expect("withheld");
         assert_eq!(
             withheld,
@@ -3935,10 +4200,13 @@ mod status_contract {
             assert!(lines[0].contains(needle), "{}", lines[0]);
         }
 
-        let current = CrossingAllowList::new([
-            ("dev-berth-events@1", vec!["claim", "release"]),
-            ("artifact-produce@1", vec!["produce"]),
-        ]);
+        let current = CrossingAllowList::new(
+            [
+                ("dev-berth-events@1", vec!["claim", "release"]),
+                ("artifact-produce@1", vec!["produce"]),
+            ],
+            &crate::flow::station_crossing::shape_registry(),
+        );
         assert!(withheld_crossings(root.path(), &current)
             .expect("withheld")
             .is_empty());
@@ -3961,7 +4229,10 @@ mod status_contract {
         ] {
             store.append(FlowRecord::Event(event)).expect("append");
         }
-        let stale = CrossingAllowList::new([(DEV_LANDING_MEASURE, ["carry"])]);
+        let stale = CrossingAllowList::new(
+            [(DEV_LANDING_MEASURE, ["carry"])],
+            &crate::flow::station_crossing::shape_registry(),
+        );
         assert_eq!(
             withheld_crossings(root.path(), &stale).expect("withheld"),
             vec![
@@ -3977,8 +4248,10 @@ mod status_contract {
                 },
             ]
         );
-        let current =
-            CrossingAllowList::new([(DEV_LANDING_MEASURE, ["carry", "grant", "carried"])]);
+        let current = CrossingAllowList::new(
+            [(DEV_LANDING_MEASURE, ["carry", "grant", "carried"])],
+            &crate::flow::station_crossing::shape_registry(),
+        );
         assert!(withheld_crossings(root.path(), &current)
             .expect("withheld")
             .is_empty());
@@ -3992,7 +4265,11 @@ mod status_contract {
         let policy = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../..")
             .join(POLICY_REL);
-        let allow = CrossingAllowList::from_policy_file(&policy).expect("repository policy");
+        let allow = CrossingAllowList::from_policy_file(
+            &policy,
+            &crate::flow::station_crossing::shape_registry(),
+        )
+        .expect("repository policy");
         let record = crossing_record(ARTIFACT_PRODUCE_MEASURE, ARTIFACT_PRODUCE_KIND, None, "x");
         assert!(allow
             .withheld([&record], &CROSSING_INTENT_MEASURES)

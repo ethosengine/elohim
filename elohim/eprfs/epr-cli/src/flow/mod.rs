@@ -51,6 +51,7 @@ pub mod seal;
 pub mod sense;
 pub mod stasis;
 pub mod station_check;
+pub mod station_crossing;
 pub mod station_files;
 pub mod station_history;
 pub mod station_lineage;
@@ -300,13 +301,13 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "seal" => run_seal(&args[1..]),
         "reseal" => run_reseal(&args[1..]),
         "hold" => run_hold(&args[1..]),
-        "claim" => run_claim(&args[1..]),
+        "claim" => crossing_after(&args[1..], run_claim),
         "intend" => run_intend(&args[1..]),
         "carry" => run_carry(&args[1..]),
         "context" => run_context(&args[1..]),
         "ledger" => run_ledger(&args[1..]),
-        "fulfill" => run_fulfill(&args[1..]),
-        "note" => run_note(&args[1..]),
+        "fulfill" => crossing_after(&args[1..], run_fulfill),
+        "note" => crossing_after(&args[1..], run_note),
         #[cfg(feature = "peer")]
         "gate-produce" => {
             let (opts, rest) = parse_global(&args[1..])?;
@@ -702,6 +703,23 @@ fn run_context(args: &[String]) -> FlowResult<ExitCode> {
 /// scans for a `--key value` pair and ignores what it does not recognise, so a mistyped
 /// `--supercede` would otherwise read as "no supersede intended" and turn a deliberate takeover
 /// into a duplicate refusal the caller never asked for.
+/// Run a station verb, then cross its record when this command holds authority over the served
+/// store (station-records-cross design §7). The verb's own outcome is never changed: a crossing
+/// that fails is a warning, and the next verb, serve start or `epr flow station cross --repair`
+/// repairs it.
+fn crossing_after(
+    args: &[String],
+    verb: fn(&[String]) -> FlowResult<ExitCode>,
+) -> FlowResult<ExitCode> {
+    let result = verb(args);
+    if result.is_ok() {
+        if let Ok((opts, _)) = parse_global(args) {
+            station_crossing::after_verb(&opts.root);
+        }
+    }
+    result
+}
+
 fn run_claim(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, rest) = parse_global(args)?;
     let mut i = 0;
@@ -749,6 +767,13 @@ fn run_claim(args: &[String]) -> FlowResult<ExitCode> {
     if !opts.json {
         for warning in &outcome.warnings {
             eprintln!("{warning}");
+        }
+        // A local claim over a bound crossed standing claim warns and is not refused (§8).
+        if let Some(device) = station_crossing::claimed_elsewhere_at(&opts.root, &on) {
+            eprintln!(
+                "warning: {on} is claimed on {device} (a crossed record); this claim stands here \
+                 beside it"
+            );
         }
     }
     if opts.json {
@@ -2631,6 +2656,7 @@ fn run_station(args: &[String]) -> FlowResult<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     match rest.first().map(String::as_str) {
+        Some("cross") => return run_station_cross(&opts, &rest[1..]),
         Some("add") => return run_station_add(&opts, &rest[1..], USAGE),
         Some("adopt") => return run_station_adopt(&opts, &rest[1..], USAGE),
         Some(verb @ ("rename" | "split" | "merge" | "retire")) => {
@@ -2655,6 +2681,69 @@ fn run_station(args: &[String]) -> FlowResult<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// `epr flow station cross --repair|--backfill|--check [--root DIR] [--json]`: the one repair
+/// pass over the served store (station-records-cross design §5, §7).
+fn run_station_cross(opts: &GlobalOpts, rest: &[String]) -> FlowResult<ExitCode> {
+    const USAGE: &str =
+        "usage: epr flow station cross --repair|--backfill|--check [--json] [--root DIR]";
+    let mode = match rest {
+        [flag] if flag == "--check" => station_crossing::Mode::Check,
+        [flag] if flag == "--repair" => station_crossing::Mode::Write,
+        [flag] if flag == "--backfill" => {
+            // The backfill runs once, in the incarnation pass; after it a second root would read
+            // contested on every sibling (§5).
+            let records = elohim_epr_rea::FlowStore::records(
+                &elohim_epr_rea::SidecarFlowStore::open(&opts.root)?,
+            )?;
+            if station_crossing::has_crossings(&records) {
+                return Err(FlowError::InvalidArguments(
+                    "--backfill is refused: this store already holds crossing events, and its \
+                     backfill ran in its incarnation pass; use --repair"
+                        .into(),
+                ));
+            }
+            station_crossing::Mode::Write
+        }
+        _ => return Err(FlowError::InvalidArguments(USAGE.into())),
+    };
+    #[cfg(feature = "peer")]
+    let device = {
+        if mode == station_crossing::Mode::Write {
+            station_crossing::served_store_authority(&opts.root)?;
+        }
+        crate::device_key::DeviceKey::open()
+            .map_err(|e| FlowError::Unavailable(format!("this device's key: {e}")))?
+            .did_key()
+    };
+    #[cfg(not(feature = "peer"))]
+    let device: String = {
+        return Err(FlowError::Unavailable(
+            "station records cross only in a build with the peer stack".into(),
+        ));
+    };
+    let repair = station_crossing::repair_at(&opts.root, &device, mode)?;
+    if opts.json {
+        println!("{}", serde_json::to_string_pretty(&repair)?);
+    } else {
+        println!(
+            "station crossings: incarnation {}{}; {} crossed, {} missing, {} appended, {} \
+             backfilled, {} divergent",
+            repair.incarnation.as_deref().unwrap_or("none yet"),
+            if repair.incarnated {
+                " (written now)"
+            } else {
+                ""
+            },
+            repair.crossed,
+            repair.missing,
+            repair.appended,
+            repair.backfill,
+            repair.divergent
+        );
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn comma_list(value: Option<String>) -> Vec<String> {

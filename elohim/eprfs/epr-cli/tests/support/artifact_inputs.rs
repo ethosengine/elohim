@@ -75,7 +75,10 @@ fn fold_inputs(device: &Device, owner: &str, events: Vec<FlowEvent>) {
         &SidecarFlowStore::open(device.root()).unwrap(),
         owner,
         &channel,
-        &CrossingAllowList::new([("artifact-produce@1", ["produce"])]),
+        &CrossingAllowList::new(
+            [("artifact-produce@1", ["produce"])],
+            &elohim_epr_cli::flow::station_crossing::shape_registry(),
+        ),
     )
     .unwrap();
     assert_eq!(outcome.appended as usize, channel.len());

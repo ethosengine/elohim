@@ -42,8 +42,12 @@ fn a_comment_only_edit_keeps_the_digest() {
     });
 
     assert_eq!(
-        Rules::from_policy(&first).expect("first policy").digest(),
-        Rules::from_policy(&second).expect("second policy").digest()
+        Rules::from_policy(&first, &eprfs_peer::ShapeRegistry::none())
+            .expect("first policy")
+            .digest(),
+        Rules::from_policy(&second, &eprfs_peer::ShapeRegistry::none())
+            .expect("second policy")
+            .digest()
     );
 }
 
@@ -70,15 +74,19 @@ fn a_new_kind_or_steward_resource_moves_the_digest() {
             }
         }
     });
-    let digest = Rules::from_policy(&base).expect("base policy").digest();
+    let digest = Rules::from_policy(&base, &eprfs_peer::ShapeRegistry::none())
+        .expect("base policy")
+        .digest();
 
     assert_ne!(
         digest,
-        Rules::from_policy(&new_kind).expect("kind policy").digest()
+        Rules::from_policy(&new_kind, &eprfs_peer::ShapeRegistry::none())
+            .expect("kind policy")
+            .digest()
     );
     assert_ne!(
         digest,
-        Rules::from_policy(&new_resource)
+        Rules::from_policy(&new_resource, &eprfs_peer::ShapeRegistry::none())
             .expect("resource policy")
             .digest()
     );
@@ -100,10 +108,10 @@ fn two_checkouts_on_different_bases_produce_one_digest() {
     .expect("write second policy");
 
     assert_eq!(
-        Rules::from_policy_file(first.path())
+        Rules::from_policy_file(first.path(), &eprfs_peer::ShapeRegistry::none())
             .expect("first policy")
             .digest(),
-        Rules::from_policy_file(second.path())
+        Rules::from_policy_file(second.path(), &eprfs_peer::ShapeRegistry::none())
             .expect("second policy")
             .digest()
     );
@@ -114,7 +122,7 @@ fn a_malformed_policy_is_refused() {
     let policy = tempfile::NamedTempFile::new().expect("policy");
     std::fs::write(policy.path(), "{not JSON").expect("write malformed policy");
 
-    assert!(Rules::from_policy_file(policy.path()).is_err());
+    assert!(Rules::from_policy_file(policy.path(), &eprfs_peer::ShapeRegistry::none()).is_err());
 }
 
 #[test]
@@ -142,7 +150,11 @@ fn serves_enters_the_rules_digest_and_relays_still_do_not() {
     let mut serving_nothing = base.clone();
     serving_nothing["berth"]["artifacts"] = json!({"serves": {}});
 
-    let digest = |policy: &serde_json::Value| Rules::from_policy(policy).expect("policy").digest();
+    let digest = |policy: &serde_json::Value| {
+        Rules::from_policy(policy, &eprfs_peer::ShapeRegistry::none())
+            .expect("policy")
+            .digest()
+    };
     // A grant is enforced, so a sibling with another grant shows as skew.
     assert_ne!(digest(&base), digest(&serving));
     assert_ne!(digest(&serving), digest(&other_method));
@@ -156,35 +168,43 @@ fn serves_enters_the_rules_digest_and_relays_still_do_not() {
     empty_section["berth"]["artifacts"] = json!({});
     assert_eq!(digest(&empty_section), digest(&serving_nothing));
     // The serve grant is loaded with the rest.
-    assert!(!Rules::from_policy(&serving)
-        .expect("serving")
-        .serves()
-        .is_empty());
+    assert!(
+        !Rules::from_policy(&serving, &eprfs_peer::ShapeRegistry::none())
+            .expect("serving")
+            .serves()
+            .is_empty()
+    );
 }
 
 #[test]
 fn descriptor_permission_is_default_deny_digest_covered_and_not_an_audience_grant() {
     let base = json!({"berth":{"artifacts":{"serves":{"mesh-build":["steward"]}}}});
-    let original = Rules::from_policy(&base).unwrap();
+    let original = Rules::from_policy(&base, &eprfs_peer::ShapeRegistry::none()).unwrap();
     assert!(!original.serves().discloses_method("mesh-build"));
     let mut explicit = base.clone();
     explicit["berth"]["artifacts"]["discloseMethod"] = json!(["mesh-build"]);
-    let granted = Rules::from_policy(&explicit).unwrap();
+    let granted = Rules::from_policy(&explicit, &eprfs_peer::ShapeRegistry::none()).unwrap();
     assert_ne!(original.digest(), granted.digest());
     assert!(granted.serves().discloses_method("mesh-build"));
     assert!(!granted.serves().discloses_method("sysroot-pack"));
-    let disclosure_only =
-        Rules::from_policy(&json!({"berth":{"artifacts":{"discloseMethod":["sysroot-pack"]}}}))
-            .unwrap();
+    let disclosure_only = Rules::from_policy(
+        &json!({"berth":{"artifacts":{"discloseMethod":["sysroot-pack"]}}}),
+        &eprfs_peer::ShapeRegistry::none(),
+    )
+    .unwrap();
     assert!(disclosure_only.serves().is_empty());
     assert_ne!(
         disclosure_only.digest(),
-        Rules::from_policy(&json!({})).unwrap().digest()
+        Rules::from_policy(&json!({}), &eprfs_peer::ShapeRegistry::none())
+            .unwrap()
+            .digest()
     );
     explicit["berth"]["artifacts"]["discloseMethod"] = json!([]);
     assert_eq!(
         original.digest(),
-        Rules::from_policy(&explicit).unwrap().digest()
+        Rules::from_policy(&explicit, &eprfs_peer::ShapeRegistry::none())
+            .unwrap()
+            .digest()
     );
     for malformed in [
         json!(true),
@@ -193,7 +213,7 @@ fn descriptor_permission_is_default_deny_digest_covered_and_not_an_audience_gran
         json!([1]),
     ] {
         explicit["berth"]["artifacts"]["discloseMethod"] = malformed;
-        assert!(Rules::from_policy(&explicit).is_err());
+        assert!(Rules::from_policy(&explicit, &eprfs_peer::ShapeRegistry::none()).is_err());
     }
 }
 
@@ -203,9 +223,12 @@ fn descriptor_permission_is_default_deny_digest_covered_and_not_an_audience_gran
 #[test]
 fn the_rules_digest_names_the_gate_semantics() {
     let hex = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
-    let digest = Rules::from_policy(&json!({ "berth": { "artifacts": {} } }))
-        .unwrap()
-        .digest();
+    let digest = Rules::from_policy(
+        &json!({ "berth": { "artifacts": {} } }),
+        &eprfs_peer::ShapeRegistry::none(),
+    )
+    .unwrap()
+    .digest();
     assert_eq!(GATE_SEMANTICS, 2);
     assert_eq!(
         digest.as_str(),
@@ -218,7 +241,7 @@ fn the_rules_digest_names_the_gate_semantics() {
     );
     // A policy with no `berth.artifacts` section loads no serve policy: the gate refuses every
     // artifact, unlike a loaded empty list, which serves `self` records. They differ in the digest.
-    let absent = Rules::from_policy(&json!({})).unwrap();
+    let absent = Rules::from_policy(&json!({}), &eprfs_peer::ShapeRegistry::none()).unwrap();
     assert!(absent.serve_policy().is_none());
     assert_eq!(
         absent.digest().as_str(),
@@ -226,9 +249,12 @@ fn the_rules_digest_names_the_gate_semantics() {
     );
     assert_ne!(absent.digest(), digest);
     // The field is present whether or not anything is served.
-    let serving = Rules::from_policy(&json!({
-        "berth": { "artifacts": { "serves": { "mesh-build": ["steward"] } } }
-    }))
+    let serving = Rules::from_policy(
+        &json!({
+            "berth": { "artifacts": { "serves": { "mesh-build": ["steward"] } } }
+        }),
+        &eprfs_peer::ShapeRegistry::none(),
+    )
     .unwrap()
     .digest();
     assert_eq!(

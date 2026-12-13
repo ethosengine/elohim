@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::allow::CrossingAllowList;
+use crate::allow::{CrossingAllowList, ShapedCanonical};
 use crate::error::PeerError;
 use crate::serves::{ArtifactServeList, NO_SERVE_LIST};
+use crate::shape::ShapeRegistry;
 use crate::steward_scope::StewardScope;
 
 /// The version of the artifact gate's semantics, named in the rules digest so two devices whose
@@ -31,7 +32,8 @@ pub struct Rules {
 }
 
 impl Rules {
-    /// Load every enforced rule set from one parsed policy.
+    /// Load every enforced rule set from one parsed policy, its shaped crossing measures
+    /// validated by `shapes` (station-records-cross design §4).
     ///
     /// # Errors
     ///
@@ -40,9 +42,9 @@ impl Rules {
     /// A policy with no `berth.artifacts` section loads no serve policy at all (`None`), so the
     /// gate refuses every artifact; it is never read as an empty list, which narrows nothing and
     /// would serve every `self` record (K12 threat T5 through a lost or misspelled section).
-    pub fn from_policy(policy: &Value) -> Result<Rules, PeerError> {
+    pub fn from_policy(policy: &Value, shapes: &ShapeRegistry) -> Result<Rules, PeerError> {
         let rules = Rules::new(
-            CrossingAllowList::from_policy(policy)?,
+            CrossingAllowList::from_policy(policy, shapes)?,
             StewardScope::from_policy(policy)?,
         );
         if policy.pointer("/berth/artifacts").is_none() {
@@ -57,7 +59,7 @@ impl Rules {
     ///
     /// [`PeerError::Policy`] when the file cannot be read, is not JSON, or either rule set is
     /// malformed.
-    pub fn from_policy_file(path: &Path) -> Result<Rules, PeerError> {
+    pub fn from_policy_file(path: &Path, shapes: &ShapeRegistry) -> Result<Rules, PeerError> {
         let invalid = |reason: String| PeerError::Policy {
             path: path.to_path_buf(),
             reason,
@@ -65,7 +67,7 @@ impl Rules {
         let text = std::fs::read_to_string(path).map_err(|error| invalid(error.to_string()))?;
         let policy: Value =
             serde_json::from_str(&text).map_err(|error| invalid(error.to_string()))?;
-        Self::from_policy(&policy).map_err(|error| match error {
+        Self::from_policy(&policy, shapes).map_err(|error| match error {
             PeerError::Policy { reason, .. } => PeerError::Policy {
                 path: path.to_path_buf(),
                 reason,
@@ -75,7 +77,8 @@ impl Rules {
     }
 
     /// Combine an already-loaded crossing allow-list and steward scope. No serve policy is
-    /// loaded, so no artifact is served, by its method's row or by its reach.
+    /// loaded, so no artifact is served, by its method's row or by its reach. The list carries
+    /// the shape registry it was built with.
     pub fn new(allow: CrossingAllowList, scope: StewardScope) -> Rules {
         Rules {
             allow,
@@ -127,6 +130,9 @@ impl Rules {
         #[derive(Serialize)]
         struct Canonical<'a> {
             crosses: &'a BTreeMap<String, BTreeSet<String>>,
+            // Left out when empty, so a policy with no shaped measure keeps its digest.
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            shaped: BTreeMap<String, ShapedCanonical>,
             steward: Steward<'a>,
             #[serde(skip_serializing_if = "serves_nothing")]
             serves: &'a BTreeMap<String, BTreeSet<String>>,
@@ -141,6 +147,7 @@ impl Rules {
 
         let canonical = Canonical {
             crosses: self.allow.crosses(),
+            shaped: self.allow.shaped_canonical(),
             steward: Steward {
                 names: self.scope.names(),
                 prefixes: self.scope.prefixes(),

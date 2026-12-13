@@ -848,6 +848,14 @@ fn observe_dated_inner(
             "--value must be a finite number — NaN and infinity are not measurements".into(),
         ));
     }
+    if measure_raw == super::station_crossing::MEASURE
+        || measure_raw.starts_with(&format!("{}@", super::station_crossing::MEASURE))
+    {
+        return Err(FlowError::InvalidArguments(format!(
+            "--measure {measure_raw} is reserved: station records cross as the envelopes `epr` \
+             derives from them, never as a note"
+        )));
+    }
     let measure = MeasureRef::parse(measure_raw, measures_path)?;
 
     let registry = Registry::open(measures_path)?;
@@ -1151,7 +1159,7 @@ fn note_with_claim_guard_with_runner(
         None
     };
     let mut store = SidecarFlowStore::open(root)?.transaction()?;
-    let records = store.records()?;
+    let records = super::station_crossing::local_records(store.records()?);
     // The repository-root subject is admitted on the STRUCTURED arm only. Scoping it to
     // `observation.is_some()` is what keeps every prose note's address exactly where it is: a
     // `.`-targeted prose note has always been an `UnknownResource` refusal, and quietly making it

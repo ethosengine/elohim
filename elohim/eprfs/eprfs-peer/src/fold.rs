@@ -25,7 +25,7 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use crate::allow::{crossing_kind, via_device, CrossingAllowList, VIA_SLOT};
-use crate::channel::{CHANNEL_EVENTS, CHANNEL_NACKS};
+use crate::channel::{CHANNEL_EVENTS, CHANNEL_NACKS, MAX_BINDING_BYTES};
 use crate::error::PeerError;
 use crate::gate::SharedAdmission;
 use crate::head_table::{NackLeaf, MAX_NACK_CIDS};
@@ -885,6 +885,10 @@ pub struct FoldReport {
     /// The end of the flow-log prefix captured after a complete fold. `None` for an incomplete
     /// fold, whose appended events remain beyond the last recorded head's coverage.
     pub coverage_offset: Option<u64>,
+    /// The sender's serve statement at `channel/binding` of the folded root, read after a
+    /// complete fold; `None` when the root holds none or it could not be read. This crate never
+    /// interprets it (station-records-cross design §6).
+    pub binding: Option<Vec<u8>>,
 }
 
 /// Fold `target` from the device whose tier answers at `peer`: dial it, fetch what this device has
@@ -975,6 +979,22 @@ pub async fn fold_root_planned(
         },
     )
     .await;
+    // The statement is read only from a root folded whole: a partial fold's root is not one the
+    // sender's records were all read from.
+    let binding = match &fetched {
+        Ok(fetched) if fetched.complete => {
+            let reading = read_binding(&connection, target.root, tree);
+            match plan.deadline {
+                Some(deadline) => tokio::time::timeout_at(deadline, reading)
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .flatten(),
+                None => reading.await.ok().flatten(),
+            }
+        }
+        _ => None,
+    };
     connection.close(VarInt::from_u32(0), b"");
     let fetched = fetched?;
     write_quarantine(target.reader.state_dir, target.device, &fetched.quarantined)?;
@@ -1001,7 +1021,49 @@ pub async fn fold_root_planned(
         quarantine_blocks,
         known: known_after,
         coverage_offset,
+        binding,
     })
+}
+
+/// The serve statement at `channel/binding` under the verified `root`, when it holds one: its
+/// bytes must hash to the leaf the verified `channel` listing names, and be no larger than
+/// [`MAX_BINDING_BYTES`].
+async fn read_binding(
+    connection: &Connection,
+    root: &BlobCid,
+    tree: &TreeLimits,
+) -> Result<Option<Vec<u8>>, PeerError> {
+    let channel_dir =
+        TreePath::from_slash_bytes(b"channel").map_err(|e| integrity(e.to_string()))?;
+    let channel_cid = verify_spine(connection, root, &channel_dir, tree).await?;
+    let listing = verified_listing(connection, root, &channel_dir, &channel_cid, tree).await?;
+    let Some(entry) = listing
+        .entries
+        .into_iter()
+        .find(|entry| entry.name.as_slice() == b"binding")
+    else {
+        return Ok(None);
+    };
+    let TreeEntryKind::File { blob, .. } = entry.kind else {
+        return Err(integrity("`channel/binding` is not a file".into()));
+    };
+    let expected = blob.as_blob_cid().clone();
+    let request = TierRequest::Read {
+        root: root.clone(),
+        path: channel_dir.join(b"binding"),
+    };
+    match tier_request(connection, &request, tree).await? {
+        TierAnswer::Read(read) => {
+            if read.cid != expected || BlobCid::compute_raw(&read.bytes) != read.cid {
+                return Err(integrity("the serve statement fails its CID".into()));
+            }
+            if read.bytes.len() > MAX_BINDING_BYTES {
+                return Err(integrity("the serve statement is over its bound".into()));
+            }
+            Ok(Some(read.bytes.to_vec()))
+        }
+        other => Err(unanswered("the serve statement".into(), &other)),
+    }
 }
 
 fn author_reads_nacks(store: &SidecarFlowStore, device: &str) -> Result<bool, PeerError> {
@@ -1226,7 +1288,8 @@ mod compatibility_tests {
             r#"{"berth":{"channel":{"crosses":{"artifact-produce@1":["produce"]}}}}"#,
         )
         .unwrap();
-        let allow = CrossingAllowList::from_policy_file(&policy).unwrap();
+        let allow =
+            CrossingAllowList::from_policy_file(&policy, &crate::ShapeRegistry::none()).unwrap();
         let outcome = fold_events(
             &store,
             "device",
