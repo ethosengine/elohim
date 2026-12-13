@@ -255,6 +255,10 @@ pub struct ResourceQuota {
 ///
 /// An unknown field is refused, not dropped: a misspelt `require_tier` (`requireTier`,
 /// `require-tier`) would otherwise read as a manifest with no requirement at all.
+///
+/// So a new field here requires a schema bump (as `require_tier` raised the manifest to
+/// [`MANIFEST_SCHEMA_REQUIRE_TIER`]): an older ark then refuses the manifest on its schema
+/// number, which names the cause, and never on the field.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ProcessQuota {

@@ -55,7 +55,10 @@
 //!
 //! Known limits, not fixed: a child can move another process of the same user into its own leaf
 //! (cgroup delegation allows it), and ark's kill of that leaf then takes that process too; and a
-//! process of the same user can join the child's process group and so receive its stop signal.
+//! process of the same user can join the child's process group and so receive its stop signal;
+//! and a child can build a cgroup tree inside its leaf so deep or so wide that ark's path-based,
+//! depth-first removal fails, the leaf is kept, and [`Enclosure::release`] refuses while it holds
+//! a process.
 //! Under [`Confinement::Cooperative`](ark_core::enforce::Confinement) drift and counts show what
 //! happened in the leaf; they cannot prove the child stayed within its bound, nor be attributed
 //! to the child.
@@ -1261,10 +1264,16 @@ impl BoundingDriver {
     /// the moments ark already looks at it (a stats read, a signal). No periodic poll: the last
     /// such reading is what settle reports.
     fn note_membership(&self, pid: u32) {
-        let Some(own) = lock(&self.enclosure).own.clone() else {
+        let (own, fs) = {
+            let enclosure = lock(&self.enclosure);
+            (enclosure.own.clone(), Arc::clone(&enclosure.fs))
+        };
+        let Some(own) = own else {
             return;
         };
-        let Some(now) = cgroup_of(pid) else {
+        // Through the enclosure's filesystem (`/proc/<pid>/cgroup` on a real one), read without
+        // holding the enclosure lock.
+        let Some(now) = fs.membership(pid) else {
             return;
         };
         if let Some(record) = lock(&self.running).get_mut(&pid) {
@@ -2508,6 +2517,87 @@ mod tests {
     }
 
     #[test]
+    fn a_child_whose_membership_reads_outside_its_leaf_is_named_as_left() {
+        // Membership read through the enclosure's filesystem, as ark reads it: below the child's
+        // own leaf is still in it; a cgroup of the leaf's name elsewhere, or ark's own cgroup, is
+        // not.
+        struct Placed(DirFs, &'static str);
+        impl CgroupFs for Placed {
+            fn read(&self, rel: &Path) -> io::Result<String> {
+                self.0.read(rel)
+            }
+            fn write(&self, rel: &Path, value: &str) -> io::Result<()> {
+                self.0.write(rel, value)
+            }
+            fn mkdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.mkdir(rel)
+            }
+            fn rmdir(&self, rel: &Path) -> io::Result<()> {
+                self.0.rmdir(rel)
+            }
+            fn child_dirs(&self, rel: &Path) -> io::Result<Vec<String>> {
+                self.0.child_dirs(rel)
+            }
+            fn writable(&self, rel: &Path) -> bool {
+                self.0.writable(rel)
+            }
+            fn open_for_join(&self, rel: &Path) -> io::Result<OwnedFd> {
+                self.0.open_for_join(rel)
+            }
+            fn membership(&self, pid: u32) -> Option<String> {
+                let names = self.0.child_dirs(Path::new("")).ok()?;
+                let supervisor = names.iter().find(|name| name.ends_with("supervisor"))?;
+                if pid == std::process::id() {
+                    return Some(format!("/fixture-own/{supervisor}"));
+                }
+                let leaf = names.iter().find(|name| name.contains("-child-"))?;
+                Some(match self.1 {
+                    "below" => format!("/fixture-own/{leaf}/inner"),
+                    "same-name-elsewhere" => format!("/fixture-own/{supervisor}/{leaf}"),
+                    _ => "/fixture-own".to_string(),
+                })
+            }
+        }
+        for (place, left) in [
+            ("below", false),
+            ("same-name-elsewhere", true),
+            ("own-cgroup", true),
+        ] {
+            let dir = own(&format!("{}\n", std::process::id()));
+            let data = tempfile::tempdir().unwrap();
+            let enclosure = Enclosure::establish(
+                Box::new(Placed(DirFs::fixture(dir.path().to_path_buf()), place)),
+                std::process::id(),
+                &berth(data.path()),
+                berth_lock(data.path()),
+            );
+            assert_eq!(enclosure.not_delegated(), None);
+            assert_eq!(enclosure.own.as_deref(), Some("/fixture-own"));
+            let driver = BoundingDriver::with(enclosure, None, quiet_chain());
+            let started = driver
+                .start(
+                    &spec(Some(ProcessQuota {
+                        pids_max: Some(16),
+                        ..ProcessQuota::default()
+                    })),
+                    &berth(data.path()),
+                )
+                .unwrap();
+            // A stats read is one of the moments ark looks at where the child is.
+            let _ = driver.stats(started.pid);
+            let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+            let leaf = leaf_of(&dir, data.path(), 0);
+            fs::write(leaf.join("cgroup.procs"), "").unwrap();
+            let drift = driver
+                .settle(started.pid, class)
+                .breach
+                .map(|breach| breach.drift)
+                .unwrap_or_default();
+            assert_eq!(drift.contains(&Drift::LeftLeaf), left, "{place}: {drift:?}");
+        }
+    }
+
+    #[test]
     fn a_child_in_a_cgroup_below_its_own_leaf_has_not_left_it() {
         let name = "ark-0123456789ab-cdef01234567-child-0";
         let leaf = format!("/user.slice/x.scope/{name}");
@@ -2915,9 +3005,10 @@ mod tests {
         let (answered_tx, answered) = std::sync::mpsc::channel();
         {
             let driver = Arc::clone(&driver);
-            // Signal 0 to an unknown pid: it takes the enclosure lock, then sends nothing.
+            // `not_delegated` takes the enclosure lock by contract and does nothing else, so it
+            // answers in time only if the held start is not holding that lock.
             thread::spawn(move || {
-                let _ = driver.signal(u32::MAX >> 1, 0);
+                let _ = driver.not_delegated();
                 let _ = answered_tx.send(());
             });
         }
@@ -2933,7 +3024,10 @@ mod tests {
         let started = starter.join().unwrap().unwrap();
         let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
         driver.settle(started.pid, class);
-        assert!(in_time, "a signal waited on a start held in its launch");
+        assert!(
+            in_time,
+            "a call that takes the enclosure lock waited on a start held in its launch"
+        );
     }
 
     #[test]
