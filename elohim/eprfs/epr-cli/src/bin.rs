@@ -250,7 +250,7 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
             break;
         }
         match arg.as_str() {
-            "--repair"|"--json"|"--revert"|"--rebase-lineage"|"--current"|"--pin"|"--provisional"=>{ flags.insert(arg.as_str()); },
+            "--repair"|"--json"|"--revert"|"--rebase-lineage"|"--current"|"--pin"|"--provisional"|"--carried"=>{ flags.insert(arg.as_str()); },
             "--tool"|"--registry"|"--store"|"--repo"|"--source-commit"|"--gate-run"|"--tree-clean"|"--commit"|"--expect"|"--expect-head"|"--reason"|"--invoked"|"--cid"|"--release"|"--closure"|"--launcher"|"--destination"|"--derivation-keys"|"--health-repo"|"--restart-after"|"--wait-pid"|"--wait-start"|"--wait-seconds"|"--trigger"=>{ options.insert(arg.as_str(),iter.next().ok_or_else(|| argument(format!("{arg} needs a value")))?.as_str()); },
             "--help"|"-h"=>return Ok("epr bin <ingest|annotate|land|pin|resolve|status|gc|bootstrap|follow|shadows|source-state|launch|install-launcher|migrate> --tool <name> [--registry PATH] [--store PATH] [--json]; annotate requires --release <cid> --derivation-keys <json> --expect-head <commit> --repo <repo>; land requires --expect <cid|none> [--revert | --rebase-lineage --reason <text>]; follow takes [--health-repo <main checkout of --repo>] [--restart-after <pid>]".into()),
             _ if arg.starts_with('-')=>return Err(argument(format!("unknown flag {arg}"))),
@@ -261,7 +261,10 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
         .first()
         .ok_or_else(|| argument("missing bin verb"))?;
     if verb == "restart-after" {
-        return restart_after(&options);
+        return restart_after(&options, flags.contains("--carried"));
+    }
+    if flags.contains("--carried") {
+        return Err(argument("--carried is only valid with bin restart-after"));
     }
     if let Some(flag) = ["--wait-pid", "--wait-start", "--wait-seconds", "--trigger"]
         .into_iter()
@@ -705,7 +708,7 @@ fn deferred_restart(
 /// [--wait-seconds S] [--expect-head H]`: the worker a deferred follow restart starts ([`deferred_restart`]); not
 /// a command for a person. `--wait-seconds` bounds the wait for P (default
 /// [`crate::device::supervise::DEFERRED_WAIT`]); the follow never passes it.
-fn restart_after(options: &BTreeMap<&str, &str>) -> Result<String, Refusal> {
+fn restart_after(options: &BTreeMap<&str, &str>, carried: bool) -> Result<String, Refusal> {
     let need = |flag: &str| {
         options
             .get(flag)
@@ -732,6 +735,7 @@ fn restart_after(options: &BTreeMap<&str, &str>) -> Result<String, Refusal> {
         (parent, number("--wait-start")?),
         wait,
         options.get("--expect-head").copied(),
+        carried,
     ) {
         AfterLanding::Untouched => Value::Null,
         AfterLanding::Reported(report) => report.json(),

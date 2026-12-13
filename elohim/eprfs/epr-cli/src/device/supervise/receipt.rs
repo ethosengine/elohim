@@ -133,6 +133,17 @@ fn append(data_root: &Path, row: &Row) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// AI 1: whether an asker handed this restart over: a `carried` row whose reason names `unit`
+/// (`epr-device-restart-<pid>-<tick>.service`). A child can write the receipt, so this is a
+/// hand-over between the device's own processes, not authentication.
+pub(crate) fn handed_over(data_root: &Path, unit: &str) -> bool {
+    fs::read_to_string(data_root.join(RECEIPT)).is_ok_and(|text| {
+        text.lines()
+            .filter_map(|line| serde_json::from_str::<Row>(line).ok())
+            .any(|row| row.outcome == "carried" && row.reason.as_deref() == Some(unit))
+    })
+}
+
 /// How many rows this data root's receipt holds (0 when it has none). A reader for tests: a
 /// unit asks whether it wrote by its name ([`unit_wrote`]), never by counting.
 #[cfg(test)]

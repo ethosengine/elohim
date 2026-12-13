@@ -405,6 +405,15 @@ pub(crate) fn restart_unit_name(pid: u32, ticks: u64) -> String {
     format!("epr-device-restart-{pid}-{ticks}")
 }
 
+/// AI 1: the refusal of a carried unit no `carried` row names: its asker did not hand over (its
+/// carry was refused at the deadline, or it never asked), so nothing is stopped.
+fn not_handed_over(unit: &str) -> String {
+    format!(
+        "REFUSED: no carried row names {unit}.service, so its asker did not hand this restart \
+         over; nothing was stopped"
+    )
+}
+
 /// The carried unit waits for its asker (`pid` at start tick `ticks`) to exit, up to `wait`.
 fn wait_for_asker(pid: u32, ticks: u64, wait: Duration) -> Outcome<()> {
     let begun = Instant::now();
@@ -438,6 +447,17 @@ fn carried_hand(
     let result = (|| {
         wait_for_asker(asker, asker_ticks, DEFERRED_WAIT)?;
         let turn = RestartTurn::take(data_root)?;
+        // AI 1: the asker's `carried` row is the hand-over; without it nothing is stopped.
+        if !receipt::handed_over(data_root, &format!("{unit}.service")) {
+            let line = not_handed_over(&unit);
+            receipt::Row::new(trigger, None, opts.expect_head.clone()).record(
+                data_root,
+                "refused",
+                Some(line.clone()),
+                0,
+            );
+            return Err(line);
+        }
         let head = read_device_head(opts.root.clone())?;
         let now = head.cid().map_err(|e| e.to_string())?;
         let pid = running(data_root).ok().flatten().map(|started| started.pid);
@@ -1965,6 +1985,8 @@ fn defer_carried(
     if let Some(cid) = landed {
         args.extend(["--cid".into(), cid.into()]);
     }
+    // AI 1: the unit acts only on this deferral's `carried` row, written below.
+    args.push("--carried".into());
     let own_ticks = proc_stat(std::process::id()).map(|(_, ticks)| ticks);
     let (outcome, reason, cure) = match defer_from_leaf(
         Path::new("/proc"),
@@ -2014,6 +2036,15 @@ fn uncarried_decline(asked: Option<Decline>, record: Decline) -> Option<String> 
 /// start tick `parent_ticks`) to exit, then [`after_landed`]. A parent still running after `wait` (the
 /// worker's is [`DEFERRED_WAIT`]) is not restarted under: the receipt says so and names the
 /// hand command.
+///
+/// `carried` is a user unit an asker started (a landing's, given `expect`, or a deferral asked
+/// from ark's leaf, `--carried`): it names itself on every row (AG 2), acts only when its
+/// asker's `carried` row names it (AI 1), and always ends with a row of its own (AG 1).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "AI 1: whether this is a carried unit joins the worker's own arguments, as `epr bin \
+              restart-after` parses them"
+)]
 pub(crate) fn after_parent_exit(
     checkout: &Path,
     trigger: &str,
@@ -2022,10 +2053,13 @@ pub(crate) fn after_parent_exit(
     (parent, parent_ticks): (u32, u64),
     wait: Duration,
     expect: Option<&str>,
+    carried: bool,
 ) -> AfterLanding {
-    // AG 2: a landing unit (given a judged head) names itself on every row it writes.
-    if expect.is_some() {
-        receipt::as_unit(&restart_unit_name(parent, parent_ticks));
+    let carried = carried || expect.is_some();
+    let unit = restart_unit_name(parent, parent_ticks);
+    // AG 2: a carried unit names itself on every row it writes.
+    if carried {
+        receipt::as_unit(&unit);
     }
     let begun = Instant::now();
     while is_same_process(parent, parent_ticks) {
@@ -2053,7 +2087,41 @@ pub(crate) fn after_parent_exit(
         }
         thread::sleep(Duration::from_millis(200));
     }
-    after_landed(checkout, trigger, tool, landed, expect, Caller::Worker)
+    let data_root = device_checkout(checkout).map(|device| device.join(DATA_REL));
+    // AI 1: a carried unit acts only when its asker's `carried` row names it.
+    if let Some(data_root) = data_root.as_deref().filter(|_| carried) {
+        if !receipt::handed_over(data_root, &format!("{unit}.service")) {
+            let line = not_handed_over(&unit);
+            say!("device ark: {line}");
+            receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
+                data_root,
+                "refused",
+                Some(line.clone()),
+                0,
+            );
+            return AfterLanding::Reported(Report {
+                outcome: "refused",
+                from: None,
+                to: landed.map(str::to_owned),
+                seconds: 0,
+                reason: Some(line),
+                cure: Some("epr device supervise".into()),
+            });
+        }
+    }
+    let ended = after_landed(checkout, trigger, tool, landed, expect, Caller::Worker);
+    // AG 1: a carried unit with nothing to restart still ends with a row of its own.
+    if let (Some(data_root), true) = (data_root.as_deref(), carried) {
+        if !receipt::unit_wrote(data_root, &unit) {
+            receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
+                data_root,
+                "skipped",
+                Some(format!("nothing on {tool}'s channel to restart")),
+                0,
+            );
+        }
+    }
+    ended
 }
 
 /// Record one outcome: `(outcome, stale, observed release, seconds, reason, cure)`.
@@ -3138,7 +3206,9 @@ fn carry_unit(
             scope::restart_unit(host, &unit, &cwd, &exe, args, &env)
         })
         .and_then(|command| {
-            scope::run_carry(command, &format!("{unit}.service"), scope::CARRY_WAIT)
+            let name = format!("{unit}.service");
+            let stop = scope::stop_unit(host, &name);
+            scope::run_carry(command, stop, &name, scope::CARRY_WAIT)
         })
         .map(|()| Carried {
             line: said(&unit),
@@ -5397,6 +5467,62 @@ mod tests {
             "{refused}"
         );
         assert!(!fixture.data_root.join("supervise.json").exists());
+    }
+
+    /// AI 2, 5: a carry whose `systemd-run` does not answer by its deadline is refused, and the
+    /// unit it may have started is stopped first (`systemctl --user stop <unit>`, beside the
+    /// host's `systemd-run`); the refusal says whether that stop was confirmed and is written as
+    /// `refused`.
+    #[test]
+    fn a_carry_past_its_deadline_stops_its_unit_before_it_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("runtime");
+        fs::create_dir_all(runtime.join("systemd")).unwrap();
+        let _socket =
+            std::os::unix::net::UnixListener::bind(runtime.join("systemd/private")).unwrap();
+        let linger = dir.path().join("linger");
+        fs::create_dir(&linger).unwrap();
+        fs::write(linger.join("steward"), b"").unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let (begun, stopped) = (dir.path().join("begun"), dir.path().join("stopped"));
+        crate::fork_test::write_executable(
+            &bin.join("systemd-run"),
+            &format!("#!/bin/sh\n: > {}\nexec sleep 60\n", begun.display()),
+        );
+        crate::fork_test::write_executable(
+            &bin.join("systemctl"),
+            &format!("#!/bin/sh\necho \"$@\" > {}\n", stopped.display()),
+        );
+        let host = Host {
+            runtime_dir: runtime,
+            linger_dir: linger,
+            user: Some("steward".into()),
+            uid: 4242,
+            own_cgroup: Some("/user.slice/user-4242.slice/session-3.scope".into()),
+            systemd_run_paths: vec![bin.join("systemd-run")],
+        };
+        let ticks = proc_stat(std::process::id()).map(|(_, ticks)| ticks);
+        let unit = restart_unit_name(std::process::id(), ticks.unwrap());
+        let data_root = dir.path().join("data");
+        fs::create_dir(&data_root).unwrap();
+        let carried = carry_unit(&host, ticks, &["device".into()], |unit| unit.to_owned());
+        let refused = record_hand_carry(&data_root, "hand", carried.map(Some)).unwrap_err();
+        assert!(begun.exists(), "the unit's systemd-run ran: {refused}");
+        assert_eq!(
+            fs::read_to_string(&stopped).unwrap_or_default().trim(),
+            format!("--user stop {unit}.service"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains(&format!(
+                "unit {unit}.service may have started; systemctl --user stop {unit}.service \
+                 confirmed it stopped"
+            )),
+            "{refused}"
+        );
+        let row = receipt::newest(&data_root).unwrap();
+        assert_eq!(row.outcome, "refused");
     }
 
     /// P: `--no-scope` starts plainly and runs no probe. On a host where the probe does run (it

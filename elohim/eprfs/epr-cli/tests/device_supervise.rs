@@ -3493,12 +3493,60 @@ fn a_supervise_whose_reader_is_gone_still_brings_up_the_new_ark() {
 }
 
 /// The arguments a carried `device supervise` unit runs with, as its asker builds them, for
-/// a judged `head` under `trigger`. The asker it waits for is a process that already exited, so
-/// the unit goes on at once.
-fn carried_args(_fx: &Fixture, head: &str, trigger: &str) -> Vec<String> {
+/// a judged `head` under `trigger`, with the asker's `carried` row naming the unit written (AI 1:
+/// the hand-over). The asker it waits for is a process that already exited, so the unit goes on
+/// at once.
+fn carried_args(fx: &Fixture, head: &str, trigger: &str) -> Vec<String> {
+    let args = unhanded_args(head, trigger);
+    hand_over(fx, &exited_asker_unit(&args), trigger);
+    args
+}
+
+/// The unit a carried restart's arguments name: `epr-device-restart-<--wait-pid>-<--wait-start>`.
+fn exited_asker_unit(args: &[String]) -> String {
+    let after = |flag: &str| {
+        let at = args.iter().position(|a| a == flag).unwrap();
+        args[at + 1].clone()
+    };
+    format!(
+        "epr-device-restart-{}-{}.service",
+        after("--wait-pid"),
+        after("--wait-start")
+    )
+}
+
+/// The asker's `carried` row naming `unit`, as the asker writes it before it exits.
+fn hand_over(fx: &Fixture, unit: &str, trigger: &str) {
+    fs::create_dir_all(fx.data_root()).unwrap();
+    let row = json!({
+        "at": "2026-12-13T00:00:00Z",
+        "trigger": trigger,
+        "session": null,
+        "from": null,
+        "to": null,
+        "outcome": "carried",
+        "reason": unit,
+        "seconds": 0,
+    });
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(fx.data_root().join("restarts.jsonl"))
+        .unwrap();
+    std::io::Write::write_all(&mut file, format!("{row}\n").as_bytes()).unwrap();
+}
+
+/// A pid that ran and exited, for a unit's `--wait-pid`.
+fn exited_pid() -> String {
     let mut asker = Command::new("true").spawn().unwrap();
     let pid = asker.id().to_string();
     asker.wait().unwrap();
+    pid
+}
+
+/// [`carried_args`] with no `carried` row written: a unit its asker did not hand over.
+fn unhanded_args(head: &str, trigger: &str) -> Vec<String> {
+    let pid = exited_pid();
     [
         "device",
         "supervise",
@@ -3582,6 +3630,133 @@ fn a_carried_restart_reads_the_head_after_it_takes_its_turn() {
     let row = rows(&fx).pop().expect("the unit's refused row");
     assert_eq!(row["outcome"], "refused", "{row}");
     fx.ok(&["device", "supervise", "--stop"]);
+}
+
+/// AI 1: a carried unit whose asker wrote no `carried` row naming it (its carry refused at the
+/// deadline, say) stops nothing: it writes its own `refused` row saying its asker did not hand
+/// over, and the ark that ran still runs.
+#[test]
+fn a_carried_unit_its_asker_did_not_hand_over_stops_nothing() {
+    let Some(fx) = fixture() else {
+        eprintln!(
+            "a_carried_unit_its_asker_did_not_hand_over_stops_nothing: SKIPPED, no built ark"
+        );
+        return;
+    };
+    let run = |tag: &str| {
+        fx.ok(&[
+            "device",
+            "run",
+            "epr",
+            "--ready-line",
+            READY,
+            "--",
+            "-c",
+            &script(tag),
+        ])
+    };
+    run("ai1");
+    assert!(fx
+        .ok(&["device", "supervise", "--no-scope"])
+        .contains("started pid"));
+    let ark = wait_for("the resident to become ready", || {
+        let status = fx.status();
+        (status["processes"][0]["ready"] == true).then_some(status)
+    })["pid"]
+        .as_u64()
+        .unwrap();
+    // The head moves, so a unit that acted would restart ark onto it.
+    run("ai2");
+    let judged = fx.head();
+    let args = unhanded_args(&judged, "hand");
+    let unit = exited_asker_unit(&args);
+    let output = fx.epr(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let said = text(&output);
+    assert!(!output.status.success(), "{said}");
+    assert!(
+        said.contains(&format!(
+            "REFUSED: no carried row names {unit}, so its asker did not hand this restart over; \
+             nothing was stopped"
+        )),
+        "{said}"
+    );
+    assert!(alive(ark), "{said}");
+    assert_eq!(fx.status()["pid"].as_u64(), Some(ark), "{said}");
+    let row = rows(&fx).pop().expect("the unit's own row");
+    assert_eq!(row["outcome"], "refused", "{row}");
+    assert_eq!(row["unit"], unit.trim_end_matches(".service"), "{row}");
+    fx.ok(&["device", "supervise", "--stop"]);
+}
+
+/// AI 1, AJ 3: a landing unit (`bin restart-after` given the head its asker judged) acts only
+/// when its asker's `carried` row names it, and then only on that head: with no row it refuses
+/// saying its asker did not hand over; handed over but on a head that moved it refuses naming
+/// both. Ark is untouched either way.
+#[test]
+fn a_landing_unit_acts_only_when_handed_over_and_on_the_judged_head() {
+    let lane = lane(Some(json!({ "on_landing": "off" })), None);
+    let fx = &lane.fx;
+    let (ark, child) = ready_child(fx, "the resident on X");
+    let (c2, y) = lane.next("y");
+    let landed = lane.land(&y, &c2, &lane.x);
+    assert!(landed.status.success(), "{}", text(&landed));
+    let r = fx.repo.to_str().unwrap();
+    let restart_after = |pid: &str, expect: &str| {
+        let output = fx.epr(&[
+            "bin",
+            "restart-after",
+            "--tool",
+            "epr",
+            "--repo",
+            r,
+            "--trigger",
+            "land",
+            "--wait-pid",
+            pid,
+            "--wait-start",
+            "1",
+            "--cid",
+            &y,
+            "--expect-head",
+            expect,
+        ]);
+        assert!(output.status.success(), "{}", text(&output));
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        report
+    };
+    let head = fx.head();
+    let pid = exited_pid();
+    let unit = format!("epr-device-restart-{pid}-1.service");
+    let report = restart_after(&pid, &head);
+    assert_eq!(report["outcome"], "refused", "{report}");
+    assert_eq!(
+        report["reason"],
+        format!(
+            "REFUSED: no carried row names {unit}, so its asker did not hand this restart over; \
+             nothing was stopped"
+        ),
+        "{report}"
+    );
+    let row = rows(fx).pop().unwrap();
+    assert_eq!(row["outcome"], "refused", "{row}");
+    assert_eq!(fx.status()["pid"].as_u64(), Some(ark));
+    assert!(alive(child));
+
+    let pid = exited_pid();
+    hand_over(fx, &format!("epr-device-restart-{pid}-1.service"), "land");
+    let report = restart_after(&pid, "bafy-not-the-head");
+    assert_eq!(report["outcome"], "refused", "{report}");
+    assert!(
+        report["reason"]
+            .as_str()
+            .is_some_and(|r| r.starts_with(&format!(
+            "REFUSED: the device head is {head}, not bafy-not-the-head that this restart's asker \
+             judged; nothing was stopped and ark pid {ark} still runs"
+        ))),
+        "{report}"
+    );
+    assert_eq!(fx.status()["pid"].as_u64(), Some(ark));
+    assert!(alive(child));
 }
 
 /// Where the carried restart of this test's landing could not run: no built ark, or no user

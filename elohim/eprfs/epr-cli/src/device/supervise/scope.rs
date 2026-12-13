@@ -187,42 +187,100 @@ pub(super) fn restart_unit(
 /// AB 5: how long the carry's `systemd-run` may take to say the unit started.
 pub(super) const CARRY_WAIT: Duration = Duration::from_secs(10);
 
+/// AI 2: `systemctl --user stop <unit>`, from beside the host's `systemd-run`, reaching the same
+/// manager.
+pub(super) fn stop_unit(host: &Host, unit: &str) -> Result<Command, String> {
+    let systemctl = systemd_run(host)?.with_file_name("systemctl");
+    let mut command = Command::new(systemctl);
+    command.args(["--user", "stop", unit]);
+    reach_manager(&mut command, &host.runtime_dir);
+    Ok(command)
+}
+
 /// AB 5: run the carry's `systemd-run` bounded by `wait` (its stderr to an unnamed file): `Ok`
 /// when it exits 0, else the refusal. At the deadline it is killed and the carry refused, naming
-/// the unit, which may have been started: it waits for the caller to exit and acts only on the
-/// head the caller judged, and `systemctl --user stop <unit>` ends it.
-pub(super) fn run_carry(mut command: Command, unit: &str, wait: Duration) -> Result<(), String> {
-    let mut stderr = tempfile::tempfile().map_err(|e| format!("carry stderr: {e}"))?;
-    let mut child = command
+/// the unit, which may have been started. AI: the unit waits for its asker to exit and then acts
+/// only if the asker's `carried` row names it, which a refused carry never writes, so a unit that
+/// started anyway stops nothing; `stop` (`systemctl --user stop <unit>`, bounded by the same
+/// `wait`) is run first as cleanup, and the refusal says whether it was confirmed.
+pub(super) fn run_carry(
+    command: Command,
+    stop: Result<Command, String>,
+    unit: &str,
+    wait: Duration,
+) -> Result<(), String> {
+    match run_bounded(command, wait) {
+        Bounded::Exited(result) => result,
+        Bounded::Deadline => {
+            let stopped = match stop.map(|stop| run_bounded(stop, wait)) {
+                Ok(Bounded::Exited(Ok(()))) => "confirmed it stopped".to_owned(),
+                Ok(Bounded::Exited(Err(why))) => format!("was not confirmed ({why})"),
+                Ok(Bounded::Deadline) => format!(
+                    "was not confirmed (it did not answer within {}s)",
+                    wait.as_secs()
+                ),
+                Err(why) => format!("could not be run ({why})"),
+            };
+            Err(format!(
+                "systemd-run did not answer within {}s; unit {unit} may have started; \
+                 systemctl --user stop {unit} {stopped}",
+                wait.as_secs()
+            ))
+        }
+    }
+}
+
+/// How a bounded command ended.
+enum Bounded {
+    /// It exited: `Ok` for 0, else what it said.
+    Exited(Result<(), String>),
+    /// It ran past its deadline and was killed.
+    Deadline,
+}
+
+/// Run `command` bounded by `wait`, its stderr to an unnamed file; killed at the deadline.
+fn run_bounded(mut command: Command, wait: Duration) -> Bounded {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let mut stderr = match tempfile::tempfile() {
+        Ok(file) => file,
+        Err(e) => return Bounded::Exited(Err(format!("carry stderr: {e}"))),
+    };
+    let piped = match stderr.try_clone() {
+        Ok(file) => file,
+        Err(e) => return Bounded::Exited(Err(format!("carry stderr: {e}"))),
+    };
+    let name = Path::new(&program)
+        .file_name()
+        .map_or(program.clone(), |name| name.to_string_lossy().into_owned());
+    let mut child = match command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(
-            stderr
-                .try_clone()
-                .map_err(|e| format!("carry stderr: {e}"))?,
-        )
+        .stderr(piped)
         .spawn()
-        .map_err(|error| format!("systemd-run did not run: {error}"))?;
+    {
+        Ok(child) => child,
+        Err(error) => return Bounded::Exited(Err(format!("{name} did not run: {error}"))),
+    };
     let deadline = Instant::now() + wait;
     loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            if status.success() {
-                return Ok(());
+        match child.try_wait() {
+            Err(e) => return Bounded::Exited(Err(e.to_string())),
+            Ok(Some(status)) => {
+                if status.success() {
+                    return Bounded::Exited(Ok(()));
+                }
+                let mut said = String::new();
+                if stderr.seek(SeekFrom::Start(0)).is_ok() {
+                    let _ = stderr.read_to_string(&mut said);
+                }
+                return Bounded::Exited(Err(format!("{name} {status}: {}", one_line(&said))));
             }
-            let mut said = String::new();
-            if stderr.seek(SeekFrom::Start(0)).is_ok() {
-                let _ = stderr.read_to_string(&mut said);
-            }
-            return Err(format!("systemd-run {status}: {}", one_line(&said)));
+            Ok(None) => {}
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!(
-                "systemd-run did not answer within {}s; unit {unit} may have started \
-                 (systemctl --user stop {unit})",
-                wait.as_secs()
-            ));
+            return Bounded::Deadline;
         }
         thread::sleep(Duration::from_millis(10));
     }
@@ -767,21 +825,55 @@ mod tests {
         fs::set_permissions(&slow, perms).unwrap();
         crate::fork_test::settle_exec(&slow, &[]);
         let begun = Instant::now();
-        let refused =
-            run_carry(Command::new(&slow), "u.service", Duration::from_millis(300)).unwrap_err();
+        let refused = run_carry(
+            Command::new(&slow),
+            Ok(Command::new("/bin/true")),
+            "u.service",
+            Duration::from_millis(300),
+        )
+        .unwrap_err();
         assert!(begun.elapsed() < Duration::from_secs(10), "{refused}");
         assert!(
             refused.starts_with("systemd-run did not answer within 0s"),
             "{refused}"
         );
         assert!(
-            refused.contains("systemctl --user stop u.service"),
+            refused.contains("systemctl --user stop u.service confirmed it stopped"),
             "{refused}"
         );
-        run_carry(Command::new("/bin/true"), "u", CARRY_WAIT).unwrap();
+        // AI 2: a stop that fails or cannot run is said, never taken as confirmed.
+        let unconfirmed = run_carry(
+            Command::new(&slow),
+            Ok(Command::new("/bin/false")),
+            "u.service",
+            Duration::from_millis(300),
+        )
+        .unwrap_err();
+        assert!(
+            unconfirmed.contains("systemctl --user stop u.service was not confirmed"),
+            "{unconfirmed}"
+        );
+        let none = run_carry(
+            Command::new(&slow),
+            Err("no systemd-run".into()),
+            "u.service",
+            Duration::from_millis(300),
+        )
+        .unwrap_err();
+        assert!(
+            none.contains("systemctl --user stop u.service could not be run (no systemd-run)"),
+            "{none}"
+        );
+        run_carry(
+            Command::new("/bin/true"),
+            Err(String::new()),
+            "u",
+            CARRY_WAIT,
+        )
+        .unwrap();
         let mut failing = Command::new("/bin/sh");
         failing.args(["-c", "echo nope >&2; exit 3"]);
-        let said = run_carry(failing, "u", CARRY_WAIT).unwrap_err();
+        let said = run_carry(failing, Err(String::new()), "u", CARRY_WAIT).unwrap_err();
         assert!(said.contains("nope"), "{said}");
     }
 
