@@ -257,8 +257,8 @@ pub(super) enum Watched {
     /// The recorded pid runs the verified ark, and stayed up a full [`START_WATCH`] from the
     /// moment it was ark.
     Running,
-    /// Under a scope, the pid never ran ark: `systemd-run` refused the scope and exited, or never
-    /// exec'd ark within [`SCOPE_WAIT`] and was stopped. The caller starts ark plainly.
+    /// Under a scope, the pid never ran ark: `systemd-run` refused the scope and exited, or was
+    /// still `systemd-run` at [`SCOPE_WAIT`] and was stopped. The caller starts ark plainly.
     ScopeFailed(String),
 }
 
@@ -273,12 +273,18 @@ pub(super) enum Watched {
 /// ark exec'd and died within one poll (ark failed, and is not retried plainly). A scope failure
 /// quotes only what was written to ark.log after `log_from` (its length at the spawn), which,
 /// ark not having run, is `systemd-run`'s own stderr.
+///
+/// At [`SCOPE_WAIT`] a scoped pid that is still `systemd-run` is stopped and the scope fails. A
+/// pid that has become anything else (neither `systemd-run` nor ark) may already be running
+/// something of its own, so it is stopped as an ark is stopped ([`stop_started`], `grace`) and
+/// the start is refused, naming what it ran; it is never followed by a plain start.
 pub(super) fn watch_start(
     child: &mut Child,
     systemd_run: Option<&Path>,
     ark: &Path,
     log_path: &Path,
     log_from: u64,
+    grace: Duration,
 ) -> Result<Watched, String> {
     let pid = child.id();
     let began = Instant::now();
@@ -325,11 +331,23 @@ pub(super) fn watch_start(
                 ));
             }
             None if began.elapsed() >= SCOPE_WAIT => {
-                stop_own_child(child);
-                return Ok(Watched::ScopeFailed(format!(
-                    "systemd-run did not start ark within {}s and was stopped",
+                if systemd_run.is_some_and(|systemd_run| runs_binary(pid, systemd_run)) {
+                    stop_own_child(child);
+                    return Ok(Watched::ScopeFailed(format!(
+                        "systemd-run did not start ark within {}s and was stopped",
+                        SCOPE_WAIT.as_secs()
+                    )));
+                }
+                let runs = fs::read_link(format!("/proc/{pid}/exe")).map_or_else(
+                    |_| "an executable that cannot be read".to_owned(),
+                    |exe| exe.display().to_string(),
+                );
+                stop_started(child, grace);
+                return Err(format!(
+                    "REFUSED: the scoped pid {pid} runs {runs}, neither systemd-run nor ark, \
+                     after {}s; it was stopped and ark was not started plainly beside it",
                     SCOPE_WAIT.as_secs()
-                )));
+                ));
             }
             None => {}
         }
@@ -354,11 +372,34 @@ fn stop_own_child(child: &mut Child) {
 
 /// Whether `pid` executes `binary` now (`/proc/<pid>/exe`, against the binary's real path).
 pub(super) fn runs_binary(pid: u32, binary: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
     let Ok(exe) = fs::read_link(format!("/proc/{pid}/exe")) else {
         return false;
     };
     let want = fs::canonicalize(binary).unwrap_or_else(|_| binary.to_owned());
-    exe == want
+    // A binary replaced or removed after exec reads as `<path> (deleted)`: still that binary.
+    let exe = exe.as_os_str().as_bytes();
+    let want = want.as_os_str().as_bytes();
+    exe == want || exe.strip_suffix(b" (deleted)") == Some(want)
+}
+
+/// Stop our own fresh spawn as an ark is stopped: SIGTERM, up to `grace` for it to exit, then
+/// SIGKILL to its whole process group (the spawn leads its own, by `setsid`), then reap it.
+fn stop_started(child: &mut Child, grace: Duration) {
+    let Ok(raw) = libc::pid_t::try_from(child.id()) else {
+        return;
+    };
+    // SAFETY: plain integers; `child` is our own unreaped child, so its pid cannot be recycled.
+    unsafe { libc::kill(raw, libc::SIGTERM) };
+    let deadline = Instant::now().checked_add(grace);
+    while matches!(child.try_wait(), Ok(None))
+        && deadline.is_some_and(|deadline| Instant::now() < deadline)
+    {
+        thread::sleep(Duration::from_millis(20));
+    }
+    // SAFETY: as above; the group is led by our unreaped child, so its id is not recycled.
+    unsafe { libc::killpg(raw, libc::SIGKILL) };
+    let _ = child.wait();
 }
 
 /// For a child of this process that has exited and is not yet reaped, the name it exited as
@@ -689,7 +730,7 @@ mod tests {
         fs::copy("/bin/sh", &ark).unwrap();
 
         let (mut child, systemd_run) = exited_child(dir.path(), "systemd-run", "exit 1");
-        let watched = watch_start(&mut child, Some(&systemd_run), &ark, &log, 0).unwrap();
+        let watched = watch_start(&mut child, Some(&systemd_run), &ark, &log, 0, GRACE).unwrap();
         let Watched::ScopeFailed(why) = watched else {
             panic!("{watched:?}")
         };
@@ -702,7 +743,8 @@ mod tests {
 
         // The stand-in for ark exec'd in the scoped pid: here, the pid was ark when it died.
         let (mut child, _) = exited_child(dir.path(), "ark", "exit 3");
-        let refused = watch_start(&mut child, Some(&systemd_run), &ark, &log, 0).unwrap_err();
+        let refused =
+            watch_start(&mut child, Some(&systemd_run), &ark, &log, 0, GRACE).unwrap_err();
         assert!(
             refused.contains("ark exec'd under the scope and exited within one poll"),
             "{refused}"
@@ -721,7 +763,7 @@ mod tests {
         fs::set_permissions(&ark, fs::Permissions::from_mode(0o755)).unwrap();
         let mut child = Command::new(&ark).spawn().unwrap();
         let pid = child.id();
-        let refused = watch_start(&mut child, None, &ark, &log, 0).unwrap_err();
+        let refused = watch_start(&mut child, None, &ark, &log, 0, GRACE).unwrap_err();
         assert!(
             refused.contains(&format!("pid {pid} does not run")),
             "{refused}"
@@ -731,6 +773,60 @@ mod tests {
             "the pid was stopped and reaped"
         );
         assert!(!runs_binary(pid, &ark));
+    }
+
+    /// A short stop grace for spawns the watch stops.
+    const GRACE: Duration = Duration::from_millis(300);
+
+    /// N: at the bound, a scoped pid that is neither `systemd-run` nor ark (here `sleep`,
+    /// ignoring SIGTERM) is stopped with its group after the grace, and the start is refused,
+    /// naming what it ran, never failed over to a plain start.
+    #[test]
+    fn a_scoped_pid_that_became_neither_is_stopped_with_its_group_and_refused() {
+        use std::os::unix::process::CommandExt;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("ark.log");
+        let ark = dir.path().join("ark");
+        fs::copy("/bin/sh", &ark).unwrap();
+        let systemd_run = dir.path().join("systemd-run");
+        fs::copy("/bin/sh", &systemd_run).unwrap();
+        let mut child = Command::new(&systemd_run)
+            .args(["-c", "trap '' TERM; exec /bin/sleep 60"])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let began = Instant::now();
+        let refused =
+            watch_start(&mut child, Some(&systemd_run), &ark, &log, 0, GRACE).unwrap_err();
+        assert!(refused.contains("neither systemd-run nor ark"), "{refused}");
+        assert!(refused.contains("sleep"), "{refused}");
+        assert!(refused.contains("ark was not started plainly"), "{refused}");
+        assert!(
+            child.try_wait().unwrap().is_some(),
+            "the pid was stopped and reaped"
+        );
+        assert!(began.elapsed() < SCOPE_WAIT + Duration::from_secs(3));
+    }
+
+    /// N: an ark whose binary was replaced or removed after it started runs `<ark> (deleted)`;
+    /// that is still the ark it was started as.
+    #[test]
+    fn a_deleted_ark_binary_is_still_ark() {
+        let dir = tempfile::tempdir().unwrap();
+        let ark = dir.path().join("ark");
+        fs::copy("/bin/sleep", &ark).unwrap();
+        let mut child = Command::new(&ark).arg("30").spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !runs_binary(child.id(), &ark) {
+            assert!(Instant::now() < deadline, "the copy never ran");
+            thread::sleep(Duration::from_millis(5));
+        }
+        fs::remove_file(&ark).unwrap();
+        let exe = fs::read_link(format!("/proc/{}/exe", child.id())).unwrap();
+        assert!(exe.to_string_lossy().ends_with(" (deleted)"), "{exe:?}");
+        let still = runs_binary(child.id(), &ark);
+        stop_own_child(&mut child);
+        assert!(still, "a deleted ark binary is still ark");
     }
 
     #[test]

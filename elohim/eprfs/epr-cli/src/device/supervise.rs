@@ -2095,7 +2095,19 @@ fn start_ark_in(
             None
         }
     };
+    let mut retry = false;
     loop {
+        // A plain retry after a failed scope asks for an orphan again: the failed attempt took
+        // time, and a second ark must never start beside a child an earlier one left running.
+        if std::mem::replace(&mut retry, true) {
+            if let Some((name, pid)) = live_orphan(data_root) {
+                return Err(format!(
+                    "REFUSED: {name} (pid {pid}) from an earlier ark still runs without it; a \
+                     second ark would start a second {name} — stop pid {pid}, then supervise \
+                     again"
+                ));
+            }
+        }
         let mut command = ark_command(
             ark,
             scope.as_ref(),
@@ -2126,7 +2138,14 @@ fn start_ark_in(
             (Err(e), None) => return Err(format!("{}: {e}", ark.display())),
         };
         let pid = child.id();
-        match watch_start(&mut child, systemd_run, ark, &log_path, log_from)? {
+        match watch_start(
+            &mut child,
+            systemd_run,
+            ark,
+            &log_path,
+            log_from,
+            stop_wait(longest_grace(head)),
+        )? {
             Watched::Running => {
                 let start_ticks = proc_stat(pid)
                     .map(|(_, ticks)| ticks)
@@ -2242,6 +2261,42 @@ const MAX_STOP_GRACE: Duration = Duration::from_secs(600);
 
 /// How long a stop waits for ark: the longest declared grace (clamped to [`MAX_STOP_GRACE`]),
 /// plus [`STOP_MARGIN`].
+/// `ARK_BIN`, checked before anything is spawned: an executable ELF file. A wrapper script is
+/// refused, because the pid that runs it has its interpreter as `/proc/<pid>/exe` and so can
+/// never be proven to be ark.
+fn explicit_ark(path: PathBuf) -> Outcome<PathBuf> {
+    if !executable(&path) {
+        return Err(format!(
+            "REFUSED: ARK_BIN={} is not an executable file",
+            path.display()
+        ));
+    }
+    let mut magic = [0_u8; 4];
+    let elf = fs::File::open(&path)
+        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut magic))
+        .is_ok()
+        && magic == *b"\x7fELF";
+    if elf {
+        Ok(path)
+    } else {
+        Err(format!(
+            "REFUSED: ARK_BIN={} is not an ELF binary; a wrapper script cannot be proven to be \
+             ark (its pid runs the interpreter), so name the ark binary itself",
+            path.display()
+        ))
+    }
+}
+
+/// The longest shutdown grace `manifest` declares, in milliseconds.
+fn longest_grace(manifest: &RuntimeManifest) -> u64 {
+    manifest
+        .processes
+        .iter()
+        .map(|p| p.policy.shutdown.grace_ms)
+        .max()
+        .unwrap_or(0)
+}
+
 fn stop_wait(grace_ms: u64) -> Duration {
     Duration::from_millis(grace_ms).min(MAX_STOP_GRACE) + STOP_MARGIN
 }
@@ -2252,14 +2307,7 @@ fn stop_ark(data_root: &Path, started: &Started) -> Outcome<()> {
     let grace = fs::read_to_string(data_root.join("manifest.json"))
         .ok()
         .and_then(|text| RuntimeManifest::from_json(&text).ok())
-        .map(|m| {
-            m.processes
-                .iter()
-                .map(|p| p.policy.shutdown.grace_ms)
-                .max()
-                .unwrap_or(0)
-        })
-        .unwrap_or(20_000);
+        .map_or(20_000, |m| longest_grace(&m));
     let wait = stop_wait(grace);
     let pid = libc::pid_t::try_from(started.pid).map_err(|e| e.to_string())?;
     // SAFETY: `kill` takes plain integers; the pid was just confirmed to be this ark by its
@@ -2646,15 +2694,7 @@ fn recorded_ark(data_root: &Path) -> Option<PathBuf> {
 /// slot `hc-mesh.sh` prefers, else `ark` on PATH — with the name of the rule that chose it.
 fn ark_bin(data_root: &Path) -> Outcome<(PathBuf, &'static str)> {
     if let Some(explicit) = std::env::var_os("ARK_BIN").filter(|v| !v.is_empty()) {
-        let path = PathBuf::from(explicit);
-        return if executable(&path) {
-            Ok((path, "ARK_BIN"))
-        } else {
-            Err(format!(
-                "REFUSED: ARK_BIN={} is not an executable file",
-                path.display()
-            ))
-        };
+        return explicit_ark(PathBuf::from(explicit)).map(|path| (path, "ARK_BIN"));
     }
     if let Some(recorded) = recorded_ark(data_root) {
         return Ok((recorded, "recorded in supervise.json"));
@@ -3322,6 +3362,96 @@ mod tests {
         assert!(!said.contains("and this"), "{said}");
         let cgroup = ark_cgroup(&fixture.data_root);
         stop_and_see_gone(&fixture, &started, &cgroup, false);
+    }
+
+    /// N: a non-ELF `ARK_BIN` is refused before anything is spawned, in one line; an ELF binary
+    /// is taken.
+    #[test]
+    fn a_non_elf_ark_bin_is_refused_before_any_spawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let wrapper = script(dir.path(), "ark", "exec /bin/true");
+        let refused = explicit_ark(wrapper.clone()).unwrap_err();
+        assert_eq!(
+            refused,
+            format!(
+                "REFUSED: ARK_BIN={} is not an ELF binary; a wrapper script cannot be proven to \
+                 be ark (its pid runs the interpreter), so name the ark binary itself",
+                wrapper.display()
+            )
+        );
+        let elf = dir.path().join("elf-ark");
+        fs::copy("/bin/true", &elf).unwrap();
+        assert_eq!(explicit_ark(elf.clone()).unwrap(), elf);
+        let missing = dir.path().join("missing");
+        assert!(explicit_ark(missing)
+            .unwrap_err()
+            .contains("is not an executable file"));
+    }
+
+    /// N: an orphan is asked for again before every plain retry. A child an earlier ark left
+    /// running that is found only after the scope failed refuses the plain start.
+    #[test]
+    fn a_plain_retry_asks_again_for_an_orphan() {
+        let fixture = fixture(RECORDING_ARK);
+        let stand_in = tempfile::tempdir().unwrap();
+        let mut orphan = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let started_ms = proc_started_epoch_ms(orphan.id()).unwrap();
+        let passport = serde_json::json!({
+            "schema": 1,
+            "kind": "runtime-passport",
+            "manifest": "m",
+            "node": null,
+            "incarnation": 1,
+            "ark_version": "0",
+            "processes": [{
+                "name": "peer",
+                "artifact_sha256": "",
+                "artifact_path": "",
+                "pid": orphan.id(),
+                "started_at_epoch_ms": started_ms,
+                "ready": false,
+                "effective_tier": "none",
+                "deaths_in_window": 0,
+            }],
+            "last_verdict": null,
+            "updated_at_epoch_ms": 0,
+        });
+        let prepared = stand_in.path().join("passport.json");
+        fs::write(&prepared, passport.to_string()).unwrap();
+        let ark_dir = fixture.data_root.join("ark");
+        let scope = stand_in_scope(
+            stand_in.path(),
+            &format!(
+                "mkdir -p {dir} && cp {prepared} {dir}/passport.json; exit 7",
+                dir = ark_dir.display(),
+                prepared = prepared.display()
+            ),
+        );
+        let mut said = Vec::new();
+        let refused = start_ark_in(
+            &mut said,
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &fixture.ark,
+            StartPlan {
+                scope: Ok(scope),
+                decline: Decline::default(),
+            },
+            false,
+        );
+        let _ = orphan.kill();
+        let _ = orphan.wait();
+        if let Ok(started) = &refused {
+            let cgroup = ark_cgroup(&fixture.data_root);
+            stop_and_see_gone(&fixture, started, &cgroup, false);
+        }
+        let refused = refused.unwrap_err();
+        assert!(
+            refused.contains(&format!("peer (pid {}) from an earlier ark", orphan.id())),
+            "{refused}"
+        );
+        assert!(!fixture.data_root.join("supervise.json").exists());
     }
 
     /// P: `--no-scope` starts plainly and runs no probe. On a host where the probe does run (it
