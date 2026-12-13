@@ -628,12 +628,19 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // 2026-12-13: flow_parity.rs declares the fabric spec's station-is-a-stage-of-its-habits-process
   // and backlog-items-as-intents design documents. Against 5b71a9074, each bridge gained exactly
   // those two paths at 5f44eb6fd. The other three read sets are byte-identical.
+  // 2026-12-13 (station records cross, local-ledger boundary): cargo-bridge and jenkins-bridge each
+  // gained three reads: elohim/eprfs/epr-cli/src (the structural test that refuses a reader opening
+  // the flow store around flow/ledger_view.rs walks the source tree), and the two specs the fabric
+  // spec's 5.1 cites (2026-12-10 station spec, 2026-12-12 backlog-items design), which
+  // flow_parity's cite-fingerprint test reads. elohim/eprfs/epr-cli was already in both sets, so the
+  // src read adds no key cost. Computed against dev d984a3af07: each read set differs by those three
+  // paths and nothing was removed; elohim-storage, steward-node and elohim-ark did not move.
   const expected = new Map([
     ['elohim-storage', '55c1b7024ee4217a0690551bd3e11b4de8c4b4d62dbe3ee98ecd11641aecbeff'],
     ['steward-node', 'c60df4cd0347f69d2eb0c132ae241310ac259f24046672f71f8ca1e9a0cc9eac'],
     ['elohim-ark', '22254ea20725fa50ead5bd29c97937335a6fa25b2442c25cb592d114c7349012'],
-    ['cargo-bridge', '6c4ff70a281ff147addaf95d3911b42267edcc5d7c98f0a4fbc1baba6a7d7e9b'],
-    ['jenkins-bridge', '87f37d8ee9adcf77dc499e711aa852c1561bd7c441e33d6cf41aa0f5f366ab52'],
+    ['cargo-bridge', '0dab078ef28ea817577591f10e93a1708e42b7a298006fea247dea00cf7417ad'],
+    ['jenkins-bridge', '7c12ce0b197aaf4b06002ed1e3242224ce1ed8dbe8a599649f7a8b81c3c74970'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
