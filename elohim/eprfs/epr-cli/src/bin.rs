@@ -668,7 +668,7 @@ fn restart_after_landing(
         return None;
     }
     use crate::device::supervise::{after_landed, AfterLanding};
-    match after_landed(repo, trigger, tool, after.as_deref()) {
+    match after_landed(repo, trigger, tool, after.as_deref(), None) {
         AfterLanding::Untouched => None,
         AfterLanding::Reported(report) => Some(report.json()),
     }
@@ -695,7 +695,7 @@ fn deferred_restart(
 }
 
 /// `epr bin restart-after --tool T --repo R --wait-pid P --wait-start TICKS [--cid C]
-/// [--wait-seconds S]`: the worker a deferred follow restart starts ([`deferred_restart`]); not
+/// [--wait-seconds S] [--expect-head H]`: the worker a deferred follow restart starts ([`deferred_restart`]); not
 /// a command for a person. `--wait-seconds` bounds the wait for P (default
 /// [`crate::device::supervise::DEFERRED_WAIT`]); the follow never passes it.
 fn restart_after(options: &BTreeMap<&str, &str>) -> Result<String, Refusal> {
@@ -722,9 +722,9 @@ fn restart_after(options: &BTreeMap<&str, &str>) -> Result<String, Refusal> {
         options.get("--trigger").copied().unwrap_or("follow"),
         need("--tool")?,
         options.get("--cid").copied(),
-        parent,
-        number("--wait-start")?,
+        (parent, number("--wait-start")?),
         wait,
+        options.get("--expect-head").copied(),
     ) {
         AfterLanding::Untouched => Value::Null,
         AfterLanding::Reported(report) => report.json(),

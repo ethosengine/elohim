@@ -222,6 +222,10 @@ struct Options {
     data_root: Option<PathBuf>,
     handover: bool,
     decline: Decline,
+    /// Y: the head CID a carried restart's asker judged (hidden `--expect-head`).
+    expect_head: Option<String>,
+    /// AC: the trigger a carried restart's asker had (hidden `--carried`).
+    carried: Option<String>,
 }
 
 pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
@@ -233,6 +237,8 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         data_root: None,
         handover: false,
         decline: Decline::default(),
+        expect_head: None,
+        carried: None,
     };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -243,6 +249,20 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
             "--handover" => opts.handover = true,
             "--no-enforcement" => opts.decline.enforcement = true,
             "--no-scope" => opts.decline.scope = true,
+            // Y, AC: hidden; only a carried unit's asker passes them (see `carry_args`).
+            "--expect-head" => {
+                opts.expect_head = Some(iter.next().ok_or("--expect-head needs a CID")?.clone());
+            }
+            "--carried" => {
+                let trigger = iter.next().ok_or("--carried needs the asker's trigger")?;
+                if !CARRIED_TRIGGERS.contains(&trigger.as_str()) {
+                    return Err(format!(
+                        "--carried takes {}, not {trigger}",
+                        CARRIED_TRIGGERS.join(" or ")
+                    ));
+                }
+                opts.carried = Some(trigger.clone());
+            }
             "--root" | "--data-root" => {
                 let value: &String = iter.next().ok_or_else(|| format!("{arg} needs a path"))?;
                 if arg == "--root" {
@@ -265,6 +285,9 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         return Err(
             "--handover belongs to a supervise that starts ark, not --status or --stop".into(),
         );
+    }
+    if (opts.expect_head.is_some() || opts.carried.is_some()) && (opts.status || opts.stop) {
+        return Err("--expect-head and --carried belong to a carried restart".into());
     }
     if opts.decline != Decline::default() && (opts.status || opts.stop) {
         return Err(format!(
@@ -296,6 +319,23 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
             ExitCode::SUCCESS
         });
     }
+    let trigger = opts.carried.as_deref().unwrap_or("hand");
+    if let Some(expect) = &opts.expect_head {
+        let now = head.cid().map_err(|e| e.to_string())?;
+        let pid = running(&data_root)
+            .ok()
+            .flatten()
+            .map(|started| started.pid);
+        if let Some(line) = judged_head_refusal(expect, &now, pid) {
+            receipt::Row::new(trigger, None, None).record(
+                &data_root,
+                "refused",
+                Some(line.clone()),
+                0,
+            );
+            return Err(line);
+        }
+    }
     let berth = lease_tool(&checkout);
     if opts.stop {
         if let Some((pid, runs)) = foreign_record(&data_root) {
@@ -322,9 +362,28 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         &head,
         berth.as_deref(),
         opts.handover,
-        Some(opts.decline),
-        "hand",
+        // AC: a carried restart keeps its asker's decline, which is always what the record says.
+        opts.carried.is_none().then_some(opts.decline),
+        trigger,
     )
+}
+
+/// The triggers a carried `device supervise` may record: its asker's own.
+const CARRIED_TRIGGERS: [&str; 2] = ["hand", "arrival"];
+
+/// Y: the one line refusing a carried restart whose head moved after its asker judged it, or
+/// `None` when the head is the one judged. Nothing is stopped before it is asked.
+fn judged_head_refusal(expect: &str, now: &str, ark: Option<u32>) -> Option<String> {
+    (expect != now).then(|| {
+        let still = match ark {
+            Some(pid) => format!("ark pid {pid} still runs"),
+            None => "no ark runs".to_owned(),
+        };
+        format!(
+            "REFUSED: the device head is {now}, not {expect} that this restart's asker judged; \
+             nothing was stopped and {still}; run `epr device supervise` to judge it anew"
+        )
+    })
 }
 
 /// `--data-root`, made absolute once at parse: canonical where it exists, else joined to the
@@ -359,16 +418,20 @@ fn supervise(
     berth: Option<&Path>,
     handover: bool,
     decline: Option<Decline>,
+    trigger: &str,
 ) -> Outcome<ExitCode> {
     let head_cid = head.cid().map_err(|e| e.to_string())?;
     let started = running(data_root)?;
+    let mut decline = decline;
     if let Some(started) = &started {
         refuse_from_under_ark(
             Path::new("/proc"),
             started,
             decline.unwrap_or_default(),
             ark_bin_named(),
+            root.is_some(),
         )?;
+        decline = asked_decline(Path::new("/proc"), started, decline);
     }
     let berth_path = data_root.join("berth.json");
     let foreign: Vec<u32> = arks_for(&berth_path)
@@ -441,13 +504,17 @@ fn supervise(
     if let Some(started) = &started {
         let children = declared_children(data_root, started);
         let data_root = fs::canonicalize(data_root).unwrap_or_else(|_| data_root.to_owned());
+        // Y, AC: the unit acts only on the head judged here, under this trigger, and keeps the
+        // record's declines. No `--root`: a child of ark naming one was refused above.
         let mut args: Vec<std::ffi::OsString> =
             vec!["device".into(), "supervise".into(), "--data-root".into()];
         args.push(data_root.into_os_string());
-        if let Some(root) = root {
-            let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
-            args.extend(["--root".into(), root.into_os_string()]);
-        }
+        args.extend([
+            "--expect-head".into(),
+            head_cid.clone().into(),
+            "--carried".into(),
+            trigger.into(),
+        ]);
         if handover {
             args.push("--handover".into());
         }
@@ -1058,7 +1125,7 @@ fn supervise_recorded(
         Some(_) => Some(RestartTurn::take(data_root)?),
         None => None,
     };
-    let supervised = supervise(data_root, root, head, berth, handover, decline);
+    let supervised = supervise(data_root, root, head, berth, handover, decline, trigger);
     drop(turn);
     let (Some(before), Some(stale)) = (before, stale) else {
         return supervised;
@@ -1188,6 +1255,7 @@ pub(crate) fn after_landed(
     trigger: &str,
     tool: &str,
     landed: Option<&str>,
+    expect: Option<&str>,
 ) -> AfterLanding {
     let Some(device) = device_checkout(checkout) else {
         say!(
@@ -1269,6 +1337,18 @@ pub(crate) fn after_landed(
         Ok(cid) => cid,
         Err(error) => return skip(None, error.to_string()),
     };
+    // Y: a carried restart acts only on the head its asker judged.
+    if let Some(line) = expect.and_then(|e| judged_head_refusal(e, &head_cid, Some(started.pid))) {
+        say!("device ark: {line}");
+        return report(
+            "refused",
+            None,
+            None,
+            0,
+            Some(line),
+            Some("epr device supervise"),
+        );
+    }
     if started.manifest_cid != head_cid {
         return skip(
             None,
@@ -1360,6 +1440,7 @@ pub(crate) fn after_landed(
     if let Some(cid) = landed {
         carried.extend(["--cid".into(), cid.into()]);
     }
+    carried.extend(["--expect-head".into(), head_cid.clone().into()]);
     match carry_from_under_ark(
         Path::new("/proc"),
         &Host::here(),
@@ -1541,7 +1622,7 @@ pub(crate) fn defer_after_landed(
     parent: u32,
 ) -> AfterLanding {
     let Some((_, ticks)) = proc_stat(parent) else {
-        return after_landed(checkout, trigger, tool, landed);
+        return after_landed(checkout, trigger, tool, landed, None);
     };
     let skipped = |reason: String| {
         say!("device ark: restart not deferred: {reason}; cure: epr device supervise");
@@ -1610,7 +1691,7 @@ pub(crate) fn defer_after_landed(
 }
 
 /// The deferred worker (`epr bin restart-after`): wait for `parent` (that very process, by its
-/// start tick) to exit, then [`after_landed`]. A parent still running after `wait` (the
+/// start tick `parent_ticks`) to exit, then [`after_landed`]. A parent still running after `wait` (the
 /// worker's is [`DEFERRED_WAIT`]) is not restarted under: the receipt says so and names the
 /// hand command.
 pub(crate) fn after_parent_exit(
@@ -1618,9 +1699,9 @@ pub(crate) fn after_parent_exit(
     trigger: &str,
     tool: &str,
     landed: Option<&str>,
-    parent: u32,
-    parent_ticks: u64,
+    (parent, parent_ticks): (u32, u64),
     wait: Duration,
+    expect: Option<&str>,
 ) -> AfterLanding {
     let begun = Instant::now();
     while is_same_process(parent, parent_ticks) {
@@ -1648,7 +1729,7 @@ pub(crate) fn after_parent_exit(
         }
         thread::sleep(Duration::from_millis(200));
     }
-    after_landed(checkout, trigger, tool, landed)
+    after_landed(checkout, trigger, tool, landed, expect)
 }
 
 /// Record one outcome: `(outcome, stale, observed release, seconds, reason, cure)`.
@@ -2410,6 +2491,7 @@ fn refuse_from_under_ark(
     started: &Started,
     decline: Decline,
     ark_bin: bool,
+    root: bool,
 ) -> Outcome<()> {
     let mut asked = Vec::new();
     if decline.enforcement {
@@ -2421,6 +2503,9 @@ fn refuse_from_under_ark(
     if ark_bin {
         asked.push("ARK_BIN");
     }
+    if root {
+        asked.push("--root");
+    }
     if asked.is_empty() {
         return Ok(());
     }
@@ -2428,6 +2513,13 @@ fn refuse_from_under_ark(
         Some(pid) => Err(refuse_child_line(pid, &asked)),
         None => Ok(()),
     }
+}
+
+/// AC: the decline a supervise from under the running ark asks for is `None`: what the record
+/// says stands, and a child of ark neither adds nor drops `--no-scope` or `--no-enforcement`
+/// (asking for either is refused before this, by [`refuse_from_under_ark`]).
+fn asked_decline(proc_root: &Path, started: &Started, decline: Option<Decline>) -> Option<Decline> {
+    ark_above(proc_root, started).map_or(decline, |_| None)
 }
 
 /// U: the ark a landing restart starts, and the one line to say when `ARK_BIN` was ignored.
@@ -4333,7 +4425,7 @@ mod tests {
             enforcement: true,
             scope: true,
         };
-        let refused = refuse_from_under_ark(below.path(), &ark, both, true).unwrap_err();
+        let refused = refuse_from_under_ark(below.path(), &ark, both, true, false).unwrap_err();
         assert_eq!(
             refused,
             "REFUSED: this runs under ark pid 100, and a child of ark may not ask for \
@@ -4344,9 +4436,58 @@ mod tests {
             "REFUSED: this runs under ark pid 100, and a child of ark may not ask for ARK_BIN; \
              run it from outside ark"
         );
-        refuse_from_under_ark(below.path(), &ark, Decline::default(), false).unwrap();
+        refuse_from_under_ark(below.path(), &ark, Decline::default(), false, false).unwrap();
         let outside = proc_tree(&[("self", "/t", 1), ("100", "/s", 1)]);
-        refuse_from_under_ark(outside.path(), &ark, both, true).unwrap();
+        refuse_from_under_ark(outside.path(), &ark, both, true, false).unwrap();
+    }
+
+    /// Y step 2: a child of ark naming `--root` is refused by the same guard, in the same line,
+    /// as `--no-enforcement` and `ARK_BIN`; from outside ark `--root` is taken.
+    #[test]
+    fn a_child_of_ark_may_not_name_the_root() {
+        let below = proc_tree(&[("self", "/s", 100), ("100", "/s", 1)]);
+        let outside = proc_tree(&[("self", "/t", 1), ("100", "/s", 1)]);
+        let ark = Started {
+            pid: 100,
+            ..Started::default()
+        };
+        assert_eq!(
+            refuse_from_under_ark(below.path(), &ark, Decline::default(), false, true).unwrap_err(),
+            "REFUSED: this runs under ark pid 100, and a child of ark may not ask for --root; \
+             run it from outside ark"
+        );
+        refuse_from_under_ark(outside.path(), &ark, Decline::default(), false, true).unwrap();
+    }
+
+    /// AC step 2: from under ark the decline asked is `None`, so the record's stands; from
+    /// outside it is the one asked.
+    #[test]
+    fn a_supervise_from_under_ark_keeps_the_recorded_decline() {
+        let below = proc_tree(&[("self", "/s", 100), ("100", "/s", 1)]);
+        let outside = proc_tree(&[("self", "/t", 1), ("100", "/s", 1)]);
+        let ark = Started {
+            pid: 100,
+            ..Started::default()
+        };
+        let asked = Some(Decline::default());
+        assert_eq!(asked_decline(below.path(), &ark, asked), None);
+        assert_eq!(asked_decline(outside.path(), &ark, asked), asked);
+    }
+
+    /// Y step 1: the line refusing a carried restart whose head moved names both CIDs and the
+    /// ark that still runs; the judged head is no refusal.
+    #[test]
+    fn a_carried_restart_refuses_a_head_its_asker_did_not_judge() {
+        assert_eq!(judged_head_refusal("bafy-a", "bafy-a", Some(7)), None);
+        assert_eq!(
+            judged_head_refusal("bafy-a", "bafy-b", Some(7)).unwrap(),
+            "REFUSED: the device head is bafy-b, not bafy-a that this restart's asker judged; \
+             nothing was stopped and ark pid 7 still runs; run `epr device supervise` to judge \
+             it anew"
+        );
+        assert!(judged_head_refusal("bafy-a", "bafy-b", None)
+            .unwrap()
+            .contains("no ark runs"));
     }
 
     /// N: a non-ELF `ARK_BIN` is refused before anything is spawned, in one line; an ELF binary
@@ -4760,7 +4901,7 @@ mod tests {
         moved.processes[0].name = "moved".into();
         let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let refused =
-                supervise(&fixture.data_root, None, &moved, None, false, None).unwrap_err();
+                supervise(&fixture.data_root, None, &moved, None, false, None, "hand").unwrap_err();
             assert!(
                 refused.contains(&format!("ark pid {} runs for this data root", started.pid)),
                 "{refused}"
@@ -4896,7 +5037,9 @@ mod tests {
         .unwrap();
         assert_eq!((chosen, said), (named, None));
         // The hand path is unchanged: a child naming ARK_BIN is refused.
-        assert!(refuse_from_under_ark(below.path(), &ark, Decline::default(), true).is_err());
+        assert!(
+            refuse_from_under_ark(below.path(), &ark, Decline::default(), true, false).is_err()
+        );
     }
 
     /// V: where `pidfd_open` fails with ENOSYS or EPERM, the stop runs the same proofs, signals
