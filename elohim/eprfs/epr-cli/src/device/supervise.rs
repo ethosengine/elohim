@@ -372,7 +372,7 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         trigger,
     );
     // AA: a carried unit writes its own final row when supervise wrote none.
-    if opts.carried.is_some() && receipt::count(&data_root) == rows {
+    if opts.carried.is_some() && !receipt::wrote_since(&data_root, rows) {
         let now = running(&data_root)
             .ok()
             .flatten()
