@@ -83,7 +83,7 @@ macro_rules! say {
 }
 
 /// What `supervise` recorded about the ark it started.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Started {
     pid: u32,
@@ -2138,6 +2138,16 @@ fn probe_scope(systemd_run: &Path) -> Outcome<()> {
     }
 }
 
+/// The longest a stop waits for ark, whatever a manifest declares: a declared grace above this
+/// is read as this. Ten minutes outlasts any real shutdown and keeps a wait a person can see end.
+const MAX_STOP_GRACE: Duration = Duration::from_secs(600);
+
+/// How long a stop waits for ark: the longest declared grace (clamped to [`MAX_STOP_GRACE`]),
+/// plus [`STOP_MARGIN`].
+fn stop_wait(grace_ms: u64) -> Duration {
+    Duration::from_millis(grace_ms).min(MAX_STOP_GRACE) + STOP_MARGIN
+}
+
 /// SIGTERM, then wait out the longest declared grace. Never escalates: an ark that will not
 /// stop is reported, because killing it would orphan the children it is still stopping.
 fn stop_ark(data_root: &Path, started: &Started) -> Outcome<()> {
@@ -2152,6 +2162,7 @@ fn stop_ark(data_root: &Path, started: &Started) -> Outcome<()> {
                 .unwrap_or(0)
         })
         .unwrap_or(20_000);
+    let wait = stop_wait(grace);
     let pid = libc::pid_t::try_from(started.pid).map_err(|e| e.to_string())?;
     // SAFETY: `kill` takes plain integers; the pid was just confirmed to be this ark by its
     // recorded start tick, so the signal cannot reach a recycled pid.
@@ -2161,14 +2172,16 @@ fn stop_ark(data_root: &Path, started: &Started) -> Outcome<()> {
             return Err(format!("signalling ark pid {}: {error}", started.pid));
         }
     }
-    let deadline = Instant::now() + Duration::from_millis(grace) + STOP_MARGIN;
+    // `wait` is at most MAX_STOP_GRACE + STOP_MARGIN, so the sum cannot overflow; checked anyway,
+    // because a deadline no clock can hold must never panic the supervisor.
+    let deadline = Instant::now().checked_add(wait);
     while is_same_process(started.pid, started.start_ticks) {
-        if Instant::now() >= deadline {
+        if deadline.is_none_or(|deadline| Instant::now() >= deadline) {
             return Err(format!(
                 "REFUSED: ark pid {} did not stop within {}s; not starting a second ark \
                  beside it",
                 started.pid,
-                (Duration::from_millis(grace) + STOP_MARGIN).as_secs()
+                wait.as_secs()
             ));
         }
         thread::sleep(Duration::from_millis(100));
@@ -2880,6 +2893,53 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A declared grace no clock can hold (u64::MAX ms) neither panics nor hangs the stop: it is
+    /// read at the stated maximum, and an ark that stops at once is stopped at once.
+    #[test]
+    fn a_huge_declared_grace_cannot_make_the_stop_panic_or_hang() {
+        assert_eq!(stop_wait(u64::MAX), MAX_STOP_GRACE + STOP_MARGIN);
+        assert_eq!(stop_wait(0), STOP_MARGIN);
+        assert_eq!(stop_wait(1_500), Duration::from_millis(1_500) + STOP_MARGIN);
+
+        let data_root = tempfile::tempdir().unwrap();
+        let mut head = RuntimeManifest {
+            processes: vec![ark_core::ChildSpec {
+                name: "child".into(),
+                kind: ark_core::manifest::ProcessKind::Native,
+                artifact: ArtifactRef::Pinned {
+                    cid: None,
+                    sha256: "0".repeat(64),
+                    bytes: None,
+                },
+                argv: vec!["{artifact}".into()],
+                ..ark_core::ChildSpec::default()
+            }],
+            ..RuntimeManifest::default()
+        };
+        head.processes[0].policy.shutdown.grace_ms = u64::MAX;
+        fs::write(
+            data_root.path().join("manifest.json"),
+            declaration::render_manifest(&head).unwrap(),
+        )
+        .unwrap();
+        // Our own child stands in for ark: it dies on the SIGTERM.
+        let mut ark = Command::new("sleep").arg("60").spawn().unwrap();
+        let started = Started {
+            pid: ark.id(),
+            start_ticks: proc_stat(ark.id()).unwrap().1,
+            manifest_cid: head.cid().unwrap(),
+            ark: PathBuf::from("/bin/sleep"),
+            started_at_epoch_ms: epoch_ms(),
+            ..Started::default()
+        };
+        let began = Instant::now();
+        let stopped = stop_ark(data_root.path(), &started);
+        let _ = ark.kill();
+        let _ = ark.wait();
+        stopped.unwrap();
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 
     /// Dropping a restart turn unlocks it even while a child forked by another thread is paused
