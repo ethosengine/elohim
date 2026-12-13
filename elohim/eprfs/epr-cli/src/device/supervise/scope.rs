@@ -633,7 +633,8 @@ mod tests {
     #[test]
     fn a_systemd_run_that_never_answers_the_probe_is_stopped_at_the_bound() {
         let mut fixture = fixture(true, true);
-        // A copy of sleep: it takes `--user` as an error, so a copy of sh stops itself instead.
+        // A `#!/bin/sh` stand-in that stops itself (SIGSTOP), so it never answers the probe and
+        // never exits. (sleep would refuse `--user` as an error and exit at once.)
         let silent = fixture.bin.path().join("silent/systemd-run");
         fs::create_dir(silent.parent().unwrap()).unwrap();
         fs::write(&silent, "#!/bin/sh\nkill -STOP $$\n").unwrap();
