@@ -425,6 +425,7 @@ impl TaskSpec {
                 pids: bound.pids,
                 isolation: None,
                 carriers,
+                variants: Vec::new(),
             },
             terms: NeedTerms::Task {
                 input_root: CidString::from(self.input.root().as_cid()),

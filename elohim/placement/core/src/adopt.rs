@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::kind::{KindId, MishpatAction};
-use crate::need::{Need, NeedKey};
+use crate::need::{Need, NeedKey, Variant};
 use crate::offer::{CidString, EpochSecs};
 use crate::params::PlaceError;
 use crate::rank::MethodId;
@@ -91,6 +91,14 @@ pub struct CommitmentDraft {
     pub inputs_digest: [u8; 32],
     /// Make-before-break: the commitment this one succeeds.
     pub replaces: Option<String>,
+    /// The need's variant set, carried with what was promised so the work's host requirement is
+    /// read from the commitment and not from a side channel (host-compatibility spec §4). Omitted
+    /// when the need names none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<Variant>,
+    /// The variant's artifact the provider admitted on its own host; only that effect crosses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variant: Option<CidString>,
 }
 
 fn hex16(digest: &[u8]) -> String {

@@ -18,9 +18,9 @@ use eprfs_core::{
 };
 use placement_core::kind::testing::assert_scope_is_derived;
 use placement_core::{
-    admit, AgentRefKey, Candidate, Capacity, Consent, EprScope, FailureDomain, GrantScope, InForce,
-    IneligibleReason, Isolation, KindId, NearestBytes, Need, NeedClass, NeedKey, NeedTerms,
-    PlacementKind, RankInput, Ranking, Scratch, Weights,
+    admit, AgentRefKey, Candidate, Capacity, Consent, EprScope, FailureDomain, GrantScope,
+    HostView, InForce, IneligibleReason, Isolation, KindId, NearestBytes, Need, NeedClass, NeedKey,
+    NeedTerms, PlacementKind, RankInput, Ranking, Scratch, Weights,
 };
 use seam_contracts::harness::arbitrated::check_arbitration;
 use seam_contracts::Answer;
@@ -223,6 +223,7 @@ fn refusal(kind: &TaskKind, need: &Need, candidate: &Candidate) -> IneligibleRea
         kind,
         need,
         candidate,
+        HostView::Peer,
         Some(&domain),
         &Capacity::of_offer(&candidate.posture.offers[&KindId::Task]),
         NOW,
@@ -861,6 +862,7 @@ fn scope_isolation_and_capacity_refusals() {
         &kind,
         &need,
         &bounded,
+        HostView::Peer,
         Some(&domain),
         &Capacity::of_offer(terms),
         NOW,
@@ -898,6 +900,7 @@ fn consent_receiver_and_named_carriers() {
         &kind,
         &need,
         &own_candidate,
+        HostView::Peer,
         Some(&domain),
         &Capacity::of_offer(terms),
         NOW
@@ -924,6 +927,7 @@ fn consent_receiver_and_named_carriers() {
         &kind,
         &on_jessica,
         &jc,
+        HostView::Peer,
         Some(&domain),
         &Capacity::of_offer(terms),
         NOW
@@ -959,6 +963,7 @@ fn a_gate_runs_in_its_own_envelope_and_nowhere_else() {
         &kind,
         &need,
         &own_candidate,
+        HostView::Peer,
         Some(&domain),
         &Capacity::of_offer(terms),
         NOW
@@ -989,6 +994,7 @@ fn ranked(kind: &TaskKind, need: &Need, candidates: &[Candidate]) -> Vec<AgentRe
                 kind,
                 need,
                 c,
+                HostView::Peer,
                 Some(&domain),
                 &Capacity::of_offer(terms),
                 NOW,
@@ -1298,6 +1304,7 @@ fn a_need_cannot_lower_its_requirements_below_the_specs_envelope() {
         &kind,
         &lowered,
         &roomy,
+        HostView::Peer,
         Some(&domain),
         &Capacity::of_offer(terms),
         NOW,
@@ -1520,6 +1527,7 @@ fn admission_charges_the_disk_bound_plus_the_registered_view() {
         &kind,
         &lowered,
         &exact,
+        HostView::Peer,
         Some(&domain),
         &Capacity::of_offer(terms),
         NOW,

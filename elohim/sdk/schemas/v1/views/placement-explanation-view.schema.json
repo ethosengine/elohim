@@ -339,6 +339,20 @@
               "description": "The kind's own refusal label, e.g. scope, isolation."
             }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "title": "IneligibleIncompatible",
+          "description": "The carrier's own host admits no variant of the need's variant set (host-compatibility spec §4, §7). Evaluated only on the host that would run the bytes; the per-axis reasons stay on that device, so this names none.",
+          "required": [
+            "reason"
+          ],
+          "properties": {
+            "reason": {
+              "const": "incompatible"
+            }
+          }
         }
       ]
     },

@@ -46,9 +46,9 @@ use elohim_epr::Reach;
 use elohim_epr_rea::AgentRef;
 use placement_core::{
     admit, AgentRefKey, Candidate, Capacity, Charge, Demand, DiversityAware, Eligible, Expresser,
-    ExpresserKind, FailureDomain, GrantScope, IneligibleReason, KindId, MethodId, MishpatAction,
-    Need, NeedClass, NeedKey, NeedTerms, OfferTerms, PlacementKind, Posture, RankInput, Ranking,
-    Requirements, Scratch, Weights, XorDistance,
+    ExpresserKind, FailureDomain, GrantScope, HostView, IneligibleReason, KindId, MethodId,
+    MishpatAction, Need, NeedClass, NeedKey, NeedTerms, OfferTerms, PlacementKind, Posture,
+    RankInput, Ranking, Requirements, Scratch, Weights, XorDistance,
 };
 use seam_contracts::Answer;
 
@@ -277,20 +277,22 @@ fn rank_through(
     let remaining = Capacity::default();
     let eligible: Vec<Eligible<'_>> = pool
         .iter()
-        .filter_map(|c| match admit(&kind, &need, c, None, &remaining, 0) {
-            Ok(e) => Some(e),
-            // Unreachable for a well-formed agent key: the shim's need admits every live
-            // public candidate. A candidate refused here (one whose key equals the shim's
-            // NUL-prefixed receiver) is said, never silently ranked.
-            Err(refused) => {
-                tracing::warn!(
-                    agent = %c.agent().0,
-                    reason = ?refused.why.why,
-                    "legacy placement shim: candidate not admitted"
-                );
-                None
-            }
-        })
+        .filter_map(
+            |c| match admit(&kind, &need, c, HostView::Peer, None, &remaining, 0) {
+                Ok(e) => Some(e),
+                // Unreachable for a well-formed agent key: the shim's need admits every live
+                // public candidate. A candidate refused here (one whose key equals the shim's
+                // NUL-prefixed receiver) is said, never silently ranked.
+                Err(refused) => {
+                    tracing::warn!(
+                        agent = %c.agent().0,
+                        reason = ?refused.why.why,
+                        "legacy placement shim: candidate not admitted"
+                    );
+                    None
+                }
+            },
+        )
         .collect();
     let mut scratch = Scratch::default();
     scratch.prepare(eligible.iter().map(|e| e.agent().0.as_str()));

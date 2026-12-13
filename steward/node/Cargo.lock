@@ -2025,6 +2025,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "elohim-host-contract"
+version = "0.1.0"
+dependencies = [
+ "elohim-epr",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "elohim-node"
 version = "0.1.0"
 dependencies = [
@@ -2083,6 +2092,7 @@ dependencies = [
  "elohim-compute",
  "elohim-epr",
  "elohim-epr-rea",
+ "elohim-host-contract",
  "elohim-seam-contracts",
  "serde",
  "serde_ipld_dagcbor",

@@ -16,6 +16,7 @@
           "elohim/epr-rea/Cargo.toml",
           "elohim/elohim-compute/**",
           "crates/seam-contracts/**",
+          "crates/elohim-host-contract/**",
           "elohim/sdk/schemas/v1/enums/**",
           "elohim/sdk/schemas/v1/manifest/app-manifest.schema.json"
         ],

@@ -50,7 +50,7 @@
     },
     "requires": {
       "title": "Requirements",
-      "description": "What a carrier must provide. Every field is always written; a null means the need sets no bound on that dimension (one provenance).",
+      "description": "What a carrier must provide. Every field but `variants` is always written; a null means the need sets no bound on that dimension (one provenance). `variants` is omitted when empty, so a need without a variant set keeps its Need::id.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -129,6 +129,58 @@
             }
           ],
           "description": "A narrowing every peer's admit sees (`--on`, F14): only these agents may carry. Null: any carrier. A set, sorted in the canonical encoding."
+        },
+        "variants": {
+          "type": "array",
+          "minItems": 1,
+          "description": "The variant set the work runs from (host-compatibility spec §4, §7): the requester sends it with the task and the provider admits it against its own host, which never leaves the provider. The one field omitted rather than written empty, so a need without a variant set keeps its Need::id. Rust mirror placement_core::Variant (need.rs); each requires is host_contract::Requires (crates/elohim-host-contract), its source of record.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "artifact",
+              "requires"
+            ],
+            "properties": {
+              "artifact": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The variant's artifact CID: the bytes a provider fetches and runs."
+              },
+              "requires": {
+                "type": "array",
+                "description": "host_contract::Requires on the wire: its original clauses, re-merged one per axis on decode. Empty: no host requirement.",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "axis",
+                    "predicate",
+                    "source"
+                  ],
+                  "properties": {
+                    "axis": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "predicate": {
+                      "type": "object",
+                      "required": [
+                        "kind",
+                        "value"
+                      ]
+                    },
+                    "source": {
+                      "enum": [
+                        "declared",
+                        "extracted",
+                        "proven"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },

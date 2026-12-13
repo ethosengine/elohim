@@ -53,7 +53,7 @@ use nix::{
 };
 use placement_core::{
     admit, decide_private, AgentRefKey, Candidate, Capacity, Consent, DeviceFacts, FailureDomain,
-    GrantScope, KindId, NeedClass, PersonChoices, PrivateSnapshot,
+    GrantScope, HostView, KindId, NeedClass, PersonChoices, PrivateSnapshot,
 };
 use seam_contracts::{Answer, ComeBack, Meanwhile, PendingStatus, Unanswered};
 use serde::Deserialize;
@@ -527,10 +527,13 @@ pub(crate) fn carried_here(
         .with_spec(spec, Some(input_bytes))
         .map_err(|_| not_known("task-spec"))?;
     let remaining = Capacity::of_offer(&candidate.posture.offers[&KindId::Task]);
+    // This device is the provider: the compatibility stage reads its own host, observed here.
+    let provides = ark_supervisor::host::observe_host();
     admit(
         &kind,
         &need,
         &candidate,
+        HostView::Own(&provides),
         Some(&candidate.domain),
         &remaining,
         now,

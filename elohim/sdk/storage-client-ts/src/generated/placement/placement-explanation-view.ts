@@ -54,7 +54,8 @@ export type IneligibleReason =
   | IneligibleIsReceiver
   | IneligibleNotNamed
   | IneligibleCrossHouseholdBelowPublic
-  | IneligibleKind;
+  | IneligibleKind
+  | IneligibleIncompatible;
 /**
  * Content reach/visibility level. Ordered from most restrictive to most open. Source of truth: DNA-notarized CORE_REACH_LEVELS constant in content_store_integrity zome. Category A — enumeration values are part of the protocol vocabulary enforced by gateways without parsing payload.
  */
@@ -351,6 +352,12 @@ export interface IneligibleKind {
    * The kind's own refusal label, e.g. scope, isolation.
    */
   label: string;
+}
+/**
+ * The carrier's own host admits no variant of the need's variant set (host-compatibility spec §4, §7). Evaluated only on the host that would run the bytes; the per-axis reasons stay on that device, so this names none.
+ */
+export interface IneligibleIncompatible {
+  reason: 'incompatible';
 }
 export interface OutcomeCarried {
   outcome: 'carried';

@@ -16,12 +16,13 @@ use crate::adopt::{
     commitment_id, Carrying, CommitmentDraft, FulfilmentDraft, Lease, Period, RecordPlane, Release,
     ReleaseReason,
 };
-use crate::eligibility::{admit, Eligible, Ineligible, IneligibleReason};
+use crate::eligibility::{admit, select_variant, Eligible, HostView, Ineligible, IneligibleReason};
 use crate::explain::{NotCarried, NotCarriedReason};
 use crate::kind::{Charge, KindId, KindRegistry, MethodRegistry, PlacementKind};
 use crate::need::{Demand, Depth, Need, NeedClass, NeedKey, PrivateNeed};
 use crate::offer::{
     Candidate, Capacity, CidString, DeviceFacts, EpochSecs, FailureDomain, PersonChoices, Posture,
+    Provides,
 };
 use crate::params::{InForce, RatificationRule};
 use crate::rank::{diversify, MethodId, RankInput, Ranking, Scratch, Weights};
@@ -146,6 +147,10 @@ pub struct Snapshot {
     pub carrying: Vec<Carrying>,
     /// §E, keyed by (scope, kind) (E15); absent → `InForce::builtin`.
     pub params: BTreeMap<(CidString, KindId), InForce>,
+    /// My own observed host, read only by the compatibility stage of my own candidacy
+    /// (host-compatibility spec §4). Never serialized: a snapshot is not `Serialize`, and
+    /// `Provides` is neither. An unobserved host admits no variant set (unknown means refuse).
+    pub provides: Provides,
 }
 
 impl Snapshot {
@@ -165,6 +170,7 @@ impl Snapshot {
             candidates: Vec::new(),
             carrying: Vec::new(),
             params: BTreeMap::new(),
+            provides: Provides::default(),
         }
     }
 
@@ -597,7 +603,12 @@ fn rank_need<'s, 'p, F: Fn(&AgentRef) -> Option<&'s FailureDomain>>(
         if honored_by.contains(agent) {
             left = left.credited(&holding);
         }
-        match admit(kind, need, c, receiver_domain, &left, s.now) {
+        let host = if s.normalize(c.agent()) == &s.me {
+            HostView::Own(&s.provides)
+        } else {
+            HostView::Peer
+        };
+        match admit(kind, need, c, host, receiver_domain, &left, s.now) {
             Ok(e) => eligible.push(e),
             Err(refusal) => {
                 if refusal.why.why == IneligibleReason::OverCapacity {
@@ -933,6 +944,13 @@ pub fn decide(
                 ranking: CidString::from(eval.in_force.ranking_cid()),
                 inputs_digest: ranked.digest,
                 replaces: replaces.clone(),
+                variants: need.requires.variants.clone(),
+                // My own candidacy was admitted against `provides` to be adopted, so the same pure
+                // selection names the variant I take; never another carrier's (spec §4).
+                variant: select_variant(&need.requires.variants, &s.provides)
+                    .ok()
+                    .flatten()
+                    .map(|i| need.requires.variants[i].artifact.clone()),
             });
         }
         if let Some((commitment, provider, reason)) = &ranked.release {

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use cid::Cid;
 use elohim_epr::Reach;
 use elohim_epr_rea::{atom_cid, AgentRef};
+use host_contract::Requires;
 use seam_contracts::Answer;
 use serde::{Deserialize, Serialize};
 
@@ -181,6 +182,22 @@ pub struct Requirements {
     pub isolation: Option<Isolation>,
     /// A narrowing every peer's admit sees (F14); `None`: any carrier.
     pub carriers: Option<BTreeSet<AgentRefKey>>,
+    /// The variant set the work runs from (host-compatibility spec §4, §7): the requester sends it
+    /// with the task and the provider admits it against its own host. Empty: the work names no host
+    /// requirement. Omitted from the encoding when empty, so a need without one keeps its `Need::id`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<Variant>,
+}
+
+/// One member of a variant set (host-compatibility spec §7): bytes and what a host must provide to
+/// run them. A variant names CIDs only; the host it ran on is never part of it (spec §4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Variant {
+    /// The variant's artifact: the bytes a provider fetches and runs.
+    pub artifact: CidString,
+    /// What the host running them must provide, merged one clause per axis.
+    pub requires: Requires,
 }
 
 /// placement-core's own copy of ark's isolation ladder (placement-core does not depend on ark-core);
@@ -462,6 +479,40 @@ mod tests {
         let from_json: Need = serde_json::from_str(&json).unwrap();
         assert_eq!(from_json.id().unwrap(), n.id().unwrap());
         assert!(json.contains("\"inScopeOf\":\"bafy"), "{json}");
+    }
+
+    fn v3_variant() -> Variant {
+        use host_contract::{AxisId, Clause, ClauseSource, Predicate};
+        Variant {
+            artifact: CidString::from(&elohim_epr::cid::compute_cid(b"v3-bytes")),
+            requires: Requires::try_from(vec![Clause {
+                axis: AxisId("isa.x86".into()),
+                predicate: Predicate::Subset(["avx2".to_string()].into_iter().collect()),
+                source: ClauseSource::Declared,
+                narrowing: None,
+            }])
+            .unwrap(),
+        }
+    }
+
+    /// A need with no variant set encodes as it did before the field existed, so its `Need::id`
+    /// (and every commitment drafted from it) is unchanged; one with a set keeps it in both formats.
+    #[test]
+    fn a_variant_set_rides_the_need_and_an_empty_one_leaves_its_id_alone() {
+        let plain = need(NeedTerms::None);
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("variants"), "{json}");
+
+        let mut with = plain.clone();
+        with.requires.variants = vec![v3_variant()];
+        assert_ne!(with.id().unwrap(), plain.id().unwrap());
+        let cbor = serde_ipld_dagcbor::to_vec(&with).unwrap();
+        let back: Need = serde_ipld_dagcbor::from_slice(&cbor).unwrap();
+        assert_eq!(back, with);
+        assert_eq!(back.id().unwrap(), with.id().unwrap());
+        let json = serde_json::to_string(&with).unwrap();
+        assert_eq!(serde_json::from_str::<Need>(&json).unwrap(), with);
+        assert!(json.contains("\"artifact\":\"bafy"), "{json}");
     }
 
     #[test]

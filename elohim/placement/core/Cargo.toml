@@ -23,6 +23,9 @@ elohim-epr = { path = "../../epr" }
 elohim-epr-rea = { path = "../../epr-rea", default-features = false }
 elohim-compute = { path = "../../elohim-compute", default-features = false }
 elohim-seam-contracts = { path = "../../../crates/seam-contracts", features = ["serde"] }
+# The compatibility stage (host-compatibility spec §10 row "Placement `admit`"): one pure admission
+# for ark, placement and the artifact store. No I/O; observing a host is the caller's.
+elohim-host-contract = { path = "../../../crates/elohim-host-contract" }
 serde = { workspace = true }
 serde_ipld_dagcbor = { workspace = true }
 cid = { workspace = true }

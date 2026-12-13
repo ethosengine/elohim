@@ -11,9 +11,9 @@
 //! | Module | Owns |
 //! |---|---|
 //! | [`kind`] | `KindId`, `GrantScope`, `PlacementKind`, `KindRegistry`, `MethodRegistry` |
-//! | [`need`] | `Need`, `NeedKey`, `Demand`, `Requirements`, `PrivateNeed`, `NeedSource` |
-//! | [`offer`] | `Posture`, `OfferTerms`, `DeviceFacts` (never serialized), `Candidate`, `Consent` |
-//! | [`eligibility`] | `admit` → `Eligible` (unforgeable), `Ineligible`, the `Governor` face |
+//! | [`need`] | `Need`, `NeedKey`, `Demand`, `Requirements`, `Variant`, `PrivateNeed`, `NeedSource` |
+//! | [`offer`] | `Posture`, `OfferTerms`, `DeviceFacts` and `Provides` (never serialized), `Candidate`, `Consent` |
+//! | [`eligibility`] | `admit` → `Eligible` (unforgeable), `Ineligible`, `HostView`, `select_variant`, the `Governor` face |
 //! | [`rank`] | `MethodId`, `Ranking` and the four built-ins, `diversify`, the ranking contract |
 //! | [`adopt`] | `CommitmentDraft`, `Carrying`, `Release`, `RealEvidence`, `settle` |
 //! | [`decide`] | `Charter`, `Snapshot`, `Plan`, `decide`, `decide_private` |
@@ -62,7 +62,8 @@ pub use decide::{
     PrivatePlan, PrivateSnapshot, Snapshot,
 };
 pub use eligibility::{
-    admit, Candidacy, Eligibility, Eligible, Ineligible, IneligibleKind, IneligibleReason,
+    admit, select_variant, Candidacy, Eligibility, Eligible, HostView, Ineligible, IneligibleKind,
+    IneligibleReason,
 };
 pub use explain::{explain, Explanation, NotCarried, NotCarriedKind, NotCarriedReason, Outcome};
 pub use floor::{affected, Floor, PassOutcome, PortError, Ports, Trigger};
@@ -76,11 +77,11 @@ pub use manifest::{
 };
 pub use need::{
     AgentRefKey, Demand, Depth, Expresser, ExpresserKind, Isolation, Need, NeedClass, NeedKey,
-    NeedSource, NeedTerms, PrivateNeed, Requirements,
+    NeedSource, NeedTerms, PrivateNeed, Requirements, Variant,
 };
 pub use offer::{
     Candidate, Capacity, CidString, Consent, DeviceFacts, EpochSecs, EprScope, FailureDomain,
-    OfferTerms, PersonChoices, Posture,
+    OfferTerms, PersonChoices, Posture, Provides,
 };
 pub use params::{
     builtin_set, select_in_force, HeadDeclaration, InForce, ParamFallback, ParamRefusal,
@@ -354,6 +355,7 @@ mod boundary {
                 "elohim-compute",
                 "elohim-epr",
                 "elohim-epr-rea",
+                "elohim-host-contract",
                 "elohim-seam-contracts",
                 "serde",
                 "serde_ipld_dagcbor",

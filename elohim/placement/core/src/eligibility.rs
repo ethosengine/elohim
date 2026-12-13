@@ -42,15 +42,17 @@
 use core::marker::PhantomData;
 
 use elohim_compute::{Governor, LimitOwner, Refusal};
+use elohim_epr::verdict::Decision;
 use elohim_epr::Reach;
 use elohim_epr_rea::AgentRef;
 use seam_contracts::{Answer, ComeBack, Meanwhile, ReasonLabel, Unanswered};
 use serde::Serialize;
 
 use crate::kind::{Charge, GrantScope, PlacementKind};
-use crate::need::{AgentRefKey, Need, NeedKey, NeedTerms};
+use crate::need::{AgentRefKey, Need, NeedKey, NeedTerms, Variant};
 use crate::offer::{
     Candidate, Capacity, CidString, Consent, EpochSecs, EprScope, FailureDomain, OfferTerms,
+    Provides,
 };
 
 /// A candidate admitted for one need. The fields are private (R-P5).
@@ -59,6 +61,7 @@ pub struct Eligible<'a> {
     candidate: &'a Candidate,
     offer: &'a OfferTerms,
     charge: Charge,
+    variant: Option<usize>,
 }
 
 impl<'a> Eligible<'a> {
@@ -73,6 +76,11 @@ impl<'a> Eligible<'a> {
     }
     pub fn charge(&self) -> Charge {
         self.charge
+    }
+    /// The admitted variant, as an index into the need's `requires.variants`: chosen only on the
+    /// deciding device's own candidacy ([`HostView::Own`]) of a need that names a variant set.
+    pub fn variant(&self) -> Option<usize> {
+        self.variant
     }
 }
 
@@ -114,6 +122,9 @@ pub enum IneligibleReason {
     Kind {
         label: &'static str,
     },
+    /// The carrier's own host admits no variant of the need's variant set (host-compatibility
+    /// spec §4, §7). The per-axis reasons stay on the device that observed them; this names none.
+    Incompatible,
 }
 
 /// The `Copy` face for [`ReasonLabel`] (dashboards and the habit register enumerate the same labels).
@@ -129,6 +140,7 @@ pub enum IneligibleKind {
     NotNamed,
     CrossHouseholdBelowPublic,
     Kind,
+    Incompatible,
 }
 
 impl ReasonLabel for IneligibleKind {
@@ -143,6 +155,7 @@ impl ReasonLabel for IneligibleKind {
         IneligibleKind::NotNamed,
         IneligibleKind::CrossHouseholdBelowPublic,
         IneligibleKind::Kind,
+        IneligibleKind::Incompatible,
     ];
 
     fn label(&self) -> &'static str {
@@ -157,6 +170,7 @@ impl ReasonLabel for IneligibleKind {
             IneligibleKind::NotNamed => "not-named",
             IneligibleKind::CrossHouseholdBelowPublic => "cross-household-below-public",
             IneligibleKind::Kind => "kind",
+            IneligibleKind::Incompatible => "incompatible",
         }
     }
 }
@@ -176,6 +190,7 @@ impl IneligibleReason {
                 IneligibleKind::CrossHouseholdBelowPublic
             }
             IneligibleReason::Kind { .. } => IneligibleKind::Kind,
+            IneligibleReason::Incompatible => IneligibleKind::Incompatible,
         }
     }
 
@@ -196,6 +211,11 @@ impl IneligibleReason {
             IneligibleReason::OverCapacity => (
                 LimitOwner::SelfLimit,
                 "the carrier's offered capacity is spent".to_string(),
+            ),
+            // The carrier's own hardware, observed on it: its line, never an operator veto.
+            IneligibleReason::Incompatible => (
+                LimitOwner::SelfLimit,
+                "the carrier's own host runs no variant of this work".to_string(),
             ),
             IneligibleReason::NotNamed => (
                 LimitOwner::Commitment,
@@ -279,6 +299,10 @@ impl IneligibleReason {
                 nothing("below public, placement stays in the receiver's household"),
             ),
             IneligibleReason::Kind { .. } => (on("posture-changed"), nothing("the kind refused")),
+            IneligibleReason::Incompatible => (
+                on("variants-changed"),
+                nothing("no variant of this work runs on this host"),
+            ),
         };
         Unanswered::new(self, come_back, meanwhile)
     }
@@ -444,6 +468,58 @@ fn stage_gate<'a>(
     Ok(offer)
 }
 
+/// Whose host the compatibility stage reads. The stage is evaluated on the host that would run the
+/// bytes (host-compatibility spec §4), so only the deciding device's own candidacy is evaluated.
+#[derive(Debug, Clone, Copy)]
+pub enum HostView<'h> {
+    /// The deciding device is this candidate, and this is its own observed host.
+    Own(&'h Provides),
+    /// Another device. Its host never leaves it (the rule rail R-P4 holds for `DeviceFacts`), so
+    /// its compatibility is that device's to answer in its own pass: here the stage selects nothing
+    /// and refuses nothing.
+    Peer,
+}
+
+/// The variant a host runs, by the spec's selection rule (§7): drop every variant
+/// `host_contract::admit` refuses, an unknown or unobserved axis included (§3.1: unknown means
+/// refuse); keep the most specific, those no other admitted variant strictly implies; among those
+/// take the least artifact CID, so every device holding the same set and host chooses the same
+/// bytes whatever the set's order. `Ok(None)`: the set is empty and names no host requirement.
+/// `Err(Incompatible)`: no variant is admitted.
+pub fn select_variant(
+    variants: &[Variant],
+    provides: &Provides,
+) -> Result<Option<usize>, IneligibleReason> {
+    if variants.is_empty() {
+        return Ok(None);
+    }
+    let admitted: Vec<usize> = (0..variants.len())
+        .filter(|&i| {
+            host_contract::admit(&variants[i].requires, provides).decision == Decision::Permit
+        })
+        .collect();
+    let strictly_implies = |j: usize, i: usize| {
+        let (a, b) = (&variants[j].requires, &variants[i].requires);
+        a.implies(b) && !b.implies(a)
+    };
+    admitted
+        .iter()
+        .copied()
+        .filter(|&i| !admitted.iter().any(|&j| strictly_implies(j, i)))
+        .min_by(|&a, &b| variants[a].artifact.cmp(&variants[b].artifact))
+        .map(Some)
+        .ok_or(IneligibleReason::Incompatible)
+}
+
+/// The compatibility stage, between the gate and capacity: the need's variant set against the
+/// candidate's own host. Returns the admitted variant's index, when one was chosen.
+fn stage_compatibility(need: &Need, host: HostView<'_>) -> Result<Option<usize>, IneligibleReason> {
+    match host {
+        HostView::Own(provides) => select_variant(&need.requires.variants, provides),
+        HostView::Peer => Ok(None),
+    }
+}
+
 /// The universal capacity stage, before `kind.fits`: every component the need requires is charged
 /// against `remaining`, the capacity this kind's offer has left (`decide` passes the offer for the
 /// need's own kind, net of everything charged to the carrier this pass). A component the need
@@ -500,13 +576,15 @@ fn admit_with<'a>(
     kind: &dyn PlacementKind,
     need: &Need,
     candidate: &'a Candidate,
-    consent: &Answer<Consent>,
+    host: HostView<'_>,
     receiver_domain: Option<&FailureDomain>,
     remaining: &Capacity,
     now: EpochSecs,
 ) -> Result<Eligible<'a>, IneligibleReason> {
-    stage_consent(kind, need, &candidate.posture.carrier, consent, now)?;
+    let consent = consent_for(need, candidate);
+    stage_consent(kind, need, &candidate.posture.carrier, &consent, now)?;
     let offer = stage_gate(kind, need, candidate, receiver_domain)?;
+    let variant = stage_compatibility(need, host)?;
     stage_capacity(need, remaining)?;
     let charge = floor_charge(
         need,
@@ -517,6 +595,7 @@ fn admit_with<'a>(
         candidate,
         offer,
         charge,
+        variant,
     })
 }
 
@@ -532,8 +611,9 @@ fn consent_for(need: &Need, candidate: &Candidate) -> Answer<Consent> {
 /// consent for this receiver (scope, recipient, window, epr_scope; an `Unreachable` grant refuses)
 /// → posture offers the kind, and is live → every input known → named carriers → receiver rule →
 /// reach for this receiver (`admitted.openness() <= need.reach.openness()`) → household rule →
-/// scope and isolation (F6) → capacity, every required component against `remaining` → `kind.fits`,
-/// which only narrows. No parameter set is an argument: the ceiling cannot reach it.
+/// scope and isolation (F6) → compatibility, the need's variant set against the candidate's own
+/// host when `host` is [`HostView::Own`] → capacity, every required component against `remaining`
+/// → `kind.fits`, which only narrows. No parameter set is an argument: the ceiling cannot reach it.
 ///
 /// `remaining` is what the offer for `need.kind` has left: `decide` passes
 /// `Capacity::of_offer(offer)` net of everything already charged to this carrier in the pass.
@@ -542,26 +622,24 @@ fn consent_for(need: &Need, candidate: &Candidate) -> Answer<Consent> {
 /// is refused `CrossHouseholdBelowPublic` (D13), and `household_only` offers are own-household only
 /// (D11), and neither is decidable from the candidate alone. `decide` resolves it from the
 /// receiver's own posture in the snapshot.
+///
+/// `host` names whose host the compatibility stage reads: `decide` passes [`HostView::Own`] with
+/// `Snapshot::provides` for the deciding device's own candidacy and [`HostView::Peer`] for every
+/// other carrier (host-compatibility spec §4, §10).
 pub fn admit<'a>(
     kind: &dyn PlacementKind,
     need: &Need,
     candidate: &'a Candidate,
+    host: HostView<'_>,
     receiver_domain: Option<&FailureDomain>,
     remaining: &Capacity,
     now: EpochSecs,
 ) -> Result<Eligible<'a>, Ineligible> {
-    admit_with(
-        kind,
-        need,
-        candidate,
-        &consent_for(need, candidate),
-        receiver_domain,
-        remaining,
-        now,
-    )
-    .map_err(|why| Ineligible {
-        agent: candidate.posture.carrier.clone(),
-        why: why.unanswered(now),
+    admit_with(kind, need, candidate, host, receiver_domain, remaining, now).map_err(|why| {
+        Ineligible {
+            agent: candidate.posture.carrier.clone(),
+            why: why.unanswered(now),
+        }
     })
 }
 
@@ -585,10 +663,11 @@ impl<'k, 'a> Eligibility<'k, 'a> {
     }
 }
 
-/// One candidate for one need. `receiver_domain` as in [`admit`].
+/// One candidate for one need. `host` and `receiver_domain` as in [`admit`].
 pub struct Candidacy<'a> {
     pub need: &'a Need,
     pub candidate: &'a Candidate,
+    pub host: HostView<'a>,
     pub receiver_domain: Option<&'a FailureDomain>,
 }
 
@@ -623,6 +702,7 @@ impl<'k, 'a> Governor for Eligibility<'k, 'a> {
     fn render(&self, req: &Candidacy<'a>, ctx: &(Capacity, EpochSecs)) -> Result<Charge, Refusal> {
         let offer = stage_gate(self.kind, req.need, req.candidate, req.receiver_domain)
             .map_err(|r| r.refusal())?;
+        stage_compatibility(req.need, req.host).map_err(|r| r.refusal())?;
         stage_capacity(req.need, &ctx.0).map_err(|r| r.refusal())?;
         self.kind
             .fits(req.need, req.candidate, offer, &ctx.0)
@@ -641,6 +721,7 @@ pub(crate) fn eligible_for_contract<'a>(
         candidate,
         offer,
         charge: Charge::default(),
+        variant: None,
     }
 }
 
@@ -729,6 +810,7 @@ mod tests {
             &BytesKind::custody(KindId::CustodyRoot),
             n,
             c,
+            HostView::Peer,
             domain,
             remaining,
             5,
@@ -745,6 +827,7 @@ mod tests {
             &BytesKind::custody(KindId::CustodyRoot),
             &n,
             &c,
+            HostView::Peer,
             Some(&hh("A")),
             &room(),
             5,
@@ -785,6 +868,7 @@ mod tests {
             &BytesKind::custody(KindId::CustodyRoot),
             &n,
             &c,
+            HostView::Peer,
             Some(&hh("A")),
             &room(),
             0,
@@ -882,9 +966,17 @@ mod tests {
         let n = need(Reach::Intimate);
         let c = candidate("uhCAk-a", "A", Answer::Present(Reach::Intimate));
         let run = |remaining: &Capacity| {
-            admit(&lenient, &n, &c, Some(&hh("A")), remaining, 5)
-                .err()
-                .map(|i| i.why.why)
+            admit(
+                &lenient,
+                &n,
+                &c,
+                HostView::Peer,
+                Some(&hh("A")),
+                remaining,
+                5,
+            )
+            .err()
+            .map(|i| i.why.why)
         };
         let tight = Capacity {
             bytes: Some(3),
@@ -905,15 +997,31 @@ mod tests {
             ..room()
         };
         assert_eq!(
-            admit(&lenient, &pids, &c, Some(&hh("A")), &some_pids, 5)
-                .err()
-                .map(|i| i.why.why),
+            admit(
+                &lenient,
+                &pids,
+                &c,
+                HostView::Peer,
+                Some(&hh("A")),
+                &some_pids,
+                5
+            )
+            .err()
+            .map(|i| i.why.why),
             Some(IneligibleReason::OverCapacity)
         );
         assert_eq!(
-            admit(&lenient, &pids, &c, Some(&hh("A")), &room(), 5)
-                .err()
-                .map(|i| i.why.why),
+            admit(
+                &lenient,
+                &pids,
+                &c,
+                HostView::Peer,
+                Some(&hh("A")),
+                &room(),
+                5
+            )
+            .err()
+            .map(|i| i.why.why),
             Some(IneligibleReason::Unknown { input: "capacity" })
         );
     }
@@ -926,7 +1034,7 @@ mod tests {
         let lenient = Lenient(KindId::CustodyRoot, None);
         let n = need(Reach::Intimate);
         let c = candidate("uhCAk-a", "A", Answer::Present(Reach::Intimate));
-        let e = admit(&lenient, &n, &c, Some(&hh("A")), &room(), 5).unwrap();
+        let e = admit(&lenient, &n, &c, HostView::Peer, Some(&hh("A")), &room(), 5).unwrap();
         assert_eq!(
             e.charge().bytes,
             10,
@@ -937,6 +1045,7 @@ mod tests {
         let req = Candidacy {
             need: &n,
             candidate: &c,
+            host: HostView::Peer,
             receiver_domain: Some(&hh("A")),
         };
         assert_eq!(face.render(&req, &(room(), 5)).unwrap().bytes, 10);
@@ -1047,7 +1156,7 @@ mod tests {
             c
         };
         let run = |n: &Need, c: &Candidate| {
-            admit(&lenient, n, c, Some(&hh("A")), &room(), 5)
+            admit(&lenient, n, c, HostView::Peer, Some(&hh("A")), &room(), 5)
                 .err()
                 .map(|i| i.why.why)
         };
@@ -1115,7 +1224,7 @@ mod tests {
             }),
         );
         assert_eq!(
-            admit(&lenient, &n, &c, Some(&hh("A")), &room(), 5)
+            admit(&lenient, &n, &c, HostView::Peer, Some(&hh("A")), &room(), 5)
                 .err()
                 .map(|i| i.why.why),
             Some(IneligibleReason::Kind { label: SCOPE })
@@ -1127,7 +1236,7 @@ mod tests {
             base_root: None,
         };
         assert_eq!(
-            admit(&lenient, &n, &c, Some(&hh("A")), &room(), 5)
+            admit(&lenient, &n, &c, HostView::Peer, Some(&hh("A")), &room(), 5)
                 .err()
                 .map(|i| i.why.why),
             Some(IneligibleReason::NoConsent)
@@ -1162,7 +1271,16 @@ mod tests {
             c
         };
         let own = offering("uhCAk-r", Consent::NotNeeded);
-        assert!(admit(&lenient, &n, &own, Some(&hh("A")), &room(), 5).is_ok());
+        assert!(admit(
+            &lenient,
+            &n,
+            &own,
+            HostView::Peer,
+            Some(&hh("A")),
+            &room(),
+            5
+        )
+        .is_ok());
         let granted = Consent::Granted {
             grant: "g".into(),
             scope: GrantScope::OwnEnvelope,
@@ -1174,9 +1292,17 @@ mod tests {
         for consent in [Consent::NotNeeded, granted] {
             let other = offering("uhCAk-b", consent);
             assert_eq!(
-                admit(&lenient, &n, &other, Some(&hh("A")), &room(), 5)
-                    .err()
-                    .map(|i| i.why.why),
+                admit(
+                    &lenient,
+                    &n,
+                    &other,
+                    HostView::Peer,
+                    Some(&hh("A")),
+                    &room(),
+                    5
+                )
+                .err()
+                .map(|i| i.why.why),
                 Some(IneligibleReason::NoConsent)
             );
         }
@@ -1206,7 +1332,7 @@ mod tests {
             epr_scope: scope,
         };
         let run = |c: &Candidate| {
-            admit(&task, &n, c, Some(&hh("A")), &room(), 50)
+            admit(&task, &n, c, HostView::Peer, Some(&hh("A")), &room(), 50)
                 .err()
                 .map(|i| i.why.why.kind())
         };
@@ -1267,7 +1393,7 @@ mod tests {
             c
         };
         let run = |c: &Candidate| {
-            admit(&task, &n, c, Some(&hh("A")), &room(), 50)
+            admit(&task, &n, c, HostView::Peer, Some(&hh("A")), &room(), 50)
                 .err()
                 .map(|i| i.why.why)
         };
@@ -1287,7 +1413,16 @@ mod tests {
         let mut c = candidate("uhCAk-a", "A", Answer::Present(Reach::Public));
         c.consent
             .insert(receiver.clone(), Answer::Present(Consent::NotNeeded));
-        assert!(admit(&custody, &plain, &c, Some(&hh("A")), &room(), 50).is_ok());
+        assert!(admit(
+            &custody,
+            &plain,
+            &c,
+            HostView::Peer,
+            Some(&hh("A")),
+            &room(),
+            50
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1324,24 +1459,307 @@ mod tests {
                 },
             ),
         ];
-        for (c, domain, remaining) in &cases {
-            let typed = admit(&kind, &n, c, domain.as_ref(), remaining, 9)
-                .err()
-                .map(|i| i.why.why.kind());
-            let face = Eligibility::new(&kind);
-            let req = Candidacy {
-                need: &n,
-                candidate: c,
-                receiver_domain: domain.as_ref(),
-            };
-            let elevated = face
-                .decide(&req, &consent_for(&n, c), &(*remaining, 9), 9)
-                .err()
-                .map(|r| match r.code {
-                    RefusalCode::GateRefused(label) => label,
-                    other => panic!("{other:?}"),
-                });
-            assert_eq!(typed.map(|k| k.label().to_string()), elevated);
+        // The same cases again over a need whose variant set this host does not run: the
+        // compatibility stage sits between the gate and capacity on both faces.
+        let mut native = need(Reach::Intimate);
+        native.requires.variants = vec![variant(b"v3", &["avx2"])];
+        let bare = host(&["sse3"]);
+        let runs = [(&n, HostView::Peer), (&native, HostView::Own(&bare))];
+        for (n, host) in runs {
+            for (c, domain, remaining) in &cases {
+                let typed = admit(&kind, n, c, host, domain.as_ref(), remaining, 9)
+                    .err()
+                    .map(|i| i.why.why.kind());
+                let face = Eligibility::new(&kind);
+                let req = Candidacy {
+                    need: n,
+                    candidate: c,
+                    host,
+                    receiver_domain: domain.as_ref(),
+                };
+                let elevated = face
+                    .decide(&req, &consent_for(n, c), &(*remaining, 9), 9)
+                    .err()
+                    .map(|r| match r.code {
+                        RefusalCode::GateRefused(label) => label,
+                        other => panic!("{other:?}"),
+                    });
+                assert_eq!(typed.map(|k| k.label().to_string()), elevated);
+            }
+        }
+    }
+
+    /// A variant requiring `features` on `isa.x86`, its artifact named by `tag`.
+    fn variant(tag: &[u8], features: &[&str]) -> Variant {
+        use host_contract::{AxisId, Clause, ClauseSource, Predicate, Requires};
+        Variant {
+            artifact: CidString::from(&elohim_epr::cid::compute_cid(tag)),
+            requires: Requires::try_from(vec![Clause {
+                axis: AxisId("isa.x86".into()),
+                predicate: Predicate::Subset(features.iter().map(|f| f.to_string()).collect()),
+                source: ClauseSource::Declared,
+                narrowing: None,
+            }])
+            .unwrap(),
+        }
+    }
+
+    /// A host observing exactly `features` on `isa.x86`.
+    fn host(features: &[&str]) -> Provides {
+        use host_contract::{AxisId, AxisValue};
+        let mut p = Provides::default();
+        p.observe(
+            AxisId("isa.x86".into()),
+            AxisValue::Names(features.iter().map(|f| f.to_string()).collect()),
+        );
+        p
+    }
+
+    fn native_need(variants: Vec<Variant>) -> Need {
+        let mut n = need(Reach::Intimate);
+        n.requires.variants = variants;
+        n
+    }
+
+    fn own_refusal(
+        n: &Need,
+        c: &Candidate,
+        provides: &Provides,
+        left: &Capacity,
+    ) -> Option<IneligibleReason> {
+        admit(
+            &BytesKind::custody(KindId::CustodyRoot),
+            n,
+            c,
+            HostView::Own(provides),
+            Some(&hh("A")),
+            left,
+            5,
+        )
+        .err()
+        .map(|i| i.why.why)
+    }
+
+    /// `decide` reads my own host for my own candidacy only, and the commitment I draft carries the
+    /// variant set and the variant I admitted, so the work's requirement is read from what was
+    /// promised.
+    #[test]
+    fn decide_drafts_the_admitted_variant_into_my_commitment() {
+        use crate::decide::{decide, Charter, Snapshot};
+        use crate::kind::{KindRegistry, MethodRegistry};
+        use crate::params::RatificationRule;
+        use crate::rank::Scratch;
+        let charter = Charter {
+            id: None,
+            adopted_at: 0,
+            demand: BTreeMap::new(),
+            serve_order: Vec::new(),
+            holding_floor: Demand {
+                holders: 1,
+                domains: 1,
+            },
+            forwarding: None,
+            genesis_params: BTreeMap::new(),
+            tuning_rule: RatificationRule::TouchedConsent,
+            moves_per_event: (1, 4),
+            freshness_horizon_secs: 600,
+        };
+        let v2 = variant(b"v2", &["sse3"]);
+        let v3 = variant(b"v3", &["sse3", "avx2"]);
+        let mut n = native_need(vec![v2.clone(), v3.clone()]);
+        n.demand = Demand {
+            holders: 1,
+            domains: 1,
+        };
+        let run = |provides: Provides| {
+            let mut s = Snapshot::empty(agent("uhCAk-a"));
+            s.now = 5;
+            s.provides = provides;
+            let scope = CidString::from(&n.in_scope_of);
+            s.charters.insert(scope.clone(), charter.clone());
+            s.needs_read.insert(scope, Answer::Present(()));
+            s.needs = vec![n.clone()];
+            let mut receiver = candidate("uhCAk-r", "A", Answer::Present(Reach::Intimate));
+            receiver.posture.offers.clear();
+            s.candidates = vec![
+                candidate("uhCAk-a", "A", Answer::Present(Reach::Intimate)),
+                receiver,
+            ];
+            let kinds = KindRegistry::new().with(Box::new(BytesKind::custody(KindId::CustodyRoot)));
+            decide(
+                &s,
+                &kinds,
+                &MethodRegistry::builtin(),
+                &mut Scratch::default(),
+            )
+        };
+        let plan = run(host(&["sse3", "avx2"]));
+        assert_eq!(plan.adopt.len(), 1);
+        assert_eq!(plan.adopt[0].variants, vec![v2.clone(), v3.clone()]);
+        assert_eq!(plan.adopt[0].variant, Some(v3.artifact.clone()));
+        let plan = run(host(&["sse3"]));
+        assert_eq!(plan.adopt[0].variant, Some(v2.artifact.clone()));
+        // A host that runs neither adopts nothing: the need goes unserved, named.
+        let plan = run(host(&["avx2"]));
+        assert!(plan.adopt.is_empty());
+        assert_eq!(plan.unserved.len(), 1);
+    }
+
+    /// Station measure-runs-on-a-peer/P1: a provider whose own host runs no variant is refused with
+    /// the compatibility stage's own reason, and one that runs a variant is admitted with it.
+    #[test]
+    fn the_provider_admits_the_variant_set_against_its_own_host() {
+        let n = native_need(vec![variant(b"v3", &["avx2", "fma"])]);
+        let c = candidate("uhCAk-a", "A", Answer::Present(Reach::Intimate));
+        assert_eq!(
+            own_refusal(&n, &c, &host(&["sse3", "avx2"]), &room()),
+            Some(IneligibleReason::Incompatible)
+        );
+        let e = admit(
+            &BytesKind::custody(KindId::CustodyRoot),
+            &n,
+            &c,
+            HostView::Own(&host(&["sse3", "avx2", "fma"])),
+            Some(&hh("A")),
+            &room(),
+            5,
+        )
+        .unwrap();
+        assert_eq!(e.variant(), Some(0));
+        assert_eq!(
+            e.charge().bytes,
+            10,
+            "compatibility leaves the charge alone"
+        );
+        // A host that cannot observe the axis, or does not know it, is refused, never guessed.
+        let mut unobserved = Provides::default();
+        unobserved.mark_unobserved(host_contract::AxisId("isa.x86".into()));
+        for provides in [Provides::default(), unobserved] {
+            assert_eq!(
+                own_refusal(&n, &c, &provides, &room()),
+                Some(IneligibleReason::Incompatible)
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_variant_set_and_a_peers_host_refuse_nothing() {
+        let c = candidate("uhCAk-a", "A", Answer::Present(Reach::Intimate));
+        // No variant set: no host requirement, whatever this host observes.
+        let plain = need(Reach::Intimate);
+        assert_eq!(own_refusal(&plain, &c, &Provides::default(), &room()), None);
+        // Another carrier's host never crosses: its compatibility is its own pass's to answer.
+        let n = native_need(vec![variant(b"v3", &["avx2"])]);
+        let e = admit(
+            &BytesKind::custody(KindId::CustodyRoot),
+            &n,
+            &c,
+            HostView::Peer,
+            Some(&hh("A")),
+            &room(),
+            5,
+        )
+        .unwrap();
+        assert_eq!(e.variant(), None);
+    }
+
+    /// The stage sits between the gate and capacity: consent and every gate refusal still come
+    /// first, and an incompatible host is refused before its capacity is measured.
+    #[test]
+    fn compatibility_sits_between_the_gate_and_capacity() {
+        let n = native_need(vec![variant(b"v3", &["avx2"])]);
+        let bare = host(&["sse3"]);
+        // Gate before compatibility: a cross-household carrier, an unnamed one, a dead one.
+        let away = candidate("uhCAk-b", "B", Answer::Present(Reach::Intimate));
+        assert_eq!(
+            own_refusal(&n, &away, &bare, &room()),
+            Some(IneligibleReason::CrossHouseholdBelowPublic)
+        );
+        let mut named = n.clone();
+        named.requires.carriers = Some([AgentRefKey::of(&agent("uhCAk-j"))].into_iter().collect());
+        let c = candidate("uhCAk-a", "A", Answer::Present(Reach::Intimate));
+        assert_eq!(
+            own_refusal(&named, &c, &bare, &room()),
+            Some(IneligibleReason::NotNamed)
+        );
+        let mut dead = c.clone();
+        dead.live = Answer::Absent;
+        assert_eq!(
+            own_refusal(&n, &dead, &bare, &room()),
+            Some(IneligibleReason::Unknown { input: "liveness" })
+        );
+        // Compatibility before capacity: an incompatible host with no room is incompatible.
+        let tight = Capacity {
+            bytes: Some(1),
+            ..Capacity::default()
+        };
+        assert_eq!(
+            own_refusal(&n, &c, &bare, &tight),
+            Some(IneligibleReason::Incompatible)
+        );
+        assert_eq!(
+            own_refusal(&n, &c, &host(&["avx2"]), &tight),
+            Some(IneligibleReason::OverCapacity)
+        );
+    }
+
+    /// Consent stays first: a scoped kind's carrier with no grant is refused for consent, not for
+    /// its host.
+    #[test]
+    fn consent_is_refused_before_compatibility() {
+        let task = BytesKind::task();
+        let task_cid = elohim_epr::cid::compute_cid(b"task");
+        let mut n = need(Reach::Public);
+        n.kind = KindId::Task;
+        n.key = NeedKey::Task(task_cid);
+        n.terms = NeedTerms::Task {
+            input_root: CidString::from(&task_cid),
+            scope: GrantScope::MeasureStage,
+            base_root: None,
+        };
+        n.requires.variants = vec![variant(b"v3", &["avx2"])];
+        let mut c = candidate("uhCAk-a", "A", Answer::Present(Reach::Public));
+        c.posture.offers.insert(KindId::Task, task_offer());
+        c.consent
+            .insert(AgentRefKey::of(&n.receiver), Answer::Absent);
+        let run = |provides: &Provides| {
+            admit(
+                &task,
+                &n,
+                &c,
+                HostView::Own(provides),
+                Some(&hh("A")),
+                &room(),
+                50,
+            )
+            .err()
+            .map(|i| i.why.why)
+        };
+        assert_eq!(run(&host(&["sse3"])), Some(IneligibleReason::NoConsent));
+    }
+
+    /// The spec's selection rule (§7): the most specific admitted variant, whatever the set's order,
+    /// with the least artifact CID among equals.
+    #[test]
+    fn the_most_specific_admitted_variant_is_chosen_in_any_order() {
+        let v2 = variant(b"v2", &["sse3"]);
+        let v3 = variant(b"v3", &["sse3", "avx2"]);
+        let both = [v2.clone(), v3.clone()];
+        let reversed = [v3.clone(), v2.clone()];
+        let pick = |set: &[Variant], h: &[&str]| {
+            select_variant(set, &host(h)).map(|i| i.map(|i| set[i].artifact.clone()))
+        };
+        for set in [&both[..], &reversed[..]] {
+            assert_eq!(pick(set, &["sse3", "avx2"]), Ok(Some(v3.artifact.clone())));
+            assert_eq!(pick(set, &["sse3"]), Ok(Some(v2.artifact.clone())));
+            assert_eq!(pick(set, &["avx2"]), Err(IneligibleReason::Incompatible));
+        }
+        assert_eq!(select_variant(&[], &Provides::default()), Ok(None));
+        // Equally specific variants (the same requirement, other bytes): the least artifact.
+        let twin = variant(b"v3-twin", &["sse3", "avx2"]);
+        let least = v3.artifact.clone().min(twin.artifact.clone());
+        for set in [[v3.clone(), twin.clone()], [twin.clone(), v3.clone()]] {
+            assert_eq!(pick(&set, &["sse3", "avx2"]), Ok(Some(least.clone())));
         }
     }
 
@@ -1349,6 +1767,7 @@ mod tests {
     fn every_refusal_carries_r7s_three_parts() {
         seam_contracts::assert_reason_labels_conformant::<IneligibleKind>();
         for r in [
+            IneligibleReason::Incompatible,
             IneligibleReason::NoPosture,
             IneligibleReason::Unknown { input: "liveness" },
             IneligibleReason::OverCapacity,
@@ -1372,6 +1791,11 @@ mod tests {
         assert_eq!(
             IneligibleReason::NoPosture.refusal().limit_owner,
             LimitOwner::SelfLimit
+        );
+        assert_eq!(
+            IneligibleReason::Incompatible.refusal().limit_owner,
+            LimitOwner::SelfLimit,
+            "a host's own hardware is its line, never an operator veto"
         );
         assert_eq!(
             IneligibleReason::OutsideReach {
@@ -1402,6 +1826,7 @@ mod tests {
             &BytesKind::custody(KindId::CustodyRoot),
             &need(Reach::Public),
             &away,
+            HostView::Peer,
             Some(&hh("A")),
             &room(),
             5,

@@ -27,6 +27,15 @@
 //! let posture = facts.posture(AgentRef("uhCAk-me".into()), &choices, Reach::Intimate, 0);
 //! let _ = serde_json::to_string(&posture).unwrap();
 //! ```
+//!
+//! [`Provides`], the device's observed host, is kept beside it under the same rule: the
+//! compatibility stage reads it on the device that would run the bytes, and only the effect (the
+//! admitted variant, or the refusal `incompatible`) crosses:
+//!
+//! ```compile_fail
+//! use placement_core::Provides;
+//! let _ = serde_json::to_string(&Provides::default());
+//! ```
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -127,6 +136,11 @@ pub struct DeviceFacts {
     pub can_infer: bool,
     pub budget_bytes: u64,
 }
+
+/// The device's own observed host (host-compatibility spec §4): neither `Serialize` nor
+/// `Deserialize`, rebuilt by observation on the device, never read from a manifest or a label.
+/// `decide` reads it from [`crate::Snapshot::provides`] for the deciding device's own candidacy.
+pub use host_contract::Provides;
 
 /// The person's own choices about what their device carries. Not `Serialize`.
 #[derive(Debug, Clone, PartialEq, Eq)]

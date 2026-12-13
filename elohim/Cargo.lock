@@ -1326,6 +1326,7 @@ dependencies = [
  "elohim-compute",
  "elohim-epr",
  "elohim-epr-rea",
+ "elohim-host-contract",
  "elohim-seam-contracts",
  "jsonschema",
  "serde",
