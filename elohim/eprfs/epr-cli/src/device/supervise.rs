@@ -628,22 +628,34 @@ fn carried_outcome(
             if stopped.is_empty() && other.is_none() {
                 return ("refused", Some(error.clone()));
             }
-            // A clause the error already says (the stop's own bound line names its pid) is not
-            // said twice.
-            let mut said: Vec<String> = stopped
-                .said(runs)
-                .into_iter()
-                .filter(|clause| !error.contains(clause.as_str()))
-                .collect();
-            if let Some(other) = other {
-                said.push(format!("a different ark, pid {other}, runs now"));
-            }
-            if said.is_empty() {
-                ("failed", Some(error.clone()))
-            } else {
-                ("failed", Some(format!("{error}; {}", said.join("; "))))
-            }
+            let other = other.map(|other| format!("a different ark, pid {other}, runs now"));
+            (
+                "failed",
+                Some(signalled_reason(error, stopped, runs, other)),
+            )
         }
+    }
+}
+
+/// AL 4, AM 2: a failure's reason after anything was signalled: the error, then each signal and
+/// whether its process still runs, then `more`. A clause the error already says (the stop's own
+/// bound line names its pid) is not said twice.
+fn signalled_reason(
+    error: &str,
+    stopped: &StopRecord,
+    runs: &dyn Fn(u32, u64) -> bool,
+    more: Option<String>,
+) -> String {
+    let mut said: Vec<String> = stopped
+        .said(runs)
+        .into_iter()
+        .filter(|clause| !error.contains(clause.as_str()))
+        .collect();
+    said.extend(more);
+    if said.is_empty() {
+        error.to_owned()
+    } else {
+        format!("{error}; {}", said.join("; "))
     }
 }
 
@@ -1425,6 +1437,7 @@ fn supervise_recorded(
         });
     // A data root with no ark yet may not exist; there is then nothing to serialise against.
     // AG 4: a carried unit took its turn before it read the head, and holds it here.
+    let carried = held.is_some();
     let turn = match (held, &before) {
         (Some(held), _) => Some(held),
         (None, Some(_)) => Some(RestartTurn::take(data_root)?),
@@ -1434,6 +1447,24 @@ fn supervise_recorded(
         data_root, root, head, berth, handover, decline, trigger, stopped,
     );
     drop(turn);
+    // AR: a call that errs after it signalled anything writes `failed` on every recorded trigger
+    // (a carried unit's, an arrival, a restart of a stale child), whatever `after` reads: the
+    // reason names what was signalled, whether it still runs, and the cure. A plain in-line hand
+    // supervise with no stale child writes no row.
+    if let Err(error) = &supervised {
+        let recorded = carried || trigger == "arrival" || stale.is_some();
+        if before.is_some() && recorded && !stopped.is_empty() {
+            let reason = signalled_reason(error, stopped, &is_same_process, None);
+            say!("device ark: {reason}");
+            receipt::Row::new(
+                trigger,
+                stale.as_ref().map(|stale| stale.running.clone()),
+                stale.as_ref().map(|stale| stale.current.clone()),
+            )
+            .record(data_root, "failed", Some(reason), 0);
+            return supervised;
+        }
+    }
     let (Some(before), Some(stale)) = (before, stale) else {
         return supervised;
     };
@@ -3590,9 +3621,34 @@ fn stop_ark(data_root: &Path, started: &Started, stopped: &mut StopRecord) -> Ou
         started,
         open_pidfd,
         &mut |line| say!("{line}"),
-        STOP_BOUND,
+        stop_bound(),
         stopped,
     )
+}
+
+/// [`STOP_BOUND`]; a test build alone may shorten it on its own thread ([`with_stop_bound`]),
+/// so a restart path that reaches the bound can be driven whole in seconds. Never read from a
+/// file or the environment.
+fn stop_bound() -> Duration {
+    #[cfg(test)]
+    if let Some(bound) = TEST_STOP_BOUND.with(std::cell::Cell::get) {
+        return bound;
+    }
+    STOP_BOUND
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_STOP_BOUND: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with [`stop_bound`] answering `bound` on this thread.
+#[cfg(test)]
+fn with_stop_bound<T>(bound: Duration, f: impl FnOnce() -> T) -> T {
+    TEST_STOP_BOUND.with(|own| own.set(Some(bound)));
+    let out = f();
+    TEST_STOP_BOUND.with(|own| own.set(None));
+    out
 }
 
 /// `pidfd_open(pid, 0)`, owned.
@@ -6793,6 +6849,71 @@ mod tests {
             ),
             ("failed", Some(error))
         );
+    }
+
+    /// AR: a stop that reaches the bound (injected, so this takes seconds) leaves the old ark
+    /// running, and `supervise_recorded` still writes `failed` naming the pid signalled, that it
+    /// still runs and the cure, on the arrival trigger and for a carried unit (which hands in its
+    /// turn), whatever `after` reads. A plain in-line hand supervise still writes no row
+    /// (recorded, not built). The head declares no process, so the stop is the whole call.
+    #[test]
+    fn a_stop_past_the_bound_is_failed_on_every_recorded_trigger() {
+        for (trigger, carried, recorded) in [
+            ("arrival", false, true),
+            ("hand", true, true),
+            ("hand", false, false),
+        ] {
+            let fixture =
+                fixture("echo \"$$\" > \"$PWD/pid\"\ntrap '' TERM\nwhile :; do sleep 0.1; done");
+            let started = start_stand_in(&fixture);
+            let head = RuntimeManifest::default();
+            let held = carried.then(|| RestartTurn::take(&fixture.data_root).unwrap());
+            let mut stopped = StopRecord::default();
+            let result = with_stop_bound(Duration::from_secs(2), || {
+                supervise_recorded(
+                    &fixture.data_root,
+                    None,
+                    &head,
+                    None,
+                    false,
+                    None,
+                    trigger,
+                    held,
+                    &mut stopped,
+                )
+            });
+            let alive = is_same_process(started.pid, started.start_ticks);
+            let _ = Command::new("kill")
+                .args(["-KILL", &started.pid.to_string()])
+                .status();
+            let error = result.unwrap_err();
+            assert!(alive, "{trigger}/{carried}: nothing escalated past SIGTERM");
+            assert_eq!(
+                stopped,
+                StopRecord(vec![Signalled::Ark {
+                    pid: started.pid,
+                    start_ticks: started.start_ticks
+                }])
+            );
+            let row = receipt::newest(&fixture.data_root);
+            if !recorded {
+                assert!(row.is_none(), "an in-line hand writes no row: {row:?}");
+                continue;
+            }
+            let row = row.unwrap_or_else(|| panic!("{trigger}/{carried}: no row; {error}"));
+            assert_eq!(
+                (row.trigger.as_str(), row.outcome.as_str()),
+                (trigger, "failed")
+            );
+            let reason = row.reason.unwrap_or_default();
+            assert!(
+                reason.contains(&format!(
+                    "ark pid {} was signalled and still runs",
+                    started.pid
+                )) && reason.contains("epr device supervise"),
+                "{reason}"
+            );
+        }
     }
 
     /// AM 3: the SIGTERM `stop_ark_by` sends to a real stand-in is in the record it returns.
