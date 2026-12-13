@@ -1325,6 +1325,49 @@ test('F3 H3: every departure from the eprfs contract withholds coverage', { skip
   assert.ok(shadow.unresolved.includes('committed cargo lookup: elohim/eprfs/.cargo/config.toml'), shadow.unresolved.join('; '));
 });
 
+test('F3b: live corpus accepts docs changes but refuses a changed driver or Cargo lookup', { skip }, t => {
+  const { root, base } = execRootFixture(t);
+  const project = 'eprfs-live-corpus';
+  const script = 'genesis/orchestrator/gate-eprfs-live-corpus.sh';
+  const expect = commit => execRootExpectation({ root, execRoot: base, commit, project, env });
+  const docs = commitFiles(root, { 'genesis/docs/example.md': 'Updated docs\n' }, 'docs only');
+  const result = expect(docs);
+  assert.equal(result.ok, true, result.why);
+  for (const name of ['CDPATH', 'GREP_OPTIONS', 'GATE_CARGO_PACKAGES']) {
+    const override = execRootExpectation({ root, execRoot: base, commit: docs, project,
+      env: { ...env, [name]: 'override' } });
+    assert.equal(override.ok, false, name);
+    assert.match(override.why, new RegExp(name));
+  }
+  assert.deepEqual(result.trusted.lookups.cargo.cwds, ['elohim/eprfs']);
+  assert.deepEqual(result.candidate.lookups.cargo.audited, ['.cargo/config.toml']);
+  const line = 'bash ' + script;
+  const justfile = git(root, ['show', base + ':justfile']) + '\n';
+  for (const [path, text] of [
+    [script, git(root, ['show', base + ':' + script]) + '\n# changed\n'],
+    ['justfile', justfile.replace(line, line + ' --extra')],
+    ['elohim/eprfs/.cargo/config.toml', '[build]\njobs = 1\n'],
+  ]) {
+    git(root, ['switch', '-q', '--detach', base]);
+    const answer = expect(commitFiles(root, { [path]: text }, 'change ' + path));
+    assert.equal(answer.ok, false, path);
+  }
+});
+
+test('F3b: the live corpus driver stops on a missing workspace or a failed test log', { skip }, t => {
+  const { root } = execRootFixture(t);
+  const run = () => spawnSync('bash', ['genesis/orchestrator/gate-eprfs-live-corpus.sh'], {
+    cwd: root, encoding: 'utf8', env: { ...env, PATH: root + ':' + env.PATH },
+  });
+  const tool = (name, body) => writeFileSync(join(root, name), '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
+  tool('cargo', 'echo "test live_corpus_example ... ok"');
+  assert.equal(run().status, 0);
+  tool('tee', 'cat > "$1"\ncat "$1"\nexit 7');
+  assert.equal(run().status, 7);
+  rmSync(join(root, 'elohim/eprfs'), { recursive: true });
+  assert.equal(run().status, 1);
+});
+
 // ---------------------------------------------------------------- F3b: steward-node under its recipe contract
 
 const STEWARD_SCRIPT = 'genesis/orchestrator/gate-steward-node.sh';
