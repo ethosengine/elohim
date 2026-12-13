@@ -770,6 +770,54 @@ fn task_run_admission_shadow_is_one_stderr_line_and_changes_nothing() {
     );
 }
 
+/// A panic in the limit reader is said as one not-read line and nothing else: no panic message
+/// reaches stderr, and the Task runs as it would under `off`.
+#[test]
+fn task_run_admission_shadow_says_a_reader_panic_in_one_line() {
+    let root = tempfile::tempdir().unwrap();
+    let host = root.path().join("host");
+    fs::create_dir_all(host.join("proc")).unwrap();
+    fs::write(host.join("proc/meminfo"), "MemTotal:        8388608 kB\n").unwrap();
+    let task = task_fixture(root.path(), "brit-gate:fixture", "exit 0", &json!([]));
+    let run = |admit: &str| {
+        let _ = fs::remove_file(&task.status);
+        let out = task
+            .command(None)
+            .env("EPR_UNDER_TEST", "1")
+            .env("EPR_HOST_ROOT", &host)
+            .env("GATE_ADMIT", admit)
+            .env("ARK_ADMIT_READER_PANICS", "1")
+            .output()
+            .unwrap();
+        let answered = task.statuses()[1]["status"].clone();
+        (
+            out.status.code(),
+            out.stdout,
+            answered,
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let (off_code, off_stdout, off_answered, off_stderr) = run("off");
+    let (code, stdout, answered, stderr) = run("shadow");
+    assert_eq!(
+        (code, &stdout, &answered),
+        (off_code, &off_stdout, &off_answered)
+    );
+    assert_eq!(answered, "answered");
+    assert!(!stderr.contains("panicked at"), "{stderr}");
+    // Exactly one line more than `off`, and it is the not-read line.
+    let mut lines: Vec<&str> = stderr.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| line.starts_with("ark task: admission"))
+        .expect("the not-read line");
+    assert_eq!(
+        lines.remove(at),
+        "ark task: admission (shadow): not read: the limit reader failed"
+    );
+    assert_eq!(lines, off_stderr.lines().collect::<Vec<_>>());
+}
+
 /// A green attestation by this workspace for an unchanged tree answers the task: no child runs.
 /// The same attestation under report-only mode is not reused.
 #[test]
