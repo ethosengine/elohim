@@ -1827,10 +1827,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-12 (still unwired; parked topic `topic/envelope-device-limits` on dev c4f4c241c, unlanded): the sensed limit chain (`elohim/ark/core/src/limits.rs`, read once in `elohim/eprfs/device-runtime/src/limits.rs`), the declared share and availability (`epr device offer`, `elohim/ark/core/src/share.rs`), the admission answer (`elohim/ark/core/src/admission.rs`, `epr device admit`) and the cooperative cgroup bounding driver (`elohim/ark/core/src/enforce.rs`, `elohim/ark/supervisor/src/enforce.rs`) exist on that topic with their unit and fixture-cgroup tests, and the driver had a measured run under a delegated systemd user scope on a bare-metal device. The running supervisor does not yet construct the driver, no `checks:` are declared, and nothing of it is on dev.
-    evidence-fingerprint: sha256:d52bf3a46bce8f15
-    evidence-bytes: 1238
-    evidence-entries: 2
+      DELTA 2026-12-12 (still unwired; same parked topic, unlanded): for the orchestrator gate's Task, `ark task run` now prints in shadow (`GATE_ADMIT=shadow`, the gate's default) one stderr line saying what `ark_core::admission` would answer it as the steward's own work, read through the one limit reader; it decides nothing (exit, stdout and status records match `off` on the scripted and native paths), and no `checks:` are declared.
+    evidence-fingerprint: sha256:d9f270d502f1116c
+    evidence-bytes: 1672
+    evidence-entries: 3
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then
