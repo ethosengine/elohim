@@ -529,18 +529,20 @@ mod tests {
         fs::copy("/bin/sh", &path).unwrap();
         let child = Command::new(&path).args(["-c", body]).spawn().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            let state = fs::read_to_string(format!("/proc/{}/stat", child.id())).unwrap();
-            if state
-                .rsplit(") ")
-                .next()
-                .is_some_and(|rest| rest.starts_with('Z'))
-            {
-                return (child, path);
-            }
-            assert!(Instant::now() < deadline);
+        while !is_zombie(child.id()) {
+            assert!(Instant::now() < deadline, "{} never exited", path.display());
             thread::sleep(Duration::from_millis(5));
         }
+        (child, path)
+    }
+
+    /// Whether `pid` has exited and is not yet reaped (its state in `/proc/<pid>/stat` is `Z`).
+    fn is_zombie(pid: u32) -> bool {
+        fs::read_to_string(format!("/proc/{pid}/stat"))
+            .unwrap()
+            .rsplit(") ")
+            .next()
+            .is_some_and(|rest| rest.starts_with('Z'))
     }
 
     /// The exited pid's name says which failed: `systemd-run` exiting before ark ran fails the
