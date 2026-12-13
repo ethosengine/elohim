@@ -957,6 +957,10 @@ fn refuse_declared_launcher_env(head: &RuntimeManifest) -> Outcome<()> {
 /// Refuse before anything is stopped or started: every child must be a `bin:` channel the
 /// device bin store can resolve to a verified current, because that is all this berth places.
 fn preflight(head: &RuntimeManifest) -> Outcome<()> {
+    // AV: the head ark would start must hold its grace bound; refused here, before anything is
+    // stopped, rather than by the new ark after the old one has gone.
+    head.check_shutdown_grace()
+        .map_err(|e| format!("REFUSED: {e}"))?;
     let registry = manifest_store::registry(head).map_err(|e| e.to_string())?;
     for process in &head.processes {
         let tool = channel_tool(&process.artifact).ok_or_else(|| {
@@ -3053,9 +3057,11 @@ fn ark_command(
     Ok(command)
 }
 
-/// AQ: the longest grace a child may declare, ark core's own bound, which a manifest declaring
-/// more is refused at (at declaration and wherever a manifest is read), so [`STOP_BOUND`] holds
-/// every honest stop. A grace above it read from an unvalidated file is still read as this.
+/// AQ, AV: the longest grace a child may declare, ark core's own bound. A manifest declaring more
+/// is refused where a declaration is accepted, at ark's start and by [`preflight`] before anything
+/// is stopped, so [`STOP_BOUND`] holds every stop this device starts; reading one never fails on
+/// it. Where [`stop_ark_by`] reads such a grace (a head stored before the bound, or a file a
+/// child rewrote), its estimate is this bound.
 const MAX_STOP_GRACE: Duration = Duration::from_millis(ark_core::manifest::MAX_SHUTDOWN_GRACE_MS);
 
 /// Refuse, in one line naming the ark pid, an invocation from under the running ark (`started`)
@@ -3637,6 +3643,18 @@ fn stop_wait(grace_ms: u64) -> Duration {
     Duration::from_millis(grace_ms).min(MAX_STOP_GRACE) + STOP_MARGIN
 }
 
+/// When a stop of the ark at `data_root` is past its estimate: [`stop_wait`] of the longest grace
+/// `manifest.json` declares, a grace above [`MAX_STOP_GRACE`] read as the bound (AV). It only
+/// says when a still-waiting line is due; a child of the same uid can rewrite that file, so it
+/// never shortens the wait.
+fn stop_estimate(data_root: &Path) -> Duration {
+    let grace = fs::read_to_string(data_root.join("manifest.json"))
+        .ok()
+        .and_then(|text| RuntimeManifest::from_json(&text).ok())
+        .map_or(20_000, |m| longest_grace(&m));
+    stop_wait(grace)
+}
+
 /// Stop the ark `started` records: SIGTERM, then wait for it to be gone, up to [`STOP_BOUND`],
 /// saying past the declared estimate ([`stop_wait`]) that it is still waiting. It never
 /// escalates: an ark that will not stop is reported, because killing it would orphan the
@@ -3709,13 +3727,7 @@ fn stop_ark_by(
     bound: Duration,
     stopped: &mut StopRecord,
 ) -> Outcome<()> {
-    // The manifest's grace only says when a still-waiting line is due; a child of the same uid
-    // can rewrite that file, so it never shortens the wait.
-    let grace = fs::read_to_string(data_root.join("manifest.json"))
-        .ok()
-        .and_then(|text| RuntimeManifest::from_json(&text).ok())
-        .map_or(20_000, |m| longest_grace(&m));
-    let estimate = stop_wait(grace);
+    let estimate = stop_estimate(data_root);
     let pid = libc::pid_t::try_from(started.pid).map_err(|e| e.to_string())?;
     use std::os::fd::AsRawFd;
     // A pidfd names one process for as long as it is held, so the checks below are about the
@@ -6786,27 +6798,34 @@ mod tests {
         );
     }
 
-    /// AQ: epr's grace bound is ark core's constant, and a manifest declaring one millisecond
-    /// more is refused where `stop_ark_by` reads it, never clamped into a shorter wait.
+    /// AQ, AV: epr's grace bound is ark core's constant. A `manifest.json` declaring one
+    /// millisecond more is still read where `stop_ark_by` reads it (never refused there), and
+    /// its estimate is the bound; refusing it is a separate check ([`preflight`]), which runs
+    /// before anything is stopped and names the cure.
     #[test]
-    fn the_stop_grace_bound_is_arks_and_a_longer_grace_is_refused() {
+    fn the_stop_grace_bound_is_arks_and_a_longer_grace_is_estimated_at_the_bound() {
         assert_eq!(
             MAX_STOP_GRACE,
             Duration::from_millis(ark_core::manifest::MAX_SHUTDOWN_GRACE_MS)
         );
         assert_eq!(STOP_BOUND, MAX_STOP_GRACE + STOP_MARGIN);
         let fixture = fixture(RECORDING_ARK);
+        write_manifest_grace(&fixture, ark_core::manifest::MAX_SHUTDOWN_GRACE_MS);
+        assert_eq!(stop_estimate(&fixture.data_root), STOP_BOUND);
+        write_manifest_grace(&fixture, ark_core::manifest::MAX_SHUTDOWN_GRACE_MS + 1);
+        let text = fs::read_to_string(fixture.data_root.join("manifest.json")).unwrap();
+        assert!(RuntimeManifest::from_json(&text).is_ok());
+        assert_eq!(stop_estimate(&fixture.data_root), STOP_BOUND);
+        write_manifest_grace(&fixture, 0);
+        assert_eq!(stop_estimate(&fixture.data_root), STOP_MARGIN);
         let mut head = fixture.head.clone();
-        head.processes[0].policy.shutdown.grace_ms = ark_core::manifest::MAX_SHUTDOWN_GRACE_MS;
-        let at = serde_json::to_string(&head).unwrap();
-        assert!(RuntimeManifest::from_json(&at).is_ok());
-        head.processes[0].policy.shutdown.grace_ms += 1;
-        let above = serde_json::to_string(&head).unwrap();
-        let refused = RuntimeManifest::from_json(&above).unwrap_err().to_string();
+        head.processes[0].policy.shutdown.grace_ms = ark_core::manifest::MAX_SHUTDOWN_GRACE_MS + 1;
+        let refused = preflight(&head).unwrap_err();
         assert!(
             refused.contains(&format!("process {} declares", head.processes[0].name))
                 && refused.contains("600001")
-                && refused.contains("600000 ms"),
+                && refused.contains("600000 ms")
+                && refused.contains("`epr device apply --base <manifest.json>`"),
             "{refused}"
         );
     }

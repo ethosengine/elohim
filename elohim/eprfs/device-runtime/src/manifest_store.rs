@@ -176,6 +176,16 @@ impl ManifestStore {
         self.write_act(ManifestAct::Follow { channel, mode, pin }, None)
     }
     fn commit(&self, manifest: &RuntimeManifest) -> Result<()> {
+        // AV: the one place a manifest becomes the head refuses a child it introduces or
+        // changes above the grace bound (an adopted base, a first head); one carried forward
+        // from the head stays, so that head can still be stopped and declared again.
+        let prior = match self.head()? {
+            Some(head) => Some(self.version(&head.cid)?),
+            None => None,
+        };
+        manifest
+            .check_declared_shutdown_grace(prior.as_ref())
+            .map_err(invalid)?;
         let base = self.base()?;
         let base_cid = base.cid().map_err(invalid)?;
         files::atomic_bytes(

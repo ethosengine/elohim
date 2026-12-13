@@ -234,6 +234,9 @@ impl Supervisor {
                 manifest: berth.manifest.clone(),
             })?;
 
+        // AV: ark starts no manifest whose stop could outlast its waiters' bound.
+        manifest.check_shutdown_grace()?;
+
         let declared = manifest.cid()?;
         if berth.manifest != declared {
             return Err(SupervisorError::BerthManifestMismatch {

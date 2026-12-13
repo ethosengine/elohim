@@ -17,10 +17,13 @@ pub const MANIFEST_SCHEMA_REQUIRE_TIER: u32 = 2;
 /// Schema key used when a runtime manifest becomes an EPR Manifest payload.
 pub const MANIFEST_KIND: &str = "runtime-manifest";
 
-/// AQ: the longest shutdown grace a child may declare, in milliseconds. A manifest declaring more
-/// is refused where it is validated (never clamped), so whoever waits for ark's stop (ark itself,
-/// and `epr device supervise`, whose hard bound is this plus a margin) can hold every declared
-/// grace. Ten minutes outlasts any real shutdown and keeps a wait a person can see end.
+/// AQ, AV: the longest shutdown grace a child may declare, in milliseconds, so whoever waits for
+/// ark's stop (ark itself, and `epr device supervise`, whose hard bound is this plus a margin) can
+/// hold every declared grace. A manifest declaring more is refused, never clamped, by its own
+/// check ([`RuntimeManifest::check_shutdown_grace`]) where a declaration is accepted and where ark
+/// starts; reading one (every decode) never fails on it, so a head stored before the bound can
+/// still be read, stopped and declared again. Ten minutes outlasts any real shutdown and keeps a
+/// wait a person can see end.
 pub const MAX_SHUTDOWN_GRACE_MS: u64 = 600_000;
 
 /// A content-addressed declaration of the processes occupying one berth.
@@ -650,6 +653,56 @@ impl RuntimeManifest {
         }
     }
 
+    /// AV: refuses a child whose shutdown grace is above [`MAX_SHUTDOWN_GRACE_MS`], naming the
+    /// child, its value, the bound and the cure for its kind of artifact: a `bin:` child is
+    /// declared again (a run act declares the default grace); any other is lowered in the
+    /// manifest that declares it and adopted again. Ark runs it at its start, and
+    /// `epr device supervise` before anything is stopped. Never part of [`Self::validate`], so no
+    /// read of a manifest fails on it.
+    pub fn check_shutdown_grace(&self) -> Result<(), ManifestError> {
+        match self.processes.iter().find(|p| above_grace_bound(p)) {
+            Some(process) => {
+                let cure = match &process.artifact {
+                    ArtifactRef::Channel { channel_id } => channel_id.strip_prefix("bin:"),
+                    ArtifactRef::Pinned { .. } => None,
+                }
+                .map_or_else(adopt_cure, |tool| {
+                    let name = &process.name;
+                    format!(
+                        "declare it again: `epr device run {tool} --name {name} --stop`, then \
+                         `epr device run {tool} --name {name}` with its arguments, which \
+                         declares the default grace of {} ms",
+                        default_shutdown_grace_ms()
+                    )
+                });
+                Err(grace_refusal(process, &cure))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// AV: [`Self::check_shutdown_grace`] where this manifest is a declaration about to become
+    /// the head after `prior`: only a child it introduces or changes is refused, so a head that
+    /// already carries a longer grace stays re-declarable (that child carried forward unchanged,
+    /// stopped, or declared again). The cure is where the declaration came from.
+    pub fn check_declared_shutdown_grace(
+        &self,
+        prior: Option<&RuntimeManifest>,
+    ) -> Result<(), ManifestError> {
+        let changed = |process: &&ChildSpec| {
+            prior.and_then(|prior| prior.process(&process.name)) != Some(*process)
+        };
+        match self
+            .processes
+            .iter()
+            .filter(changed)
+            .find(|p| above_grace_bound(p))
+        {
+            Some(process) => Err(grace_refusal(process, &adopt_cure())),
+            None => Ok(()),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), ManifestError> {
         if self.schema != MANIFEST_SCHEMA && self.schema != MANIFEST_SCHEMA_REQUIRE_TIER {
             return Err(ManifestError::Schema(format!(
@@ -692,15 +745,6 @@ impl RuntimeManifest {
             if process.argv.is_empty() {
                 return Err(ManifestError::Invalid(format!(
                     "process {} has an empty argv",
-                    process.name
-                )));
-            }
-            // AQ: refused, never clamped, so no stop of ark outlasts its waiters' bound.
-            let grace = process.policy.shutdown.grace_ms;
-            if grace > MAX_SHUTDOWN_GRACE_MS {
-                return Err(ManifestError::Invalid(format!(
-                    "process {} declares shutdown grace_ms {grace}, above the bound \
-                     {MAX_SHUTDOWN_GRACE_MS} ms that a stop of ark is waited out to",
                     process.name
                 )));
             }
@@ -825,6 +869,25 @@ fn default_shutdown_grace_ms() -> u64 {
     20_000
 }
 
+fn above_grace_bound(process: &ChildSpec) -> bool {
+    process.policy.shutdown.grace_ms > MAX_SHUTDOWN_GRACE_MS
+}
+
+fn adopt_cure() -> String {
+    format!(
+        "lower its grace_ms to at most {MAX_SHUTDOWN_GRACE_MS} in the manifest that declares it \
+         and adopt that with `epr device apply --base <manifest.json>`"
+    )
+}
+
+fn grace_refusal(process: &ChildSpec, cure: &str) -> ManifestError {
+    ManifestError::Invalid(format!(
+        "process {} declares shutdown grace_ms {}, above the bound {MAX_SHUTDOWN_GRACE_MS} ms \
+         that a stop of ark is waited out to; {cure}",
+        process.name, process.policy.shutdown.grace_ms
+    ))
+}
+
 fn default_max_deaths() -> u32 {
     5
 }
@@ -938,28 +1001,66 @@ mod tests {
         manifest
     }
 
-    /// AQ: a grace at [`MAX_SHUTDOWN_GRACE_MS`] is accepted; one millisecond more is refused,
-    /// naming the child, the value and the bound, never clamped.
+    /// AV: the grace bound is its own check, apart from the checks every decode runs. A
+    /// manifest declaring a longer grace is still read (`validate`, `from_json`, `from_cbor`);
+    /// [`RuntimeManifest::check_shutdown_grace`] refuses it naming the child, its value, the
+    /// bound and a cure for its kind of artifact; and a declaration refuses only a child it
+    /// introduces or changes, so a head carrying one forward stays re-declarable.
     #[test]
-    fn a_shutdown_grace_above_the_bound_is_refused_naming_child_value_and_bound() {
+    fn a_shutdown_grace_above_the_bound_is_read_and_refused_by_its_own_check() {
         let mut manifest = RuntimeManifest::from_json(&minimal_manifest_json()).unwrap();
         manifest.processes[0].policy.shutdown.grace_ms = MAX_SHUTDOWN_GRACE_MS;
-        assert_eq!(manifest.validate(), Ok(()));
+        assert_eq!(manifest.check_shutdown_grace(), Ok(()));
         let name = manifest.processes[0].name.clone();
         manifest.processes[0].policy.shutdown.grace_ms = MAX_SHUTDOWN_GRACE_MS + 1;
+        // Read: no decode refuses it, and nothing clamps it.
+        assert_eq!(manifest.validate(), Ok(()));
+        let json = serde_json::to_string(&manifest).unwrap();
+        assert_eq!(RuntimeManifest::from_json(&json).unwrap(), manifest);
+        let bytes = manifest.canonical_bytes().unwrap();
+        assert_eq!(RuntimeManifest::from_cbor(&bytes).unwrap(), manifest);
+        // Refused by its own check, with the cure for a pinned child.
         assert_eq!(
-            manifest.validate(),
+            manifest.check_shutdown_grace(),
             Err(ManifestError::Invalid(format!(
                 "process {name} declares shutdown grace_ms 600001, above the bound 600000 ms \
-                 that a stop of ark is waited out to"
+                 that a stop of ark is waited out to; lower its grace_ms to at most 600000 in \
+                 the manifest that declares it and adopt that with \
+                 `epr device apply --base <manifest.json>`"
             )))
         );
-        assert_eq!(manifest.processes[0].policy.shutdown.grace_ms, 600_001);
-        let json = serde_json::to_string(&manifest).unwrap();
-        assert!(matches!(
-            RuntimeManifest::from_json(&json),
-            Err(ManifestError::Invalid(_))
-        ));
+        // A `bin:` child's cure is to declare it again, which declares the default grace.
+        manifest.processes[0].artifact = ArtifactRef::Channel {
+            channel_id: "bin:epr".into(),
+        };
+        assert_eq!(
+            manifest.check_shutdown_grace(),
+            Err(ManifestError::Invalid(format!(
+                "process {name} declares shutdown grace_ms 600001, above the bound 600000 ms \
+                 that a stop of ark is waited out to; declare it again: \
+                 `epr device run epr --name {name} --stop`, then `epr device run epr --name \
+                 {name}` with its arguments, which declares the default grace of 20000 ms"
+            )))
+        );
+        // A declaration: carried forward unchanged, accepted; introduced or changed, refused.
+        let prior = manifest.clone();
+        assert_eq!(manifest.check_declared_shutdown_grace(Some(&prior)), Ok(()));
+        let mut changed = manifest.clone();
+        changed.processes[0].argv.push("--again".into());
+        // A declaration being accepted is cured where it came from, whatever its artifact.
+        let refused = changed
+            .check_declared_shutdown_grace(Some(&prior))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("above the bound 600000 ms")
+                && refused.contains("`epr device apply --base <manifest.json>`"),
+            "{refused}"
+        );
+        assert!(manifest.check_declared_shutdown_grace(None).is_err());
+        let mut lowered = prior.clone();
+        lowered.processes[0].policy.shutdown.grace_ms = default_shutdown_grace_ms();
+        assert_eq!(lowered.check_declared_shutdown_grace(Some(&prior)), Ok(()));
     }
 
     #[test]

@@ -550,6 +550,97 @@ fn run_declares_args_readiness_and_restart_offline() {
     );
 }
 
+/// AV: a head stored before the grace bound, declaring a longer grace, is read
+/// (`device show`, `supervise --status`), stopped (`supervise --stop`) and declared again. A
+/// supervise that would start ark under it refuses before anything is stopped, naming the child,
+/// its value, the bound and the cure; the cure (undeclare the child, declare it again) works. A
+/// new declaration above the bound (adopting a base) is refused with its own cure, and the head
+/// stays as it was.
+#[test]
+fn a_stored_head_above_the_grace_bound_is_read_stopped_and_declared_again_offline() {
+    let fx = fixture_with(PathBuf::from("/nonexistent/ark"));
+    fx.ok(&["device", "run", "epr"]);
+    let above = ark_core::manifest::MAX_SHUTDOWN_GRACE_MS + 1;
+    let grace = |fx: &Fixture| {
+        let rendered: Value =
+            serde_json::from_str(&fx.ok(&["device", "show", "--render", "manifest"])).unwrap();
+        rendered["processes"][0]["policy"]["shutdown"]["grace_ms"].clone()
+    };
+    // As an epr before the bound stored it: a version and a head naming it.
+    let chain = fx.base.join("device/manifest");
+    let head: Value = serde_json::from_slice(&fs::read(chain.join("head")).unwrap()).unwrap();
+    let cid = head["cid"].as_str().unwrap();
+    let mut manifest =
+        ark_core::RuntimeManifest::from_cbor(&fs::read(chain.join(format!("{cid}.cbor"))).unwrap())
+            .unwrap();
+    manifest.processes[0].policy.shutdown.grace_ms = above;
+    let long = manifest.cid().unwrap();
+    fs::write(
+        chain.join(format!("{long}.cbor")),
+        manifest.canonical_bytes().unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        chain.join("head"),
+        serde_json::to_vec(&json!({"cid": long, "base": head["base"]})).unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(grace(&fx), json!(above));
+    fx.ok(&["device", "supervise", "--status", "--json"]);
+    fx.ok(&["device", "supervise", "--stop"]);
+    let refused = fx.epr(&["device", "supervise"]);
+    let said = stderr(&refused);
+    assert!(!refused.status.success());
+    assert!(
+        said.contains("process epr declares shutdown grace_ms 600001, above the bound 600000 ms")
+            && said.contains("`epr device run epr --name epr --stop`")
+            && !said.contains("ARK_BIN"),
+        "{said}"
+    );
+
+    // A new declaration above the bound, adopting a base, is refused with its cure.
+    let mut base: Value =
+        serde_json::from_str(&fx.ok(&["device", "show", "--render", "manifest"])).unwrap();
+    base["supersedes"] = Value::Null;
+    base["processes"][0]["argv"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("--again"));
+    let base_path = fx.base.join("long-grace.manifest.json");
+    fs::write(&base_path, serde_json::to_vec(&base).unwrap()).unwrap();
+    let adopted = fx.epr(&[
+        "device",
+        "apply",
+        "--base",
+        base_path.to_str().unwrap(),
+        "--replace-processes",
+    ]);
+    let said = stderr(&adopted);
+    assert!(!adopted.status.success());
+    assert!(
+        said.contains("above the bound 600000 ms")
+            && said.contains("`epr device apply --base <manifest.json>`"),
+        "{said}"
+    );
+    assert_eq!(
+        fx.head(),
+        long,
+        "a refused declaration leaves the head where it was"
+    );
+
+    // The cure the refusal named: undeclare the child and declare it again.
+    fx.ok(&["device", "run", "epr", "--name", "epr", "--stop"]);
+    fx.ok(&["device", "run", "epr", "--name", "epr"]);
+    assert_eq!(grace(&fx), json!(20_000));
+    let refused = fx.epr(&["device", "supervise"]);
+    let said = stderr(&refused);
+    assert!(
+        !said.contains("above the bound") && said.contains("ARK_BIN"),
+        "{said}"
+    );
+}
+
 /// A named run act declares a second resident of one tool: `peer` runs `bin:epr` beside any
 /// default `epr`, with its declared environment kept in the stored manifest. The printed
 /// view follows the runtime-declaration schema, which carries no environment.

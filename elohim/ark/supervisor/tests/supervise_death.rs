@@ -817,6 +817,32 @@ fn a_berth_that_does_not_match_its_manifest_is_refused_before_anything_runs() {
     assert_eq!(scope.scope.to_string(), placed.manifest);
 }
 
+/// AV: ark's start refuses a manifest whose child declares a shutdown grace above the bound,
+/// naming the child, its value, the bound and the cure, before anything runs; reading the same
+/// manifest is not refused.
+#[test]
+fn ark_refuses_to_start_a_grace_above_the_bound_and_names_the_cure() {
+    let data_root = tempfile::tempdir().unwrap();
+    let mut long = child("child", "exit 0", Vec::new(), policy(0, 100));
+    long.policy.shutdown.grace_ms = ark_core::manifest::MAX_SHUTDOWN_GRACE_MS + 1;
+    let manifest = RuntimeManifest {
+        processes: vec![long],
+        ..RuntimeManifest::default()
+    };
+    let json = serde_json::to_string(&manifest).unwrap();
+    assert_eq!(RuntimeManifest::from_json(&json).unwrap(), manifest);
+    let berth = berth_for(&manifest, data_root.path().into(), &["child"]);
+    let refused = Supervisor::scope_for(&manifest, &berth)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused
+            .contains("process child declares shutdown grace_ms 600001, above the bound 600000 ms")
+            && refused.contains("`epr device apply --base <manifest.json>`"),
+        "{refused}"
+    );
+}
+
 #[test]
 fn delegated_child_needs_no_local_artifact_and_is_never_started() {
     let data_root = tempfile::tempdir().unwrap();
