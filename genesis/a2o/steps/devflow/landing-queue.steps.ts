@@ -1747,7 +1747,7 @@ Then(
     hasMarker(s, 'daemonDown');
     const cid = hasMarker(s, 'intent')[1];
     const retained = intents(b).intents.find(row => row.intent === cid);
-    assert.ok(retained && retained.state === 'live' && 'verified' in retained && retained.verified);
+    assert.ok(retained?.state === 'live' && 'verified' in retained && retained.verified);
     assert.equal(
       must(git(b.repo, ['rev-parse', 'refs/landing/' + s.intent]), 'resume point').stdout.trim(),
       s.pushed
