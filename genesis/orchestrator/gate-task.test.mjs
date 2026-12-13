@@ -7,12 +7,13 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { closureKey, closureMaterial } from './gate-evidence.mjs';
 import { closeRun, appendEvent, openRun, readRun } from './gate-live.mjs';
+import { createRecognizer } from './gate-failure-lines.mjs';
 import { spawnSync } from 'node:child_process';
 import { closureDigest, encodeExpectation, packageClosure, readResult, suiteInventory } from './suite-inventory.mjs';
 import {
   EXIT_NOT_CARRIED, SOURCE_VIEW_BUDGET_MS, SOURCE_VIEW_SWEEP_MS, TASK_ENV, prepareTask, readShadowState, readTaskStatus,
   resolveArk, sourceViewBase, sourceViewCandidate, sourceViewComparison, sourceViewFiles, sourceViewMode, sourceViewShadow,
-  sweepSourceView, taskAnswer, taskEnabled, taskEnv, taskRequest, writeShadowState,
+  sweepSourceView, taskAdmitSetting, taskAnswer, taskEnabled, taskEnv, taskRequest, writeShadowState,
 } from './gate-task.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -462,4 +463,62 @@ test('the device-epr observation record reaches the Task child', () => {
   // Finding 6 (fourth round, 2026-12-06): ark scrubs the env, so the record path is declared.
   const { env } = taskEnv({ GATE_DEVICE_EPR_READS: '/run/x/reads.jsonl', PATH: '/bin' });
   assert.equal(env.GATE_DEVICE_EPR_READS, '/run/x/reads.jsonl');
+});
+
+test('GATE_ADMIT reaches ark as shadow unless the gate set it; off stays off; the Task method never sees it', t => {
+  assert.equal(taskAdmitSetting({}), 'shadow');
+  assert.equal(taskAdmitSetting({ GATE_ADMIT: '' }), 'shadow');
+  assert.equal(taskAdmitSetting({ GATE_ADMIT: 'off' }), 'off');
+  assert.equal(taskAdmitSetting({ GATE_ADMIT: ' shadow ' }), 'shadow');
+  // Any other value goes through as given; ark says there is no such setting and reads it as off.
+  assert.equal(taskAdmitSetting({ GATE_ADMIT: 'on' }), 'on');
+  // It is ark's own setting, never part of the Task child's declared environment or its method.
+  assert.ok(!TASK_ENV.includes('GATE_ADMIT'));
+  assert.equal(taskEnv({ GATE_ADMIT: 'shadow', EPR_BIN: '/bin/epr' }).env.GATE_ADMIT, undefined);
+
+  const dir = scratch(t);
+  const ark = join(dir, 'ark');
+  writeFileSync(ark, `#!/bin/sh\necho '{"spec":{"s":1},"derivation":{"method":"bafyreim","input":"bafyreii"}}'\n`);
+  chmodSync(ark, 0o755);
+  mkdirSync(join(dir, 'genesis/orchestrator'), { recursive: true });
+  writeFileSync(join(dir, 'genesis/orchestrator/run-local-gate.sh'), '#!/bin/sh\n');
+  const material = closureMaterial({ project: orchestrator, fingerprints: [], manifestBlob: 'b', cargoEnv: {} });
+  const prepare = (env, childEnv) => prepareTask(orchestrator, {
+    root: dir, env: { ARK_BIN: ark, ...env }, childEnv, args: ['/r'], evidence: { material },
+    reuse: { mode: null, enabled: false, selfId: null, dirty: null, commit: 'HEAD' }, device: 'me', write: () => {},
+  });
+  for (const [env, expected] of [[{}, 'shadow'], [{ GATE_ADMIT: 'off' }, 'off'], [{ GATE_ADMIT: 'shadow' }, 'shadow']]) {
+    // gate-runner spawns ark with this very object as its environment.
+    const childEnv = { EPR_BIN: '/bin/epr', ...env };
+    const task = prepare(env, childEnv);
+    assert.equal(task.why, undefined);
+    assert.equal(childEnv.GATE_ADMIT, expected, JSON.stringify(env));
+    // The setting travels in the environment, never as an argument an older ark would refuse.
+    assert.ok(!task.argv.some(arg => /admit/i.test(arg)), task.argv.join(' '));
+    const request = JSON.parse(readFileSync(join(dirname(task.status), 'request.json'), 'utf8'));
+    assert.equal(request.child.env.GATE_ADMIT, undefined);
+  }
+  // A Task that cannot be prepared sets nothing.
+  const untouched = { EPR_BIN: '/bin/epr' };
+  prepareTask(orchestrator, { root: dir, env: { ARK_BIN: ark }, childEnv: untouched, evidence: { line: 'miss' } });
+  assert.equal(untouched.GATE_ADMIT, undefined);
+});
+
+test('no admission line ark prints is a failure, a notice or a signal to the gate tap', () => {
+  const lines = [
+    "admit (shadow): own work would be admitted unsized: the run requests no memory, cpu or tasks; governing memory limit 32000000000 bytes (MemTotal: this device's own size), in use (MemTotal less MemAvailable) 9000000000 bytes; this decided nothing",
+    'admit (shadow): own work would be refused: memory never fits (requested 99000000000 bytes; limit 32000000000 bytes, MemTotal: this device\'s own size); governing memory limit 32000000000 bytes (MemTotal: this device\'s own size), in use (MemTotal less MemAvailable) 1 bytes; this decided nothing',
+    'admit (shadow): own work would be refused: memory does not fit now (requested 1 bytes; limit 2 bytes, memory.max by service-manager at service-manager-scope); governing memory limit 2 bytes (memory.max by service-manager at service-manager-scope; a tighter limit may exist unseen), in use (working set) 2 bytes; this decided nothing',
+    'admit (shadow): own work would be admitted unsized (memory unsized, its limit unknown, cpu not requested, tasks not requested); governing memory limit unknown; this decided nothing',
+    "admit (shadow): not read: neither the machine's size nor any enclosing limit could be read",
+    'admit (shadow): not read: the limit reader failed',
+    'admit: GATE_ADMIT=on is no such setting yet (shadow or off); read as off',
+  ];
+  const events = [];
+  const rec = createRecognizer({ project: 'orchestrator', emit: e => events.push(e) });
+  for (const line of lines) rec.push(line);
+  rec.end(0);
+  assert.deepEqual(events, []);
+  assert.deepEqual(rec.summary().failures, 0);
+  assert.deepEqual(rec.signals(), { recipeStarted: false, assertionFailed: false, compilerError: false, testOutput: false });
 });
