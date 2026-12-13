@@ -547,8 +547,9 @@ fn carried_hand(
         let (mut outcome, mut reason) =
             carried_outcome(&result, before, pid, &stopped, &is_same_process);
         let mut seconds = 0;
-        // AS: `ready` means what a landing's does: every child the head declares became ready
-        // under the landing's own budgets, with the seconds it took; else `not-ready`, why.
+        // AS: `ready` means what a landing's does: every child the head declares that ark
+        // keeps running (permanent, AW) became ready under the landing's own budgets, with
+        // the seconds it took; else `not-ready`, why.
         if let (true, Some(now), Some(head)) = (outcome == "ready", &now, &judged) {
             match wait_children(data_root, head, now, None) {
                 Ok(took) => seconds = whole_seconds(took),
@@ -2570,7 +2571,9 @@ fn wait_landed(
 }
 
 /// [`wait_landed`] for the children on `only`'s channel when given, else (AS, a carried hand
-/// restart, which lands no tool) for every child `head` declares, under the same budgets.
+/// restart, which lands no tool) for every child `head` declares that ark is expected to keep
+/// running, under the same budgets. AW: that is a permanent child; a transient or temporary one
+/// may have exited cleanly and is then never running, so it is not waited for.
 fn wait_children(
     data_root: &Path,
     head: &RuntimeManifest,
@@ -2580,7 +2583,10 @@ fn wait_children(
     let children: Vec<&ark_core::ChildSpec> = head
         .processes
         .iter()
-        .filter(|p| only.is_none_or(|tool| channel_tool(&p.artifact) == Some(tool)))
+        .filter(|p| match only {
+            Some(tool) => channel_tool(&p.artifact) == Some(tool),
+            None => p.policy.restart == ark_core::manifest::Restart::Permanent,
+        })
         .collect();
     let millis = |duration: Duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
     let budget = |child: &ark_core::ChildSpec| {
@@ -6618,6 +6624,110 @@ mod tests {
             if let Ok(text) = fs::read_to_string(fixture.data_root.join("pid")) {
                 let _ = Command::new("kill").arg(text.trim()).status();
             }
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    /// A stand-in ark with one child of its own (`sleep`), whose pid it records in `child`.
+    const PARENT_ARK: &str = "sleep 300 &\n\
+         echo \"$!\" > \"$PWD/child\"\n\
+         trap 'kill $!; exit 0' TERM\n\
+         while :; do sleep 0.1; done";
+
+    /// `ark/passport.json` with one row per `(name, pid, ready, started_at_epoch_ms)`.
+    fn write_passport_rows(data_root: &Path, rows: &[(&str, Option<u32>, bool, u64)]) {
+        let processes: Vec<_> = rows
+            .iter()
+            .map(|(name, pid, ready, at)| {
+                serde_json::json!({
+                    "name": name, "artifact_sha256": "0".repeat(64), "artifact_path": "/x",
+                    "pid": pid, "started_at_epoch_ms": pid.map(|_| *at), "ready": ready,
+                    "effective_tier": "none", "deaths_in_window": 0,
+                })
+            })
+            .collect();
+        fs::create_dir_all(data_root.join("ark")).unwrap();
+        fs::write(
+            data_root.join("ark/passport.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "schema": 1, "kind": "runtime-passport", "manifest": "m", "node": null,
+                "incarnation": 1, "ark_version": "t", "processes": processes,
+                "last_verdict": null, "updated_at_epoch_ms": 0,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// AW: a hand restart (`only: None`) waits for the children ark is expected to keep running,
+    /// the permanent ones. A transient child that has exited cleanly (no pid) is not waited for,
+    /// so a healthy device ends `ready` with the true seconds; a permanent child that never
+    /// becomes ready still ends `not-ready`. The first-spawn wait is spent before either call, so
+    /// a child that is waited for and absent would be overdue at once.
+    #[test]
+    fn a_hand_restart_waits_only_for_the_children_ark_keeps_running() {
+        let fixture = fixture(PARENT_ARK);
+        let mut started = start_ark_in(
+            &mut Vec::new(),
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &fixture.ark,
+            StartPlan {
+                scope: Err("declined by the test".to_owned()),
+                decline: Decline::default(),
+            },
+            false,
+        )
+        .unwrap();
+        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            started.started_at_epoch_ms = 0;
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let child: u32 = loop {
+                if let Some(pid) = fs::read_to_string(fixture.data_root.join("child"))
+                    .ok()
+                    .and_then(|text| text.trim().parse().ok())
+                {
+                    break pid;
+                }
+                assert!(Instant::now() < deadline, "the stand-in never spawned");
+                thread::sleep(Duration::from_millis(50));
+            };
+            let mut head = fixture.head.clone();
+            head.processes[0].name = "keeper".into();
+            head.processes[0].readiness =
+                vec![ark_core::Probe::ExecutableIdentity { patience_ms: 0 }];
+            let mut once = head.processes[0].clone();
+            once.name = "once".into();
+            once.policy.restart = ark_core::manifest::Restart::Transient;
+            head.processes.push(once);
+
+            write_passport_rows(
+                &fixture.data_root,
+                &[
+                    ("keeper", Some(child), true, epoch_ms()),
+                    ("once", None, false, 0),
+                ],
+            );
+            let took = wait_children(&fixture.data_root, &head, &started, None)
+                .unwrap_or_else(|(_, why)| panic!("{why}"));
+            assert!(took < Duration::from_secs(5), "{took:?}");
+
+            write_passport_rows(
+                &fixture.data_root,
+                &[("keeper", Some(child), false, 0), ("once", None, false, 0)],
+            );
+            let (_, why) = wait_children(&fixture.data_root, &head, &started, None).unwrap_err();
+            assert!(
+                why.starts_with("not ready: keeper (readiness budget") && !why.contains("once"),
+                "{why}"
+            );
+        }));
+        let _ = Command::new("kill").arg(started.pid.to_string()).status();
+        if let Ok(text) = fs::read_to_string(fixture.data_root.join("child")) {
+            let _ = Command::new("kill").arg(text.trim()).status();
+        }
+        if let Err(panic) = checked {
             std::panic::resume_unwind(panic);
         }
     }
