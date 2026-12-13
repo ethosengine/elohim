@@ -534,7 +534,9 @@ decisionPoints:
       did not; an unreadable event file is unknown and never counted as zero, so no kill is claimed without a
       counted out-of-memory kill. A record from a newer ark that names a resource, knob, way of holding or
       reason this reader does not know reads as Unknown (serde other), and an unknown way reads as tier None,
-      never a better tier.
+      never a better tier. An effective tier or a confinement this reader does not know also reads as Unknown
+      (serde other) and ranks lowest wherever tiers are compared, below None; a stored tier beside an unknown
+      Applied is still trusted as written (recorded, not built).
   - id: C7
     status: answered
     justification: The tier is computed from writes read back, never from the declaration; a child requiring a tier
@@ -551,6 +553,9 @@ decisionPoints:
   contractTests:
   - path: elohim/ark/core/src/enforce.rs
     testName: the_tier_is_the_lowest_any_declared_resource_reached
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: an_unknown_tier_or_confinement_reads_as_the_lowest
     kind: unit
   - path: elohim/ark/core/src/enforce.rs
     testName: a_requirement_is_met_only_at_or_above_its_rung
