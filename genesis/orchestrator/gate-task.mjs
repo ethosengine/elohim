@@ -49,15 +49,39 @@ export const TASK_ENV = [
   'GATE_DEVICE_EPR_READS', 'EPR_STORE', 'BIN_STORE',
 ];
 
+/** The settings GATE_ADMIT has; anything else is no setting yet and reaches ark as `off`. */
+const ADMIT_SETTINGS = ['shadow', 'off'];
+
 /**
  * GATE_ADMIT, as ark reads it: `shadow` when the gate's own environment does not set it (the other
- * gate knobs default to shadow too), else the value as given, so `off` reaches ark as `off` and an
- * unknown value is ark's to name. It is ark's setting, never the Task child's: it is not in
- * TASK_ENV, so it never enters the method CID, and ark scrubs it from the child.
+ * gate knobs default to shadow too), `shadow` or `off` as given, and `off` for any other value,
+ * which the gate names itself (taskAdmitNote). It is ark's setting, never the Task child's: it is
+ * not in TASK_ENV, so it never enters the method CID, and ark scrubs it from the child.
  */
 export function taskAdmitSetting(env = process.env) {
   const declared = String(env?.GATE_ADMIT ?? '').trim();
-  return declared === '' ? 'shadow' : declared;
+  if (declared === '') return 'shadow';
+  return ADMIT_SETTINGS.includes(declared) ? declared : 'off';
+}
+
+/**
+ * The one stderr line naming a GATE_ADMIT value that is no setting, or null. The value is shown as
+ * ark shows it: control characters dropped, at most 32 characters kept, so it is never a second
+ * line and never mistaken for another line the gate prints.
+ */
+export function taskAdmitNote(env = process.env) {
+  const declared = String(env?.GATE_ADMIT ?? '').trim();
+  if (declared === '' || ADMIT_SETTINGS.includes(declared)) return null;
+  const shown = [...String(env.GATE_ADMIT)].filter(c => !/\p{Cc}/u.test(c)).slice(0, 32).join('');
+  return `gate-task: GATE_ADMIT=${shown} is no such setting yet (shadow or off); treated as off\n`;
+}
+
+/** Whether this gate process has said its GATE_ADMIT note; it says it once. */
+let admitNoteSaid = false;
+
+/** A fresh gate run, for tests: the note may be said again. */
+export function clearAdmitNote() {
+  admitNoteSaid = false;
 }
 
 /** How many Task directories are kept under .eprfs/status/ark/tasks. */
@@ -160,8 +184,15 @@ function prune(dir) {
  */
 export function prepareTask(project, {
   root, env, childEnv, args, evidence, reuse, device, recordFor, spawn = spawnSync, now = Date.now,
-  write = text => process.stdout.write(text),
+  write = text => process.stdout.write(text), warn = text => process.stderr.write(text),
 }) {
+  // Said before anything can stop the Task, so an unknown setting is named whether or not ark is
+  // reached; once per gate process, on stderr, which the gate's stdout parsers never read.
+  const note = admitNoteSaid ? null : taskAdmitNote(env);
+  if (note) {
+    admitNoteSaid = true;
+    warn(note);
+  }
   if (!evidence?.material) return { why: `no closure material (evidence ${evidence?.line || 'unavailable'})` };
   const ark = resolveArk({ root, env, spawn });
   if (ark.why) return { why: ark.why };
@@ -238,8 +269,9 @@ export function prepareTask(project, {
     }
   }
   // gate-runner spawns ark with `childEnv` as its whole environment, so the setting travels there
-  // and not as an argument an older ark (ARK_BIN) would refuse. The direct fallback inherits it
-  // too, where nothing reads it. It is set only once the Task is prepared.
+  // and not as an argument an older ark (ARK_BIN) would refuse. It is set only once the Task is
+  // prepared. gate-runner spawns the direct fallback with this same object, so a fallback after a
+  // prepared Task inherits it; ark alone would see it only if gate-runner spawned ark with a copy.
   if (childEnv) childEnv.GATE_ADMIT = taskAdmitSetting(env);
   const argv = [
     'task', 'run', '--spec', files.spec, ...input,

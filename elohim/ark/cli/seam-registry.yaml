@@ -99,7 +99,7 @@ decisionPoints:
   - {id: C9, status: answered, justification: 'The request is read from the existing envelope.requests; no spec field is added, so no CID or derivation key moves.'}
   - {id: C10, status: answered, justification: 'Off and unset print nothing, so existing callers see the same output.'}
   - {id: C11, status: n-a, justification: 'No network or external provider.'}
-  - {id: C12, status: answered, justification: 'Opt-in per run by environment; gate-task.mjs passes shadow by default and off as off.'}
+  - {id: C12, status: answered, justification: 'Opt-in per run by environment; gate-task.mjs passes shadow by default, off as off, and any other value as off after naming it once on stderr.'}
   - {id: C13, status: n-a, justification: 'No authority graduates; an enforcing mode is a later, separately reviewed change.'}
   - {id: C14, status: n-a, justification: 'Nothing persists to inspect beyond the run log.'}
   contractTests:
