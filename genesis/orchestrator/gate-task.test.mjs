@@ -506,13 +506,13 @@ test('GATE_ADMIT reaches ark as shadow unless the gate set it; off stays off; th
 
 test('no admission line ark prints is a failure, a notice or a signal to the gate tap', () => {
   const lines = [
-    "admit (shadow): own work would be admitted unsized: the run requests no memory, cpu or tasks; governing memory limit 32000000000 bytes (MemTotal: this device's own size), in use (MemTotal less MemAvailable) 9000000000 bytes; this decided nothing",
-    'admit (shadow): own work would be refused: memory never fits (requested 99000000000 bytes; limit 32000000000 bytes, MemTotal: this device\'s own size); governing memory limit 32000000000 bytes (MemTotal: this device\'s own size), in use (MemTotal less MemAvailable) 1 bytes; this decided nothing',
-    'admit (shadow): own work would be refused: memory does not fit now (requested 1 bytes; limit 2 bytes, memory.max by service-manager at service-manager-scope); governing memory limit 2 bytes (memory.max by service-manager at service-manager-scope; a tighter limit may exist unseen), in use (working set) 2 bytes; this decided nothing',
-    'admit (shadow): own work would be admitted unsized (memory unsized, its limit unknown, cpu not requested, tasks not requested); governing memory limit unknown; this decided nothing',
-    "admit (shadow): not read: neither the machine's size nor any enclosing limit could be read",
-    'admit (shadow): not read: the limit reader failed',
-    'admit: GATE_ADMIT=on is no such setting yet (shadow or off); read as off',
+    "ark task: admission (shadow): own work would be admitted unsized: the run requests no memory, cpu or tasks; governing memory limit 32000000000 bytes (MemTotal: this device's own size), in use (MemTotal less MemAvailable) 9000000000 bytes; this decided nothing",
+    'ark task: admission (shadow): own work would be refused: memory never fits (requested 99000000000 bytes; limit 32000000000 bytes, MemTotal: this device\'s own size); governing memory limit 32000000000 bytes (MemTotal: this device\'s own size), in use (MemTotal less MemAvailable) 1 bytes; this decided nothing',
+    'ark task: admission (shadow): own work would be refused: memory does not fit now (requested 1 bytes; limit 2 bytes, memory.max by service-manager at service-manager-scope); governing memory limit 2 bytes (memory.max by service-manager at service-manager-scope; a tighter limit may exist unseen), in use (working set) 2 bytes; this decided nothing',
+    'ark task: admission (shadow): own work would be admitted unsized (memory unsized, its limit unknown, cpu not requested, tasks not requested); governing memory limit unknown; this decided nothing',
+    "ark task: admission (shadow): not read: neither the machine's size nor any enclosing limit could be read",
+    'ark task: admission (shadow): not read: the limit reader failed',
+    'ark task: admission (shadow): GATE_ADMIT=on is no such setting yet (shadow or off); read as off',
   ];
   const events = [];
   const rec = createRecognizer({ project: 'orchestrator', emit: e => events.push(e) });
