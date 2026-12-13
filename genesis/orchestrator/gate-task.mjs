@@ -268,18 +268,18 @@ export function prepareTask(project, {
       write(`[gate-task] source-view shadow: unmeasured (${oneLine(error?.message || error)})\n`);
     }
   }
-  // gate-runner spawns ark with `childEnv` as its whole environment, so the setting travels there
-  // and not as an argument an older ark (ARK_BIN) would refuse. It is set only once the Task is
-  // prepared. gate-runner spawns the direct fallback with this same object, so a fallback after a
-  // prepared Task inherits it; ark alone would see it only if gate-runner spawned ark with a copy.
-  if (childEnv) childEnv.GATE_ADMIT = taskAdmitSetting(env);
+  // The setting travels in the environment, not as an argument an older ark (ARK_BIN) would
+  // refuse, and only in the copy returned for the ark spawn: the shared `childEnv` (which
+  // gateChildEnv strips of any inherited GATE_ADMIT) is not mutated, so the recipe, the direct run
+  // and the exit-75 direct fallback never see it.
+  const arkEnv = { ...(childEnv || {}), GATE_ADMIT: taskAdmitSetting(env) };
   const argv = [
     'task', 'run', '--spec', files.spec, ...input,
     '--artifact', resolve(root, 'genesis/orchestrator/run-local-gate.sh'),
     ...runOptions,
     ...(device ? ['--device', device] : []),
   ];
-  return { bin: ark.bin, argv, status: files.status, derivation: spec.derivation, dropped,
+  return { bin: ark.bin, argv, env: arkEnv, status: files.status, derivation: spec.derivation, dropped,
     ...(native ? { nativeRun: join(dir, 'run') } : {}) };
 }
 
