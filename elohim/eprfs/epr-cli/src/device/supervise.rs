@@ -440,6 +440,7 @@ fn supervise(
     // R: a stop this process would not outlive is carried by a user unit of its own, or
     // refused, before anything is claimed or stopped.
     if let Some(started) = &started {
+        let children = declared_children(data_root, started);
         let data_root = fs::canonicalize(data_root).unwrap_or_else(|_| data_root.to_owned());
         let mut args: Vec<std::ffi::OsString> =
             vec!["device".into(), "supervise".into(), "--data-root".into()];
@@ -451,7 +452,8 @@ fn supervise(
         if handover {
             args.push("--handover".into());
         }
-        if let Some(line) = carry_from_under_ark(Path::new("/proc"), &Host::here(), started, &args)?
+        if let Some(line) =
+            carry_from_under_ark(Path::new("/proc"), &Host::here(), started, &children, &args)?
         {
             say!("{line}");
             return Ok(ExitCode::SUCCESS);
@@ -1359,7 +1361,13 @@ pub(crate) fn after_landed(
     if let Some(cid) = landed {
         carried.extend(["--cid".into(), cid.into()]);
     }
-    match carry_from_under_ark(Path::new("/proc"), &Host::here(), &started, &carried) {
+    match carry_from_under_ark(
+        Path::new("/proc"),
+        &Host::here(),
+        &started,
+        &declared_children(&data_root, &started),
+        &carried,
+    ) {
         Ok(None) => {}
         Ok(Some(line)) => {
             say!("{line}");
@@ -2515,14 +2523,31 @@ fn ark_above(proc_root: &Path, started: &Started) -> Option<u32> {
     None
 }
 
-/// R: the ark pid that would take this process down with it when it stops: [`ark_above`] (the
-/// scope of a scoped ark, or `PPid` ancestry), or this process's cgroup at or under the cgroup
-/// holding ark's leaves (the parent of ark's own `ark-…-supervisor` leaf). An ark with no leaf of
-/// its own drains no cgroup, so its cgroup alone says nothing. Not a security boundary: a process
-/// that leaves ark's tree and cgroup is not found.
-fn dies_with_ark(proc_root: &Path, started: &Started) -> Option<u32> {
-    if let Some(pid) = ark_above(proc_root, started) {
-        return Some(pid);
+/// Z: the ark pid whose stop would take this process with it, read under `proc_root`, and
+/// nothing wider. What ark's stop reaches (ark/supervisor/src at fix round four; s8 zb.log):
+///
+/// - a declared child itself (`children`, the passport's pids whose parent is ark): ark signals
+///   it, and kills it after its grace;
+/// - a process in a declared child's own process group: ark makes a bounded child the leader of
+///   a group of its own and signals that group (an unbounded child shares ark's group, which ark
+///   never signals);
+/// - a process in a leaf of this ark (a cgroup beside ark's own `ark-<berth>-supervisor` leaf
+///   whose name carries the same `ark-<berth>-` prefix, or under one): ark writes the leaf's
+///   `cgroup.kill` whenever anything remains in it after its child exits, on every stop, with or
+///   without escalation.
+///
+/// Not reached, so `None`: the holder (the cgroup that holds ark's leaves), ark's own supervisor
+/// leaf, a sibling cgroup that is no leaf of this ark, a process ark merely adopted as a
+/// subreaper, and a process in an unbounded child's session or group (ark's own) that is
+/// neither of the above: ark's stop signals none of them. Not a security boundary.
+fn dies_with_ark(proc_root: &Path, started: &Started, children: &[u32]) -> Option<u32> {
+    let own = status_field(proc_root, "self", "Pid:");
+    let parent = status_field(proc_root, "self", "PPid:");
+    if own.is_some_and(|own| children.contains(&own)) && parent == Some(started.pid) {
+        return Some(started.pid);
+    }
+    if status_field(proc_root, "self", "NSpgid:").is_some_and(|group| children.contains(&group)) {
+        return Some(started.pid);
     }
     let cgroup_of = |who: &str| {
         fs::read_to_string(proc_root.join(who).join("cgroup"))
@@ -2532,12 +2557,45 @@ fn dies_with_ark(proc_root: &Path, started: &Started) -> Option<u32> {
             .map(str::to_owned)
     };
     let arks = cgroup_of(&started.pid.to_string())?;
-    let (holder, leaf) = arks.rsplit_once('/')?;
-    if holder.is_empty() || !(leaf.starts_with("ark-") && leaf.ends_with("-supervisor")) {
+    let (holder, supervisor) = arks.rsplit_once('/')?;
+    let prefix = supervisor.strip_suffix("supervisor")?;
+    if holder.is_empty() || !prefix.starts_with("ark-") || !prefix.ends_with('-') {
         return None;
     }
-    let own = cgroup_of("self")?;
-    (own == holder || own.starts_with(&format!("{holder}/"))).then_some(started.pid)
+    let own_cgroup = cgroup_of("self")?;
+    let below = own_cgroup.strip_prefix(holder)?.strip_prefix('/')?;
+    let leaf = below.split('/').next()?;
+    (leaf.starts_with(prefix) && leaf != supervisor).then_some(started.pid)
+}
+
+/// The last number on `key`'s line of `<proc_root>/<who>/status` (`NSpgid:` lists one per pid
+/// namespace, this one's last).
+fn status_field(proc_root: &Path, who: &str, key: &str) -> Option<u32> {
+    fs::read_to_string(proc_root.join(who).join("status"))
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix(key))?
+        .split_whitespace()
+        .last()?
+        .parse()
+        .ok()
+}
+
+/// The pids of the running ark's declared children as its passport names them, each still a
+/// child of that ark. Unreadable, none: the leaf rule of [`dies_with_ark`] still holds.
+fn declared_children(data_root: &Path, started: &Started) -> Vec<u32> {
+    load_passport(data_root)
+        .ok()
+        .flatten()
+        .map(|passport| {
+            passport
+                .processes
+                .iter()
+                .filter_map(|process| process.pid)
+                .filter(|pid| proc_ppid(*pid) == Some(started.pid))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// R: the one line a restart that would die with ark is refused with, before anything stops.
@@ -2556,9 +2614,10 @@ fn carry_from_under_ark(
     proc_root: &Path,
     host: &Host,
     started: &Started,
+    children: &[u32],
     args: &[std::ffi::OsString],
 ) -> Result<Option<String>, String> {
-    let Some(pid) = dies_with_ark(proc_root, started) else {
+    let Some(pid) = dies_with_ark(proc_root, started, children) else {
         return Ok(None);
     };
     let ticks = proc_stat(std::process::id()).map_or(0, |(_, ticks)| ticks);
@@ -4112,45 +4171,169 @@ mod tests {
         assert_eq!(ark_above(prefix.path(), &ark(true)), None);
     }
 
-    /// R: who would die with ark, from fixture `/proc` trees: outside; inside a scoped ark's
-    /// scope; in a leaf beside an unscoped ark's own supervisor leaf; an ancestor cgroup only.
+    /// Give the fixture's `self` a pid, a parent and a process group (`NSpgid:`).
+    fn as_self(root: &Path, pid: u32, ppid: u32, group: u32) {
+        fs::write(
+            root.join("self/status"),
+            format!("Name:\tx\nState:\tS\nPid:\t{pid}\nPPid:\t{ppid}\nNSpgid:\t{group}\n"),
+        )
+        .unwrap();
+    }
+
+    /// Z: who would die with ark is exactly who ark's stop reaches (ark/supervisor/src read at
+    /// fix round four, and the s8 zb.log runs): a leaf of this ark, a declared child, a declared
+    /// child's own process group. The holder, ark's own supervisor leaf, a sibling cgroup,
+    /// another berth's leaf, an adopted orphan and a process in ark's own group or session are
+    /// not reached.
     #[test]
-    fn a_restart_from_where_ark_would_stop_it_is_found() {
+    fn a_restart_dies_with_ark_only_where_arks_stop_reaches() {
         const SCOPE: &str = "/user.slice/user@4242.service/app.slice/run-p100.scope";
         let ark = |scoped| Started {
             pid: 100,
             scoped,
             ..Started::default()
         };
-        let outside = proc_tree(&[
-            ("self", "/user.slice/session-3.scope", 1),
-            ("100", &format!("{SCOPE}/ark-ab-supervisor"), 1),
-        ]);
-        assert_eq!(dies_with_ark(outside.path(), &ark(true)), None);
-        let in_scope = proc_tree(&[
-            ("self", &format!("{SCOPE}/ark-ab-peer"), 1),
-            ("100", &format!("{SCOPE}/ark-ab-supervisor"), 1),
-        ]);
-        assert_eq!(dies_with_ark(in_scope.path(), &ark(true)), Some(100));
-        let beside = proc_tree(&[
-            ("self", "/x.slice/y.service/ark-ab-carry-watch", 1),
-            ("100", "/x.slice/y.service/ark-ab-supervisor", 1),
-        ]);
-        assert_eq!(dies_with_ark(beside.path(), &ark(false)), Some(100));
-        let ancestor = proc_tree(&[
-            ("self", "/x.slice", 1),
-            ("100", "/x.slice/y.service/ark-ab-supervisor", 1),
-        ]);
-        assert_eq!(dies_with_ark(ancestor.path(), &ark(false)), None);
-        // An ark with no supervisor leaf of its own: the cgroup it shares says nothing.
-        let shared = proc_tree(&[
-            ("self", "/user.slice/session-3.scope", 1),
-            ("100", "/user.slice/session-3.scope", 1),
-        ]);
-        assert_eq!(dies_with_ark(shared.path(), &ark(false)), None);
-        // By ancestry alone, as for every child of an unbounded ark.
-        let child = proc_tree(&[("self", "/s", 70), ("70", "/s", 100), ("100", "/s", 1)]);
-        assert_eq!(dies_with_ark(child.path(), &ark(false)), Some(100));
+        let sup = format!("{SCOPE}/ark-ab-supervisor");
+        let dies = |own: &str, ark_cgroup: &str, scoped: bool, children: &[u32]| {
+            let tree = proc_tree(&[("self", own, 1), ("100", ark_cgroup, 1)]);
+            dies_with_ark(tree.path(), &ark(scoped), children)
+        };
+        // Outside: another session.
+        assert_eq!(dies("/user.slice/session-3.scope", &sup, true, &[]), None);
+        // In a leaf of this ark, and below one: killed with the leaf on any stop.
+        assert_eq!(
+            dies(&format!("{SCOPE}/ark-ab-peer-0"), &sup, true, &[]),
+            Some(100)
+        );
+        assert_eq!(
+            dies(&format!("{SCOPE}/ark-ab-peer-0/x"), &sup, true, &[]),
+            Some(100)
+        );
+        assert_eq!(
+            dies(
+                "/x.slice/y.service/ark-ab-carry-watch",
+                "/x.slice/y.service/ark-ab-supervisor",
+                false,
+                &[]
+            ),
+            Some(100)
+        );
+        // The holder itself (a shell in the scope of an ark), ark's own supervisor leaf, a
+        // sibling cgroup and another berth's leaf: ark's stop never kills them.
+        assert_eq!(dies(SCOPE, &sup, true, &[]), None, "the holder");
+        assert_eq!(dies(&sup, &sup, true, &[]), None, "ark's own leaf");
+        assert_eq!(
+            dies(&format!("{SCOPE}/other"), &sup, true, &[]),
+            None,
+            "a sibling"
+        );
+        assert_eq!(
+            dies(&format!("{SCOPE}/ark-cd-peer-0"), &sup, true, &[]),
+            None,
+            "another berth"
+        );
+        assert_eq!(
+            dies(&format!("{SCOPE}-other/ark-ab-peer-0"), &sup, true, &[]),
+            None
+        );
+        // An ancestor cgroup, and an ark with no supervisor leaf of its own.
+        assert_eq!(
+            dies(
+                "/x.slice",
+                "/x.slice/y.service/ark-ab-supervisor",
+                false,
+                &[]
+            ),
+            None
+        );
+        assert_eq!(
+            dies(
+                "/user.slice/session-3.scope",
+                "/user.slice/session-3.scope",
+                false,
+                &[]
+            ),
+            None
+        );
+
+        // By the passport: a declared child of ark is signalled, and its own group is.
+        let child = proc_tree(&[("self", "/s", 100), ("100", "/s", 1)]);
+        as_self(child.path(), 70, 100, 70);
+        assert_eq!(dies_with_ark(child.path(), &ark(false), &[70]), Some(100));
+        assert_eq!(
+            dies_with_ark(child.path(), &ark(false), &[]),
+            None,
+            "a child of ark the passport does not declare (an adopted orphan) is not signalled"
+        );
+        let in_group = proc_tree(&[("self", "/s", 70), ("70", "/s", 100), ("100", "/s", 1)]);
+        as_self(in_group.path(), 71, 70, 70);
+        assert_eq!(
+            dies_with_ark(in_group.path(), &ark(false), &[70]),
+            Some(100)
+        );
+        // An unbounded child's own process: ark's group and session, which ark never signals.
+        let unbounded = proc_tree(&[("self", &sup, 70), ("70", &sup, 100), ("100", &sup, 1)]);
+        as_self(unbounded.path(), 71, 70, 100);
+        assert_eq!(dies_with_ark(unbounded.path(), &ark(true), &[70]), None);
+        // Left the child's session and sits in no leaf ark kills.
+        let left = proc_tree(&[("self", &sup, 1), ("100", &sup, 1)]);
+        as_self(left.path(), 72, 1, 72);
+        assert_eq!(dies_with_ark(left.path(), &ark(true), &[70]), None);
+    }
+
+    /// Z step 4: authority asks "is the asker one of ark's children". A deferred worker, once
+    /// its parent exited, is adopted by ark (a subreaper) and is one; under an unscoped ark and
+    /// under a scoped ark whose holder it sits in, its inherited `ARK_BIN` is ignored with the
+    /// line, never honoured and never a reason to refuse.
+    #[test]
+    fn a_deferred_worker_is_a_child_of_ark_scoped_or_not() {
+        const SCOPE: &str = "/user.slice/user@4242.service/app.slice/run-p100.scope";
+        let data_root = tempfile::tempdir().unwrap();
+        let recorded = data_root.path().join("recorded-ark");
+        fs::copy("/bin/true", &recorded).unwrap();
+        let named = data_root.path().join("named-ark");
+        fs::copy("/bin/true", &named).unwrap();
+        for (scoped, own, arks) in [
+            (
+                false,
+                "/user.slice/session-3.scope".to_owned(),
+                "/user.slice/session-3.scope".to_owned(),
+            ),
+            (true, SCOPE.to_owned(), format!("{SCOPE}/ark-ab-supervisor")),
+        ] {
+            let ark = Started {
+                pid: 100,
+                scoped,
+                ark: recorded.clone(),
+                ..Started::default()
+            };
+            write_atomic(
+                &data_root.path().join("supervise.json"),
+                &serde_json::to_vec(&ark).unwrap(),
+            )
+            .unwrap();
+            let worker = proc_tree(&[("self", &own, 100), ("100", &arks, 1)]);
+            as_self(worker.path(), 300, 100, 300);
+            let (chosen, said) = landing_ark(
+                worker.path(),
+                data_root.path(),
+                &ark,
+                Some(named.clone().into_os_string()),
+            )
+            .unwrap();
+            assert_eq!(chosen, recorded, "scoped={scoped}");
+            assert!(
+                said.as_deref()
+                    .is_some_and(|s| s.contains("ARK_BIN=") && s.contains("ignored")),
+                "scoped={scoped}: {said:?}"
+            );
+            // Not one ark's stop reaches: no carry, no refusal.
+            assert_eq!(
+                dies_with_ark(worker.path(), &ark, &[70]),
+                None,
+                "scoped={scoped}"
+            );
+        }
     }
 
     /// R: the refusal says the ark keeps running, the landed binary waits, and the way out.
@@ -4167,20 +4350,22 @@ mod tests {
              device supervise` from outside ark"
         );
         let below = proc_tree(&[("self", "/s", 100), ("100", "/s", 1)]);
+        as_self(below.path(), 70, 100, 70);
         let ark = Started {
             pid: 100,
             ..Started::default()
         };
         let mut unreachable = Host::here();
         unreachable.runtime_dir = PathBuf::from("/nonexistent-runtime");
-        let refused = carry_from_under_ark(below.path(), &unreachable, &ark, &[]).unwrap_err();
+        let refused =
+            carry_from_under_ark(below.path(), &unreachable, &ark, &[70], &[]).unwrap_err();
         assert!(
             refused.starts_with("REFUSED: this runs under ark pid 100"),
             "{refused}"
         );
         let outside = proc_tree(&[("self", "/t", 1), ("100", "/s", 1)]);
         assert_eq!(
-            carry_from_under_ark(outside.path(), &unreachable, &ark, &[]).unwrap(),
+            carry_from_under_ark(outside.path(), &unreachable, &ark, &[70], &[]).unwrap(),
             None
         );
     }
