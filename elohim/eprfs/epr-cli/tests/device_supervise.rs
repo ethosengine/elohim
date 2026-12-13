@@ -2901,26 +2901,28 @@ fn the_readiness_wait_holds_no_lock() {
     );
 }
 
-/// A replacement ark that is slow to spawn its first child (here an `ark` the fixture wraps
-/// to sleep 15 s before it runs, as a loaded host can be) still reads ready: until the landed
+/// A replacement ark that is slow to spawn its first child (here an `ark` that sleeps 15 s
+/// before it runs, as a loaded host can be) still reads ready: until the landed
 /// tool's first child is seen, the wait is for the first spawn, up to 60 s, not a 12 s floor
 /// (CI #197 read four healthy restarts as not ready on that floor).
 #[test]
 fn a_first_spawn_slower_than_twelve_seconds_still_reads_ready() {
     let lane = lane(None, None);
     let fx = &lane.fx;
+    // Supervise records a pid only once it runs the ark binary it was given (a script's exe is
+    // its interpreter), so the slow ark is a copied binary: a copy of /bin/sh given `run
+    // --manifest …` runs `<data root>/run` in the data root, which sleeps, then execs the real
+    // ark with ark's own arguments.
     let slow = fx.base.join("slow-ark");
+    fs::copy("/bin/sh", &slow).unwrap();
+    fs::create_dir_all(fx.data_root()).unwrap();
+    let script = fx.data_root().join("run");
     fs::write(
-        &slow,
-        format!(
-            "#!/bin/sh\n[ \"$1\" = --exec-probe ] && exit 0\nsleep 15\nexec {} \"$@\"\n",
-            fx.ark.display()
-        ),
+        &script,
+        format!("sleep 15\nexec {} run \"$@\"\n", fx.ark.display()),
     )
     .unwrap();
-    fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
-    // The probe arm exits before the fifteen-second sleep (row 156).
-    exec_settle::settle_exec(&slow, &["--exec-probe"]);
+    exec_settle::settle_exec(&slow, &["-c", "exit 0"]);
     let (_, y) = lane.next("y");
     let followed = lane.follow_with(&[("ARK_BIN", slow.as_os_str())]);
     let said = text(&followed);
@@ -3115,4 +3117,65 @@ fn a_supervised_carry_watch_stays_ready_past_its_identity_rung_and_stops_with_it
     wait_for("the verb and its watcher to be gone", || {
         (!alive(verb) && !alive(watcher)).then_some(Value::Null)
     });
+}
+
+/// The operator's switches over ark (`ARK_ENFORCEMENT`, `EPR_ARK_SCOPE`) are arguments of one
+/// `epr device supervise`, never a process declaration: declaring either refuses and writes
+/// nothing, and a manifest that already carries one refuses at supervise, naming the key, before
+/// ark is looked for.
+#[test]
+fn a_supervise_switch_is_refused_as_a_declared_env_offline() {
+    let fx = fixture_with(PathBuf::from("/nonexistent/ark"));
+    for key in ["ARK_ENFORCEMENT", "EPR_ARK_SCOPE"] {
+        let entry = format!("{key}=off");
+        let refused = fx.epr(&[
+            "device", "run", "epr", "--name", "peer", "--env", &entry, "--", "peer", "serve",
+        ]);
+        assert!(!refused.status.success(), "{key}");
+        let text = stderr(&refused);
+        assert!(
+            text.contains("REFUSED supervise-switch-declared")
+                && text.contains(key)
+                && text.contains("--no-enforcement"),
+            "{text}"
+        );
+    }
+    let shown: Value = serde_json::from_str(&fx.ok(&["device", "show"])).unwrap();
+    assert_eq!(shown["processes"], json!([]), "a refusal writes nothing");
+
+    fx.ok(&[
+        "device", "run", "epr", "--name", "peer", "--env", "A=1", "--", "peer", "serve",
+    ]);
+    let declared: Value =
+        serde_json::from_str(&fx.ok(&["device", "show", "--render", "manifest"])).unwrap();
+    fx.ok(&["device", "run", "epr", "--name", "peer", "--stop"]);
+    for key in ["ARK_ENFORCEMENT", "EPR_ARK_SCOPE"] {
+        // A base that already declares the switch, adopted by apply (as with a launcher key).
+        let mut base = declared.clone();
+        base["processes"][0]["env"] = json!({ key: "off" });
+        base.as_object_mut().unwrap().remove("supersedes");
+        let base_path = fx.base.join(format!("base-with-{key}.json"));
+        fs::write(&base_path, base.to_string()).unwrap();
+        fx.ok(&[
+            "device",
+            "apply",
+            "--base",
+            base_path.to_str().unwrap(),
+            "--replace-processes",
+        ]);
+        let refused = fx.epr(&["device", "supervise"]);
+        assert!(!refused.status.success());
+        let text = stderr(&refused);
+        assert!(
+            text.contains("REFUSED supervise-switch-declared")
+                && text.contains(key)
+                && text.contains("nothing starts"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("ARK_BIN"),
+            "refused before ark is looked for: {text}"
+        );
+        assert_eq!(fx.status()["running"], false, "nothing started");
+    }
 }

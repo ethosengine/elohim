@@ -122,7 +122,7 @@ decisionPoints:
 - name: enforcement_setting
   kind: pure-decision-predicate
   sourceLocation: {file: src/main.rs, modulePath: ark}
-  summary: Read ARK_ENFORCEMENT for ark run; unset is on, exactly "off" declines enforcement, and any other value is named once and read as unset (never as off).
+  summary: Read ARK_ENFORCEMENT for ark run; unset is on, exactly "off" declines enforcement, and any other value is named once and read as unset (never as off). No child receives ARK_ENFORCEMENT on any driver path.
   concernIds: &runDriverConcerns
   - {id: C0, status: answered, justification: 'Device-local operational choice (C); no DHT entry, head, route or transport. The passport and witnesses it shapes stay in the amber-local spool.'}
   - {id: C1, status: answered, justification: 'The recorded tier is what the driver achieved per child, never what was declared; a declined bound reads tier None with DeclinedByOperator.'}
@@ -144,6 +144,7 @@ decisionPoints:
   - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: enforcement_off_runs_the_child_plainly_at_tier_none_and_says_why, kind: integration}
   - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: an_unknown_enforcement_setting_is_named_and_never_read_as_off, kind: integration}
   - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: enforcement_off_refuses_a_child_that_requires_a_tier, kind: integration}
+  - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: no_child_sees_the_enforcement_switch_on_any_driver_path, kind: integration}
 - name: run_driver
   kind: verdict-fn
   sourceLocation: {file: src/main.rs, modulePath: ark}
