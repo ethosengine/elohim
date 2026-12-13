@@ -36,8 +36,8 @@ and `flow/arrival.rs` both say "station records do not cross devices yet".
 
 This design answers the first slice's §14 "Crossing" requirements (§3 to §8). The other half of
 §14, "One store per repository", stays out, and §11 says what that costs. The 2026-12-10 station
-design §11 leaves crossing to this document. This is revision 4, and it answers three Codex
-reviews (§12).
+design §11 leaves crossing to this document. This is revision 5. It answers three Codex reviews and
+Fable's reading of revision 4 (§12).
 
 ## 2. What already exists
 
@@ -192,7 +192,8 @@ FlowEvent {
 - **A store incarnation.** The first record of a store is not unique (§2), so each store gets a
   persistent incarnation.
   - **The record.** A `store:incarnation` record is a `FlowEvent` with a random 128-bit nonce, the
-    device DID and its time. It has no links, does not cross (no allow-list key names its tag), and is removed from local reads by
+    device DID, its time, and `declared-at:<commit>`: the HEAD commit whose tree the backfill
+    judges against. It has no links, does not cross (no allow-list key names its tag), and is removed from local reads by
     the envelope filter (§3). Its CID is the store's identity in `store:`.
   - **When it is written.** It is appended once, by the first act under the new binary that holds
     authority over the served store (§7): `epr peer serve` start, or a station verb on that
@@ -202,6 +203,26 @@ FlowEvent {
     of every later crossing event.
   - **Copies.** A store that is copied with its incarnation record is ruled one lineage. A copy
     is the same history up to the copy; where the two diverge, the chains read `contested`.
+- **Backfill happens once, at the incarnation.** The pass that writes the incarnation record also
+  writes the crossing events for the records before it, in ledger order, so each station's chain
+  has one root.
+  - **Which records.** A pre-incarnation record is backfilled when it joins a station declared at
+    `declared-at:`, judged by `stations::station_join` over `stations::declared_captured` of that
+    commit's tree. That input is a commit's bytes, so it cannot change, and a repair of an
+    interrupted incarnation pass picks out the same set.
+  - **Which records stay local.** Records that reach a station only through a mapping ruling
+    (first slice §7.2) stay local, as do records that join no station declared at that commit.
+  - **After the pass.** `--backfill` is refused once the store holds any crossing event. There is
+    no later backfill, because a later one would add a second root, which §5 reads as
+    `contested`.
+- **A station whose records straddle the incarnation.**
+  - **Its earlier records joined a station declared at `declared-at:`.** They are backfilled, and
+    its chain runs through them into the later records, in ledger order, with one root.
+  - **Its earlier records did not join.** For example, the station was declared after
+    `declared-at:`, or its records were joined only by a mapping ruling. Those records stay
+    local, and the chain's root is the station's first record after the incarnation. A crossed
+    fulfilment, verdict or acceptance whose `commitment:` names a claim that stayed local reads
+    as an unjoined record on a sibling: information, as §8 says.
 - **The chain.** `prev:` names the crossing event of the previous station record on the same
   station in the same store, in ledger order. A chain is keyed by (device, store incarnation,
   station).
@@ -300,13 +321,15 @@ count, the arrival line, the choice of next station, or whether a station is act
   - it appends the events that are missing.
 
   The pass is linear in records. It is idempotent, because the inputs are immutable (§3). It
-  crosses only records that follow the store's incarnation record. Earlier records cross only
-  through `--backfill`, which is the steward's decision (§13).
+  crosses the records that follow the incarnation record, and the backfill set that the
+  incarnation record's `declared-at:` fixes (§5). Nothing else crosses from before the
+  incarnation.
 - **Where repair runs:**
   - inside each station verb on the served store, over the records the verb has already read;
   - in `epr peer serve` after `PeerDaemon::start` has recorded the store. A projection that races
     it is safe, because a gap holds the receiver at the prefix;
-  - as `epr flow station cross --repair`, with `--backfill` as described above.
+  - as `epr flow station cross --repair`. There is no separate `--backfill` after the
+    incarnation pass (§5).
 - **Authority is positive.** A new `served_store_authority(root)` grants authority only when
   `HeadTable.store` is `Some(StorePlace { root, log })`, its canonical `root` is the command's own
   checkout, and its `log` exists. It refuses, printing the command for the right checkout, when:
@@ -377,9 +400,30 @@ a push, and with `graph-walker.mjs`.
   same change as the code.
 - **Preflights.** Each landing re-runs `--fleet-roll` and `--doc-cut` on its candidate head.
 
-**Rollout.** A device admits the measure only once it runs the new `epr peer serve`. The fixture
-measures whether a leaf refused before the receiver upgraded is folded afterwards (§10). If it is
-not, re-listing on a change of the rules digest is added in `eprfs-peer`.
+**Rollout: a refused leaf is not offered again today, so re-listing is part of the landing.**
+This was read from the `eprfs-peer` code on 2026-12-13.
+
+- **Why a refused leaf is lost.** `fold_events_admitted` refuses an event that the receiver's
+  allow-list does not admit. The daemon still records the head as folded (`daemon.rs`,
+  `channel.folded` on a complete report) and puts the refused CID in its nack set. The next fold
+  diffs from that root (`since` = `last_folded`), and `fold.rs` `fetch_channel_for` lists only the
+  entries that the diff adds. `known` holds only appended CIDs, so a refused leaf is offered again
+  only when the fold falls back to a full `list`. That happens when the diff base has no cached
+  verified node, or when the sender no longer retains the base root (16 roots,
+  `RETAINED_ROOTS`). That is incidental and not guaranteed. `reload_rules` reprojects this
+  device's own channel (`reproject = true`), but it does not reset any fold base. So one station
+  leaf nacked before an upgrade could hold that station's chain at its prefix for good.
+- **The fix, in `eprfs-peer`.** When the rules digest changes, every device's next fold is a full
+  listing:
+  - in `reload_rules`, when `old != new`;
+  - at daemon start, when the loaded digest differs from the one recorded in the head table's
+    `RulesState`.
+
+  Only the fold base is reset (`since` = `None` for that device's next fold). The head table's
+  `seq` and rollback state are kept. The `known` filter still fetches only leaves that were not
+  appended before, so the cost is one listing of event names per device per change of rules. Leaves that were refused
+  and are now admitted are appended, and the nack set for the new digest shrinks, which
+  reprojects. The change touches `daemon.rs` only, which selects no Edge pipeline (§9).
 
 ## 10. Verification
 
@@ -430,8 +474,20 @@ not, re-listing on a change of the rules digest is added in `eprfs-peer`.
     missing log;
   - `serve --check` leaves the store's bytes unchanged;
   - repair over N records reads the ledger once;
-  - records before the incarnation cross only with `--backfill`.
-- **Rollout.** Whether an event refused before A upgrades folds afterwards is recorded.
+  - the incarnation pass backfills the pre-incarnation records that join a station declared at
+    `declared-at:`, in one chain per station with a single root;
+  - `--backfill` is refused once any crossing event exists;
+  - a station declared after `declared-at:` roots its chain at its first post-incarnation record,
+    and a crossed fulfilment of its local-only claim reads unjoined on A;
+  - an interrupted incarnation pass, repaired, picks out the same backfill set;
+  - records joined only by a mapping ruling stay local.
+- **Re-listing after an upgrade:**
+  - A, whose policy lacks the shape, folds B's station event, refuses it and records the head.
+  - A's policy file is then edited so that the shape is admitted. `reload_rules` sees the new
+    digest, the next fold is a full listing, the event is appended, and A's nack set for the new
+    digest no longer holds it.
+  - The same happens across a daemon restart with the new policy.
+  - A comment-only policy edit (same digest) triggers no full listing.
 - **Policy pin.** `station-record@1` is under `shaped`, not under `crosses`.
 
 **Live proof** on Shem and ethosengine, both on the landed dev with serve restarted:
@@ -469,20 +525,23 @@ Three Codex passes reviewed this design:
 - `codex-cross-design-confirm-receipt.md`
 - `codex-cross-design-confirm3-receipt.md`
 
-Each returned BUILD AFTER FIXES. Each claim was checked against the code before it was accepted.
+Each returned BUILD AFTER FIXES. Fable then read revision 4
+(`genesis/local-dev/station-catch-up/fable-answers-2.md` §4). Each claim was checked against the
+code before it was accepted.
 Revision 2 wrongly took a ledger sample with no folded links as evidence that a no-links rule was
 safe; `intend.rs` `land` shows otherwise.
 
-| # | finding | revision 2 | revision 3 | revision 4 |
-|---|---|---|---|---|
-| 1 | binding | `commit:` ancestry | signed serve statement, trustful profile; unbound records are information only (accepted) | current admission rechecked on every consequential read, the arrival reader included; the cache follows accepted heads by `seq`; endpoint rotation needs no rebinding, key replacement binds only by the new DID (§6) |
-| 2 | admission | shape in `admits` | registry required; all paths (fixed) | full constructor migration and caller list; derived `Default` removed; `SHAPED_ONLY` refuses under `crosses` independent of the registry (§4) |
-| — | landing settlement | — | no-links scoped to `station-record@1` (fixed) | unchanged |
-| 3 | repair | record-first, repair | immutable inputs, linear, non-writing check (fixed) | positive `served_store_authority` on `HeadTable.store`; `served_store_guard` is not reused; emission only on the served store (§7) |
-| 4 | acceptance outcome | carried | fixed | unchanged |
-| 5 | order | `prev:` chain | `store:` and withdrawal | a persistent `store:incarnation` record as the store identity; a copied store is ruled one lineage (§5) |
-| 6 | tick guard | evidence vs counting | fixed | unchanged |
-| new | envelopes leak into evidence replay | — | — | `is_crossing_envelope` applied at the local record-loading boundary before any slot is read; a test pins acceptance and actionable state (§3, §10) |
+| # | finding | revision 2 | revision 3 | revision 4 | revision 5 (Fable) |
+|---|---|---|---|---|---|
+| 1 | binding | `commit:` ancestry | signed serve statement, trustful profile; unbound records are information only (accepted) | current admission rechecked on every consequential read, the arrival reader included; the cache follows accepted heads by `seq`; endpoint rotation needs no rebinding, key replacement binds only by the new DID (§6) | unchanged; §13 records that crossed records inform only and actor claims do not cross |
+| 2 | admission | shape in `admits` | registry required; all paths (fixed) | full constructor migration and caller list; derived `Default` removed; `SHAPED_ONLY` refuses under `crosses` independent of the registry (§4) | unchanged |
+| — | landing settlement | — | no-links scoped to `station-record@1` (fixed) | unchanged | unchanged |
+| 3 | repair | record-first, repair | immutable inputs, linear, non-writing check (fixed) | positive `served_store_authority` on `HeadTable.store`; `served_store_guard` is not reused; emission only on the served store (§7) | unchanged |
+| 4 | acceptance outcome | carried | fixed | unchanged | unchanged |
+| 5 | order | `prev:` chain | `store:` and withdrawal | a persistent `store:incarnation` record as the store identity; a copied store is ruled one lineage (§5) | backfill once at the incarnation, fixed by `declared-at:`; `--backfill` refused afterwards; straddling stations specified (§5) |
+| 6 | tick guard | evidence vs counting | fixed | unchanged | unchanged |
+| new | envelopes leak into evidence replay | — | — | `is_crossing_envelope` applied at the local record-loading boundary before any slot is read; a test pins acceptance and actionable state (§3, §10) | unchanged |
+| new | a leaf nacked before an upgrade is not re-offered | — | — | open question | answered from code: not re-offered; a full listing on rules-digest change, with its test (§9, §10) |
 
 ## 13. For the steward's word
 
@@ -490,7 +549,15 @@ safe; `intend.rs` `land` shows otherwise.
   it serves this repository's store. That is trustful, not trustless. An admitted device that lies
   or is mistaken binds what it signs until its admission is revoked, and revocation takes effect at
   the next read.
-- **Records made before the landing.** These are the records that precede a store's incarnation.
-  They were made under "station records do not cross", and they cross only with `--backfill`. The
-  choice is to run the backfill, or to cross only records made from the incarnation on.
+- **What the trustful binding is accepted for.** Crossed records **inform only**. A bound crossed
+  record is counted nowhere and cannot be acted on. At most, it leaves a station out of a
+  sibling's unclaimed count and out of "next". Actor claims do not cross: the envelope carries
+  `provider` and no `actor-claim:` slot, so a crossed verdict cannot satisfy the first slice's
+  §7.5 on another device. When "acting on a crossed record" is designed (§11), the binding is
+  argued again. (This is Fable's condition for accepting it, 2026-12-13.)
+- **Records made before the landing.** These precede a store's incarnation. They are backfilled
+  once, in the incarnation pass, when they join a station declared at `declared-at:` (§5); Fable
+  recommends this. If the steward rules against backfill, the incarnation pass crosses nothing
+  from before it, and a post-landing fulfilment of a pre-landing claim reads unjoined on a
+  sibling. That will be the common case for weeks.
 - **The new policy key** `berth.channel.shaped` (§4).
