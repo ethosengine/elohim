@@ -1,3 +1,4 @@
+import { predecessor, confirmed, awaitTransfer } from './landing-prepare.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -414,4 +415,53 @@ test('pick cli rejects an unresolved dev', async function pick_cli_rejects_an_un
   assert.equal(result.status, 2);
   assert.equal(result.stdout, '');
   assert.match(result.stderr, /^\[landing\] --dev missing-dev does not resolve: fatal:/);
+});
+
+test('a fresh device cannot prolong an abandoned verification, even with a matching commit', () => {
+  const now = 1_000_000;
+  const device = 'did:key:zpeer';
+  const heads = new Map([[device, 0]]);
+  const sibling = row({ device, own: false, verified: true, verifiedAt: now - 600_000 });
+  assert.deepEqual(pick([sibling], { heads, now }).chain, [sibling.intent]);
+  for (const verifiedAt of [null, undefined, now - 600_001, now + 30_001]) {
+    const stale = { ...sibling, verifiedAt };
+    const decision = pick([stale], { heads, now });
+    assert.deepEqual(decision.chain, []);
+    assert.deepEqual(decision.skipped, [{ intent: stale.intent, why: 'dormant' }]);
+    assert.equal(stale.state, 'live');
+  }
+});
+
+test('preparation follows queue order before fetching, never an old or unknown base', async () => {
+  const now = 4_000_000;
+  const sibling = row({ device: 'did:key:zother', own: false, verified: true,
+    verifiedAt: now - 1_000, deviceFoldedAt: now, raisedAt: now - 120_000 });
+  const queue = { device: ME.device, siblingsRead: true, now, intents: [sibling] };
+  const select = (patch, overrides = {}) => {
+    const intents = [{ ...sibling, ...patch }];
+    return predecessor({ ...queue, intents, ...overrides }, DEV, ME.change, SETTLEMENT,
+      { ...oracle([]), hasObject: () => assert.fail('no speculative object read') });
+  };
+  assert.equal(select({}).intent, sibling.intent);
+  for (const patch of [{ verified: false }, { verifiedAt: now - 600_001 }, { state: 'withdrawn' },
+    { deviceFoldedAt: now - 90_001 }, { change: ME.change }, { class: 'governance' },
+    { class: 'high' }, { base: O('e') }, { base: 'not an object' }]) assert.equal(select(patch), undefined);
+  assert.equal(select({}, { siblingsRead: false }), undefined);
+  assert.equal(select({}, { advisory: [{ intent: sibling.intent, kind: 'withdraw' }] }), undefined);
+  const tip = O('d');
+  const landed = { ...sibling, state: 'landed', settled: [{ kind: 'landed', commit: tip }] };
+  const after = { ...queue, intents: [landed] };
+  assert.equal(confirmed(after, DEV, ME.change, SETTLEMENT, tip), landed);
+  assert.equal(confirmed(after, DEV, ME.change, SETTLEMENT, O('e')), undefined);
+  assert.equal(confirmed({ ...after, now: now + 600_000 }, DEV, ME.change, SETTLEMENT, tip), undefined);
+});
+
+test('transfer wait ends at the first movement, the attempt deadline or thirty seconds', async () => {
+  for (const [age, moves, expected] of [[0, false, 30_000], [0, true, 8_000], [595_000, false, 0]]) {
+    let elapsed = 0;
+    const tip = await awaitTransfer(DEV.commit, 0, () => moves && elapsed ? O('e') : DEV.commit,
+      async delay => { elapsed += delay; }, () => age + elapsed);
+    assert.equal(elapsed, expected);
+    assert.equal(tip, moves ? O('e') : DEV.commit);
+  }
 });

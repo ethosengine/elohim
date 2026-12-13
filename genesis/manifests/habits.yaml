@@ -2840,10 +2840,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-13 (F3 review). The advertised dev commit supplies the freshness and skew policy. At 20,000 ms the fixture still classified a missing tree as absent, at 20,001 ms it classified the sibling as dormant. Either can cause duplicate checks at one base and a recheck for the losing push. A non-signal refusal after verification keeps the live intent and resume ref for an identical retry. Landing, withdrawal, dismissal or supersession retires the intent. There is no timeout for abandoned attempts and no automatic replacement of a different commit at the same resume ref. The daemon outage case checked the retained verified intent and exact ref. Three scenarios passed 36 steps and 50 focused tests passed (base-trio.log, base-unit.log under genesis/a2o/reports/recovery/f3-moved).
-    evidence-fingerprint: sha256:93f7f03b8a7e7e92
-    evidence-bytes: 106525
-    evidence-entries: 110
+      DELTA 2026-12-13 (F3, preparation before Brit fixes HEAD). Ethosengine resolved all 285 live bases at a40a09fc. All were local, unverified and on other trees. A verified attempt can still win on a fresh device through 600 s after verification, but not at 600.001 s. The cutoff affects selection only. In f3-reviewed-land two fixture devices passed 13 steps (genesis/a2o/reports/recovery/f3-moved/prep-4.log). With A’s exact self/<Change-Id> available, B predicted the combined tree before A landed, waited without a lease, preserved its branch, then checked the app once on the predicted tree and matched the receipt key to its settled intent. Use just dev land for one local commit. For the optional byte offer use HANDOVER_MISSES=off only on that self/ push to avoid a separate hand-over intent. The ordinary dev push still runs the full hook. The forge retains the comparison. No peer-head cutover or p90 claim.
+    evidence-fingerprint: sha256:a7f592dbdce6a95a
+    evidence-bytes: 107443
+    evidence-entries: 111
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

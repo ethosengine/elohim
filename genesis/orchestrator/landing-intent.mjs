@@ -8,7 +8,7 @@ import { CHANGE_ID_RE, parseChangeId } from './commit-tag-parser.mjs';
 import { deviceEprResolution } from './device-epr.mjs';
 import { changeClass } from './gate-change-class.mjs';
 import { MARKERS } from './gate-landing-markers.mjs';
-import { gitOracle, landingBaseTrees, pickLandingBase, validRow } from './gate-landing-base.mjs';
+import { attemptExpired, gitOracle, landingBaseTrees, pickLandingBase, validRow } from './gate-landing-base.mjs';
 import { deviceRoot, gateKeyMaterial, resolveBin } from './gate-evidence.mjs';
 import { resolveGateInputs } from './gate-inputs.mjs';
 import { gateChildEnv } from './gate-runner.mjs';
@@ -116,7 +116,7 @@ function siblingSkips(queue, rows, dev, change, context, spawn) {
     return read;
   });
   const picked = pickLandingBase({
-    dev, queue: { ...queue, intents: rows }, me, heads, settlement, git: oracle,
+    dev, queue: { ...queue, intents: rows }, me, heads, settlement, git: oracle, now: queue.now,
   });
   if (picked.degraded || picked.chainLen || !picked.skipped.length ||
       !picked.skipped.every(skip => ['bytes not on this device', 'dormant'].includes(skip.why)) ||
@@ -146,7 +146,8 @@ function prepareOrdinary({ change, head, base, existing, liveRows, queue, epr, s
   let skipped = [];
   if (!existing && liveRows.length) {
     const bases = landingBaseTrees(liveRows.map(row => row.base), { ...context, spawn });
-    const current = liveRows.filter(row => bases.get(row.base) === baseTree);
+    const current = liveRows.filter(row => bases.get(row.base) === baseTree &&
+      !(row.own && Number.isSafeInteger(queue.now) && (row.verified ? attemptExpired(row, queue.now, 0) : queue.now - row.raisedAt > 3_600_000)));
     const unknown = liveRows.some(row => !bases.has(row.base));
     if (!unknown && current.length) {
       skipped = siblingSkips(queue, current, { commit: base, tree: baseTree }, change, context, spawn);
@@ -196,7 +197,7 @@ function prepareOrdinary({ change, head, base, existing, liveRows, queue, epr, s
       queue.siblingsRead === false ? 'dev (sibling queue unavailable)' : 'dev')].join('\n') };
 }
 
-function ownQueue(root, env, spawn) {
+export function ownQueue(root, env, spawn) {
   const context = { root, env, timeout: timeoutMs(env) };
   const store = deviceRoot(root, spawn);
   const epr = deviceCommand(env);

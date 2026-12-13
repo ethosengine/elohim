@@ -84,6 +84,22 @@ Feature: The landing queue — each change is checked once, against the dev it w
     chain ends just before such an intent. A chain also stops after 4 intents, and the push checks
     on top of the fourth.
 
+  Preparing one local commit before a push
+
+  - A direct push fixes its commit before the hook runs. With "just dev land", B first looks for
+    a verified predecessor on the base of its one local commit. A may offer the checked bytes on
+    "self/<Change-Id>" without posting misses. B can then fetch them and predict the combined
+    tree in memory while A retries. If A offers no branch, B can get the bytes when A lands.
+  - A device still sending heartbeats can have abandoned a push. After ten minutes from verification, the
+    attempt stops counting for prediction even if the device keeps sending heartbeats. A can
+    still retry the exact commit. Preparing B waits at most 30 seconds in total between reads
+    of the server, without a lease. If dev stays put, B checks its own change against dev alone.
+  - Only once the server confirms A on dev can B apply its local change above A. B checks that
+    the resulting tree on a new local branch matches its prediction before starting the ordinary
+    push. B keeps its original branch. At that point
+    A has landed, so B records dev as the base, with no pending links. B's app key must match
+    the check run on the combined tree. A different server tip stops preparation.
+
   The two phases of a push
 
   - PHASE V runs the checks without acquiring a landing lease. It computes the chain and predicted
@@ -193,9 +209,10 @@ Feature: The landing queue — each change is checked once, against the dev it w
     the tie (one device has one identity), all arrival orders of the three-intent example above,
     and the limit of 4 intents (five live intents would take
     a quarter of an hour of test time).
-  - Not reachable yet: a chain across devices. A sibling's commits do not reach this device before
-    the push (the peer daemons share records, not commits, and the hook does not fetch them), so a
-    sibling's intent always ends the chain at dev.
+  - A direct push cannot chain behind a missing sibling commit. Preparation can fetch it and
+    predict across devices, but the ordinary push begins only after A lands or B stops waiting.
+    This fixture observes A landing. It does not measure the ten-minute cutoff, the 30-second
+    fallback or a different server tip during preparation.
   - Because "app" reads the whole tree, "only the checks whose key changed" here means the one
     check runs again exactly when the tree under it changed. Narrowing a key to the files a check
     really reads is another story's (push-gate-pays-once).
@@ -417,7 +434,14 @@ Feature: The landing queue — each change is checked once, against the dev it w
       And the push is stopped at the landing, needing "dev-integration", "held by" device A and session "claude-1"
       And B's intent is still live in B's queue
 
-    Scenario: A sibling's intent whose commit is not on this device ends the chain at dev, said so
+    Scenario: Preparing an ordinary landing checks the combined app once and leaves the forge in charge
+      Given device A has a live intent for a change device B has never fetched
+      And A makes the checked commit available on its own hand-over branch
+      When B prepares its local app change while A retries the checked commit
+      Then B predicts the combined tree before A lands and takes no lease to prepare it
+      And B lands the predicted tree directly above A with no pending links and one app check matching B's intent key
+
+    Scenario: A direct push without preparation reports missing sibling bytes and checks dev alone
       Given device A has a live intent for a change device B has never fetched
       When session "codex-1" on device B pushes a change to "app/b.txt" to dev
       Then B's push skips A's intent because its commit is not on this device, and checks against dev alone

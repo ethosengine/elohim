@@ -34,6 +34,7 @@ test('classifier change is governance', async function classifier_change_is_gove
     'genesis/orchestrator/gate-landing-base.mjs',
     'genesis/orchestrator/gate-change-id.mjs',
     'genesis/orchestrator/landing-intent.mjs',
+    'genesis/orchestrator/landing-prepare.mjs',
     'genesis/orchestrator/commit-tag-parser.mjs',
     '.claude/epr-meta/measures.yaml',
     'elohim/eprfs/epr-cli/src/peer.rs',

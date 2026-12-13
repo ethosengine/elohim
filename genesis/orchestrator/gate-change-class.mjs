@@ -58,6 +58,7 @@ export const GOVERNANCE_PATHS = Object.freeze([
   'genesis/agentic/bin/cargo-pool',
   'genesis/agentic/bin/berth',
   'genesis/orchestrator/landing-intent.mjs',
+  'genesis/orchestrator/landing-prepare.mjs',
   'genesis/orchestrator/commit-tag-parser.mjs',
   '.claude/epr-meta/measures.yaml',
   'elohim/eprfs/epr-cli/src/peer.rs',

@@ -391,6 +391,14 @@ dev action="status" profile="isolated" seed="false" build="false" *extra="":
       # This device's build notes to its own forge destination (ruling R4):
       # refs/notes/brit/build/* -> refs/notes/brit/devices/<did>/build/*, fast-forward only.
       # `just dev notes` is a dry run (no forge contact); `just dev notes publish` pushes.
+      land)
+        [[ "{{ profile }}" == isolated && "{{ seed }}" == false && "{{ build }}" == false && -z "{{ extra }}" ]] || exit 2
+        cd "{{ root }}"
+        [[ "${HUSKY:-1}" != 0 ]] || { echo "dev land requires hooks" >&2; exit 1; }
+        test -x .husky/_/pre-push || { echo "Run just dev prep first" >&2; exit 1; }
+        node genesis/orchestrator/landing-prepare.mjs
+        exec env GATE_EVIDENCE=reuse brit -c core.hooksPath="$PWD/.husky/_" push origin HEAD:dev
+        ;;
       notes)
         case "{{ profile }}" in
           isolated) exec node "{{ root }}/genesis/orchestrator/device-notes-publish.mjs" --root "{{ root }}" --dry-run {{extra}} ;;
@@ -398,7 +406,7 @@ dev action="status" profile="isolated" seed="false" build="false" *extra="":
           *) echo "dev notes takes no argument (dry run) or publish" >&2; exit 2 ;;
         esac
         ;;
-      *) echo "dev action must be prep|start|conductor|app|package|shift|stop|status|notes" >&2; exit 2 ;;
+      *) echo "dev action must be prep|start|conductor|app|package|shift|stop|status|notes|land" >&2; exit 2 ;;
     esac
 
 # Manage or measure the local multi-peer mesh. Safe default: status.

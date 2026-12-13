@@ -349,7 +349,7 @@ test('only an explicit sibling skip allows the hook to announce a zero-length ch
   const projection = { device: 'did:key:zlocal', siblingsRead: true, now: 500_000 };
   const sibling = {
     ...intent(TWO, 'I' + '1'.repeat(40)), base: BASE_TREE, tree: '7'.repeat(40),
-    device: 'did:key:zpeer', own: false, verified: true, raisedAt: 1, deviceFoldedAt: 499_000, class: '0',
+    device: 'did:key:zpeer', own: false, verified: true, raisedAt: 1, verifiedAt: 400_000, deviceFoldedAt: 499_000, class: '0',
   };
   // Exactly 20 seconds is still fresh. One millisecond later it is dormant.
   for (const [deviceFoldedAt, why] of [[480_000, 'bytes not on this device'], [479_999, 'dormant']]) {

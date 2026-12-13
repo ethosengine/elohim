@@ -441,7 +441,7 @@ Then(
         }),
         'read the checked app closure'
       );
-      const key = JSON.parse(note.stdout).inputsHash;
+      const { inputsHash: key } = JSON.parse(note.stdout) as { inputsHash: string };
       assert.match(key, /^[0-9a-f]{64}$/);
       assert.deepEqual(row?.closures, { app: key });
     } else {
@@ -1793,3 +1793,100 @@ Then("device B's peer status counts A's landing record as refused", function () 
 Then("A's change lands", function () {
   assert.equal(last(state(this)).status, 0);
 });
+
+Given('A makes the checked commit available on its own hand-over branch', function () {
+  const s = state(this);
+  const a = device(s, 'A');
+  s.values.predecessor = s.pushed;
+  // Populate the private forge without creating a second hand-over intent.
+  must(git(s.f.origin, ['fetch', a.repo, 'HEAD:refs/heads/self/' + s.intent]), 'offer A');
+});
+
+When(
+  'B prepares its local app change while A retries the checked commit',
+  { timeout: 210_000 },
+  async function () {
+    const s = state(this);
+    const a = device(s, 'A');
+    const b = device(s, 'B');
+    stageChange(s, 'B', b.repo, 'app/b.txt');
+    const preparation = spawnTracked(
+      ['node', join(repository, 'genesis/orchestrator/landing-prepare.mjs')],
+      {
+        cwd: b.repo,
+        env: { ...env(b, identity('B')), BRIT_BIN: process.env.BRIT_BIN },
+      }
+    );
+    let prediction = '';
+    preparation.child.stderr?.on('data', bytes => {
+      prediction += String(bytes);
+    });
+    await waitFor(
+      'prediction or exit',
+      20_000,
+      () => prediction.includes('predicted tree') || preparation.child.exitCode !== null
+    );
+    assert.match(prediction, /predicted tree/, prediction);
+    assert.equal(remoteDev(s), s.baseBefore);
+    assert.equal(verdict(b, DEV), undefined);
+    assert.equal(gateCalls(b).length, 0);
+    const retry = await push(a, a.repo, s.session, { BERTH_PREPUSH_TTL_S: '90' });
+    const ready = await preparation.outcome;
+    assert.equal(retry.status, 0, text(retry));
+    assert.equal(ready.status, 0, text(ready));
+    assert.match(ready.stderr, /confirmed predecessor/);
+    s.values.predicted = /predicted tree ([a-f0-9]+)/.exec(prediction)?.[1];
+    s.pushed = must(git(b.repo, ['rev-parse', 'HEAD']), 'prepared commit').stdout.trim();
+    await waitFor('A released', 30_000, () => verdict(b, DEV) === undefined);
+    await runPush(s, 'B', b.repo, 'codex-1', { BERTH_PREPUSH_TTL_S: '90' });
+  }
+);
+
+Then('B predicts the combined tree before A lands and takes no lease to prepare it', function () {
+  const s = state(this);
+  const b = device(s, 'B');
+  assert.equal(
+    must(git(b.repo, ['rev-parse', 'HEAD^{tree}']), 'checked tree').stdout.trim(),
+    s.values.predicted
+  );
+  assert.equal(s.baseBefore, s.values.predecessor);
+});
+
+Then(
+  "B lands the predicted tree directly above A with no pending links and one app check matching B's intent key",
+  { timeout: 30_000 },
+  async function () {
+    const s = state(this);
+    const b = device(s, 'B');
+    assert.equal(last(s).status, 0, text(last(s)));
+    assert.equal(remoteDev(s), s.pushed);
+    assert.equal(
+      must(git(b.repo, ['rev-parse', 'HEAD^']), 'parent').stdout.trim(),
+      s.values.predecessor
+    );
+    const app = must(git(b.repo, ['rev-parse', 'HEAD:app']), 'prepared app tree').stdout.trim();
+    assert.deepEqual(
+      gateCalls(b).map(call => call.tree),
+      [app]
+    );
+    const marker = hasMarker(s, 'intent');
+    assert.equal(marker[4], '0');
+    assert.equal(marker[3], s.baseBefore?.slice(0, 12));
+    const cid = marker[1];
+
+    const read = () => intents(b, { all: true }).intents.find(row => row.intent === cid);
+    await waitFor('B settlement', 20_000, () => read()?.state === 'landed');
+    const binary = env(b).BRIT_BUILD_REF_BIN;
+    assert.ok(binary && s.pushed);
+    const note = must(
+      runSync([binary, 'build', 'get', '--step', 'gate:app', '--commit', s.pushed], {
+        cwd: b.repo,
+        env: env(b),
+      }),
+      'prepared app key'
+    );
+    const { inputsHash: key } = JSON.parse(note.stdout) as { inputsHash: string };
+    assert.match(key, /^[a-f0-9]{64}$/);
+    assert.deepEqual(read()?.closures, { app: key });
+  }
+);

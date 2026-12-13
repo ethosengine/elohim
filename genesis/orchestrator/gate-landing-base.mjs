@@ -58,6 +58,15 @@ export function precedesIntent(a, b, maxSkewS) {
   return a.intent < b.intent;
 }
 
+// A heartbeat proves device liveness, never that a particular push is still in flight.
+// Give a verified attempt at most one ordinary lease window. This affects prediction
+// only. Its author can still resume, withdraw or settle the immutable candidate.
+export function attemptExpired(row, now, skewS) {
+  if (!row.verified) return false;
+  return !Number.isSafeInteger(row.verifiedAt) || row.verifiedAt < now - 600_000 ||
+    row.verifiedAt > now + skewS * 1000;
+}
+
 function baseResult(dev, additions = {}) {
   return {
     base: { ...dev },
@@ -83,6 +92,7 @@ export function pickLandingBase({
   now = Date.now(),
   git,
   cap = 4,
+  prepare = false,
 }) {
   const lines = [];
   const line = text => lines.push(`[landing] ${text}`);
@@ -151,7 +161,7 @@ export function pickLandingBase({
       const age = heads.get(row.device);
       dormant = age === undefined || age === null || age > settlement.freshness_s;
     }
-    if (dormant) {
+    if (dormant || attemptExpired(row, now, settlement.max_skew_s)) {
       skipped.push({ intent: row.intent, why: 'dormant' });
       line(`skipping ${row.intent.slice(0, 8)}: dormant`);
       continue;
@@ -203,6 +213,9 @@ export function pickLandingBase({
       line(stopped.why);
       break;
     }
+    // Choose before fetching. An object lookup or network race must never elect
+    // the runner-up, or turn an unconfirmed tip into an accepted base.
+    if (prepare) return baseResult(dev, { pending: winner, skipped, landedObserved, lines });
     if (!git.hasObject(winner.tree)) {
       skipped.push({ intent: winner.intent, why: 'bytes not on this device' });
       stopped = { at: winner.intent, why: 'sibling bytes absent (A7b)' };
