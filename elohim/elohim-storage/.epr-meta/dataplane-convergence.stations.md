@@ -176,7 +176,7 @@ version: 4
 
 - **CF-T3** — **Task 3 deliverable: scenario 2 asserts propagation-not-upload as an executable step, and the assertion fails if the landing EPR reached `elohim.host` by a direct per-host upload.**
 
-- **IR-G1** — #1 — Backend wiring: Phase 11 (already on dev at 1dc7ed385) @requires:harbor-registry @requires:alpha-cluster-6peer
+- **IR-G1** — #1 — Backend wiring: Phase 11 @requires:harbor-registry @requires:alpha-cluster-6peer
 
 - **IR-G2** — #2 — HTTP /blob dual-format: Plan 2 (`2026-05-10-iroh-http-blob-graduation.md`) @requires:harbor-registry @requires:alpha-cluster-6peer
 

@@ -285,7 +285,7 @@ The steward narrowed this plan on 2026-12-13 to its blob-first gates (1, 2, 3, 6
 stations; gates 1, 2 and 3 are named here from the tracker rows. Gate 7's kubectl steps are left
 out, and gates 4, 5, 7, 9, 10 and 11 are not stations of this habit.
 
-- [ ] **IR-G1** — #1 — Backend wiring: Phase 11 (already on dev at 1dc7ed385) (serves dataplane-convergence)
+- [ ] **IR-G1** — #1 — Backend wiring: Phase 11 (serves dataplane-convergence)
 - [ ] **IR-G2** — #2 — HTTP /blob dual-format: Plan 2 (`2026-05-10-iroh-http-blob-graduation.md`) (serves dataplane-convergence)
 - [ ] **IR-G3** — #3 — Seeder dual-write: Plan 3 (`2026-05-10-iroh-seeder-dual-write.md`) (serves dataplane-convergence)
 
