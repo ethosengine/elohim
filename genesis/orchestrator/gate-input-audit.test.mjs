@@ -634,13 +634,15 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // spec's 5.1 cites (2026-12-10 station spec, 2026-12-12 backlog-items design), which
   // flow_parity's cite-fingerprint test reads. elohim/eprfs/epr-cli was already in both sets, so the
   // src read adds no key cost. Computed against dev d984a3af07: each read set differs by those three
-  // paths and nothing was removed; elohim-storage, steward-node and elohim-ark did not move.
+  // paths and nothing was removed; elohim-storage, steward-node and elohim-ark did not move. Then
+  // elohim/eprfs/eprfs-peer/src was added by the transport raw-reads structural test
+  // (eprfs-peer/tests/transport_raw_reads.rs), measured against 9ac913e9e1.
   const expected = new Map([
     ['elohim-storage', '55c1b7024ee4217a0690551bd3e11b4de8c4b4d62dbe3ee98ecd11641aecbeff'],
     ['steward-node', 'c60df4cd0347f69d2eb0c132ae241310ac259f24046672f71f8ca1e9a0cc9eac'],
     ['elohim-ark', '22254ea20725fa50ead5bd29c97937335a6fa25b2442c25cb592d114c7349012'],
-    ['cargo-bridge', '0dab078ef28ea817577591f10e93a1708e42b7a298006fea247dea00cf7417ad'],
-    ['jenkins-bridge', '7c12ce0b197aaf4b06002ed1e3242224ce1ed8dbe8a599649f7a8b81c3c74970'],
+    ['cargo-bridge', '77cce40124083a5e66bd4c4c8b9271d9854748a74c0bee9968203a1f61b338d4'],
+    ['jenkins-bridge', '2f84c1bef0281998b899d4d33f153cd41f809bc0dbcd35ae2dc6ad5b105daed1'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
