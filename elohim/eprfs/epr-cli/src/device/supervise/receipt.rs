@@ -117,6 +117,41 @@ impl Row {
     }
 }
 
+/// AN: every open of a restart-path file (`restarts.jsonl`, `restart-after.log`): it never
+/// blocks (`O_NONBLOCK`, so a FIFO planted there with no peer cannot hold the open), never
+/// follows a symlink at the last component (`O_NOFOLLOW`), and yields only a regular file. A
+/// directory component that is a symlink is not refused here (the recorded class).
+pub(crate) fn open_regular(path: &Path, options: &mut fs::OpenOptions) -> Result<fs::File, String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = options
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let kind = file
+        .metadata()
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .file_type();
+    if !kind.is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    Ok(file)
+}
+
+/// The receipt's text: `Ok("")` when there is none yet, an error when it is there and cannot be
+/// read as a regular file (AN).
+fn read_receipt(data_root: &Path) -> Result<String, String> {
+    let path = data_root.join(RECEIPT);
+    let mut file = match open_regular(&path, fs::OpenOptions::new().read(true)) {
+        Ok(file) => file,
+        Err(_) if !path.exists() && path.symlink_metadata().is_err() => return Ok(String::new()),
+        Err(error) => return Err(error),
+    };
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut file, &mut text)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(text)
+}
+
 fn append(data_root: &Path, row: &Row) -> Result<(), String> {
     // restarts.jsonl is device-private state, a receipt per restart read by `epr device status`,
     // with no level judged against a limit and no cursor or closure rule of its own
@@ -125,11 +160,10 @@ fn append(data_root: &Path, row: &Row) -> Result<(), String> {
     let path = data_root.join(RECEIPT);
     let mut line = serde_json::to_vec(row).map_err(|e| e.to_string())?;
     line.push(b'\n');
-    fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .and_then(|mut file| file.write_all(&line))
+    // AN: an append that cannot be made (a FIFO, a symlink, anything but a regular file) is
+    // dropped, as `record` already drops a write error.
+    open_regular(&path, fs::OpenOptions::new().create(true).append(true))?
+        .write_all(&line)
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -137,10 +171,11 @@ fn append(data_root: &Path, row: &Row) -> Result<(), String> {
 /// (`epr-device-restart-<pid>-<tick>.service`). AK 3: spent once: only when the unit wrote no row
 /// of its own after it (a unit always ends with one), so a replayed or stale `carried` row, the
 /// same pid and tick after a reboot say, hands nothing over. A child can write the receipt, so
-/// this is a hand-over between the device's own processes, not authentication.
-pub(crate) fn handed_over(data_root: &Path, unit: &str) -> bool {
+/// this is a hand-over between the device's own processes, not authentication. AN: a receipt
+/// that is there and cannot be read as a regular file hands nothing over, and says why (`Err`).
+pub(crate) fn handed_over(data_root: &Path, unit: &str) -> Result<bool, String> {
     let own = unit.strip_suffix(".service").unwrap_or(unit);
-    fs::read_to_string(data_root.join(RECEIPT)).is_ok_and(|text| {
+    read_receipt(data_root).map(|text| {
         text.lines()
             .filter_map(|line| serde_json::from_str::<Row>(line).ok())
             .fold(false, |handed, row| {
@@ -159,13 +194,13 @@ pub(crate) fn handed_over(data_root: &Path, unit: &str) -> bool {
 /// unit asks whether it wrote by its name ([`unit_wrote`]), never by counting.
 #[cfg(test)]
 pub(crate) fn count(data_root: &Path) -> usize {
-    fs::read_to_string(data_root.join(RECEIPT)).map_or(0, |text| text.lines().count())
+    read_receipt(data_root).map_or(0, |text| text.lines().count())
 }
 
 /// AG 3: whether the carried unit `unit` wrote a row of its own. Asked by name, never by
 /// counting rows: its asker's `carried` row, and any other writer's, can land at any time.
 pub(crate) fn unit_wrote(data_root: &Path, unit: &str) -> bool {
-    fs::read_to_string(data_root.join(RECEIPT)).is_ok_and(|text| {
+    read_receipt(data_root).is_ok_and(|text| {
         text.lines()
             .filter_map(|line| serde_json::from_str::<Row>(line).ok())
             .any(|row| row.unit.as_deref() == Some(unit))
@@ -174,7 +209,7 @@ pub(crate) fn unit_wrote(data_root: &Path, unit: &str) -> bool {
 
 /// The newest restart row this data root holds.
 pub(crate) fn newest(data_root: &Path) -> Option<Row> {
-    fs::read_to_string(data_root.join(RECEIPT))
+    read_receipt(data_root)
         .ok()?
         .lines()
         .rev()
@@ -249,27 +284,101 @@ mod tests {
         let service = format!("{unit}.service");
         let mut asker = Row::new("hand", None, None);
         asker.unit = None;
-        assert!(!handed_over(dir.path(), &service));
+        assert!(!handed_over(dir.path(), &service).unwrap());
         asker
             .clone()
             .record(dir.path(), "carried", Some(service.clone()), 0);
-        assert!(handed_over(dir.path(), &service));
+        assert!(handed_over(dir.path(), &service).unwrap());
         let mut own = asker.clone();
         own.unit = Some(unit.into());
         own.clone().record(dir.path(), "ready", None, 0);
-        assert!(!handed_over(dir.path(), &service), "spent by its own row");
+        assert!(
+            !handed_over(dir.path(), &service).unwrap(),
+            "spent by its own row"
+        );
         let mut other = asker.clone();
         other.unit = Some("epr-device-restart-7-8".into());
         other.record(dir.path(), "ready", None, 0);
         assert!(
-            !handed_over(dir.path(), &service),
+            !handed_over(dir.path(), &service).unwrap(),
             "another unit's row spends nothing back"
         );
         asker.record(dir.path(), "carried", Some(service.clone()), 0);
-        assert!(handed_over(dir.path(), &service), "a later hand-over");
+        assert!(
+            handed_over(dir.path(), &service).unwrap(),
+            "a later hand-over"
+        );
     }
 
     /// AG 2: a row with a field this reader does not know still reads.
+    /// A FIFO planted at `name` in a fresh data root, and the call `act` run on another thread
+    /// bounded by a timeout, so a regression fails here instead of hanging the suite.
+    fn with_fifo<T: Send + 'static>(
+        name: &str,
+        act: impl FnOnce(std::path::PathBuf) -> T + Send + 'static,
+    ) -> (tempfile::TempDir, T) {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join(name);
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a NUL-terminated path and a mode.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let root = dir.path().to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(act(root));
+        });
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("a FIFO at {name} blocked the call"));
+        (dir, got)
+    }
+
+    /// AN: a FIFO at the receipt never blocks its reader; it hands nothing over and says the
+    /// receipt is not a regular file.
+    #[test]
+    fn a_fifo_receipt_never_blocks_its_reader() {
+        let (_dir, (handed, wrote, newest)) = with_fifo(RECEIPT, |root| {
+            (
+                handed_over(&root, "u.service"),
+                unit_wrote(&root, "u"),
+                newest(&root).is_some(),
+            )
+        });
+        let refused = handed.unwrap_err();
+        assert!(
+            refused.ends_with("restarts.jsonl is not a regular file"),
+            "{refused}"
+        );
+        assert!(!wrote && !newest);
+    }
+
+    /// AN: a FIFO at the receipt never blocks an appender; the row is dropped.
+    #[test]
+    fn a_fifo_receipt_never_blocks_its_appender() {
+        let (dir, ()) = with_fifo(RECEIPT, |root| {
+            Row::new("follow", None, None).record(&root, "ready", None, 0)
+        });
+        let kind = fs::symlink_metadata(dir.path().join(RECEIPT))
+            .unwrap()
+            .file_type();
+        assert!(
+            std::os::unix::fs::FileTypeExt::is_fifo(&kind),
+            "still the FIFO"
+        );
+    }
+
+    /// AN: a symlink at the receipt is not followed, by the reader or the appender.
+    #[test]
+    fn a_symlinked_receipt_is_neither_read_nor_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        fs::write(&elsewhere, "").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir.path().join(RECEIPT)).unwrap();
+        Row::new("follow", None, None).record(dir.path(), "ready", None, 0);
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "");
+        assert!(handed_over(dir.path(), "u.service").is_err());
+    }
+
     #[test]
     fn a_row_with_an_unknown_field_still_reads() {
         let row: Row = serde_json::from_str(

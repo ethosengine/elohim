@@ -449,12 +449,20 @@ fn arg_after<'a, S: AsRef<std::ffi::OsStr>>(args: &'a [S], flag: &str) -> Option
 }
 
 /// AI 1: the refusal of a carried unit no `carried` row names: its asker did not hand over (its
-/// carry was refused at the deadline, or it never asked), so nothing is stopped.
-fn not_handed_over(unit: &str) -> String {
-    format!(
-        "REFUSED: no carried row names {unit}.service, so its asker did not hand this restart \
-         over; nothing was stopped"
-    )
+/// carry was refused at the deadline, or it never asked), so nothing is stopped. AN: when the
+/// receipt cannot be read (`unreadable`, as [`receipt::handed_over`] says it), nothing can name
+/// the unit, and the refusal says why.
+fn not_handed_over(unit: &str, unreadable: Option<&str>) -> String {
+    match unreadable {
+        None => format!(
+            "REFUSED: no carried row names {unit}.service, so its asker did not hand this \
+             restart over; nothing was stopped"
+        ),
+        Some(why) => format!(
+            "REFUSED: the restart receipt cannot be read ({why}), so no carried row hands \
+             {unit}.service this restart; nothing was stopped"
+        ),
+    }
 }
 
 /// The carried unit waits for its asker (`pid` at start tick `ticks`) to exit, up to `wait`.
@@ -492,8 +500,9 @@ fn carried_hand(
         wait_for_asker(asker, asker_ticks, DEFERRED_WAIT)?;
         let turn = RestartTurn::take(data_root)?;
         // AI 1: the asker's `carried` row is the hand-over; without it nothing is stopped.
-        if !receipt::handed_over(data_root, &format!("{unit}.service")) {
-            let line = not_handed_over(&unit);
+        let handed = receipt::handed_over(data_root, &format!("{unit}.service"));
+        if handed != Ok(true) {
+            let line = not_handed_over(&unit, handed.err().as_deref());
             receipt::Row::new(trigger, None, opts.expect_head.clone()).record(
                 data_root,
                 "refused",
@@ -2010,14 +2019,14 @@ pub(crate) fn defer_after_landed(
 /// symlink (`O_NOFOLLOW`); one there is a refusal to open, which sends the output nowhere and
 /// never stops the restart.
 fn worker_output(data_root: Option<PathBuf>) -> (Stdio, Stdio) {
-    use std::os::unix::fs::OpenOptionsExt;
+    // AN: never blocks on a planted FIFO, never follows a symlink, only a regular file; anything
+    // else sends the output nowhere and the worker still runs.
     let file = data_root.and_then(|root| {
-        fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(root.join(WORKER_LOG))
-            .ok()
+        receipt::open_regular(
+            &root.join(WORKER_LOG),
+            fs::OpenOptions::new().create(true).append(true),
+        )
+        .ok()
     });
     match file
         .as_ref()
@@ -2153,8 +2162,9 @@ pub(crate) fn after_parent_exit(
     let data_root = device_checkout(checkout).map(|device| device.join(DATA_REL));
     // AI 1: a carried unit acts only when its asker's `carried` row names it.
     if let (Some(data_root), Some(unit)) = (data_root.as_deref(), unit.as_deref()) {
-        if !receipt::handed_over(data_root, &format!("{unit}.service")) {
-            let line = not_handed_over(unit);
+        let handed = receipt::handed_over(data_root, &format!("{unit}.service"));
+        if handed != Ok(true) {
+            let line = not_handed_over(unit, handed.err().as_deref());
             say!("device ark: {line}");
             receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
                 data_root,
@@ -5589,6 +5599,43 @@ mod tests {
             Ok(None)
         );
         assert!(receipt::newest(quiet.path()).is_none());
+    }
+
+    /// AN: a FIFO planted at the worker's log, with no reader, never blocks the open (bounded
+    /// by a timeout so a regression fails instead of hanging): the output goes nowhere and the
+    /// worker is still spawned. A unit whose receipt is such a FIFO says so in its refusal.
+    #[test]
+    fn a_fifo_at_the_workers_log_never_blocks_the_worker() {
+        let root = tempfile::tempdir().unwrap();
+        let fifo = root.path().join(WORKER_LOG);
+        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a NUL-terminated path and a mode.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let dir = root.path().to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let (out, err) = worker_output(Some(dir));
+            let status = Command::new("/bin/true")
+                .stdout(out)
+                .stderr(err)
+                .status()
+                .map(|s| s.success());
+            let _ = tx.send(status);
+        });
+        let ran = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a FIFO at restart-after.log blocked the worker's open");
+        assert_eq!(ran.ok(), Some(true), "the worker still runs");
+        let said = not_handed_over(
+            "epr-device-restart-1-2",
+            Some("/d/restarts.jsonl is not a regular file"),
+        );
+        assert_eq!(
+            said,
+            "REFUSED: the restart receipt cannot be read (/d/restarts.jsonl is not a regular \
+             file), so no carried row hands epr-device-restart-1-2.service this restart; nothing \
+             was stopped"
+        );
     }
 
     /// AJ 6: the worker's output file is never reached through a symlink; one there sends the

@@ -3757,6 +3757,83 @@ fn a_carried_unit_its_asker_did_not_hand_over_stops_nothing() {
     fx.ok(&["device", "supervise", "--stop"]);
 }
 
+/// AN: a carried unit whose receipt is a FIFO (planted, with no writer) never blocks on it: the
+/// receipt hands nothing over, the unit refuses saying the receipt is not a regular file, and the
+/// ark that ran still runs. The unit is bounded by a timeout so a regression fails, not hangs.
+#[test]
+fn a_carried_unit_whose_receipt_is_a_fifo_refuses_and_stops_nothing() {
+    let Some(fx) = fixture() else {
+        eprintln!(
+            "a_carried_unit_whose_receipt_is_a_fifo_refuses_and_stops_nothing: SKIPPED, no built \
+             ark"
+        );
+        return;
+    };
+    let run = |tag: &str| {
+        fx.ok(&[
+            "device",
+            "run",
+            "epr",
+            "--ready-line",
+            READY,
+            "--",
+            "-c",
+            &script(tag),
+        ])
+    };
+    run("an1");
+    assert!(fx
+        .ok(&["device", "supervise", "--no-scope"])
+        .contains("started pid"));
+    let ark = wait_for("the resident to become ready", || {
+        let status = fx.status();
+        (status["processes"][0]["ready"] == true).then_some(status)
+    })["pid"]
+        .as_u64()
+        .unwrap();
+    run("an2");
+    let judged = fx.head();
+    let args = unhanded_args(&judged, "hand");
+    let unit = exited_asker_unit(&args);
+    let receipt = fx.data_root().join("restarts.jsonl");
+    let _ = fs::remove_file(&receipt);
+    let fifo = std::ffi::CString::new(receipt.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: a NUL-terminated path and a mode.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let mut child = fx
+        .command(&args.iter().map(String::as_str).collect::<Vec<_>>(), &[])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run the unit");
+    let started = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > Duration::from_secs(60) {
+            let _ = child.kill();
+            let _ = child.wait();
+            fs::remove_file(&receipt).unwrap();
+            fx.ok(&["device", "supervise", "--stop"]);
+            panic!("the carried unit blocked on a FIFO receipt");
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let output = child.wait_with_output().unwrap();
+    let said = text(&output);
+    assert!(!output.status.success(), "{said}");
+    assert!(
+        said.contains(&format!(
+            "REFUSED: the restart receipt cannot be read ({} is not a regular file), so no \
+             carried row hands {unit} this restart; nothing was stopped",
+            receipt.display()
+        )),
+        "{said}"
+    );
+    assert!(alive(ark), "{said}");
+    assert_eq!(fx.status()["pid"].as_u64(), Some(ark), "{said}");
+    fs::remove_file(&receipt).unwrap();
+    fx.ok(&["device", "supervise", "--stop"]);
+}
+
 /// AI 1, AJ 3: a landing unit (`bin restart-after` given the head its asker judged) acts only
 /// when its asker's `carried` row names it, and then only on that head: with no row it refuses
 /// saying its asker did not hand over; handed over but on a head that moved it refuses naming
