@@ -49,6 +49,17 @@ export const TASK_ENV = [
   'GATE_DEVICE_EPR_READS', 'EPR_STORE', 'BIN_STORE',
 ];
 
+/**
+ * GATE_ADMIT, as ark reads it: `shadow` when the gate's own environment does not set it (the other
+ * gate knobs default to shadow too), else the value as given, so `off` reaches ark as `off` and an
+ * unknown value is ark's to name. It is ark's setting, never the Task child's: it is not in
+ * TASK_ENV, so it never enters the method CID, and ark scrubs it from the child.
+ */
+export function taskAdmitSetting(env = process.env) {
+  const declared = String(env?.GATE_ADMIT ?? '').trim();
+  return declared === '' ? 'shadow' : declared;
+}
+
 /** How many Task directories are kept under .eprfs/status/ark/tasks. */
 const KEEP = 20;
 
@@ -226,6 +237,10 @@ export function prepareTask(project, {
       write(`[gate-task] source-view shadow: unmeasured (${oneLine(error?.message || error)})\n`);
     }
   }
+  // gate-runner spawns ark with `childEnv` as its whole environment, so the setting travels there
+  // and not as an argument an older ark (ARK_BIN) would refuse. The direct fallback inherits it
+  // too, where nothing reads it. It is set only once the Task is prepared.
+  if (childEnv) childEnv.GATE_ADMIT = taskAdmitSetting(env);
   const argv = [
     'task', 'run', '--spec', files.spec, ...input,
     '--artifact', resolve(root, 'genesis/orchestrator/run-local-gate.sh'),
@@ -249,6 +264,11 @@ export function readTaskStatus(path) {
  * What a finished `ark task run` means to the gate: `{ answered }`, `{ unanswered }`
  * (interrupted: no verdict), or `{ fallback }` (ark answered nothing usable, or the floor did not
  * carry the Task here, so the gate runs directly).
+ *
+ * GATE_ADMIT=shadow only makes ark print, on stderr, what admission would answer; no status, exit
+ * or line read here changes with it. A later enforcing mode must meet this contract: a refused own
+ * run is its own answer that stops the gate and says why and when to come back; it is never
+ * EXIT_NOT_CARRIED and never falls back to a direct run; and it comes with a stated operator override.
  */
 export function taskAnswer(statuses, exit) {
   const last = statuses.at(-1);
