@@ -35,7 +35,10 @@ futures = { workspace = true }
 chrono = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
+# `ark task run` under GATE_ADMIT=shadow (src/admit_shadow.rs) senses the limit chain and what is
+# in use through the one reader. ark-supervisor already links it (its fingerprint), so the binary
+# gains no crate from this line.
+elohim-device-runtime = { path = "../../eprfs/device-runtime" }
 
 [dev-dependencies]
-elohim-device-runtime = { path = "../../eprfs/device-runtime" }
 tempfile = { workspace = true }
