@@ -486,6 +486,7 @@ test('GATE_ADMIT reaches ark as shadow unless the gate set it; off and anything 
   const prepare = (env, childEnv) => prepareTask(orchestrator, {
     root: dir, env: { ARK_BIN: ark, ...env }, childEnv, args: ['/r'], evidence: { material },
     reuse: { mode: null, enabled: false, selfId: null, dirty: null, commit: 'HEAD' }, device: 'me', write: () => {},
+    warn: () => {},
   });
   for (const [env, expected] of [[{}, 'shadow'], [{ GATE_ADMIT: 'off' }, 'off'], [{ GATE_ADMIT: 'shadow' }, 'shadow'], [{ GATE_ADMIT: 'on' }, 'off']]) {
     // gate-runner spawns ark with this very object as its environment.
