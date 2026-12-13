@@ -60,25 +60,17 @@ or removed. A tick is a claim that a line is met, and still awaits verification.
 
 State: not built. The entry bytes reach every device by git; the acts stay in each device's own untracked flow store, so a second device reads every shared contribution as unattributed (269 of 269 on shem, read on 2026-11-26 with `epr flow memory project --index`). Memory acts carry no `measure:` slot, so the channel's list cannot name them. Extending that list is a change to `genesis/agentic/pool-policy.json`, a governance path: it refuses sibling reuse for the push that carries it. Design section 8 gives the steward's framing that these records graduate under his standing consent; the statement of that consent in his words is still owed (design section 15, decision 1). The first backfill has to be batched, because one fold reads at most 1024 records.
 
-Verify: each act names one measure and one kind, and the channel's list names them. A contribution imported on one of the steward's devices reads as attributed on the other two with no git operation carrying the act. A verdict made on one device is honoured on the others as the same steward's verdict and adds nothing to a count of distinct people.
-
 - [ ] **GS-1b — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it** (serves agents-arrive-briefed)
 
 State: not built. No note or contribution says anything about its own scope today. A draft reading of the 135 notes on one device proposed 57 for the collective, 36 for the steward, 23 for the device, 13 stale and 6 personal, and found that the existing `type` field predicts the scope for 66 of them (design section 15, decision 3). Open for whoever claims this: whether the marker is a field on the contribution or a slot on its act.
-
-Verify: a new contribution cannot be recorded without a marker, the marker is shown wherever the contribution is listed, and a contribution marked for this device is not offered to a sibling.
 
 - [ ] **GS-2 — a memory ceremony records a tending attestation keyed on what it read, and a sibling device accepts that attestation in place of its own ceremony or says why it did not** (serves memory-tended-once)
 
 State: not built. No record exists that a ceremony ran over a given state of memory, so each device runs its own. The key the attestation needs is the one the `memory-ceremony` gate lacks today (`pool-policy.json` withholds its reuse for "no step fingerprint"); that key is the epic plan's station CD-no-fingerprint and has no station here. This station is the attestation record, its carriage between devices, and the acceptance rule of design section 9: the signer is another admitted device, the key matches what this device holds, a recorded red refuses, an item the attestation did not see refuses.
 
-Verify: a ceremony run on one device is accepted on a second device holding the same memory, and the second device's ceremony does not run. With one item on the second device that the first did not hold, the second refuses and names that item. With both siblings silent, a device still tends.
-
 - [ ] **GS-3 — the count that says a memory tending is due is derived from records every holder has, and an accepted tending attestation resets it** (serves memory-tended-once)
 
 State: not built. The count is derived on each device from that device's own hook observations, and its reset is a local observation (`cleanup-pressure-reset@1`), so each device believes its own ceremony is still due. Depends on GS-2, and through it on the epic plan's station CD-no-fingerprint.
-
-Verify: the `cleanup:` line of the session headline reads the same on three devices holding the same memory, before and after one of them tends.
 
 - [ ] **GS-4 — a space's boundary node is addressed by its content, holds the steward's consent clause for the kinds of record it covers, and each device reports the boundary version it has applied against the newest it holds** (serves devices-share-one-berth)
 
@@ -96,8 +88,6 @@ State: not built. The tier's tree verbs reach only a device's own channel projec
 
 State: not built; integrity-class. The epic's plan rules that a station of this class needs the steward's ruling and an adversarial review before it is switched on. Today attribution is the session's own report and a carried record is admitted by which device relayed it. That is accepted among one steward's devices and is not enough once a second person is involved. Depends on GS-1.
 
-Verify: a record whose signature does not match the device it names is refused and counted on the receiving device, and the refusal says which of absent, unverifiable and refused it was.
-
 - [ ] **GS-7 — a test runs peer daemons under two different chain roots in one container, each admitting only its own devices** (serves devices-share-one-berth)
 
 State: not built. The peer link's tests start two daemons under one chain root. The harness takes the root as a parameter. Whether two roots run side by side is untested, and finding out is this station's work. This is the first step toward exercising a collective with the fixture steward Adam, who can be given a roster and a device of his own by the ordinary enrolment commands and a second device key.
@@ -105,8 +95,6 @@ State: not built. The peer link's tests start two daemons under one chain root. 
 - [ ] **GS-8 — a collective's space admits the devices of its current members, and a new member's agent arrives briefed from that space alone** (serves agents-arrive-briefed)
 
 State: not started. It waits on GS-6 and GS-7, and on what the epic's plan already carries for membership and standing at wider reach (its concern rows 13 and 14 and its F6 stations). The collective's own declaration is the members' to make: its charter today grants no network membership, so a gate that admits by membership has nothing to read. With the fixture steward the result is read as bootstrap and not as peer validation.
-
-Verify: a fresh session for the fixture developer, admitted by membership and holding only the collective's space, can do a first task without being walked through it, and can fetch nothing from the steward's own space.
 
 ## Carried elsewhere, no station here
 

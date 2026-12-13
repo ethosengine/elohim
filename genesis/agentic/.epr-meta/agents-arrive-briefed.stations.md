@@ -1,0 +1,13 @@
+---
+epr-stations-version: 1
+habit: agents-arrive-briefed
+version: 1
+---
+
+- **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
+
+  Verify: a new contribution cannot be recorded without a marker, the marker is shown wherever the contribution is listed, and a contribution marked for this device is not offered to a sibling.
+
+- **GS-8** — a collective's space admits the devices of its current members, and a new member's agent arrives briefed from that space alone
+
+  Verify: a fresh session for the fixture developer, admitted by membership and holding only the collective's space, can do a first task without being walked through it, and can fetch nothing from the steward's own space.
