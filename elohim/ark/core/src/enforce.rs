@@ -644,6 +644,18 @@ pub fn peak_over_bound(limit: u64, peak: u64, page: u64) -> bool {
     peak > limit.saturating_add(page.saturating_mul(PEAK_TOLERANCE_PAGES))
 }
 
+/// A tier in the lowercase a summary prints it in, as the confinement is printed.
+fn tier_word(tier: &EffectiveTier) -> &'static str {
+    match tier {
+        EffectiveTier::Enforced => "enforced",
+        EffectiveTier::Bounded => "bounded",
+        EffectiveTier::Delegated => "delegated",
+        EffectiveTier::Intrinsic => "intrinsic",
+        EffectiveTier::None => "none",
+        EffectiveTier::Unknown => "unknown",
+    }
+}
+
 impl Enforcement {
     /// Whether a guest may run under this enforcement: only Enforced and Isolated together.
     pub fn admits_guest(&self) -> bool {
@@ -687,12 +699,12 @@ impl Enforcement {
                 resource.resource, resource.declared
             ));
         }
-        let mut line = format!("tier {:?}: {}", self.tier, parts.join(", "));
+        let mut line = format!("tier {}: {}", tier_word(&self.tier), parts.join(", "));
         if let Some(why) = &self.no_leaf {
             line.push_str(&format!("; no leaf: {why:?}"));
         }
         if let Some(required) = &self.refused_below {
-            line.push_str(&format!("; refused: requires {required:?}"));
+            line.push_str(&format!("; refused: requires {}", tier_word(required)));
         }
         line
     }
@@ -2122,7 +2134,7 @@ mod tests {
         assert!(json.contains("service_manager"), "{json}");
         let summary = enforcement.summary();
         assert!(!summary.contains('/'), "{summary}");
-        assert!(summary.starts_with("tier Delegated"), "{summary}");
+        assert!(summary.starts_with("tier delegated"), "{summary}");
         let share = Enforcement {
             tier: EffectiveTier::Enforced,
             resources: vec![ResourceEnforcement {
@@ -2206,7 +2218,17 @@ mod tests {
             tier,
             ..enforcement
         };
-        assert!(unknown.summary().starts_with("tier Unknown"));
+        assert!(unknown.summary().starts_with("tier unknown"));
+        // AD 3: a refusal names the required tier in the same lowercase.
+        let refused = Enforcement {
+            refused_below: Some(EffectiveTier::Intrinsic),
+            ..unknown.clone()
+        };
+        assert!(
+            refused.summary().ends_with("; refused: requires intrinsic"),
+            "{}",
+            refused.summary()
+        );
         // The known spellings are unchanged.
         let known: EffectiveTier = serde_json::from_str(r#""enforced""#).unwrap();
         assert_eq!(known, EffectiveTier::Enforced);

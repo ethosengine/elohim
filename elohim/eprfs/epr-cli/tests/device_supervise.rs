@@ -3222,10 +3222,6 @@ fn a_landing_restart_drops_an_earlier_decline_and_says_so() {
     );
 }
 
-/// P: the switches reach ark only as this start's own arguments. Supervise run with
-/// `EPR_ARK_SCOPE=off` and `ARK_ENFORCEMENT=off` in its environment (a real process, never an
-/// in-process `set_var`) declines neither: the record carries no decline, and ark's own
-/// environment carries neither switch.
 /// W6: `supervise()` refuses a child of the running ark what only an outsider may ask. A declared
 /// child runs the real `epr device supervise --no-enforcement` once ark has recorded itself, and
 /// is refused in one line naming ark's pid; ark keeps running and its record is unchanged.
@@ -3288,6 +3284,10 @@ fn a_child_of_ark_asking_supervise_for_a_decline_is_refused() {
         .contains("stopped"));
 }
 
+/// P: the switches reach ark only as this start's own arguments. Supervise run with
+/// `EPR_ARK_SCOPE=off` and `ARK_ENFORCEMENT=off` in its environment (a real process, never an
+/// in-process `set_var`) declines neither: the record carries no decline, and ark's own
+/// environment carries neither switch.
 #[test]
 fn switches_in_supervises_environment_decline_nothing() {
     let Some(fx) = fixture() else {
