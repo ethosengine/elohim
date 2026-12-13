@@ -419,6 +419,8 @@ fn supervise(
     preflight(head)?;
     let (ark, ark_source) = ark_bin(data_root)?;
     let leased = claim_lease(berth, &head_cid)?;
+    // The scope, probe included, is decided before anything is stopped.
+    let plan = plan_start(&Host::here(), data_root, decline.unwrap_or_default());
     let result = (|| {
         // The holder goes first: a handover that times out leaves this device's own ark as
         // it was, never stopped for a daemon that would not stop.
@@ -460,7 +462,7 @@ fn supervise(
             head,
             &head_cid,
             &ark,
-            decline.unwrap_or_default(),
+            plan,
             started.as_ref(),
         )
         .map_err(interrupted)
@@ -1350,6 +1352,8 @@ pub(crate) fn after_landed(
             Some("epr device supervise"),
         )
     };
+    // The scope, probe included, is decided before the stop.
+    let plan = plan_start(&Host::here(), &data_root, Decline::default());
     if let Err(error) = stop_ark(&data_root, &started) {
         return failed(error);
     }
@@ -1359,7 +1363,7 @@ pub(crate) fn after_landed(
         &head,
         &head_cid,
         &ark,
-        Decline::default(),
+        plan,
         Some(&started),
     ) {
         Ok(restarted) => restarted,
@@ -1971,30 +1975,35 @@ fn start_ark(
     head: &RuntimeManifest,
     head_cid: &str,
     ark: &Path,
-    decline: Decline,
+    plan: StartPlan,
     previous: Option<&Started>,
 ) -> Outcome<Started> {
-    if let Some(line) = previous.and_then(|previous| dropped_decline(previous.declined(), decline))
+    if let Some(line) =
+        previous.and_then(|previous| dropped_decline(previous.declined(), plan.decline))
     {
         tell(out, line);
     }
-    let description = format!("ark for {}", data_root.display());
+    let replaces_scoped = previous.is_some_and(|previous| previous.scoped);
+    start_ark_in(out, data_root, head, head_cid, ark, plan, replaces_scoped)
+}
+
+/// One start's scope, decided before the running ark is stopped, and what the operator
+/// declined.
+struct StartPlan {
+    /// The scope ark starts under, or why it starts plainly (one line).
+    scope: Result<Scope, String>,
+    decline: Decline,
+}
+
+/// Decide a start's scope on `host`. The probe runs here, before the caller stops anything, so
+/// a restart never stops ark and then waits on `systemd-run`. `--no-scope` runs no probe.
+fn plan_start(host: &Host, data_root: &Path, decline: Decline) -> StartPlan {
     let scope = if decline.scope {
         Err("the operator declined it with --no-scope".to_owned())
     } else {
-        delegated_scope(&Host::here(), &description)
+        delegated_scope(host, &format!("ark for {}", data_root.display()))
     };
-    let replaces_scoped = previous.is_some_and(|previous| previous.scoped);
-    start_ark_in(
-        out,
-        data_root,
-        head,
-        head_cid,
-        ark,
-        scope,
-        decline,
-        replaces_scoped,
-    )
+    StartPlan { scope, decline }
 }
 
 /// What a start declines, for a person.
@@ -2031,20 +2040,16 @@ fn dropped_decline(previous: Decline, now: Decline) -> Option<String> {
 /// [`start_ark`] with the scope already decided: `Ok` starts ark under it, `Err` says in one line
 /// why ark starts plainly. When `replaces_scoped` (the ark this start replaces ran in a scope of
 /// its own) and this one comes up without one, a second line says so and why.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "One start takes its context as the caller already holds it"
-)]
 fn start_ark_in(
     out: &mut dyn Write,
     data_root: &Path,
     head: &RuntimeManifest,
     head_cid: &str,
     ark: &Path,
-    scope: Result<Scope, String>,
-    decline: Decline,
+    plan: StartPlan,
     replaces_scoped: bool,
 ) -> Outcome<Started> {
+    let StartPlan { scope, decline } = plan;
     if let Some((name, pid)) = live_orphan(data_root) {
         return Err(format!(
             "REFUSED: {name} (pid {pid}) from an earlier ark still runs without it; a second \
@@ -2101,11 +2106,27 @@ fn start_ark_in(
             &log_path,
         )?;
         let systemd_run = scope.as_ref().map(|scope| scope.systemd_run.as_path());
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("{}: {e}", systemd_run.unwrap_or(ark).display()))?;
+        // What is written to ark.log from here on is this spawn's.
+        let log_from = fs::metadata(&log_path).map_or(0, |meta| meta.len());
+        let mut child = match (command.spawn(), systemd_run) {
+            (Ok(child), _) => child,
+            (Err(e), Some(systemd_run)) => {
+                let why = format!(
+                    "systemd-run could not be started: {}: {e}",
+                    systemd_run.display()
+                );
+                tell(
+                    out,
+                    format!("device ark: ark runs without a cgroup of its own ({why})"),
+                );
+                unscoped = Some(why);
+                scope = None;
+                continue;
+            }
+            (Err(e), None) => return Err(format!("{}: {e}", ark.display())),
+        };
         let pid = child.id();
-        match watch_start(&mut child, systemd_run, ark, &log_path)? {
+        match watch_start(&mut child, systemd_run, ark, &log_path, log_from)? {
             Watched::Running => {
                 let start_ticks = proc_stat(pid)
                     .map(|(_, ticks)| ticks)
@@ -2871,8 +2892,10 @@ mod tests {
                 &fixture.head,
                 &fixture.head_cid,
                 &fixture.ark,
-                Err("no systemd user manager here".to_owned()),
-                Decline::default(),
+                StartPlan {
+                    scope: Err("no systemd user manager here".to_owned()),
+                    decline: Decline::default(),
+                },
                 replaces_scoped,
             )
             .unwrap();
@@ -3151,8 +3174,10 @@ mod tests {
                 &fixture.head,
                 &fixture.head_cid,
                 &fixture.ark,
-                scope,
-                Decline::default(),
+                StartPlan {
+                    scope: scope,
+                    decline: Decline::default(),
+                },
                 false,
             )
             .unwrap();
@@ -3231,8 +3256,10 @@ mod tests {
             &fixture.head,
             &fixture.head_cid,
             &fixture.ark,
-            Ok(scope.clone()),
-            Decline::default(),
+            StartPlan {
+                scope: Ok(scope.clone()),
+                decline: Decline::default(),
+            },
             false,
         )
         .unwrap();
@@ -3256,6 +3283,133 @@ mod tests {
         stop_and_see_gone(&fixture, &started, &cgroup, false);
     }
 
+    /// M: a scope failure quotes what `systemd-run` itself said this start, never an earlier
+    /// line of ark.log.
+    #[test]
+    fn a_scope_failure_quotes_systemd_run_and_never_arks_log() {
+        let fixture = fixture(RECORDING_ARK);
+        fs::write(
+            fixture.data_root.join("ark.log"),
+            "an earlier ark said this\nand this\n",
+        )
+        .unwrap();
+        let stand_in = tempfile::tempdir().unwrap();
+        let scope = stand_in_scope(
+            stand_in.path(),
+            "echo 'Failed to start transient scope unit: Access denied' >&2; exit 1",
+        );
+        let mut said = Vec::new();
+        let started = start_ark_in(
+            &mut said,
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &fixture.ark,
+            StartPlan {
+                scope: Ok(scope),
+                decline: Decline::default(),
+            },
+            false,
+        )
+        .unwrap();
+        let said = String::from_utf8(said).unwrap();
+        assert_eq!(said.lines().count(), 1, "{said}");
+        assert!(
+            said.contains("Failed to start transient scope unit: Access denied"),
+            "{said}"
+        );
+        assert!(!said.contains("earlier ark"), "{said}");
+        assert!(!said.contains("and this"), "{said}");
+        let cgroup = ark_cgroup(&fixture.data_root);
+        stop_and_see_gone(&fixture, &started, &cgroup, false);
+    }
+
+    /// P: `--no-scope` starts plainly and runs no probe. On a host where the probe does run (it
+    /// leaves a mark), the declined plan leaves none.
+    #[test]
+    fn no_scope_runs_no_probe() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("runtime");
+        fs::create_dir_all(runtime.join("systemd")).unwrap();
+        let _socket =
+            std::os::unix::net::UnixListener::bind(runtime.join("systemd/private")).unwrap();
+        let linger = dir.path().join("linger");
+        fs::create_dir(&linger).unwrap();
+        fs::write(linger.join("steward"), b"").unwrap();
+        let mark = dir.path().join("probed");
+        let systemd_run = dir.path().join("systemd-run");
+        fs::write(
+            &systemd_run,
+            format!("#!/bin/sh\necho \"$@\" >> {}\n", mark.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&systemd_run, fs::Permissions::from_mode(0o755)).unwrap();
+        let host = Host {
+            runtime_dir: runtime,
+            linger_dir: linger,
+            user: Some("steward".into()),
+            uid: 4242,
+            own_cgroup: Some("/user.slice/user-4242.slice/session-3.scope".into()),
+            systemd_run_paths: vec![systemd_run],
+        };
+        let declined = plan_start(
+            &host,
+            dir.path(),
+            Decline {
+                enforcement: false,
+                scope: true,
+            },
+        );
+        assert_eq!(
+            declined.scope.unwrap_err(),
+            "the operator declined it with --no-scope"
+        );
+        assert!(!mark.exists(), "--no-scope ran the probe");
+        let detected = plan_start(&host, dir.path(), Decline::default());
+        assert!(detected.scope.is_ok());
+        assert!(mark.exists(), "this host does run the probe");
+    }
+
+    /// M: a scoped `systemd-run` that cannot be spawned at all is a scope failure like any
+    /// other: one line, then the plain start.
+    #[test]
+    fn a_scoped_spawn_that_fails_is_followed_by_a_plain_start() {
+        let fixture = fixture(RECORDING_ARK);
+        let missing = fixture.data_root.join("no-such-dir/systemd-run");
+        let scope = Scope {
+            systemd_run: missing.clone(),
+            args: vec![],
+            runtime_dir: scope::runtime_dir_of(4242),
+        };
+        let mut said = Vec::new();
+        let started = start_ark_in(
+            &mut said,
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &fixture.ark,
+            StartPlan {
+                scope: Ok(scope),
+                decline: Decline::default(),
+            },
+            false,
+        )
+        .unwrap();
+        assert!(!started.scoped);
+        assert!(scope::runs_binary(started.pid, &fixture.ark));
+        assert_eq!(
+            String::from_utf8(said).unwrap(),
+            format!(
+                "device ark: ark runs without a cgroup of its own (systemd-run could not be \
+                 started: {}: No such file or directory (os error 2))\n",
+                missing.display()
+            )
+        );
+        let cgroup = ark_cgroup(&fixture.data_root);
+        stop_and_see_gone(&fixture, &started, &cgroup, false);
+    }
+
     /// A scope whose `systemd-run` never execs ark is stopped at [`scope::SCOPE_WAIT`] (it is our
     /// own child), and ark then starts plainly.
     #[test]
@@ -3272,8 +3426,10 @@ mod tests {
             &fixture.head,
             &fixture.head_cid,
             &fixture.ark,
-            Ok(scope.clone()),
-            Decline::default(),
+            StartPlan {
+                scope: Ok(scope.clone()),
+                decline: Decline::default(),
+            },
             false,
         )
         .unwrap();
@@ -3309,8 +3465,10 @@ mod tests {
             &dying.head,
             &dying.head_cid,
             &dying.ark,
-            Ok(slow.clone()),
-            Decline::default(),
+            StartPlan {
+                scope: Ok(slow.clone()),
+                decline: Decline::default(),
+            },
             false,
         )
         .unwrap_err();
@@ -3324,8 +3482,10 @@ mod tests {
             &staying.head,
             &staying.head_cid,
             &staying.ark,
-            Ok(slow),
-            Decline::default(),
+            StartPlan {
+                scope: Ok(slow),
+                decline: Decline::default(),
+            },
             false,
         )
         .unwrap();
