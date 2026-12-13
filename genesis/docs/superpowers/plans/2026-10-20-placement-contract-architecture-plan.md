@@ -48,21 +48,14 @@ Lanes E, S and T then run in parallel on disjoint write-sets: E owns `elohim/epr
 
 - [ ] **P0 — apply the verified claim corrections, the coherence findings and the design-lens findings to the spec** (serves materialize-what-is-read)
 
-Verify: every correction upheld by its skeptics is applied; `epr flow cites verify` passes on the spec.
-
 ## Lane B — The baseline
 
 - [ ] **B0 — the before: bytes and wall-clock of a clone and a worktree setup of this monorepo today, and the actual read set of a typical agent session, recorded so every later slice states its gain against it** (serves materialize-what-is-read)
-
-Verify: the numbers and the commands that produced them are in the item's report; nothing is landed.
 
 ## Lane I — The composed interfaces
 
 - [ ] **I1 — interfaces document: the crate graph and dependency direction, every trait and type signature with its contract, the schema shapes, the TypeScript SDK surface, the extension points, and one worked example per seam** (serves materialize-what-is-read)
 - [ ] **I2 — adversarial seam check: each interface tested against the existing code that must implement or adapt it (EprfsStorage implementors, PlacementStrategy, ark-core berth and intent, the app manifest, the service worker)** (serves materialize-what-is-read)
-
-Verify: a judge panel's synthesis, then every seam survives its check or is revised; the document's
-cites verify.
 
 ## Lane E — eprfs slice 1
 
@@ -72,9 +65,6 @@ cites verify.
 - [ ] **E5 — the acceptance probe from the start: a tree root of this monorepo, sealed by brit, walked under an agent session's real read set, reporting nodes and bytes visited against the B0 baseline** (serves materialize-what-is-read)
 - [ ] **E4 — eprfs seam governance: the eprfs-core .epr-meta teaches the view-walk seam; seam-registry rows for the new decision points; the habit moves from unwired to red with its check** (serves materialize-what-is-read)
 
-Verify: `just gate eprfs` with `EXIT=$?` echoed on its own line; a reviewer seat checks reuse of
-`tree.rs` verification and the IoC shape against Lane I.
-
 ## Lane S — The declarative artifacts
 
 - [ ] **S1 — closure and view as SDK objects (a tree root plus path prefixes)** (serves materialize-what-is-read)
@@ -82,9 +72,6 @@ Verify: `just gate eprfs` with `EXIT=$?` echoed on its own line; a reviewer seat
 - [ ] **S3 — the placement intents: a placement need, a berth offer and a posture** (serves materialize-what-is-read)
 - [ ] **S4 — the placement parameter set: the ceiling's declared, versioned input to the floor** (serves materialize-what-is-read)
 - [ ] **S5 — schema tests pass and codegen is fresh; every existing manifest still validates** (serves materialize-what-is-read)
-
-Verify: `pnpm run schema:test` and the existing manifest validations pass; a reviewer seat checks each
-schema against `elohim/sdk/schemas/v1/views/CONVENTIONS.md` and the p2p design gate.
 
 ## Lane T — The stories
 
@@ -98,9 +85,6 @@ only when a fresh blind reader returns no correctness or interpretability findin
 - [ ] **T5 — identity, agent standing and inference stories** (serves materialize-what-is-read)
 - [ ] **T6 — edge stories: reach, publication and bridges** (serves materialize-what-is-read)
 - [ ] **T7 — lifecycle and proof stories** (serves materialize-what-is-read)
-
-Verify: per story, the rounds and per-class finding counts recorded in the item's report, as the a2o
-rule requires; a new feature subdirectory carries its own `.epr-meta` or a reviewed inheritance.
 
 ## Lane H — Ratchet
 
