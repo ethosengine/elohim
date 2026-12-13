@@ -11,7 +11,7 @@ cites:
 
 # Observed-input cache reuse across stewards
 
-- [ ] **3R** — Review observed-input cache reuse across stewards. (serves push-gate-pays-once)
+- [x] **3R** — Review observed-input cache reuse across stewards. (serves push-gate-pays-once)
 
 ## Provenance
 

@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-13 (fabric citation parity). At 5f44eb6fd the five-project regression failed on cargo-bridge. Comparing with 5b71a9074 showed only the two new fabric citation targets added to cargo-bridge and jenkins-bridge. The focused test passed with both digests updated and the other three unchanged.
-    evidence-fingerprint: sha256:2c36a635ec863e96
-    evidence-bytes: 60405
-    evidence-entries: 69
+      DELTA 2026-12-13 (status unchanged; Row-21 and CD-always-run delivered, neither reviewed nor accepted). Row-21: `handover-record.mjs` now names the commit each listed verdict was minted at (`mintedAt`, printed as `(minted at <12>)`); the closure lookup stays opt-in behind `HANDOVER_CLOSURE_LOOKUP=1`, so by default a verdict is still listed only at the head it was minted on. CD-always-run: `always-run-legs.json` lists the 30 pre-push legs (13 run with no change test, each with a reason, owner and retire-when; 14 path-gated; 3 selection-gated) and `always-run-legs.test.mjs` refuses a leg in `pre-push.bash` that the registry does not name. The registry sits beside the hook and not in `pool-policy.json`; that placement is the steward's to rule. Evidence is each seat's own focused tests in its worktree; the gates of the landing push are the first full run.
+    evidence-fingerprint: sha256:23b625a6588d24bc
+    evidence-bytes: 61270
+    evidence-entries: 70
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

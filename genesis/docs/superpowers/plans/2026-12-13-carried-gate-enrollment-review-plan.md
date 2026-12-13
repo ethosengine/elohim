@@ -10,7 +10,7 @@ cites:
 
 # Carried gate enrollment: orchestrator
 
-- [ ] **2R** — Review one carried gate for enrollment. (serves measure-runs-on-a-peer)
+- [x] **2R** — Review one carried gate for enrollment. (serves measure-runs-on-a-peer)
 
 ## Provenance
 
