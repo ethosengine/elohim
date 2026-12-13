@@ -117,11 +117,7 @@ Builds on Wave B; upgrades the already-built did:elohim assembly in place.
   entries + lineage (chain-root + head) from the `binds-identity` declaration, replacing the phase-1
   self-only projection. The bridge crate's phase-2 hook (DID bridge spec §5). Conformance: assembled
   document still passes `bridges/did/schemas/did-document-1.1.schema.json`; controllers populated.
-- [ ] **C2 — sign the AgentPeerBinding (#7).** Replace `STAGE1_SIGNATURE_SENTINEL` with a real
-  challenge/response over the transport channel, cross-signed by the current head key; a signed
-  `AgentPeerBinding` adds a **verified** `alsoKnownAs` transport-id to the head (the did:elohim assembly
-  then emits verified, not self-asserted, transport ids). Test: unsigned/forged binding rejected; a
-  correctly cross-signed one accepted and surfaced in resolution.
+- [ ] **C2 — sign the AgentPeerBinding (#7).** Replace `STAGE1_SIGNATURE_SENTINEL` with a real challenge/response over the transport channel, cross-signed by the current head key; a signed `AgentPeerBinding` adds a **verified** `alsoKnownAs` transport-id to the head (the did:elohim assembly then emits verified, not self-asserted, transport ids). Test: unsigned/forged binding rejected; a correctly cross-signed one accepted and surfaced in resolution. (serves identity-cross-signed)
 - [ ] **C-gate:** storage `cargo test --lib` + `bridges/did` conformance suite green; a resolved
   `did:elohim` document shows real controllers + a verified transport `alsoKnownAs`.
 
