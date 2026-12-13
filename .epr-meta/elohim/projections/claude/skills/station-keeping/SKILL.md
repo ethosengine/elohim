@@ -58,6 +58,13 @@ runs in. Never type a tick; the tick guard warns on a tick with no fulfilment be
   It refuses a habit, printing each reason, for two plan lines with one name, a name already declared with
   other words, a broken `**`, or a station from a `held/` plan with no requirement (§8). Fix the plans,
   rerun.
+- **A named line reads unplaced when anything follows its `(serves <habit>)`** (an older sprint plan's
+  `— <sha>, note` journal). Before adopting, move that text to an indented line directly below: it stays in
+  the plan and travels with the station as its declaring paragraph. The 2026-12-13 pilot found 27 such
+  lines in one plan; `epr flow context <plan>` lists them as unplaced.
+- **A line ticked before stations existed reads open once adopted**, because state now comes from the
+  ledger. Its old positional records reach the station only through a mapping (below); until then it
+  counts as unclaimed. Report these lines; do not retire them and do not fulfil them for another seat.
 - Commit the adoption, then `epr flow station adopt <plan> --seal --session <id> --root <main checkout>`:
   it clears the stale reading adoption would otherwise give standing claims, one ruling per claim, and
   lists accepted commitments for another session to clear.
