@@ -4583,3 +4583,13 @@ Read from the code, not reproduced. The test replaces its policy file with `std:
 ## Row 261, delta 1 (2026-12-13) — the kept baseline seen again, this time without a deploy
 
 The row's first sighting was orchestrator #2637 and #2638, where the rerun deployed the roll as Edge #1979. The second: orchestrator #2640 failed on the one eprfs test of row 145's delta 1 and printed `NOT advancing __global__ (preserving prior 0115b50a)`. Orchestrator #2641, started by the next push to dev (its eprfs build #325 ran at `8407569ab9`), measured from that kept baseline and selected `elohim-eprfs, elohim-edge, elohim-genesis`, where #2640 had selected `elohim-eprfs` alone. Its Edge build #1982 built and deployed nothing (`hApp:NO | Push:Skip`), so this rerun did not roll the fleet. Which commits of its range selected Edge, and why in that mode, was not read. Nothing in this sighting tests the row's inference about a kept range that holds an Edge-building change; it stands as inferred.
+
+## Row 263 — the shadow fence would refuse nearly every carried docs change, because a path it has no rule for is classed as the judge (OPEN; owner: unassigned, the carry-watcher lane on ethosengine; 2026-12-13)
+
+Seen on the landing of `eb9fc6ad6c` (21 documentation commits) from shem. The gate `eprfs-live-corpus` was carried by ethosengine and reused, and the hook printed `fence-scope (shadow): would refuse: J path .agents/skills/deliver/SKILL.md` beside `reused: green in 327 s on the sibling … independence: sibling` (shem `genesis/local-dev/station-catch-up/train-dev-push.log`). The fence is shadow-only (`GATE_FENCE_SCOPE=shadow|off`, no `on`), so nothing was refused.
+
+Cause, read in the code: `classifyFencePath` in `genesis/orchestrator/gate-fence-scope.mjs` returns `J` for any path that is in neither the keyed list nor a substrate prefix. Ethosengine's session reported (berth note #8470, its own testimony, not re-run here) that it reproduced the line with an arbitrary Markdown path, that none of the five test binaries opened the named file in a monitored replay of the 14 live-corpus tests, and that the file is not among the gate's declared inputs.
+
+What this blocks: station `sprint-lands-each-closure-once/F4-ask-unattended`. If the fence were enforced with today's default, a carry of almost any documentation change would be refused. Failing closed on an unknown path may be the intended floor for code; whether an unread, undeclared document belongs in that class is the open question, and it is a design decision for whoever takes the row, not a ruling made here.
+
+No enforcement change is made by this row.
