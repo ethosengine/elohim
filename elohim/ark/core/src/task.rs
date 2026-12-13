@@ -663,7 +663,7 @@ impl From<&EffectiveTier> for Isolation {
             EffectiveTier::Bounded => Isolation::Bounded,
             EffectiveTier::Delegated => Isolation::Delegated,
             EffectiveTier::Intrinsic => Isolation::Intrinsic,
-            EffectiveTier::None => Isolation::None,
+            EffectiveTier::None | EffectiveTier::Unknown => Isolation::None,
         }
     }
 }
