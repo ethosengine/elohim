@@ -567,6 +567,30 @@
     }
   },
   "recipes": {
+    "genesis/orchestrator/gate-eprfs-live-corpus.sh": {
+      "mode": "100644",
+      "sha256": "310c97ff328be9427280cd2d8be976bce65819a9169ea69e257801a1c8c27740",
+      "binding": {
+        "file": "justfile",
+        "recipe": "_gate-eprfs-live-corpus",
+        "line": "bash genesis/orchestrator/gate-eprfs-live-corpus.sh",
+        "project": "eprfs-live-corpus",
+        "manifest": "elohim/eprfs/build-manifest.json",
+        "kind": "root-just",
+        "dir": "elohim/eprfs",
+        "workspace": "elohim/eprfs"
+      },
+      "interpreter": "bash from the trusted device PATH with nounset and pipefail. The bootstrap refuses shell startup overrides and exported functions.",
+      "cwd": "The root justfile starts at the checkout root. A failed cd stops before cargo.",
+      "cwds": ["elohim/eprfs"],
+      "cargoCwds": ["elohim/eprfs"],
+      "executes": [],
+      "envRefused": ["CDPATH", "GREP_OPTIONS", "GATE_CARGO_PACKAGES"],
+      "resolutions": [
+        "Cargo uses the rustup proxy on PATH under the pinned toolchain. Its config comes from the audited workspace ancestry and external CARGO_HOME. The five literal test targets run candidate code with the workspace build scripts and proc macros.",
+        "mktemp creates the private log in the device temporary directory. tee captures each test run and grep checks the live_corpus_ pass count. The EXIT trap removes the log with rm. All four tools resolve on the trusted device PATH."
+      ]
+    },
     "genesis/orchestrator/gate-eprfs.sh": {
       "mode": "100644",
       "sha256": "9fb6aa213d0d00ccf0bd81d91187dac17dc90d17720d152c210faa299c2b1680",
