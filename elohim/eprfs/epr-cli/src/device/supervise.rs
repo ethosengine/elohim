@@ -287,6 +287,10 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
     }
     let berth = lease_tool(&checkout);
     if opts.stop {
+        if let Some((pid, runs)) = foreign_record(&data_root) {
+            release_lease(berth.as_deref());
+            return Err(refuse_foreign(&data_root, pid, &runs));
+        }
         match running(&data_root)? {
             Some(started) => {
                 stop_ark(&data_root, &started)?;
@@ -2303,6 +2307,13 @@ fn stop_wait(grace_ms: u64) -> Duration {
 
 /// SIGTERM, then wait out the longest declared grace. Never escalates: an ark that will not
 /// stop is reported, because killing it would orphan the children it is still stopping.
+/// Stop the ark `started` records: SIGTERM, then wait out the longest declared grace.
+///
+/// The signal goes only to a pid proven to be this data root's ark, through a pidfd opened
+/// before the proof, so the process proven is the process signalled. Anything else at that pid
+/// is refused in one line and nothing is signalled. This guards against a corrupted or stale
+/// record and a child's mistake; it is not a security boundary (whoever can write
+/// `supervise.json` can already stop ark).
 fn stop_ark(data_root: &Path, started: &Started) -> Outcome<()> {
     let grace = fs::read_to_string(data_root.join("manifest.json"))
         .ok()
@@ -2310,9 +2321,42 @@ fn stop_ark(data_root: &Path, started: &Started) -> Outcome<()> {
         .map_or(20_000, |m| longest_grace(&m));
     let wait = stop_wait(grace);
     let pid = libc::pid_t::try_from(started.pid).map_err(|e| e.to_string())?;
-    // SAFETY: `kill` takes plain integers; the pid was just confirmed to be this ark by its
-    // recorded start tick, so the signal cannot reach a recycled pid.
-    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    // SAFETY: plain integers; a pidfd names one process for as long as it is held, so the
+    // checks below are about the process the signal reaches.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if fd < 0 {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ESRCH) {
+            return Ok(());
+        }
+        return Err(format!("opening ark pid {}: {error}", started.pid));
+    }
+    let fd = i32::try_from(fd).map_err(|e| e.to_string())?;
+    // SAFETY: `fd` was just returned by pidfd_open and is owned here alone.
+    let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+    if !is_same_process(started.pid, started.start_ticks) {
+        // Gone (or recycled) since the record was read: nothing of ours to stop.
+        return Ok(());
+    }
+    if !is_this_ark(data_root, started) {
+        return Err(refuse_foreign(
+            data_root,
+            started.pid,
+            &what_runs(started.pid),
+        ));
+    }
+    // SAFETY: a valid pidfd, a signal number, and no siginfo.
+    let sent = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            fd.as_raw_fd(),
+            libc::SIGTERM,
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        )
+    };
+    if sent != 0 {
         let error = std::io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::ESRCH) {
             return Err(format!("signalling ark pid {}: {error}", started.pid));
@@ -2339,15 +2383,95 @@ fn stop_ark(data_root: &Path, started: &Started) -> Outcome<()> {
 
 /// The ark `supervise` started for this data root, when it is still that process.
 fn running(data_root: &Path) -> Outcome<Option<Started>> {
+    Ok(read_record(data_root)?.filter(|started| {
+        is_same_process(started.pid, started.start_ticks) && is_this_ark(data_root, started)
+    }))
+}
+
+/// The record in `supervise.json`, as written, whatever runs at its pid now.
+fn read_record(data_root: &Path) -> Outcome<Option<Started>> {
     let path = data_root.join("supervise.json");
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    let started: Started =
-        serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(is_same_process(started.pid, started.start_ticks).then_some(started))
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Whether the recorded pid runs this data root's ark: `/proc/<pid>/exe` is the recorded ark
+/// (or that file since replaced, `<ark> (deleted)`), and its arguments are
+/// `run --manifest <data_root>/manifest.json --berth <data_root>/berth.json`. A guard against a
+/// corrupted or stale record and a child's mistake, not a security boundary.
+fn is_this_ark(data_root: &Path, started: &Started) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    if !scope::runs_binary(started.pid, &started.ark) {
+        return false;
+    }
+    let Ok(cmdline) = fs::read(format!("/proc/{}/cmdline", started.pid)) else {
+        return false;
+    };
+    let args: Vec<&[u8]> = cmdline
+        .strip_suffix(b"\0")
+        .unwrap_or(&cmdline)
+        .split(|b| *b == 0)
+        .skip(1)
+        .collect();
+    let same = |arg: &[u8], path: PathBuf| {
+        let arg = Path::new(std::ffi::OsStr::from_bytes(arg));
+        arg == path
+            || matches!(
+                (fs::canonicalize(arg), fs::canonicalize(&path)),
+                (Ok(a), Ok(b)) if a == b
+            )
+    };
+    matches!(
+        args.as_slice(),
+        [run, manifest_flag, manifest, berth_flag, berth]
+            if *run == b"run"
+                && *manifest_flag == b"--manifest"
+                && *berth_flag == b"--berth"
+                && same(manifest, data_root.join("manifest.json"))
+                && same(berth, data_root.join("berth.json"))
+    )
+}
+
+/// What `pid` runs, for a person: its exe and its arguments.
+fn what_runs(pid: u32) -> String {
+    let exe = fs::read_link(format!("/proc/{pid}/exe")).map_or_else(
+        |_| "an unreadable executable".to_owned(),
+        |exe| exe.display().to_string(),
+    );
+    let args = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let args: Vec<String> = args
+        .split(|b| *b == 0)
+        .skip(1)
+        .filter(|arg| !arg.is_empty())
+        .map(|arg| String::from_utf8_lossy(arg).into_owned())
+        .collect();
+    if args.is_empty() {
+        exe
+    } else {
+        format!("{exe} {}", args.join(" "))
+    }
+}
+
+/// A recorded pid alive at its recorded start tick that is not this data root's ark.
+fn foreign_record(data_root: &Path) -> Option<(u32, String)> {
+    let started = read_record(data_root).ok()??;
+    (is_same_process(started.pid, started.start_ticks) && !is_this_ark(data_root, &started))
+        .then(|| (started.pid, what_runs(started.pid)))
+}
+
+/// The one line that refuses to signal a recorded pid that is not ark.
+fn refuse_foreign(data_root: &Path, pid: u32, runs: &str) -> String {
+    format!(
+        "REFUSED: pid {pid} recorded in {} runs {runs}, not the ark for this data root; nothing \
+         was signalled",
+        data_root.join("supervise.json").display()
+    )
 }
 
 pub(crate) fn read_status(data_root: &Path, head: &RuntimeManifest) -> Outcome<Status> {
@@ -3635,7 +3759,7 @@ mod tests {
         assert_eq!(stop_wait(0), STOP_MARGIN);
         assert_eq!(stop_wait(1_500), Duration::from_millis(1_500) + STOP_MARGIN);
 
-        let data_root = tempfile::tempdir().unwrap();
+        let fixture = fixture(RECORDING_ARK);
         let mut head = RuntimeManifest {
             processes: vec![ark_core::ChildSpec {
                 name: "child".into(),
@@ -3651,26 +3775,27 @@ mod tests {
             ..RuntimeManifest::default()
         };
         head.processes[0].policy.shutdown.grace_ms = u64::MAX;
+        // A started stand-in ark (it exits on SIGTERM), then the huge grace in its manifest.
+        let started = start_ark_in(
+            &mut Vec::new(),
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &fixture.ark,
+            StartPlan {
+                scope: Err("a test".into()),
+                decline: Decline::default(),
+            },
+            false,
+        )
+        .unwrap();
         fs::write(
-            data_root.path().join("manifest.json"),
+            fixture.data_root.join("manifest.json"),
             declaration::render_manifest(&head).unwrap(),
         )
         .unwrap();
-        // Our own child stands in for ark: it dies on the SIGTERM.
-        let mut ark = Command::new("sleep").arg("60").spawn().unwrap();
-        let started = Started {
-            pid: ark.id(),
-            start_ticks: proc_stat(ark.id()).unwrap().1,
-            manifest_cid: head.cid().unwrap(),
-            ark: PathBuf::from("/bin/sleep"),
-            started_at_epoch_ms: epoch_ms(),
-            ..Started::default()
-        };
         let began = Instant::now();
-        let stopped = stop_ark(data_root.path(), &started);
-        let _ = ark.kill();
-        let _ = ark.wait();
-        stopped.unwrap();
+        stop_ark(&fixture.data_root, &started).unwrap();
         assert!(began.elapsed() < Duration::from_secs(5));
     }
 
@@ -3800,6 +3925,96 @@ mod tests {
         assert!(recorded_ark(dir.path()).is_none(), "gone");
     }
 
+    /// K: a recorded pid that is alive at its recorded start tick but does not run this data
+    /// root's ark (here our own `sleep`, recorded with `sleep` as its ark so the exe matches and
+    /// only the arguments do not) is not a running ark, and a stop refuses it in one line naming
+    /// the pid and what it runs, signalling nothing.
+    #[test]
+    fn a_record_whose_pid_is_not_this_ark_is_never_signalled() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        let started = Started {
+            pid: other.id(),
+            start_ticks: proc_stat(other.id()).unwrap().1,
+            manifest_cid: "bafy".into(),
+            ark: fs::canonicalize("/bin/sleep").unwrap(),
+            started_at_epoch_ms: epoch_ms(),
+            ..Started::default()
+        };
+        write_atomic(
+            &dir.path().join("supervise.json"),
+            &serde_json::to_vec(&started).unwrap(),
+        )
+        .unwrap();
+        let running_now = running(dir.path()).unwrap();
+        let stopped = stop_ark(dir.path(), &started);
+        let alive = other.try_wait().unwrap().is_none();
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(
+            running_now.is_none(),
+            "a pid that is not ark is not running"
+        );
+        assert!(alive, "nothing was signalled");
+        let refused = stopped.unwrap_err();
+        assert!(
+            refused.starts_with(&format!("REFUSED: pid {} recorded in ", started.pid)),
+            "{refused}"
+        );
+        assert!(refused.contains("sleep 60"), "{refused}");
+        assert!(refused.contains("nothing was signalled"), "{refused}");
+        assert_eq!(refused.lines().count(), 1, "{refused}");
+    }
+
+    /// K: the exe must be the recorded ark too: a start's own pid, recorded with another ark
+    /// path, is not taken for it; recorded rightly, it is, and stops.
+    #[test]
+    fn a_record_naming_another_ark_binary_is_not_this_ark() {
+        let fixture = fixture(RECORDING_ARK);
+        let started = start_ark_in(
+            &mut Vec::new(),
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &fixture.ark,
+            StartPlan {
+                scope: Err("a test".into()),
+                decline: Decline::default(),
+            },
+            false,
+        )
+        .unwrap();
+        let elsewhere = fixture.data_root.join("other-ark");
+        fs::copy("/bin/sh", &elsewhere).unwrap();
+        let mislabelled = Started {
+            ark: elsewhere,
+            ..started.clone()
+        };
+        let record = |started: &Started| {
+            write_atomic(
+                &fixture.data_root.join("supervise.json"),
+                &serde_json::to_vec(started).unwrap(),
+            )
+            .unwrap();
+        };
+        record(&mislabelled);
+        let running_now = running(&fixture.data_root).unwrap();
+        let refused = stop_ark(&fixture.data_root, &mislabelled);
+        record(&started);
+        let cgroup = ark_cgroup(&fixture.data_root);
+        let rightly = running(&fixture.data_root).unwrap().unwrap();
+        assert_eq!(
+            (rightly.pid, rightly.start_ticks),
+            (started.pid, started.start_ticks)
+        );
+        stop_and_see_gone(&fixture, &started, &cgroup, false);
+        assert!(running_now.is_none());
+        assert!(refused.unwrap_err().contains("nothing was signalled"));
+    }
+
+    /// A record whose pid is gone or recycled is not a running ark; one whose pid lives at its
+    /// recorded tick is not one either unless that pid runs this data root's ark (K: here it is
+    /// the test process itself, read as foreign).
     #[test]
     fn a_stale_record_is_not_a_running_ark() {
         let dir = tempfile::tempdir().unwrap();
@@ -3824,9 +4039,10 @@ mod tests {
             &serde_json::to_vec(&record(ticks)).unwrap(),
         )
         .unwrap();
+        assert!(running(dir.path()).unwrap().is_none(), "not an ark");
         assert_eq!(
-            running(dir.path()).unwrap().unwrap().pid,
-            std::process::id()
+            foreign_record(dir.path()).map(|(pid, _)| pid),
+            Some(std::process::id())
         );
     }
 }
