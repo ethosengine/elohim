@@ -765,7 +765,7 @@ fn bounded_where_the_cgroup_is_shared() {
         ..RuntimeManifest::default()
     };
     let berth = berth_for(&manifest, data.path().to_path_buf());
-    let before = procs_of(&own).len();
+    let before = procs_of(&own);
     let driver = BoundingDriver::sense(&berth, None, BerthLock::take(&berth).unwrap());
     let Some(NoLeaf::Shared) = driver.not_delegated() else {
         panic!(
@@ -796,8 +796,15 @@ fn bounded_where_the_cgroup_is_shared() {
         println!("{}: {}", entry.name, enforcement.summary());
         assert!(matches!(enforcement.no_leaf, Some(NoLeaf::Shared)));
     }
-    // Nothing moved, nothing made.
-    assert!(procs_of(&own).len() >= before.saturating_sub(2));
+    // Nothing moved, nothing made. Siblings in a shared cgroup come and go on their own, so a
+    // count proves nothing: every process that was here and is still alive is still here.
+    let now = procs_of(&own);
+    for pid in &before {
+        assert!(
+            now.contains(pid) || fs::metadata(format!("/proc/{pid}")).is_err(),
+            "process {pid} of the shared cgroup was moved out of it"
+        );
+    }
     assert!(fs::read_dir(&own)
         .unwrap()
         .flatten()
