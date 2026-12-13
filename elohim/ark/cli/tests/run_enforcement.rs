@@ -208,6 +208,47 @@ fn enforcement_off_refuses_a_child_that_requires_a_tier() {
     assert!(ran.passport["processes"][0]["pid"].is_null());
 }
 
+/// The switch is ark's own: on every driver path (declined, and bounding with an unknown
+/// value in ark's environment, and bounding with the switch in the child's declared env) the
+/// child never sees it.
+#[test]
+fn no_child_sees_the_enforcement_switch_on_any_driver_path() {
+    let cases: [(&str, &[(&str, &str)], bool); 3] = [
+        ("declined", &[("ARK_ENFORCEMENT", "off")], false),
+        (
+            "bounding, unknown value",
+            &[("ARK_ENFORCEMENT", "bogus")],
+            false,
+        ),
+        ("bounding, declared by the child", &[], true),
+    ];
+    for (case, env, declared) in cases {
+        let root = tempfile::tempdir().unwrap();
+        let seen = root.path().join("seen");
+        let mut manifest = manifest(Some(memory_quota()));
+        manifest["processes"][0]["argv"] = json!([
+            "{artifact}",
+            "-c",
+            format!(
+                // Braces are berth templates, so the probe is printenv, not ${…-default}.
+                "if printenv ARK_ENFORCEMENT; then :; else printf absent; fi > {}",
+                seen.display()
+            )
+        ]);
+        if declared {
+            manifest["processes"][0]["env"] = json!({"ARK_ENFORCEMENT": "off"});
+        }
+        let ran = run(root.path(), &manifest, env);
+        assert_eq!(ran.code, ENDED, "{case}: {}", ran.stderr);
+        assert_eq!(
+            fs::read_to_string(&seen).unwrap(),
+            "absent",
+            "{case}: {}",
+            ran.stderr
+        );
+    }
+}
+
 #[test]
 fn an_unknown_enforcement_setting_is_named_and_never_read_as_off() {
     for value in ["Off", "no", "", "0"] {

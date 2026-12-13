@@ -26,6 +26,7 @@ use std::{
 
 use ark_core::{Berth, LogLevel, RuntimeManifest, RuntimeScope, WitnessSink};
 use ark_supervisor::{
+    native::ENFORCEMENT_VAR,
     sha256_file,
     spool::{Spool, SpoolError, WitnessSummary},
     supervisor::{StateObserver, Supervisor, SupervisorError, SystemClock},
@@ -428,9 +429,6 @@ fn run(
     let outcome = supervisor.run().map_err(supervisor_run_failure)?;
     Ok(outcome.exit_code as u8)
 }
-
-/// The operator's one switch over enforcement.
-const ENFORCEMENT_VAR: &str = "ARK_ENFORCEMENT";
 
 /// What the operator asked of enforcement for this `ark run`.
 #[derive(Debug, PartialEq, Eq)]

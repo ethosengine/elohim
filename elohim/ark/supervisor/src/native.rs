@@ -45,6 +45,10 @@ const HASH_CHUNK_BYTES: usize = 1024 * 1024;
 /// because they are the entire exception.
 const SCRUB_SURVIVORS: [&str; 2] = ["PATH", "HOME"];
 
+/// The operator's one switch over enforcement (`ARK_ENFORCEMENT=off` declines it). It is ark's
+/// own: `ark run` reads it from its environment and no child ever receives it.
+pub const ENFORCEMENT_VAR: &str = "ARK_ENFORCEMENT";
+
 /// Starts children as native operating-system processes on this host.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeDriver;
@@ -244,6 +248,9 @@ impl NativeDriver {
         for (key, value) in &spec.env {
             command.env(key, resolve(value)?);
         }
+        // The operator's switch over enforcement is ark's, never a child's: removed last, so
+        // neither ark's own environment nor a declared env can hand it on.
+        command.env_remove(ENFORCEMENT_VAR);
 
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         if !berth.data_root.as_os_str().is_empty() {
@@ -478,6 +485,38 @@ mod tests {
                 std::env::var_os(key),
                 "{key} should survive the scrub exactly as the parent holds it"
             );
+        }
+    }
+
+    /// The operator's switch over enforcement is ark's own: no child receives it, whether it
+    /// came from ark's environment or the child's declared env, scrubbed or not.
+    #[test]
+    fn no_child_receives_the_enforcement_switch() {
+        let artifact = PathBuf::from("/bin/sh");
+        for env_scrub in [false, true] {
+            let spec = ChildSpec {
+                name: "child".into(),
+                argv: vec!["{artifact}".into()],
+                env: BTreeMap::from([(ENFORCEMENT_VAR.to_string(), "off".to_string())]),
+                env_scrub,
+                ..Default::default()
+            };
+            let command = NativeDriver
+                .command(&spec, &Berth::default(), &artifact)
+                .unwrap();
+            let seen: Vec<_> = command
+                .get_envs()
+                .filter(|(key, _)| *key == std::ffi::OsStr::new(ENFORCEMENT_VAR))
+                .collect();
+            // Unscrubbed, the removal is recorded explicitly; scrubbed, the cleared environment
+            // holds no entry for it at all. Either way it is never passed with a value.
+            assert!(
+                seen.iter().all(|(_, value)| value.is_none()),
+                "scrub {env_scrub}: the switch is passed: {seen:?}"
+            );
+            if !env_scrub {
+                assert_eq!(seen.len(), 1, "the removal is explicit: {seen:?}");
+            }
         }
     }
 
