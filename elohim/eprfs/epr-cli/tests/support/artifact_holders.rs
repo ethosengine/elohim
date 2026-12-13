@@ -398,6 +398,8 @@ fn daemon_install_refusal_records_and_prints_no_divergence() {
                 "--install-root",
                 allowed.to_str().unwrap(),
             ])
+            // An ordinary serve runs in the checkout it serves.
+            .current_dir(b.root())
             .stdout(std::process::Stdio::null())
             .stderr(std::fs::File::create(&log).unwrap())
             .spawn()

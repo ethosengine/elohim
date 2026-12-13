@@ -795,6 +795,8 @@ fn sibling_draw(case: Offered) {
         "--listen",
         "127.0.0.1:0",
     ]);
+    // An ordinary serve runs in the checkout it serves.
+    sibling_serve.current_dir(&sibling_root);
     let sibling_serve = Serving::start(sibling_serve);
     let mut reader_serve = device_command(
         &reader_key_file,
@@ -815,6 +817,8 @@ fn sibling_draw(case: Offered) {
         "--peer",
         &format!("{sibling_node}@{}", sibling_serve.bound_socket()),
     ]);
+    // An ordinary serve runs in the checkout it serves.
+    reader_serve.current_dir(&reader_root);
     let _reader_serve = Serving::start(reader_serve);
 
     let reader_device = reader_key_file.parent().unwrap();
