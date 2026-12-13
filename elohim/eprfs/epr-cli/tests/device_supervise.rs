@@ -3437,3 +3437,228 @@ fn a_carried_restart_keeps_the_recorded_decline() {
         "{row}"
     );
 }
+
+/// Where the carried restart of this test's landing could not run: no built ark, or no user
+/// manager this process can reach and that outlives a logout (the carry refuses there).
+fn carry_unreachable() -> Option<String> {
+    if std::env::var_os("ARK_BIN")
+        .filter(|v| !v.is_empty())
+        .is_none()
+    {
+        return Some("no built ark (ARK_BIN unset)".into());
+    }
+    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let uid = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .and_then(|ids| ids.split_whitespace().next())
+        .unwrap_or("0")
+        .to_owned();
+    if !Path::new(&format!("/run/user/{uid}/systemd/private")).exists() {
+        return Some("no systemd user manager is reachable".into());
+    }
+    if !["/usr/bin/systemd-run", "/bin/systemd-run"]
+        .iter()
+        .any(|path| Path::new(path).is_file())
+    {
+        return Some("no systemd-run".into());
+    }
+    let cgroup = fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    let user = std::env::var("USER").unwrap_or_default();
+    if !cgroup.contains("/user@") && !Path::new("/var/lib/systemd/linger").join(&user).exists() {
+        return Some("the user manager here does not outlive a logout (no linger)".into());
+    }
+    None
+}
+
+/// Stops, on drop, the user unit a carried restart named in its row: only that unit, by name.
+struct CarriedUnit(PathBuf);
+
+impl Drop for CarriedUnit {
+    fn drop(&mut self) {
+        let rows = fs::read_to_string(self.0.join("restarts.jsonl")).unwrap_or_default();
+        for row in rows.lines() {
+            let Ok(row) = serde_json::from_str::<Value>(row) else {
+                continue;
+            };
+            if row["outcome"] == "carried" {
+                if let Some(unit) = row["reason"].as_str() {
+                    if unit.starts_with("epr-device-restart-") {
+                        let _ = Command::new("systemctl")
+                            .args(["--user", "stop", unit])
+                            .status();
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// AD 6: the in-line landing from a declared child of ark with `ARK_BIN` set (the shape of the
+/// d2 run). The declared child (a shell, as `bin:brit` here is bash) execs `epr bin follow`
+/// itself once told to, so the landing runs as that very child. Its `ARK_BIN` is ignored, with
+/// the line; the restart is carried by a user unit, because ark's stop would end the child with
+/// it; the unit waits for the child to exit, stops ark and starts a new one, and writes the final
+/// row. The test waits for that row and for the unit to be gone.
+#[test]
+fn a_landing_from_a_declared_child_with_ark_bin_is_carried_and_a_new_ark_comes_up() {
+    if let Some(why) = carry_unreachable() {
+        eprintln!(
+            "a_landing_from_a_declared_child_with_ark_bin_is_carried_and_a_new_ark_comes_up: \
+             SKIPPED, {why}"
+        );
+        return;
+    }
+    let lane = lane_with(None, None, &[]);
+    let fx = &lane.fx;
+    let _unit = CarriedUnit(fx.data_root());
+    // The lander runs `bin:brit`, bash bytes, so it can be a script.
+    let registry = manifest_store::registry(&manifest_store::workspace_base().unwrap()).unwrap();
+    let brit = fx.base.join("brit-release");
+    fs::create_dir_all(&brit).unwrap();
+    for bin in [
+        "brit",
+        "brit-build-ref",
+        "brit-rebase-retained",
+        "brit-verify",
+    ] {
+        fs::copy("/bin/bash", brit.join(bin)).unwrap();
+        fs::set_permissions(brit.join(bin), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let store = Store::new(fx.base.join("bins/brit"), "brit", &registry)
+        .unwrap()
+        .with_runner(std::sync::Arc::new(IdentityRunner));
+    let release = store
+        .ingest(
+            &brit.join("brit"),
+            &IngestOptions {
+                source_commit: Some("fixture".into()),
+                tree_clean: Some(true),
+                gate_run: Some("fixture".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    symlink(&release.cid, store.root().join("current")).unwrap();
+    fs::write(
+        store.root().join("current.json"),
+        json!({ "cid": release.cid }).to_string(),
+    )
+    .unwrap();
+    let not_ark = fx.base.join("not-ark");
+    fs::copy("/bin/true", &not_ark).unwrap();
+    let (go, done, out) = (
+        fx.base.join("go"),
+        fx.base.join("done"),
+        fx.base.join("lander.out"),
+    );
+    let b = fx.base.display();
+    let script = format!(
+        "echo {READY} lander; trap 'exit 0' INT TERM\n\
+         if [ -e '{done}' ]; then while :; do sleep 1; done; fi\n\
+         while [ ! -e '{go}' ]; do sleep 0.1; done\n\
+         : > '{done}'; cd '{b}/repo'\n\
+         exec env -i HOME='{b}' CARGO_HOME='{b}/cargo-home' XDG_CONFIG_HOME='{b}/config' \
+         XDG_CACHE_HOME='{b}/cache-home' ELOHIM_DEVICE_KEY_FILE='{b}/device/seed' \
+         BIN_STORE='{b}/bins' ARK_BIN='{not_ark}' EPR_BERTH_BIN='{berth}' \
+         ELOHIM_SESSION_ID=supervise-fixture DEVWORKSPACE_ID=supervise-fixture \
+         CLAUDE_CONFIG_DIR='{b}/berth-config' PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null \
+         GIT_CONFIG_NOSYSTEM=1 '{epr}' bin --tool epr follow --repo '{b}/repo' > '{out}' 2>&1\n",
+        done = done.display(),
+        go = go.display(),
+        out = out.display(),
+        not_ark = not_ark.display(),
+        berth = fx.berth.as_ref().unwrap().display(),
+        epr = env!("CARGO_BIN_EXE_epr"),
+    );
+    fx.ok(&[
+        "device",
+        "run",
+        "brit",
+        "--name",
+        "lander",
+        "--ready-line",
+        READY,
+        "--",
+        "-c",
+        &script,
+    ]);
+    // The head moved: one hand supervise, from outside ark, reloads ark under it.
+    assert!(fx.ok(&["device", "supervise"]).contains("reloading"));
+    let (_, y) = lane.next("y");
+    // Both children are up before the landing: the peer is the landed tool's child the restart
+    // moves (with none live there is nothing to restart), the lander is the asker.
+    let old = wait_for("the peer and the lander under the reloaded ark", || {
+        let status = fx.status();
+        let processes = status["processes"].as_array()?;
+        (status["running"] == true
+            && processes.len() == 2
+            && processes.iter().all(|p| p["ready"] == true))
+        .then(|| status["pid"].clone())
+    })
+    .as_u64()
+    .unwrap();
+    let rows_before = rows(fx).len();
+    fs::write(&go, "").unwrap();
+    // The unit writes the final row once the new ark is up; a timeout says what the lander said,
+    // the rows since, and the end of ark.log.
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let last = loop {
+        let since = rows(fx).get(rows_before..).map(<[Value]>::to_vec);
+        if let Some(row) = since.iter().flatten().find(|row| row["outcome"] == "ready") {
+            break row.clone();
+        }
+        if Instant::now() >= deadline {
+            let log = fs::read_to_string(fx.data_root().join("ark.log")).unwrap_or_default();
+            let tail: Vec<&str> = log.lines().rev().take(30).collect();
+            panic!(
+                "timed out waiting for the carried unit's own row\nlander said:\n{}\nrows \
+                 since: {since:?}\nark.log (newest first):\n{}",
+                fs::read_to_string(&out).unwrap_or_default(),
+                tail.join("\n")
+            );
+        }
+        thread::sleep(Duration::from_millis(200));
+    };
+    let said = fs::read_to_string(&out).unwrap_or_default();
+    assert!(
+        said.contains(&format!("ARK_BIN={} ignored", not_ark.display())),
+        "{said}"
+    );
+    let new_rows = rows(fx)[rows_before..].to_vec();
+    let carried = new_rows
+        .iter()
+        .find(|row| row["outcome"] == "carried")
+        .unwrap_or_else(|| panic!("a carried row: {new_rows:?}"));
+    let unit = carried["reason"].as_str().unwrap().to_owned();
+    assert!(
+        unit.starts_with("epr-device-restart-") && unit.ends_with(".service"),
+        "{unit}"
+    );
+    assert!(
+        said.contains(&format!("the restart continues in user unit {unit}")),
+        "{said}"
+    );
+    assert_eq!(
+        (last["trigger"].as_str(), last["to"].as_str()),
+        (Some("follow"), Some(y.as_str())),
+        "{last}"
+    );
+    let now = fx.status();
+    let pid = now["pid"].as_u64().unwrap();
+    assert_ne!(pid, old, "a new ark is up");
+    assert!(alive(pid) && !alive(old), "{now}");
+    // The unit is gone once its restart has ended.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let active = Command::new("systemctl")
+            .args(["--user", "is-active", "--quiet", &unit])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !active {
+            break;
+        }
+        assert!(Instant::now() < deadline, "unit {unit} is still active");
+        thread::sleep(Duration::from_millis(200));
+    }
+}
