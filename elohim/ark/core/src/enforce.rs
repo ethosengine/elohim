@@ -393,6 +393,10 @@ pub enum NotApplied {
     /// The operator declined enforcement for this ark (`ARK_ENFORCEMENT=off`): the child was
     /// started as the native driver starts it, and nothing holds its bound.
     DeclinedByOperator,
+    /// A reason this reader does not know (written by a newer ark). Read, never written: a
+    /// record from a newer ark stays readable instead of failing whole.
+    #[serde(other)]
+    Unknown,
 }
 
 /// How one declared resource is held.
@@ -493,6 +497,10 @@ pub enum NoLeaf {
         /// The knob.
         knob: CgroupKnob,
     },
+    /// A reason this reader does not know (written by a newer ark). Read, never written: a
+    /// record from a newer ark stays readable instead of failing whole.
+    #[serde(other)]
+    Unknown,
 }
 
 /// How one declared resource of a child is held.
@@ -1281,6 +1289,42 @@ mod tests {
         assert!(read_back_matches(&write, "4096\n"));
         assert!(!read_back_matches(&write, "max\n"));
         assert!(!read_back_matches(&write, "8192"));
+    }
+
+    /// A record from a newer ark, naming a reason this reader does not know, stays readable:
+    /// the reason reads as Unknown and every other field as written.
+    #[test]
+    fn a_reason_from_a_newer_ark_reads_as_unknown_not_as_a_failed_record() {
+        let not_applied: NotApplied = serde_json::from_str(r#""a_reason_added_later""#).unwrap();
+        assert_eq!(not_applied, NotApplied::Unknown);
+        let known: NotApplied = serde_json::from_str(r#""declined_by_operator""#).unwrap();
+        assert_eq!(known, NotApplied::DeclinedByOperator);
+        let no_leaf: NoLeaf = serde_json::from_str(r#"{"kind":"a_reason_added_later"}"#).unwrap();
+        assert_eq!(no_leaf, NoLeaf::Unknown);
+        let known: NoLeaf = serde_json::from_str(r#"{"kind":"shared"}"#).unwrap();
+        assert_eq!(known, NoLeaf::Shared);
+
+        let record = r#"{
+            "tier": "none",
+            "resources": [{
+                "resource": "memory",
+                "declared": 1048576,
+                "applied": {"by": "not_applied", "why": "a_reason_added_later"},
+                "leaf_refused": {"kind": "another_reason_added_later"}
+            }],
+            "leaf": false,
+            "no_leaf": {"kind": "a_reason_added_later"}
+        }"#;
+        let enforcement: Enforcement = serde_json::from_str(record).unwrap();
+        assert_eq!(enforcement.no_leaf, Some(NoLeaf::Unknown));
+        assert_eq!(enforcement.resources[0].declared, 1_048_576);
+        assert_eq!(
+            enforcement.resources[0].applied,
+            Applied::NotApplied {
+                why: NotApplied::Unknown
+            }
+        );
+        assert_eq!(enforcement.resources[0].leaf_refused, Some(NoLeaf::Unknown));
     }
 
     /// A declared share can only lower a child's weight: whatever it declares, the `cpu.weight`
