@@ -23,15 +23,18 @@
 //! # The berth's lock
 //!
 //! [`Enclosure::establish`] takes a [`BerthLock`]: an exclusive [`Flock`] on
-//! `<data_root>/ark/enclosure.lock`, which only [`BerthLock::take`] makes. A lock that is not this
+//! `<data_root>/ark/enclosure/enclosure.lock`, which only [`BerthLock::take`] makes. A lock that is not this
 //! berth's (another data root, or another file) touches nothing ([`NoLeaf::NoBerthLock`]), and
 //! [`Enclosure::sense`] without one refuses the same way. The enclosure holds the lock for its
 //! life. Holding it proves no other ark of this berth is alive, so leaves of this berth from an
 //! earlier run are a dead ark's: each is killed (`cgroup.kill`), removed, and counted
 //! ([`Enclosure::stale_killed`], [`Enclosure::stale_removed`], [`Enclosure::stale_left`]). A
 //! process in this berth's supervisor leaf other than this one makes the cgroup
-//! [`NoLeaf::Shared`]. The lock is private to this user: its directory is 0700 and its file 0600,
-//! neither is followed through a symlink, and either owned by another user is refused.
+//! [`NoLeaf::Shared`]. The lock is private to this user: its own directory `enclosure/` is 0700
+//! and its file 0600, neither is followed through a symlink, and either owned by another user is
+//! refused. `<data_root>/ark/` itself is also the spool and log root, read by an ingester that
+//! may run under another uid or group, and may be a symlink to a volume: taking the lock never
+//! changes its mode and never refuses it for its owner or for being a symlink.
 //!
 //! # Stopping and death take the whole leaf
 //!
@@ -447,7 +450,7 @@ pub struct Enclosure {
 }
 
 /// Proof that the caller holds this berth's exclusive lock: an exclusive [`Flock`] on
-/// `<data_root>/ark/enclosure.lock`. The only way to make one is [`BerthLock::take`], so holding
+/// `<data_root>/ark/enclosure/enclosure.lock`. The only way to make one is [`BerthLock::take`], so holding
 /// one is the proof [`Enclosure::establish`] requires before it touches any cgroup.
 #[derive(Debug)]
 pub struct BerthLock {
@@ -458,15 +461,21 @@ pub struct BerthLock {
 impl BerthLock {
     /// The lock file of a berth.
     pub fn path(berth: &Berth) -> PathBuf {
-        berth.data_root.join("ark").join("enclosure.lock")
+        berth
+            .data_root
+            .join("ark")
+            .join("enclosure")
+            .join("enclosure.lock")
     }
 
     /// Take this berth's exclusive lock without waiting; `None` when another holder has it (its
     /// pid is printed where `/proc/locks` gives it, never recorded).
     ///
-    /// The lock is private to this user: `<data_root>/ark/` is made with mode 0700 and the lock
-    /// file with 0600 (and narrowed to those when this user's and wider), neither is followed
-    /// through a symlink, and either one owned by another user is refused.
+    /// The lock is private to this user: its directory `<data_root>/ark/enclosure/` is made with
+    /// mode 0700 and the lock file with 0600 (and narrowed to those when this user's and wider),
+    /// neither is followed through a symlink, and either one owned by another user is refused.
+    /// `<data_root>/ark/` (the spool and log root) is made when absent and otherwise left as it
+    /// is: its mode, its owner and whether it is a symlink are never checked or changed.
     ///
     /// # Errors
     ///
@@ -477,7 +486,7 @@ impl BerthLock {
         let me = unsafe { libc::geteuid() };
         let path = Self::path(berth);
         let dir = path.parent().unwrap_or(Path::new("."));
-        fs::create_dir_all(&berth.data_root)?;
+        fs::create_dir_all(dir.parent().unwrap_or(Path::new(".")))?;
         match fs::DirBuilder::new().mode(0o700).create(dir) {
             Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
             _ => {}
@@ -1961,7 +1970,7 @@ mod tests {
     fn the_berth_lock_is_private_to_the_user() {
         let data = tempfile::tempdir().unwrap();
         let held = berth_lock(data.path());
-        let dir = data.path().join("ark");
+        let dir = data.path().join("ark/enclosure");
         let mode = |path: &Path| fs::symlink_metadata(path).unwrap().mode() & 0o7777;
         assert_eq!(mode(&dir), 0o700, "the lock directory");
         assert_eq!(mode(&dir.join("enclosure.lock")), 0o600, "the lock file");
@@ -1993,16 +2002,58 @@ mod tests {
         let elsewhere = tempfile::tempdir().unwrap();
         let target = elsewhere.path().join("target");
         fs::write(&target, "untouched").unwrap();
-        fs::create_dir(data.path().join("ark")).unwrap();
-        std::os::unix::fs::symlink(&target, data.path().join("ark/enclosure.lock")).unwrap();
+        fs::create_dir_all(data.path().join("ark/enclosure")).unwrap();
+        std::os::unix::fs::symlink(&target, data.path().join("ark/enclosure/enclosure.lock"))
+            .unwrap();
         assert!(BerthLock::take(&berth(data.path())).is_err());
         assert_eq!(fs::read_to_string(&target).unwrap(), "untouched");
 
         // The lock directory is a symlink: refused too, and nothing is made through it.
         let data = tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(elsewhere.path(), data.path().join("ark")).unwrap();
+        fs::create_dir(data.path().join("ark")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), data.path().join("ark/enclosure")).unwrap();
         assert!(BerthLock::take(&berth(data.path())).is_err());
         assert!(!elsewhere.path().join("enclosure.lock").exists());
+    }
+
+    #[test]
+    fn the_berth_lock_leaves_the_spool_root_as_it_found_it() {
+        // `<data_root>/ark/` is also the spool and log root, read by an ingester that may run
+        // under another uid or group: the lock never narrows it.
+        let data = tempfile::tempdir().unwrap();
+        let spool = data.path().join("ark");
+        fs::create_dir(&spool).unwrap();
+        fs::set_permissions(&spool, fs::Permissions::from_mode(0o750)).unwrap();
+        let held = BerthLock::take(&berth(data.path())).unwrap();
+        assert!(held.is_some());
+        let mode = fs::symlink_metadata(&spool).unwrap().mode() & 0o7777;
+        assert_eq!(mode, 0o750, "the spool root's mode");
+        drop(held);
+
+        // A spool root that is a symlink to a real directory (a volume) still yields a lock, in
+        // the directory it points to.
+        let data = tempfile::tempdir().unwrap();
+        let volume = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(volume.path(), data.path().join("ark")).unwrap();
+        let held = BerthLock::take(&berth(data.path())).unwrap();
+        assert!(held.is_some());
+        assert!(volume.path().join("enclosure/enclosure.lock").is_file());
+        drop(held);
+
+        // A lock file an earlier build left beside the spool is ignored, never taken or changed.
+        let data = tempfile::tempdir().unwrap();
+        fs::create_dir(data.path().join("ark")).unwrap();
+        let old = data.path().join("ark/enclosure.lock");
+        fs::write(&old, "").unwrap();
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o644)).unwrap();
+        let held = BerthLock::take(&berth(data.path())).unwrap();
+        assert!(held.is_some());
+        assert_eq!(fs::metadata(&old).unwrap().mode() & 0o7777, 0o644);
+        assert_eq!(
+            BerthLock::holder(&berth(data.path())),
+            Some(std::process::id())
+        );
+        drop(held);
     }
 
     #[test]
