@@ -385,6 +385,7 @@ export function inventory(head, { root, buildRefBin, spawn = spawnSync, lookup =
           signer: attestation.agentId,
           verdictOf: attestation.success === true ? 'green' : 'red',
           attestedAt: String(found.row.commit || ''),
+          mintedAt: String(found.row.commit || ''),
         });
       }
       continue;
@@ -400,6 +401,7 @@ export function inventory(head, { root, buildRefBin, spawn = spawnSync, lookup =
       verdict: cidString(node.outputCid),
       signer: typeof node.agentId === 'string' ? node.agentId : null,
       verdictOf: node.success === true ? 'green' : 'red',
+      mintedAt: head,
     });
   }
   return { verdicts, unreadable, inventory: 'read' };
@@ -407,7 +409,7 @@ export function inventory(head, { root, buildRefBin, spawn = spawnSync, lookup =
 
 export function summaryLine(record, log) {
   const held = record.verdicts.length
-    ? record.verdicts.map(v => `${v.project} ${v.verdictOf}${v.attestedAt ? ` (same closure, attested ${v.attestedAt.slice(0, 12)})` : ''}`).join(', ')
+    ? record.verdicts.map(v => `${v.project} ${v.verdictOf}${v.attestedAt ? ` (same closure, minted at ${v.attestedAt.slice(0, 12)})` : v.mintedAt ? ` (minted at ${v.mintedAt.slice(0, 12)})` : ''}`).join(', ')
     : 'none';
   const parts = [
     `[pre-push] hand-over ${record.head.slice(0, 12)} → ${record.destinations.join(' ')}:`,

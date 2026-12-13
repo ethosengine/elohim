@@ -45,7 +45,21 @@ test('a verdict attested at another commit for the same closure is listed, with 
     ['reused', 'green', OLD, 'k-reused'],
   ]);
   const line = summaryLine({ head: HEAD, destinations: ['refs/heads/self/x'], ...got }, '/log');
-  assert.match(line, /fresh green, reused green \(same closure, attested bbbbbbbbbbbb\)/);
+  assert.match(line, /fresh green \(minted at a{12}\), reused green \(same closure, minted at bbbbbbbbbbbb\)/);
+});
+
+test('every listed verdict names its closure and the commit it was minted at', () => {
+  const lookup = project => (project === 'reused'
+    ? { closure: 'k-reused', row: { commit: OLD, attestation: { agentId: 'me', success: true, outputCid: [3] } } }
+    : { closure: 'k-never', row: null });
+  const got = inventory(HEAD, { root: '/r', buildRefBin: '/bin/brit-build-ref', spawn: buildRef(), lookup });
+  assert.deepEqual(got.verdicts.map(v => [v.project, v.closure, v.mintedAt]), [
+    ['fresh', 'k-fresh', HEAD],
+    ['reused', 'k-reused', OLD],
+  ], 'a note at the head was minted at the head; a reused one at the commit that attested it');
+  const line = summaryLine({ head: HEAD, destinations: ['refs/heads/self/x'], ...got }, '/log');
+  assert.match(line, /fresh green \(minted at aaaaaaaaaaaa\)/);
+  assert.match(line, /reused green \(same closure, minted at bbbbbbbbbbbb\)/);
 });
 
 test('without a lookup, or when it throws, only the head\'s own notes are listed', () => {

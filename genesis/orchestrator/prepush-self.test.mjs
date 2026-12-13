@@ -309,11 +309,11 @@ test("a self-only push runs the seconds checks, no project gate, and records the
   assert.match(rec.advisory, /never a gate pass/);
   assert.equal(rec.inventory, "read");
   assert.deepEqual(rec.verdicts, [
-    { project: "alpha", closure: "closure-alpha", verdict: fx.verdictCid, signer: "aa", verdictOf: "green" },
-    { project: "beta", closure: "closure-beta", verdict: fx.verdictCid, signer: "aa", verdictOf: "red" },
+    { project: "alpha", closure: "closure-alpha", verdict: fx.verdictCid, signer: "aa", verdictOf: "green", mintedAt: fx.one },
+    { project: "beta", closure: "closure-beta", verdict: fx.verdictCid, signer: "aa", verdictOf: "red", mintedAt: fx.one },
   ]);
   assert.deepEqual(rec.unreadable, [{ project: "gamma", state: "unverifiable", reason: "bad signature" }]);
-  assert.match(r.out, /hand-over [0-9a-f]{12} → refs\/heads\/self\/topic: verdicts this device holds for this head: alpha green, beta red; UNREADABLE evidence: gamma \(unverifiable: bad signature\)/);
+  assert.match(r.out, /hand-over [0-9a-f]{12} → refs\/heads\/self\/topic: verdicts this device holds for this head: alpha green \(minted at [0-9a-f]{12}\), beta red \(minted at [0-9a-f]{12}\); UNREADABLE evidence: gamma \(unverifiable: bad signature\)/);
   assert.match(r.out, /landing this head on dev demands every gate/);
 });
 
