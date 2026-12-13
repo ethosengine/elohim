@@ -625,12 +625,15 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // the whole fixtures directory; the pin refused it. Computed against 3e555c3b1d (the producer, whose
   // five digests equal dev 1db0d18688's): each read set differs by those two paths and nothing was
   // removed; elohim-storage, steward-node and elohim-ark did not move.
+  // 2026-12-13: flow_parity.rs declares the fabric spec's station-is-a-stage-of-its-habits-process
+  // and backlog-items-as-intents design documents. Against 5b71a9074, each bridge gained exactly
+  // those two paths at 5f44eb6fd. The other three read sets are byte-identical.
   const expected = new Map([
     ['elohim-storage', '55c1b7024ee4217a0690551bd3e11b4de8c4b4d62dbe3ee98ecd11641aecbeff'],
     ['steward-node', 'c60df4cd0347f69d2eb0c132ae241310ac259f24046672f71f8ca1e9a0cc9eac'],
     ['elohim-ark', '22254ea20725fa50ead5bd29c97937335a6fa25b2442c25cb592d114c7349012'],
-    ['cargo-bridge', 'ab01e09da9a1da5932feabf706e0189a351d070db7dc91f51de2c8a626676105'],
-    ['jenkins-bridge', '8435bdc951fd174965c99c4d5dc9c179630e3903f84c67106e37ec37b99b6198'],
+    ['cargo-bridge', '6c4ff70a281ff147addaf95d3911b42267edcc5d7c98f0a4fbc1baba6a7d7e9b'],
+    ['jenkins-bridge', '87f37d8ee9adcf77dc499e711aa852c1561bd7c441e33d6cf41aa0f5f366ab52'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
