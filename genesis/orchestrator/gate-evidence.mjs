@@ -1332,7 +1332,7 @@ export function gateKeyMaterials(project, {
   env = process.env, root, commit, cargoEnv, spawn = spawnSync, inputs = null,
   variants = [{ name: 'real', variant: {} }], boundedSuite = false,
   britBin = resolveBin('brit', ['BRIT_BIN'], env), clock = defaultClock, shared = {}, suiteCheck = null,
-  execution = null,
+  execution = null, landingIntent = false,
 } = {}) {
   const started = clock();
   const timing = {
@@ -1370,6 +1370,11 @@ export function gateKeyMaterials(project, {
     if (env[ENVELOPE_REFUSED_ENV]) return unavailable(`unavailable (${env[ENVELOPE_REFUSED_ENV]}; nothing is reused or recorded)`);
   }
   if (!britBin) return unavailable('unavailable (brit not on BRIT_BIN/BRIT_BUILD_REF_BIN or PATH)');
+  // Only a landing intent can identify a gate with explicit inputs but no
+  // build step by its entire tree. Never synthesize a Brit step fingerprint,
+  // hide a failed step lookup, or enable a verdict lookup or put for this key.
+  const gateOnly = landingIntent && Array.isArray(project.steps) && project.steps.length === 0 &&
+    Array.isArray(project.inputs?.sources) && project.inputs.sources.length > 0;
   const common = timed('fingerprintingMs', () => {
     // A carry reads an untrusted candidate checkout. Its native evaluator still needs the
     // candidate's Git objects, but every non-Git child runs from the trusted execution fence.
@@ -1382,7 +1387,8 @@ export function gateKeyMaterials(project, {
     const native = usesNativeClosure(project)
       ? nativeGateState(project, { root, env, run: nativeRun, toolchain: cargoEnv?.RUSTUP_TOOLCHAIN, commit }) : undefined;
     if (native?.miss) return { error: `unavailable (${native.miss})`, dirty: true };
-    const fp = stepFingerprints(project, commit, { britBin, root, spawn, inputs: inputs?.cls ?? LEGACY_ALL });
+    const fp = gateOnly ? { fingerprints: [] }
+      : stepFingerprints(project, commit, { britBin, root, spawn, inputs: inputs?.cls ?? LEGACY_ALL });
     if (fp.error) return { error: noKeyLine(fp.error, project, root) };
     const blob = manifestBlob(root, commit, project.manifestPath, spawn);
     if (!blob) return { error: `unavailable (manifest ${project.manifestPath} absent at ${String(commit).slice(0, 9)})` };
@@ -1397,7 +1403,7 @@ export function gateKeyMaterials(project, {
     for (const [piece, oid] of Object.entries({ recipeFile: recipe.blob, runner, dirTree })) {
       if (!oid) return { error: `unavailable (${piece} absent at ${String(commit).slice(0, 9)})` };
     }
-    const sources = stepSources(project, root, commit, spawn);
+    const sources = gateOnly ? project.inputs.sources : stepSources(project, root, commit, spawn);
     const tree = gitRead(root, ['rev-parse', `${commit}^{tree}`], spawn)?.trim() || null;
     if (!tree) return { error: `unavailable (read tree absent at ${String(commit).slice(0, 9)})` };
     // Finding 6: a gate that declares it reads this device's epr keys its head; a gate whose own
@@ -1462,7 +1468,7 @@ export function gateKeyMaterials(project, {
       }
       return pathOids.get(path);
     };
-    const named = read && read.unresolved.length === 0
+    const named = !gateOnly && read && read.unresolved.length === 0
       ? read.paths.map(path => ({ path, oid: readOid(path) })) : null;
     const reads = named && !named.some(row => isReadPattern(row.path) && row.oid === null)
       ? { scope: 'paths', oids: named }

@@ -4119,3 +4119,28 @@ test('gateKeyMaterial routes an audited directory read through the habit-filtere
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('gate-only projects have a tree-bound landing identity but still no reusable verdict', () => {
+  const gate = { ...project, name: 'check-only', steps: [], inputs: { sources: ['app/**'] } };
+  const options = { env: { BRIT_BIN: process.execPath, BRIT_BUILD_REF_BIN: process.execPath },
+    root: '/repo', commit: 'abc123', cargoEnv: { RUSTUP_TOOLCHAIN: '1.96.1' } };
+  const at = (p, tree, landingIntent = true) => {
+    const { spawn, calls } = fakeSpawn([
+      [(bin, args) => isRevParse(bin, args) && args[1].endsWith('^{tree}'), { status: 0, stdout: tree }],
+      ...closureReplies,
+    ]);
+    const result = gateKeyMaterial(p, { ...options, spawn, landingIntent });
+    assert.ok(!calls.some(c => isFind(c.bin, c.args)));
+    return result;
+  };
+  const tree = 'a'.repeat(40);
+  const first = at(gate, tree);
+  assert.match(first.key, /^[0-9a-f]{64}$/);
+  assert.deepEqual(first.reads, { scope: 'tree', oid: tree });
+  assert.equal(at(gate, tree).key, first.key);
+  assert.notEqual(at(gate, 'b'.repeat(40)).key, first.key);
+  assert.notEqual(at({ ...gate, name: 'other' }, tree).key, first.key);
+  assert.equal(at(gate, tree, false).key, undefined);
+  assert.equal(at({ ...gate, inputs: {} }, tree).key, undefined);
+  assert.equal(at(gate, '').key, undefined);
+});

@@ -86,7 +86,7 @@ function selectedKeys(projects, head, { root, env, spawn }) {
     const britBin = resolveBin('brit', ['BRIT_BIN'], childEnv);
     const inputs = resolveGateInputs({ env: childEnv, britBin, spawn, log: () => {} });
     const material = gateKeyMaterial(project, {
-      root, env: childEnv, commit: head, spawn, britBin, inputs,
+      root, env: childEnv, commit: head, spawn, britBin, inputs, landingIntent: true,
       cargoEnv: JSON.parse(childEnv.GATE_CARGO_ENV || '{}'),
     });
     if (!/^[0-9a-f]{64}$/.test(material.key)) {
