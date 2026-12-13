@@ -1,7 +1,10 @@
 # Plan (coherence-wrapped)
 
-Wraps `superpowers:writing-plans` with a deterministic **pre-step** (target real gaps, not re-plan settled
-work) and **post-step** (land the plan auditable + name its work as stations). Same seam as `/brainstorm`.
+Writes a plan in this repository's own form, between a deterministic **pre-step** (target real gaps, not
+re-plan settled work) and a **post-step** (land the plan auditable + name its work as stations). The writing
+step (Step 3) is this command's own: no external planning skill is installed in any runtime here, and named work
+is declared with the `station-keeping` skill (`.claude/skills/station-keeping/SKILL.md`). Same seam as
+`/brainstorm`.
 
 Plans the spec at: `$ARGUMENTS`
 
@@ -44,16 +47,32 @@ spec, and carry the answers into the plan's opening context as plain text. Two p
 
 ## Step 3 — Write the plan
 
-Invoke `superpowers:writing-plans`, scoped to exactly those gaps.
+Write it yourself, scoped to exactly those gaps. A plan here is a story told around stations:
 
-## Step 4 — POST: land auditable + decompose into tasks
+- **The story** — the order of attack and the reason for it, what each stage needs from the one before, and
+  the risks. Prose, not a task list.
+- **One reference line per station** it tells, `- [ ] **Name** — title (serves <habit>)`. A station is a stage
+  of the habit's process, sized so that one seat can claim it, produce it and have it reviewed; prefer a short
+  noun phrase for its name that will still be true after the work is reworded. Nothing may follow
+  `(serves <habit>)` on the line: notes and journal go in their own paragraph under it.
+- **Per station, what done means** — the files it touches, the gate project that checks it (`just gate
+  <project>`), and the highest rung of "Done is a rung" (root CLAUDE.md) it climbs to: the gate's test step,
+  the a2o scenario under its `@concern:` tag, or a multi-peer measure. Tests come before the change they prove.
+- **`After:` order** only where a later station genuinely needs an earlier one's result.
+
+Do not restate the station verbs here; `station-keeping` holds them, and `valueflow-authoring` holds the work
+of one station (claim, produce, verify, fulfil, accept).
+
+## Step 4 — POST: land auditable + name its work as stations
 
 The plan MUST carry PLACEMENT frontmatter so it's instantly auditable (never a no-status orphan):
 
 ```yaml
 ---
 title: <name>
+id: <slug>               # required at birth: a plan with no id is refused when it is written
 status: Draft
+serves: [<habit id>]     # the habit(s) whose stations this plan tells
 cites: [<spec path>, <the habit atom it serves>]
 domain: D#               # the MAP-PATH concern-domain (Step 1c)
 sprint: <Sprint-N | verify-track | vision-deferred>   # the ROADMAP rung (Step 1c)

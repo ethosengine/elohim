@@ -1,7 +1,9 @@
 # Brainstorm (coherence-wrapped)
 
-Wraps `superpowers:brainstorming` with a deterministic **pre-step** (compose-from-canonical) and
-**post-step** (land it auditable), so brainstorming targets real gaps instead of minting duplicate specs.
+Brainstorms in this repository's own steps, between a deterministic **pre-step** (compose-from-canonical) and
+a **post-step** (land it auditable), so brainstorming targets real gaps instead of minting duplicate specs. The
+brainstorm itself (Step 3) is this command's own: no external brainstorming skill is installed in any runtime
+here.
 
 This command IS the pre/post seam — the harness has no pre-/post-brainstorming hook, so the wrapper
 provides it (same pattern as `/gap-analysis`, `/close-loop`, `/shift`).
@@ -10,22 +12,23 @@ Topic: `$ARGUMENTS`
 
 **When NOT to brainstorm:** if the user reframes your proposal with an architectural model (e.g. "actually the
 substrate does X, doorway just caches"), that is a signal the design already exists and you haven't absorbed it
-yet — research / `systematic-debugging` first. Brainstorm only when the user is genuinely in exploration mode
+yet — research first, and when something is broken, find its root cause first (`source-priority`,
+`ci-triage`, `pipeline-diagnostics`, `runtime-performance`). Brainstorm only when the user is genuinely in exploration mode
 ("I'm not sure how this should work") or when both prior-art lenses below return empty.
 
 ## Scope judgment (run FIRST, before any ceremony step)
 
 **Judge scope before loading the full ceremony.** If the change is one file, one short script, or a config edit
 with no architectural implications — present the design inline, get verbal approval, implement, done. Skip
-Steps 6–9 (spec doc, self-review, user reviews, writing-plans). Mark any spec/plan brainstorming tasks as
-`deleted`, not `completed`.
+Steps 3.5–3.8 (spec doc, self-review, the person's review, the `/plan` hand-off). If you tracked those steps as
+tasks, mark them `deleted`, not `completed`.
 
-Full ceremony (spec doc → `genesis/docs/superpowers/specs/`, writing-plans handoff) is reserved for substantive
+Full ceremony (spec doc → `genesis/docs/superpowers/specs/`, `/plan` hand-off) is reserved for substantive
 features: new service, new pillar surface, multi-component refactor, or anything requiring cross-session
 coordination.
 
-The `superpowers:brainstorming` skill itself notes "The design can be short (a few sentences for truly simple
-projects)" — this rule extends that latitude to skipping the artifact entirely for genuinely minor changes.
+A design can be short (a few sentences for a truly simple change); this rule extends that latitude to skipping
+the artifact entirely for genuinely minor changes.
 
 ## Step 1 — PRE: deterministic prior-art + scope preload (cheap, always run)
 
@@ -158,8 +161,25 @@ lens binds the session to compose:
 
 ## Step 3 — Brainstorm
 
-Invoke `superpowers:brainstorming` on `$ARGUMENTS`, carrying the Step-1 preload as binding context and the
-Step-2 rule. Prefer "add a section to `<canonical spec>`" over "new spec" whenever a canonical match exists.
+Brainstorm `$ARGUMENTS` in these steps, carrying the Step-1 preload as binding context and the Step-2 rule.
+Prefer "add a section to `<canonical spec>`" over "new spec" whenever a canonical match exists.
+
+1. **Understand.** Start from what Steps 1–1c surfaced. Ask the person clarifying questions one at a time,
+   multiple choice where you can, until the purpose, the constraints and what success looks like can each be
+   said in a sentence.
+2. **Gate the design before proposing it.** Run the design gates that apply, each a skill: `p2p-design-gate`
+   whenever data entities or identity, agency, role or capability framing are touched (mandatory);
+   `elohim-commons-design` for anything pooled, shared or held in common; `local-first` for anything a person
+   touches; `atlas-grounding` (and `concept-mapping` for a question framed in conventional-computing terms) to
+   ground a subsystem in current code.
+3. **Propose 2–3 approaches** with their trade-offs and your recommendation, the composition rule of Step 2
+   applied to each.
+4. **Present the design** in sections sized to its complexity, checking each with the person before the next.
+5. **Write the spec** under `genesis/docs/superpowers/specs/` (or as a section of the canonical spec), with the
+   Step 4 frontmatter.
+6. **Self-review the written spec**: placeholders, contradictions, scope and ambiguity; fix them inline.
+7. **The person reviews the written spec**; revise until they approve it.
+8. **Hand off.** Named work becomes stations (Step 4), and `/plan <spec>` writes the plan.
 
 ## Step 4 — POST: land it auditable (no orphan, no dump)
 
