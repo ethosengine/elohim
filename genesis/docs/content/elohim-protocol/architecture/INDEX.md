@@ -96,6 +96,7 @@ The records-lifecycle spec rests on these substrate-defining architecture specs 
 | [`2026-05-11-tiered-quilt-stewardship-design.md`](./2026-05-11-tiered-quilt-stewardship-design.md) | Tiered cold-archive substrate |
 | [`2026-05-11-attestation-consolidation-design.md`](./2026-05-11-attestation-consolidation-design.md) | Attestation substrate (Content + content_type discriminator) |
 | [`2026-05-20-wave3-valueflows-hrea-interop-design.md`](./2026-05-20-wave3-valueflows-hrea-interop-design.md) | REA / ValueFlows / hREA bridge substrate |
+| [`2026-12-13-planning-ontology-on-the-valueflow-fabric.md`](./2026-12-13-planning-ontology-on-the-valueflow-fabric.md) | Planning terms (habit, station, backlog row, claim, fulfilment, verdict) as REA / ValueFlows records |
 | [`2026-05-23-multi-collective-collaboration-epr-design.md`](./2026-05-23-multi-collective-collaboration-epr-design.md) | Cross-collective EPR custody handoff |
 | [`2026-05-10-memory-lifecycle-design.md`](./2026-05-10-memory-lifecycle-design.md) | Memory lifecycle vocabulary (submerge ↔ surface; sibling to records-lifecycle) |
 | [`2026-04-18-experience-story-epr-design.md`](./2026-04-18-experience-story-epr-design.md) | Foundational EPR design (content_type discriminator pattern) |

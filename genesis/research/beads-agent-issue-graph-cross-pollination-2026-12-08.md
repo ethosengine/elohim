@@ -5,7 +5,7 @@ status: Minted (v3, 2026-12-08; three readings in one day; the steward ruled the
 version: 3
 date: 2026-12-08
 cites:
-  - "epr-rea-valueflow-fabric | the fabric design whose commitments (workflow is a projection, state is a fold, the container is an EPR) and whose class C ruling for Intent this note measures the plan stations against | sha256:1cec32527dbff6d7 | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
+  - "epr-rea-valueflow-fabric | the fabric design whose commitments (workflow is a projection, state is a fold, the container is an EPR) and whose class C ruling for Intent this note measures the plan stations against | sha256:daeaea269b8ba814 | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
   - "unattended-gate-carry-plan | the plan whose eleven stations, 39 commits and three projected versions are the measured case of drift in this note; read, not edited | sha256:3877a4fbc9be6a86 | path: genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md"
   - genesis/research/context-engineering-primary-sources-cross-pollination-2026-08-13.md
   - "agents-arrive-briefed-plan | the plan whose placement brief, gap G2 (task goal never reaches the per-prompt slot) and what-crosses-devices table the second reading measures one session against | sha256:26a1214a7c89914a | path: genesis/docs/superpowers/plans/2026-11-22-agents-arrive-briefed.md"

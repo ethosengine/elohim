@@ -13,7 +13,7 @@ cites:
   - genesis/data/timeline/backlog/agentic-harness-borrows-backlog.md
   - genesis/research/context-engineering-primary-sources-cross-pollination-2026-08-13.md
   - genesis/manifests/habits.yaml
-  - "epr-rea-valueflow-fabric | EPR-REA ValueFlow Fabric | sha256:c628cbc4948abb76 | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
+  - "epr-rea-valueflow-fabric | EPR-REA ValueFlow Fabric | sha256:daeaea269b8ba814 | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
   - elohim/epr-rea/src/model.rs
   - elohim/epr-rea/src/store.rs
   - elohim/eprfs/epr-cli/src/flow/walk.rs

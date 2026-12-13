@@ -215,25 +215,13 @@ unfulfilled commitment with a declared earn-path; the gauge is fulfillment ratio
 
 The table above was written when a gap-item stood for an intent and a /shift Objective for a
 commitment. Since then, stations, backlog rows and the valueflow verbs have replaced those homes.
-The current mapping of the planning surface onto this fabric is as follows; every row's home is
-an existing record, and nothing new is minted.
-
-| Planning term | Fabric concept | Home |
-|---|---|---|
-| Habit | `ProcessSpec`, the recipe a behaviour keeps | `<dir>/.epr-meta/<id>.habit.md`, projected to `genesis/manifests/habits.yaml` |
-| Station | a stage of that `ProcessSpec`, ordered by `After:` edges | `<dir>/.epr-meta/<id>.stations.md`; a plan holds only reference lines |
-| Backlog row, spec gap | `Intent`, with a stable head | `genesis/data/timeline/backlog/`, read by `epr flow backlog`; a closed row is kept with its outcome |
-| Claim | `Commitment` on a station, by a registered actor | flow ledger, `epr flow claim --on <habit>/<station>` |
-| Fulfilment | the produce event that discharges it, with a report CID | `epr flow fulfill` |
-| Review, acceptance | verdicts by another actor and an appointee | `epr flow note --kind verdict` |
-| Ruling, correction, observation | notes beside the work | `epr flow note` |
-
-Anything outside these homes is loose: a ticked box with no fulfilment, a plan line no stations
-file declares, a positional `<slug>#n` record, or a decision held only in prose or private memory.
-A harness's own plan (plan mode) is a draft until each item is placed in one of these homes.
-The 2026-12-13 planning-surface catch-up brings the existing corpus in. The skills
-`station-keeping` and `valueflow-authoring` teach the verbs. The memory loops keep the surface at
-stasis.
+The current mapping of the planning surface onto this fabric has one home:
+`genesis/docs/content/elohim-protocol/architecture/2026-12-13-planning-ontology-on-the-valueflow-fabric.md`.
+It gives each planning term its record, verb, writer and states as the code implements them, the
+lifecycle from placement to acceptance, what counts as loose, and where our words collide with
+ValueFlows (an `epr flow claim` is a VF Commitment, not a VF Claim). It corrects the short table
+that stood here on 2026-12-13: a station is a stage of its habit's `ProcessSpec` and its own
+`Intent`, not a Process; a verdict, ruling or mapping is a `cite` event, not a separate record kind.
 
 ## 6. P2P Design Gate output (summary)
 
