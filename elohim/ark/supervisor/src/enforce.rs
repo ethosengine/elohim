@@ -226,10 +226,10 @@ use std::{
 use ark_core::{
     berth::Berth,
     enforce::{
-        child_bound, classify_exit, decide_tier, event_count, fallback, outer_for, plan_writes,
-        planned_memory_max, read_back_matches, swap_knob_satisfied, unbounded, unexpressible,
-        Applied, BoundResource, Breach, CgroupKnob, ChildBound, Confinement, Drift, Enforcement,
-        KnobNote, KnobWrite, LeafEvents, NoLeaf, NotApplied, ResourceEnforcement,
+        child_bound, classify_exit, decide_tier, event_count, fallback, outer_for, peak_over_bound,
+        plan_writes, planned_memory_max, read_back_matches, swap_knob_satisfied, unbounded,
+        unexpressible, Applied, BoundResource, Breach, CgroupKnob, ChildBound, Confinement, Drift,
+        Enforcement, KnobNote, KnobWrite, LeafEvents, NoLeaf, NotApplied, ResourceEnforcement,
     },
     exit::ExitClass,
     limits::{BoundaryKind, CgroupState, LimitChain},
@@ -873,6 +873,19 @@ impl Enclosure {
         &self.enabled
     }
 
+    /// Whether this established enclosure bounds memory on a kernel with no `memory.peak` (before
+    /// 5.19), read from ark's own supervisor leaf: memory quota kills are then judged from the
+    /// counters alone. `false` when not established or memory is not enabled.
+    pub fn lacks_memory_peak(&self) -> bool {
+        match (&self.supervisor, &self.not_delegated) {
+            (Some(supervisor), None) if self.enabled.contains("memory") => self
+                .fs
+                .read(&Path::new(supervisor).join("memory.peak"))
+                .is_err(),
+            _ => false,
+        }
+    }
+
     /// Leaves of a previous ark of this berth that could not be removed and were kept.
     pub fn stale_left(&self) -> u32 {
         self.stale_left
@@ -1098,15 +1111,22 @@ impl BoundingDriver {
         let chain = elohim_device_runtime::limits::sense();
         let enclosure = Enclosure::sense(&chain, berth, lock);
         match enclosure.not_delegated() {
-            None => eprintln!(
-                "ark: children are bounded in leaves of ark's own cgroup ({})",
-                enclosure
-                    .enabled()
-                    .iter()
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            ),
+            None => {
+                eprintln!(
+                    "ark: children are bounded in leaves of ark's own cgroup ({})",
+                    enclosure
+                        .enabled()
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                );
+                if enclosure.lacks_memory_peak() {
+                    eprintln!(
+                        "ark: this kernel has no memory.peak: memory quota kills are judged from the counters alone"
+                    );
+                }
+            }
             Some(why) => eprintln!(
                 "ark: no leaf for children ({why:?}); a bound falls back to rlimit and nice"
             ),
@@ -1699,13 +1719,11 @@ impl Driver for BoundingDriver {
         let mut drift = Self::drift(&*fs, &leaf, &record.held, record.left_leaf);
         // The peak is the evidence of what the leaf held: above the planned memory.max, the bound
         // was exceeded while the child ran, whatever the knob reads now.
-        match (record.memory_limit, after.peak) {
-            (Some(limit), Some(peak)) if peak > limit => drift.push(Drift::PeakOverBound),
-            (Some(_), None) => eprintln!(
-                "ark: the leaf of {} has no readable memory.peak: whether it reached its memory bound is unknown",
-                record.name
-            ),
-            _ => {}
+        // A few pages past it beside a kill is the kernel's own overshoot, not drift.
+        if let (Some(limit), Some(peak)) = (record.memory_limit, after.peak) {
+            if peak_over_bound(limit, peak, self.page_bytes) {
+                drift.push(Drift::PeakOverBound);
+            }
         }
         if !drift.is_empty() {
             eprintln!(
@@ -2692,6 +2710,24 @@ mod tests {
     }
 
     #[test]
+    fn a_kernel_without_memory_peak_is_named_once_at_establishment() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let enclosure = established(&dir, data.path());
+        assert!(enclosure.enabled().contains("memory"));
+        // The fixture's supervisor leaf has no memory.peak, as on a kernel before 5.19.
+        assert!(enclosure.lacks_memory_peak());
+        let supervisor = enclosure.supervisor.clone().unwrap();
+        fs::write(dir.path().join(&supervisor).join("memory.peak"), "0\n").unwrap();
+        assert!(!enclosure.lacks_memory_peak());
+        drop(enclosure);
+        // Not established: nothing is said about the kernel.
+        let data = tempfile::tempdir().unwrap();
+        let refused = Enclosure::sense(&quiet_chain(), &berth(data.path()), None);
+        assert!(!refused.lacks_memory_peak());
+    }
+
+    #[test]
     fn a_peak_above_the_planned_bound_is_drift_even_when_the_knob_reads_as_written() {
         let dir = own(&format!("{}\n", std::process::id()));
         let data = tempfile::tempdir().unwrap();
@@ -2713,15 +2749,31 @@ mod tests {
         assert_eq!(breach.drift, vec![Drift::PeakOverBound]);
         assert_eq!(breach.memory_peak, Some(33 * MIB));
 
-        // At the bound is no drift, and no breach.
-        let started = driver
-            .start(&spec(Some(quota)), &berth(data.path()))
-            .unwrap();
-        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
-        let leaf = leaf_of(&dir, data.path(), 1);
-        fs::write(leaf.join("cgroup.procs"), "").unwrap();
-        fs::write(leaf.join("memory.peak"), (32 * MIB).to_string()).unwrap();
-        assert_eq!(driver.settle(started.pid, class).breach, None);
+        // At the bound, and up to 8 pages past it (the kernel's own overshoot), is no drift and
+        // no breach; one byte beyond that is drift.
+        let page = driver.page_bytes;
+        for (n, peak, drifted) in [
+            (1, 32 * MIB, false),
+            (2, 32 * MIB + 8 * page, false),
+            (3, 32 * MIB + 8 * page + 1, true),
+        ] {
+            let started = driver
+                .start(&spec(Some(quota.clone())), &berth(data.path()))
+                .unwrap();
+            let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+            let leaf = leaf_of(&dir, data.path(), n);
+            fs::write(leaf.join("cgroup.procs"), "").unwrap();
+            fs::write(leaf.join("memory.peak"), peak.to_string()).unwrap();
+            let drift = driver
+                .settle(started.pid, class)
+                .breach
+                .map(|breach| breach.drift);
+            assert_eq!(
+                drift,
+                drifted.then(|| vec![Drift::PeakOverBound]),
+                "peak {peak}"
+            );
+        }
     }
 
     #[test]
