@@ -807,6 +807,16 @@ impl Worker {
         Ok(Some(Event::Died { class }))
     }
 
+    /// A restart (a spawn that follows a witnessed death, whose incident is still open) the
+    /// raised stop flag cancels. A first start is not a restart and is left to the machine.
+    fn restart_cancelled_by_stop(&self) -> bool {
+        self.shutdown.load(Ordering::SeqCst)
+            && self
+                .incident
+                .as_ref()
+                .is_some_and(|incident| incident.is_open())
+    }
+
     /// The stop request a raised shutdown flag becomes, carrying the child's own signal.
     fn shutdown_event(&self) -> Option<Event> {
         self.shutdown
@@ -851,6 +861,16 @@ impl Worker {
         match action {
             Action::RecordIntent(action) => self.record_intent(action)?,
             Action::Spawn => {
+                // Once the ark's stop has been asked, a child that died is not started again.
+                // The restart was decided (and its intent written) before the stop, or the stop
+                // arrived during its backoff; either way the new child would only be stopped at
+                // once, and the stop would wait out its whole grace. The death stays witnessed;
+                // the incident it opened closes as stopped, as a stop's does.
+                if self.restart_cancelled_by_stop() {
+                    self.state = ChildState::Idle;
+                    self.close_incident(IncidentCloseKind::Stopped)?;
+                    return Ok(Flow::Exit);
+                }
                 // A refusal propagates: a child that never started is a supervision failure,
                 // not a death (see `spawn`).
                 let pid = self.spawn()?;
@@ -1211,11 +1231,9 @@ impl Worker {
 
     /// Waits out a backoff, waking early when a shutdown is requested.
     ///
-    /// Waking early does NOT cancel the spawn that follows. `step` emits `SleepThen` and
-    /// `Spawn` as one batch, so a shutdown raised during a backoff spawns the child once and
-    /// then stops it on the next poll — one short-lived child, correctly witnessed, rather than
-    /// a loop that silently drops an action the pure machine already decided. Cancelling a
-    /// batch mid-flight requires the machine to learn a cancellation event, which is S1 work.
+    /// `step` emits `SleepThen` and `Spawn` as one batch; waking early hands over to that
+    /// `Spawn`, which a raised stop flag cancels (`restart_cancelled_by_stop`), so a shutdown
+    /// raised during a backoff, or after the verdict and before it, starts no new child.
     fn sleep_then(&self, seconds: u64) {
         let deadline = deadline_after(Duration::from_secs(seconds));
         while Instant::now() < deadline {

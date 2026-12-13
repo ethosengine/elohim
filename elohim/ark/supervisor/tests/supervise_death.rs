@@ -1232,3 +1232,68 @@ fn a_driver_that_started_a_child_below_its_required_tier_is_a_refused_start() {
     );
     assert_eq!(entry.effective_tier, EffectiveTier::None);
 }
+
+/// AL 2: once ark's stop has been asked, a child that dies is not spawned again, and the stop
+/// takes no longer for it. The child dies; while its restart waits out its backoff, the stop is
+/// asked. Before this, the backoff woke early and the restart still spawned a second incarnation,
+/// which the stop then had to wait out with a fresh grace (here a stubborn one: the full grace).
+#[test]
+fn a_child_that_dies_as_the_stop_is_asked_is_not_spawned_again() {
+    let data_root = tempfile::tempdir().unwrap();
+    let marks = tempfile::tempdir().unwrap();
+    let (second, die) = (marks.path().join("second"), marks.path().join("die"));
+    let respawned = marks.path().join("respawned");
+    // The first incarnation dies when told; a second one would ignore the policy signal and
+    // hold the stop for its whole grace.
+    let script = format!(
+        "if [ -e '{second}' ]; then : > '{respawned}'; trap \"\" INT; echo booted; exec sleep 300; fi\n\
+         : > '{second}'; echo booted\n\
+         while [ ! -e '{die}' ]; do sleep 0.01; done; exit 3",
+        second = second.display(),
+        respawned = respawned.display(),
+        die = die.display(),
+    );
+    let manifest = RuntimeManifest {
+        processes: vec![child(
+            "dies",
+            &script,
+            vec![Probe::StdoutLine {
+                contains: "booted".to_string(),
+                patience_ms: 5_000,
+            }],
+            policy(3, 4_000),
+        )],
+        ..RuntimeManifest::default()
+    };
+    let berth = berth_for(&manifest, data_root.path().into(), &["dies"]);
+    let spool = reader(&berth, &manifest);
+    let supervisor = supervisor_for(&manifest, &berth);
+    let shutdown = supervisor.shutdown_flag();
+    let running = thread::spawn(move || supervisor.run());
+    wait_until("the child to become ready", Duration::from_secs(10), || {
+        ready_pid(&spool, "dies")
+    });
+    std::fs::write(&die, "").unwrap();
+    // The death is judged (its witness written) and its restart is waiting out the backoff.
+    wait_until("the death to be judged", Duration::from_secs(10), || {
+        (!decided(&spool, "dies").is_empty()).then_some(())
+    });
+    let requested = Instant::now();
+    shutdown.store(true, Ordering::SeqCst);
+    let outcome = running
+        .join()
+        .expect("the supervisor thread panicked")
+        .expect("the supervisor returned an error");
+    let elapsed = requested.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "the stop waited {elapsed:?}: a child dead as it was asked was spawned again"
+    );
+    assert!(!respawned.exists(), "no second incarnation was started");
+    assert_eq!(outcome.exit_code, 0, "a clean stop is not a failure");
+    assert_eq!(
+        decided(&spool, "dies").len(),
+        1,
+        "the death is still witnessed and judged"
+    );
+}
