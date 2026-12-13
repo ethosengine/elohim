@@ -583,9 +583,26 @@ pub enum Drift {
     LeftLeaf,
     /// The leaf no longer exists at settle.
     LeafGone,
-    /// The leaf's `memory.peak` is above its planned `memory.max`: the bound was exceeded while
-    /// the child ran, even if the knob reads as written at settle.
+    /// The leaf's `memory.peak` is above its planned `memory.max` by more than
+    /// [`PEAK_TOLERANCE_PAGES`] pages: the bound was exceeded while the child ran, even if the knob
+    /// reads as written at settle ([`peak_over_bound`]).
+    ///
+    /// The kernel itself charges past the limit for a task that is being killed and for
+    /// allocations that may not fail, so a small overshoot beside a quota kill is expected and is
+    /// not recorded.
     PeakOverBound,
+}
+
+/// The one tolerance, in pages, between a leaf's `memory.peak` and its planned `memory.max`, used
+/// in both directions: a kill is the bound's when the peak came within this many pages below the
+/// limit, and a peak is [`Drift::PeakOverBound`] only past this many pages above it. Eight pages
+/// is order 3, the allocation size above which the memory controller does not kill.
+pub const PEAK_TOLERANCE_PAGES: u64 = 8;
+
+/// Whether a leaf's `memory.peak` exceeded its planned `memory.max` by more than
+/// [`PEAK_TOLERANCE_PAGES`] pages of `page` bytes: the [`Drift::PeakOverBound`] rule.
+pub fn peak_over_bound(limit: u64, peak: u64, page: u64) -> bool {
+    peak > limit.saturating_add(page.saturating_mul(PEAK_TOLERANCE_PAGES))
 }
 
 impl Enforcement {
@@ -827,12 +844,11 @@ impl KillScope {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NotPromoted {
-    /// The leaf's `memory.peak` never came within one page of its planned `memory.max`: the leaf
-    /// never reached its declared bound, so the bound did not kill it (a lowered knob, say).
+    /// The leaf's `memory.peak` was read and never came within [`PEAK_TOLERANCE_PAGES`] pages of
+    /// its planned `memory.max`: the leaf never reached its declared bound, so the bound did not
+    /// kill it (a lowered knob, say). A peak that could not be read is no reason: the counters
+    /// alone then carry the kill.
     PeakBelowBound,
-    /// `memory.peak` does not exist on this kernel or could not be read: the peak is the evidence
-    /// that the bound was reached, and there is none.
-    PeakUnread,
 }
 
 /// Whose limit raised the out-of-memory kills a leaf counted.
@@ -858,6 +874,13 @@ pub enum OomBasis {
 }
 
 /// What a leaf's counters saw over one child's life.
+///
+/// A [`QuotaKill`] in `killed` rests on the counters: SIGKILL not sent by ark, a `memory.max`
+/// written and read back, the leaf's own out-of-memory count moved and a kill counted. Where
+/// `memory.peak` was read it is evidence too, and a peak short of the bound by more than
+/// [`PEAK_TOLERANCE_PAGES`] pages withholds the kill ([`NotPromoted::PeakBelowBound`]); where it
+/// could not be read (kernels before 5.19 have none), `memory_peak` is absent and the counters
+/// alone carry the kill.
 ///
 /// Under [`Confinement::Cooperative`] these counts show what happened in the leaf. They cannot
 /// prove the child stayed within its bound, and cannot be attributed to the child: any process of
@@ -889,7 +912,8 @@ pub struct Breach {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drift: Vec<Drift>,
     /// The leaf's `memory.peak` at settle, in bytes, where a memory bound was planned and the file
-    /// was read.
+    /// was read; absent when the peak was not available (no such file on this kernel, or
+    /// unreadable), which is never a zero.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_peak: Option<u64>,
     /// Why a kill the leaf's own limit raised is not a quota kill, when it is not.
@@ -931,9 +955,11 @@ impl Breach {
 ///   leaf with no cgroups below it, and a child that made cgroups inside its leaf could move it
 ///   from below (the weaker fallback);
 /// - processes in the leaf were out-of-memory killed (`oom_kill` or `oom_group_kill` moved);
-/// - the leaf's `memory.peak` came within one `page` of the planned limit: the peak is the
-///   evidence that the leaf reached its bound. A peak below that, or no `memory.peak` at all, keeps
-///   the counts with no `killed` and says why ([`Breach::not_promoted`]).
+/// - where the leaf's `memory.peak` was read, it came within [`PEAK_TOLERANCE_PAGES`] pages of
+///   `page` bytes below the planned limit. A read peak short of that keeps the counts with no
+///   `killed` and says why ([`Breach::not_promoted`]). Where no peak could be read (kernels before
+///   5.19 have no `memory.peak`), the rules above carry the kill alone and
+///   [`Breach::memory_peak`] is absent.
 ///
 /// Without a group kill (`memory.oom.group` off) the counters cannot say which process the killer
 /// chose: the kill is recorded as of a process of the leaf ([`KillScope::AProcessOfTheLeaf`]) and
@@ -987,10 +1013,15 @@ pub fn classify_exit(
     } else {
         KillScope::AProcessOfTheLeaf
     };
+    let tolerance = page.saturating_mul(PEAK_TOLERANCE_PAGES);
     let (killed, not_promoted) = match memory_limit {
         Some(limit) if sigkilled && !ark_killed && oom_cause == Some(OomCause::LeafBound) => {
-            match after.peak.map(|peak| peak.saturating_add(page) >= limit) {
-                Some(true) => (
+            match after.peak {
+                Some(peak) if peak.saturating_add(tolerance) < limit => {
+                    (None, Some(NotPromoted::PeakBelowBound))
+                }
+                // Within the tolerance, or no peak to read: the counters carry the kill.
+                _ => (
                     Some(QuotaKill {
                         resource: BoundResource::Memory,
                         limit,
@@ -999,8 +1030,6 @@ pub fn classify_exit(
                     }),
                     None,
                 ),
-                Some(false) => (None, Some(NotPromoted::PeakBelowBound)),
-                None => (None, Some(NotPromoted::PeakUnread)),
             }
         }
         _ => (None, None),
@@ -1584,7 +1613,7 @@ mod tests {
     }
 
     #[test]
-    fn a_memory_kill_is_promoted_only_when_the_peak_reached_the_bound() {
+    fn a_memory_kill_is_promoted_unless_a_read_peak_fell_short_of_the_bound() {
         const PAGE: u64 = 4096;
         let limit = 32 * MIB;
         let sigkill = ExitClass::Signaled {
@@ -1614,8 +1643,8 @@ mod tests {
             classify_exit(sigkill, &zero, after, Some(limit), &tier, false, PAGE)
         };
 
-        // At the bound, and within one page of it: the bound's kill.
-        for peak in [limit, limit - PAGE] {
+        // At the bound, and within the tolerance of 8 pages below it: the bound's kill.
+        for peak in [limit, limit - PAGE, limit - 8 * PAGE] {
             let (class, breach) = classify(&killed_at(Some(peak)));
             assert_eq!(class, ExitClass::OomKilled, "peak {peak}");
             let breach = breach.unwrap();
@@ -1624,32 +1653,44 @@ mod tests {
             assert_eq!(breach.not_promoted, None);
         }
 
-        // Never within a page of it: the counts stay, the kill is not the bound's, and why.
-        let (class, breach) = classify(&killed_at(Some(limit - 2 * PAGE)));
+        // Read, and short of the tolerance: the counts stay, the kill is not the bound's, and why.
+        let (class, breach) = classify(&killed_at(Some(limit - 9 * PAGE)));
         assert_eq!(class, sigkill);
         let breach = breach.unwrap();
         assert_eq!(breach.killed, None);
         assert_eq!(breach.oom_kills, 1);
         assert_eq!(breach.high_events, 2);
-        assert_eq!(breach.memory_peak, Some(limit - 2 * PAGE));
+        assert_eq!(breach.memory_peak, Some(limit - 9 * PAGE));
         assert_eq!(breach.not_promoted, Some(NotPromoted::PeakBelowBound));
 
-        // No memory.peak on this kernel: no evidence, so no promotion, and it says so.
+        // No memory.peak on this kernel (before 5.19): the counters alone carry the kill, and the
+        // breach says the peak was not available.
         let (class, breach) = classify(&killed_at(None));
-        assert_eq!(class, sigkill);
+        assert_eq!(class, ExitClass::OomKilled);
         let breach = breach.unwrap();
-        assert_eq!(breach.killed, None);
+        assert!(breach.killed.is_some());
         assert_eq!(breach.memory_peak, None);
-        assert_eq!(breach.not_promoted, Some(NotPromoted::PeakUnread));
+        assert_eq!(breach.not_promoted, None);
 
         // Not the leaf's own limit: nothing to promote, so no reason either.
         let outer = LeafEvents {
             oom: Some(0),
             local_oom: Some(0),
-            ..killed_at(Some(limit - 2 * PAGE))
+            ..killed_at(Some(limit - 9 * PAGE))
         };
         let (_, breach) = classify(&outer);
         assert_eq!(breach.unwrap().not_promoted, None);
+    }
+
+    #[test]
+    fn a_peak_is_over_its_bound_only_past_the_tolerance() {
+        const PAGE: u64 = 4096;
+        let limit = 32 * MIB;
+        assert!(!peak_over_bound(limit, limit - PAGE, PAGE));
+        assert!(!peak_over_bound(limit, limit, PAGE));
+        assert!(!peak_over_bound(limit, limit + 8 * PAGE, PAGE));
+        assert!(peak_over_bound(limit, limit + 8 * PAGE + 1, PAGE));
+        assert!(!peak_over_bound(u64::MAX, u64::MAX, PAGE));
     }
 
     #[test]
