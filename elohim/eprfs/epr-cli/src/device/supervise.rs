@@ -2175,9 +2175,14 @@ fn start_ark_in(
             stop_wait(longest_grace(head)),
         )? {
             Watched::Running => {
-                let start_ticks = proc_stat(pid)
-                    .map(|(_, ticks)| ticks)
-                    .ok_or_else(|| format!("ark pid {pid} vanished before it could be recorded"))?;
+                let start_ticks = match recordable_ticks(pid) {
+                    Ok(ticks) => ticks,
+                    Err(error) => {
+                        // An exited ark is this process's child: reap it, never leave a zombie.
+                        let _ = child.try_wait();
+                        return Err(error);
+                    }
+                };
                 let started = Started {
                     pid,
                     start_ticks,
@@ -2873,6 +2878,18 @@ fn proc_stat(pid: u32) -> Option<(char, u64)> {
         fields.first()?.chars().next()?,
         fields.get(19)?.parse().ok()?,
     ))
+}
+
+/// The start tick of a started ark that may be recorded: a pid that is gone, or that has exited
+/// and only waits to be reaped (state `Z`), is no running ark.
+fn recordable_ticks(pid: u32) -> Outcome<u64> {
+    match proc_stat(pid) {
+        Some(('Z', _)) => Err(format!("ark pid {pid} exited before it could be recorded")),
+        Some((_, ticks)) => Ok(ticks),
+        None => Err(format!(
+            "ark pid {pid} vanished before it could be recorded"
+        )),
+    }
 }
 
 /// The parent pid from `/proc/<pid>/stat`, for a process that is not a zombie.
@@ -4119,6 +4136,24 @@ mod tests {
         }
         assert_eq!(expired_watch_grant(&args[..5], |_| unreachable!()), None);
         assert_eq!(expired_watch_grant(&args[1..], |_| unreachable!()), None);
+    }
+
+    #[test]
+    fn a_zombie_is_not_recorded_as_a_started_ark() {
+        let mut child = Command::new("/bin/true").spawn().unwrap();
+        let pid = child.id();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while proc_stat(pid).map(|(state, _)| state) != Some('Z') {
+            assert!(Instant::now() < deadline, "pid {pid} never became a zombie");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let refused = recordable_ticks(pid);
+        child.wait().unwrap();
+        assert_eq!(
+            refused.unwrap_err(),
+            format!("ark pid {pid} exited before it could be recorded")
+        );
+        assert!(recordable_ticks(std::process::id()).is_ok());
     }
 
     #[test]
