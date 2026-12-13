@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: dataplane-convergence
-version: 2
+version: 3
 ---
 
 - **A4-declare-fanout** — retire the DECLARE_ONLY fan-out from the App pipeline; verifyProjectedHeads stays as the measurement
@@ -169,3 +169,9 @@ version: 2
 - **PP-T7.2** — The pointer heal rides the existing amber path with a `reason` label (`elohim_projection_heal_outcomes_total{outcome="pointer_from_head_record"}`); never writes `dht_anchor_hash`; never touches a row whose head is not the record's.
 
 - **PP-T7.3** — Receipt on the mesh: stage the two-pointer state with the household seed profile, run one sweep, both doorways return the same `blobHash`. Fleet confirm: the live probe.
+
+- **CF-T1** — **Task 1 deliverable: the final federation-deploy scenario runs un-tagged on the household mesh and its receipt proves organic convergence with both doorways serving the same head; the habit's DELTA cites the receipt.**
+
+- **CF-T2** — **Task 2 deliverable: two peers holding the same notarized head with drifted blob pointers converge on one pointer after a sweep, with no head move and no per-host write; the final scenario's served-versus-declared assertion holds on both doorways.**
+
+- **CF-T3** — **Task 3 deliverable: scenario 2 asserts propagation-not-upload as an executable step, and the assertion fails if the landing EPR reached `elohim.host` by a direct per-host upload.**
