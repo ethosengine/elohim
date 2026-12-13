@@ -5,6 +5,7 @@
 //! is the only ARK construction site for sidecar stores.
 
 pub mod admission;
+pub mod admission_words;
 pub mod berth;
 pub mod candidate;
 pub mod declaration;
@@ -60,6 +61,7 @@ mod boundary {
     /// `boundary_scan_covers_every_module` keeps this list honest as modules are added.
     const SOURCES: &[(&str, &str)] = &[
         ("admission.rs", include_str!("admission.rs")),
+        ("admission_words.rs", include_str!("admission_words.rs")),
         ("berth.rs", include_str!("berth.rs")),
         ("candidate.rs", include_str!("candidate.rs")),
         ("declaration.rs", include_str!("declaration.rs")),
