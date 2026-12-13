@@ -466,19 +466,40 @@ fn carried_hand(
     })();
     if !receipt::unit_wrote(data_root, &unit) {
         let now = running(data_root).ok().flatten().map(|started| started.pid);
-        let (outcome, reason) = carried_outcome(&result, before, now);
+        let (outcome, reason) = carried_outcome(&result, before, now, stop_sent());
         receipt::Row::new(trigger, None, opts.expect_head.clone())
             .record(data_root, outcome, reason, 0);
     }
     result
 }
 
-/// AA: what a carried `device supervise` that wrote no row of its own did, from its result
-/// and the ark pid before and after it.
+/// AH 1: whether this process sent ark a stop signal, as the supervise path reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StopSent {
+    /// Nothing was signalled.
+    Nothing,
+    /// A stop signal reached ark pid `pid`.
+    Signalled { pid: u32 },
+}
+
+/// The pid this process last sent a stop signal to; 0 for none.
+static SIGNALLED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// AH 1: what [`stop_ark`] sent in this process.
+fn stop_sent() -> StopSent {
+    match SIGNALLED.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => StopSent::Nothing,
+        pid => StopSent::Signalled { pid },
+    }
+}
+
+/// AA: what a carried `device supervise` that wrote no row of its own did, from its result,
+/// the ark pid before and after it, and whether it sent a stop (AH).
 fn carried_outcome(
     supervised: &Outcome<ExitCode>,
     before: Option<u32>,
     now: Option<u32>,
+    stop: StopSent,
 ) -> (&'static str, Option<String>) {
     match (supervised, now) {
         (Ok(_), Some(pid)) if before == Some(pid) => (
@@ -492,8 +513,27 @@ fn carried_outcome(
             "skipped",
             Some("the head declares no process; ark stopped".into()),
         ),
-        (Err(error), None) => ("failed", Some(error.clone())),
-        (Err(error), Some(_)) => ("refused", Some(error.clone())),
+        (Err(error), now) => {
+            // AH: refused means nothing was stopped and the ark this unit found still runs (or
+            // none ran); a stop sent, or a different ark running now, is failed and says which.
+            let mut said = Vec::new();
+            if let StopSent::Signalled { pid } = stop {
+                let state = if now == Some(pid) {
+                    "still runs"
+                } else {
+                    "is gone"
+                };
+                said.push(format!("ark pid {pid} was signalled and {state}"));
+            }
+            if let Some(other) = now.filter(|now| Some(*now) != before) {
+                said.push(format!("a different ark, pid {other}, runs now"));
+            }
+            if said.is_empty() {
+                ("refused", Some(error.clone()))
+            } else {
+                ("failed", Some(format!("{error}; {}", said.join("; "))))
+            }
+        }
     }
 }
 
@@ -3325,6 +3365,9 @@ fn stop_ark_by(
         if error.raw_os_error() != Some(libc::ESRCH) {
             return Err(format!("signalling ark pid {}: {error}", started.pid));
         }
+    } else {
+        // AH 1: the stop reached ark; a carried unit's final row says so.
+        SIGNALLED.store(started.pid, std::sync::atomic::Ordering::Relaxed);
     }
     // `wait` is at most MAX_STOP_GRACE + STOP_MARGIN, so the sum cannot overflow; checked anyway,
     // because a deadline no clock can hold must never panic the supervisor.
@@ -5194,16 +5237,60 @@ mod tests {
     /// AA step 4: the final row a carried `device supervise` writes when supervise wrote none.
     #[test]
     fn a_carried_supervise_says_how_it_ended() {
+        use StopSent::{Nothing, Signalled};
         let ok: Outcome<ExitCode> = Ok(ExitCode::SUCCESS);
         let err: Outcome<ExitCode> = Err("REFUSED: y".into());
-        assert_eq!(carried_outcome(&ok, Some(1), Some(2)), ("ready", None));
-        assert_eq!(carried_outcome(&ok, Some(1), Some(1)).0, "skipped");
-        assert_eq!(carried_outcome(&ok, Some(1), None).0, "skipped");
         assert_eq!(
-            carried_outcome(&err, Some(1), Some(1)),
+            carried_outcome(&ok, Some(1), Some(2), Nothing),
+            ("ready", None)
+        );
+        assert_eq!(carried_outcome(&ok, Some(1), Some(1), Nothing).0, "skipped");
+        assert_eq!(carried_outcome(&ok, Some(1), None, Nothing).0, "skipped");
+        // AH 2: an error with nothing stopped is refused, and only that.
+        assert_eq!(
+            carried_outcome(&err, Some(1), Some(1), Nothing),
             ("refused", Some("REFUSED: y".to_owned()))
         );
-        assert_eq!(carried_outcome(&err, Some(1), None).0, "failed");
+        // An error after a stop was sent is failed, naming the pid signalled and whether it
+        // still runs: here it does (the stop timed out).
+        assert_eq!(
+            carried_outcome(&err, Some(1), Some(1), Signalled { pid: 1 }),
+            (
+                "failed",
+                Some("REFUSED: y; ark pid 1 was signalled and still runs".to_owned())
+            )
+        );
+        assert_eq!(
+            carried_outcome(&err, Some(1), None, Signalled { pid: 1 }),
+            (
+                "failed",
+                Some("REFUSED: y; ark pid 1 was signalled and is gone".to_owned())
+            )
+        );
+        // A different ark running now is failed, naming it, whether or not this one signalled.
+        assert_eq!(
+            carried_outcome(&err, Some(1), Some(2), Nothing),
+            (
+                "failed",
+                Some("REFUSED: y; a different ark, pid 2, runs now".to_owned())
+            )
+        );
+        assert_eq!(
+            carried_outcome(&err, Some(1), Some(2), Signalled { pid: 1 }),
+            (
+                "failed",
+                Some(
+                    "REFUSED: y; ark pid 1 was signalled and is gone; a different ark, pid 2, \
+                     runs now"
+                        .to_owned()
+                )
+            )
+        );
+        // The failed row reads as degraded, the refused one as a note.
+        let mut row = receipt::Row::new("hand", None, None);
+        row.outcome = "failed".into();
+        row.reason = Some("x".into());
+        assert!(matches!(note_for(&row, None), RestartNote::Degraded { .. }));
     }
 
     /// Y step 1: the line refusing a carried restart whose head moved names both CIDs and the
