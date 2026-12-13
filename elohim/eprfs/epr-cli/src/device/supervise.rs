@@ -6632,12 +6632,16 @@ mod tests {
         .unwrap();
     }
 
-    /// AL 3, 6: an ark that outlives the old estimate and then exits is waited out, with a
-    /// still-waiting line naming its pid and the seconds so far; the new ark then starts and the
-    /// carried row reads `ready`. The manifest says `grace_ms: 0` (an estimate of 10 s), and the
-    /// stop is still waited out past it: a file a child can write never shortens the wait.
+    /// AL 3, 6, AP 2: an ark that outlives the old estimate and then exits is waited out, with a
+    /// still-waiting line naming its pid and the seconds so far, and the stop it sent is
+    /// returned. The manifest says `grace_ms: 0` (an estimate of 10 s), and the stop is still
+    /// waited out past it. This proves the wait only: the new ark's start and the row a carried
+    /// unit writes after it are the integration test
+    /// `a_hand_supervise_from_a_grandchild_of_ark_is_carried_and_a_new_ark_comes_up`, and the
+    /// bound production hands down is
+    /// `the_production_stop_waits_to_the_hard_bound_whatever_the_manifest_says`.
     #[test]
-    fn a_stop_past_its_estimate_is_waited_out_and_the_new_ark_starts() {
+    fn a_stop_past_its_estimate_is_waited_out_saying_so() {
         let fixture = fixture(&slow_stop_ark());
         let old = start_stand_in(&fixture);
         // After the start, as a child of the same uid could: ark keeps the grace it read.
@@ -6688,20 +6692,33 @@ mod tests {
                 start_ticks: old.start_ticks
             }])
         );
-        let new = start_stand_in(&fixture);
-        assert_ne!(new.pid, old.pid);
-        let ok: Outcome<ExitCode> = Ok(ExitCode::SUCCESS);
+    }
+
+    /// AP 1: the wait production hands down is [`STOP_BOUND`], whatever `manifest.json` says.
+    /// Beside a manifest of `grace_ms: 0` (an estimate of [`STOP_MARGIN`]), an ark that takes
+    /// [`SLOW_STOP_S`] s to go is waited out by [`stop_ark`] itself, the call every restart path
+    /// makes; a bound taken from that file would give up at the estimate.
+    #[test]
+    fn the_production_stop_waits_to_the_hard_bound_whatever_the_manifest_says() {
+        let fixture = fixture(&slow_stop_ark());
+        let old = start_stand_in(&fixture);
+        write_manifest_grace(&fixture, 0);
+        let mut stopped = StopRecord::default();
+        let result = stop_ark(&fixture.data_root, &old, &mut stopped);
+        if result.is_err() {
+            let _ = Command::new("kill")
+                .args(["-KILL", &old.pid.to_string()])
+                .status();
+        }
+        assert_eq!(result, Ok(()), "stop_ark gave up before its ark was gone");
+        assert!(!is_same_process(old.pid, old.start_ticks));
         assert_eq!(
-            carried_outcome(
-                &ok,
-                Some(old.pid),
-                Some(new.pid),
-                &stopped,
-                &is_same_process
-            ),
-            ("ready", None)
+            stopped,
+            StopRecord(vec![Signalled::Ark {
+                pid: old.pid,
+                start_ticks: old.start_ticks
+            }])
         );
-        stop_ark(&fixture.data_root, &new, &mut StopRecord::default()).unwrap();
     }
 
     /// AL 4, 6: at the hard bound (injected here, so the test takes seconds) the stop is
