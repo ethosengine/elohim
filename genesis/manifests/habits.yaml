@@ -1827,10 +1827,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-12: Declared, unwired. No runnable check exists yet: nothing senses the limit chain, `EffectiveTier` is fixed at `None`, and the share and availability are undeclared. The envelope-station sprint (S0 to S4) has opened; slice S1 (the sensed chain) is the first check and moves this to red. The a2o scenario is written and carries `@wip` until its steps are wired; `checks:` stay undeclared until S1 gives a check that can run (see `first_move`).
-    evidence-fingerprint: sha256:3ff5549748239a32
-    evidence-bytes: 458
-    evidence-entries: 1
+      DELTA 2026-12-12 (still unwired; parked topic `topic/envelope-device-limits` on dev c4f4c241c, unlanded): the sensed limit chain (`elohim/ark/core/src/limits.rs`, read once in `elohim/eprfs/device-runtime/src/limits.rs`), the declared share and availability (`epr device offer`, `elohim/ark/core/src/share.rs`), the admission answer (`elohim/ark/core/src/admission.rs`, `epr device admit`) and the cooperative cgroup bounding driver (`elohim/ark/core/src/enforce.rs`, `elohim/ark/supervisor/src/enforce.rs`) exist on that topic with their unit and fixture-cgroup tests, and the driver had a measured run under a delegated systemd user scope on a bare-metal device. The running supervisor does not yet construct the driver, no `checks:` are declared, and nothing of it is on dev.
+    evidence-fingerprint: sha256:d52bf3a46bce8f15
+    evidence-bytes: 1238
+    evidence-entries: 2
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then
