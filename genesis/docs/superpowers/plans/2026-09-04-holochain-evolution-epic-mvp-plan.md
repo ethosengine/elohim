@@ -83,7 +83,7 @@ cites:
   `ExportInput { cursor: Option<u32>, limit: u32 }` and
   `ExportPage { records: Vec<SignedActionHashed>, entries: Vec<Option<Entry>>, next_cursor: Option<u32>, digest: String }` — `records` are the agent's own chain actions of app entry types (`query(ChainQueryFilter::new().include_entries(true))`), ordered by `action_seq`, at most `limit` (cap 64); `digest` = hex sha256 over the concatenated action hashes of the WHOLE chain page-independent (compute once per call over all app records; Task 7 compares it to the carry receipt).
 
-- [ ] **Task 1 deliverable: `export_records` returns bounded, cursor-resumable pages of the agent's own signed actions with a chain digest, tested in sweettest, and is live on the mesh via a rung-5 coordinator-bundle release (cycle-time row recorded).**
+- [ ] **HE-T1** — **Task 1 deliverable: `export_records` returns bounded, cursor-resumable pages of the agent's own signed actions with a chain digest, tested in sweettest, and is live on the mesh via a rung-5 coordinator-bundle release (cycle-time row recorded).** (serves happ-lineage-migration)
 
 1. Write the failing sweettest (append to `happ_lineage_migration.rs`; it needs only v1):
 
@@ -177,7 +177,7 @@ pub fn export_records(input: ExportInput) -> ExternResult<ExportPage> {
    `sunsets-lineage`: same identity fields + `migration_commitment_cid`, `evidence:{convergence:[…],soak:[…],deliberation}`, `window:{sunsets_at}`. `revokes-commitment` gains optional `signatures` checked with the same rule when the target is a lineage commitment (the payload carries `target_action`).
    Quorum rule (MVP): `signatures` non-empty, unique agents, and every signature verifies over the UTF-8 bytes of `signing_payload_cid` via `verify_signature(agent, sig, signing_payload_cid.as_bytes().to_vec())`; k = `required_signatures` (default 1) — roster-chain verification against `roster_cid` is Task 2b in the epic ledger (needs the elohim-DNA bridge; MVP declares the 1-of-1 progenitor roster).
 
-- [ ] **Task 2 deliverable: `create_commitment` accepts a well-formed `migrates-lineage` and `sunsets-lineage` payload with ≥1 verified signature and refuses malformed ones with a named field; sweettest green; shipped to the mesh's mishpat cell by rung-5 coordinator hot-swap.**
+- [ ] **HE-T2** — **Task 2 deliverable: `create_commitment` accepts a well-formed `migrates-lineage` and `sunsets-lineage` payload with ≥1 verified signature and refuses malformed ones with a named field; sweettest green; shipped to the mesh's mishpat cell by rung-5 coordinator hot-swap.** (serves happ-lineage-migration)
 
 1. Failing sweettest (append to `mishpat.rs`; mirror the file's existing `create_commitment` test setup):
 
@@ -282,7 +282,7 @@ fn validate_sunsets_lineage(payload: &serde_json::Value) -> Result<(), String> {
 - Produces schema fields: `artifactClass: "happ-lineage"`; `roleBinding.migrateFrom` (`$ref dnaHash`), `roleBinding.lineage` (array of dnaHash, minItems 1, uniqueItems); `adoptionDiscipline.path: { commitmentCid: string (pattern `^uhCEk[A-Za-z0-9_-]{48}$`) }`; root `if artifactClass == "happ-lineage" then require roleBinding.migrateFrom + .lineage + adoptionDiscipline.path`.
 - Packager flags: `--migrate-from <dnaHash>` (repeatable `role=hash`), `--lineage <dnaHash,...>`, `--path-commitment <cid>`.
 
-- [ ] **Task 3 deliverable: a `happ-lineage` manifest validates against the schema only when it carries `migrateFrom`, `lineage` and `path.commitmentCid`; the packager emits it; unit test green.**
+- [ ] **HE-T3** — **Task 3 deliverable: a `happ-lineage` manifest validates against the schema only when it carries `migrateFrom`, `lineage` and `path.commitmentCid`; the packager emits it; unit test green.** (serves happ-lineage-migration)
 
 1. Failing unit test (append; the spec file already imports the packager's validate helper — reuse its pattern):
 
@@ -341,7 +341,7 @@ pub fn verify_path(manifest: &ReleaseManifest, installed: &InstalledReality, pat
 ```
 - Consumes: `ReleaseManifest.applies_to.roles[role].migrate_from: Option<String>`, `.lineage: Option<Vec<String>>`, `adoption_discipline.path: Option<PathRef { commitment_cid }>` (add these fields to the Rust manifest struct where `ReleaseManifest` is defined — grep `struct ReleaseManifest`; serde `rename_all = "camelCase"` already).
 
-- [ ] **Task 4 deliverable: `verify` accepts a `happ-lineage` release whose `migrateFrom` equals the installed hash and whose path evidence is `active` + unrevoked + quorum-met + same root, and refuses each failure with its named reason; `DnaLineageMismatch` unchanged for every other class; unit tests green.**
+- [ ] **HE-T4** — **Task 4 deliverable: `verify` accepts a `happ-lineage` release whose `migrateFrom` equals the installed hash and whose path evidence is `active` + unrevoked + quorum-met + same root, and refuses each failure with its named reason; `DnaLineageMismatch` unchanged for every other class; unit tests green.** (serves happ-lineage-migration)
 
 1. Failing tests (verify.rs `mod tests`; build fixtures with the module's existing `manifest_for(...)` / `installed_with(...)` helpers — read them first, do not invent new fixture builders):
 
@@ -452,7 +452,7 @@ pub fn verify_path(manifest: &ReleaseManifest, installed: &InstalledReality, pat
 **Interfaces:**
 - Produces: `pub async fn install_lineage(admin_ws: &AdminWebsocket, happ_path: &Path, lineage_app_id: &str, agent_key: AgentPubKey, lineage: &[DnaHash], role: &str) -> anyhow::Result<()>` — installs `happ_path` as `lineage_app_id` for `agent_key`, with `roles_settings` carrying `DnaModifiersOpt { properties: {"lineage": [...]} }` for `role`, enables it; idempotent (already-installed → Ok). `pub fn lineage_app_id(base: &str, dna_hash: &str) -> String` → `format!("{base}@{}", &dna_hash[5..17])`.
 
-- [ ] **Task 5 deliverable: `install_lineage` installs `elohim@<hash12>` beside `elohim` under the same agent key with the lineage property set, idempotently; verified against the household mesh with `list_apps` showing both apps for one key.**
+- [ ] **HE-T5** — **Task 5 deliverable: `install_lineage` installs `elohim@<hash12>` beside `elohim` under the same agent key with the lineage property set, idempotently; verified against the household mesh with `list_apps` showing both apps for one key.** (serves happ-lineage-migration)
 
 1. Test (ignored unless `MESH_ADMIN_URL` is set):
 
@@ -551,7 +551,7 @@ impl LineageRoles {
 ```
    `HcRegistryInputs` gains `pub lineage: Arc<LineageRoles>`; `connect_role`/`connect_role_forever` build `HcClientConfig { app_id: inputs.lineage.app_id_for(role), .. }`. `NodeRegistryApi` becomes `pub struct NodeRegistryApi { registry: Arc<HcClientRegistry> }` with `create_shard_assignment` doing `let client = self.registry.client("node_registry").ok_or(StorageError::Unavailable("node_registry client".into()))?;` — add `"node_registry"` to the registry's role set (`HcClientRegistry` gains `pub node_registry: RwLock<Option<Arc<HcClient>>>` and `SUPERVISED_ROLES` becomes 4).
 
-- [ ] **Task 6 deliverable: every `call_zome` for a role routes to the role's AUTHORING app id via `LineageRoles`; node-registry is registry-backed; with no window open the mesh behaves byte-for-byte as before (`just gate elohim-storage` green, Act I mesh subset green).**
+- [ ] **HE-T6** — **Task 6 deliverable: every `call_zome` for a role routes to the role's AUTHORING app id via `LineageRoles`; node-registry is registry-backed; with no window open the mesh behaves byte-for-byte as before (`just gate elohim-storage` green, Act I mesh subset green).** (serves happ-lineage-migration)
 
 1. Unit tests in `lineage_roles.rs`:
 
@@ -589,7 +589,7 @@ pub struct CarryReceipt { pub role: String, pub carried: u32, pub v1_count: u32,
 ```
    `apply`: (1) `sole_artifact(v, "happ-lineage")` → the v2 `.happ`; (2) for each role binding with `migrate_from`: `agent_key` = base app's key (from `app_info`), `lineage_app_id = happ_manager::lineage_app_id(&self.base_app_id, &binding.dna_hash)`; `install_lineage(...)`; (3) authorize + connect a client for the lineage app (`HcClient::connect(HcClientConfig { app_id: lineage_app_id, role: Some(role), .. })`) and read the v1 cell id from the base app's `app_info`; (4) loop `carry_from(CarryInput { v1_cell, cursor, limit: 32 })` on v2 until `next_cursor` is `None`, summing `carried`; (5) `self.lineage.open_window(role, &lineage_app_id)`; (6) receipt with `CarryReceipt`; refuse `ApplyFailed` with the zome error text on any failure, leaving the side app installed (never uninstall) and the window closed.
 
-- [ ] **Task 7 deliverable: applying a verified `happ-lineage` release on a mesh peer installs v2 beside v1 under the same key, carries every v1 record with a witness, flips the role to authoring-on-v2, and returns a `CarryReceipt` whose `carried == v1_count` and `digest == v1_digest`.**
+- [ ] **HE-T7** — **Task 7 deliverable: applying a verified `happ-lineage` release on a mesh peer installs v2 beside v1 under the same key, carries every v1 record with a witness, flips the role to authoring-on-v2, and returns a `CarryReceipt` whose `carried == v1_count` and `digest == v1_digest`.** (serves happ-lineage-migration)
 
 1. Unit test with the fake admin (mirror the `HappBundleVehicle` test): a manifest with `artifact_class: HappLineage` and no `migrate_from` on any role → `apply` returns `ApplyFailed` naming "no role declares migrateFrom"; and `handles()` contains only `HappLineage`.
 2. Implement the vehicle; register in `main.rs` right after `CoordinatorBundleVehicle`:
@@ -615,7 +615,7 @@ pub struct CarryReceipt { pub role: String, pub carried: u32, pub v1_count: u32,
 **Interfaces:**
 - Produces on each `HappRolePassport`: `pub lineage: Option<RoleLineageView { reading_app_id: String, authoring_app_id: String, reading_dna_hash: String, authoring_dna_hash: String, closed: bool }>` (present only while a window is open or after a sunset); `HappPassport` lists the base app AND every `elohim@…` app.
 
-- [ ] **Task 8 deliverable: `GET /version` on a dual-celled peer shows the role with both cells, which one authors, under one key; `GET /admin/adoption` names `path not notarized` / `quorum unmet` / `root mismatch` / `lineage mismatch` verbatim as the refusal reason strings the story quotes.**
+- [ ] **HE-T8** — **Task 8 deliverable: `GET /version` on a dual-celled peer shows the role with both cells, which one authors, under one key; `GET /admin/adoption` names `path not notarized` / `quorum unmet` / `root mismatch` / `lineage mismatch` verbatim as the refusal reason strings the story quotes.** (serves happ-lineage-migration)
 
 1. Add the schema field first (`runtime-version.schema.json`), then the Rust struct, then run `cargo test --test schema_contract` → PASS; `pnpm run schema:codegen:ts` (the Prettier oscillation memory applies).
 2. Map `RefusalReason::{PathNotNotarized, PathRevoked, QuorumUnmet, RootMismatch, DnaLineageMismatch}` to the snake/kebab strings the adoption report already emits for other reasons (grep how `coordinator_lineage_mismatch` is rendered) → `path_not_notarized`, `path_revoked`, `quorum_unmet`, `root_mismatch`, `dna_lineage_mismatch`; the a2o steps normalise underscores to spaces.
@@ -644,7 +644,7 @@ pub struct CarryReceipt { pub carried: u32, pub next_cursor: Option<u32>, pub v1
 ```
    Body: `call(CallTargetCell::OtherCell(input.v1_cell), "node_registry_coordinator", "export_records".into(), None, ExportInput { cursor: input.cursor, limit: input.limit.min(16) })` → for each record: if `record.action().author() == agent_info()?.agent_initial_pubkey` and the entry is present → `create_entry` natively with the SAME bytes (match on the entry type by `EntryType::App(def)` index → deserialize into the concrete struct → `create_entry(EntryTypes::X(x))`) and push `CarriedProof { action, signature, entry: None }`; else push `CarriedProof { action, signature, entry: Some(entry) }` (held-carry); then ONE `commit_witness(NotarizationWitness { lineage_dna_hash: <from properties.lineage[0]>, proofs })` for the page. The v1 cell must grant the call: v1's coordinator `init` creates an `Unrestricted` cap grant for `export_records` (add to v1's `init` in the unconditional section — hash-neutral) OR the vehicle issues a `grant_zome_call_capability` for the v2 cell's agent (same agent — an `Author`-assigned grant is implicit for same-agent calls in 0.7: verify in the probe; if not, add the grant in init).
 
-- [ ] **Task 9 deliverable: `carry_from` on v2 pulls one bounded page from v1 across cells, re-creates own records natively (same entry hash), held-carries others, commits one witness per page, and returns cursor + digest; sweettest drives it to the end and matches the export digest; CI archives `node-registry-v2.dna`.**
+- [ ] **HE-T9** — **Task 9 deliverable: `carry_from` on v2 pulls one bounded page from v1 across cells, re-creates own records natively (same entry hash), held-carries others, commits one witness per page, and returns cursor + digest; sweettest drives it to the end and matches the export digest; CI archives `node-registry-v2.dna`.** (serves happ-lineage-migration)
 
 1. Extend probe A: after the v1 record exists, call `carry_from` on `z2` with `v1_cell = old_cell.cell_id()`, `limit 16`; assert `carried == 1`, `next_cursor == None`, and `get_witnesses_for(v1_entry_hash)` returns one link; assert `v1_digest` equals `export_records(...).digest` from v1. Run → FAIL (fn missing).
 2. Implement `carry_from` (feature block, appended). `just build && just build-witness`; default hash unchanged (assert in the shell: `[ "$(hc dna hash node-registry.dna)" = uhC0kyvKwO2J5u3mf52tjASWe0ryhdpNYalrSeMGJODF3OpUxyeoH ]`).
@@ -661,7 +661,7 @@ pub struct CarryReceipt { pub carried: u32, pub next_cursor: Option<u32>, pub v1
 - Create: `genesis/a2o/steps/delivery/lineage-commitments.ts` (`notarizeMigration({from,to,releaseCid,revertUntil})`, `revoke(cid)`, `notarizeSunset(migrationCid)` — call mishpat `create_commitment` on matthew's conductor with the bootstrap steward's key via `@holochain/client` `AppWebsocket`, signing `signing_payload_cid` with `admin.sign`… (the harness holds the steward key: read how `release-ceremony.ts` signs delegations and reuse it))
 - Modify: `app/elohim-app/scripts/hc-mesh.sh` `prologue`/reset: converge every peer to baseline before and after a run — disable+uninstall any `elohim@*` side app, reset `LineageRoles` via `POST /admin/lineage/reset` (add that admin route in Task 6's registry: it only calls `LineageRoles::revert` for every role and disables side apps)
 
-- [ ] **Task 10 deliverable: `just test mesh @concern:happ-lineage-migration --name '^Station 1'` runs against a mesh where v1 is the baseline, the v2 candidate is minted from `node-registry-v2.happ`, and the harness can notarize/revoke commitments under the steward's key; the fixture converges the fleet to baseline before and after every run (rung 5's lesson, 8181d60a8).**
+- [ ] **HE-T10** — **Task 10 deliverable: `just test mesh @concern:happ-lineage-migration --name '^Station 1'` runs against a mesh where v1 is the baseline, the v2 candidate is minted from `node-registry-v2.happ`, and the harness can notarize/revoke commitments under the steward's key; the fixture converges the fleet to baseline before and after every run (rung 5's lesson, 8181d60a8).** (serves happ-lineage-migration)
 
 1. Write `lineage-candidate.ts` and `lineage-commitments.ts` with unit tests under `genesis/a2o/scripts/__tests__/` for the manifest shape (no mesh needed) — run `pnpm test:unit`.
 2. Add the `/admin/lineage/reset` route (storage, Task 6's file) and the fixture reset in `Before`/`AfterAll` of the steps file (Task 11).
@@ -685,7 +685,7 @@ pub struct CarryReceipt { pub carried: u32, pub next_cursor: Option<u32>, pub v1
   - S5: jessica's record readable on james's v2 via `get_witnesses_for` with `courier == james`; jessica's chain length unchanged.
   - S9/S10: harness commits forged witness / under-quorum commitment → the named refusals.
 
-- [ ] **Task 11 deliverable: Stations 1, 2, 3, 4, 5, 9, 10 pass on the household mesh in one run (`cucumber-stations-mvp-r<N>.{log,json}` under `genesis/a2o/reports/release-ceremony/<date>/`), the habit atom carries the receipt id, and the epic's §11.2 board flips those rows green.**
+- [ ] **HE-T11** — **Task 11 deliverable: Stations 1, 2, 3, 4, 5, 9, 10 pass on the household mesh in one run (`cucumber-stations-mvp-r<N>.{log,json}` under `genesis/a2o/reports/release-ceremony/<date>/`), the habit atom carries the receipt id, and the epic's §11.2 board flips those rows green.** (serves happ-lineage-migration)
 
 1. Skeleton: `pnpm generate:skeletons features/delivery/happ-lineage-migration.feature` → fill each step; run with the one-feature cucumber config trick from the rung-5 delta (`--config <empty> --name '^Station 1'`), one station at a time, red before green.
 2. After each green station: DELTA line in the habit atom + re-project + ledger line in the epic.
@@ -699,7 +699,7 @@ pub struct CarryReceipt { pub carried: u32, pub next_cursor: Option<u32>, pub v1
 - Create: `elohim/elohim-storage/src/services/lineage_bridge.rs` (a ticker on dual-celled peers: every `LINEAGE_SWEEP_SECS` (30) call v1 `export_records` from the reading cell with the last cursor, held-carry new records into v2 via `carry_from`, record `backward_carry: "unavailable"` when v1 lacks the witness type — detected by `v1 app_info` DNA hash ∉ any lineage with the witness)
 - Modify: passport (`lineage.backward_carry: "unavailable" | "available"`), main.rs (spawn the sweep when a window opens)
 
-- [ ] **Task 12 deliverable: a record jessica authors on v1 during the window is readable on james's v2 within one sweep interval, held with jessica's signature; the passport reports backward carry unavailable; Station 6 green.**
+- [ ] **HE-T12** — **Task 12 deliverable: a record jessica authors on v1 during the window is readable on james's v2 within one sweep interval, held with jessica's signature; the passport reports backward carry unavailable; Station 6 green.** (serves happ-lineage-migration)
 
 1. Unit test the cursor bookkeeping (pure fn `next_sweep(state, page) -> state`) then wire the ticker; measure on the mesh with Station 6.
 2. Commit as the Task 11 pattern.
@@ -711,7 +711,7 @@ pub struct CarryReceipt { pub carried: u32, pub next_cursor: Option<u32>, pub v1
 **Files:**
 - Modify: `HappLineageVehicle` — on a revert manifest (rung 5's re-election of the prior head) for a role with an open window: `self.lineage.revert(role)`; `admin.disable_app(lineage_app_id)`; never uninstall; re-author pending v2 records on v1 natively (`export_records` from the v2 cell → `create_entry` on v1 for own records; count `pending` for the rest) and report `pending` in the passport.
 
-- [ ] **Task 13 deliverable: revoking the migration commitment inside its horizon returns every peer to v1 authoring, leaves v2 cells disabled and intact, re-authors james's window-time v2 record on v1 with the same entry hash, reports the rest as pending; Station 7 green.**
+- [ ] **HE-T13** — **Task 13 deliverable: revoking the migration commitment inside its horizon returns every peer to v1 authoring, leaves v2 cells disabled and intact, re-authors james's window-time v2 record on v1 with the same entry hash, reports the rest as pending; Station 7 green.** (serves happ-lineage-migration)
 
 ---
 
@@ -722,7 +722,7 @@ pub struct CarryReceipt { pub carried: u32, pub next_cursor: Option<u32>, pub v1
 - Coordinator: `seal_close(v1_cell) -> (close_hash, open_hash)`: `close_chain_for(v2)` on v1 via cross-cell call, `open_chain_from((v1_hash, close_hash))` on v2, then `commit_witness` with the close proof and the `AuthorToClose` link.
 - Vehicle: on a `sunsets-lineage` commitment (Task 2) → `seal_close` per role, disable v1 cell, `LineageRoles::sunset(role)` (closed = true).
 
-- [ ] **Task 14 deliverable: after fleet convergence and a notarized sunset, every peer seals close→open in order, v1 stays readable, the harness's post-close write on v1 is accepted by the conductor but its carried proof is refused by v2 as "after close" on every peer, and a post-sunset revocation changes nothing; Station 8 green.**
+- [ ] **HE-T14** — **Task 14 deliverable: after fleet convergence and a notarized sunset, every peer seals close→open in order, v1 stays readable, the harness's post-close write on v1 is accepted by the conductor but its carried proof is refused by v2 as "after close" on every peer, and a post-sunset revocation changes nothing; Station 8 green.** (serves happ-lineage-migration)
 
 ---
 
@@ -730,7 +730,7 @@ pub struct CarryReceipt { pub carried: u32, pub next_cursor: Option<u32>, pub v1
 
 **Files:** `elohim/holochain-conductor` branch `elohim-0.7-lineage-spike` (fork): a validation host fn `must_get_record_from_lineage(dna_hash, action_hash)` that dereferences a locally-installed lineage cell's store; measured question: can a foreign lineage be made visible to validation at all? Report in the epic §9 as a dated delta; no merge to the fork's main until the epic decides B2 (spec §9 decision rule).
 
-- [ ] **Task 15 deliverable: a measured yes/no with the diff size, recorded in the epic §9 and §11.**
+- [ ] **HE-T15** — **Task 15 deliverable: a measured yes/no with the diff size, recorded in the epic §9 and §11.** (serves happ-lineage-migration)
 
 ---
 
@@ -745,7 +745,7 @@ The mesh run exposed five gaps none of the fifteen tasks named. Each is one gap 
 - Modify: `elohim/elohim-storage/src/services/release_adoption/verify.rs` (`verify_path`: after the count check, refuse `QuorumUnmet` with detail `signer <agent> is not on roster <cid>` when any counted signer ∉ roster members; an UNREADABLE roster is `Unreachable` → `conductor_unavailable`, never a pass)
 - Test: unit tests with an off-roster signer; a2o Station 10 arm 1 goes green on the mesh.
 
-- [ ] **Task 16 deliverable: a commitment signed by an agent that is not on the earned roster is refused `quorum_unmet` on every peer; Station 10 arm 1 green.**
+- [ ] **HE-T16** — **Task 16 deliverable: a commitment signed by an agent that is not on the earned roster is refused `quorum_unmet` on every peer; Station 10 arm 1 green.** (serves happ-lineage-migration)
 
 ### Task 17: `constitution_root` reaches the passport (Station 10, arm 2)
 
@@ -754,7 +754,7 @@ The mesh run exposed five gaps none of the fifteen tasks named. Each is one gap 
 - Modify: `elohim/elohim-storage/src/services/release_adoption/verify.rs:136-138` (`from_happ_passport` carries it, so `RootMismatch` can fire)
 - Test: unit test the properties decode; Station 10 arm 2 green.
 
-- [ ] **Task 17 deliverable: a path whose `constitution_root` differs from the installed role's is refused `root_mismatch`; Station 10 green.**
+- [ ] **HE-T17** — **Task 17 deliverable: a path whose `constitution_root` differs from the installed role's is refused `root_mismatch`; Station 10 green.** (serves happ-lineage-migration)
 
 ### Task 18: `export_held_records` — the held view a sweep can carry (Station 5; feeds Task 12)
 
@@ -763,7 +763,7 @@ The mesh run exposed five gaps none of the fifteen tasks named. Each is one gap 
 - Modify: `carry_from` (gated) accepts `source: Own | Held(agent)` and calls the matching v1 extern.
 - Test: sweettest — bob's v1 record held-carried into alice's v2 with `entry: Some`, one witness, `self_carried == 0`.
 
-- [ ] **Task 18 deliverable: a neighbour's v1 record is carried into v2 as a held-carry with the courier's witness; default DNA hash unchanged.**
+- [ ] **HE-T18** — **Task 18 deliverable: a neighbour's v1 record is carried into v2 as a held-carry with the courier's witness; default DNA hash unchanged.** (serves happ-lineage-migration)
 
 ### Task 19: path lifecycle from DHT truth (Station 7's revocation; trust boundary G4)
 
@@ -772,7 +772,7 @@ The mesh run exposed five gaps none of the fifteen tasks named. Each is one gap 
 - Modify: `elohim/holochain/dna/mishpat/zomes/mishpat/src/commitments.rs` (coordinator-only: `create_lineage_commitment` also authors the `active` state link when the validator accepted the quorum, so activation is DHT-visible; `revoke` authors `revoked`)
 - Test: Station 7 — a revocation authored on matthew is read as `path_revoked` on james within one sweep.
 
-- [ ] **Task 19 deliverable: a revoked path is refused `path_revoked` on every peer, not only the author's; Station 7's revocation half green.**
+- [ ] **HE-T19** — **Task 19 deliverable: a revoked path is refused `path_revoked` on every peer, not only the author's; Station 7's revocation half green.** (serves happ-lineage-migration)
 
 ### Task 20: carry idempotency (G5)
 
@@ -780,7 +780,7 @@ The mesh run exposed five gaps none of the fifteen tasks named. Each is one gap 
 - Modify: `elohim/holochain/dna/node-registry/zomes/node_registry_coordinator/src/lib.rs` (gated `carry_from`: before `create_entry`, `query` this chain for the entry hash; if present, count it as already carried and author no second witness for it)
 - Test: sweettest — a second `carry_from` at cursor 0 reports the same `carried`, `self_carried == 0`, and `get_witnesses_for` still returns exactly one link.
 
-- [ ] **Task 20 deliverable: a retried carry commits no duplicate entries or witnesses; the "one witness per carried entry" property holds under retry.**
+- [ ] **HE-T20** — **Task 20 deliverable: a retried carry commits no duplicate entries or witnesses; the "one witness per carried entry" property holds under retry.** (serves happ-lineage-migration)
 
 ---
 
@@ -794,7 +794,7 @@ The rehearsal measures with these open and says so in every receipt. They are in
 - Modify: `elohim/holochain/dna/mishpat/zomes/mishpat_integrity/src/lib.rs` (`commitment_action_requirements` gains the lineage arms: `migrates-lineage` / `sunsets-lineage` / lineage-targeting `revokes-commitment` require every signature in `signatures` to verify over `signing_payload_cid`, every signer ∈ the roster named by `roster_cid` — `must_get_entry` of that commitment, members read from its body — and `roster.constitution_root == payload.constitution_root`; a `declares-roster` arm whose author must be the progenitor named by the DNA's `LineageProperties` or a member of the previous roster (chain to the root))
 - Test: sweettest — an off-roster signer's lineage commitment is REJECTED by validation on a receiving peer, not only refused by the author's coordinator.
 
-- [ ] **Task 21 deliverable: a receiving peer's integrity validation rejects a lineage commitment whose signers are not on a roster that chains to the declared root; storage's `verify_path` roster check becomes a coherence check over a validated fact.**
+- [ ] **HE-T21** — **Task 21 deliverable: a receiving peer's integrity validation rejects a lineage commitment whose signers are not on a roster that chains to the declared root; storage's `verify_path` roster check becomes a coherence check over a validated fact.** (serves happ-lineage-migration)
 
 ### Task 22: G7 — state links authored only by their rightful author (mishpat integrity)
 
@@ -803,7 +803,7 @@ The rehearsal measures with these open and says so in every receipt. They are in
 - Modify: coordinator `create_commitment_state_link` (tag carries the revocation entry hash for `revoked`) — coordinator-only, rides the same crossing.
 - Test: sweettest — a stranger's `revoked|t` link on a lineage anchor is rejected; the honest revocation's link is accepted.
 
-- [ ] **Task 22 deliverable: no agent can revoke or activate a path it did not author or lawfully revoke; storage's lifecycle read becomes a verified fact.**
+- [ ] **HE-T22** — **Task 22 deliverable: no agent can revoke or activate a path it did not author or lawfully revoke; storage's lifecycle read becomes a verified fact.** (serves happ-lineage-migration)
 
 ### Task 23: G6 — the after-close fence reaches every courier (node-registry v2 integrity + coordinator)
 
@@ -812,7 +812,7 @@ The rehearsal measures with these open and says so in every receipt. They are in
 - Modify: integrity `refuse_carried_after_close`: a `CarriedProof` whose author has a `CloseChain` toward this DNA in the SAME batch (now guaranteed present after the seal) and whose `action_seq` is past it is refused — no chain walk needed for the cross-courier case.
 - Test: sweettest — jessica's post-close v1 write, carried by james (who never sealed), is refused by v2 as after-close.
 
-- [ ] **Task 23 deliverable: Station 8's "every peer" claim holds — a post-close v1 fact is refused by v2 regardless of which courier carries it.**
+- [ ] **HE-T23** — **Task 23 deliverable: Station 8's "every peer" claim holds — a post-close v1 fact is refused by v2 regardless of which courier carries it.** (serves happ-lineage-migration)
 
 ---
 
@@ -824,7 +824,7 @@ The rehearsal measures with these open and says so in every receipt. They are in
 - Modify: `elohim/holochain/dna/node-registry/zomes/node_registry_coordinator/src/lib.rs` (unconditional): `export_records` / `export_held_records` take an opaque `cursor` that carries `(position, chain_head_hash)`; the first page computes the digest and total ONCE and returns them with the cursor; later pages verify the head has not moved (else refuse `chain moved — restart at 0`) and walk only their window (`query` with a `sequence_range`); `entry_already_witnessed` batches the witness lookups per page. Storage's `fold_carry` and `next_sweep` already restart on a digest change — unchanged.
 - Test: sweettest — a 200-record chain exports in pages with one digest computation; a mid-walk write makes the next page refuse with the named reason.
 
-- [ ] **Task 24 deliverable: carrying N records costs O(N) record loads, not O(N²/64); default `node-registry.dna` hash unchanged.**
+- [ ] **HE-T24** — **Task 24 deliverable: carrying N records costs O(N) record loads, not O(N²/64); default `node-registry.dna` hash unchanged.** (serves happ-lineage-migration)
 
 ### Task 25: G9 — bounded after-close validation (rides the Tasks 21–23 crossing)
 
@@ -832,7 +832,7 @@ The rehearsal measures with these open and says so in every receipt. They are in
 - Modify: integrity `refuse_carried_after_close` (gated block): each witness carries `close_seq: Option<u32>` for its lineage; validation compares a carried proof's `action_seq` against the close named in the SAME witness (present after the seal per Task 23) and walks the carrier chain only when the witness predates the seal, bounded by `ChainFilter::until_hash` of the last witness.
 - Test: sweettest — validation cost per witness is constant after the seal (assert the walk length via a counter exposed in test builds).
 
-- [ ] **Task 25 deliverable: after-close validation is O(1) per witness once the close travels in the witness; hash-moving, lands with Tasks 21–23.**
+- [ ] **HE-T25** — **Task 25 deliverable: after-close validation is O(1) per witness once the close travels in the witness; hash-moving, lands with Tasks 21–23.** (serves happ-lineage-migration)
 
 ---
 
@@ -842,7 +842,7 @@ The rehearsal measures with these open and says so in every receipt. They are in
 - Modify: `elohim/holochain/dna/node-registry/zomes/node_registry_coordinator/src/lib.rs` (unconditional: `ExportPage` gains `type_names: Vec<String>` positional with `records` (`#[serde(default)]`); `carry_from` and `readopt_from` resolve the concrete `EntryTypes` variant by the carried NAME through this DNA's `zome_types.entries`, refusing a page whose name is unknown here with a named Guest error — the index is never trusted across DNAs).
 - Test: sweettest — a page whose `type_names` is deliberately permuted is refused; the honest page still carries; default hash unchanged.
 
-- [ ] **Task 26 deliverable: a carry or re-adoption between lineage ends can never re-create a record as the wrong type; the type travels by name.**
+- [ ] **HE-T26** — **Task 26 deliverable: a carry or re-adoption between lineage ends can never re-create a record as the wrong type; the type travels by name.** (serves happ-lineage-migration)
 
 ---
 
@@ -853,7 +853,7 @@ The rehearsal measures with these open and says so in every receipt. They are in
 - Modify: `elohim/elohim-storage/src/services/release_adoption/path_evidence.rs` (`fetch_sunset_evidence_for` reads the successors through the peer's own conductor instead of the author-scoped query; unreadable → `Unreachable`).
 - Test: mishpat sweettest — bob's peer finds alice's sunset for alice's migration; storage unit test for the read.
 
-- [ ] **Task 27 deliverable: a non-authoring peer discovers the sunset that names its migration; the sunset arm is live on the canary; Station 8 can seal there.**
+- [ ] **HE-T27** — **Task 27 deliverable: a non-authoring peer discovers the sunset that names its migration; the sunset arm is live on the canary; Station 8 can seal there.** (serves happ-lineage-migration)
 
 ---
 
@@ -863,7 +863,7 @@ The rehearsal measures with these open and says so in every receipt. They are in
 - Modify: `elohim/elohim-storage/src/services/release_adoption/carry.rs` (`CarryInput.resume: Option<ExportResume>` and `CarryReceipt.resume` mirrors of the zome's additive fields — read the zome's `ExportResume { head, digest, total, observed_head, cursor_seq }` and mirror byte-for-byte; `fold_carry` threads the page's `resume` into the next `CarryInput`; the named refusal `chain moved — restart at 0` restarts the walk at cursor 0 with no resume, exactly as a digest change does), `services/lineage_bridge.rs` (`AgentSweep` keeps the last `resume` per neighbour; `next_sweep` clears it on restart; the passport sweep view shows `scanned` so R1's metric is visible per neighbour).
 - Test: unit tests — the fold threads `resume`; a `chain moved` refusal restarts at 0; the sweep state round-trips `resume`; the `scanned` number reaches the view.
 
-- [ ] **Task 28 deliverable: on the mesh a multi-page carry's second and later pages report `scanned` ≪ the chain length (R1's metric), because the pin actually reaches the zome.**
+- [ ] **HE-T28** — **Task 28 deliverable: on the mesh a multi-page carry's second and later pages report `scanned` ≪ the chain length (R1's metric), because the pin actually reaches the zome.** (serves happ-lineage-migration)
 
 ---
 
@@ -874,7 +874,7 @@ The rehearsal measures with these open and says so in every receipt. They are in
 - Modify: storage `lineage_bridge.rs` sweep view carries `view` per neighbour (one field; the bridge seat owns it if it is mid-flight).
 - Test: sweettest still green (single conductor: network empty → local fallback, `view: local-only`); Station 6 on the mesh after a coordinator hot-swap: james's view of jessica reaches her real head.
 
-- [ ] **Task 29 deliverable: on the household mesh a courier's held view of a neighbour reaches the neighbour's real chain head (the ten-station receipt goes 10/10); the page names which view answered.**
+- [ ] **HE-T29** — **Task 29 deliverable: on the household mesh a courier's held view of a neighbour reaches the neighbour's real chain head (the ten-station receipt goes 10/10); the page names which view answered.** (serves happ-lineage-migration)
 
 ### Task 30: `hc-dbtool` — the operator seat can SEE a block and LIFT it (holochain 0.7 has no unblock)
 
@@ -885,7 +885,7 @@ The rehearsal measures with these open and says so in every receipt. They are in
 
 Why: holochain 0.7 `integrate_dht_ops_workflow` blocks the AUTHOR'S CELL from now to `Timestamp::max` when one op it authored is integrated as invalid (`CellBlockReason::InvalidOp`), the peer store then drops that agent's infos, gossip with it never starts, and 0.7 exposes no unblock (no admin call, no HDK host fn). Measured 2026-09-05 on the household mesh: in the node-registry space james had blocked jessica and matthew, jessica had blocked matthew, no round ever completed, every storage arc stayed null, no authorities existed, and the courier's held view could only read its own stale copy (Station 6 red across r30–r38). One rejected op per author is enough to partition a household forever; a household must be able to see the block, read the rejected op, and lift the block under its own governance.
 
-- [ ] **Task 30 deliverable: `hc-mesh.sh blocks james` lists the BlockSpan rows and the rejected node-registry ops that caused them; after `unblock` and a conductor restart, a node-registry gossip round completes and every peer's storage arc goes FULL on the household mesh (watcher receipt).**
+- [ ] **HE-T30** — **Task 30 deliverable: `hc-mesh.sh blocks james` lists the BlockSpan rows and the rejected node-registry ops that caused them; after `unblock` and a conductor restart, a node-registry gossip round completes and every peer's storage arc goes FULL on the household mesh (watcher receipt).** (serves happ-lineage-migration)
 
 ### Task 31: Station 8 closes a RUN-SCOPED cell, never the household's reusable v1
 
@@ -895,7 +895,7 @@ Why: holochain 0.7 `integrate_dht_ops_workflow` blocks the AUTHOR'S CELL from no
 
 Why (measured 2026-09-05): Station 8 closed matthew's and jessica's REAL node-registry v1 chains at 03:32:39Z; the next write on those chains — a `CapGrant` from a client's `authorizeSigningCredentials` — was integrated as invalid by every neighbour ("No more actions are allowed after a chain close"), which blocked the author's cell forever and partitioned the space (Task 30's proof). A close is a sealing act on a chain that is never authored on again; a re-runnable fixture that closes a reusable cell poisons the mesh for every later run.
 
-- [ ] **Task 31 deliverable: two consecutive ten-station runs on a fresh household mesh leave `hc-mesh.sh blocks` empty on all three peers, and a run against a peer with a closed base chain refuses by name at the pre-flight.**
+- [ ] **HE-T31** — **Task 31 deliverable: two consecutive ten-station runs on a fresh household mesh leave `hc-mesh.sh blocks` empty on all three peers, and a run against a peer with a closed base chain refuses by name at the pre-flight.** (serves happ-lineage-migration)
 
 ### Task 32: the post-close write fence in storage — nothing is written on a closed cell, CapGrants included, and a partitioned space is observable
 
@@ -906,7 +906,7 @@ Why (measured 2026-09-05): Station 8 closed matthew's and jessica's REAL node-re
 
 Why: the sunset ruling "routing, not a disable" (C14) is right for the app but the conductor still lets the author write on a closed chain (close is not self-enforcing, Probe A/B) and every neighbour punishes the first such write with a permanent block. Storage is the writer that restarts most often.
 
-- [ ] **Task 32 deliverable: on the household mesh a `storage-restart` after a sunset adds no action to the closed v1 chain, and a partitioned space is named in the passport within two probe samples.**
+- [ ] **HE-T32** — **Task 32 deliverable: on the household mesh a `storage-restart` after a sunset adds no action to the closed v1 chain, and a partitioned space is named in the passport within two probe samples.** (serves happ-lineage-migration)
 
 ### Task 33: the disposable crossing — the lineage vehicle can seal a RUN-SCOPED v1, never only the household's
 
@@ -919,7 +919,7 @@ Why: Task 31 (252ead282) removed every fixture-authored write after a close, but
 
 - Add to Station 8 on the disposable crossing the Then the story only narrates today: after the harness's post-close write, a neighbour's block list (`hc-mesh.sh blocks <neighbour>`) names the writer's cell with the warrant "No more actions are allowed after a chain close" — the permanent-block consequence measured, on a chain nobody needs again.
 
-- [ ] **Task 33 deliverable: a crossing can name its v1; Station 8 seals a run-scoped chain; two consecutive ten-station runs on a fresh household mesh leave every peer's block list empty.**
+- [ ] **HE-T33** — **Task 33 deliverable: a crossing can name its v1; Station 8 seals a run-scoped chain; two consecutive ten-station runs on a fresh household mesh leave every peer's block list empty.** (serves happ-lineage-migration)
 
 ---
 
