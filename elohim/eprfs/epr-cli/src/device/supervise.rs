@@ -3385,10 +3385,8 @@ mod tests {
     use crate::fork_test::park_child_before_exec;
 
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::fork_test::write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
         path
     }
 
@@ -3398,6 +3396,7 @@ mod tests {
     fn stand_in_scope(dir: &Path, body: &str) -> Scope {
         let systemd_run = dir.join("systemd-run");
         fs::copy("/bin/sh", &systemd_run).unwrap();
+        crate::fork_test::settle_exec(&systemd_run, &["-c", ":"]);
         Scope {
             systemd_run,
             args: vec!["-c".into(), body.into()],
@@ -3670,6 +3669,7 @@ mod tests {
         let bin = tempfile::tempdir().unwrap();
         let ark = bin.path().join("ark");
         fs::copy("/bin/sh", &ark).unwrap();
+        crate::fork_test::settle_exec(&ark, &["-c", ":"]);
         let root = tempfile::tempdir().unwrap();
         let data_root = root.path().join("device");
         fs::create_dir(&data_root).unwrap();
@@ -4226,7 +4226,6 @@ mod tests {
     /// leaves a mark), the declined plan leaves none.
     #[test]
     fn no_scope_runs_no_probe() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let runtime = dir.path().join("runtime");
         fs::create_dir_all(runtime.join("systemd")).unwrap();
@@ -4237,12 +4236,10 @@ mod tests {
         fs::write(linger.join("steward"), b"").unwrap();
         let mark = dir.path().join("probed");
         let systemd_run = dir.path().join("systemd-run");
-        fs::write(
+        crate::fork_test::write_executable(
             &systemd_run,
-            format!("#!/bin/sh\necho \"$@\" >> {}\n", mark.display()),
-        )
-        .unwrap();
-        fs::set_permissions(&systemd_run, fs::Permissions::from_mode(0o755)).unwrap();
+            &format!("#!/bin/sh\necho \"$@\" >> {}\n", mark.display()),
+        );
         let host = Host {
             runtime_dir: runtime,
             linger_dir: linger,

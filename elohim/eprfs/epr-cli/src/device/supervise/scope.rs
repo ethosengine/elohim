@@ -552,6 +552,7 @@ mod tests {
         }
         let bin = tempfile::tempdir().unwrap();
         fs::copy("/bin/true", bin.path().join("systemd-run")).unwrap();
+        crate::fork_test::settle_exec(&bin.path().join("systemd-run"), &[]);
         let host = Host {
             runtime_dir: runtime.path().to_owned(),
             linger_dir: linger.path().to_owned(),
@@ -801,13 +802,10 @@ mod tests {
         let mut fixture = fixture(true, true);
         let refusing = fixture.bin.path().join("refusing/systemd-run");
         fs::create_dir(refusing.parent().unwrap()).unwrap();
-        fs::write(
+        crate::fork_test::write_executable(
             &refusing,
             "#!/bin/sh\necho 'Failed to start transient scope unit: Access denied' >&2; exit 1\n",
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&refusing, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         fixture.host.systemd_run_paths = vec![refusing];
         let why = delegated_scope(&fixture.host, "d").unwrap_err();
         assert!(why.contains("refused a delegated scope"), "{why}");
@@ -821,9 +819,7 @@ mod tests {
         // never exits. (sleep would refuse `--user` as an error and exit at once.)
         let silent = fixture.bin.path().join("silent/systemd-run");
         fs::create_dir(silent.parent().unwrap()).unwrap();
-        fs::write(&silent, "#!/bin/sh\nkill -STOP $$\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&silent, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::fork_test::write_executable(&silent, "#!/bin/sh\nkill -STOP $$\n");
         fixture.host.systemd_run_paths = vec![silent];
         let started = Instant::now();
         let why = delegated_scope(&fixture.host, "d").unwrap_err();
@@ -832,11 +828,9 @@ mod tests {
     }
 
     fn stand_in(dir: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         fs::create_dir_all(dir).unwrap();
         let path = dir.join("systemd-run");
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::fork_test::write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
         path
     }
 
@@ -885,6 +879,7 @@ mod tests {
     fn exited_child(dir: &Path, name: &str, body: &str) -> (Child, PathBuf) {
         let path = dir.join(name);
         fs::copy("/bin/sh", &path).unwrap();
+        crate::fork_test::settle_exec(&path, &["-c", ":"]);
         let child = Command::new(&path).args(["-c", body]).spawn().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while !is_zombie(child.id()) {
@@ -913,6 +908,7 @@ mod tests {
         fs::write(&log, "Failed to start transient scope unit\n").unwrap();
         let ark = dir.path().join("ark");
         fs::copy("/bin/sh", &ark).unwrap();
+        crate::fork_test::settle_exec(&ark, &["-c", ":"]);
 
         let (mut child, systemd_run) = exited_child(dir.path(), "systemd-run", "exit 1");
         let watched = watch_start(&mut child, Some(&systemd_run), &ark, &log, 0, GRACE).unwrap();
@@ -943,9 +939,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("ark.log");
         let ark = dir.path().join("ark");
-        fs::write(&ark, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&ark, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::fork_test::write_executable(&ark, "#!/bin/sh\nexec sleep 30\n");
         let mut child = Command::new(&ark).spawn().unwrap();
         let pid = child.id();
         let refused = watch_start(&mut child, None, &ark, &log, 0, GRACE).unwrap_err();
@@ -973,8 +967,10 @@ mod tests {
         let log = dir.path().join("ark.log");
         let ark = dir.path().join("ark");
         fs::copy("/bin/sh", &ark).unwrap();
+        crate::fork_test::settle_exec(&ark, &["-c", ":"]);
         let systemd_run = dir.path().join("systemd-run");
         fs::copy("/bin/sh", &systemd_run).unwrap();
+        crate::fork_test::settle_exec(&systemd_run, &["-c", ":"]);
         let mut child = Command::new(&systemd_run)
             .args(["-c", "trap '' TERM; exec /bin/sleep 60"])
             .process_group(0)
@@ -1000,6 +996,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ark = dir.path().join("ark");
         fs::copy("/bin/sleep", &ark).unwrap();
+        crate::fork_test::settle_exec(&ark, &["0"]);
         let mut child = Command::new(&ark).arg("30").spawn().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while !runs_binary(child.id(), &ark) {

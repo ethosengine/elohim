@@ -212,6 +212,34 @@ pub(crate) fn settle_exec(path: &std::path::Path, probe: &[&str]) {
     }
 }
 
+/// Write `text` to `path` as an executable a test is about to run, past ETXTBSY (row 156) for
+/// files [`settle_exec`] cannot probe (a script whose body is the behaviour under test). The
+/// bytes are written by a separate `/bin/sh` child, so no write descriptor to the file's inode is
+/// ever open in this process for a sibling test thread's fork to inherit; the file is executable
+/// once that child exits.
+pub(crate) fn write_executable(path: &std::path::Path, text: &str) {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    let mut writer = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("spawn the script writer");
+    writer
+        .stdin
+        .take()
+        .expect("the writer's stdin")
+        .write_all(text.as_bytes())
+        .expect("hand the script to its writer");
+    let status = writer.wait().expect("wait for the script writer");
+    assert!(
+        status.success(),
+        "writing {} failed: {status}",
+        path.display()
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
