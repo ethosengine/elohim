@@ -132,6 +132,11 @@ struct Started {
     /// as not scoped.
     #[serde(default)]
     scoped: bool,
+    /// What `/proc/<pid>/exe` read once the pid was proven ark at its start: later proof
+    /// accepts exactly this (or it ` (deleted)`), whatever the ark path names by then. A record
+    /// written before the field existed proves by the ark path as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exe: Option<PathBuf>,
 }
 
 impl Started {
@@ -240,14 +245,11 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
             "--no-enforcement" => opts.decline.enforcement = true,
             "--no-scope" => opts.decline.scope = true,
             "--root" | "--data-root" => {
-                let value = iter
-                    .next()
-                    .ok_or_else(|| format!("{arg} needs a path"))?
-                    .into();
+                let value: &String = iter.next().ok_or_else(|| format!("{arg} needs a path"))?;
                 if arg == "--root" {
-                    opts.root = Some(value);
+                    opts.root = Some(value.into());
                 } else {
-                    opts.data_root = Some(value);
+                    opts.data_root = Some(data_root_arg(value));
                 }
             }
             "--help" | "-h" => {
@@ -324,6 +326,17 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         Some(opts.decline),
         "hand",
     )
+}
+
+/// `--data-root`, made absolute once at parse: canonical where it exists, else joined to the
+/// working directory.
+fn data_root_arg(value: &str) -> PathBuf {
+    let path = PathBuf::from(value);
+    fs::canonicalize(&path).unwrap_or_else(|_| {
+        std::env::current_dir()
+            .map(|here| here.join(&path))
+            .unwrap_or(path)
+    })
 }
 
 pub(super) fn usage() -> &'static str {
@@ -2275,6 +2288,7 @@ fn start_ark_in(
                     declined_enforcement: decline.enforcement,
                     declined_scope: decline.scope,
                     scoped: scope.is_some(),
+                    exe: proven_exe(pid),
                 };
                 write_atomic(
                     &data_root.join("supervise.json"),
@@ -2697,7 +2711,7 @@ fn read_record(data_root: &Path) -> Outcome<Option<Started>> {
 /// corrupted or stale record and a child's mistake, not a security boundary.
 fn is_this_ark(data_root: &Path, started: &Started) -> bool {
     use std::os::unix::ffi::OsStrExt;
-    if !scope::runs_binary(started.pid, &started.ark) {
+    if !runs_recorded_ark(started) {
         return false;
     }
     let Ok(cmdline) = fs::read(format!("/proc/{}/cmdline", started.pid)) else {
@@ -2726,6 +2740,36 @@ fn is_this_ark(data_root: &Path, started: &Started) -> bool {
                 && same(manifest, data_root.join("manifest.json"))
                 && same(berth, data_root.join("berth.json"))
     )
+}
+
+/// T: what `/proc/<pid>/exe` reads for a pid just proven ark, without a ` (deleted)` suffix.
+fn proven_exe(pid: u32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let exe = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    let bytes = exe.as_os_str().as_bytes();
+    Some(match bytes.strip_suffix(b" (deleted)") {
+        Some(stripped) => PathBuf::from(std::ffi::OsStr::from_bytes(stripped)),
+        None => exe,
+    })
+}
+
+/// T: the recorded pid runs the ark its start proved: exactly the exe read then (or it
+/// ` (deleted)`). An older record, with no exe, proves by the ark path as before, or by the
+/// raw recorded path.
+fn runs_recorded_ark(started: &Started) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(exe) = fs::read_link(format!("/proc/{}/exe", started.pid)) else {
+        return false;
+    };
+    let exe = exe.as_os_str().as_bytes();
+    let same = |want: &Path| {
+        let want = want.as_os_str().as_bytes();
+        exe == want || exe.strip_suffix(b" (deleted)") == Some(want)
+    };
+    match &started.exe {
+        Some(recorded) => same(recorded),
+        None => scope::runs_binary(started.pid, &started.ark) || same(&started.ark),
+    }
 }
 
 /// What `pid` runs, for a person: its exe and its arguments.
@@ -4545,6 +4589,60 @@ mod tests {
         }
     }
 
+    /// T: an ark started through a symlink is still this ark after the symlink is retargeted:
+    /// `running()` finds it and a stop ends it. The proof is what `/proc/<pid>/exe` read at start.
+    #[test]
+    fn an_ark_started_through_a_symlink_stays_this_ark_after_a_retarget() {
+        let fixture = fixture(RECORDING_ARK);
+        let links = tempfile::tempdir().unwrap();
+        let link = links.path().join("ark");
+        std::os::unix::fs::symlink(&fixture.ark, &link).unwrap();
+        let started = start_ark_in(
+            &mut Vec::new(),
+            &fixture.data_root,
+            &fixture.head,
+            &fixture.head_cid,
+            &link,
+            StartPlan {
+                scope: Err("declined by the test".to_owned()),
+                decline: Decline::default(),
+            },
+            false,
+        )
+        .unwrap();
+        let other = links.path().join("other");
+        fs::copy("/bin/true", &other).unwrap();
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let found = running(&fixture.data_root).unwrap();
+            assert_eq!(
+                found.map(|s| s.pid),
+                Some(started.pid),
+                "no longer this ark"
+            );
+        }));
+        if held.is_err() {
+            // Not this ark by the old rule: end the stand-in by its own pid, which this test
+            // started, then fail.
+            let _ = Command::new("kill").arg(started.pid.to_string()).status();
+            std::panic::resume_unwind(held.unwrap_err());
+        }
+        stop_and_see_gone(&fixture, &started, &own_cgroup(), false);
+    }
+
+    /// T: `--data-root` is absolute from parse on, a relative one resolved against the working
+    /// directory.
+    #[test]
+    fn a_relative_data_root_is_made_absolute_at_parse() {
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(data_root_arg("no-such-root/x"), here.join("no-such-root/x"));
+        let root = tempfile::tempdir().unwrap();
+        let canonical = fs::canonicalize(root.path()).unwrap();
+        assert_eq!(data_root_arg(&root.path().to_string_lossy()), canonical);
+        assert!(data_root_arg(".").is_absolute());
+    }
+
     #[test]
     fn a_zombie_is_not_recorded_as_a_started_ark() {
         let mut child = Command::new("/bin/true").spawn().unwrap();
@@ -4692,10 +4790,19 @@ mod tests {
         .unwrap();
         let elsewhere = fixture.data_root.join("other-ark");
         fs::copy("/bin/sh", &elsewhere).unwrap();
+        // T: the proof is the exe the start read, so a mislabelled record names another one
+        // there too (an older record without it proves by the ark path, as before).
         let mislabelled = Started {
-            ark: elsewhere,
+            ark: elsewhere.clone(),
+            exe: Some(elsewhere.clone()),
             ..started.clone()
         };
+        let older = Started {
+            ark: elsewhere,
+            exe: None,
+            ..started.clone()
+        };
+        assert!(!runs_recorded_ark(&older));
         let record = |started: &Started| {
             write_atomic(
                 &fixture.data_root.join("supervise.json"),
