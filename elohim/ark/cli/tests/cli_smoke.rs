@@ -698,7 +698,7 @@ fn task_run_admission_shadow_is_one_stderr_line_and_changes_nothing() {
     let admit_lines = |stderr: &str| -> Vec<String> {
         stderr
             .lines()
-            .filter(|line| line.starts_with("admit"))
+            .filter(|line| line.starts_with("ark task: admission"))
             .map(str::to_owned)
             .collect()
     };
@@ -723,7 +723,7 @@ fn task_run_admission_shadow_is_one_stderr_line_and_changes_nothing() {
     // The fixture holds no cgroup tree, so the chain is incomplete and the line says so.
     assert_eq!(
         lines[0],
-        "admit (shadow): own work would be admitted unsized: the run requests no memory, cpu or \
+        "ark task: admission (shadow): own work would be admitted unsized: the run requests no memory, cpu or \
          tasks; governing memory limit 8589934592 bytes (MemTotal: this device's own size; a \
          tighter limit may exist unseen), in use (MemTotal less MemAvailable) 4194304 bytes; \
          this decided nothing"
@@ -731,7 +731,7 @@ fn task_run_admission_shadow_is_one_stderr_line_and_changes_nothing() {
     // Everything else on stderr is what `off` printed.
     let rest: Vec<&str> = stderr
         .lines()
-        .filter(|line| !line.starts_with("admit"))
+        .filter(|line| !line.starts_with("ark task: admission"))
         .collect();
     assert_eq!(rest, off_stderr.lines().collect::<Vec<_>>());
 
@@ -742,7 +742,10 @@ fn task_run_admission_shadow_is_one_stderr_line_and_changes_nothing() {
     );
     assert_eq!(
         admit_lines(&stderr),
-        vec!["admit: GATE_ADMIT=on is no such setting yet (shadow or off); read as off"]
+        vec![
+            "ark task: admission (shadow): GATE_ADMIT=on is no such setting yet (shadow or off); \
+             read as off"
+        ]
     );
 
     // A fixture with nothing readable is said as not read, and still changes nothing.
@@ -761,7 +764,7 @@ fn task_run_admission_shadow_is_one_stderr_line_and_changes_nothing() {
     assert_eq!(
         admit_lines(&stderr),
         vec![
-            "admit (shadow): not read: neither the machine's size nor any enclosing limit could \
+            "ark task: admission (shadow): not read: neither the machine's size nor any enclosing limit could \
              be read"
         ]
     );
