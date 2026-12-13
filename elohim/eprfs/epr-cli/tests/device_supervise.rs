@@ -3226,6 +3226,68 @@ fn a_landing_restart_drops_an_earlier_decline_and_says_so() {
 /// `EPR_ARK_SCOPE=off` and `ARK_ENFORCEMENT=off` in its environment (a real process, never an
 /// in-process `set_var`) declines neither: the record carries no decline, and ark's own
 /// environment carries neither switch.
+/// W6: `supervise()` refuses a child of the running ark what only an outsider may ask. A declared
+/// child runs the real `epr device supervise --no-enforcement` once ark has recorded itself, and
+/// is refused in one line naming ark's pid; ark keeps running and its record is unchanged.
+#[test]
+fn a_child_of_ark_asking_supervise_for_a_decline_is_refused() {
+    let Some(fx) = fixture() else {
+        eprintln!(
+            "a_child_of_ark_asking_supervise_for_a_decline_is_refused: SKIPPED, no built ark \
+             (ARK_BIN unset)"
+        );
+        return;
+    };
+    let out = fx.base.join("child-asked.txt");
+    let child = format!(
+        "echo {READY} w; while [ ! -s '{record}' ]; do sleep 0.1; done; cd '{repo}'; \
+         '{epr}' device supervise --no-enforcement > '{out}.part' 2>&1; echo \"exit=$?\" >> \
+         '{out}.part'; mv '{out}.part' '{out}'; trap 'exit 0' INT TERM; while :; do sleep 1; done",
+        record = fx.data_root().join("supervise.json").display(),
+        repo = fx.repo.display(),
+        epr = env!("CARGO_BIN_EXE_epr"),
+        out = out.display(),
+    );
+    fx.ok(&[
+        "device",
+        "run",
+        "epr",
+        "--ready-line",
+        READY,
+        "--",
+        "-c",
+        &child,
+    ]);
+    fx.ok(&["device", "supervise"]);
+    let record = fs::read(fx.data_root().join("supervise.json")).unwrap();
+    let pid = serde_json::from_slice::<Value>(&record).unwrap()["pid"]
+        .as_u64()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !out.exists() {
+        assert!(Instant::now() < deadline, "the child never answered");
+        thread::sleep(Duration::from_millis(100));
+    }
+    let said = fs::read_to_string(&out).unwrap();
+    assert!(
+        said.contains(&format!(
+            "REFUSED: this runs under ark pid {pid}, and a child of ark may not ask for \
+             --no-enforcement; run it from outside ark"
+        )),
+        "{said}"
+    );
+    assert!(!said.contains("exit=0"), "{said}");
+    assert!(alive(pid), "ark pid {pid} was stopped");
+    assert_eq!(
+        fs::read(fx.data_root().join("supervise.json")).unwrap(),
+        record,
+        "the record moved"
+    );
+    assert!(fx
+        .ok(&["device", "supervise", "--stop"])
+        .contains("stopped"));
+}
+
 #[test]
 fn switches_in_supervises_environment_decline_nothing() {
     let Some(fx) = fixture() else {
