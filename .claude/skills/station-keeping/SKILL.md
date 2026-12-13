@@ -59,12 +59,21 @@ runs in. Never type a tick; the tick guard warns on a tick with no fulfilment be
   other words, a broken `**`, or a station from a `held/` plan with no requirement (§8). Fix the plans,
   rerun.
 - **A named line reads unplaced when anything follows its `(serves <habit>)`** (an older sprint plan's
-  `— <sha>, note` journal). Before adopting, move that text to an indented line directly below: it stays in
-  the plan and travels with the station as its declaring paragraph. The 2026-12-13 pilot found 27 such
-  lines in one plan; `epr flow context <plan>` lists them as unplaced.
+  `— <sha>, note` journal), and when it serves two habits. Before adopting, move the trailing text into
+  **its own paragraph**: a blank line, then the text indented under the item. It stays in the plan as the
+  station's story; it must not sit directly under the line, or `adopt` carries it into the declaration
+  and its wording digest (progress is not a declaration). A line serving two habits gets one habit from
+  its author (a proposal in the report), and a renamed line takes a name never declared in that habit.
+  `epr flow context <plan>` lists every unplaced line with its reason; rerun it after the edit.
 - **A line ticked before stations existed reads open once adopted**, because state now comes from the
-  ledger. Its old positional records reach the station only through a mapping (below); until then it
-  counts as unclaimed. Report these lines; do not retire them and do not fulfil them for another seat.
+  ledger; a mapping (below) brings its old records as history and changes no state. Report these lines;
+  do not retire them. Their re-verification is its own work: one seat claims each, re-checks it on
+  today's `dev`, and fulfils it with a report that keeps apart that it is a reconstruction, who delivered
+  it (commit and trailers) and what was re-checked, with "not fulfilled" a real outcome; another seat
+  reviews; acceptance is the steward's. Claim them in one pass when the scope lands, so the arrival
+  line does not offer finished work as next.
+- **Map after the stations files land**: a mapping's clause is checked against the declaration's path,
+  which adoption moves.
 - Commit the adoption, then `epr flow station adopt <plan> --seal --session <id> --root <main checkout>`:
   it clears the stale reading adoption would otherwise give standing claims, one ruling per claim, and
   lists accepted commitments for another session to clear.
