@@ -190,7 +190,7 @@
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
       "mode": "100644",
-      "sha256": "1fdd891f5cc4222daec5f20a6a0dcb4dfdfd82fbf9557c6ac86bb081d2f89a9f",
+      "sha256": "332cb0a95b806ab5cb7904bf0af17ec365d6ee40f73664ef9e3f92b1e73119a7",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grade.mjs": {
@@ -531,7 +531,14 @@
       "audited": [
         ".cargo/config.toml"
       ],
-      "cwdPolicy": "Every directory a gate's cargo or rustup runs in (the runner's slot preflight in the declared workspace, and each cwd a recipe contract names) is checked from that directory up to the checkout root: no configuration or toolchain file other than the audited root configuration, committed or on disk, and no symlinked .cargo directory.",
+      "workspaceConfigs": {
+        "elohim/elohim-storage": {
+          "mode": "100644",
+          "sha256": "3b71906f35188a753338f8770321c87af3b7ef1faacd8c9c1bc133d872a9cc37",
+          "site": "Storage dev profile limits debug information to line tables for the top crate"
+        }
+      },
+      "cwdPolicy": "Check each Cargo and rustup working directory up to the checkout root, including the runner's slot preflight. Only the audited root config and exact workspace config pinned for a bound recipe may appear in the commit or on disk. No symlinked .cargo directory.",
       "external": "Configuration and toolchain files above the checkout root and in CARGO_HOME are the trusted device's: digested with their resolved paths at the start and the end of a carried run (absence recorded), never compared with E. The closure evaluator's own cwd is held the same way across its key computation.",
       "environment": {
         "refusedPattern": "^(?:CARGO|CARGO_.*|RUSTC.*|RUSTDOC.*|RUSTFLAGS|RUSTUP_.*)$",
@@ -716,6 +723,43 @@
         "the registry is read over HTTPS with no redirects (network: a trusted-device assumption)",
         "git ls-files from PATH in the checkout root; the crate trees it compares are candidate data"
       ]
+    },
+    "genesis/orchestrator/gate-elohim-storage.sh": {
+      "mode": "100644",
+      "sha256": "ecc1a34b2fbd91ededcfdd0a95cdad9711841f30269dc9290051ad277471f424",
+      "binding": {
+        "file": "justfile",
+        "recipe": "_gate-elohim-storage",
+        "line": "bash genesis/orchestrator/gate-elohim-storage.sh",
+        "project": "elohim-storage",
+        "manifest": "elohim/holochain/build-manifest.json",
+        "kind": "root-just",
+        "dir": "elohim/elohim-storage",
+        "workspace": "elohim/elohim-storage"
+      },
+      "interpreter": "bash from the trusted device PATH, set -u, with a separate strict bash for migration hygiene",
+      "cwd": "Start at the checkout root and enter the storage workspace before running the six steps",
+      "cwds": ["elohim/elohim-storage"],
+      "cargoCwds": ["elohim/elohim-storage"],
+      "executes": ["genesis/orchestrator/gate-steps.sh", "scripts/ci/check-image-include-targets.py", "genesis/orchestrator/cargo-lint.mjs"],
+      "envRefused": ["CDPATH", "GLOBIGNORE", "BASHOPTS"],
+      "resolutions": [
+        "The manifest sets the custom RUSTFLAGS backend and CARGO_BUILD_JOBS=1. Cargo uses the pinned toolchain and the audited root and storage profiles.",
+        "gate-steps.sh runs all six argv arrays. The migration check uses trusted ls, sed, sort and uniq on candidate migration directories.",
+        "python3 -I -S runs the pinned include checker against candidate source and Dockerfile. Node runs cargo-lint.mjs twice, once with both p2p features."
+      ]
+    },
+    "scripts/ci/check-image-include-targets.py": {
+      "mode": "100644",
+      "sha256": "d21b4f88a221e6f197b2ceab075ff8ee360e1eec9377b156a5bf53c4c90382b4",
+      "interpreter": "python3 -I -S from the trusted device PATH",
+      "cwd": "From storage to the repository root resolved from __file__",
+      "cwds": ["elohim/elohim-storage", "."],
+      "cargoCwds": [],
+      "executes": [],
+      "imports": ["argparse", "os", "re", "sys"],
+      "envRefused": [],
+      "resolutions": ["Only standard library imports. Reads the storage Dockerfile and walks src for Rust includes as data."]
     },
     "genesis/orchestrator/gate-steward-node.sh": {
       "mode": "100644",
