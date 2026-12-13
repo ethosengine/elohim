@@ -210,19 +210,33 @@ fn enforcement_off_refuses_a_child_that_requires_a_tier() {
 
 /// The switch is ark's own: on every driver path (declined, and bounding with an unknown
 /// value in ark's environment, and bounding with the switch in the child's declared env) the
-/// child never sees it.
+/// child never sees it, scrubbed or not. Unscrubbed (`env_scrub: false`), the child inherits
+/// ark's own environment, so only the removal keeps the switch from it.
 #[test]
 fn no_child_sees_the_enforcement_switch_on_any_driver_path() {
-    let cases: [(&str, &[(&str, &str)], bool); 3] = [
-        ("declined", &[("ARK_ENFORCEMENT", "off")], false),
+    let cases: [(&str, &[(&str, &str)], bool, bool); 5] = [
+        ("declined", &[("ARK_ENFORCEMENT", "off")], false, true),
         (
             "bounding, unknown value",
             &[("ARK_ENFORCEMENT", "bogus")],
             false,
+            true,
         ),
-        ("bounding, declared by the child", &[], true),
+        (
+            "declined, unscrubbed: inherited from ark",
+            &[("ARK_ENFORCEMENT", "off")],
+            false,
+            false,
+        ),
+        (
+            "bounding, unscrubbed: inherited from ark",
+            &[("ARK_ENFORCEMENT", "bogus")],
+            false,
+            false,
+        ),
+        ("bounding, declared by the child", &[], true, true),
     ];
-    for (case, env, declared) in cases {
+    for (case, env, declared, scrub) in cases {
         let root = tempfile::tempdir().unwrap();
         let seen = root.path().join("seen");
         let mut manifest = manifest(Some(memory_quota()));
@@ -238,6 +252,7 @@ fn no_child_sees_the_enforcement_switch_on_any_driver_path() {
         if declared {
             manifest["processes"][0]["env"] = json!({"ARK_ENFORCEMENT": "off"});
         }
+        manifest["processes"][0]["env_scrub"] = json!(scrub);
         let ran = run(root.path(), &manifest, env);
         assert_eq!(ran.code, ENDED, "{case}: {}", ran.stderr);
         assert_eq!(

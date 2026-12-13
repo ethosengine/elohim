@@ -145,6 +145,7 @@ decisionPoints:
   - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: an_unknown_enforcement_setting_is_named_and_never_read_as_off, kind: integration}
   - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: enforcement_off_refuses_a_child_that_requires_a_tier, kind: integration}
   - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: no_child_sees_the_enforcement_switch_on_any_driver_path, kind: integration}
+  - {path: elohim/ark/supervisor/src/native.rs, testName: no_child_receives_the_enforcement_switch, kind: unit}
 - name: run_driver
   kind: verdict-fn
   sourceLocation: {file: src/main.rs, modulePath: ark}
