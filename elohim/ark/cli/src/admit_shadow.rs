@@ -49,6 +49,10 @@ pub(crate) const GATE_ADMIT: &str = "GATE_ADMIT";
 /// read as the gate's own `GATE_CARRY_ADMIT` line (`gate-grant.mjs`).
 pub(crate) const PREFIX: &str = "ark task: admission (shadow): ";
 
+/// Read only when `EPR_UNDER_TEST=1`: `1` makes the limit reader panic, for the test that shows
+/// a reader failure is said in one line and nothing else.
+const READER_PANICS_UNDER_TEST: &str = "ARK_ADMIT_READER_PANICS";
+
 /// What `GATE_ADMIT` asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Setting {
@@ -221,13 +225,43 @@ pub(crate) fn report(envelope: Option<&RuntimeEnvelope>) {
     }
 }
 
+/// The panic hook in place before [`SilentPanics::install`].
+type Hook = Box<dyn Fn(&panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
+
+/// While held, a panic prints nothing; dropping it puts back the hook that was in place, on every
+/// path out of the sensing call (it is dropped after `catch_unwind` returns, never mid-unwind).
+struct SilentPanics(Option<Hook>);
+
+impl SilentPanics {
+    fn install() -> Self {
+        let previous = panic::take_hook();
+        panic::set_hook(Box::new(|_| {}));
+        Self(Some(previous))
+    }
+}
+
+impl Drop for SilentPanics {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.take() {
+            panic::set_hook(previous);
+        }
+    }
+}
+
 /// The limit chain and what is in use, or why they could not be read.
 fn sensed() -> Result<(LimitChain, Usage), &'static str> {
-    let fixture: Option<OsString> = (std::env::var_os("EPR_UNDER_TEST").as_deref()
-        == Some(OsStr::new("1")))
-    .then(|| std::env::var_os("EPR_HOST_ROOT"))
-    .flatten();
+    let under_test = std::env::var_os("EPR_UNDER_TEST").as_deref() == Some(OsStr::new("1"));
+    let fixture: Option<OsString> = under_test
+        .then(|| std::env::var_os("EPR_HOST_ROOT"))
+        .flatten();
+    // Under test only: make the reader panic, so a test can see what a panic in it prints.
+    let reader_panics = under_test
+        && std::env::var_os(READER_PANICS_UNDER_TEST).as_deref() == Some(OsStr::new("1"));
     let read = || {
+        assert!(
+            !reader_panics,
+            "{READER_PANICS_UNDER_TEST} asked the reader to fail"
+        );
         let parallelism = match &fixture {
             Some(_) => None,
             None => std::thread::available_parallelism()
@@ -247,9 +281,15 @@ fn sensed() -> Result<(LimitChain, Usage), &'static str> {
         let device = elohim_device_runtime::limits::sense_use_with(&probe, &chain);
         (chain, device)
     };
-    // The reader returns unknowns rather than failing; a panic in it must still change nothing.
-    let (chain, device) =
-        panic::catch_unwind(AssertUnwindSafe(read)).map_err(|_| "the limit reader failed")?;
+    // The reader returns unknowns rather than failing; a panic in it must still change nothing,
+    // and print nothing but the one not-read line. The hook is process-wide; it is swapped here
+    // only because both callers (task.rs and task_native.rs) reach this point before they start
+    // any thread, so no other panic can land in the window.
+    let (chain, device) = {
+        let _silent = SilentPanics::install();
+        panic::catch_unwind(AssertUnwindSafe(read))
+    }
+    .map_err(|_| "the limit reader failed")?;
     if chain.hard.memory_bytes.is_none()
         && chain.hard.cores.is_none()
         && chain.boundaries.is_empty()

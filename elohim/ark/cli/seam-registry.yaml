@@ -90,7 +90,7 @@ decisionPoints:
   - {id: C1, status: answered, justification: 'Shadow decides nothing on either path: exit, stdout and status lines match off, and stderr is off''s plus one line (scripted: cli_smoke.rs task_run_admission_shadow_is_one_stderr_line_and_changes_nothing; native: native_task.rs native_admission_shadow_is_one_stderr_line_and_changes_nothing).'}
   - {id: C2, status: n-a, justification: 'No head or record moves.'}
   - {id: C3, status: answered, justification: 'Every value of the setting has one answer; an unknown one is named and read as off.'}
-  - {id: C4, status: answered, justification: 'Unknown limits and use are said as unknown, never zero; an unreadable machine prints not read and changes nothing.'}
+  - {id: C4, status: answered, justification: 'Unknown limits and use are said as unknown, never zero; an unreadable machine, or a reader that panics, prints one not-read line and changes nothing (the panic message is silenced only around the sensing call, before any thread exists).'}
   - {id: C5, status: answered, justification: 'Origin StewardsOwn comes from carried_here accepting only an OwnEnvelope grant, never from the setting or the environment.'}
   - {id: C6a, status: answered, justification: 'One bounded read of the limit chain and use per run, only under shadow; off reads nothing.'}
   - {id: C6b, status: n-a, justification: 'No retry; nothing is written.'}
@@ -106,6 +106,7 @@ decisionPoints:
   - {path: elohim/ark/cli/src/admit_shadow.rs, testName: unset_and_off_do_nothing_shadow_reads_and_anything_else_is_said_and_read_as_off, kind: unit}
   - {path: elohim/ark/cli/tests/cli_smoke.rs, testName: task_run_admission_shadow_is_one_stderr_line_and_changes_nothing, kind: integration}
   - {path: elohim/ark/cli/tests/native_task.rs, testName: native_admission_shadow_is_one_stderr_line_and_changes_nothing, kind: integration}
+  - {path: elohim/ark/cli/tests/cli_smoke.rs, testName: task_run_admission_shadow_says_a_reader_panic_in_one_line, kind: integration}
 - name: admit_shadow::line
   kind: verdict-fn
   sourceLocation: {file: src/admit_shadow.rs, modulePath: ark::admit_shadow}
