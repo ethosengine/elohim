@@ -1322,8 +1322,17 @@ fn read_bootstrap_flows(
         ));
         return Ok(None);
     }
-    let text = match crate::flow::ledger_view::local_text(root) {
-        Ok(Some(text)) => text,
+    // Local records only, read line by line and stopped at the budget: the physical ledger is never
+    // decoded whole first (confirm review of the Phase B fixes).
+    let budget = contract.limit_usize("habit_register_bytes") as u64;
+    let text = match crate::flow::ledger_view::local_text_within(root, budget) {
+        Ok(Some(crate::flow::ledger_view::Bounded::Within(text))) => text,
+        Ok(Some(crate::flow::ledger_view::Bounded::Over)) => {
+            omissions.push(format!(
+                "{FLOWS_REL} exceeds its declared budget; omitted from projection inputs"
+            ));
+            return Ok(None);
+        }
         Ok(None) => {
             omissions.push(format!(
                 "{FLOWS_REL} is absent; omitted from projection inputs"

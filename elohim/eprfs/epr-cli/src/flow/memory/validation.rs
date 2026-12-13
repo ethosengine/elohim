@@ -29,9 +29,6 @@ const MAX_NESTING: usize = 8;
 const MAX_BYTES: usize = 262144;
 /// The local read budget of one native sidecar, in bytes (32 MiB).
 const LOCAL_READ_BUDGET: u64 = 33554432;
-/// The physical ceiling of the flow ledger, local records and transport together (128 MiB): a file
-/// over it is refused before any of it is read, so the local count never reads an unbounded file.
-const FLOWS_READ_CEILING: u64 = 4 * LOCAL_READ_BUDGET;
 /// The flow ledger, relative to the repository root.
 const FLOWS_LOG: &str = ".eprfs/status/flows.jsonl";
 const MAX_FILES: usize = 32;
@@ -688,19 +685,19 @@ impl Reader {
     /// The local and transport bytes of the flow ledger, refused when the local bytes exceed the
     /// budget (see [`Self::flows_budget`]).
     pub fn check_flows_budget(&self) -> FlowResult<(u64, u64)> {
-        let full = self.path(FLOWS_LOG)?;
-        if std::fs::metadata(&full).map_or(0, |m| m.len()) > FLOWS_READ_CEILING {
-            return Err(refused(
-                "native flow sidecar exceeds its 128MiB read ceiling, before its local records \
-                 are counted",
-            ));
+        self.path(FLOWS_LOG)?;
+        // The budget is on local bytes, read line by line and stopped at the budget; transport
+        // bytes are reported apart and never refuse (confirm review of the Phase B fixes).
+        match crate::flow::ledger_view::local_text_within(&self.root, LOCAL_READ_BUDGET)? {
+            None => Ok((0, 0)),
+            Some(crate::flow::ledger_view::Bounded::Within(text)) => {
+                Ok((text.local_bytes(), text.transport_bytes))
+            }
+            Some(crate::flow::ledger_view::Bounded::Over) => Err(refused(
+                "native flow sidecar exceeds its 32MiB local read budget (local records only; \
+                 transport bytes are not counted)",
+            )),
         }
-        let (local, transport) = crate::flow::ledger_view::local_text(&self.root)?
-            .map_or((0, 0), |text| (text.local_bytes(), text.transport_bytes));
-        if local > LOCAL_READ_BUDGET {
-            return Err(refused("local flow ledger exceeds 32MiB local read budget"));
-        }
-        Ok((local, transport))
     }
 
     pub fn records(&mut self) -> FlowResult<&[(Cid, FlowRecord)]> {

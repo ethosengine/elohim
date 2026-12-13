@@ -70,6 +70,7 @@ mod serves;
 mod shape;
 mod steward_scope;
 mod tier;
+mod transport_store;
 
 pub use admission::{roster_rows_from_file, Admission};
 pub use allow::{
@@ -155,3 +156,4 @@ pub use tier::{
     TierRequest, FRAME_DEADLINE, MAX_ANSWER_FRAME_BYTES, MAX_CONCURRENT_STREAMS,
     MAX_IN_FLIGHT_STREAMS, MAX_REQUEST_FRAME_BYTES, MAX_UNADMITTED_IN_FLIGHT_STREAMS, TIER_ALPN,
 };
+pub use transport_store::open_transport_store;

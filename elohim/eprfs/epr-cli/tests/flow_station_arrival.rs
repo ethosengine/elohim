@@ -189,7 +189,7 @@ fn the_headline_pass_writes_the_rows_keyed_by_claimant_session() {
     let headline = fx.text(&["flow", "report", "--headline"]);
     assert!(!headline.contains("stations as of"), "{headline}");
     let pass = fx.pass();
-    assert_eq!(pass["version"], "stations-arrival@1");
+    assert_eq!(pass["version"], "stations-arrival@2");
     let at = pass["at"].as_u64().unwrap();
     assert!(at >= before && at <= now(), "{pass}");
     let rows = pass["sessions"][SESSION].as_array().unwrap();
@@ -367,4 +367,115 @@ fn held_and_out_of_scope_stations_are_neither_next_nor_counted() {
         shown.contains("unclaimed under active habits (in-flight): 3 (2 held or out of scope, not counted); next: in-flight/A"),
         "{shown}"
     );
+}
+
+// --- crossed records annotate and never suppress (integrator decision A) -------------------------
+
+const SIBLING: &str = "did:key:z6MkSiblingOneForTheArrivalFixture";
+
+fn reading(
+    address: &str,
+    claimed: bool,
+    line: &str,
+) -> elohim_epr_cli::flow::station_crossing::CrossedReading {
+    elohim_epr_cli::flow::station_crossing::CrossedReading {
+        address: address.into(),
+        device: SIBLING.into(),
+        lines: vec![line.into()],
+        claimed,
+        bound: true,
+        store: "bafy-sibling-store".into(),
+    }
+}
+
+/// The arrival lines a pass renders when every crossed claim it recorded still holds: the case
+/// where an annotation is shown, which must still leave the count and `next` alone.
+fn rendered(pass: &elohim_epr_cli::flow::arrival::Pass) -> String {
+    use elohim_epr_cli::flow::arrival::{render_with, Generation};
+    render_with(
+        Some(Ok(serde_json::to_vec(pass).unwrap())),
+        SESSION,
+        &Generation::Live(SESSION.into()),
+        pass.at,
+        &|_| true,
+    )
+    .join("\n")
+}
+
+fn unclaimed_line(text: &str) -> String {
+    text.lines()
+        .find(|line| line.contains("unclaimed under active habits"))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Codex's confirm review, scenario 1: a sender's standing claim on the next station, then a
+/// second sender admitted later whose already-folded branch reveals a fork. Before, during and
+/// after, the local count and `next` are what the local records alone give.
+#[test]
+fn a_fork_revealed_after_admission_leaves_the_count_and_next() {
+    use elohim_epr_cli::flow::arrival::pass_with;
+    let fx = Fixture::new();
+    let local = pass_with(&fx.root, 1, &|_, _| Vec::new());
+    assert_eq!(local.unclaimed.count, 3, "{local:?}");
+    let next = local.unclaimed.next.clone().unwrap().address;
+    assert_eq!(next, "in-flight/A");
+    let standing = pass_with(&fx.root, 1, &|_, _| {
+        vec![reading(&next, true, "claimed on z6MkSibl…")]
+    });
+    let forked = pass_with(&fx.root, 1, &|_, _| {
+        vec![reading(&next, false, "contested on z6MkSibl…")]
+    });
+    for pass in [&standing, &forked] {
+        assert_eq!(pass.unclaimed, local.unclaimed, "{pass:?}");
+        assert_eq!(
+            unclaimed_line(&rendered(pass)),
+            unclaimed_line(&rendered(&local))
+        );
+    }
+    assert_eq!(standing.crossed_claims.len(), 1);
+    assert!(rendered(&standing).contains("also claimed on "));
+    assert!(forked.crossed_claims.is_empty());
+    assert!(!rendered(&forked).contains("claimed on "));
+}
+
+/// Codex's confirm review, scenario 2: the station was fulfilled here, and a sibling's stale
+/// standing claim on the station that is now next never crossed its own fulfilment. The local
+/// count and `next` stand; the stale claim is only an annotation.
+#[test]
+fn a_stale_crossed_claim_after_a_local_fulfilment_leaves_the_count_and_next() {
+    use elohim_epr_cli::flow::arrival::pass_with;
+    let fx = Fixture::new();
+    fx.claim("in-flight/A");
+    write(&fx.root, "reports/a.md", "# A\n\nDone.\n");
+    fx.ok(&[
+        "flow",
+        "fulfill",
+        "--on",
+        "in-flight/A",
+        "--report",
+        "reports/a.md",
+        "--status",
+        "DONE",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    let local = pass_with(&fx.root, 1, &|_, _| Vec::new());
+    assert_eq!(local.unclaimed.count, 2, "{local:?}");
+    assert_eq!(
+        local.unclaimed.next.as_ref().unwrap().address,
+        "in-flight/B"
+    );
+    let stale = pass_with(&fx.root, 1, &|_, _| {
+        vec![reading("in-flight/B", true, "claimed on z6MkSibl…")]
+    });
+    assert_eq!(stale.unclaimed, local.unclaimed, "{stale:?}");
+    let text = rendered(&stale);
+    assert_eq!(unclaimed_line(&text), unclaimed_line(&rendered(&local)));
+    assert!(
+        unclaimed_line(&text).contains("next: in-flight/B"),
+        "{text}"
+    );
+    assert!(text.contains("also claimed on "), "{text}");
 }

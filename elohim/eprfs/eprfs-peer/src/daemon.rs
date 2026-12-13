@@ -527,7 +527,7 @@ impl PeerDaemon {
         )));
         let mut table = HeadTable::load(&config.state_dir)?;
         let served_head = Arc::new(RwLock::new(table.own.clone()));
-        let flow = SidecarFlowStore::open(&config.flow_root).map_err(PeerError::FlowStore)?;
+        let flow = crate::open_transport_store(&config.flow_root).map_err(PeerError::FlowStore)?;
         // Rules that differ from the ones the table recorded last relist every sibling once: a
         // leaf refused under the old rules is otherwise never offered again (design §9).
         let relist_at_start = config.policy.is_some()
@@ -2348,7 +2348,7 @@ impl Run {
                 )
                 .await?;
                 let mut flow =
-                    SidecarFlowStore::open(&flow_root).map_err(|e| FetchGap::LocalStore {
+                    crate::open_transport_store(&flow_root).map_err(|e| FetchGap::LocalStore {
                         reason: e.to_string(),
                     })?;
                 let context = LocalBlobContext {
@@ -2653,7 +2653,8 @@ impl Run {
         }
         let task = tokio::spawn(async move {
             let folding = async {
-                let store = SidecarFlowStore::open(&flow_root).map_err(PeerError::FlowStore)?;
+                let store =
+                    crate::open_transport_store(&flow_root).map_err(PeerError::FlowStore)?;
                 let target = FoldTarget {
                     device: &head.device,
                     since: since.as_ref(),

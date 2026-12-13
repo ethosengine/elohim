@@ -156,46 +156,72 @@ impl LocalText {
     }
 }
 
-/// The local lines of the store under `root`, read from one captured prefix; `None` when the log
-/// is absent. Never creates a log.
+/// The flow log, relative to a checkout root (the store's own path).
+const LOG_REL: &str = ".eprfs/status/flows.jsonl";
+
+/// What [`local_text_within`] read.
+#[derive(Debug)]
+pub enum Bounded {
+    /// The local records' lines, within the budget, and the transport bytes beside them.
+    Within(LocalText),
+    /// The local records reached past the budget; reading stopped there.
+    Over,
+}
+
+/// The local records of the flow log as text, read line by line and stopped as soon as the local
+/// bytes pass `budget`: the physical log is never decoded whole first, and transport bytes (crossing
+/// envelopes) never count against the budget (confirm review of the Phase B fixes). A line longer
+/// than the budget is over it, whatever it holds. A torn final line (no newline) is not a record,
+/// as the store's own prefix reader treats it. `None` when the log is absent; never creates one.
 ///
 /// # Errors
 ///
-/// When the log cannot be read or decoded.
-pub fn local_text(root: &Path) -> Result<Option<LocalText>> {
-    if !SidecarFlowStore::probe(root)? {
-        return Ok(None);
-    }
-    let store = SidecarFlowStore::open(root)?;
-    let prefix = store.records_with_offsets()?;
-    let bytes = std::fs::read(store.log_path())?;
-    let end = usize::try_from(prefix.end_offset)
-        .unwrap_or(usize::MAX)
-        .min(bytes.len());
-    let bytes = &bytes[..end];
-    let mut text = Vec::with_capacity(bytes.len());
+/// When the log cannot be read or a complete line does not decode.
+pub fn local_text_within(root: &Path, budget: u64) -> Result<Option<Bounded>> {
+    use std::io::{BufRead as _, Read as _};
+    // Neither the store's probe nor its open: the probe reads the whole log, and the open creates
+    // an absent one.
+    let file = match std::fs::File::open(root.join(LOG_REL)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut reader = std::io::BufReader::new(file);
+    let mut text = Vec::new();
     let mut transport_bytes = 0u64;
-    let starts: Vec<usize> = prefix
-        .records
-        .iter()
-        .map(|(offset, _, _)| usize::try_from(*offset).unwrap_or(end).min(end))
-        .collect();
-    for (index, (_, _, record)) in prefix.records.iter().enumerate() {
-        let start = starts[index];
-        let stop = starts.get(index + 1).copied().unwrap_or(end);
-        let line = &bytes[start..stop];
-        if is_envelope_record(record) {
-            transport_bytes += line.len() as u64;
-        } else {
-            text.extend_from_slice(line);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = (&mut reader)
+            .take(budget.saturating_add(1))
+            .read_until(b'\n', &mut line)?;
+        if read == 0 {
+            break;
         }
+        if !line.ends_with(b"\n") {
+            if read as u64 > budget {
+                return Ok(Some(Bounded::Over));
+            }
+            break;
+        }
+        let decoded = std::str::from_utf8(&line)
+            .map_err(|error| elohim_epr_rea::FabricError::Decode(error.to_string()))?;
+        let records = elohim_epr_rea::decode_flow_records(decoded)?;
+        if !records.is_empty() && records.iter().all(|(_, record)| is_envelope_record(record)) {
+            transport_bytes += line.len() as u64;
+            continue;
+        }
+        if (text.len() + line.len()) as u64 > budget {
+            return Ok(Some(Bounded::Over));
+        }
+        text.extend_from_slice(&line);
     }
     let text = String::from_utf8(text)
         .map_err(|error| elohim_epr_rea::FabricError::Decode(error.to_string()))?;
-    Ok(Some(LocalText {
+    Ok(Some(Bounded::Within(LocalText {
         text,
         transport_bytes,
-    }))
+    })))
 }
 
 /// The raw store, envelopes included. Only crossing (emission, repair, readings of what folded)
@@ -206,15 +232,6 @@ pub fn local_text(root: &Path) -> Result<Option<LocalText>> {
 /// When the store cannot be opened.
 pub fn open_raw_for_crossing(root: &Path) -> Result<SidecarFlowStore> {
     SidecarFlowStore::open(root)
-}
-
-/// Decode a captured log with its envelopes. Crossing and transport only.
-///
-/// # Errors
-///
-/// When the bytes do not decode as a flow log.
-pub fn decode_raw_for_crossing(contents: &str) -> Result<Vec<(Cid, FlowRecord)>> {
-    elohim_epr_rea::decode_flow_records(contents)
 }
 
 #[cfg(test)]
@@ -238,6 +255,67 @@ mod tests {
                 out.push(path);
             }
         }
+    }
+
+    fn event(slots: &[&str], note: &str) -> elohim_epr_rea::FlowRecord {
+        use elohim_epr_rea::{AgentRef, FlowEvent, FlowRecord, Magnitude, ReaVerb};
+        FlowRecord::Event(FlowEvent {
+            action: ReaVerb::Cite,
+            provider: AgentRef("agent:fixture@test".into()),
+            receiver: AgentRef("repo:fixture".into()),
+            resource: crate::flow::body_cid(note),
+            quantity: Magnitude::Count {
+                value: 1.0,
+                unit: "note".into(),
+            },
+            process: None,
+            in_scope_of: crate::flow::body_cid("scope"),
+            fulfills: vec![],
+            satisfies: vec![],
+            occurred_at: "2026-12-13T00:00:00Z".into(),
+            classified_as: slots.iter().map(|s| s.to_string()).collect(),
+        })
+    }
+
+    /// Confirm review of the Phase B fixes: the budget is on local bytes only. Transport far past
+    /// it never refuses, local bytes past it do, and an absent log is never created.
+    #[test]
+    fn the_bounded_local_read_counts_local_lines_only() {
+        use elohim_epr_rea::FlowStore as _;
+        let dir = tempfile::tempdir().unwrap();
+        assert!(super::local_text_within(dir.path(), 1).unwrap().is_none());
+        assert!(!dir.path().join(".eprfs/status/flows.jsonl").exists());
+        let mut store = super::LocalFlowStore::open(dir.path()).unwrap();
+        store.append(event(&["run:note"], "local")).unwrap();
+        for n in 0..50 {
+            store
+                .append(event(
+                    &[
+                        "station:record",
+                        "measure:station-record@1",
+                        "via:did:key:z6MkB",
+                    ],
+                    &format!("transport {n}"),
+                ))
+                .unwrap();
+        }
+        let physical = std::fs::metadata(store.log_path()).unwrap().len();
+        let Some(super::Bounded::Within(text)) =
+            super::local_text_within(dir.path(), 4096).unwrap()
+        else {
+            panic!("one local line is within 4 KiB");
+        };
+        assert!(text.transport_bytes > 4096, "transport is past the budget");
+        assert_eq!(text.local_bytes() + text.transport_bytes, physical);
+        for n in 0..50 {
+            store
+                .append(event(&["run:note"], &format!("local {n}")))
+                .unwrap();
+        }
+        assert!(matches!(
+            super::local_text_within(dir.path(), 4096).unwrap(),
+            Some(super::Bounded::Over)
+        ));
     }
 
     /// Every CLI reader goes through this module: no other non-test source opens or decodes the

@@ -36,7 +36,9 @@ use std::process::ExitCode;
 /// Where the pass leaves its rows, under the checkout root.
 pub const ARRIVAL_REL: &str = ".eprfs/status/stations-arrival.json";
 /// The file's schema tag.
-pub const VERSION: &str = "stations-arrival@1";
+/// `@2` (review of 592cddbc25): crossed claims annotate only. A file of an earlier version is
+/// recomputed by [`arrival`], never trusted.
+pub const VERSION: &str = "stations-arrival@2";
 /// The slot a claim names its session in (`claim.rs`).
 const SESSION_SLOT: &str = "session:";
 /// The most stations listed on one line before the rest are counted.
@@ -110,14 +112,12 @@ pub struct Pass {
     /// partial reading is never presented as the whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
-    /// Every open station under the active habits that `count` counts, in the order `next` is
-    /// chosen: the complete local candidates (review of 592cddbc25, finding 4).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ranked: Vec<Next>,
-    /// The candidates a bound crossed standing claim stood on when the pass ran (design §8). The
-    /// reader applies each only if it still holds when it renders: the device admitted, its
-    /// statement still binding, and the chain still claimed. Then the station leaves the rendered
-    /// count and `next`; otherwise it stays.
+    /// The candidates a bound crossed standing claim stood on when the pass ran (design §8). A
+    /// crossed claim annotates and never suppresses: the station stays counted and can be `next`
+    /// whatever the claim says. The reader shows the annotation only while the claim still holds
+    /// (the device admitted, its statement binding, the chain still claimed). Suppression is a
+    /// later station that waits on repair inside each verb, historical declarations and binding
+    /// persistence (review of 592cddbc25, items 6, 7 and 9).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub crossed_claims: Vec<CrossedClaim>,
     /// The flow log's length in bytes when the pass ran: a reader that finds it longer re-reads
@@ -137,7 +137,6 @@ impl Pass {
             sessions: BTreeMap::new(),
             unclaimed: Unclaimed::default(),
             unavailable: None,
-            ranked: Vec::new(),
             crossed_claims: Vec::new(),
             ledger_end: 0,
             folded_from: Vec::new(),
@@ -163,6 +162,18 @@ pub fn now() -> u64 {
 
 /// Compute the arrival rows for this checkout at `at`.
 pub fn pass(root: &Path, at: u64) -> Pass {
+    pass_with(root, at, &|records, declared| {
+        super::station_crossing::readings(root, records, declared)
+    })
+}
+
+/// How a pass reads the crossed stations of a ledger against this checkout's declarations.
+pub type CrossedReader<'a> = dyn Fn(&[(Cid, FlowRecord)], &stations::Declared) -> Vec<super::station_crossing::CrossedReading>
+    + 'a;
+
+/// [`pass`], with the crossed readings named. They only annotate: the count and `next` are the
+/// local candidates' whatever they say.
+pub fn pass_with(root: &Path, at: u64, crossed: &CrossedReader<'_>) -> Pass {
     let declared = stations::declared(root);
     if let Some(issue) = &declared.read_issue {
         return Pass::unavailable(at, format!("station declarations unavailable: {issue}"));
@@ -178,8 +189,8 @@ pub fn pass(root: &Path, at: u64) -> Pass {
             Err(error) => return Pass::unavailable(at, format!("flow ledger unreadable: {error}")),
         };
     // Crossed records only inform: a bound crossed standing claim is recorded beside its
-    // candidate, and the reader applies it when it renders (design §8).
-    let crossed = super::station_crossing::readings(root, &all_records, &declared);
+    // candidate as an annotation, and never leaves it out of the count or `next` (design §8).
+    let crossed = crossed(&all_records, &declared);
     let claimed_elsewhere: BTreeMap<&str, (&str, &str)> = crossed
         .iter()
         .filter(|r| r.bound && r.claimed)
@@ -286,17 +297,13 @@ pub fn pass(root: &Path, at: u64) -> Pass {
                 &b.address,
             ))
     });
-    out.ranked = ranked
-        .into_iter()
-        .map(|(s, waiting_on)| Next {
-            address: s.address.clone(),
-            path: s.path.clone(),
-            line: s.line,
-            title: s.title.clone(),
-            waiting_on,
-        })
-        .collect();
-    out.unclaimed.next = out.ranked.first().cloned();
+    out.unclaimed.next = ranked.into_iter().next().map(|(s, waiting_on)| Next {
+        address: s.address.clone(),
+        path: s.path.clone(),
+        line: s.line,
+        title: s.title.clone(),
+        waiting_on,
+    });
     out
 }
 
@@ -378,7 +385,7 @@ pub fn render(
 
 /// [`render`], with the check the reader re-makes for every crossed claim the pass recorded
 /// (design §6, §8): a claim whose device is no longer admitted, whose statement no longer binds or
-/// whose chain no longer stands is dropped, and its station is counted and can be `next` again.
+/// whose chain no longer stands loses its annotation. The count and `next` never depend on it.
 pub fn render_with(
     file: Option<Result<Vec<u8>, String>>,
     session: &str,
@@ -457,23 +464,12 @@ pub fn render_with(
             .or_default()
             .insert(claim.address.as_str());
     }
-    let away: BTreeSet<&str> = elsewhere.values().flatten().copied().collect();
-    let mut unclaimed = pass.unclaimed.clone();
-    if !pass.ranked.is_empty() {
-        let kept: Vec<&Next> = pass
-            .ranked
-            .iter()
-            .filter(|next| !away.contains(next.address.as_str()))
-            .collect();
-        unclaimed.count = kept.len();
-        unclaimed.next = kept.first().map(|next| (*next).clone());
-    }
-    lines.push(unclaimed_line(&unclaimed));
+    lines.push(unclaimed_line(&pass.unclaimed));
     for (device, addresses) in &elsewhere {
         lines.push(format!(
-            "  claimed on {}: {} (crossed records; information, not counted here)",
+            "  also claimed on {}: {} (crossed records; information only, still counted here)",
             super::station_crossing::short_device(device),
-            addresses.len()
+            addresses.iter().copied().collect::<Vec<_>>().join(", ")
         ));
     }
     lines
@@ -532,11 +528,24 @@ fn first_words(text: &str, n: usize) -> String {
 /// `epr flow stations --arrival --session <id>`: read the pass file once and print this
 /// session's lines.
 pub fn arrival(root: &Path, session: &str) -> Vec<String> {
-    let file = match std::fs::read(root.join(ARRIVAL_REL)) {
+    let mut file = match std::fs::read(root.join(ARRIVAL_REL)) {
         Ok(bytes) => Some(Ok(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => Some(Err(error.to_string())),
     };
+    // A file of an earlier version is recomputed here, never trusted (an `@1` pass could carry a
+    // count that crossed claims had lowered).
+    let stale = matches!(&file, Some(Ok(bytes)) if serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .and_then(|value| value.get("version").and_then(|v| v.as_str()).map(str::to_string))
+        .is_some_and(|version| version != VERSION));
+    if stale {
+        let fresh = pass(root, now());
+        if let Err(error) = write(root, &fresh) {
+            eprintln!("stations: arrival pass not rewritten ({ARRIVAL_REL}): {error}");
+        }
+        file = serde_json::to_vec(&fresh).ok().map(Ok);
+    }
     let generation = match crate::session_envelope::arrival_generation(session) {
         Some(label) => Generation::Live(label),
         None => Generation::SuccessorPending,
@@ -656,11 +665,11 @@ mod tests {
         pass
     }
 
-    /// Review of 592cddbc25, finding 4: the pass keeps every local candidate, and a crossed claim
-    /// is applied only while it still holds when the pass file is read. Revoking the sibling (or a
-    /// fork, or a statement that no longer lists the store) restores both the count and `next`.
+    /// Review of 592cddbc25 and its confirmation (integrator decision A): a crossed claim
+    /// annotates and never suppresses. Whether it holds or not when the file is read, the count
+    /// and `next` are the local candidates'; only the annotation follows it.
     #[test]
-    fn a_revoked_crossed_claim_restores_the_count_and_next_from_the_same_pass_file() {
+    fn a_crossed_claim_annotates_and_never_moves_the_count_or_next() {
         let root = tempfile::tempdir().unwrap();
         let next = |address: &str, line: usize| Next {
             address: address.into(),
@@ -670,7 +679,6 @@ mod tests {
             waiting_on: Vec::new(),
         };
         let mut pass = fixture();
-        pass.ranked = vec![next("h/A", 3), next("h/D", 12)];
         pass.unclaimed.count = 2;
         pass.unclaimed.next = Some(next("h/A", 3));
         pass.crossed_claims = vec![CrossedClaim {
@@ -683,9 +691,9 @@ mod tests {
         let live = Generation::Live("s1".into());
 
         let bound = render_with(read(), "s1", &live, 1_000, &|_| true).join("\n");
-        assert!(bound.contains("(h): 1 ("), "{bound}");
-        assert!(bound.contains("next: h/D"), "{bound}");
-        assert!(bound.contains("claimed on "), "{bound}");
+        assert!(bound.contains("(h): 2 ("), "{bound}");
+        assert!(bound.contains("next: h/A"), "{bound}");
+        assert!(bound.contains("also claimed on "), "{bound}");
 
         let revoked = render_with(read(), "s1", &live, 1_000, &|_| false).join("\n");
         assert!(revoked.contains("(h): 2 ("), "{revoked}");
@@ -698,6 +706,23 @@ mod tests {
             plain.contains("(h): 2 (") && plain.contains("next: h/A"),
             "{plain}"
         );
+    }
+
+    /// Confirm review of the Phase B fixes: an `@1` file (which a crossed claim could have
+    /// lowered) is recomputed by the reader, never trusted, and is rewritten at this version.
+    #[test]
+    fn an_earlier_version_file_is_recomputed_never_trusted() {
+        let root = tempfile::tempdir().unwrap();
+        let mut old = fixture();
+        old.version = "stations-arrival@1".into();
+        old.unclaimed.count = 0;
+        old.unclaimed.next = None;
+        write(root.path(), &old).unwrap();
+        let lines = arrival(root.path(), "s1").join("\n");
+        assert!(!lines.contains("(h): 0 ("), "{lines}");
+        let now: Pass =
+            serde_json::from_slice(&std::fs::read(root.path().join(ARRIVAL_REL)).unwrap()).unwrap();
+        assert_eq!(now.version, VERSION);
     }
 
     /// T7b: a predecessor holding several stations is given one claim command per station, up to

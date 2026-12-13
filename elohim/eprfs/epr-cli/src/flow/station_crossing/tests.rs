@@ -577,7 +577,7 @@ fn a_bound_chain_reads_each_kind_and_counts_nothing() {
 }
 
 #[test]
-fn a_standing_claim_reads_claimed_on_and_is_not_actionable() {
+fn a_standing_claim_reads_claimed_on_as_an_annotation() {
     let (records, cache, did) = crossed(|b| {
         append(b, claim("h/a", "2026-12-13T10:00:00Z", None));
     });

@@ -9,8 +9,11 @@
 //!
 //! A crossed record binds when its sending device is admitted now, that device's signed serve
 //! statement names this checkout's repository agent and lists the record's store, and the record's
-//! station is declared here (§6). A bound record only informs (§13): it is counted nowhere, and at
-//! most it leaves a station out of the unclaimed count and out of "next".
+//! station is declared here (§6). A bound record only informs (§13): it is counted nowhere, and it
+//! never leaves a station out of the unclaimed count, out of "next" or out of actionable work. It
+//! adds the "claimed on <device>" annotation and its crossed line. Suppression is a later station:
+//! it waits on emission inside each verb's transaction, historical declarations and persisted
+//! binding work (review of 592cddbc25, items 6, 7 and 9).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1091,9 +1094,9 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         std::fs::rename(&temporary, path)?;
-        if let Ok(dir) = std::fs::File::open(dir) {
-            let _ = dir.sync_all();
-        }
+        // The rename is durable only once its directory is: a failed sync is returned, not
+        // discarded (confirm review of the Phase B fixes).
+        std::fs::File::open(dir)?.sync_all()?;
         Ok(())
     })();
     if result.is_err() {
@@ -1344,7 +1347,8 @@ pub struct CrossedReading {
     pub device: String,
     /// The lines this station reads, in the order §8 lists them.
     pub lines: Vec<String>,
-    /// Bound, current and with a standing claim: the station is not actionable here (§8).
+    /// Bound, current and with a standing claim: the station is annotated "claimed on" here. It
+    /// stays actionable (crossed records only inform).
     pub claimed: bool,
     /// Whether the chain is bound (§6); an unbound chain only informs.
     pub bound: bool,

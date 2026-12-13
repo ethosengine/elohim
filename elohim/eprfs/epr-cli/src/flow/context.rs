@@ -409,22 +409,20 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
             .collect(),
         None => Vec::new(),
     };
+    // A crossed claim annotates and never suppresses: the item stays where the local records put
+    // it, with one more reason (integrator decision A on the review of 592cddbc25).
     let elsewhere = super::station_crossing::claimed_elsewhere(&crossed);
-    let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut actionable.ranked)
-        .into_iter()
-        .partition(|item| {
-            item.gap_id
-                .as_ref()
-                .is_some_and(|address| elsewhere.contains_key(address))
-        });
-    actionable.ranked = kept;
-    for mut item in moved {
+    for item in actionable
+        .ranked
+        .iter_mut()
+        .chain(actionable.blocked.iter_mut())
+    {
         if let Some(device) = item.gap_id.as_ref().and_then(|a| elsewhere.get(a)) {
-            item.blockers.push(format!(
-                "claimed on {device} (a crossed record: information, not a claim here)"
+            item.reasons.push(format!(
+                "also claimed on {device} (a crossed record: information only, still actionable \
+                 here)"
             ));
         }
-        actionable.blocked.push(item);
     }
     // Said once for the whole output, whenever any station is shown (P2c item 10).
     // A station assertion read through a habit scope CID carries no location, so a station is

@@ -82,6 +82,11 @@ const DEV_LANDING_INTENT_KINDS: [&str; 2] = ["grant", "carried"];
 
 /// This device's own crossing-intent records in the flow store at `root` that `allow` withholds.
 fn withheld_crossings(root: &Path, allow: &CrossingAllowList) -> PeerResult<Vec<WithheldCrossing>> {
+    // A checkout with no flow log withholds nothing: the count never creates one (confirm review
+    // of the Phase B fixes: serve startup created a foreign root's log here).
+    if !root.join(".eprfs/status/flows.jsonl").exists() {
+        return Ok(Vec::new());
+    }
     let store = crate::flow::ledger_view::open_raw_for_crossing(root)
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?;
     let events = store
@@ -3664,6 +3669,25 @@ pub fn fold(options: &Options, from: &str, root: &str) -> PeerResult<eprfs_peer:
         );
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod withheld_contract {
+    /// Confirm review of the Phase B fixes: counting withheld crossings at serve startup never
+    /// creates a flow log in a checkout that has none.
+    #[test]
+    fn counting_withheld_crossings_never_creates_a_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let allow = eprfs_peer::CrossingAllowList::from_policy(
+            &serde_json::json!({}),
+            &eprfs_peer::ShapeRegistry::none(),
+        )
+        .unwrap();
+        assert!(super::withheld_crossings(dir.path(), &allow)
+            .unwrap()
+            .is_empty());
+        assert!(!dir.path().join(".eprfs").exists());
+    }
 }
 
 #[cfg(test)]
