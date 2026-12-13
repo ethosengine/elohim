@@ -446,8 +446,12 @@ pub(super) fn runs_binary(pid: u32, binary: &Path) -> bool {
     exe == want || exe.strip_suffix(b" (deleted)") == Some(want)
 }
 
-/// Stop our own fresh spawn as an ark is stopped: SIGTERM, up to `grace` for it to exit, then
-/// SIGKILL to its whole process group (the spawn leads its own, by `setsid`), then reap it.
+/// Stop our own fresh spawn: SIGTERM, up to `grace` for it to exit, then SIGKILL to its whole
+/// process group (the spawn leads its own, by `setsid`), then reap it. Its exit is observed with
+/// `waitid(WNOWAIT)` ([`exited_as`]), never reaped before the group signal, so the leader stays
+/// a zombie at worst while `killpg` names its group and that id cannot be recycled meanwhile.
+/// Unlike `stop_ark`, which never escalates, this one does: the spawn is not yet an ark with
+/// children of its own to stop.
 fn stop_started(child: &mut Child, grace: Duration) {
     let Ok(raw) = libc::pid_t::try_from(child.id()) else {
         return;
@@ -455,12 +459,13 @@ fn stop_started(child: &mut Child, grace: Duration) {
     // SAFETY: plain integers; `child` is our own unreaped child, so its pid cannot be recycled.
     unsafe { libc::kill(raw, libc::SIGTERM) };
     let deadline = Instant::now().checked_add(grace);
-    while matches!(child.try_wait(), Ok(None))
+    while exited_as(child.id()).is_none()
         && deadline.is_some_and(|deadline| Instant::now() < deadline)
     {
         thread::sleep(Duration::from_millis(20));
     }
-    // SAFETY: as above; the group is led by our unreaped child, so its id is not recycled.
+    // SAFETY: plain integers; the group is led by our child, still unreaped (exited_as observes
+    // with WNOWAIT), so the group id cannot have been recycled.
     unsafe { libc::killpg(raw, libc::SIGKILL) };
     let _ = child.wait();
 }
@@ -986,6 +991,46 @@ mod tests {
         let margin = super::super::STOP_MARGIN;
         assert!(began.elapsed() >= SCOPE_WAIT + margin);
         assert!(began.elapsed() < SCOPE_WAIT + margin + Duration::from_secs(3));
+    }
+
+    /// W2: a spawn that exits on SIGTERM within the grace still has its group signalled, so a
+    /// member that ignores SIGTERM does not outlive the stop.
+    #[test]
+    fn a_stopped_spawn_takes_its_group_with_it() {
+        use std::os::unix::process::CommandExt;
+        let dir = tempfile::tempdir().unwrap();
+        let member = dir.path().join("member");
+        let mut child = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "(trap '' TERM; exec /bin/sh -c 'echo $$ > \"$1\"; exec /bin/sleep 60' sh \"$0\") \
+                 & wait",
+            ])
+            .arg(&member)
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let pid = loop {
+            if let Some(pid) = fs::read_to_string(&member)
+                .ok()
+                .and_then(|text| text.trim().parse::<u32>().ok())
+            {
+                break pid;
+            }
+            assert!(Instant::now() < deadline, "the member never started");
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert_ne!(pid, child.id(), "the member is not the leader");
+        stop_started(&mut child, Duration::from_secs(5));
+        let gone = Instant::now() + Duration::from_secs(5);
+        while Path::new(&format!("/proc/{pid}")).exists()
+            && fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|stat| !stat.contains(") Z "))
+        {
+            assert!(Instant::now() < gone, "member {pid} outlived the stop");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// N: an ark whose binary was replaced or removed after it started runs `<ark> (deleted)`;
