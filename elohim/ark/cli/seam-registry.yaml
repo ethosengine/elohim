@@ -117,3 +117,39 @@ decisionPoints:
   - {path: elohim/ark/cli/src/admit_shadow.rs, testName: a_declared_request_is_sized_or_refused_by_whose_limit, kind: unit}
   - {path: elohim/ark/cli/src/admit_shadow.rs, testName: an_unknown_figure_admits_own_work_unsized_and_says_which, kind: unit}
   - {path: elohim/ark/cli/src/admit_shadow.rs, testName: a_cgroup_limit_names_its_enforcer_and_kind_never_its_path, kind: unit}
+- name: enforcement_setting
+  kind: pure-decision-predicate
+  sourceLocation: {file: src/main.rs, modulePath: ark}
+  summary: Read ARK_ENFORCEMENT for ark run; unset is on, exactly "off" declines enforcement, and any other value is named once and read as unset (never as off).
+  concernIds: &runDriverConcerns
+  - {id: C0, status: answered, justification: 'Device-local operational choice (C); no DHT entry, head, route or transport. The passport and witnesses it shapes stay in the amber-local spool.'}
+  - {id: C1, status: answered, justification: 'The recorded tier is what the driver achieved per child, never what was declared; a declined bound reads tier None with DeclinedByOperator.'}
+  - {id: C2, status: n-a, justification: 'No head moves.'}
+  - {id: C3, status: answered, justification: 'Sensing the enclosure is bounded local I/O; a lock held elsewhere never waits (non-blocking flock) and never stops supervision.'}
+  - {id: C4, status: answered, justification: 'A refused lock directory (symlink, wrong owner) and a lock another ark holds each print one line and supervise with no leaf; a required tier that cannot be met refuses that child.'}
+  - {id: C5, status: answered, justification: 'Only the operator environment declines; nothing in a manifest can turn enforcement off, and a declined run still refuses a child whose require_tier is above None.'}
+  - {id: C6a, status: answered, justification: 'One lock take and one enclosure sense per ark run.'}
+  - {id: C6b, status: answered, justification: 'The lock is released with the process; a second ark on the berth reads it as held and runs without a leaf.'}
+  - {id: C7, status: answered, justification: 'Linux bounds in leaves of ark''s own cgroup only under the berth lock, else by rlimit and nice; elsewhere UnboundedDriver records tier None.'}
+  - {id: C8, status: answered, justification: 'Each outcome is one stderr line plus the per-child tier line; the passport carries tier, applied way, no_leaf and refused_below.'}
+  - {id: C9, status: n-a, justification: 'No identity or CID is computed.'}
+  - {id: C10, status: answered, justification: 'A child declaring no quota and no required tier is started exactly as by NativeDriver (driver_parity); its passport keeps no enforcement record.'}
+  - {id: C11, status: n-a, justification: 'No network or external provider.'}
+  - {id: C12, status: answered, justification: 'On by default with no cargo feature; the one opt-out is explicit per run, and anything but the exact word off keeps enforcement on.'}
+  - {id: C13, status: n-a, justification: 'No authority graduates.'}
+  - {id: C14, status: answered, justification: 'The passport and witnesses record what was applied and why; a declined run says so in its first line.'}
+  contractTests:
+  - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: enforcement_off_runs_the_child_plainly_at_tier_none_and_says_why, kind: integration}
+  - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: an_unknown_enforcement_setting_is_named_and_never_read_as_off, kind: integration}
+  - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: enforcement_off_refuses_a_child_that_requires_a_tier, kind: integration}
+- name: run_driver
+  kind: verdict-fn
+  sourceLocation: {file: src/main.rs, modulePath: ark}
+  summary: Choose ark run's driver; the bounding driver under the berth's lock by default, supervising with no leaf when the lock is held or refused, and the declined unbounded driver under ARK_ENFORCEMENT=off.
+  concernIds: *runDriverConcerns
+  contractTests:
+  - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: run_bounds_a_child_that_declares_a_quota, kind: integration}
+  - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: a_child_with_no_bound_is_recorded_as_before, kind: integration}
+  - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: a_lock_another_holds_leaves_ark_supervising_without_a_leaf, kind: integration}
+  - {path: elohim/ark/cli/tests/run_enforcement.rs, testName: a_refused_lock_directory_leaves_ark_supervising_and_names_the_refusal, kind: integration}
+  - {path: elohim/ark/supervisor/tests/driver_parity.rs, testName: an_unbounded_child_runs_under_the_bounding_driver_as_under_the_native_one, kind: integration}

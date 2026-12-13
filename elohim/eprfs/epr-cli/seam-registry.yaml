@@ -3324,3 +3324,39 @@ decisionPoints:
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_copied_batch_id_under_another_clause_cannot_poison_the_batch, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: a_copied_batch_id_from_another_session_cannot_poison_the_batch, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_station_mapping.rs, testName: history_held_only_in_an_archive_is_reconstructed_from_there, kind: integration }
+- name: device::supervise::delegated_scope
+  kind: verdict-fn
+  sourceLocation: {file: src/device/supervise.rs, modulePath: elohim_epr_cli::device::supervise}
+  summary: Decide whether the device ark starts in a delegated systemd user scope of its own; EPR_ARK_SCOPE=off, no XDG_RUNTIME_DIR, no manager socket, no systemd-run, or a probe refused or unanswered within 5 s each name why ark starts plainly.
+  concernIds: &arkScopeConcerns
+  - {id: C0, status: answered, justification: 'Device-local process placement (C); no DHT entry, head, route or transport. The start record stays supervise.json.'}
+  - {id: C1, status: answered, justification: 'Supervise says in one line when ark has no cgroup of its own and why; it never claims a scope it did not get.'}
+  - {id: C2, status: n-a, justification: 'No head moves; reload by restart is unchanged.'}
+  - {id: C3, status: answered, justification: 'Detection is a stat of $XDG_RUNTIME_DIR/systemd/private (nothing is probed when XDG_RUNTIME_DIR is unset); the one probe and the exec wait are each bounded at 5 s and killed on expiry.'}
+  - {id: C4, status: answered, justification: 'A refused or silent systemd-run, or one that exits before ark ran, falls back to the plain start; supervise never fails because a scope was unavailable.'}
+  - {id: C5, status: answered, justification: 'The scope is the operator''s own user manager; EPR_ARK_SCOPE=off declines it per run.'}
+  - {id: C6a, status: answered, justification: 'One probe scope per start, collected by systemd when true exits.'}
+  - {id: C6b, status: answered, justification: 'Supervising again at an unchanged head starts nothing; a later start asks again and gets a fresh transient scope.'}
+  - {id: C7, status: answered, justification: 'Linux with a systemd user manager; containers and other hosts start ark exactly as before.'}
+  - {id: C8, status: answered, justification: 'The fallback line names the reason, with systemd-run''s own first stderr line or the ark.log tail.'}
+  - {id: C9, status: n-a, justification: 'No identity or CID is computed.'}
+  - {id: C10, status: answered, justification: 'The plain start keeps every prior guarantee: setsid, EPR_BIN_TOOLS, EPR_BIN removed, stdin null, the log, the working directory and the exited-at-once refusal.'}
+  - {id: C11, status: n-a, justification: 'No network; the user manager is local.'}
+  - {id: C12, status: answered, justification: 'On where available, off by EPR_ARK_SCOPE=off; any other value leaves detection as it is.'}
+  - {id: C13, status: n-a, justification: 'No authority graduates.'}
+  - {id: C14, status: answered, justification: 'The scope unit (run-p<pid>-...) names ark''s pid; stopping ark empties it and systemd collects it.'}
+  contractTests:
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: the_operator_declines_the_scope_before_anything_is_probed, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: no_runtime_dir_means_no_scope_and_no_wait, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_runtime_dir_without_the_managers_socket_means_no_scope, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_manager_without_systemd_run_means_no_scope, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_manager_that_refuses_delegation_is_named_by_the_probe, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_systemd_run_that_never_answers_is_stopped_at_the_bound, kind: unit}
+- name: device::supervise::watch_start
+  kind: verdict-fn
+  sourceLocation: {file: src/device/supervise.rs, modulePath: elohim_epr_cli::device::supervise}
+  summary: Record a started ark only once /proc/<pid>/exe is no longer systemd-run (it has exec'd ark's command in the same process), so the pid and start tick are never systemd-run's; a systemd-run that exits first or does not exec within 5 s is a scope failure and ark starts plainly.
+  concernIds: *arkScopeConcerns
+  contractTests:
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: start_ark_records_ark_itself_in_its_own_scope_or_plainly, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: the_scoped_command_is_systemd_run_execing_ark_with_the_supervise_environment, kind: unit}
