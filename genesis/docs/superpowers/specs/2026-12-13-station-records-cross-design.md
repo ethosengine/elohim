@@ -34,286 +34,369 @@ cross between devices", so that agents on every device work against the same cla
 verdicts and acceptances. Today each device's ledger is its own. `flow/stations.rs` `LEDGER_SCOPE`
 and `flow/arrival.rs` both say "station records do not cross devices yet".
 
-This design answers the first slice's §14 "Crossing" requirements one by one (§3 to §8). The other
-half of §14, "One store per repository", stays out, and §9 says what leaving it out costs. The
-2026-12-10 station design §11 leaves crossing to this document and changes nothing in it.
+This design answers the first slice's §14 "Crossing" requirements (§3 to §8). The other half of
+§14, "One store per repository", stays out, and §11 says what leaving it out costs. The
+2026-12-10 station design §11 leaves crossing to this document. Revision 2 answers a Codex review
+(§12).
 
 ## 2. What already exists
 
-- Only `FlowEvent`s cross. `eprfs-peer/src/channel.rs` `project_channel` places each event the
-  allow-list admits in this device's channel tree. Another device's `fold.rs` `fold_events` appends
-  each one to its own `flows.jsonl` with a `via:<did:key>` slot (`with_via`), and refuses (nacks)
-  any event its own allow-list does not admit.
-- The allow-list (`eprfs-peer/src/allow.rs` `CrossingAllowList::admits`) is
-  `berth.channel.crosses` in `genesis/agentic/pool-policy.json`. An event is admitted when, after
-  slots 0 and 1, it carries exactly one `measure:` and exactly one `reason:<kind>` that the list
-  names, and no `via:` slot. Nothing else in the event is checked.
-- The gossip topic is keyed by the steward's lineage (`daemon.rs` `topic_for(&config.chain_root)`),
-  and admission checks the device and not the repository (`admission.rs`, `allow.rs`).
-- `FlowEvent` (`elohim/epr-rea/src/model.rs`) has no prose field. Its `classified_as` slots are tag
-  first, subject second, then prefixed slots.
-- Commitments do not cross. A claim is a `Commitment`, so a claim can cross only as a `FlowEvent`
-  that describes it.
-- `epr-cli/src/peer.rs` `CROSSING_INTENT_MEASURES` names the measures a writer emits only so that
-  they cross. Its test `the_repository_policy_crosses_every_crossing_intent_measure` fails when the
-  repository's policy omits one of them.
+- **Only `FlowEvent`s cross.** `eprfs-peer/src/channel.rs` `project_channel` places each event
+  that the allow-list admits in this device's channel tree. Another device's `fold.rs`
+  `fold_events` appends each one to its own `flows.jsonl` with a `via:<did:key>` slot
+  (`with_via`). It refuses (nacks) any event its own allow-list does not admit.
+- **The allow-list checks very little.** `allow.rs` `CrossingAllowList::admits` reads
+  `berth.channel.crosses` in `genesis/agentic/pool-policy.json`. Beyond slots 0 and 1, it checks
+  only one `measure:` slot and one `reason:<kind>` slot. It does not check the action, the links
+  (`fulfills`, `satisfies`), the other slots, or the event's size.
+- **Folded links are counted locally.** `claim.rs` `standing_claims` collects every event's
+  `fulfills` with no `via:` check. So a folded event that names a local commitment would discharge
+  it. None does today: on Shem's main ledger (read 2026-12-13), none of the 6,573 folded events
+  (berth 4,496; gate-verdict 1,535; dev-landing 307; artifact-produce 235) carries `fulfills` or
+  `satisfies`, and neither does any of this device's own measured events.
+- **The topic is keyed by lineage, not repository.** The topic is keyed by the steward's lineage
+  (`daemon.rs` `topic_for(&config.chain_root)`), and admission checks the device. The repository
+  declaration (`flow/repository.rs`), the roster (`.eprfs/status/participants/`, carried by git)
+  and the root commit are all copied by a fork. So nothing today independently binds a sibling's
+  store to a repository.
+- **A batch is not power-loss atomic.** `epr-rea/src/sidecar.rs` says that "multi-record
+  transactions are NOT power-loss atomic". A torn tail makes writers refuse until it is repaired.
+- **Claims share a timestamp.** A claim's time is HEAD's author time
+  (`mod.rs` `head_commit_provenance`), so several records made against one HEAD share a timestamp.
+  The fold orders a sender's unsequenced events by timestamp, then CID (`fold.rs`
+  `order_sender_events`), not by the sender's append order.
+- **Supersession is recorded, and acceptance can refuse.** A claim made with `--supersede`
+  carries `supersedes:` (`claim.rs`). An acceptance verdict may be `approved` or
+  `changes-requested` (`acceptance.rs`), and it may carry `supersedes:`.
+- **`FlowEvent` has no prose field** (`elohim/epr-rea/src/model.rs`). Commitments do not cross, so
+  a claim can cross only as a `FlowEvent` that describes it.
 
-## 3. The crossing event
+## 3. The crossing event: a closed schema
 
-One new measure, `station-record@1`, with five kinds: `claim`, `fulfil`, `verdict`, `appoint`,
-`accept`. A record of any other kind, such as a ruling, a mapping, a retraction or an observation
-note, does not cross (§9).
+There is one new measure, `station-record@1`, with five kinds: `claim`, `fulfil`, `verdict`,
+`appoint` and `accept`.
 
 ```
 FlowEvent {
   action: Cite,
-  provider: <the cited record's actor, exactly as recorded>,
-  receiver: <repository agent, flow/repository.rs repository_agent>,
-  resource: <record CID>,
+  provider: <the cited record's actor, as recorded>,
+  receiver: <repository agent>,
+  resource: <record CID>,                          // equals record:
   quantity: Count { value: 1, unit: "station-record" },
   process: None,
-  in_scope_of: <repository scope, flow/repository.rs repository_scope>,
-  fulfills: [], satisfies: [],
+  in_scope_of: <repository scope>,
+  fulfills: [], satisfies: [],                     // required empty
   occurred_at: <the cited record's own time>,
   classified_as: [
-    "station:record",                 // slot 0, tag
-    "<station intent CID>",           // slot 1, subject
-    "measure:station-record@1",
-    "reason:<kind>",                  // the allow-listed kind; never prose
-    "record:<CID of the record>",
-    "commitment:<CID of the claim it belongs to>",
-    "evidence:<CID>",                 // per kind, below; absent when the kind has none
-    "verdict:<approved|changes-requested>",   // verdict only
-    "address:<habit>/<name>",         // display only; never joined
-    "wording:<digest>",               // claim only, copied from the claim when present
-    "prose:<text>",                   // the record's reason text, at most 400 characters
+    "station:record", "<station intent CID>",      // tag, subject
+    "measure:station-record@1", "reason:<kind>",
+    "record:<CID>", "commitment:<CID>",
+    "prev:<CID>",          // the previous crossing event of this station in this store (§5); absent only on the first
+    "commit:<sha>",        // the HEAD the record was made at, when the record carries it (§6)
+    "evidence:<CID>",      // optional, per kind
+    "verdict:<approved|changes-requested>",        // required on verdict and accept
+    "supersedes:<CID>",    // when the record names one (claim, accept)
+    "wording:<digest>",    // claim only, when present
+    "address:<habit>/<name>",                      // display only
+    "prose:<text>",        // optional, at most 400 characters
   ],
 }
 ```
 
-- **`record:` and `commitment:` per kind.** For a `claim`, both name the claim's commitment CID.
-  For the other kinds, `record:` names the event (fulfilment, verdict note, appointment note or
-  acceptance note), and `commitment:` names the commitment it targets.
+- **`record:` and `commitment:` per kind.** For a `claim`, both name the claim's commitment. For
+  the other kinds, `record:` names the event and `commitment:` names the commitment it targets.
 - **`evidence:` per kind.** For a `fulfil`, the report's body CID. For a `verdict`, the fulfilment
-  it reviews. For an `accept`, the review it rests on (its `review:` slot). For an `appoint`, the
-  fulfilment it appoints over. When the record names none, the slot is absent.
+  it reviews. For an `accept`, its review. For an `appoint`, the fulfilment it appoints over.
 - **The prose slot is separate** because `reason:` is the kind. A second `reason:` slot would make
-  `single_slot` fail, and admission would then refuse the event.
-- **No `fulfills` or `satisfies`.** Any `fulfills` link removes a claim from the standing set
-  (`claim.rs` `standing_claims`). So a crossing event discharges, satisfies and targets
-  nothing in either ledger (pinned by the §8 test that a claim stays standing). It only cites.
-- **A pure function of the record.** `flow/station_crossing.rs` `crossing_event(record, station)`
-  derives every field from the cited record, its station and the repository declaration. So two
-  emissions of one record have one CID, and a fold appends it once.
-- **Size.** Under 1 KB with the prose capped, far below the fold's 64 KiB per-event limit
-  (`MAX_EVENT_BYTES`). About 50 stations a year per habit, at five records each, is far below
-  `MAX_FOLD_EVENTS`.
+  `single_slot` fail.
+- **The schema is closed, and it is enforced at admission** (§4), not only by the reader. The
+  rules:
+  - each slot above appears at most once, and no other slot may appear;
+  - the required slots are present;
+  - every CID parses;
+  - `resource` equals `record:`;
+  - the links are empty and `process` is `None`;
+  - the event encodes to at most 2 KiB.
+- **A pure function.** `flow/station_crossing.rs` `crossing_event(record, station, store)` derives
+  every field from the cited record, the store's earlier records of that station and the
+  repository declaration. So a repair (§5) re-derives an identical event, and a fold appends it
+  once.
+- **Reserved.** `epr flow note --measure station-record@1` is refused.
 
-**Who emits it: the verb.** `claim.rs`, `fulfill.rs` and `note.rs` (verdict, `--appoint`,
-`--purpose acceptance`) append the crossing event in the same `append_batch` as the record. Each
-verb today calls `append` or `append_batch` once. The verb is chosen over a projector over the
-ledger for three reasons:
+## 4. Enforced at admission
 
-1. It is atomic. No crossing event exists without its record, and no record waits on a later pass
-   before it crosses.
-2. A projector inside channel projection would put station semantics into `eprfs-peer`, which is
-   generic, policy-driven and shared with berth, gate verdicts and artifacts.
-3. A projector that appends to the ledger runs later, as a tool, and has to read the whole store.
-   One bound read of the 29 MB main store takes 2.8 s on Shem, which is too slow for the hook
-   budgets.
+- **A registered shape.** `CrossingAllowList` gains registered shapes. A shape is a validator that
+  `epr-cli` passes in, as it already passes `signer` and `verifier` closures in `PeerConfig`.
+  `admits` calls it for its measure. Projection and fold both go through `admits`. So a malformed
+  event is neither served by its author nor appended by its receiver; it is nacked like any other
+  refusal. Station semantics stay in `epr-cli`. `eprfs-peer` only holds the hook, and the
+  registered shape's name joins the rules digest (`rules.rs`), so two devices that admit
+  differently do not show the same digest.
+- **A new policy key that old binaries do not read.** The measure is listed under
+  `berth.channel.shaped`: `{"station-record@1": {"kinds": [the five], "shape":
+  "station-record@1"}}`. Today's binaries read only `berth.channel.crosses`, so a device whose
+  `epr` predates the landing admits nothing of this measure, even with the new policy file. A new
+  binary refuses to start `epr peer serve` when `shaped` names a shape it has not registered.
+  `CROSSING_INTENT_MEASURES`, `withheld` and the policy test cover the new key.
+- **Every crossing measure: no links.** `admits` refuses any crossing event with non-empty
+  `fulfills` or `satisfies`, whatever its measure. Nothing crossed today carries them (§2), so the
+  rule changes no current record. It applies to berth, gate-verdict, dev-landing and
+  artifact-produce too, which is why it needs the steward's word (§13).
+- **Defence in depth.** The station readers count a `fulfills` link only from an event with no
+  `via:` slot. These readers are `claim.rs` `standing_claims`, `fulfill.rs` `resolve_commitment`,
+  reconciliation and acceptance. They also discard a folded event that fails the shape, which
+  covers a ledger that folded before the landing.
 
-Records written before the landing are emitted once by `epr flow station cross --backfill`, run
-under a registered session on each device. It is the same pure function, so it is idempotent with
-the verb and with itself.
+## 5. Order and current state: a chain per station
 
-**The measure is reserved.** `epr flow note --measure station-record@1` is refused, because a
-structured observation note writes `measure:` and `reason:` slots and would otherwise pass the
-allow-list. The reader (§4) also requires the exact shape, so a hand-appended imitation is counted
-as malformed and is not joined (§8 refusals). A hand-appended line is the same floor every ledger record has
-on a steward's own device.
+Timestamps and fold order cannot recover the origin's order, so the event carries it.
 
-**Policy.** `berth.channel.crosses` gains `"station-record@1": ["claim", "fulfil", "verdict",
-"appoint", "accept"]`, and `CROSSING_INTENT_MEASURES` gains the measure, so the policy test above
-pins the two together. Both land in one change (§7).
+- **A chain.** `prev:` names the crossing event of the previous station record on the same
+  station in the same store, in ledger order. It is computed from the records, not from the
+  crossing events written so far, so the function stays pure. Each (device, station) pair is a
+  hash chain whose order is the origin's ledger order.
+- **Complete prefix.** On the receiver, a device's chain is read from its first event (the one
+  with no `prev:`) along `prev:` links. The longest gap-free prefix is a state the origin actually
+  held. Records past a gap read "pending from <device>: N" and do not change the state shown.
+  Reversed delivery and a fold that stopped short therefore show an earlier true state, not a
+  false current one.
+- **Current state.** The receiver replays the origin's own first-slice §6 rules over that prefix,
+  in chain order:
+  - the newest commitment decides the device's state for the station;
+  - a claim named by a later claim's `supersedes:` is history;
+  - fulfilment, verdict and appointment attach by `commitment:`;
+  - the current acceptance on a commitment is the newest one in chain order not named by a later
+    `supersedes:`.
 
-## 4. The join
+  Equal timestamps play no part.
+- **Contested.** Two events naming the same `prev:` (a fork in the chain), or two events with
+  different bytes naming the same `record:`, read `contested on <device>`. Nothing past that point
+  is joined.
+- **The join keys.** Records are keyed on `record:` and `commitment:`, read after `via:` is
+  removed (`fold.rs` `without_via`). Nothing keys on a folded event's CID or on the station slot
+  alone. A crossed record whose `commitment:` names no claim in the chain is shown as unjoined.
+- **Own events.** An event with no `via:` slot is this device's projection of its own record;
+  readers read the record itself.
 
-`flow/station_crossing.rs` `crossed(records, root)` reads the folded events: those with a `via:`
-slot whose tag is `station:record` and whose shape is complete. It keys each one on its `record:`
-and `commitment:` values: the CIDs of the records on the origin device, read after the `via:` slot
-is removed (`fold.rs` `without_via`). Three rules follow.
+## 6. Binding to the repository
 
-- **Not on a folded event's CID.** The `via:` slot changes the stored CID, so nothing keys on it.
-  Two crossing events with the same `record:` are one record.
-- **Not on the station slot alone.** A crossed `fulfil`, `verdict`, `appoint` or `accept`
-  attaches to the claim whose `commitment:` it names: a crossed claim, or a local one. A crossed
-  record whose `commitment:` matches no claim is shown as unjoined, and it is not attached to
-  whichever claim shares its station. So two claims on one station, made on two devices, stay two
-  chains.
-- **Own events are skipped.** A crossing event with no `via:` slot is this device's projection of
-  its own record, and readers read the record itself. A worktree or retired store's crossing events
-  are skipped the same way.
+This device verifies each crossed record against its own repository, not against what the
+event asserts. A record is joined only when all of these hold:
 
-## 5. Binding to a verified repository
+1. its `in_scope_of` and `receiver` equal this checkout's `repository_scope` and
+   `repository_agent`, which this checkout derives from its own declaration;
+2. its subject is a station that this checkout's `stations::declared` derives;
+3. its `commit:` is a commit in this checkout's own object store, and an ancestor of
+   `refs/remotes/origin/dev` or `refs/remotes/origin/main` (`brit merge-base --is-ancestor`).
+   This is checked against this device's history: a fork's own commits fail it.
 
-A record is joined only when all three of these hold:
+A record with no `commit:` (made before the landing), or whose commit is not here yet, reads
+`crossed, not bound` under its device. Its claim is still shown so that work is not duplicated,
+but it changes no state and it is not counted. An ancestry verdict that is true stays true, so it
+is cached by commit in `.eprfs/status/crossing-binding.json`.
 
-1. its `in_scope_of` equals `repository_scope(root)`, the scope this checkout derives from its own
-   `.epr-meta/repository.yaml`;
-2. its `receiver` equals `repository_agent(root)`;
-3. its subject, the station intent CID, is one that this checkout's `stations::declared(root)`
-   derives.
+The verbs add `commit:<HEAD>` to each new station record: the claim's commitment, and the
+fulfilment, verdict, appointment and acceptance notes. This is an additive slot, so the encoding
+of existing records does not change. `fulfill.rs` already has a `commit:` slot.
 
-A record that fails 1 or 2 is counted as "crossed for another repository" and not shown further. A
-record that fails only 3 reads "crossed for a station not declared here", with its `address:`. The
-usual case is a sibling that is ahead of this checkout's tree.
+**What this does not settle.** A record made on a fork at a commit that dev also holds passes
+check 3, because the two checkouts are the same tree at that commit. Binding a device to the store
+it serves needs a statement signed by that device, and nothing writes one today. What has to be
+built: `epr peer serve` signs `{device, repository agent, store identity (the CID of the store's
+first record)}` with the device key, and places it at `channel/binding` in its tree. The receiver
+checks it against the admitted device key, and every crossed record is then bound to that store.
+That is an `eprfs-peer` change, and it selects no Edge pipeline (§9). Whether crossing ships with
+checks 1 to 3 first, or waits for the signed binding, is the steward's to decide (§13).
 
-The binding is the repository's declaration, the same agent every flow record already names.
-Checks 1 and 2 compare against what this checkout holds, not against what the event asserts. What it
-cannot tell apart is two repositories that declare the same agent, such as a fork (§9). The fold
-itself still appends a record for another repository, because `eprfs-peer` is not changed. Such a
-record lies inert in the ledger.
+## 7. Recovery before exposure
 
-## 6. How a crossed record reads
+Verb emission is kept: each verb appends the crossing event in the same batch, after its record.
+It is not atomic under power loss (§2), so a deterministic repair is added. Two orderings matter:
 
-The reading device's own state is unchanged, and stays unqualified. The crossed state is added to
-it, named by device. `<device>` is the roster's label for the `via:` did:key when the roster has
-one, and the short did:key otherwise.
+- **The record is written first.** A crash between the two lines leaves a record without its
+  crossing event. Writing the crossing event first would leave a sibling reading a claim that its
+  origin does not hold.
+- **The repair.** `ensure_crossings(store)` appends the crossing event of every station record
+  that lacks one. It is idempotent, because each event is a pure function. It runs:
+  - inside every station verb, before the verb's own append, over the ledger the verb has already
+    read. So a retried verb that finds its record present still writes the missing crossing event;
+  - in `epr-cli`'s `epr peer serve`, before it hands the store to the daemon;
+  - as `epr flow station cross --repair`, which is also the backfill for records made before the
+    landing.
 
-| crossed record | in `epr flow context` | actionable here? | counted here? |
+  It runs neither in hooks nor in `eprfs-peer`.
+- **Why a gap is safe.** A later record's crossing event names the missing one in `prev:`, so the
+  receiver sees a gap and holds its reading at the prefix (§5). A missing event delays what a
+  sibling sees; it does not make it wrong (§10 interruption test).
+- **Counting the gap.** `epr peer status` counts station records with no crossing event, so a gap
+  is measured rather than assumed absent.
+
+## 8. How a crossed record reads
+
+The reading device's own state is unchanged and unqualified. Crossed state is added, by device.
+`<device>` is the roster's label for the `via:` did:key, else its short did:key.
+
+| crossed (bound, in the complete prefix) | reads | actionable here? | counted here? |
 |---|---|---|---|
-| a standing claim | `claimed on <device>` | no | no |
-| a fulfilment | `fulfilled on <device>` | no | no |
-| a verdict | `reviewed on <device>: <outcome>` | no | no |
-| an appointment | `appointed on <device>` | no | no |
-| an acceptance | `accepted on <device>` | no | no |
+| standing claim | `claimed on <device>` | no | no |
+| fulfilment | `fulfilled on <device>` | no | no |
+| verdict | `reviewed on <device>: approved` / `: changes-requested` | no | no |
+| appointment | `appointed on <device>` | no | no |
+| acceptance, approved | `accepted on <device>` | no | no |
+| acceptance, changes-requested | `acceptance refused on <device>: changes requested` | no | no |
+| superseded acceptance | shown as history under the current one | no | no |
+| contested / pending / not bound | `contested on`, `pending from`, `crossed, not bound` | no | no |
 
-- **"Counted" means** the habit register, reconciliation, `epr flow report` and the tick guard. The
-  crossed rows are kept apart from all of them, as the first slice's §7 keeps worktree records
-  apart.
-- **An acceptance on a sibling is not an acceptance made here.** It reads `accepted on
-  <device>`, never `accepted`. No verb on the reading device counts a crossed verdict or a crossed
-  acceptance toward its own acceptance replay (§9).
-- **A local claim over a crossed standing claim** prints one warning naming the device and the
-  claim's actor, and it is not refused. A sibling's state can be one fold behind, and a refusal on
-  stale state could deadlock a silent device.
-- **Wording.** A crossed claim's `wording:` is judged against this checkout's span digest, as a
-  local claim is (`edges.rs` `derive_verdict`), so it reads `stale` exactly where a local claim
-  would.
-- **The arrival line** (`flow/arrival.rs`) leaves crossed claims out of the unclaimed count and out
-  of "next", and adds them as "claimed on <device>: N". The text "station records do not cross
-  devices yet" becomes "this device's ledger and what has folded from <devices>". `LEDGER_SCOPE`
-  in `flow/stations.rs` and its doc comment in `context.rs` are reworded the same way.
+- **"Counted"** means the habit register, reconciliation, `epr flow report` and acceptance replay,
+  as the first slice's §7 keeps worktree records apart. A crossed acceptance is not an
+  acceptance made here.
+- **A local claim over a crossed standing claim** prints a warning naming the device. It is not
+  refused, because a sibling can be a fold behind.
+- **Wording.** A crossed claim's `wording:` is judged against this checkout's span digest
+  (`edges.rs` `derive_verdict`).
+- **Arrival.** The arrival line (`flow/arrival.rs`) leaves crossed claims out of the unclaimed
+  count and out of "next", and adds "claimed on <device>: N". `LEDGER_SCOPE` and the arrival text
+  become "this device's ledger and what has folded from <devices>".
 - **Intents need not cross.** A station intent is a pure function of (habit, name) (first slice
-  §4), so both devices mint the same CID without exchanging it. A crossing event names that CID as
-  its subject, and §5 check 3 confirms that this checkout derives it.
+  §4), so both devices mint the same CID. Check 2 of §6 confirms it.
+- **The tick guard's evidence (finding 6).** The guard distinguishes verifying a fulfilment from
+  counting it as local work. When the guard gains `refuse` (§11), a typed tick passes on either of
+  two kinds of evidence:
+  - a local fulfilment by a registered actor;
+  - a crossed fulfilment that is bound (§6, checks 1 to 3) and current in its complete prefix
+    (§5), named `fulfilled on <device>`.
 
-## 7. Release cost (measured 2026-12-13 on c4f4c241c8)
+  A pending, contested or unbound crossed fulfilment warns, naming why. In every case the register
+  and report still do not count a crossed fulfilment as this device's work.
 
-The cost was measured with the fleet-roll preflight run once per path, each on a no-op edit (a
-trailing comment or newline, then reverted). The command was `GATE_CHANGED_FILES=<one path> node
-genesis/orchestrator/gate-preflight.mjs --fleet-roll`, outside a push, together with
-`graph-walker.mjs` on the same path.
+## 9. Release cost (measured 2026-12-13 on c4f4c241c8)
+
+Each path below was measured with a no-op edit (a trailing comment or newline), then reverted:
+`GATE_CHANGED_FILES=<one path> node genesis/orchestrator/gate-preflight.mjs --fleet-roll`, run
+outside a push, and `graph-walker.mjs` on the same path.
 
 | path | fleet-roll | pipelines CI selects |
 |---|---|---|
 | `elohim/eprfs/epr-cli/src/flow/arrival.rs` | no row, exit 0 | cargo-bridge, jenkins-bridge, elohim-eprfs, elohim-orchestrator |
+| `elohim/eprfs/epr-cli/src/peer.rs` | no row, exit 0 | the same four |
+| `elohim/eprfs/eprfs-peer/src/allow.rs` | no row, exit 0 | the same four |
+| `elohim/eprfs/eprfs-peer/src/rules.rs` | no row, exit 0 | the same four |
+| `elohim/eprfs/eprfs-peer/src/daemon.rs` | no row, exit 0 | the same four |
 | `genesis/agentic/pool-policy.json` | no row, exit 0 | none (gates: eprfs-live-corpus, address-profile-lint, agentic-shift, agentic-tools, orchestrator, orchestrator-tree) |
-| `elohim/eprfs/eprfs-peer/src/allow.rs` (not touched; measured for the alternative) | no row, exit 0 | the same four as epr-cli |
-| `elohim/epr-rea/src/model.rs` (not touched; measured for the alternative) | WARN: selects Edge build and deploy (cargo-build-storage, build-edge-image, deploy-manifests) | ten, elohim-edge among them |
+| `elohim/epr-rea/src/model.rs` (not touched) | WARN: Edge build and deploy (cargo-build-storage, build-edge-image, deploy-manifests) | ten, elohim-edge among them |
 
-- **Crossing ships without an Edge roll**, on condition that it touches only `epr-cli` and the
-  policy file. Adding a prose field to `FlowEvent` in `epr-rea` would roll the fleet. That is why
-  the prose goes in a slot.
-- **No dependency, no workspace manifest and no lockfile move.** No version bump is needed:
-  `epr-cli` is `publish = false`.
-- **`pool-policy.json` is gate governance.** It is read by the gates and selects `orchestrator`, so
-  the push that carries it runs those gates without reuse. The policy and the code land together,
-  because the policy test reads the repository's policy.
-- Each landing re-runs `--fleet-roll` and `--doc-cut` on its candidate head and records what they
-  print.
+- **No Edge roll is needed.** The revision adds `eprfs-peer` (the shape hook, the no-links rule
+  and, later, the signed binding), and none of its paths selects Edge. No fix needs `epr-rea`:
+  the order, outcome and binding all travel in slots.
+- **No version bump.** `epr-cli` and `eprfs-peer` are both `publish = false`. No dependency,
+  workspace manifest or lockfile moves.
+- **`pool-policy.json` is gate governance.** It lands with the code, and the push that carries it
+  runs its gates without reuse.
+- Each landing re-runs `--fleet-roll` and `--doc-cut` on its candidate head.
 
-**Rollout order.** A device reads the policy when `epr peer serve` starts. A device whose serve
-still runs the old policy refuses (nacks) a sibling's `station-record@1` events. So after the
-landing, every device follows dev and restarts `epr peer serve` before the backfill runs. Whether a
-leaf refused under the old policy is folded once the receiver's policy admits it is not assumed:
-the fixture test in §8 measures it. If such a leaf is not re-listed, the landing adds re-listing
-on a change of the rules digest. That is an `eprfs-peer` change, and the probe above shows it does
-not select Edge.
+**Rollout.** Old binaries do not read `shaped`, so a device admits the measure only once it runs
+the new `epr peer serve`. Whether a leaf refused before the receiver upgraded is folded afterwards
+is measured by the fixture (§10). If it is not, re-listing on a change of the rules digest is
+added in `eprfs-peer`, which selects no Edge pipeline.
 
-## 8. Verification
+## 10. Verification
 
-**Household fixture** (`epr-cli/tests/peer.rs`, the `household()` pair; device B serves and A runs
+**Household fixture** (`epr-cli/tests/peer.rs`, the `household()` pair: B serves, A runs
 `epr flow fold`):
 
-- On B, in a scratch repository with a declared station: `actor claim`, then `flow claim
-  --session`, `flow fulfill`, a verdict by a second actor, `--appoint` and acceptance. After A
-  folds, A's `epr flow context <plan>` reads `claimed on b`, `fulfilled on b`, `reviewed on b:
-  approved`, `appointed on b` and `accepted on b`. The station is not actionable on A. A's
-  arrival rows leave it out of the unclaimed count, and A's own state is byte-for-byte what it was
-  before the fold.
-- **Each verb** appends exactly one crossing event in the same batch as its record. A claim stays
-  standing after its own crossing event is appended. A dry run appends none.
-- **Backfill** emits events identical to the verb's, and a second backfill appends nothing.
-- **Refusals:**
-  - an event with a kind off the list (`reason:retract` under `station-record@1`) is refused by A's
-    fold and nacked;
-  - `epr flow note --measure station-record@1` is refused on B;
-  - a hand-appended event with the measure and kind but the wrong tag, or no `record:` slot, folds
-    and reads as malformed, and is not joined;
-  - an event whose `in_scope_of` is another repository's scope reads "crossed for another
-    repository" and is not joined;
-  - an event whose subject this checkout does not derive reads "not declared here".
-- **Join:**
-  - a crossed fulfilment whose `commitment:` names no claim is shown unjoined, even when its
-    station has a crossed claim;
-  - two claims on one station from A and B read as two chains;
-  - nothing keys on a folded event's CID.
-- **Rollout:** an event refused while A's policy omits the measure is folded, or not, after A's
-  policy admits it, and the test records which.
-- **Policy pin:** `the_repository_policy_crosses_every_crossing_intent_measure` covers every
-  `station-record@1` kind.
+- **All five kinds.** On B, in a scratch repository: actor claim, then claim, fulfil, a verdict by
+  a second actor, `--appoint` and acceptance. A reads each of them as in §8. The station is not
+  actionable on A, A's arrival leaves it out of the unclaimed count, and A's own records are
+  byte-for-byte unchanged.
+- **Admission** (each refused at A's fold and nacked; A's standing claims and every local state
+  unchanged afterwards):
+  - an event with `fulfills: [<A's local claim>]`, under `station-record@1` and under
+    `dev-berth-events@1`;
+  - an event with an extra slot, a duplicated slot, a missing `record:`, `resource` ≠ `record:`,
+    or more than 2 KiB;
+  - a kind off the list.
 
-**Live proof** (two of the steward's devices, Shem and ethosengine, both on the landed dev with
-`epr peer serve` restarted):
+  B's own projection refuses the same events. `flow note --measure station-record@1` is refused.
+  A binary without the registered shape refuses to start serve when the policy names it.
+- **Binding:**
+  - a copied declaration, from a scratch fork whose station record's `commit:` is a commit absent
+    from A, reads `crossed, not bound`;
+  - a record whose `commit:` A holds but which is not under `origin/dev`, and a record with no
+    `commit:`, read the same way;
+  - a record with another repository's scope is not joined.
+- **Order:**
+  - two claims and two verdicts made against one HEAD (equal timestamps), delivered to A in
+    reverse order, give the origin's current state;
+  - a fold stopped after the later record shows the earlier prefix and `pending from b: 1`;
+  - a superseded claim reads as history;
+  - two events naming one `prev:` read `contested`.
+- **Outcome:**
+  - an acceptance of `changes-requested` reads `acceptance refused on b`;
+  - an acceptance that supersedes an earlier one shows only the current one as current.
+- **Interruption.** Write a station record on B with no crossing event, as a crash between the two
+  lines would. A then reads the earlier prefix. The next verb on B, a serve start or
+  `--repair` writes the missing event, and A then reads the current state. Each repair is
+  idempotent, and a verb retried over a present record writes the missing event.
+- **Rollout.** An event refused while A's binary lacks the shape is folded, or not, after A
+  upgrades; the test records which.
+- **Policy pin.** The repository's policy covers `station-record@1` under `shaped`.
 
-- `epr peer status` on each device shows no `crossing WITHHELD` row for `station-record@1`.
-- A real station claimed on one device reads `claimed on <device>` in the other's `epr flow
-  context` within one fold, and its fulfilment follows the same way.
-- The arrival line on the other device counts the station as claimed on that device.
+**Live proof** on Shem and ethosengine, both on the landed dev with serve restarted:
 
-Each reading is recorded with its time, and the fold's head, in the landing's report. Only after
-that proof does the tick guard gain `refuse` (§9).
+1. `epr peer status` shows no `crossing WITHHELD` row and no station records lacking a crossing
+   event.
+2. A real station claimed on one device reads `claimed on <device>` on the other within one fold.
+3. Its fulfilment follows the same way.
+4. The arrival line counts it as claimed there.
 
-**Gates:** the epr-cli suite, clippy `-D warnings`, fmt, `just gate rust-style`, `just gate
-eprfs`, `just gate orchestrator`, and every gate the policy file selects.
+Each reading is recorded with its time and the fold head in the landing's report.
 
-## 9. Out, deferred, and residual
+**Gates:** the epr-cli suite, clippy `-D warnings`, fmt, `just gate rust-style`, `just gate eprfs`,
+`just gate orchestrator`, and the gates the policy file selects.
+
+## 11. Out, deferred, and residual
 
 - **One store per repository (§14, first half): out.** A record made in a linked worktree's store
-  does not reach the main ledger: the first slice reads other stores in place and does not
-  import them (its §7.1). So a claim, a fulfilment or a verdict made in a worktree does not cross at all.
-  Its crossing event lies in a store no `epr peer serve` serves. Until that design lands, a station
-  meant to be seen on a sibling is claimed and fulfilled against the main checkout's ledger. The
-  `--root` conflation that §14 names (the report read and the box ticked in the main checkout)
-  then applies as it does today.
+  does not reach the main ledger (first slice §7.1), so it does not cross. A station meant to be
+  seen on a sibling is claimed and fulfilled against the main checkout's ledger, with today's
+  `--root` conflation.
 - **Acting on a crossed record: deferred.** A verdict, appointment or acceptance made here over a
-  commitment that lives only on a sibling is refused, as today: the verbs resolve local
-  commitments only. Acceptance replay needs the record's bytes, its report and the actor pins in
-  `actors.jsonl`. A crossing event carries CIDs, not bytes, and the pins and reports are
-  checkout-local, which is the one-store half of §14. Until then, a station is accepted on the
-  device that holds its claim, as the authoring skill already says.
-- **Kinds off the list: deferred.** A ruling that clears a stale reading, a mapping (first slice
-  §7) and a retraction do not cross. So a crossed claim can read `stale` here after its origin
-  device has cleared it. Adding a kind is a policy row and a slot, under the steward's word.
-- **Tick guard `refuse`: deferred** to the landing after the live proof, as the first slice §6
-  and §14 order it. The root `CLAUDE.md` "When you are corrected" and agents-arrive-briefed §1.4
-  are corrected in that landing, by the coordinator.
-- **Compartments: not decided here** (first slice §16). Every station record of a repository
-  crosses among that steward's admitted devices, and only among them.
-- **Residual: a fork.** Two repositories that declare the same `repo:` agent are one repository to
-  §5. Binding to a root commit as well would tell them apart. It is not needed among one steward's
-  devices today, and is named here so that it is not mistaken for coverage.
-- **Residual: inert foreign records.** A sibling serving another repository's store gets its
-  `station-record@1` events folded into this ledger, where §5 leaves them unjoined. Refusing them at
-  the fold is an `eprfs-peer` change that this design does not need.
+  commitment held only on a sibling is refused, as today. Acceptance replay needs the record's
+  bytes, its report and the actor pins, which are checkout-local.
+- **Kinds beyond the five: deferred.** A ruling, a mapping and a retraction do not cross, so a
+  crossed claim can read `stale` after its origin has cleared it.
+- **Tick guard `refuse`: deferred** to the landing after the live proof, with §8's evidence
+  contract. Root `CLAUDE.md` "When you are corrected" and agents-arrive-briefed §1.4 are corrected
+  in that landing by the coordinator.
+- **Compartments: not decided here** (first slice §16).
+- **Residual: same-commit fork.** Until the signed serve binding exists (§6), a record made on a
+  fork at a commit that dev holds is bound by checks 1 to 3.
+- **Residual: chains restart.** A chain restarts if a device's served store changes (another
+  checkout). Its records from before then read as a separate chain from the same device.
+
+## 12. Review record
+
+Codex reviewed revision 1 and returned BUILD AFTER FIXES (receipt:
+`genesis/local-dev/plan-ledger-drift/review/codex-cross-design-receipt.md`). Each claim was checked
+against the code before it was accepted.
+
+| # | finding | checked | answer |
+|---|---|---|---|
+| 1 | repository check verifies one declaration twice | true: scope is `atom_cid` of the declared agent | §6: an ancestry check against this device's own history; the signed serve binding is named as what remains to build, and shipping before it is the steward's to decide |
+| 2 | malformed event can clear a local claim | true in code (`admits` ignores links; `standing_claims` ignores `via:`); not exercised: no folded event on Shem carries links | §3, §4: closed schema enforced in `admits` through a registered shape, a policy key old binaries do not read, a no-links rule for every measure, and `via:` defence in the station readers |
+| 3 | batches are not power-loss atomic | true (`sidecar.rs` header) | §7: record first, then a deterministic repair in verbs, at serve start and by `--repair`; the `prev:` chain makes a gap visible and safe |
+| 4 | changes-requested acceptance crosses as accepted | true (`acceptance.rs` admits both outcomes) | §3: `verdict:` is required on `accept`, and `supersedes:` is carried; §8 renders refusals and history |
+| 5 | origin order lost | true (HEAD author time, `order_sender_events`) | §5: a `prev:` hash chain per station, with replay of the origin's rules over the gap-free prefix; pending and contested are named |
+| 6 | tick guard evidence contract (advisory) | agreed | §8: verifying a bound, current crossed fulfilment is evidence for a tick; counting it as local work is not allowed |
+
+## 13. For the steward's word
+
+- **Binding.** Ship crossing with the ancestry binding (§6, checks 1 to 3) first, or wait for the
+  device-signed serve binding.
+- **No links on any crossing measure.** A refusal at admission, applied to every crossing measure
+  (§4). It changes no record held today on Shem (6,573 folded, none with links); ethosengine and
+  Thinkpad are unread.
+- **Pre-landing records.** These have no `commit:`, so they read `crossed, not bound` and are not
+  joined. The first real case is the parent plan's station C on ethosengine. Joining them on the
+  declaration alone would be a ruling.
+- **The new policy key** `berth.channel.shaped` (§4).
