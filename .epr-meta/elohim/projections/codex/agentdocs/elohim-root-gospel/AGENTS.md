@@ -475,9 +475,9 @@ Frontend review/refinement is eyes-first: render before reading source. Rails av
 - **`pnpm reports:serve`** (port 4201) — the operator sees the same artifacts the agent reads (symmetric vision).
 - Can't-find ≠ never-implemented: if a described view doesn't render, suspect present reachability (capture.json `httpErrors`, routes, env) before concluding absence.
 
-### Story Harvest (on branch finish and after debugging)
+### Story Harvest (before a branch lands and after a root cause is fixed)
 
-When using `finishing-a-development-branch`, invoke `story-harvest` between Step 1 (tests pass) and Step 3 (present options). When using `systematic-debugging` and a root cause is identified and fixed, invoke `story-harvest` before closing the debugging session. The skill identifies engineering constraints discovered during development — especially parameter-bearing discoveries (memory limits, concurrency thresholds, cache sizes) that inform operator presets and peer diversity configuration — and scaffolds a2o regression scenarios to preserve them.
+When a branch is about to land (its gate is green; before the landing or a station's fulfilment report), invoke `story-harvest`. When a root cause is identified and fixed, invoke `story-harvest` before closing the diagnosis. The skill identifies engineering constraints discovered during development — especially parameter-bearing discoveries (memory limits, concurrency thresholds, cache sizes) that inform operator presets and peer diversity configuration — and scaffolds a2o regression scenarios to preserve them.
 
 ### Story-Graph Maintainer (every agent, mid-flight)
 
@@ -485,7 +485,7 @@ Every agent working inside a value chain (a2o chapters, valueflow commitments, s
 
 ### P2P Design Gate (MANDATORY)
 
-Before proposing design approaches for ANY feature involving data entities (tables, models, routes, sync messages), invoke the `p2p-design-gate` skill — gates brainstorming step 3. This exists because AI agents default to relational-DB patterns (UUID primary keys, REST-first, CID-as-column); the protocol requires P2P-native thinking (DHT entry types first, content addressing for identity, storage as projection not truth).
+Before proposing design approaches for ANY feature involving data entities (tables, models, routes, sync messages), invoke the `p2p-design-gate` skill — it is `/brainstorm` step 3.2, before approaches are proposed. This exists because AI agents default to relational-DB patterns (UUID primary keys, REST-first, CID-as-column); the protocol requires P2P-native thinking (DHT entry types first, content addressing for identity, storage as projection not truth).
 
 **The skill forces you to answer:** (1) Is the entity Notarized (A), Linked (A2 — an attribute of something already notarized), Private (B), Attested-Private (B2), or Ephemeral (C)? (2) Does a DHT entry type already exist for it? Read the answer from `#[hdk_entry_types]` in the DNA's integrity zome — **entry-type capacity is NOT the deciding question**, and any headroom tally quoted from a prompt is stale by construction. (3) What is the head-plane cost — how many items at 1 year, and what does that do to quiesce? (4) Is identity content-derived (CID), agent-composite, or slug (must justify)? (5) What coordinator function creates it, in which zome (integrity changes move the DNA hash; coordinator-only changes hot-swap), and what signal projects it? Answer BEFORE designing the HTTP route. If you're about to write `GET /api/v1/thing` without having answered these, STOP and invoke the skill — this summary is a pointer, not a substitute.
 

@@ -13,7 +13,7 @@ You occupy one reviewer seat for one claimed commitment. Review the diff from th
 
 ## Issue admissibility
 
-Judge the tree and history as-is; never demand history rewrites. Evidence pasted in the implementer's report satisfies transient-state steps, including red-state and test-driven-development evidence that cannot be reconstructed after the fact. A minimal, separately committed, documented pre-existing-bug fix is a NOTE, not an issue. The verdict is compliant when only NOTE-class findings remain. Bound findings to what a fixer can change in the tree.
+Judge the tree and history as-is; never demand history rewrites. Evidence pasted in the implementer's report satisfies transient-state steps, including red-state evidence from a test written before its change, which cannot be reconstructed after the fact. A minimal, separately committed, documented pre-existing-bug fix is a NOTE, not an issue. The verdict is compliant when only NOTE-class findings remain. Bound findings to what a fixer can change in the tree.
 
 Tier actionable findings only as `Important` or `Minor`. A missing mandatory gate-evidence line is `Important`. So is a green cited without its source and its age: which run or report it rests on, and when that was. Do not turn process-historical facts, preferred style, or a request to amend shared history into an actionable finding. State NOTE-class observations separately from findings.
 

@@ -12,7 +12,7 @@ governance: "epr:elohim-agent/skills/p2p-design-gate"
 
 # P2P Design Gate
 
-This skill is a **mandatory checkpoint** during feature design. It fires between brainstorming (understanding what we need) and design proposal (how we build it). No data entity may be proposed — no table, no model, no route, no sync message — without passing through this gate first.
+This skill is a **mandatory checkpoint** during feature design. It fires between understanding what we need and proposing how we build it: `/brainstorm` step 3.2, after step 3.1 (understand) and before step 3.3 (propose approaches). No data entity may be proposed — no table, no model, no route, no sync message — without passing through this gate first.
 
 It exists to interrupt one specific reflex: AI agents reach for relational-database shapes (a table, a UUID primary key, a REST route) because that is what dominates the training data. This protocol needs the opposite starting point. The same reflex has a second flavor worth naming here — modeling a protocol concern in the k8s/deployments plane, which describes compute and hardware only; the protocol-native home is the DHT/REA substrate ([[feedback_k8s_is_not_the_architecture]]).
 
@@ -27,7 +27,7 @@ This gate is **not optional**. It activates whenever a design conversation invol
 - Introducing a new decision predicate, verdict fn, boundary answer type, or reason/outcome enum (Step 4 walks the concern canon)
 - Proposing a new "entity" of any kind
 
-**Sequence**: The gate sits between step 2 (understanding the domain need) and step 3 (proposing a design). You must complete the gate output before writing any schema, migration, or route code. The Output Format below carries a back-fill detector, because prose alone does not enforce sequence.
+**Sequence**: The gate sits between understanding the domain need and proposing a design (`/brainstorm` steps 3.1 and 3.3). You must complete the gate output before writing any schema, migration, or route code. The Output Format below carries a back-fill detector, because prose alone does not enforce sequence.
 
 If you find yourself reaching for `CREATE TABLE` or `#[derive(Serialize)]` before completing this gate, stop. Back up. Run the gate.
 

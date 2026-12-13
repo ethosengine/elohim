@@ -162,7 +162,8 @@ opens a NEW cycle (re-measure first) — one arc per cycle holds.
 **The arc has real phases, fired as the agentic-developer discipline
 (unattended-kickoff variant — see that skill):** explore (corpus +
 `p2p-design-gate` when entities are touched) → **written plan**
-(superpowers:writing-plans) → execute under the shift rails. Pre-push
+(`/plan`: a story around station reference lines, its stations declared
+with `station-keeping`) → execute under the shift rails. Pre-push
 iterations are local-verification-paced, not Jenkins-wait-paced. Composing
 the Objective is the loop's job, bounded: its measure must be a **standard
 CI-verdict pattern or one the operator saw pre-launch** — never a novel

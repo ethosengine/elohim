@@ -22,8 +22,8 @@ This skill applies the same loop to software: **bug -> design -> proven capabili
 
 ## When This Fires
 
-- **Finishing a branch**: Between "tests pass" and "present options" in the finishing-a-development-branch workflow.
-- **After debugging**: When systematic-debugging resolves a root cause and the fix is verified.
+- **Before a branch lands**: once the branch's gate is green and before it is landed (the `station-keeping` skill's Land steps: `station check`, the preflights, the gated push), or before a station's fulfilment report is written.
+- **After a root cause is found and fixed**: when a diagnosis — by hand or through `ci-triage`, `pipeline-diagnostics`, `runtime-performance` or `source-priority` — names a root cause and the fix is verified.
 - **Manual**: `/story-harvest` at any time.
 
 ## The Maintainer Role — Atom Perspective
@@ -186,9 +186,9 @@ If no discoveries are worth capturing, say so. Not every branch reveals a constr
 
 ## Integration
 
-This skill is invoked by:
-- **finishing-a-development-branch** — between Step 1 (tests pass) and Step 3 (present options)
-- **systematic-debugging** — after root cause is identified and fix is verified
+This skill is invoked at:
+- **A branch about to land** — after its gate is green, before the landing (or before a station's fulfilment report)
+- **A root cause found and fixed** — after the fix is verified, before the diagnosis is closed
 - **Manual** — `/story-harvest`
 
 ## What This Is NOT

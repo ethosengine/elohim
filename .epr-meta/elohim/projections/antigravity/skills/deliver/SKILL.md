@@ -113,7 +113,7 @@ Match verdict to the capability needed. Dispatch the relevant skill — never re
 
 | Tier-3 verdict / gap shape | Skill to invoke |
 |---|---|
-| Render dies; can't reach screenshot | `superpowers:systematic-debugging` |
+| Render dies; can't reach screenshot | root-cause diagnosis: `ci-triage` / `pipeline-diagnostics` for a CI render, `runtime-performance` for a live one, `source-priority` when two sources disagree; then `story-harvest` once it is fixed |
 | Scenario missing (Gherkin not yet authored) | `/generate-scenarios` |
 | Step definition missing (scenario references unbound step) | `angular-architect` if app-state assertion, `rust-architect` if service-state assertion |
 | Glue missing — Angular/frontend | `angular-architect`, `frontend-design` |
@@ -121,13 +121,13 @@ Match verdict to the capability needed. Dispatch the relevant skill — never re
 | Glue missing — Tauri | `tauri-architect` |
 | Test selectors missing (data-testid coverage) | `page-model` |
 | Content seed gap | `content-pipeline` |
-| Manifesto ambiguous AND search-first didn't resolve | `superpowers:brainstorming` (alternative to bail) |
+| Manifesto ambiguous AND search-first didn't resolve | `/brainstorm` (alternative to bail) |
 | Categorical visual triage on one screenshot | dispatch `ci-observer` (visual-triage mode) |
 | UI element completeness check | dispatch `ci-investigator` (tier-2 directive) |
 
 The table is illustrative, not exhaustive. When you hit a gap shape that doesn't match a row cleanly: (1) pick the least-bad match and dispatch with a flag noting it's an edge case, (2) journal the gap shape under "Proposed dispatch-table additions" in the sprint-result. The skill grows from real usage data, not guessed rows.
 
-**Set `effort` on every dispatch** — a second dial, independent of the agent's model tier. Tier-1 `ci-observer` visual triage, the deterministic CI-artifact reads, and `page-model`'s testid sweep are `low`/`medium` legs; spend high or `xhigh` only where the dispatch carries real judgment — `systematic-debugging` on a dead render, an architect writing cross-pillar glue, `brainstorming` an ambiguous manifesto. Use the cheap settings liberally wherever verdict quality holds; the tier-3 verdict stays yours regardless.
+**Set `effort` on every dispatch** — a second dial, independent of the agent's model tier. Tier-1 `ci-observer` visual triage, the deterministic CI-artifact reads, and `page-model`'s testid sweep are `low`/`medium` legs; spend high or `xhigh` only where the dispatch carries real judgment — root-cause diagnosis of a dead render, an architect writing cross-pillar glue, `/brainstorm` on an ambiguous manifesto. Use the cheap settings liberally wherever verdict quality holds; the tier-3 verdict stays yours regardless.
 
 ### 5. Fix
 Apply changes. Cross-pillar OK. Per-iteration commit with clear message + journal stanza recording the change boundary (which pillars touched, why).

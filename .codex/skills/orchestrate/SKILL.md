@@ -68,6 +68,15 @@ Route to the equipped agent rather than re-deriving its craft:
 - **Adversarial review:** `code-reviewer` (defensive), `red-team` (offensive).
 - **Memory team:** `librarian` (present), `historian` (past), `cartographer` (future), `storyteller` (synthesis).
 
+## Delegating station work
+
+Named work is a station of a habit's process. Declare new named work with `station-keeping` before you delegate
+it, and delegate a station's work through `valueflow-authoring`: its dispatch prompt shape (`Invoke skill X.
+Brief: … Commitment: <habit>/<name>. Rulings in force: … Base: <sha>.`), one seat under the
+`valueflow-implementer` skill that produces it and one seat under `valueflow-reviewer` that reviews it, never the
+same seat. Parallel seats that would write the same stations file are not disjoint: give them disjoint scopes
+(`station-keeping`, "Catch up one habit's scope").
+
 ## The boundary
 
 Do the work directly **only** when delegation would cost more than the task itself, or when the task requires senior judgment.
@@ -106,6 +115,6 @@ Keep the final response short: what was done or decided, the verification result
 
 - [[feedback_delegate_narrow_tasks_to_cheaper_tiers]] — the economics this skill enforces
 - [[feedback_subagent_disjointness_read_write]] — safe parallelism rule
-- `superpowers:dispatching-parallel-agents` — mechanics of independent fan-out
+- "What you delegate" above, and `station-keeping`'s disjoint scopes — the mechanics of independent fan-out
 - `quality-orchestrator` skill — the same tier-ladder discipline specialized to quality campaigns
 - `agentic-developer` / `/shift` — long-running Objective-against-CI orchestration (Haiku observe · Opus orchestrate · Sonnet execute)
