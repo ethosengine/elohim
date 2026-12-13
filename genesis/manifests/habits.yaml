@@ -1827,10 +1827,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-13 (still unwired; same topic, unlanded): a fourth review round. ark refuses a required tier this build does not know instead of meeting it. A restart is carried or refused only where ark's stop would reach its caller: a declared child, its process group, or a bounded leaf. A deferred worker and a bare supervise from an unscoped ark's holder restart in place. A carried unit acts only on the head its asker judged, and a child of ark may not name `--root`. The unit runs as `Type=exec` in a lingering manager under a 10 s deadline; a deleted or non-executable exe, or an unreadable own tick, is refused before the stop. Restart rows say `refused` and `carried`, and the unit writes its own final row. A real carried hand restart wrote none until the unit stopped counting its asker's `carried` row as its own. Real runs on a scratch device show each of these, a landing from a child with ARK_BIN carried with ARK_BIN ignored, and the deferred worker's output in restart-after.log. Recorded, not built: an unbounded child's own session is not counted as dying with ark (ark never signals it); no test discriminates the WNOWAIT-before-killpg order; after_landed's expect-head arm has no test of its own; an unreachable user manager is shown through the Host seam only. The device manifest still declares no bound, and no `checks:` are declared.
-    evidence-fingerprint: sha256:3653dfbe144b7042
-    evidence-bytes: 7268
-    evidence-entries: 8
+      DELTA 2026-12-13 (still unwired; same topic, unlanded): a fifth review round. A restart asked by any descendant of a declared child, or from a bounded child's leaf, is carried by a user unit or refused before anything stops (a real run carried it and brought up a new ark). A carried unit acts only when its asker's carried row names it, reads the head after it takes the restart turn, writes one final row named by its unit, and says refused only when nothing was stopped (failed otherwise). A supervise whose reader is gone still brings up the new ark. At a carry's deadline the unit is stopped by name before the refusal. The worker's log is never opened through a symlink, and a decline beside --carried is refused at parse. Tests now reach ark's own re-check of a required unknown tier, the landing unit's head refusal, the worker's log, carry_exe and the hand path's record, each shown to fail with its call removed (s9 logs).
+    evidence-fingerprint: sha256:6bdf2c43c0c249a6
+    evidence-bytes: 8347
+    evidence-entries: 9
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then

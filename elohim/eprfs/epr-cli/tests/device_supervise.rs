@@ -2132,6 +2132,13 @@ fn carrier_restart_survives_parent_exit() {
     assert_eq!(row["to"], y.as_str(), "{row}");
     let (ark2, child2) = ready_child(fx, "the resident on Y");
     assert_ne!(ark2, ark, "the worker restarted the ark");
+    // AJ 3: what the worker said is in restart-after.log, beside ark.log, and nowhere else.
+    let worker_said =
+        fs::read_to_string(fx.data_root().join("restart-after.log")).unwrap_or_default();
+    assert!(
+        worker_said.contains("device ark:"),
+        "the worker's lines land in restart-after.log: {worker_said:?}"
+    );
     assert_eq!(running_release(child2), y);
 
     // No session resolves the lease: the worker restarts nothing and says so.
@@ -3793,24 +3800,55 @@ fn carry_unreachable() -> Option<String> {
 }
 
 /// Stops, on drop, the user unit a carried restart named in its row: only that unit, by name.
-struct CarriedUnit(PathBuf);
+/// AJ 4: stops, at the end of a test, every carried unit it may have started: the units named by
+/// `carried` rows, and the unit derived from the asker's pid and start tick, which may have
+/// started before its row was written.
+struct CarriedUnit(PathBuf, std::sync::Mutex<Vec<String>>);
+
+impl CarriedUnit {
+    fn new(data_root: PathBuf) -> Self {
+        Self(data_root, std::sync::Mutex::default())
+    }
+
+    /// The unit the process `pid` would carry its restart in, named as the device names it.
+    fn derive(&self, pid: u64) {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let ticks = stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().nth(19))
+            .and_then(|v| v.parse::<u64>().ok());
+        if let Some(ticks) = ticks {
+            self.1
+                .lock()
+                .unwrap()
+                .push(format!("epr-device-restart-{pid}-{ticks}.service"));
+        }
+    }
+}
 
 impl Drop for CarriedUnit {
     fn drop(&mut self) {
         let rows = fs::read_to_string(self.0.join("restarts.jsonl")).unwrap_or_default();
+        let mut units: Vec<String> = self.1.lock().map(|u| u.clone()).unwrap_or_default();
         for row in rows.lines() {
             let Ok(row) = serde_json::from_str::<Value>(row) else {
                 continue;
             };
             if row["outcome"] == "carried" {
                 if let Some(unit) = row["reason"].as_str() {
-                    if unit.starts_with("epr-device-restart-") {
-                        let _ = Command::new("systemctl")
-                            .args(["--user", "stop", unit])
-                            .status();
-                    }
+                    units.push(unit.to_owned());
                 }
             }
+        }
+        units.sort();
+        units.dedup();
+        for unit in units
+            .iter()
+            .filter(|unit| unit.starts_with("epr-device-restart-"))
+        {
+            let _ = Command::new("systemctl")
+                .args(["--user", "stop", unit])
+                .status();
         }
     }
 }
@@ -3832,7 +3870,7 @@ fn a_landing_from_a_declared_child_with_ark_bin_is_carried_and_a_new_ark_comes_u
     }
     let lane = lane_with(None, None, &[]);
     let fx = &lane.fx;
-    let _unit = CarriedUnit(fx.data_root());
+    let carried_unit = CarriedUnit::new(fx.data_root());
     // The lander runs `bin:brit`, bash bytes, so it can be a script.
     let registry = manifest_store::registry(&manifest_store::workspace_base().unwrap()).unwrap();
     let brit = fx.base.join("brit-release");
@@ -3919,6 +3957,13 @@ fn a_landing_from_a_declared_child_with_ark_bin_is_carried_and_a_new_ark_comes_u
     })
     .as_u64()
     .unwrap();
+    // AJ 4: the lander's unit is known by name before it starts.
+    let lander = fx.status()["processes"]
+        .as_array()
+        .and_then(|ps| ps.iter().find(|p| p["name"] == "lander"))
+        .and_then(|p| p["pid"].as_u64())
+        .expect("the lander's pid");
+    carried_unit.derive(lander);
     let rows_before = rows(fx).len();
     fs::write(&go, "").unwrap();
     // The unit writes the final row once the new ark is up; a timeout says what the lander said,

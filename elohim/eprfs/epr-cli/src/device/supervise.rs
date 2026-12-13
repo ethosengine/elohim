@@ -328,6 +328,15 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
                 .into(),
         );
     }
+    // AJ 7: a carried restart keeps the declines its asker's ark was started with (AC), so one
+    // named beside it is refused here rather than dropped.
+    if carried.contains(&true) && opts.decline != Decline::default() {
+        return Err(format!(
+            "{} does not belong to a carried restart, which keeps the declines its asker's ark \
+             was started with",
+            opts.decline.flags()
+        ));
+    }
     if opts.decline != Decline::default() && (opts.status || opts.stop) {
         return Err(format!(
             "{} belongs to a supervise that starts ark, not --status or --stop",
@@ -693,37 +702,15 @@ fn supervise(
     // R, AE: a stop this process would not outlive is carried by a user unit of its own, or
     // refused, before anything is claimed or stopped.
     if let Some(started) = &started {
-        let canonical = fs::canonicalize(data_root).unwrap_or_else(|_| data_root.to_owned());
-        // Y, AC: the unit acts only on the head judged here, under this trigger, and keeps the
-        // record's declines. No `--root`: a child of ark naming one was refused above.
-        let mut args: Vec<std::ffi::OsString> =
-            vec!["device".into(), "supervise".into(), "--data-root".into()];
-        args.push(canonical.clone().into_os_string());
-        // AG: the unit waits for this process and is named by it; an unreadable tick refuses
-        // the carry below, never `--wait-start 0`.
-        let own_ticks = proc_stat(std::process::id()).map(|(_, ticks)| ticks);
-        args.extend([
-            "--expect-head".into(),
-            head_cid.clone().into(),
-            "--carried".into(),
-            trigger.into(),
-            "--wait-pid".into(),
-            std::process::id().to_string().into(),
-            "--wait-start".into(),
-            own_ticks.unwrap_or_default().to_string().into(),
-        ]);
-        if handover {
-            args.push("--handover".into());
-        }
-        let carried = carry_from_under_ark(
+        if let Some(line) = hand_carry(
             Path::new("/proc"),
             &Host::here(),
+            data_root,
             started,
-            Caller::InLine,
-            own_ticks,
-            &args,
-        );
-        if let Some(line) = record_hand_carry(&canonical, trigger, carried)? {
+            &head_cid,
+            trigger,
+            handover,
+        )? {
             say!("{line}");
             if let Some(line) = uncarried_decline(asked, started.declined()) {
                 say!("{line}");
@@ -1849,8 +1836,9 @@ pub(crate) const DEFERRED_WAIT: Duration = Duration::from_secs(600);
 
 /// [`after_landed`], deferred behind `parent`: a follow run by a process the device ark
 /// supervises (the carry watcher) must not stop that ark, and so its own caller, while the
-/// caller still reads the follow's answer. One worker, in its own session and with no stdio,
-/// waits for `parent` to exit and then runs [`after_landed`] unchanged: the same lease claim
+/// caller still reads the follow's answer. One worker, in its own session, with no stdin and
+/// its output in `restart-after.log` beside ark.log ([`worker_output`]), waits for `parent` to
+/// exit and then runs [`after_landed`] unchanged: the same lease claim
 /// (which this act's identity holds or not, as it would in the follow itself), the same checks
 /// and the same receipt. The landing stands whatever the worker does.
 ///
@@ -1937,12 +1925,16 @@ pub(crate) fn defer_after_landed(
 
 /// AD 7: where the deferred worker's stdout and stderr go: `restart-after.log` in the data root,
 /// beside ark.log, opened once for append; nowhere when there is no data root or it cannot be
-/// opened (the worker's receipt row still says how the restart ended).
+/// opened (the worker's receipt row still says how the restart ended). AJ 6: never through a
+/// symlink (`O_NOFOLLOW`); one there is a refusal to open, which sends the output nowhere and
+/// never stops the restart.
 fn worker_output(data_root: Option<PathBuf>) -> (Stdio, Stdio) {
+    use std::os::unix::fs::OpenOptionsExt;
     let file = data_root.and_then(|root| {
         fs::OpenOptions::new()
             .create(true)
             .append(true)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(root.join(WORKER_LOG))
             .ok()
     });
@@ -3198,7 +3190,7 @@ fn carry_unit(
     };
     let unit = restart_unit_name(std::process::id(), ticks);
     let env = |key: &str| std::env::var(key).ok();
-    std::env::current_exe()
+    own_exe()
         .map_err(|error| format!("this epr cannot name itself: {error}"))
         .and_then(carry_exe)
         .and_then(|exe| {
@@ -3250,6 +3242,31 @@ fn defer_from_leaf(
     })
 }
 
+/// This epr, as a carried unit is handed it. A test stands another path in on its own thread
+/// ([`with_own_exe`]), so the check of what the unit runs can be reached without replacing the
+/// test binary.
+fn own_exe() -> std::io::Result<PathBuf> {
+    #[cfg(test)]
+    if let Some(exe) = OWN_EXE.with(|exe| exe.borrow().clone()) {
+        return Ok(exe);
+    }
+    std::env::current_exe()
+}
+
+#[cfg(test)]
+thread_local! {
+    static OWN_EXE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` with [`own_exe`] answering `exe` on this thread.
+#[cfg(test)]
+fn with_own_exe<T>(exe: PathBuf, f: impl FnOnce() -> T) -> T {
+    OWN_EXE.with(|own| *own.borrow_mut() = Some(exe));
+    let out = f();
+    OWN_EXE.with(|own| *own.borrow_mut() = None);
+    out
+}
+
 /// AB 3: the binary a carried unit runs, refused when it was replaced since this process
 /// started (`/proc/self/exe` then ends in ` (deleted)`) or is no executable file.
 fn carry_exe(exe: PathBuf) -> Result<PathBuf, String> {
@@ -3271,6 +3288,44 @@ fn carry_exe(exe: PathBuf) -> Result<PathBuf, String> {
 struct Carried {
     line: String,
     unit: String,
+}
+
+/// R, AE, AA: the hand path's carry from under `started`, written down before anything is
+/// claimed or stopped: the line to say when a unit carries the restart (`Ok(Some)`), the
+/// refusal (`Err`), or `Ok(None)` when it restarts in place.
+fn hand_carry(
+    proc_root: &Path,
+    host: &Host,
+    data_root: &Path,
+    started: &Started,
+    head_cid: &str,
+    trigger: &str,
+    handover: bool,
+) -> Result<Option<String>, String> {
+    let canonical = fs::canonicalize(data_root).unwrap_or_else(|_| data_root.to_owned());
+    // Y, AC: the unit acts only on the head judged here, under this trigger, and keeps the
+    // record's declines. No `--root`: a child of ark naming one was refused above.
+    let mut args: Vec<std::ffi::OsString> =
+        vec!["device".into(), "supervise".into(), "--data-root".into()];
+    args.push(canonical.clone().into_os_string());
+    // AG: the unit waits for this process and is named by it; an unreadable tick refuses the
+    // carry below, never `--wait-start 0`.
+    let own_ticks = proc_stat(std::process::id()).map(|(_, ticks)| ticks);
+    args.extend([
+        "--expect-head".into(),
+        head_cid.into(),
+        "--carried".into(),
+        trigger.into(),
+        "--wait-pid".into(),
+        std::process::id().to_string().into(),
+        "--wait-start".into(),
+        own_ticks.unwrap_or_default().to_string().into(),
+    ]);
+    if handover {
+        args.push("--handover".into());
+    }
+    let carried = carry_from_under_ark(proc_root, host, started, Caller::InLine, own_ticks, &args);
+    record_hand_carry(&canonical, trigger, carried)
 }
 
 /// AA: the hand path's carry, written down: `carried` naming the unit, or `refused` with the
@@ -5268,6 +5323,134 @@ mod tests {
             refused.starts_with("REFUSED: this runs under ark pid 100"),
             "{refused}"
         );
+    }
+
+    /// AJ 3: `carry_from_under_ark` hands the unit this epr only through `carry_exe`: an epr
+    /// replaced on disk is refused for that, before any host is asked to carry it.
+    #[test]
+    fn a_carry_from_under_ark_refuses_an_epr_replaced_on_disk() {
+        let below = proc_ids(&[("self", 70, 100, 70, "/s"), ("100", 100, 1, 100, "/s")]);
+        let ark = Started {
+            pid: 100,
+            ..Started::default()
+        };
+        let mut unreachable = Host::here();
+        unreachable.runtime_dir = PathBuf::from("/nonexistent-runtime");
+        let refused = with_own_exe(PathBuf::from("/gone/epr (deleted)"), || {
+            carry_from_under_ark(
+                below.path(),
+                &unreachable,
+                &ark,
+                Caller::InLine,
+                Some(9),
+                &[],
+            )
+        })
+        .unwrap_err();
+        assert!(
+            refused.contains("this epr (/gone/epr (deleted)) was replaced on disk"),
+            "{refused}"
+        );
+    }
+
+    /// AJ 3: the hand path's carry (what `supervise` runs under ark) writes its refusal down
+    /// through `record_hand_carry` before anything stops.
+    #[test]
+    fn a_hand_supervise_under_ark_writes_its_carry_down() {
+        let below = proc_ids(&[("self", 70, 100, 70, "/s"), ("100", 100, 1, 100, "/s")]);
+        let ark = Started {
+            pid: 100,
+            ..Started::default()
+        };
+        let mut unreachable = Host::here();
+        unreachable.runtime_dir = PathBuf::from("/nonexistent-runtime");
+        let data_root = tempfile::tempdir().unwrap();
+        let refused = hand_carry(
+            below.path(),
+            &unreachable,
+            data_root.path(),
+            &ark,
+            "bafy-head",
+            "hand",
+            false,
+        )
+        .unwrap_err();
+        assert!(
+            refused.starts_with("REFUSED: this runs under ark pid 100"),
+            "{refused}"
+        );
+        let row = receipt::newest(data_root.path()).unwrap();
+        assert_eq!(
+            (row.outcome.as_str(), row.reason.as_deref()),
+            ("refused", Some(refused.as_str()))
+        );
+        let outside = proc_ids(&[("self", 60, 1, 60, "/t"), ("100", 100, 1, 100, "/s")]);
+        let quiet = tempfile::tempdir().unwrap();
+        assert_eq!(
+            hand_carry(
+                outside.path(),
+                &unreachable,
+                quiet.path(),
+                &ark,
+                "bafy-head",
+                "hand",
+                false
+            ),
+            Ok(None)
+        );
+        assert!(receipt::newest(quiet.path()).is_none());
+    }
+
+    /// AJ 6: the worker's output file is never reached through a symlink; one there sends the
+    /// output nowhere, and the worker still runs.
+    #[test]
+    fn the_deferred_workers_output_never_follows_a_symlink() {
+        let root = tempfile::tempdir().unwrap();
+        let elsewhere = root.path().join("elsewhere");
+        fs::write(&elsewhere, "").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.path().join(WORKER_LOG)).unwrap();
+        let (out, err) = worker_output(Some(root.path().to_owned()));
+        let status = Command::new("/bin/sh")
+            .args(["-c", "echo said; echo failed >&2"])
+            .stdout(out)
+            .stderr(err)
+            .status()
+            .unwrap();
+        assert!(status.success(), "the worker runs whatever its output does");
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "");
+    }
+
+    /// AJ 7: a carried restart keeps the record's declines, so naming one beside `--carried` is
+    /// refused at parsing, never dropped.
+    #[test]
+    fn a_carried_restart_refuses_a_decline_beside_it() {
+        let data_root = tempfile::tempdir().unwrap();
+        for flag in ["--no-enforcement", "--no-scope"] {
+            let args: Vec<String> = [
+                "--data-root",
+                &data_root.path().display().to_string(),
+                "--carried",
+                "hand",
+                "--expect-head",
+                "bafy-head",
+                "--wait-pid",
+                "1",
+                "--wait-start",
+                "1",
+                flag,
+            ]
+            .map(str::to_owned)
+            .to_vec();
+            let refused = run(&args).unwrap_err();
+            assert!(
+                refused.contains(&format!(
+                    "{flag} does not belong to a carried restart, which keeps the declines its \
+                     asker's ark was started with"
+                )),
+                "{refused}"
+            );
+        }
+        assert!(receipt::newest(data_root.path()).is_none());
     }
 
     /// AA step 3: the hand path's carry writes `carried` naming the unit, or `refused` with the
