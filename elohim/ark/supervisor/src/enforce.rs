@@ -231,8 +231,9 @@ use ark_core::{
     enforce::{
         child_bound, classify_exit, decide_tier, event_count, fallback, outer_for, peak_over_bound,
         plan_writes, planned_memory_max, read_back_matches, swap_knob_satisfied, unbounded,
-        unexpressible, Applied, BoundResource, Breach, CgroupKnob, ChildBound, Confinement, Drift,
-        Enforcement, KnobNote, KnobWrite, LeafEvents, NoLeaf, NotApplied, ResourceEnforcement,
+        unexpressible, weight_from_millis, Applied, BoundResource, Breach, CgroupKnob, ChildBound,
+        Confinement, Drift, Enforcement, KnobNote, KnobWrite, LeafEvents, NoLeaf, NotApplied,
+        ResourceEnforcement,
     },
     exit::ExitClass,
     limits::{BoundaryKind, CgroupState, LimitChain},
@@ -1519,6 +1520,8 @@ impl Driver for BoundingDriver {
                     } else {
                         Vec::new()
                     },
+                    cpu_weight: (in_leaf && resource == BoundResource::CpuShare)
+                        .then(|| weight_from_millis(bound.cpu_share_millis.unwrap_or(1000))),
                 }
             })
             .collect();
@@ -3164,6 +3167,16 @@ mod tests {
         assert_eq!(read("memory.oom.group"), "1");
         assert_eq!(read("pids.max"), "16");
         assert_eq!(read("cpu.weight"), "50");
+        let share = enforcement
+            .resources
+            .iter()
+            .find(|r| r.resource == BoundResource::CpuShare)
+            .unwrap();
+        assert_eq!(
+            share.cpu_weight,
+            Some(50),
+            "the record states the weight written"
+        );
         assert_eq!(
             read("cpu.max"),
             "max 100000\n",

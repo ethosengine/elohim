@@ -327,8 +327,11 @@ pub fn read_back_matches(write: &KnobWrite, read: &str) -> bool {
 }
 
 /// A share in thousandths of a core as a `cpu.weight`: one core is the kernel default of 100.
+/// A share can only lower a child's weight, never raise it above the default: a child declaring
+/// many cores would otherwise outweigh ark and every unbounded sibling (each at the default),
+/// while its record read Enforced.
 pub fn weight_from_millis(millis: u32) -> u32 {
-    (millis / 10).clamp(1, 10_000)
+    (millis / 10).clamp(1, DEFAULT_CPU_WEIGHT)
 }
 
 /// The kernel's nice-to-weight table (`sched_prio_to_weight`), nice -20 first.
@@ -508,6 +511,10 @@ pub struct ResourceEnforcement {
     /// Knobs of this resource that held without a write ([`KnobNote`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<KnobNote>,
+    /// For a share held in the leaf, the `cpu.weight` written there ([`weight_from_millis`]):
+    /// never above the default weight, whatever the share declared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_weight: Option<u32>,
 }
 
 /// What the envelope achieved for one child: the tier and, per declared resource, how it holds.
@@ -623,7 +630,12 @@ impl Enforcement {
         let mut parts = Vec::new();
         for resource in &self.resources {
             let how = match &resource.applied {
-                Applied::Leaf => format!("in its own leaf ({confinement})"),
+                Applied::Leaf => match resource.cpu_weight {
+                    Some(weight) => {
+                        format!("in its own leaf at cpu.weight {weight} ({confinement})")
+                    }
+                    None => format!("in its own leaf ({confinement})"),
+                },
                 Applied::Rlimit => {
                     "by the data rlimit (per process, private data only)".to_string()
                 }
@@ -669,6 +681,7 @@ pub fn unbounded(bound: &ChildBound, why: NotApplied) -> Enforcement {
                 applied: Applied::NotApplied { why },
                 leaf_refused: None,
                 notes: Vec::new(),
+                cpu_weight: None,
             })
             .collect(),
         leaf: false,
@@ -1160,7 +1173,8 @@ mod tests {
         assert_eq!(value(CgroupKnob::MemorySwapMax), "0");
         assert_eq!(value(CgroupKnob::MemoryOomGroup), "1");
         assert_eq!(value(CgroupKnob::PidsMax), "8");
-        assert_eq!(value(CgroupKnob::CpuWeight), "200");
+        // Two cores declared: the weight is capped at the default, never above a sibling's.
+        assert_eq!(value(CgroupKnob::CpuWeight), "100");
         assert_eq!(value(CgroupKnob::CpuMax), "150000 100000");
         assert_eq!(planned_memory_max(&plan), Some(32 * MIB));
 
@@ -1269,11 +1283,43 @@ mod tests {
         assert!(!read_back_matches(&write, "8192"));
     }
 
+    /// A declared share can only lower a child's weight: whatever it declares, the `cpu.weight`
+    /// written is at most the default a sibling nobody configured (ark, the peer daemon) has.
+    #[test]
+    fn a_declared_share_never_writes_a_weight_above_the_default() {
+        for (share, written) in [
+            (0, "1"),
+            (10, "1"),
+            (250, "25"),
+            (999, "99"),
+            (1000, "100"),
+            (1500, "100"),
+            (64_000, "100"),
+            (100_000, "100"),
+            (u32::MAX, "100"),
+        ] {
+            let bound = ChildBound {
+                cpu_share_millis: Some(share),
+                ..ChildBound::default()
+            };
+            let plan = plan_writes(&bound, 4096).unwrap();
+            let weight = plan
+                .iter()
+                .find(|write| write.knob == CgroupKnob::CpuWeight)
+                .map(|write| write.value.as_str());
+            assert_eq!(weight, Some(written), "share {share}");
+            assert!(
+                weight_from_millis(share) <= DEFAULT_CPU_WEIGHT,
+                "share {share}"
+            );
+        }
+    }
+
     #[test]
     fn share_maps_to_weight_and_nice_never_below_zero() {
         assert_eq!(weight_from_millis(1000), 100);
         assert_eq!(weight_from_millis(0), 1);
-        assert_eq!(weight_from_millis(u32::MAX), 10_000);
+        assert_eq!(weight_from_millis(u32::MAX), 100);
         assert_eq!(nice_from_millis(1000), 0);
         assert_eq!(
             nice_from_millis(4000),
@@ -1291,6 +1337,7 @@ mod tests {
             applied,
             leaf_refused: None,
             notes: Vec::new(),
+            cpu_weight: None,
         }
     }
 
@@ -1463,6 +1510,7 @@ mod tests {
             applied: Applied::Inherited { value: 10 },
             leaf_refused: None,
             notes: Vec::new(),
+            cpu_weight: None,
         };
         assert!(Enforcement {
             tier: decide_tier(std::slice::from_ref(&record)),
@@ -1913,6 +1961,7 @@ mod tests {
                 },
                 leaf_refused: None,
                 notes: Vec::new(),
+                cpu_weight: None,
             }],
             leaf: false,
             no_leaf: Some(NoLeaf::Shared),
@@ -1936,6 +1985,7 @@ mod tests {
                 applied: Applied::Leaf,
                 leaf_refused: None,
                 notes: Vec::new(),
+                cpu_weight: None,
             }],
             leaf: true,
             no_leaf: None,
