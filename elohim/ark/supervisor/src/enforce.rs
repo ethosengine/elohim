@@ -1667,11 +1667,16 @@ impl Driver for BoundingDriver {
         if signal == libc::SIGKILL {
             if let Some(leaf) = leaf {
                 let fs = Arc::clone(&lock(&self.enclosure).fs);
-                // The leaf takes every process still in it. A child that walked out of its leaf
-                // is not among them, so the pid itself is always sent the kill as well (harmless
-                // when it is already dead and unreaped).
+                // The leaf takes every process still in it. A failed write is not the end of
+                // the kill: the group and the child are killed below either way.
                 let _ = fs.write(&Path::new(&leaf).join("cgroup.kill"), "1");
             }
+            // The group always, leaf or none and whether the leaf write held: a descendant that
+            // left the leaf, or a child that never had one, is still in the group the pre-exec
+            // hook made. The pid itself is killed after it (harmless when it is already dead and
+            // unreaped), for a child that left its own group.
+            // SAFETY: killpg takes plain integers and has no memory effects.
+            unsafe { libc::killpg(group, signal) };
         } else {
             // SAFETY: getpgid takes a plain integer and has no memory effects.
             let in_own_group = unsafe { libc::getpgid(group) } == group;
@@ -3371,6 +3376,46 @@ mod tests {
         );
         let memory = &enforcement.resources[0];
         assert_eq!(memory.applied, Applied::Leaf);
+    }
+
+    /// Without a leaf a kill still takes the child's whole process group: a descendant that
+    /// ignores SIGTERM (so no earlier stop could have reached it) dies with the child.
+    #[test]
+    fn without_a_leaf_a_kill_reaches_the_group_then_the_child() {
+        let dir = own(&format!("{}\n9999\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let quota = ProcessQuota {
+            memory_max_bytes: Some(256 * MIB),
+            ..ProcessQuota::default()
+        };
+        let marker = data.path().join("descendant.pid");
+        let mut tree = spec(Some(quota));
+        tree.argv = vec![
+            "{artifact}".into(),
+            "-c".into(),
+            format!(
+                "(trap '' TERM; exec sleep 30) & echo $! > {}; wait",
+                marker.display()
+            ),
+        ];
+        let started = driver.start(&tree, &berth(data.path())).unwrap();
+        let enforcement = started.enforcement.clone().unwrap();
+        assert_eq!(enforcement.no_leaf, Some(NoLeaf::Shared), "{enforcement:?}");
+        let descendant = wait_for_pid(&marker);
+        driver.signal(started.pid, libc::SIGKILL).unwrap();
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        let reached = gone_within(descendant, Duration::from_secs(10));
+        // SAFETY: plain integers; the test's own descendant. Never leave it running.
+        unsafe { libc::kill(descendant, libc::SIGKILL) };
+        assert!(
+            matches!(class, ExitClass::Signaled { signal: 9, .. }),
+            "{class:?}"
+        );
+        assert!(
+            reached,
+            "a kill without a leaf left the child's group running"
+        );
     }
 
     #[test]
