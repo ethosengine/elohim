@@ -3485,21 +3485,23 @@ decisionPoints:
 - name: device::supervise::judged_head_refusal
   kind: verdict-fn
   sourceLocation: {file: src/device/supervise.rs, modulePath: elohim_epr_cli::device::supervise}
-  summary: 'Y: a carried restart acts only on the head its asker judged. The asker passes that CID as the hidden --expect-head; the unit reads the head and, when it differs (the empty head included), refuses before any stop in one line naming both CIDs and whether ark pid N still runs, and writes a refused row with the asker''s trigger. The landing unit checks the same in after_landed. --expect-head and --carried are refused with --status and --stop.'
+  summary: 'Y: a carried restart acts only on the head its asker judged. The asker passes that CID as the hidden --expect-head; the unit reads the head and, when it differs (the empty head included), refuses before any stop in one line naming both CIDs and whether ark pid N still runs, and writes a refused row with the asker''s trigger. The landing unit checks the same in after_landed. --expect-head and --carried are refused with --status and --stop. AG 4: the hand unit (--carried, --expect-head, --wait-pid and --wait-start, given together or refused at parse) waits for its asker pid to exit, takes the restart turn, and only then reads the head and checks it, so a head that moves while it waits for the turn is refused; its asker wrote its carried row while it held the turn.'
   concernIds: *arkScopeConcerns
   contractTests:
   - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_carried_restart_refuses_a_head_its_asker_did_not_judge, kind: unit}
   - {path: elohim/eprfs/epr-cli/tests/device_supervise.rs, testName: a_carried_restart_on_a_head_its_asker_did_not_judge_stops_nothing, kind: integration}
+  - {path: elohim/eprfs/epr-cli/tests/device_supervise.rs, testName: a_carried_restart_reads_the_head_after_it_takes_its_turn, kind: integration}
   gapNote: The landing unit's refusal arm in after_landed is held by reading, not by its own test.
 - name: device::supervise::note_for
   kind: verdict-fn
   sourceLocation: {file: src/device/supervise.rs, modulePath: elohim_epr_cli::device::supervise}
-  summary: 'AA: a restart row says what happened. refused is its own outcome, rendered as a note naming the reason and saying ark pid N still runs (or that none runs), never Degraded and never "after the old ark stopped"; carried reads "carried by user unit <name>". A carried supervise writes its own final row when supervise wrote none: ready for a new ark, skipped when ark was current or the head declares no process, refused for an error with ark still running, failed for an error with none.'
+  summary: 'AA: a restart row says what happened. refused is its own outcome, rendered as a note naming the reason and saying ark pid N still runs (or that none runs), never Degraded and never "after the old ark stopped"; carried reads "carried by user unit <name>". A carried supervise writes its own final row when supervise wrote none: ready for a new ark, skipped when ark was current or the head declares no process, refused for an error with ark still running, failed for an error with none. AG: every way a carried unit of either shape ends writes one final row, named by the unit (epr-device-restart-<asker pid>-<tick>) in the optional unit field, and whether it wrote is asked by that name (receipt::unit_wrote), never by counting rows; a landing unit with nothing to restart writes skipped with the reason. The one exception is a unit with no data root to write to (arguments that do not parse, a checkout git cannot name). Row ignores fields it does not know, and epr device status is the only reader of restarts.jsonl.'
   concernIds: *arkScopeConcerns
   contractTests:
   - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_refused_or_carried_row_reads_as_what_happened, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/device/supervise.rs, testName: a_carried_supervise_says_how_it_ended, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/device/supervise/receipt.rs, testName: an_askers_carried_row_is_not_the_units_own, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/device/supervise/receipt.rs, testName: a_row_with_an_unknown_field_still_reads, kind: unit}
   - {path: elohim/eprfs/epr-cli/tests/device_supervise.rs, testName: a_carried_restart_keeps_the_recorded_decline, kind: integration}
 - name: device::supervise::worker_output
   kind: verdict-fn

@@ -231,6 +231,10 @@ struct Options {
     expect_head: Option<String>,
     /// AC: the trigger a carried restart's asker had (hidden `--carried`).
     carried: Option<String>,
+    /// AG: the asker a carried unit waits for and is named by (hidden `--wait-pid`).
+    wait_pid: Option<u32>,
+    /// AG: that asker's start tick (hidden `--wait-start`).
+    wait_start: Option<u64>,
 }
 
 pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
@@ -244,6 +248,8 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         decline: Decline::default(),
         expect_head: None,
         carried: None,
+        wait_pid: None,
+        wait_start: None,
     };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -268,6 +274,21 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
                 }
                 opts.carried = Some(trigger.clone());
             }
+            "--wait-pid" => {
+                let pid = iter.next().ok_or("--wait-pid needs a pid")?;
+                opts.wait_pid = Some(
+                    pid.parse()
+                        .map_err(|_| format!("--wait-pid expects a pid, got {pid}"))?,
+                );
+            }
+            "--wait-start" => {
+                let ticks = iter.next().ok_or("--wait-start needs a start tick")?;
+                opts.wait_start = Some(
+                    ticks
+                        .parse()
+                        .map_err(|_| format!("--wait-start expects a start tick, got {ticks}"))?,
+                );
+            }
             "--root" | "--data-root" => {
                 let value: &String = iter.next().ok_or_else(|| format!("{arg} needs a path"))?;
                 if arg == "--root" {
@@ -291,8 +312,21 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
             "--handover belongs to a supervise that starts ark, not --status or --stop".into(),
         );
     }
-    if (opts.expect_head.is_some() || opts.carried.is_some()) && (opts.status || opts.stop) {
+    let carried = [
+        opts.expect_head.is_some(),
+        opts.carried.is_some(),
+        opts.wait_pid.is_some(),
+        opts.wait_start.is_some(),
+    ];
+    if carried.contains(&true) && (opts.status || opts.stop) {
         return Err("--expect-head and --carried belong to a carried restart".into());
+    }
+    if carried.contains(&true) && carried.contains(&false) {
+        return Err(
+            "a carried restart takes --carried, --expect-head, --wait-pid and --wait-start \
+             together"
+                .into(),
+        );
     }
     if opts.decline != Decline::default() && (opts.status || opts.stop) {
         return Err(format!(
@@ -305,9 +339,12 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         .data_root
         .clone()
         .unwrap_or_else(|| default_data_root(&checkout));
-    let head = super::declaration::store(opts.root.clone(), None, None)?
-        .read()
-        .map_err(|e| e.to_string())?;
+    if let (Some(trigger), Some(pid), Some(ticks)) =
+        (opts.carried.as_deref(), opts.wait_pid, opts.wait_start)
+    {
+        return carried_hand(&opts, &checkout, &data_root, trigger, (pid, ticks));
+    }
+    let head = read_device_head(opts.root.clone())?;
     if opts.status {
         let status = read_status(&data_root, &head)?;
         if opts.json {
@@ -323,23 +360,6 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         } else {
             ExitCode::SUCCESS
         });
-    }
-    let trigger = opts.carried.as_deref().unwrap_or("hand");
-    if let Some(expect) = &opts.expect_head {
-        let now = head.cid().map_err(|e| e.to_string())?;
-        let pid = running(&data_root)
-            .ok()
-            .flatten()
-            .map(|started| started.pid);
-        if let Some(line) = judged_head_refusal(expect, &now, pid) {
-            receipt::Row::new(trigger, None, None).record(
-                &data_root,
-                "refused",
-                Some(line.clone()),
-                0,
-            );
-            return Err(line);
-        }
     }
     let berth = lease_tool(&checkout);
     if opts.stop {
@@ -361,31 +381,96 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         release_lease(berth.as_deref());
         return Ok(ExitCode::SUCCESS);
     }
-    let before = running(&data_root)
-        .ok()
-        .flatten()
-        .map(|started| started.pid);
-    let rows = receipt::count(&data_root);
-    let supervised = supervise_recorded(
+    supervise_recorded(
         &data_root,
         opts.root.as_deref(),
         &head,
         berth.as_deref(),
         opts.handover,
-        // AC: a carried restart keeps its asker's decline, which is always what the record says.
-        opts.carried.is_none().then_some(opts.decline),
-        trigger,
-    );
-    // AA: a carried unit writes its own final row when supervise wrote none.
-    if opts.carried.is_some() && !receipt::wrote_since(&data_root, rows) {
-        let now = running(&data_root)
-            .ok()
-            .flatten()
-            .map(|started| started.pid);
-        let (outcome, reason) = carried_outcome(&supervised, before, now);
-        receipt::Row::new(trigger, None, head.cid().ok()).record(&data_root, outcome, reason, 0);
+        Some(opts.decline),
+        "hand",
+        None,
+    )
+}
+
+/// The device's runtime manifest as the chain holds it now.
+fn read_device_head(root: Option<PathBuf>) -> Outcome<RuntimeManifest> {
+    super::declaration::store(root, None, None)?
+        .read()
+        .map_err(|e| e.to_string())
+}
+
+/// AG, AJ 4: the user unit that carries a restart asked by pid `pid` at start tick `ticks`.
+pub(crate) fn restart_unit_name(pid: u32, ticks: u64) -> String {
+    format!("epr-device-restart-{pid}-{ticks}")
+}
+
+/// The carried unit waits for its asker (`pid` at start tick `ticks`) to exit, up to `wait`.
+fn wait_for_asker(pid: u32, ticks: u64, wait: Duration) -> Outcome<()> {
+    let begun = Instant::now();
+    while is_same_process(pid, ticks) {
+        if begun.elapsed() >= wait {
+            return Err(format!(
+                "its asker pid {pid} still ran after {} s; nothing restarted under it",
+                wait.as_secs()
+            ));
+        }
+        thread::sleep(Duration::from_millis(200));
     }
-    supervised
+    Ok(())
+}
+
+/// AG: a carried `device supervise` unit, as its asker started it. It waits for its asker to
+/// exit, takes the restart turn, and only then reads the head and checks it is the head its
+/// asker judged (AG 4), so a head that moves while it waits is refused before anything stops.
+/// However it ends, it writes one final row naming the unit (AG 1); its asker wrote its
+/// `carried` row while it held the turn.
+fn carried_hand(
+    opts: &Options,
+    checkout: &Path,
+    data_root: &Path,
+    trigger: &str,
+    (asker, asker_ticks): (u32, u64),
+) -> Outcome<ExitCode> {
+    let unit = restart_unit_name(asker, asker_ticks);
+    receipt::as_unit(&unit);
+    let before = running(data_root).ok().flatten().map(|started| started.pid);
+    let result = (|| {
+        wait_for_asker(asker, asker_ticks, DEFERRED_WAIT)?;
+        let turn = RestartTurn::take(data_root)?;
+        let head = read_device_head(opts.root.clone())?;
+        let now = head.cid().map_err(|e| e.to_string())?;
+        let pid = running(data_root).ok().flatten().map(|started| started.pid);
+        let expect = opts.expect_head.as_deref().unwrap_or_default();
+        if let Some(line) = judged_head_refusal(expect, &now, pid) {
+            receipt::Row::new(trigger, None, None).record(
+                data_root,
+                "refused",
+                Some(line.clone()),
+                0,
+            );
+            return Err(line);
+        }
+        let berth = lease_tool(checkout);
+        supervise_recorded(
+            data_root,
+            opts.root.as_deref(),
+            &head,
+            berth.as_deref(),
+            opts.handover,
+            // AC: a carried restart keeps its asker's decline, which is what the record says.
+            None,
+            trigger,
+            Some(turn),
+        )
+    })();
+    if !receipt::unit_wrote(data_root, &unit) {
+        let now = running(data_root).ok().flatten().map(|started| started.pid);
+        let (outcome, reason) = carried_outcome(&result, before, now);
+        receipt::Row::new(trigger, None, opts.expect_head.clone())
+            .record(data_root, outcome, reason, 0);
+    }
+    result
 }
 
 /// AA: what a carried `device supervise` that wrote no row of its own did, from its result
@@ -554,11 +639,18 @@ fn supervise(
         let mut args: Vec<std::ffi::OsString> =
             vec!["device".into(), "supervise".into(), "--data-root".into()];
         args.push(canonical.clone().into_os_string());
+        // AG: the unit waits for this process and is named by it; an unreadable tick refuses
+        // the carry below, never `--wait-start 0`.
+        let own_ticks = proc_stat(std::process::id()).map(|(_, ticks)| ticks);
         args.extend([
             "--expect-head".into(),
             head_cid.clone().into(),
             "--carried".into(),
             trigger.into(),
+            "--wait-pid".into(),
+            std::process::id().to_string().into(),
+            "--wait-start".into(),
+            own_ticks.unwrap_or_default().to_string().into(),
         ]);
         if handover {
             args.push("--handover".into());
@@ -568,7 +660,7 @@ fn supervise(
             &Host::here(),
             started,
             Caller::InLine,
-            proc_stat(std::process::id()).map(|(_, ticks)| ticks),
+            own_ticks,
             &args,
         );
         if let Some(line) = record_hand_carry(&canonical, trigger, carried)? {
@@ -1140,6 +1232,7 @@ pub(crate) fn after_landing(checkout: &Path) -> Outcome<()> {
         false,
         None,
         "arrival",
+        None,
     )
     .map(|_| ())
 }
@@ -1150,6 +1243,11 @@ pub(crate) fn after_landing(checkout: &Path) -> Outcome<()> {
 /// receipt holds every restart whoever caused it: what the child runs now is read from the
 /// child. A failure after the old ark stopped says the device is degraded with the cure and is
 /// written as `failed`. Returns what supervise returned.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "AG 4: a carried unit hands in the turn it took before reading the head; the other \
+              arguments are the supervise call's own"
+)]
 fn supervise_recorded(
     data_root: &Path,
     root: Option<&Path>,
@@ -1158,6 +1256,7 @@ fn supervise_recorded(
     handover: bool,
     decline: Option<Decline>,
     trigger: &str,
+    held: Option<RestartTurn>,
 ) -> Outcome<ExitCode> {
     let before = running(data_root)?;
     let stale = before
@@ -1175,9 +1274,11 @@ fn supervise_recorded(
             _ => None,
         });
     // A data root with no ark yet may not exist; there is then nothing to serialise against.
-    let turn = match &before {
-        Some(_) => Some(RestartTurn::take(data_root)?),
-        None => None,
+    // AG 4: a carried unit took its turn before it read the head, and holds it here.
+    let turn = match (held, &before) {
+        (Some(held), _) => Some(held),
+        (None, Some(_)) => Some(RestartTurn::take(data_root)?),
+        (None, None) => None,
     };
     let supervised = supervise(data_root, root, head, berth, handover, decline, trigger);
     drop(turn);
@@ -1314,6 +1415,7 @@ pub(crate) fn after_landed(
     caller: Caller,
 ) -> AfterLanding {
     let Some(device) = device_checkout(checkout) else {
+        // AG 1: no data root to write a row to (the stated exception).
         say!(
             "device ark: {} has no main checkout git can name; no automatic restart — run `epr \
              device supervise`",
@@ -1322,6 +1424,19 @@ pub(crate) fn after_landed(
         return AfterLanding::Untouched;
     };
     let data_root = device.join(DATA_REL);
+    // AG 1: a carried landing unit (one given a judged head) writes a row however it ends;
+    // nothing to restart is `skipped` with the reason.
+    let untouched = |reason: String| {
+        if expect.is_some() {
+            receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
+                &data_root,
+                "skipped",
+                Some(reason),
+                0,
+            );
+        }
+        AfterLanding::Untouched
+    };
     let read_head = || {
         super::declaration::store(None, None, None)
             .and_then(|store| store.read().map_err(|e| e.to_string()))
@@ -1335,11 +1450,13 @@ pub(crate) fn after_landed(
         Ok(head) => head,
         Err(error) => {
             say!("device ark: device manifest unreadable ({error}); no automatic restart");
-            return AfterLanding::Untouched;
+            return untouched(format!("device manifest unreadable ({error})"));
         }
     };
     if !declares(&head) {
-        return AfterLanding::Untouched;
+        return untouched(format!(
+            "the head declares no process on {tool}'s channel; nothing to restart"
+        ));
     }
     let started = match running(&data_root) {
         Ok(Some(started)) => started,
@@ -1356,11 +1473,14 @@ pub(crate) fn after_landed(
                     "device ark: not running; the landed binary waits for `epr device supervise`"
                 ),
             }
-            return AfterLanding::Untouched;
+            return untouched(format!(
+                "no ark runs {}; nothing to restart",
+                data_root.display()
+            ));
         }
         Err(error) => {
             say!("device ark: {error}; no automatic restart");
-            return AfterLanding::Untouched;
+            return untouched(error);
         }
     };
     let report = |outcome: &'static str,
@@ -1426,7 +1546,11 @@ pub(crate) fn after_landed(
             current,
         },
         // Nothing on the landed channel runs older bytes: nothing to restart, nothing owed.
-        Ok(Identity::Current | Identity::NoLiveChild) => return AfterLanding::Untouched,
+        Ok(Identity::Current | Identity::NoLiveChild) => {
+            return untouched(format!(
+                "nothing on {tool}'s channel runs other bytes than current; nothing to restart"
+            ))
+        }
         Err(error) => return skip(None, error),
     };
     let stale = Some(&stale);
@@ -1859,6 +1983,10 @@ pub(crate) fn after_parent_exit(
     wait: Duration,
     expect: Option<&str>,
 ) -> AfterLanding {
+    // AG 2: a landing unit (given a judged head) names itself on every row it writes.
+    if expect.is_some() {
+        receipt::as_unit(&restart_unit_name(parent, parent_ticks));
+    }
     let begun = Instant::now();
     while is_same_process(parent, parent_ticks) {
         if begun.elapsed() >= wait {
@@ -2960,7 +3088,7 @@ fn carry_unit(
                 .into(),
         );
     };
-    let unit = format!("epr-device-restart-{}-{ticks}", std::process::id());
+    let unit = restart_unit_name(std::process::id(), ticks);
     let env = |key: &str| std::env::var(key).ok();
     std::env::current_exe()
         .map_err(|error| format!("this epr cannot name itself: {error}"))

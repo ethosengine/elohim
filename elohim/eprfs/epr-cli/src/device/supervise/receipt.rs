@@ -2,7 +2,13 @@
 //!
 //! `restarts.jsonl` sits beside `supervise.json` in the device ark's data root: device-private,
 //! Ephemeral (C), append-only, one row per landing that moved a channel a declared process runs
-//! while ark ran here. Only `epr device status` reads it. Ark's own death witnesses stay ark's.
+//! while ark ran here. Only `epr device status` reads it (through [`Row`], which ignores a
+//! field it does not know). Ark's own death witnesses stay ark's.
+//!
+//! AG: every way a carried unit ends writes one final row naming the unit, with one exception:
+//! a `device supervise` unit whose arguments do not parse has no data root to write to, and a
+//! landing unit whose checkout git cannot name has none either. Both end with their error on
+//! the unit's journal.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{fs, io::Write, path::Path};
@@ -10,6 +16,15 @@ use std::{fs, io::Write, path::Path};
 /// The record the switch lives in, read at the device checkout's HEAD.
 pub(crate) const POLICY: &str = "genesis/agentic/pool-policy.json";
 const RECEIPT: &str = "restarts.jsonl";
+
+/// AG 2: the carried unit this process runs as, named on every row it writes.
+static UNIT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// This process is the carried unit `name` (`epr-device-restart-<pid>-<tick>`): every row it
+/// writes from here on names it.
+pub(crate) fn as_unit(name: &str) {
+    let _ = UNIT.set(name.to_owned());
+}
 
 /// `device_restart.on_landing` at `checkout`'s HEAD, read with this device's declared checkout
 /// trust as `put` reads `declared_targets`: `true` restarts (the default; also when the record,
@@ -61,6 +76,10 @@ pub(crate) struct Row {
     /// Seconds from the restart to readiness, or to the end of the wait.
     #[serde(default)]
     pub(crate) seconds: u64,
+    /// AG 2: the carried unit that wrote this row (absent from any other writer). The asker's own
+    /// `carried` row names its unit in `reason`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unit: Option<String>,
 }
 
 impl Row {
@@ -74,6 +93,7 @@ impl Row {
             outcome: String::new(),
             reason: None,
             seconds: 0,
+            unit: UNIT.get().cloned(),
         }
     }
 
@@ -113,21 +133,20 @@ fn append(data_root: &Path, row: &Row) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// How many rows this data root's receipt holds (0 when it has none).
+/// How many rows this data root's receipt holds (0 when it has none). A reader for tests: a
+/// unit asks whether it wrote by its name ([`unit_wrote`]), never by counting.
+#[cfg(test)]
 pub(crate) fn count(data_root: &Path) -> usize {
     fs::read_to_string(data_root.join(RECEIPT)).map_or(0, |text| text.lines().count())
 }
 
-/// AA 4: whether a row other than a `carried` one was written after the first `rows`. A carried
-/// unit asks this about itself; its asker writes the `carried` row after spawning the unit, so
-/// that row can land after the unit counted (seen in a real hand carry, s8 logs/rr.log) and is
-/// never the unit's own.
-pub(crate) fn wrote_since(data_root: &Path, rows: usize) -> bool {
+/// AG 3: whether the carried unit `unit` wrote a row of its own. Asked by name, never by
+/// counting rows: its asker's `carried` row, and any other writer's, can land at any time.
+pub(crate) fn unit_wrote(data_root: &Path, unit: &str) -> bool {
     fs::read_to_string(data_root.join(RECEIPT)).is_ok_and(|text| {
         text.lines()
-            .skip(rows)
             .filter_map(|line| serde_json::from_str::<Row>(line).ok())
-            .any(|row| row.outcome != "carried")
+            .any(|row| row.unit.as_deref() == Some(unit))
     })
 }
 
@@ -169,23 +188,43 @@ mod tests {
         assert_eq!(row.reason.as_deref(), Some("off"));
     }
 
-    /// AA 4: the asker's `carried` row is not the unit's own row; a row the unit's supervise
-    /// wrote is.
+    /// AG 3: whether a unit wrote is asked by its name. The asker's `carried` row naming it, and
+    /// another writer's row landing after it began, are not its own.
     #[test]
     fn an_askers_carried_row_is_not_the_units_own() {
         let dir = tempfile::tempdir().unwrap();
-        Row::new("hand", None, None).record(dir.path(), "ready", None, 0);
-        let rows = count(dir.path());
-        assert!(!wrote_since(dir.path(), rows));
-        Row::new("hand", None, None).record(
-            dir.path(),
-            "carried",
-            Some("epr-device-restart-1-2.service".into()),
-            0,
-        );
-        assert!(!wrote_since(dir.path(), rows));
-        Row::new("hand", None, None).record(dir.path(), "ready", None, 0);
-        assert!(wrote_since(dir.path(), rows));
+        let unit = "epr-device-restart-1-2";
+        let mut row = Row::new("hand", None, None);
+        row.unit = None;
+        row.clone().record(dir.path(), "ready", None, 0);
+        row.clone()
+            .record(dir.path(), "carried", Some(format!("{unit}.service")), 0);
+        assert!(!unit_wrote(dir.path(), unit));
+        let mut other = row.clone();
+        other.unit = Some("epr-device-restart-3-4".into());
+        other.record(dir.path(), "ready", None, 0);
+        assert!(!unit_wrote(dir.path(), unit));
+        let mut own = row;
+        own.unit = Some(unit.into());
+        own.record(dir.path(), "skipped", Some("nothing to restart".into()), 0);
+        assert!(unit_wrote(dir.path(), unit));
+        let text = fs::read_to_string(dir.path().join(RECEIPT)).unwrap();
+        assert!(text
+            .lines()
+            .last()
+            .unwrap()
+            .contains(&format!("\"unit\":\"{unit}\"")));
+        assert!(!text.lines().next().unwrap().contains("\"unit\""));
+    }
+
+    /// AG 2: a row with a field this reader does not know still reads.
+    #[test]
+    fn a_row_with_an_unknown_field_still_reads() {
+        let row: Row = serde_json::from_str(
+            r#"{"at":"T","trigger":"hand","session":null,"from":null,"to":null,"outcome":"ready","seconds":0,"later":1}"#,
+        )
+        .unwrap();
+        assert_eq!(row.outcome, "ready");
     }
 
     #[test]

@@ -3363,14 +3363,8 @@ fn a_carried_restart_on_a_head_its_asker_did_not_judge_stops_nothing() {
     assert!(fx.ok(&["device", "supervise"]).contains("started pid"));
     let pid = fx.status()["pid"].as_u64().unwrap();
     let judged = "bafyreiaskerjudgedanotherhead";
-    let output = fx.epr(&[
-        "device",
-        "supervise",
-        "--expect-head",
-        judged,
-        "--carried",
-        "arrival",
-    ]);
+    let args = carried_args(&fx, judged, "arrival");
+    let output = fx.epr(&args.iter().map(String::as_str).collect::<Vec<_>>());
     assert!(!output.status.success(), "{}", text(&output));
     let said = stderr(&output);
     let line = said
@@ -3421,14 +3415,8 @@ fn a_carried_restart_keeps_the_recorded_decline() {
         (status["processes"][0]["ready"] == true).then_some(status)
     });
     let head = fx.head();
-    let carried = fx.ok(&[
-        "device",
-        "supervise",
-        "--expect-head",
-        &head,
-        "--carried",
-        "hand",
-    ]);
+    let args = carried_args(&fx, &head, "hand");
+    let carried = fx.ok(&args.iter().map(String::as_str).collect::<Vec<_>>());
     assert!(carried.contains("current manifest"), "{carried}");
     assert_eq!(fx.status()["pid"].as_u64(), Some(pid), "{carried}");
     let record: Value =
@@ -3480,18 +3468,9 @@ fn a_supervise_whose_reader_is_gone_still_brings_up_the_new_ark() {
     let head2 = fx.head();
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
+    let args = carried_args(&fx, &head2, "hand");
     let status = fx
-        .command(
-            &[
-                "device",
-                "supervise",
-                "--expect-head",
-                &head2,
-                "--carried",
-                "hand",
-            ],
-            &[],
-        )
+        .command(&args.iter().map(String::as_str).collect::<Vec<_>>(), &[])
         .stdout(writer.try_clone().unwrap())
         .stderr(writer)
         .status()
@@ -3510,6 +3489,98 @@ fn a_supervise_whose_reader_is_gone_still_brings_up_the_new_ark() {
         (Some("hand"), Some("ready")),
         "{row}"
     );
+    fx.ok(&["device", "supervise", "--stop"]);
+}
+
+/// The arguments a carried `device supervise` unit runs with, as its asker builds them, for
+/// a judged `head` under `trigger`. The asker it waits for is a process that already exited, so
+/// the unit goes on at once.
+fn carried_args(_fx: &Fixture, head: &str, trigger: &str) -> Vec<String> {
+    let mut asker = Command::new("true").spawn().unwrap();
+    let pid = asker.id().to_string();
+    asker.wait().unwrap();
+    [
+        "device",
+        "supervise",
+        "--expect-head",
+        head,
+        "--carried",
+        trigger,
+        "--wait-pid",
+        &pid,
+        "--wait-start",
+        "1",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+/// AG 4: a carried unit takes its restart turn first and only then reads the head; a head that
+/// moved while it waited for the turn is refused, and nothing is stopped.
+#[test]
+fn a_carried_restart_reads_the_head_after_it_takes_its_turn() {
+    let Some(fx) = fixture() else {
+        eprintln!(
+            "a_carried_restart_reads_the_head_after_it_takes_its_turn: SKIPPED, no built ark"
+        );
+        return;
+    };
+    let run = |tag: &str| {
+        fx.ok(&[
+            "device",
+            "run",
+            "epr",
+            "--ready-line",
+            READY,
+            "--",
+            "-c",
+            &script(tag),
+        ])
+    };
+    run("ag1");
+    assert!(fx
+        .ok(&["device", "supervise", "--no-scope"])
+        .contains("started pid"));
+    let ark = wait_for("the resident to become ready", || {
+        let status = fx.status();
+        (status["processes"][0]["ready"] == true).then_some(status)
+    })["pid"]
+        .as_u64()
+        .unwrap();
+    let judged = fx.head();
+    // Another restart holds the turn while the unit starts.
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(fx.data_root().join("restart.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let args = carried_args(&fx, &judged, "hand");
+    let unit = fx
+        .command(&args.iter().map(String::as_str).collect::<Vec<_>>(), &[])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    thread::sleep(Duration::from_secs(3));
+    run("ag2");
+    let moved = fx.head();
+    assert_ne!(moved, judged);
+    lock.unlock().unwrap();
+    drop(lock);
+    let output = unit.wait_with_output().unwrap();
+    let said = text(&output);
+    assert!(!output.status.success(), "{said}");
+    assert!(
+        said.contains(&format!(
+            "REFUSED: the device head is {moved}, not {judged} that this restart's asker judged"
+        )),
+        "{said}"
+    );
+    assert!(alive(ark), "{said}");
+    assert_eq!(fx.status()["pid"].as_u64(), Some(ark), "{said}");
+    let row = rows(&fx).pop().expect("the unit's refused row");
+    assert_eq!(row["outcome"], "refused", "{row}");
     fx.ok(&["device", "supervise", "--stop"]);
 }
 
