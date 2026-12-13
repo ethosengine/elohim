@@ -636,13 +636,16 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // src read adds no key cost. Computed against dev d984a3af07: each read set differs by those three
   // paths and nothing was removed; elohim-storage, steward-node and elohim-ark did not move. Then
   // elohim/eprfs/eprfs-peer/src was added by the transport raw-reads structural test
-  // (eprfs-peer/tests/transport_raw_reads.rs), measured against 9ac913e9e1.
+  // (eprfs-peer/tests/transport_raw_reads.rs), measured against 9ac913e9e1. Then
+  // eprfs-peer/src/lib.rs and eprfs-peer/src/transport_store.rs were named by that test's check
+  // that the transport read stays crate-private (both under eprfs-peer/src, so no key cost),
+  // measured against e777536d9c.
   const expected = new Map([
     ['elohim-storage', '55c1b7024ee4217a0690551bd3e11b4de8c4b4d62dbe3ee98ecd11641aecbeff'],
     ['steward-node', 'c60df4cd0347f69d2eb0c132ae241310ac259f24046672f71f8ca1e9a0cc9eac'],
     ['elohim-ark', '22254ea20725fa50ead5bd29c97937335a6fa25b2442c25cb592d114c7349012'],
-    ['cargo-bridge', '77cce40124083a5e66bd4c4c8b9271d9854748a74c0bee9968203a1f61b338d4'],
-    ['jenkins-bridge', '2f84c1bef0281998b899d4d33f153cd41f809bc0dbcd35ae2dc6ad5b105daed1'],
+    ['cargo-bridge', 'd0a7ef5b1600a9c1122741f51088a8a17d788614d4cabcf0ebb2aa3b012f1236'],
+    ['jenkins-bridge', 'f7b7b70e1e76a15021c398559a638815b8b63caff24f3ad269673e9723f9175c'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
