@@ -114,6 +114,19 @@ pub(crate) fn count(data_root: &Path) -> usize {
     fs::read_to_string(data_root.join(RECEIPT)).map_or(0, |text| text.lines().count())
 }
 
+/// AA 4: whether a row other than a `carried` one was written after the first `rows`. A carried
+/// unit asks this about itself; its asker writes the `carried` row after spawning the unit, so
+/// that row can land after the unit counted (seen in a real hand carry, s8 logs/rr.log) and is
+/// never the unit's own.
+pub(crate) fn wrote_since(data_root: &Path, rows: usize) -> bool {
+    fs::read_to_string(data_root.join(RECEIPT)).is_ok_and(|text| {
+        text.lines()
+            .skip(rows)
+            .filter_map(|line| serde_json::from_str::<Row>(line).ok())
+            .any(|row| row.outcome != "carried")
+    })
+}
+
 /// The newest restart row this data root holds.
 pub(crate) fn newest(data_root: &Path) -> Option<Row> {
     fs::read_to_string(data_root.join(RECEIPT))
@@ -150,6 +163,25 @@ mod tests {
             ("land", "skipped")
         );
         assert_eq!(row.reason.as_deref(), Some("off"));
+    }
+
+    /// AA 4: the asker's `carried` row is not the unit's own row; a row the unit's supervise
+    /// wrote is.
+    #[test]
+    fn an_askers_carried_row_is_not_the_units_own() {
+        let dir = tempfile::tempdir().unwrap();
+        Row::new("hand", None, None).record(dir.path(), "ready", None, 0);
+        let rows = count(dir.path());
+        assert!(!wrote_since(dir.path(), rows));
+        Row::new("hand", None, None).record(
+            dir.path(),
+            "carried",
+            Some("epr-device-restart-1-2.service".into()),
+            0,
+        );
+        assert!(!wrote_since(dir.path(), rows));
+        Row::new("hand", None, None).record(dir.path(), "ready", None, 0);
+        assert!(wrote_since(dir.path(), rows));
     }
 
     #[test]
