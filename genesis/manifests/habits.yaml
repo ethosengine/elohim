@@ -2500,10 +2500,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-13 (orchestrator host fixtures). Ethosengine reproduced the wrapper rejection under umask 0002. An explicit private tools directory, a foreign UID on the checked descriptor when chown is denied, and keeping the resolved bin store fixed while HOME moves gave three passing tests with that umask. The ownership test also passed with CAP_CHOWN dropped and no skip. The ThinkPad home-relative launcher still needs a run on that device.
-    evidence-fingerprint: sha256:0d2a2440ce77a0c7
-    evidence-bytes: 5662
-    evidence-entries: 11
+      DELTA 2026-12-13 (moved HOME). ThinkPad reported that c0d8c70ca passed the two wrapper tests but changed native.closureCid when HOME moved. With both default Cargo and Rustup homes held fixed it reported equal keys in 8.7 s. The test now keeps those directories fixed on both sides to preserve the offline metadata inputs.
+    evidence-fingerprint: sha256:e43e60293d82ded1
+    evidence-bytes: 5986
+    evidence-entries: 12
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
@@ -2805,10 +2805,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-13 (F3, override). With a silent sibling, the private push waited until its recorded override took effect and landed within 30 s of that time. With its own peer daemon stopped, the push used to warn and then succeed. It now refuses the explicit local outage, names epr peer serve, releases the exact pending claim, and leaves dev unchanged. Two host scenarios passed 27 steps, and the release assertion passed in a 12-step rerun (genesis/a2o/reports/recovery/f3-moved/lease-{fixed,release}.log). The earlier split probe stopped both daemons, so a repeat under this rule needs a network partition with both daemons still running.
-    evidence-fingerprint: sha256:096c780877da3ed7
-    evidence-bytes: 105199
-    evidence-entries: 108
+      DELTA 2026-12-13 (F3 review). The advertised dev commit supplies the freshness and skew policy. At 20,000 ms the fixture still classified a missing tree as absent, at 20,001 ms it classified the sibling as dormant. Either can cause duplicate checks at one base and a recheck for the losing push. A non-signal refusal after verification keeps the live intent and resume ref for an identical retry. Landing, withdrawal, dismissal or supersession retires the intent. There is no timeout for abandoned attempts and no automatic replacement of a different commit at the same resume ref. The daemon outage case checked the retained verified intent and exact ref. Three scenarios passed 36 steps and 50 focused tests passed (base-trio.log, base-unit.log under genesis/a2o/reports/recovery/f3-moved).
+    evidence-fingerprint: sha256:0d27d6db0d7b593c
+    evidence-bytes: 105993
+    evidence-entries: 109
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

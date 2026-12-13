@@ -57,3 +57,5 @@ DELTA 2026-12-12 (F1r producer, ethosengine): At `c4f656c47`, the named orchestr
 DELTA 2026-12-12 (F1r, ethosengine): Replaying the signed named-suite result from `fbac5e8a8` produced `bafyreibixmazygouqpmcn3fkn7khrfwctcsughr55htaunuecc7j4c22ye` for 252.564 wall-s on its output tree. A second submission returned the same event CID. The two-device check requires Shem’s linked Use.
 
 DELTA 2026-12-13 (orchestrator host fixtures). Ethosengine reproduced the wrapper rejection under umask 0002. An explicit private tools directory, a foreign UID on the checked descriptor when chown is denied, and keeping the resolved bin store fixed while HOME moves gave three passing tests with that umask. The ownership test also passed with CAP_CHOWN dropped and no skip. The ThinkPad home-relative launcher still needs a run on that device.
+
+DELTA 2026-12-13 (moved HOME). ThinkPad reported that c0d8c70ca passed the two wrapper tests but changed native.closureCid when HOME moved. With both default Cargo and Rustup homes held fixed it reported equal keys in 8.7 s. The test now keeps those directories fixed on both sides to preserve the offline metadata inputs.

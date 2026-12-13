@@ -1745,6 +1745,13 @@ Then(
     assert.equal(cure, 'epr peer serve');
     assert.notEqual(last(s).status, 0, text(last(s)));
     hasMarker(s, 'daemonDown');
+    const cid = hasMarker(s, 'intent')[1];
+    const retained = intents(b).intents.find(row => row.intent === cid);
+    assert.ok(retained && retained.state === 'live' && 'verified' in retained && retained.verified);
+    assert.equal(
+      must(git(b.repo, ['rev-parse', 'refs/landing/' + s.intent]), 'resume point').stdout.trim(),
+      s.pushed
+    );
     assert.equal(gateCalls(b).length - s.beforeCalls, 1);
     const claim = ledger(b).find(row => row.kind === 'claim' && row.resource === DEV);
     assert.ok(claim && typeof claim.claimed_at === 'number');

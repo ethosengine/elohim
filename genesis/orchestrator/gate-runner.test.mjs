@@ -3948,6 +3948,12 @@ test('orchestrator-tree: the real key is the same with EPR_FOLLOW_SIBLING and PN
   // Move HOME without switching the installed tools. On hosts whose launcher
   // defaults to a store under HOME, the empty test home has no release head.
   if (!base.BIN_STORE && !base.EPR_STORE) base.BIN_STORE = dirname(storeOf(base));
+  // The native evaluator uses offline cargo metadata and falls back to the
+  // whole checkout if moving HOME also hides the toolchain or registry.
+  if (base.HOME) {
+    base.CARGO_HOME ||= join(base.HOME, '.cargo');
+    base.RUSTUP_HOME ||= join(base.HOME, '.rustup');
+  }
   const keyOf = callerEnv => {
     const env = gateChildEnv(project, callerEnv, ROOT, { warn: () => {} });
     if (env.GATE_TREE_ENV_REFUSED) return { line: env.GATE_TREE_ENV_REFUSED };

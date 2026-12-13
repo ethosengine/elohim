@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Resolve a carrier hint, or prepare the device’s own ordinary fast-forward landing.
 
-import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -106,8 +105,9 @@ function siblingSkips(queue, rows, dev, change, context, spawn) {
       rows.some(row => !validRow(row, me) || row.own !== false || row.device === me.device ||
         row.verified !== true || !Number.isSafeInteger(row.deviceFoldedAt))) return [];
   const heads = new Map(rows.map(row => [row.device, Math.max(0, queue.now - row.deviceFoldedAt) / 1000]));
-  const policy = resolve(context.env.GATE_RECIPE_ROOT || context.root, 'genesis/agentic/pool-policy.json');
-  const settlement = JSON.parse(readFileSync(policy, 'utf8')).berth.channel;
+  // A change to freshness or skew cannot reclassify the queue it is joining.
+  const policy = checked(spawn, 'git', ['show', dev.commit + ':genesis/agentic/pool-policy.json'], context);
+  const settlement = JSON.parse(policy).berth.channel;
   if (![settlement.freshness_s, settlement.max_skew_s].every(n => Number.isSafeInteger(n) && n >= 0)) return [];
   const oracle = gitOracle(context.root, (cmd, args, opts) => {
     const read = spawn(cmd, args, { ...opts, timeout: context.timeout, env: context.env });

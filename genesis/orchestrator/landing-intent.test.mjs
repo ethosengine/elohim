@@ -1,5 +1,4 @@
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { findLandingIntent, settleOrdinary, verifyOrdinary } from './landing-intent.mjs';
@@ -211,12 +210,14 @@ test('interruption withdraws only the live own candidate and leaves its resume r
 function prepare({ intents = [], misses = [], priorRef = null, raisedState = 'live', base = BASE, checkedOut = () => HEAD,
   baseTrees = {}, projects = [], keysFor, projection, objectStatus = 1 } = {}) {
   const fx = fixture({ intents, misses, peer: projection && { intents, misses, ...projection } });
-  if (projection) fx.env.GATE_RECIPE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
   const calls = [];
   const spawn = (command, args, options) => {
     calls.push(args);
     const ok = stdout => ({ status: 0, stdout, stderr: '' });
     if (command === 'git') {
+      if (args[0] === 'show' && args[1] === BASE + ':genesis/agentic/pool-policy.json') {
+        return ok(JSON.stringify({ berth: { channel: { freshness_s: 20, max_skew_s: 5 } } }));
+      }
       if (args[0] === 'cat-file' && args[1] === '-e') return { status: objectStatus };
       if (args[0] === 'cat-file') {
         return ok(options.input.trimEnd().split('\n').map(query => {
@@ -286,6 +287,21 @@ test('a keyed ordinary retry requires the same immutable candidate and can upgra
   }
 });
 
+test('a verified refusal keeps its resume point for the exact commit until explicit retirement', () => {
+  const keys = { app: '3'.repeat(64) };
+  const verified = { ...intent(ONE), own: true, verified: true, tree: TREE, base: BASE_TREE,
+    chainLen: 0, class: '0', closures: keys };
+  const options = { intents: [verified], projects: ['app'], keysFor: () => keys };
+  const retry = prepare({ ...options, priorRef: HEAD });
+  assert.equal(retry.result.ownChange, CHANGE);
+  assert.equal(retry.result.intent, ONE);
+  assert.ok(retry.calls.every(args => !args.includes('--supersedes') && args[0] !== 'update-ref'));
+  const amended = prepare({ ...options, priorRef: '9'.repeat(40) });
+  assert.match(amended.result.reason, /another candidate owns the resume point/);
+  assert.equal(amended.result.ownChange, undefined);
+  assert.ok(amended.calls.every(args => !['flow', 'update-ref'].includes(args[0])));
+});
+
 test('a selected gate without a resolvable key leaves no partial ordinary intent', () => {
   const { result, calls } = prepare({ projects: ['app'], keysFor() { throw new Error('app closure unavailable'); } });
   assert.match(result.reason, /app closure unavailable/);
@@ -335,8 +351,10 @@ test('only an explicit sibling skip allows the hook to announce a zero-length ch
     ...intent(TWO, 'I' + '1'.repeat(40)), base: BASE_TREE, tree: '7'.repeat(40),
     device: 'did:key:zpeer', own: false, verified: true, raisedAt: 1, deviceFoldedAt: 499_000, class: '0',
   };
-  for (const [deviceFoldedAt, why] of [[499_000, 'bytes not on this device'], [1, 'dormant']]) {
-    const { result } = prepare({ projection, intents: [{ ...sibling, deviceFoldedAt }] });
+  // Exactly 20 seconds is still fresh. One millisecond later it is dormant.
+  for (const [deviceFoldedAt, why] of [[480_000, 'bytes not on this device'], [479_999, 'dormant']]) {
+    const { result, calls } = prepare({ projection, intents: [{ ...sibling, deviceFoldedAt }] });
+    assert.ok(calls.some(args => args[0] === 'show' && args[1] === BASE + ':genesis/agentic/pool-policy.json'));
     assert.equal(result.ownChange, CHANGE, result.reason);
     assert.equal(result.marker.split('\n')[0], '[pre-push] Phase V: skipped intent ' + TWO + ' — ' + why);
     assert.match(result.marker, /chain 0: dev/);
