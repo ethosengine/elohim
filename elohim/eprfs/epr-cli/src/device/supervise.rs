@@ -337,6 +337,14 @@ fn supervise(
 ) -> Outcome<ExitCode> {
     let head_cid = head.cid().map_err(|e| e.to_string())?;
     let started = running(data_root)?;
+    if let Some(started) = &started {
+        refuse_from_under_ark(
+            Path::new("/proc"),
+            started,
+            decline.unwrap_or_default(),
+            ark_bin_named(),
+        )?;
+    }
     let berth_path = data_root.join("berth.json");
     let foreign: Vec<u32> = arks_for(&berth_path)
         .into_iter()
@@ -1252,6 +1260,14 @@ pub(crate) fn after_landed(
             }
         })
         .and_then(|()| preflight(&head))
+        .and_then(|()| {
+            refuse_from_under_ark(
+                Path::new("/proc"),
+                &started,
+                Decline::default(),
+                ark_bin_named(),
+            )
+        })
         .and_then(|()| ark_bin(&data_root).map(|(ark, _)| ark));
     let ark = match refused {
         Ok(ark) => ark,
@@ -2234,6 +2250,9 @@ fn ark_command(
         // Ark (and the bin: children it resolves) choose epr from the verified current, never
         // from a candidate whoever ran supervise happened to carry.
         .env_remove("EPR_BIN")
+        // Ark chooses nothing by ARK_BIN, and a child that carried it would be refused a
+        // restart (refuse_from_under_ark); so none of ark's children inherits it.
+        .env_remove("ARK_BIN")
         .stdin(Stdio::null())
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
         .stderr(log);
@@ -2264,6 +2283,102 @@ const MAX_STOP_GRACE: Duration = Duration::from_secs(600);
 
 /// How long a stop waits for ark: the longest declared grace (clamped to [`MAX_STOP_GRACE`]),
 /// plus [`STOP_MARGIN`].
+/// Refuse, in one line naming the ark pid, an invocation from under the running ark (`started`)
+/// that asks for what only someone outside ark may ask: `--no-enforcement`, `--no-scope`, or a
+/// start or restart with `ARK_BIN` set. A bare supervise and `--status` from a child stay
+/// allowed. Descent is read under `proc_root` (`/proc`, or a fixture tree in tests): this
+/// process's cgroup at or under the ark's own scope cgroup (only when that ark is scoped), or
+/// the ark pid among its `PPid` ancestors.
+///
+/// A guard against a child's mistake, not a security boundary: a child that wants out of ark can
+/// leave its process tree and cgroup by other means, and this check does not pretend otherwise.
+fn refuse_from_under_ark(
+    proc_root: &Path,
+    started: &Started,
+    decline: Decline,
+    ark_bin: bool,
+) -> Outcome<()> {
+    let mut asked = Vec::new();
+    if decline.enforcement {
+        asked.push("--no-enforcement");
+    }
+    if decline.scope {
+        asked.push("--no-scope");
+    }
+    if ark_bin {
+        asked.push("ARK_BIN");
+    }
+    if asked.is_empty() {
+        return Ok(());
+    }
+    match ark_above(proc_root, started) {
+        Some(pid) => Err(refuse_child_line(pid, &asked)),
+        None => Ok(()),
+    }
+}
+
+/// Whether this invocation names its ark by `ARK_BIN`.
+fn ark_bin_named() -> bool {
+    std::env::var_os("ARK_BIN").is_some_and(|value| !value.is_empty())
+}
+
+/// The one line that refuses a child of ark what only someone outside ark may ask.
+fn refuse_child_line(pid: u32, asked: &[&str]) -> String {
+    format!(
+        "REFUSED: this runs under ark pid {pid}, and a child of ark may not ask for {}; run it \
+         from outside ark",
+        asked.join(" or ")
+    )
+}
+
+/// The running ark's pid when this process descends from it, read under `proc_root`. See
+/// [`refuse_from_under_ark`]; a guard, not a security boundary.
+fn ark_above(proc_root: &Path, started: &Started) -> Option<u32> {
+    let cgroup_of = |who: &str| {
+        fs::read_to_string(proc_root.join(who).join("cgroup"))
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .map(str::to_owned)
+    };
+    if started.scoped {
+        if let (Some(own), Some(arks)) = (cgroup_of("self"), cgroup_of(&started.pid.to_string())) {
+            // The ark's own scope: the `.scope` ancestor of its cgroup (ark may sit in a leaf
+            // of it), else its cgroup itself.
+            let scope = arks
+                .match_indices('/')
+                .map(|(at, _)| &arks[..at])
+                .chain(std::iter::once(arks.as_str()))
+                .find(|prefix| prefix.ends_with(".scope"))
+                .unwrap_or(&arks);
+            if own == scope || own.starts_with(&format!("{scope}/")) {
+                return Some(started.pid);
+            }
+        }
+    }
+    let ppid_of = |who: &str| {
+        fs::read_to_string(proc_root.join(who).join("status"))
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("PPid:"))?
+            .trim()
+            .parse::<u32>()
+            .ok()
+    };
+    let mut who = "self".to_owned();
+    for _ in 0..64 {
+        let parent = ppid_of(&who)?;
+        if parent == started.pid {
+            return Some(started.pid);
+        }
+        if parent <= 1 {
+            return None;
+        }
+        who = parent.to_string();
+    }
+    None
+}
+
 /// `ARK_BIN`, checked before anything is spawned: an executable ELF file. A wrapper script is
 /// refused, because the pid that runs it has its interpreter as `/proc/<pid>/exe` and so can
 /// never be proven to be ark.
@@ -2973,6 +3088,7 @@ mod tests {
                 Some(manifest.as_os_str())
             )));
             assert!(envs.contains(&(std::ffi::OsStr::new("EPR_BIN"), None)));
+            assert!(envs.contains(&(std::ffi::OsStr::new("ARK_BIN"), None)));
             assert_eq!(command.get_current_dir(), Some(dir.path()));
         }
         // L: systemd-run reaches the manager by the derived runtime directory alone; a plain
@@ -3436,6 +3552,93 @@ mod tests {
         assert!(!said.contains("and this"), "{said}");
         let cgroup = ark_cgroup(&fixture.data_root);
         stop_and_see_gone(&fixture, &started, &cgroup, false);
+    }
+
+    /// A fixture `/proc`: each entry is (who, cgroup, parent pid).
+    fn proc_tree(entries: &[(&str, &str, u32)]) -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        for (who, cgroup, ppid) in entries {
+            let dir = root.path().join(who);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("cgroup"), format!("0::{cgroup}\n")).unwrap();
+            fs::write(
+                dir.join("status"),
+                format!("Name:\tx\nState:\tS\nPPid:\t{ppid}\n"),
+            )
+            .unwrap();
+        }
+        root
+    }
+
+    /// J: descent from the running ark, read from fixture `/proc` trees: inside its scope (only
+    /// when it is scoped), below it by `PPid`, or neither.
+    #[test]
+    fn a_child_of_ark_is_found_by_its_scope_or_its_ancestry() {
+        const SCOPE: &str =
+            "/user.slice/user-4242.slice/user@4242.service/app.slice/run-p100.scope";
+        let ark = |scoped| Started {
+            pid: 100,
+            scoped,
+            ..Started::default()
+        };
+        // Inside the scope, in a leaf of its own, with no ancestry through ark (it was moved).
+        let inside = proc_tree(&[
+            ("self", &format!("{SCOPE}/children/peer"), 50),
+            ("50", "/elsewhere", 1),
+            ("100", &format!("{SCOPE}/ark"), 1),
+        ]);
+        assert_eq!(ark_above(inside.path(), &ark(true)), Some(100));
+        assert_eq!(
+            ark_above(inside.path(), &ark(false)),
+            None,
+            "the cgroup counts only for a scoped ark"
+        );
+        // Outside any scope, but ark is a grandparent.
+        let below = proc_tree(&[
+            ("self", "/user.slice/session-3.scope", 70),
+            ("70", "/user.slice/session-3.scope", 100),
+            ("100", "/user.slice/session-3.scope", 1),
+        ]);
+        assert_eq!(ark_above(below.path(), &ark(false)), Some(100));
+        // Neither: another scope, and an ancestry that ends at init.
+        let neither = proc_tree(&[
+            ("self", "/user.slice/session-4.scope", 70),
+            ("70", "/user.slice/session-4.scope", 1),
+            ("100", SCOPE, 1),
+        ]);
+        assert_eq!(ark_above(neither.path(), &ark(true)), None);
+        // A cgroup that only shares a prefix with the scope's name is not inside it.
+        let prefix = proc_tree(&[("self", &format!("{SCOPE}-other"), 1), ("100", SCOPE, 1)]);
+        assert_eq!(ark_above(prefix.path(), &ark(true)), None);
+    }
+
+    /// J: the refusal is one line naming the ark pid and what was asked; a child asking for
+    /// nothing (a bare supervise) is never refused.
+    #[test]
+    fn a_child_of_ark_is_refused_what_only_an_outsider_may_ask() {
+        let below = proc_tree(&[("self", "/s", 100), ("100", "/s", 1)]);
+        let ark = Started {
+            pid: 100,
+            ..Started::default()
+        };
+        let both = Decline {
+            enforcement: true,
+            scope: true,
+        };
+        let refused = refuse_from_under_ark(below.path(), &ark, both, true).unwrap_err();
+        assert_eq!(
+            refused,
+            "REFUSED: this runs under ark pid 100, and a child of ark may not ask for \
+             --no-enforcement or --no-scope or ARK_BIN; run it from outside ark"
+        );
+        assert_eq!(
+            refuse_child_line(100, &["ARK_BIN"]),
+            "REFUSED: this runs under ark pid 100, and a child of ark may not ask for ARK_BIN; \
+             run it from outside ark"
+        );
+        refuse_from_under_ark(below.path(), &ark, Decline::default(), false).unwrap();
+        let outside = proc_tree(&[("self", "/t", 1), ("100", "/s", 1)]);
+        refuse_from_under_ark(outside.path(), &ark, both, true).unwrap();
     }
 
     /// N: a non-ELF `ARK_BIN` is refused before anything is spawned, in one line; an ELF binary
