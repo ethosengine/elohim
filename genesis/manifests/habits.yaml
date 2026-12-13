@@ -2840,10 +2840,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-13 (F3, ordinary gate-only keys). The 820c0b3c5 hook selected 14 projects. Missing build steps on seam-guidance-contracts stopped the entire intent before its first gate. The regression returned no key, then passed with a tree-bound key only for ordinary intent calculation. A dry replay stopped before writing and produced 14 keys for 14 projects, including five with gate inputs only (f3-interrupt, genesis/a2o/reports/recovery/f3-moved/closure-dry.json). All 248 focused checks passed. This does not enable verdict lookup or recording for those five. Missing inputs and errors fingerprinting declared steps still refuse a partial intent.
-    evidence-fingerprint: sha256:ee7c4d9188a09464
-    evidence-bytes: 108653
-    evidence-entries: 113
+      DELTA 2026-12-13 (F3-transport, model only). With a private mirror offline, two isolated test keys signed competing advances from 90ff25844. Fresh reader processes recovered both tips. The mirror refused either tip alone and advanced only after both accepted the two-parent merge 9cf184890. This file-backed probe used existing fixture objects and no native peer-held dev ref (f3-reviewed-land, genesis/a2o/reports/recovery/f3-private-head/result.jsonl). The forge still decides real landings.
+    evidence-fingerprint: sha256:13a85289cbb4e330
+    evidence-bytes: 110013
+    evidence-entries: 115
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
