@@ -56,9 +56,24 @@ pub struct DelegatedSlice {
 /// Typed refusal at the delegated-child boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RenderError {
-    DelegatedQuotaMissing { child: String },
-    DelegatedMemoryExceedsBound { sum: u128, bound: u64 },
-    DelegatedCpuExceedsBound { sum: u128, bound: u32 },
+    DelegatedQuotaMissing {
+        child: String,
+    },
+    DelegatedMemoryExceedsBound {
+        sum: u128,
+        bound: u64,
+    },
+    DelegatedCpuExceedsBound {
+        sum: u128,
+        bound: u32,
+    },
+    /// A process states `require_tier`. A required tier is answered by the supervisor that
+    /// starts the child; this rendering only sizes a pod and cannot answer it, so it refuses
+    /// rather than drop the requirement into a pod that never checks it. Whether a rendered pod
+    /// can carry a requirement through to an ark inside it is follow-on work, not decided here.
+    RequiredTierNotRenderable {
+        child: String,
+    },
 }
 
 impl fmt::Display for RenderError {
@@ -74,6 +89,11 @@ impl fmt::Display for RenderError {
             Self::DelegatedCpuExceedsBound { sum, bound } => write!(
                 formatter,
                 "delegated CPU Σ {sum} exceeds envelope bound {bound}"
+            ),
+            Self::RequiredTierNotRenderable { child } => write!(
+                formatter,
+                "process {child} requires a tier: a required tier is answered by the supervisor \
+                 that starts the child; this rendering cannot answer it"
             ),
         }
     }
@@ -177,6 +197,17 @@ fn share(value: Option<u64>, numerator: u64, denominator: u64, unit: &str) -> (S
 /// floor (or a pinned override), and the exact 5/8 memory, 1/2 CPU-request and 3/4 CPU-limit split with the remainder
 /// to storage.
 pub fn render_envelope(manifest: &RuntimeManifest) -> Result<RenderedEnvelope> {
+    if let Some(child) = manifest.processes.iter().find(|child| {
+        child
+            .quota
+            .as_ref()
+            .is_some_and(|quota| quota.require_tier.is_some())
+    }) {
+        return Err(RenderError::RequiredTierNotRenderable {
+            child: child.name.clone(),
+        }
+        .into());
+    }
     let delegated = delegated_slices(manifest)?;
     let delegated_memory: u128 = delegated
         .iter()
