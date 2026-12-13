@@ -257,6 +257,9 @@ fn execute(
             "native input not carried by the local disk admission floor",
         ));
     }
+    // Carried here, so this is the steward's own work: under GATE_ADMIT=shadow, say what
+    // admission would answer. It decides nothing (src/admit_shadow.rs).
+    crate::admit_shadow::report(spec.envelope());
     let mut child = spec.child_spec();
     let expand = |value: &str| expand(value, run, &input, &output, &artifact);
     child.argv = child
