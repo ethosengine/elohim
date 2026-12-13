@@ -360,8 +360,14 @@ pub fn write(root: &Path, pass: &Pass) -> std::io::Result<()> {
 /// 92d865561d).
 const EARLIER: [&str; 1] = ["stations-arrival@1"];
 
-/// The headline writers' lock beside the pass file: one replacement at a time.
+/// The headline writers' lock beside the pass file. A pass holds it from before it reads its inputs
+/// until its file is published, so passes serialize (last review of da1a5b0766).
 const ARRIVAL_LOCK_REL: &str = ".eprfs/status/stations-arrival.lock";
+
+/// How long a headline pass waits for another pass to finish before it skips publishing: the
+/// headline runs inside a SessionStart hook's budget. The pass holding the lock publishes, and a
+/// later headline pass recomputes.
+pub const ARRIVAL_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The `version` a pass file's bytes declare, when they parse as JSON and carry one.
 fn file_version(bytes: &[u8]) -> Option<String> {
@@ -381,24 +387,34 @@ fn current_file(root: &Path) -> std::io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// What [`replace`] did with a pass.
+/// What [`publish`] did.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Replaced {
+pub enum Published {
     /// The pass is the file now.
     Written,
     /// The file was left as it is, for the reason given.
     Kept(String),
+    /// Another pass held the writers' lock past the wait: this pass computed and published nothing,
+    /// and that pass publishes.
+    Busy,
 }
 
-/// Replace the pass file with `pass`, under the headline writers' lock, only when the file is still
-/// the `before` this pass began from (compare and replace: a pass that a concurrent writer finished
-/// after this one began is never replaced by this older reading) and never when it is a later
-/// binary's version.
+/// Compute a pass with `compute` and publish it, holding the headline writers' lock across both
+/// (last review of da1a5b0766). Passes therefore serialize: a pass that began after another
+/// published reads the newer ledger, and the published file is never older than a pass that
+/// finished after it. A pass that cannot take the lock within `wait` publishes nothing
+/// ([`Published::Busy`]). A file of a version this binary does not know (a later binary's) is never
+/// overwritten. A writer outside the lock (a binary from before it) that changes the file while
+/// this pass computes is answered by computing once more, under the lock, and publishing that.
 ///
 /// # Errors
 ///
 /// When the lock, the file or the replacement cannot be read or written.
-pub fn replace(root: &Path, pass: &Pass, before: Option<&[u8]>) -> std::io::Result<Replaced> {
+pub fn publish(
+    root: &Path,
+    compute: &dyn Fn() -> Pass,
+    wait: std::time::Duration,
+) -> std::io::Result<Published> {
     let lock_path = root.join(ARRIVAL_LOCK_REL);
     if let Some(parent) = lock_path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -408,44 +424,61 @@ pub fn replace(root: &Path, pass: &Pass, before: Option<&[u8]>) -> std::io::Resu
         .truncate(false)
         .write(true)
         .open(&lock_path)?;
-    lock.lock()?;
-    let replaced = (|| {
-        let current = current_file(root)?;
-        if current.as_deref() != before {
-            return Ok(Replaced::Kept(
-                "another pass wrote it after this one began; its reading is newer and is kept"
-                    .to_string(),
-            ));
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if std::time::Instant::now() >= deadline {
+                    return Ok(Published::Busy);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
         }
-        if let Some(version) = current.as_deref().and_then(file_version) {
-            if version != VERSION && !EARLIER.contains(&version.as_str()) {
-                return Ok(Replaced::Kept(format!(
+    }
+    let published = (|| {
+        let later = |bytes: Option<&[u8]>| {
+            bytes
+                .and_then(file_version)
+                .filter(|version| version != VERSION && !EARLIER.contains(&version.as_str()))
+        };
+        let before = current_file(root)?;
+        if let Some(version) = later(before.as_deref()) {
+            return Ok(Published::Kept(format!(
+                "it is `{version}`, a version this binary does not know; a later binary's pass is \
+                 never overwritten"
+            )));
+        }
+        let mut pass = compute();
+        let current = current_file(root)?;
+        if current != before {
+            if let Some(version) = later(current.as_deref()) {
+                return Ok(Published::Kept(format!(
                     "it is `{version}`, a version this binary does not know; a later binary's \
                      pass is never overwritten"
                 )));
             }
+            pass = compute();
         }
-        write(root, pass).map(|()| Replaced::Written)
+        write(root, &pass).map(|()| Published::Written)
     })();
     lock.unlock()?;
-    replaced
+    published
 }
 
-/// Run the pass and write its file. A failure is said on stderr and never fails the headline.
+/// Run the pass and publish its file ([`publish`]). A failure, or a skip because another pass held
+/// the lock, is said on stderr and never fails the headline.
 pub fn pass_and_write(root: &Path) {
-    let before = match current_file(root) {
-        Ok(before) => before,
-        Err(error) => {
-            eprintln!("stations: arrival pass not written ({ARRIVAL_REL}): {error}");
-            return;
-        }
-    };
-    let pass = pass(root, now());
-    match replace(root, &pass, before.as_deref()) {
-        Ok(Replaced::Written) => {}
-        Ok(Replaced::Kept(reason)) => {
+    match publish(root, &|| pass(root, now()), ARRIVAL_LOCK_WAIT) {
+        Ok(Published::Written) => {}
+        Ok(Published::Kept(reason)) => {
             eprintln!("stations: arrival pass not written ({ARRIVAL_REL}): {reason}");
         }
+        Ok(Published::Busy) => eprintln!(
+            "stations: arrival pass not written ({ARRIVAL_REL}): another headline pass holds the \
+             writers' lock and publishes; the next headline pass recomputes"
+        ),
         Err(error) => eprintln!("stations: arrival pass not written ({ARRIVAL_REL}): {error}"),
     }
 }
@@ -818,8 +851,8 @@ mod tests {
             "the reader never writes"
         );
         assert_eq!(
-            replace(root.path(), &fixture(), Some(&before)).unwrap(),
-            Replaced::Written
+            publish(root.path(), &fixture, ARRIVAL_LOCK_WAIT).unwrap(),
+            Published::Written
         );
         let now: Pass =
             serde_json::from_slice(&std::fs::read(root.path().join(ARRIVAL_REL)).unwrap()).unwrap();
@@ -839,8 +872,8 @@ mod tests {
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].contains("unreadable"), "{lines:?}");
         assert!(matches!(
-            replace(root.path(), &fixture(), Some(&before)).unwrap(),
-            Replaced::Kept(reason) if reason.contains("stations-arrival@3")
+            publish(root.path(), &fixture, ARRIVAL_LOCK_WAIT).unwrap(),
+            Published::Kept(reason) if reason.contains("stations-arrival@3")
         ));
         assert_eq!(
             std::fs::read(root.path().join(ARRIVAL_REL)).unwrap(),
@@ -848,29 +881,120 @@ mod tests {
         );
     }
 
-    /// Final review of 92d865561d: a pass never replaces a file another pass wrote after it began.
+    /// The pass a test publishes, with `count` unclaimed and `next` named by `next`.
+    fn reading(count: usize, next: &str) -> Pass {
+        let mut pass = fixture();
+        pass.unclaimed.count = count;
+        pass.unclaimed.next = pass.unclaimed.next.take().map(|mut station| {
+            station.address = next.to_string();
+            station
+        });
+        pass
+    }
+
+    /// Last review of da1a5b0766, the exact interleaving: two headline passes start from the same
+    /// file. Pass A reads `h/A` open; a local claim follows; pass B reads it claimed. A publishes
+    /// first. B must not lose its fresher reading: the passes serialize on the writers' lock, B
+    /// computes after A published, and the file ends as B's.
     #[test]
-    fn a_pass_never_replaces_a_newer_concurrent_pass() {
+    fn a_pass_that_finishes_later_is_never_overwritten_by_an_older_reading() {
         let root = tempfile::tempdir().unwrap();
-        let began_from = None;
-        let mut newer = fixture();
-        newer.at = 2_000;
-        write(root.path(), &newer).unwrap();
-        let written = std::fs::read(root.path().join(ARRIVAL_REL)).unwrap();
-        let mut older = fixture();
-        older.at = 1_000;
-        assert!(matches!(
-            replace(root.path(), &older, began_from).unwrap(),
-            Replaced::Kept(reason) if reason.contains("another pass")
-        ));
+        write(root.path(), &fixture()).unwrap();
+        let (started, a_started) = std::sync::mpsc::channel::<()>();
+        let (release, a_released) = std::sync::mpsc::channel::<()>();
+        let claimed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let path = root.path().to_path_buf();
+        let a = std::thread::spawn(move || {
+            publish(
+                &path,
+                &|| {
+                    started.send(()).unwrap();
+                    a_released.recv().unwrap();
+                    reading(2, "h/A")
+                },
+                ARRIVAL_LOCK_WAIT,
+            )
+            .unwrap()
+        });
+        a_started.recv().unwrap();
+        // The local claim lands while A is still computing; B starts after it.
+        claimed.store(true, std::sync::atomic::Ordering::SeqCst);
+        let path = root.path().to_path_buf();
+        let seen = std::sync::Arc::clone(&claimed);
+        let b = std::thread::spawn(move || {
+            publish(
+                &path,
+                &|| {
+                    assert!(seen.load(std::sync::atomic::Ordering::SeqCst));
+                    reading(1, "h/B")
+                },
+                std::time::Duration::from_secs(30),
+            )
+            .unwrap()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        release.send(()).unwrap();
+        assert_eq!(a.join().unwrap(), Published::Written);
+        assert_eq!(b.join().unwrap(), Published::Written);
+        let file: Pass =
+            serde_json::from_slice(&std::fs::read(root.path().join(ARRIVAL_REL)).unwrap()).unwrap();
+        assert_eq!(file.unclaimed.count, 1, "the file is B's reading, not A's");
         assert_eq!(
-            std::fs::read(root.path().join(ARRIVAL_REL)).unwrap(),
-            written
+            file.unclaimed.next.map(|next| next.address),
+            Some("h/B".to_string()),
+            "the claimed station is never `next`"
         );
+    }
+
+    /// A pass that cannot take the writers' lock within its wait publishes nothing; the pass holding
+    /// it publishes.
+    #[test]
+    fn a_pass_that_cannot_wait_skips_publishing() {
+        let root = tempfile::tempdir().unwrap();
+        let lock_path = root.path().join(ARRIVAL_LOCK_REL);
+        std::fs::create_dir_all(lock_path.parent().unwrap()).unwrap();
+        let held = std::fs::File::create(&lock_path).unwrap();
+        held.lock().unwrap();
         assert_eq!(
-            replace(root.path(), &older, Some(&written)).unwrap(),
-            Replaced::Written
+            publish(
+                root.path(),
+                &|| panic!("a skipped pass computes nothing"),
+                std::time::Duration::ZERO
+            )
+            .unwrap(),
+            Published::Busy
         );
+        assert!(!root.path().join(ARRIVAL_REL).exists());
+        held.unlock().unwrap();
+    }
+
+    /// A writer outside the lock (a binary from before it) changes the file while a pass computes:
+    /// the pass computes once more, under the lock, and publishes that.
+    #[test]
+    fn a_change_from_outside_the_lock_is_answered_by_recomputing() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), &fixture()).unwrap();
+        let calls = std::cell::Cell::new(0);
+        let path = root.path().to_path_buf();
+        let published = publish(
+            root.path(),
+            &|| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 1 {
+                    write(&path, &reading(5, "h/Z")).unwrap();
+                    reading(2, "h/A")
+                } else {
+                    reading(1, "h/B")
+                }
+            },
+            ARRIVAL_LOCK_WAIT,
+        )
+        .unwrap();
+        assert_eq!(published, Published::Written);
+        assert_eq!(calls.get(), 2);
+        let file: Pass =
+            serde_json::from_slice(&std::fs::read(root.path().join(ARRIVAL_REL)).unwrap()).unwrap();
+        assert_eq!(file.unclaimed.count, 1);
     }
 
     /// T7b: a predecessor holding several stations is given one claim command per station, up to
