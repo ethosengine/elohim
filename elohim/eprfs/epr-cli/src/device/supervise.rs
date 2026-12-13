@@ -83,6 +83,34 @@ macro_rules! say {
     };
 }
 
+/// Where a start's operator lines go when a person runs it: stdout, or stderr for a `bin` verb
+/// (as [`say!`] chooses). A start takes its writer as an argument, so a test reads every line a
+/// fallback says instead of asserting nothing.
+struct Said;
+
+impl Write for Said {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if SAY_ON_STDERR.load(std::sync::atomic::Ordering::Relaxed) {
+            std::io::stderr().write(buf)
+        } else {
+            std::io::stdout().write(buf)
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if SAY_ON_STDERR.load(std::sync::atomic::Ordering::Relaxed) {
+            std::io::stderr().flush()
+        } else {
+            std::io::stdout().flush()
+        }
+    }
+}
+
+/// One operator line to `out`. A line that cannot be written is not a reason to fail a start.
+fn tell(out: &mut dyn Write, line: impl std::fmt::Display) {
+    let _ = writeln!(out, "{line}");
+}
+
 /// What `supervise` recorded about the ark it started.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -420,6 +448,7 @@ fn supervise(
             stop_ark(data_root, started).map_err(interrupted)?;
         }
         start_ark(
+            &mut Said,
             data_root,
             head,
             &head_cid,
@@ -1318,6 +1347,7 @@ pub(crate) fn after_landed(
         return failed(error);
     }
     let restarted = match start_ark(
+        &mut Said,
         &data_root,
         &head,
         &head_cid,
@@ -1929,6 +1959,7 @@ pub(crate) fn child_behind(checkout: &Path) -> bool {
 /// `previous` declined something this start does not, one line says the decline is not carried
 /// and how to decline again.
 fn start_ark(
+    out: &mut dyn Write,
     data_root: &Path,
     head: &RuntimeManifest,
     head_cid: &str,
@@ -1938,7 +1969,7 @@ fn start_ark(
 ) -> Outcome<Started> {
     if let Some(line) = previous.and_then(|previous| dropped_decline(previous.declined(), decline))
     {
-        say!("{line}");
+        tell(out, line);
     }
     let description = format!("ark for {}", data_root.display());
     let scope = if decline.scope {
@@ -1946,7 +1977,7 @@ fn start_ark(
     } else {
         delegated_scope(&Host::here(), &description)
     };
-    start_ark_in(data_root, head, head_cid, ark, scope, decline)
+    start_ark_in(out, data_root, head, head_cid, ark, scope, decline)
 }
 
 /// What a start declines, for a person.
@@ -1983,6 +2014,7 @@ fn dropped_decline(previous: Decline, now: Decline) -> Option<String> {
 /// [`start_ark`] with the scope already decided: `Ok` starts ark under it, `Err` says in one line
 /// why ark starts plainly.
 fn start_ark_in(
+    out: &mut dyn Write,
     data_root: &Path,
     head: &RuntimeManifest,
     head_cid: &str,
@@ -2025,7 +2057,10 @@ fn start_ark_in(
     let mut scope = match scope {
         Ok(scope) => Some(scope),
         Err(why) => {
-            say!("device ark: ark runs without a cgroup of its own ({why})");
+            tell(
+                out,
+                format!("device ark: ark runs without a cgroup of its own ({why})"),
+            );
             None
         }
     };
@@ -2065,7 +2100,10 @@ fn start_ark_in(
                 return Ok(started);
             }
             Watched::ScopeFailed(why) => {
-                say!("device ark: ark runs without a cgroup of its own ({why})");
+                tell(
+                    out,
+                    format!("device ark: ark runs without a cgroup of its own ({why})"),
+                );
                 scope = None;
             }
         }
@@ -2929,7 +2967,10 @@ mod tests {
                 _ => Err("declined by the test".to_owned()),
             };
             let scoped = scope.is_ok();
+            let why = scope.as_ref().err().cloned();
+            let mut said = Vec::new();
             let started = start_ark_in(
+                &mut said,
                 &fixture.data_root,
                 &fixture.head,
                 &fixture.head_cid,
@@ -2938,6 +2979,15 @@ mod tests {
                 Decline::default(),
             )
             .unwrap();
+            let said = String::from_utf8(said).unwrap();
+            match &why {
+                Some(why) => assert_eq!(
+                    said,
+                    format!("device ark: ark runs without a cgroup of its own ({why})\n"),
+                    "a plain start says why in one line"
+                ),
+                None => assert_eq!(said, "", "a scoped start says nothing"),
+            }
             let read = |name: &str| fs::read_to_string(fixture.data_root.join(name)).unwrap();
             assert_eq!(read("pid").trim(), started.pid.to_string());
             assert_eq!(
@@ -2996,7 +3046,9 @@ mod tests {
         let fixture = fixture(RECORDING_ARK);
         let stand_in = tempfile::tempdir().unwrap();
         let scope = stand_in_scope(stand_in.path(), "exit 7");
+        let mut said = Vec::new();
         let started = start_ark_in(
+            &mut said,
             &fixture.data_root,
             &fixture.head,
             &fixture.head_cid,
@@ -3013,6 +3065,15 @@ mod tests {
             "the plain start stays where supervise runs"
         );
         assert!(none_runs(&scope.systemd_run));
+        let said = String::from_utf8(said).unwrap();
+        assert_eq!(said.lines().count(), 1, "{said}");
+        assert!(
+            said.starts_with(
+                "device ark: ark runs without a cgroup of its own (systemd-run exited exit status: \
+                 7 before ark ran"
+            ),
+            "{said}"
+        );
         stop_and_see_gone(&fixture, &started, &cgroup, false);
     }
 
@@ -3024,8 +3085,10 @@ mod tests {
         let stand_in = tempfile::tempdir().unwrap();
         // It stops itself: its exe stays the stand-in, it holds no child, it burns nothing.
         let scope = stand_in_scope(stand_in.path(), "kill -STOP $$");
+        let mut said = Vec::new();
         let began = Instant::now();
         let started = start_ark_in(
+            &mut said,
             &fixture.data_root,
             &fixture.head,
             &fixture.head_cid,
@@ -3042,6 +3105,11 @@ mod tests {
         );
         let cgroup = ark_cgroup(&fixture.data_root);
         assert_eq!(cgroup, own_cgroup());
+        assert_eq!(
+            String::from_utf8(said).unwrap(),
+            "device ark: ark runs without a cgroup of its own (systemd-run did not start ark \
+             within 5s and was stopped)\n"
+        );
         stop_and_see_gone(&fixture, &started, &cgroup, false);
     }
 
@@ -3056,6 +3124,7 @@ mod tests {
 
         let dying = fixture("sleep 1; exit 3");
         let refused = start_ark_in(
+            &mut Vec::new(),
             &dying.data_root,
             &dying.head,
             &dying.head_cid,
@@ -3069,6 +3138,7 @@ mod tests {
         let staying = fixture(RECORDING_ARK);
         let began = Instant::now();
         let started = start_ark_in(
+            &mut Vec::new(),
             &staying.data_root,
             &staying.head,
             &staying.head_cid,
