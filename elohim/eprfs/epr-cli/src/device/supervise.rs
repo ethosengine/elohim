@@ -74,14 +74,18 @@ pub(crate) fn say_on_stderr() {
     SAY_ON_STDERR.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// One supervise line, on stdout or (for a `bin` verb) stderr. AF: a line that cannot be written
+/// (its reader is gone, as when a watcher that ran supervise died) is dropped, never a panic: a
+/// panic between the old ark's stop and the new one's start would leave the device down.
 macro_rules! say {
-    ($($arg:tt)*) => {
-        if SAY_ON_STDERR.load(std::sync::atomic::Ordering::Relaxed) {
-            eprintln!($($arg)*)
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = if SAY_ON_STDERR.load(std::sync::atomic::Ordering::Relaxed) {
+            writeln!(std::io::stderr(), $($arg)*)
         } else {
-            println!($($arg)*)
-        }
-    };
+            writeln!(std::io::stdout(), $($arg)*)
+        };
+    }};
 }
 
 /// Where a start's operator lines go when a person runs it: stdout, or stderr for a `bin` verb

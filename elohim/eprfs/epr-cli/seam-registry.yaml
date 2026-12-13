@@ -2511,7 +2511,8 @@ decisionPoints:
     file: src/device/supervise.rs
     modulePath: elohim_epr_cli::device::supervise
   summary: One ark per data root runs the head; the same head starts nothing, a moved head stops ark gracefully
-    and restarts it under the new CID with the incarnation carried.
+    and restarts it under the new CID with the incarnation carried. Under AF a supervise line that cannot be written
+    (its reader gone) is dropped, never a panic between the old ark's stop and the new one's start.
   concernIds:
   - id: C0
     status: answered
@@ -2540,6 +2541,7 @@ decisionPoints:
     justification: A passport that is present but unreadable is an error naming its path, never an absent
       passport; it never suggests deleting the passport.
   contractTests:
+  - {path: elohim/eprfs/epr-cli/tests/device_supervise.rs, testName: a_supervise_whose_reader_is_gone_still_brings_up_the_new_ark, kind: integration}
   - path: elohim/eprfs/epr-cli/tests/device_supervise.rs
     testName: ark_keeps_the_declared_resident_and_reloads_a_moved_head
     kind: integration

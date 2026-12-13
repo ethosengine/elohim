@@ -33,7 +33,8 @@ pub(crate) fn restart_on_landing(checkout: &Path) -> bool {
         Some("off") => false,
         None | Some("restart") => true,
         Some(other) => {
-            eprintln!(
+            let _ = writeln!(
+                std::io::stderr(),
                 "device ark: {POLICY} device_restart.on_landing is {other:?}, neither \"restart\" \
                  nor \"off\"; restarting (the default)"
             );
@@ -88,7 +89,10 @@ impl Row {
         self.reason = reason;
         self.seconds = seconds;
         if let Err(error) = append(data_root, &self) {
-            eprintln!("device ark: the restart receipt was not written: {error}");
+            let _ = writeln!(
+                std::io::stderr(),
+                "device ark: the restart receipt was not written: {error}"
+            );
         }
     }
 }

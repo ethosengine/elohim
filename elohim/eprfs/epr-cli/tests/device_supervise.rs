@@ -56,6 +56,11 @@ impl Fixture {
     }
 
     fn epr_with(&self, args: &[&str], extra: &[(&str, &OsStr)]) -> Output {
+        self.command(args, extra).output().expect("run epr")
+    }
+
+    /// The `epr` these stories run, with the fixture's environment, not yet started.
+    fn command(&self, args: &[&str], extra: &[(&str, &OsStr)]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_epr"));
         command
             .args(args)
@@ -102,7 +107,7 @@ impl Fixture {
         for (key, value) in extra {
             command.env(key, value);
         }
-        command.output().expect("run epr")
+        command
     }
 
     fn ok(&self, args: &[&str]) -> String {
@@ -3436,6 +3441,76 @@ fn a_carried_restart_keeps_the_recorded_decline() {
         (Some("hand"), Some("skipped")),
         "{row}"
     );
+}
+
+/// AF: a supervise whose stdout and stderr are pipes nobody reads any more (its watcher died)
+/// still brings up the new ark and writes its own row: a line that cannot be written is never a
+/// reason to stop between the old ark's stop and the new one's start.
+#[test]
+fn a_supervise_whose_reader_is_gone_still_brings_up_the_new_ark() {
+    let Some(fx) = fixture() else {
+        eprintln!(
+            "a_supervise_whose_reader_is_gone_still_brings_up_the_new_ark: SKIPPED, no built ark"
+        );
+        return;
+    };
+    let run = |tag: &str| {
+        fx.ok(&[
+            "device",
+            "run",
+            "epr",
+            "--ready-line",
+            READY,
+            "--",
+            "-c",
+            &script(tag),
+        ])
+    };
+    run("af1");
+    assert!(fx
+        .ok(&["device", "supervise", "--no-scope"])
+        .contains("started pid"));
+    let ark1 = wait_for("the resident to become ready", || {
+        let status = fx.status();
+        (status["processes"][0]["ready"] == true).then_some(status)
+    })["pid"]
+        .as_u64()
+        .unwrap();
+    run("af2");
+    let head2 = fx.head();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let status = fx
+        .command(
+            &[
+                "device",
+                "supervise",
+                "--expect-head",
+                &head2,
+                "--carried",
+                "hand",
+            ],
+            &[],
+        )
+        .stdout(writer.try_clone().unwrap())
+        .stderr(writer)
+        .status()
+        .expect("run epr");
+    assert!(status.success(), "{status:?}");
+    let reloaded = wait_for("the new ark under the moved head", || {
+        let status = fx.status();
+        (status["manifestCid"] == head2.as_str() && status["processes"][0]["ready"] == true)
+            .then_some(status)
+    });
+    assert_ne!(reloaded["pid"].as_u64(), Some(ark1));
+    assert!(!alive(ark1));
+    let row = rows(&fx).pop().expect("the unit's own row");
+    assert_eq!(
+        (row["trigger"].as_str(), row["outcome"].as_str()),
+        (Some("hand"), Some("ready")),
+        "{row}"
+    );
+    fx.ok(&["device", "supervise", "--stop"]);
 }
 
 /// Where the carried restart of this test's landing could not run: no built ark, or no user
