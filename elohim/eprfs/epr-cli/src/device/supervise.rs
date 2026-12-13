@@ -128,6 +128,10 @@ struct Started {
     /// This start declined the scope (`--no-scope`): ark started plainly.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     declined_scope: bool,
+    /// Ark runs in a delegated scope of its own. A record written before the field existed reads
+    /// as not scoped.
+    #[serde(default)]
+    scoped: bool,
 }
 
 impl Started {
@@ -188,6 +192,8 @@ pub(crate) struct Status {
     pid: Option<u32>,
     /// The manifest the running ark was started with.
     manifest_cid: Option<String>,
+    /// The running ark runs in a delegated scope of its own (false when none runs).
+    scoped: bool,
     /// The chain's head now.
     head_cid: String,
     /// Whether the head declares any process at all.
@@ -1978,7 +1984,17 @@ fn start_ark(
     } else {
         delegated_scope(&Host::here(), &description)
     };
-    start_ark_in(out, data_root, head, head_cid, ark, scope, decline)
+    let replaces_scoped = previous.is_some_and(|previous| previous.scoped);
+    start_ark_in(
+        out,
+        data_root,
+        head,
+        head_cid,
+        ark,
+        scope,
+        decline,
+        replaces_scoped,
+    )
 }
 
 /// What a start declines, for a person.
@@ -2013,7 +2029,12 @@ fn dropped_decline(previous: Decline, now: Decline) -> Option<String> {
 }
 
 /// [`start_ark`] with the scope already decided: `Ok` starts ark under it, `Err` says in one line
-/// why ark starts plainly.
+/// why ark starts plainly. When `replaces_scoped` (the ark this start replaces ran in a scope of
+/// its own) and this one comes up without one, a second line says so and why.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "One start takes its context as the caller already holds it"
+)]
 fn start_ark_in(
     out: &mut dyn Write,
     data_root: &Path,
@@ -2022,6 +2043,7 @@ fn start_ark_in(
     ark: &Path,
     scope: Result<Scope, String>,
     decline: Decline,
+    replaces_scoped: bool,
 ) -> Outcome<Started> {
     if let Some((name, pid)) = live_orphan(data_root) {
         return Err(format!(
@@ -2055,6 +2077,8 @@ fn start_ark_in(
         &serde_json::to_vec_pretty(&berth).map_err(|e| e.to_string())?,
     )?;
     let log_path = data_root.join("ark.log");
+    // Why this start has no scope, once it has none.
+    let mut unscoped: Option<String> = None;
     let mut scope = match scope {
         Ok(scope) => Some(scope),
         Err(why) => {
@@ -2062,6 +2086,7 @@ fn start_ark_in(
                 out,
                 format!("device ark: ark runs without a cgroup of its own ({why})"),
             );
+            unscoped = Some(why);
             None
         }
     };
@@ -2093,11 +2118,22 @@ fn start_ark_in(
                     started_at_epoch_ms: epoch_ms(),
                     declined_enforcement: decline.enforcement,
                     declined_scope: decline.scope,
+                    scoped: scope.is_some(),
                 };
                 write_atomic(
                     &data_root.join("supervise.json"),
                     &serde_json::to_vec_pretty(&started).map_err(|e| e.to_string())?,
                 )?;
+                if replaces_scoped && !started.scoped {
+                    tell(
+                        out,
+                        format!(
+                            "device ark: the ark this start replaces ran in a scope of its own; \
+                             this one runs without one ({})",
+                            unscoped.as_deref().unwrap_or("no scope was taken")
+                        ),
+                    );
+                }
                 return Ok(started);
             }
             Watched::ScopeFailed(why) => {
@@ -2105,6 +2141,7 @@ fn start_ark_in(
                     out,
                     format!("device ark: ark runs without a cgroup of its own ({why})"),
                 );
+                unscoped = Some(why);
                 scope = None;
             }
         }
@@ -2134,6 +2171,9 @@ fn ark_command(
         Some(scope) => {
             let mut command = Command::new(&scope.systemd_run);
             command.args(&scope.args).arg(ark);
+            // The manager is reached by the derived runtime directory alone; ark, exec'd in
+            // place, keeps this environment too.
+            scope::reach_manager(&mut command, &scope.runtime_dir);
             command
         }
         None => Command::new(ark),
@@ -2270,6 +2310,7 @@ pub(crate) fn read_status(data_root: &Path, head: &RuntimeManifest) -> Outcome<S
         running: started.is_some(),
         pid: started.as_ref().map(|s| s.pid),
         current: started.as_ref().is_some_and(|s| s.manifest_cid == head_cid),
+        scoped: started.as_ref().is_some_and(|s| s.scoped),
         manifest_cid: started.map(|s| s.manifest_cid),
         declares_processes: !head.processes.is_empty(),
         head_cid,
@@ -2301,6 +2342,14 @@ fn print_status(status: &Status) {
         status.manifest_cid.as_deref().unwrap_or("-"),
         if status.current { "current" } else { "STALE" },
         status.head_cid
+    );
+    println!(
+        "  scoped: {}",
+        if status.scoped {
+            "yes (a delegated scope of its own)"
+        } else {
+            "no (where supervise ran)"
+        }
     );
     for child in &status.processes {
         println!(
@@ -2730,6 +2779,7 @@ mod tests {
         Scope {
             systemd_run,
             args: vec!["-c".into(), body.into()],
+            runtime_dir: scope::runtime_dir_of(4242),
         }
     }
 
@@ -2747,6 +2797,7 @@ mod tests {
             args: ["--user", "--scope", "--description", "ark for d", "--"]
                 .map(std::ffi::OsString::from)
                 .to_vec(),
+            runtime_dir: PathBuf::from("/run/user/4242"),
         };
         let scoped = ark_command(
             ark,
@@ -2789,6 +2840,80 @@ mod tests {
             assert!(envs.contains(&(std::ffi::OsStr::new("EPR_BIN"), None)));
             assert_eq!(command.get_current_dir(), Some(dir.path()));
         }
+        // L: systemd-run reaches the manager by the derived runtime directory alone; a plain
+        // start leaves both variables as supervise has them.
+        let manager = |command: &Command, key: &str| {
+            command
+                .get_envs()
+                .find(|(k, _)| *k == std::ffi::OsStr::new(key))
+                .map(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        };
+        assert_eq!(
+            manager(&scoped, "XDG_RUNTIME_DIR"),
+            Some(Some("/run/user/4242".to_owned()))
+        );
+        assert_eq!(manager(&scoped, "DBUS_SESSION_BUS_ADDRESS"), Some(None));
+        assert_eq!(manager(&plain, "XDG_RUNTIME_DIR"), None);
+        assert_eq!(manager(&plain, "DBUS_SESSION_BUS_ADDRESS"), None);
+    }
+
+    /// L: a start records whether ark runs in a scope of its own, `--status` reads it, and a
+    /// start that comes up unscoped where the ark it replaces was scoped says so, and why, in a
+    /// line of its own (not the dropped-decline line).
+    #[test]
+    fn a_restart_that_comes_up_unscoped_after_a_scoped_ark_says_so_and_why() {
+        for replaces_scoped in [true, false] {
+            let fixture = fixture(RECORDING_ARK);
+            let mut said = Vec::new();
+            let started = start_ark_in(
+                &mut said,
+                &fixture.data_root,
+                &fixture.head,
+                &fixture.head_cid,
+                &fixture.ark,
+                Err("no systemd user manager here".to_owned()),
+                Decline::default(),
+                replaces_scoped,
+            )
+            .unwrap();
+            assert!(!started.scoped);
+            let recorded: Started = serde_json::from_slice(
+                &fs::read(fixture.data_root.join("supervise.json")).unwrap(),
+            )
+            .unwrap();
+            assert!(!recorded.scoped);
+            let status = read_status(&fixture.data_root, &fixture.head).unwrap();
+            assert!(status.running && !status.scoped);
+            let json = serde_json::to_value(&status).unwrap();
+            assert_eq!(json["scoped"], false);
+            let said = String::from_utf8(said).unwrap();
+            let lines: Vec<&str> = said.lines().collect();
+            assert_eq!(
+                lines[0],
+                "device ark: ark runs without a cgroup of its own (no systemd user manager here)"
+            );
+            if replaces_scoped {
+                assert_eq!(
+                    lines.get(1).copied(),
+                    Some(
+                        "device ark: the ark this start replaces ran in a scope of its own; this \
+                         one runs without one (no systemd user manager here)"
+                    ),
+                    "{said}"
+                );
+            }
+            assert_eq!(lines.len(), if replaces_scoped { 2 } else { 1 }, "{said}");
+            let cgroup = ark_cgroup(&fixture.data_root);
+            stop_and_see_gone(&fixture, &started, &cgroup, false);
+        }
+        let old: Started = serde_json::from_str(
+            r#"{"pid":1,"startTicks":2,"manifestCid":"c","ark":"/a","startedAtEpochMs":3}"#,
+        )
+        .unwrap();
+        assert!(
+            !old.scoped,
+            "a record from before the field reads as not scoped"
+        );
     }
 
     /// E1, E2: neither switch reaches ark from whoever ran supervise, scoped or plain; only this
@@ -2804,6 +2929,7 @@ mod tests {
         let scope = Scope {
             systemd_run: PathBuf::from("/usr/bin/systemd-run"),
             args: vec![],
+            runtime_dir: scope::runtime_dir_of(4242),
         };
         for scoped in [None, Some(&scope)] {
             for declined in [false, true] {
@@ -3027,8 +3153,10 @@ mod tests {
                 &fixture.ark,
                 scope,
                 Decline::default(),
+                false,
             )
             .unwrap();
+            assert_eq!(started.scoped, scoped);
             let said = String::from_utf8(said).unwrap();
             match &why {
                 Some(why) => assert_eq!(
@@ -3105,6 +3233,7 @@ mod tests {
             &fixture.ark,
             Ok(scope.clone()),
             Decline::default(),
+            false,
         )
         .unwrap();
         assert!(scope::runs_binary(started.pid, &fixture.ark));
@@ -3145,6 +3274,7 @@ mod tests {
             &fixture.ark,
             Ok(scope.clone()),
             Decline::default(),
+            false,
         )
         .unwrap();
         assert!(began.elapsed() >= scope::SCOPE_WAIT);
@@ -3181,6 +3311,7 @@ mod tests {
             &dying.ark,
             Ok(slow.clone()),
             Decline::default(),
+            false,
         )
         .unwrap_err();
         assert!(refused.contains("REFUSED: ark exited at once"), "{refused}");
@@ -3195,6 +3326,7 @@ mod tests {
             &staying.ark,
             Ok(slow),
             Decline::default(),
+            false,
         )
         .unwrap();
         assert!(began.elapsed() >= Duration::from_secs(1) + scope::START_WATCH);
