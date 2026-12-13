@@ -195,3 +195,33 @@ pub fn require_tier(
         _ => Ok(enforcement),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use ark_core::enforce::{unbounded, ChildBound, NotApplied};
+
+    use super::*;
+
+    /// A required tier this build does not know is never met, whatever the driver achieved, and
+    /// `require_tier` refuses it with no special case of its own (`meets` carries the rule).
+    #[test]
+    fn a_required_unknown_tier_is_refused_at_every_achieved_tier() {
+        for achieved in [
+            EffectiveTier::Enforced,
+            EffectiveTier::Bounded,
+            EffectiveTier::Delegated,
+            EffectiveTier::Intrinsic,
+            EffectiveTier::None,
+            EffectiveTier::Unknown,
+        ] {
+            let mut enforcement = unbounded(&ChildBound::default(), NotApplied::NoBoundingDriver);
+            enforcement.tier = achieved.clone();
+            match require_tier(Some(&EffectiveTier::Unknown), enforcement) {
+                Err(DriverError::TierRefused(refused)) => {
+                    assert_eq!(refused.refused_below, Some(EffectiveTier::Unknown));
+                }
+                other => panic!("achieved {achieved:?} met a required Unknown: {other:?}"),
+            }
+        }
+    }
+}

@@ -534,9 +534,12 @@ decisionPoints:
       did not; an unreadable event file is unknown and never counted as zero, so no kill is claimed without a
       counted out-of-memory kill. A record from a newer ark that names a resource, knob, way of holding or
       reason this reader does not know reads as Unknown (serde other), and an unknown way reads as tier None,
-      never a better tier. An effective tier or a confinement this reader does not know also reads as Unknown
-      (serde other) and ranks lowest wherever tiers are compared, below None; a stored tier beside an unknown
-      Applied is still trusted as written (recorded, not built).
+      never a better tier. An achieved effective tier or a confinement this reader does not know also reads as
+      Unknown (serde other) and ranks equal to None, the lowest rung, not below it. A required tier is the other
+      side and is strict: ProcessQuota::require_tier refuses at parse, naming the field, any tier this build
+      does not know and the literal `unknown`, and meets() never meets a required Unknown whatever path built
+      it, so driver::require_tier and the supervisor's re-check refuse it with no case of their own. A stored
+      tier beside an unknown Applied is still trusted as written (recorded, not built).
   - id: C7
     status: answered
     justification: The tier is computed from writes read back, never from the declaration; a child requiring a tier
@@ -556,6 +559,18 @@ decisionPoints:
     kind: unit
   - path: elohim/ark/core/src/enforce.rs
     testName: an_unknown_tier_or_confinement_reads_as_the_lowest
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: an_unknown_tier_ranks_with_none_as_achieved_and_is_never_met_as_required
+    kind: unit
+  - path: elohim/ark/core/src/manifest.rs
+    testName: a_required_tier_this_build_does_not_know_is_refused_naming_the_field
+    kind: unit
+  - path: elohim/ark/core/src/passport.rs
+    testName: a_passport_with_a_tier_this_build_does_not_know_still_reads
+    kind: unit
+  - path: elohim/ark/supervisor/src/driver.rs
+    testName: a_required_unknown_tier_is_refused_at_every_achieved_tier
     kind: unit
   - path: elohim/ark/core/src/enforce.rs
     testName: a_requirement_is_met_only_at_or_above_its_rung

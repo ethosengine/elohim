@@ -736,9 +736,11 @@ pub fn tier_rank(tier: &EffectiveTier) -> u8 {
     }
 }
 
-/// Whether an achieved tier meets a required one.
+/// Whether an achieved tier meets a required one. A required tier this build does not know
+/// ([`EffectiveTier::Unknown`]) is never met, whatever was achieved and whatever path built the
+/// requirement: Unknown is the lowest rung only on the achieved side, where it ranks with None.
 pub fn meets(achieved: &EffectiveTier, required: &EffectiveTier) -> bool {
-    tier_rank(achieved) >= tier_rank(required)
+    *required != EffectiveTier::Unknown && tier_rank(achieved) >= tier_rank(required)
 }
 
 /// The tier achieved: the lowest tier any declared resource reached; `None` when none is declared.
@@ -1522,6 +1524,33 @@ mod tests {
         assert!(meets(&EffectiveTier::Bounded, &EffectiveTier::Delegated));
         assert!(meets(&EffectiveTier::None, &EffectiveTier::None));
         assert!(!meets(&EffectiveTier::None, &EffectiveTier::Intrinsic));
+    }
+
+    /// Unknown is the lowest rung as achieved (equal to None, not below it), and never met as
+    /// required, whatever path built the requirement.
+    #[test]
+    fn an_unknown_tier_ranks_with_none_as_achieved_and_is_never_met_as_required() {
+        let all = [
+            EffectiveTier::Enforced,
+            EffectiveTier::Bounded,
+            EffectiveTier::Delegated,
+            EffectiveTier::Intrinsic,
+            EffectiveTier::None,
+            EffectiveTier::Unknown,
+        ];
+        for achieved in &all {
+            assert!(
+                !meets(achieved, &EffectiveTier::Unknown),
+                "{achieved:?} met a required Unknown"
+            );
+        }
+        for required in &all[..5] {
+            assert_eq!(
+                meets(&EffectiveTier::Unknown, required),
+                meets(&EffectiveTier::None, required),
+                "an achieved Unknown and None differ against {required:?}"
+            );
+        }
     }
 
     #[test]

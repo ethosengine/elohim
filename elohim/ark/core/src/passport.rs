@@ -119,6 +119,26 @@ pub struct Passport {
 mod tests {
     use super::*;
 
+    /// The achieved side keeps its tolerance: a tier a newer writer recorded reads as Unknown,
+    /// never as an unreadable passport.
+    #[test]
+    fn a_passport_with_a_tier_this_build_does_not_know_still_reads() {
+        let tier: EffectiveTier = serde_json::from_str(r#""sealed""#).unwrap();
+        assert_eq!(tier, EffectiveTier::Unknown);
+        let process: ProcessPassport = serde_json::from_value(serde_json::json!({
+            "name": "child",
+            "artifact_sha256": "0".repeat(64),
+            "artifact_path": "/bin/true",
+            "pid": null,
+            "started_at_epoch_ms": null,
+            "ready": false,
+            "effective_tier": "sealed",
+            "deaths_in_window": 0
+        }))
+        .unwrap();
+        assert_eq!(process.effective_tier, EffectiveTier::Unknown);
+    }
+
     #[test]
     fn passport_json_kind_is_runtime_passport() {
         let passport = Passport {
