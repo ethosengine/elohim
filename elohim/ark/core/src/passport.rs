@@ -26,6 +26,10 @@ pub enum EffectiveTier {
     /// No effective limit tier is available in S0.
     #[default]
     None,
+    /// A tier this build does not know (a newer writer's): read as the lowest, never as an
+    /// unreadable passport.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Current runtime facts about one declared process.

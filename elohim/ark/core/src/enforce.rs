@@ -599,6 +599,9 @@ pub enum Confinement {
     Cooperative,
     /// Holds against a child that tries to leave its bound.
     Isolated,
+    /// A confinement this build does not know (a newer writer's): read as the lowest.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A way a running child's bound changed after it was set, noticed when the child is settled.
@@ -652,6 +655,7 @@ impl Enforcement {
         let confinement = match self.confinement {
             Confinement::Cooperative => "cooperative",
             Confinement::Isolated => "isolated",
+            Confinement::Unknown => "unknown",
         };
         let mut parts = Vec::new();
         for resource in &self.resources {
@@ -720,10 +724,11 @@ pub fn unbounded(bound: &ChildBound, why: NotApplied) -> Enforcement {
 }
 
 /// The rank of a tier on the ladder placement already uses, weakest first:
-/// None < Intrinsic < Delegated < Bounded < Enforced.
+/// None < Intrinsic < Delegated < Bounded < Enforced. An unknown tier ranks with None, the
+/// lowest.
 pub fn tier_rank(tier: &EffectiveTier) -> u8 {
     match tier {
-        EffectiveTier::None => 0,
+        EffectiveTier::None | EffectiveTier::Unknown => 0,
         EffectiveTier::Intrinsic => 1,
         EffectiveTier::Delegated => 2,
         EffectiveTier::Bounded => 3,
@@ -2150,5 +2155,31 @@ mod tests {
             drift,
             r#"[{"kind":"knob_changed","knob":"memory_max"},{"kind":"left_leaf"}]"#
         );
+    }
+
+    /// S: a tier or confinement this build does not know is read, as the lowest, rather than
+    /// making the passport that carries it unreadable; it prints as unknown.
+    #[test]
+    fn an_unknown_tier_or_confinement_reads_as_the_lowest() {
+        let tier: EffectiveTier = serde_json::from_str(r#""sealed_by_a_newer_ark""#).unwrap();
+        assert_eq!(tier, EffectiveTier::Unknown);
+        assert_eq!(tier_rank(&tier), tier_rank(&EffectiveTier::None));
+        assert!(!meets(&tier, &EffectiveTier::Intrinsic));
+        let confinement: Confinement = serde_json::from_str(r#""sealed""#).unwrap();
+        assert_eq!(confinement, Confinement::Unknown);
+        let enforcement = Enforcement {
+            tier: EffectiveTier::Enforced,
+            confinement,
+            ..unbounded(&ChildBound::default(), NotApplied::Unknown)
+        };
+        assert!(!enforcement.admits_guest());
+        let unknown = Enforcement {
+            tier,
+            ..enforcement
+        };
+        assert!(unknown.summary().starts_with("tier Unknown"));
+        // The known spellings are unchanged.
+        let known: EffectiveTier = serde_json::from_str(r#""enforced""#).unwrap();
+        assert_eq!(known, EffectiveTier::Enforced);
     }
 }
