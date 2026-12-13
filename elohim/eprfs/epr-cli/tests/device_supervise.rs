@@ -4350,3 +4350,211 @@ fn a_deferral_from_a_bounded_childs_leaf_is_carried_and_a_new_ark_comes_up() {
     }
     fx.ok(&["device", "supervise", "--stop"]);
 }
+
+/// AO 1, the R variant: a bare `epr device supervise` run by a grandchild of ark (a subshell of
+/// the unbounded declared child `lander`, which ark's stop would take with it) after the head
+/// moved. It is carried before anything stops (`hand_carry`): its own `carried` row names a user
+/// unit named after it, the unit waits for it to exit, restarts ark onto the head, and writes its
+/// own `ready` row under that name; a new ark is up.
+#[test]
+fn a_hand_supervise_from_a_grandchild_of_ark_is_carried_and_a_new_ark_comes_up() {
+    if let Some(why) = carry_unreachable() {
+        eprintln!(
+            "a_hand_supervise_from_a_grandchild_of_ark_is_carried_and_a_new_ark_comes_up: \
+             SKIPPED, {why}"
+        );
+        return;
+    }
+    let lane = lane_with(None, None, &[]);
+    let fx = &lane.fx;
+    let _carried_unit = CarriedUnit::new(fx.data_root());
+    brit_is_bash(fx);
+    let (go, done, out) = (
+        fx.base.join("go"),
+        fx.base.join("done"),
+        fx.base.join("caller.out"),
+    );
+    let b = fx.base.display();
+    // The caller is `( exec epr … )`: a fork of the declared child, so a grandchild of ark, in
+    // ark's own leaf, group and session. No ARK_BIN: a child of ark may not choose its ark.
+    let script = format!(
+        "echo {READY} lander; trap 'exit 0' INT TERM\n\
+         if [ -e '{done}' ]; then while :; do sleep 1; done; fi\n\
+         while [ ! -e '{go}' ]; do sleep 0.1; done\n\
+         : > '{done}'; cd '{b}/repo'\n\
+         ( exec env -i HOME='{b}' CARGO_HOME='{b}/cargo-home' XDG_CONFIG_HOME='{b}/config' \
+         XDG_CACHE_HOME='{b}/cache-home' ELOHIM_DEVICE_KEY_FILE='{b}/device/seed' \
+         BIN_STORE='{b}/bins' EPR_BERTH_BIN='{berth}' \
+         ELOHIM_SESSION_ID=supervise-fixture DEVWORKSPACE_ID=supervise-fixture \
+         CLAUDE_CONFIG_DIR='{b}/berth-config' PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null \
+         GIT_CONFIG_NOSYSTEM=1 '{epr}' device supervise > '{out}' 2>&1 )\n\
+         while :; do sleep 1; done\n",
+        done = done.display(),
+        go = go.display(),
+        out = out.display(),
+        berth = fx.berth.as_ref().unwrap().display(),
+        epr = env!("CARGO_BIN_EXE_epr"),
+    );
+    fx.ok(&[
+        "device",
+        "run",
+        "brit",
+        "--name",
+        "lander",
+        "--ready-line",
+        READY,
+        "--",
+        "-c",
+        &script,
+    ]);
+    assert!(fx.ok(&["device", "supervise"]).contains("reloading"));
+    let old = wait_for("the peer and the lander under the reloaded ark", || {
+        let status = fx.status();
+        let processes = status["processes"].as_array()?;
+        (status["running"] == true
+            && processes.len() == 2
+            && processes.iter().all(|p| p["ready"] == true))
+        .then(|| status["pid"].clone())
+    })
+    .as_u64()
+    .unwrap();
+    // The head moves from outside ark: a third declared process.
+    fx.ok(&[
+        "device",
+        "run",
+        "brit",
+        "--name",
+        "idle",
+        "--ready-line",
+        READY,
+        "--",
+        "-c",
+        &format!("echo {READY} idle; while :; do sleep 1; done"),
+    ]);
+    let head = fx.head();
+    let rows_before = rows(fx).len();
+    fs::write(&go, "").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let (carried, last) = loop {
+        let since = rows(fx).get(rows_before..).map(<[Value]>::to_vec);
+        let carried = since
+            .iter()
+            .flatten()
+            .find(|row| row["outcome"] == "carried")
+            .cloned();
+        let own = carried.as_ref().and_then(|carried| {
+            let unit = carried["reason"].as_str()?.trim_end_matches(".service");
+            since
+                .iter()
+                .flatten()
+                .find(|row| row["unit"] == unit)
+                .cloned()
+        });
+        if let (Some(carried), Some(own)) = (carried, own) {
+            break (carried, own);
+        }
+        if Instant::now() >= deadline {
+            let log = fs::read_to_string(fx.data_root().join("ark.log")).unwrap_or_default();
+            let tail: Vec<&str> = log.lines().rev().take(30).collect();
+            panic!(
+                "timed out waiting for the carried unit's own row\nthe caller said:\n{}\nrows \
+                 since: {since:?}\nark.log (newest first):\n{}",
+                fs::read_to_string(&out).unwrap_or_default(),
+                tail.join("\n")
+            );
+        }
+        thread::sleep(Duration::from_millis(200));
+    };
+    let said = fs::read_to_string(&out).unwrap_or_default();
+    let unit = carried["reason"].as_str().unwrap().to_owned();
+    assert!(
+        unit.starts_with("epr-device-restart-") && unit.ends_with(".service"),
+        "{unit}"
+    );
+    assert_eq!(carried["trigger"], "hand", "{carried}");
+    assert!(
+        said.contains(&format!("the restart continues in user unit {unit}")),
+        "{said}"
+    );
+    assert_eq!(last["outcome"], "ready", "the unit's own row: {last}");
+    let now = wait_for("the new ark on the moved head", || {
+        let status = fx.status();
+        (status["running"] == true && status["manifestCid"] == json!(head)).then_some(status)
+    });
+    let pid = now["pid"].as_u64().unwrap();
+    assert_ne!(pid, old, "a new ark is up");
+    assert!(alive(pid) && !alive(old), "{now}");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let active = Command::new("systemctl")
+            .args(["--user", "is-active", "--quiet", &unit])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !active {
+            break;
+        }
+        assert!(Instant::now() < deadline, "unit {unit} is still active");
+        thread::sleep(Duration::from_millis(200));
+    }
+    fx.ok(&["device", "supervise", "--stop"]);
+}
+
+/// AO 4: a deferral unit handed a restart with nothing to restart writes its own `skipped` row
+/// saying the actual cause (here: no ark runs), not that nothing is on the tool's channel.
+#[test]
+fn a_deferral_unit_with_nothing_to_restart_says_why() {
+    let Some(fx) = fixture() else {
+        eprintln!("a_deferral_unit_with_nothing_to_restart_says_why: SKIPPED, no built ark");
+        return;
+    };
+    fx.ok(&[
+        "device",
+        "run",
+        "epr",
+        "--ready-line",
+        READY,
+        "--",
+        "-c",
+        &script("ao4"),
+    ]);
+    let args: Vec<String> = [
+        "bin",
+        "restart-after",
+        "--repo",
+        fx.repo.to_str().unwrap(),
+        "--tool",
+        "epr",
+        "--trigger",
+        "follow",
+        "--wait-pid",
+        &exited_pid(),
+        "--wait-start",
+        "1",
+        "--asker-pid",
+        &exited_pid(),
+        "--asker-start",
+        "1",
+        "--carried",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let unit = exited_asker_unit(&args);
+    hand_over(&fx, &unit, "follow");
+    let output = fx.epr(&args.iter().map(String::as_str).collect::<Vec<_>>());
+    let said = text(&output);
+    assert!(output.status.success(), "{said}");
+    let row = rows(&fx).pop().expect("the unit's own row");
+    assert_eq!(row["unit"], unit.trim_end_matches(".service"), "{row}");
+    assert_eq!(row["outcome"], "skipped", "{row}");
+    assert_eq!(
+        row["reason"].as_str(),
+        Some(
+            format!(
+                "no ark runs {}; nothing to restart",
+                fx.data_root().display()
+            )
+            .as_str()
+        ),
+        "{row}"
+    );
+}

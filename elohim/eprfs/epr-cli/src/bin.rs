@@ -686,7 +686,7 @@ fn restart_after_landing(
         None,
         crate::device::supervise::Caller::InLine,
     ) {
-        AfterLanding::Untouched => None,
+        AfterLanding::Untouched(_) => None,
         AfterLanding::Reported(report) => Some(report.json()),
     }
 }
@@ -706,7 +706,7 @@ fn deferred_restart(
     }
     use crate::device::supervise::{defer_after_landed, AfterLanding};
     match defer_after_landed(repo, "follow", tool, after.as_deref(), parent) {
-        AfterLanding::Untouched => None,
+        AfterLanding::Untouched(_) => None,
         AfterLanding::Reported(report) => Some(report.json()),
     }
 }
@@ -752,7 +752,7 @@ fn restart_after(options: &BTreeMap<&str, &str>, carried: bool) -> Result<String
         expect,
         asker,
     ) {
-        AfterLanding::Untouched => Value::Null,
+        AfterLanding::Untouched(_) => Value::Null,
         AfterLanding::Reported(report) => report.json(),
     };
     Ok(value.to_string())

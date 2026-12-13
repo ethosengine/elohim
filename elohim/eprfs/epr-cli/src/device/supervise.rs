@@ -1535,7 +1535,8 @@ impl Report {
 /// How the restart after a landing ended.
 pub(crate) enum AfterLanding {
     /// Nothing was owed: no ark, no child on the landed channel behind current, no main checkout.
-    Untouched,
+    /// AO 4: why, where there is a data root to say it to (`None` when there is none).
+    Untouched(Option<String>),
     /// A restart was owed; this is what happened (written to the receipt too).
     Reported(Report),
 }
@@ -1573,7 +1574,7 @@ pub(crate) fn after_landed(
              device supervise`",
             checkout.display()
         );
-        return AfterLanding::Untouched;
+        return AfterLanding::Untouched(None);
     };
     let data_root = device.join(DATA_REL);
     // AG 1: a carried landing unit (one given a judged head) writes a row however it ends;
@@ -1583,11 +1584,11 @@ pub(crate) fn after_landed(
             receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
                 &data_root,
                 "skipped",
-                Some(reason),
+                Some(reason.clone()),
                 0,
             );
         }
-        AfterLanding::Untouched
+        AfterLanding::Untouched(Some(reason))
     };
     let read_head = || {
         super::declaration::store(None, None, None)
@@ -2183,13 +2184,18 @@ pub(crate) fn after_parent_exit(
         }
     }
     let ended = after_landed(checkout, trigger, tool, landed, expect, Caller::Worker);
-    // AG 1: a carried unit with nothing to restart still ends with a row of its own.
+    // AG 1: a carried unit with nothing to restart still ends with a row of its own. AO 4: the
+    // row says why nothing was restarted, as after_landed found it.
     if let (Some(data_root), Some(unit)) = (data_root.as_deref(), unit.as_deref()) {
         if !receipt::unit_wrote(data_root, unit) {
+            let reason = match &ended {
+                AfterLanding::Untouched(Some(reason)) => reason.clone(),
+                _ => format!("nothing on {tool}'s channel to restart"),
+            };
             receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
                 data_root,
                 "skipped",
-                Some(format!("nothing on {tool}'s channel to restart")),
+                Some(reason),
                 0,
             );
         }
