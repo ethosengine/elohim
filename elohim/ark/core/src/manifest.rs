@@ -721,7 +721,7 @@ impl RuntimeManifest {
     /// says why at start).
     ///
     /// Judged only when the envelope differs from `prior`'s, or a child its `shed_order` names
-    /// differs from `prior`'s child of that name. Then the bands, when declared, must satisfy
+    /// appears, disappears or changes execution kind. Then the bands, when declared, must satisfy
     /// `0 < soft < high < hard <= 100` ([`crate::shed::bands_in_order`]); every `shed_order`
     /// name must be a declared child this ark can shed, which a [`ProcessKind::Delegated`] one
     /// is not (ark never starts it: another runtime owns it); and no name may appear in
@@ -733,8 +733,12 @@ impl RuntimeManifest {
         let Some(envelope) = &self.envelope else {
             return Ok(());
         };
-        let child_changed =
-            |name: &String| prior.and_then(|prior| prior.process(name)) != self.process(name);
+        let child_changed = |name: &String| {
+            prior
+                .and_then(|prior| prior.process(name))
+                .map(|child| &child.kind)
+                != self.process(name).map(|child| &child.kind)
+        };
         let changed = prior.map(|prior| &prior.envelope) != Some(&self.envelope)
             || envelope.shed_order.iter().any(child_changed);
         if !changed {
@@ -1686,5 +1690,20 @@ mod tests {
             RuntimeManifest::from_json(&nameless),
             Err(ManifestError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn moving_a_pin_preserves_stored_bands_but_swapping_bands_does_not() {
+        let mut head = graded(90, 80, 88);
+        head.envelope.as_mut().unwrap().shed_order = vec![head.processes[0].name.clone()];
+        let mut next = head.clone();
+        next.processes[0].artifact = ArtifactRef::Pinned {
+            cid: None,
+            sha256: "b".repeat(64),
+            bytes: None,
+        };
+        assert_eq!(next.check_declared_envelope(Some(&head)), Ok(()));
+        next.envelope.as_mut().unwrap().graded = graded(90, 88, 80).envelope.unwrap().graded;
+        assert!(next.check_declared_envelope(Some(&head)).is_err());
     }
 }
