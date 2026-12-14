@@ -175,7 +175,8 @@ pub struct ChildSpec {
     /// Output retention policy.
     #[serde(default)]
     pub listen: Listen,
-    /// Provider envelope and shedding hints; declaration is not enforcement.
+    /// Provider envelope: ark enforces its bound on its own leaf and, when it names a shed order,
+    /// sheds under memory pressure (`crate::shed`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota: Option<ProcessQuota>,
 }
@@ -225,27 +226,34 @@ pub struct RuntimeEnvelope {
     pub graded: Option<Bands>,
 }
 
-/// The contract's memory measure; declaration is not enforcement.
+/// The memory measure the pressure step reads against the governing limit. Ark implements
+/// [`Measure::Committed`]; a measure it does not implement is read, and nothing is shed on it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Measure {
-    /// Committed anon + kernel + shmem; reclaimable page cache is not charged.
+    /// Committed memory, ram-guard's sum: anon + kernel + shmem + unevictable from the governing
+    /// level's `memory.stat`; reclaimable page cache is not charged.
     #[default]
     Committed,
+    /// A measure a newer writer declared, which this ark does not implement.
+    #[serde(other)]
+    Unknown,
 }
 
-/// Graded obligations as integer percentages; declaration is not enforcement.
+/// Graded bands, integer percentages of the governing memory limit, read by the pressure step
+/// (`crate::shed`). A declaration gives `0 < soft < high < hard <= 100`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Bands {
-    /// Soft obligation: recipient self-throttles at this percentage.
+    /// Soft: the band is said; nothing is shed.
     pub soft_pct: u8,
-    /// High obligation: recipient cooperatively sheds at this percentage.
+    /// High: ark sheds rung 0 of the shed order. The child is signalled; nothing is asked of it.
     pub high_pct: u8,
-    /// Hard obligation: provider sheds at this percentage.
+    /// Hard: ark walks every rung of the shed order.
     pub hard_pct: u8,
 }
 
-/// Provider's resource envelope; declaration is not enforcement.
+/// Provider's resource envelope: its bound is enforced on ark's own leaf, and a non-empty shed
+/// order is enforced by shedding under memory pressure (`crate::shed`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct ResourceQuota {
     /// Provider's envelope: memory ceiling in bytes; absent means undeclared.
@@ -1286,6 +1294,17 @@ mod tests {
             let json = serde_json::to_string(&stored).unwrap();
             assert_eq!(RuntimeManifest::from_json(&json).unwrap(), stored);
         }
+    }
+
+    /// BC9: a measure a newer writer declared decodes as unknown; committed keeps its encoding.
+    #[test]
+    fn a_measure_this_ark_does_not_implement_decodes_as_unknown() {
+        let measure: Measure = serde_json::from_str("\"working_set\"").unwrap();
+        assert_eq!(measure, Measure::Unknown);
+        assert_eq!(
+            serde_json::to_string(&Measure::Committed).unwrap(),
+            "\"committed\""
+        );
     }
 
     /// BC6 (2): an act on a head whose stored bands are out of order carries the envelope

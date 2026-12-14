@@ -43,8 +43,8 @@ use ark_core::{
     manifest::{ChildSpec, ManifestError, Probe, ProcessKind, RuntimeManifest},
     rea::ReaProjectionError,
     shed::{
-        band_of, keep_shedding, shed_plan, Band, BandHold, HeldReading, Pressure, ShedBands,
-        ShedCandidate, ShedLeaf, ShedRecord,
+        band_of, keep_shedding, shed_plan, Band, BandHold, HeldReading, Pressure, PressureUnknown,
+        ShedBands, ShedCandidate, ShedLeaf, ShedRecord,
     },
     BoundedBy, Clock, DeathRecord, DeathTally, DeathWitness, ExitClass, GiveUpReason, Incident,
     IncidentClose, Intent, IntentAction, Passport, ProcessPassport, ProcessSample, RestartContext,
@@ -519,6 +519,16 @@ impl Supervisor {
             ));
             return Ok(None);
         }
+        match envelope.measure {
+            ark_core::manifest::Measure::Committed => {}
+            ark_core::manifest::Measure::Unknown => {
+                say(
+                    "ark: the envelope's memory measure is one this ark does not implement; \
+                     nothing is shed in this incarnation",
+                );
+                return Ok(None);
+            }
+        }
         let step = PressureStep {
             bands: ShedBands::from_envelope(&envelope),
             envelope,
@@ -984,12 +994,23 @@ impl Worker {
                     slot.taken = true;
                     Some(request)
                 }
-                _ => None,
+                Some(stale) => {
+                    say(&format!(
+                        "ark: dropped the shed asked of {} for pid {}: it now runs pid {pid}",
+                        self.spec.name, stale.pid
+                    ));
+                    None
+                }
+                None => None,
             }
         };
         let Some(request) = request else {
             return Ok(None);
         };
+        say(&format!(
+            "ark: {} (pid {pid}) is shed at {:?} (rung {}); its stop signal follows",
+            self.spec.name, request.record.band, request.record.rung
+        ));
         self.shed_record = Some(request.record);
         // As with a withdrawal: a failed write never loses the shed.
         self.update_passport_or_say(|entry| entry.shed = Some(request.record));
@@ -1075,7 +1096,13 @@ impl Worker {
             slot.running = None;
             slot.leaf_end = Some(leaf_end);
             // A request for the pid that just died is stale: that death is judged as a death.
-            slot.request = None;
+            if let Some(stale) = slot.request.take() {
+                say(&format!(
+                    "ark: dropped the shed asked of {} (pid {}): it died before taking it, and its \
+                     death is judged as a death",
+                    self.spec.name, stale.pid
+                ));
+            }
         }
         // The passport says what is true NOW, and what is true now is that nothing is
         // running under this name — on every death path, including a deliberate stop, which
@@ -1732,13 +1759,14 @@ struct PressureStep {
 }
 
 /// What the pressure step has already said, so it says each thing once: one line per band change,
-/// and one the first time pressure is unknown.
+/// one on each change into unknown pressure (with its reason) and one on each return to a known reading.
 #[derive(Default)]
 struct PressureLines {
     /// BC3: the readings a band must hold on before a rung is shed.
     hold: BandHold,
+    /// BC7: why pressure is unknown now, when it is; said on each change into unknown.
+    unknown: Option<PressureUnknown>,
     band: Option<Band>,
-    said_unknown: bool,
 }
 
 impl PressureStep {
@@ -1776,18 +1804,26 @@ impl PressureStep {
                     ) => (band, committed_bytes, limit_bytes, holder),
                     (_, Pressure::Unknown(why)) => {
                         lines.hold.reset();
-                        if !lines.said_unknown {
-                            eprintln!("ark: memory pressure is unknown ({why:?}); nothing is shed");
-                            lines.said_unknown = true;
+                        if lines.unknown != Some(why) {
+                            say(&format!(
+                                "ark: memory pressure is unknown ({why:?}); nothing is shed"
+                            ));
+                            lines.unknown = Some(why);
                         }
                         return;
                     }
                     (None, Pressure::Known { .. }) => return,
                 };
+            if let Some(was) = lines.unknown.take() {
+                say(&format!(
+                    "ark: memory pressure is known again (was unknown: {was:?}): {committed_bytes} \
+                     of {limit_bytes} bytes committed"
+                ));
+            }
             if lines.band != Some(band) {
-                eprintln!(
+                say(&format!(
                     "ark: memory band {band:?}: {committed_bytes} of {limit_bytes} bytes committed, limit held by {holder:?}"
-                );
+                ));
                 lines.band = Some(band);
             }
             // BC3: shed only on a band held on consecutive readings. Within a tick, the
@@ -1841,8 +1877,8 @@ impl PressureStep {
                 });
             }
             say(&format!(
-                "ark: shedding {} (rung {}) at {band:?}, held on readings of {figures} bytes committed, limit held by {holder:?}",
-                next.name, next.rung
+                "ark: asked {} (pid {}) to shed (rung {}) at {band:?}, held on readings of {figures} bytes committed, limit held by {holder:?}",
+                next.name, next.pid, next.rung
             ));
             // BC5: only a death seen (and an empty leaf) lets the re-measure count as the next
             // reading; otherwise nothing more is shed this tick.

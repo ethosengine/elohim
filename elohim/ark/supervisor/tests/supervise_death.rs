@@ -1666,6 +1666,11 @@ struct PressureDriver {
     script: std::sync::Mutex<std::collections::VecDeque<Option<u64>>>,
     /// By name: how long settling a death takes, and how its leaf ends (default: at once, no leaf).
     settle_as: BTreeMap<&'static str, (u64, ark_supervisor::driver::LeafEnd)>,
+    /// Once the script is spent: one reading that waits until this child is a zombie (exited and
+    /// not yet reaped), then reads 90% of the limit.
+    zombie_gate: std::sync::Mutex<Option<&'static str>>,
+    /// The reason a scripted `None` gives.
+    unknown_as: ark_core::shed::PressureUnknown,
 }
 
 impl Driver for PressureDriver {
@@ -1712,7 +1717,35 @@ impl Driver for PressureDriver {
                     limit_bytes,
                     holder: LimitHolder::ServiceManager,
                 },
-                None => Pressure::Unknown(PressureUnknown::CommittedUnreadable),
+                None => Pressure::Unknown(self.unknown_as),
+            };
+        }
+        if let Some(gate) = self.zombie_gate.lock().unwrap().take() {
+            let pid = self
+                .live
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(_, name)| name.as_str() == gate)
+                .map(|(pid, _)| *pid);
+            if let Some(pid) = pid {
+                let deadline = std::time::Instant::now() + Duration::from_secs(15);
+                while std::time::Instant::now() < deadline {
+                    let stat =
+                        std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+                    if stat
+                        .rsplit_once(") ")
+                        .is_some_and(|(_, rest)| rest.starts_with('Z'))
+                    {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
+            return Pressure::Known {
+                committed_bytes: limit_bytes * 9 / 10,
+                limit_bytes,
+                holder: LimitHolder::ServiceManager,
             };
         }
         let committed_bytes = self
@@ -1782,14 +1815,56 @@ fn shed_run_with(
     script: &[Option<u64>],
     settle_as: BTreeMap<&'static str, (u64, ark_supervisor::driver::LeafEnd)>,
 ) -> ShedRun {
+    shed_run_family(
+        manifest,
+        &SHED_FAMILY,
+        &weights,
+        limit,
+        script,
+        settle_as,
+        Rigging::default(),
+    )
+}
+
+/// What a test rigs the pressure driver with beyond its readings.
+struct Rigging {
+    zombie_gate: Option<&'static str>,
+    unknown_as: ark_core::shed::PressureUnknown,
+}
+
+impl Default for Rigging {
+    fn default() -> Self {
+        Self {
+            zombie_gate: None,
+            unknown_as: ark_core::shed::PressureUnknown::CommittedUnreadable,
+        }
+    }
+}
+
+/// As [`shed_run_with`], for any family of children (`weights` in the family's order).
+fn shed_run_family(
+    manifest: RuntimeManifest,
+    family: &[&'static str],
+    weights: &[u64],
+    limit: Option<u64>,
+    script: &[Option<u64>],
+    settle_as: BTreeMap<&'static str, (u64, ark_supervisor::driver::LeafEnd)>,
+    rigging: Rigging,
+) -> ShedRun {
     let root = tempfile::tempdir().unwrap();
-    let berth = berth_for(&manifest, root.path().into(), &SHED_FAMILY);
+    let berth = berth_for(&manifest, root.path().into(), family);
     let driver = PressureDriver {
-        weights: SHED_FAMILY.into_iter().zip(weights).collect(),
+        weights: family
+            .iter()
+            .copied()
+            .zip(weights.iter().copied())
+            .collect(),
         limit,
         live: Default::default(),
         script: std::sync::Mutex::new(script.iter().copied().collect()),
         settle_as,
+        zombie_gate: std::sync::Mutex::new(rigging.zombie_gate),
+        unknown_as: rigging.unknown_as,
     };
     let supervisor = supervisor_with_driver(&manifest, &berth, Box::new(driver));
     let shutdown = supervisor.shutdown_flag();
@@ -2058,6 +2133,7 @@ fn a_spike_on_one_reading_sheds_nothing() {
 /// BC3: high on two consecutive readings sheds rung 0, and its record carries the second reading.
 #[test]
 fn high_on_two_consecutive_readings_sheds_rung_zero_with_the_second_reading() {
+    ark_supervisor::driver::keep_said();
     let run = shed_run_scripted(
         shed_manifest("exec sleep 60", 2_000),
         [0, 0, 0, 0],
@@ -2072,6 +2148,19 @@ fn high_on_two_consecutive_readings_sheds_rung_zero_with_the_second_reading() {
     thread::sleep(Duration::from_millis(2_500));
     assert!(run.all_running(&["keeper", "hog-b", "bystander"]));
     run.stop();
+    // BC7: the step says it asked; the child's own thread says it took the request.
+    let said = ark_supervisor::driver::said();
+    assert!(
+        said.iter().any(|line| line.contains("asked hog-a")
+            && line.contains("to shed")
+            && line.contains("85 of 100 then 90 of 100")),
+        "{said:?}"
+    );
+    assert!(
+        said.iter()
+            .any(|line| line.contains("hog-a") && line.contains("is shed at")),
+        "{said:?}"
+    );
 }
 
 /// BC3: high, unknown, high: the unknown reading reset the count, so nothing is shed.
@@ -2177,6 +2266,178 @@ fn a_shed_whose_leaf_is_left_says_so_and_sheds_nothing_more_that_tick() {
         b.at_epoch_ms >= a.at_epoch_ms + 1_500,
         "hog-b was shed {} ms after hog-a, inside hog-a's tick",
         b.at_epoch_ms - a.at_epoch_ms
+    );
+}
+
+/// BC7/BC8: unknown pressure sheds nothing, and is said on each change into unknown, with its
+/// reason, and once on each return to a known reading. Unknown is neither below nor high: two highs
+/// around an unknown never hold, and two unknowns are never a band.
+#[test]
+fn unknown_pressure_is_said_on_each_change_and_sheds_nothing() {
+    use ark_core::shed::PressureUnknown;
+    ark_supervisor::driver::keep_said();
+    let run = shed_run_family(
+        shed_manifest("exec sleep 60", 2_000),
+        &SHED_FAMILY,
+        &[0, 0, 0, 0],
+        Some(100),
+        &[None, None, Some(90), None, Some(90), None],
+        BTreeMap::new(),
+        Rigging {
+            unknown_as: PressureUnknown::HiddenLimit,
+            ..Rigging::default()
+        },
+    );
+    wait_until("every child running", Duration::from_secs(20), || {
+        run.all_running(&SHED_FAMILY).then_some(())
+    });
+    thread::sleep(Duration::from_millis(15_000));
+    assert!(run.all_running(&SHED_FAMILY));
+    for name in SHED_FAMILY {
+        assert!(witnesses_of(&run.spool, name).is_empty(), "{name}");
+    }
+    run.stop();
+    let said = ark_supervisor::driver::said();
+    let unknown = said
+        .iter()
+        .filter(|line| line.contains("memory pressure is unknown (HiddenLimit)"))
+        .count();
+    let known = said
+        .iter()
+        .filter(|line| line.contains("known again") && line.contains("HiddenLimit"))
+        .count();
+    assert_eq!((unknown, known), (3, 3), "{said:?}");
+}
+
+/// BC8: a death that races a shed is judged as a death. The pressure reads high only once hog-a is
+/// a zombie (exited, not yet reaped), so the request lands for a pid that has died; hog-a exits
+/// non-zero on its own. Its death check runs before it looks for a request, judges the death
+/// (a verdict), and drops the request, which is said.
+#[test]
+fn a_death_racing_a_shed_is_judged_as_a_death_and_its_request_dropped() {
+    ark_supervisor::driver::keep_said();
+    let run = shed_run_family(
+        shed_manifest("sleep 5; exit 3", 2_000),
+        &SHED_FAMILY,
+        &[0, 0, 0, 0],
+        Some(100),
+        &[Some(90)],
+        BTreeMap::new(),
+        Rigging {
+            zombie_gate: Some("hog-a"),
+            ..Rigging::default()
+        },
+    );
+    // The witness is written before its verdict is decided: wait for the verdict.
+    wait_until(
+        "hog-a's death with its verdict",
+        Duration::from_secs(20),
+        || {
+            witnesses_of(&run.spool, "hog-a")
+                .into_iter()
+                .find(|witness| witness.verdict.is_some())
+        },
+    );
+    thread::sleep(Duration::from_millis(1_000));
+    let entry = passport_of(&run.spool)
+        .and_then(|passport| passport.processes.into_iter().find(|p| p.name == "hog-a"))
+        .expect("hog-a's passport entry");
+    assert_eq!(entry.shed, None, "no shed record");
+    run.stop();
+    let said = ark_supervisor::driver::said();
+    assert!(
+        said.iter()
+            .any(|line| line.contains("dropped the shed asked of hog-a")
+                && line.contains("died before taking it")),
+        "{said:?}"
+    );
+}
+
+/// BC8: a shed child stays shed while pressure is low for several ticks: it is not restarted and
+/// no restart intent is written.
+#[test]
+fn a_shed_child_stays_shed_while_pressure_is_low() {
+    let run = shed_run_scripted(
+        shed_manifest("exec sleep 60", 2_000),
+        [0, 0, 0, 0],
+        Some(100),
+        &[Some(90), Some(90)],
+    );
+    shed_witness(&run, "hog-a");
+    thread::sleep(Duration::from_millis(6_500));
+    let entry = passport_of(&run.spool)
+        .and_then(|passport| passport.processes.into_iter().find(|p| p.name == "hog-a"))
+        .expect("hog-a's passport entry");
+    assert!(entry.pid.is_none() && entry.shed.is_some());
+    assert_eq!(witnesses_of(&run.spool, "hog-a").len(), 1);
+    assert!(!intents_of(run.root.path(), "hog-a")
+        .iter()
+        .any(|intent| matches!(intent.action, IntentAction::Restart { .. })));
+    run.stop();
+}
+
+/// BC8: at most three sheds a tick. Five rungs held at hard through the tick: exactly three are
+/// shed in it, the rest a tick later.
+#[test]
+fn at_most_three_are_shed_in_one_tick() {
+    const FAMILY: [&str; 7] = [
+        "keeper",
+        "hog-a",
+        "hog-b",
+        "hog-c",
+        "hog-d",
+        "hog-e",
+        "bystander",
+    ];
+    let sleeper = |name: &str| child(name, "exec sleep 60", Vec::new(), policy(0, 2_000));
+    let manifest = RuntimeManifest {
+        processes: FAMILY.iter().map(|name| sleeper(name)).collect(),
+        envelope: Some(ark_core::manifest::RuntimeEnvelope {
+            protected: vec!["keeper".into()],
+            shed_order: FAMILY[1..6].iter().map(|name| name.to_string()).collect(),
+            ..ark_core::manifest::RuntimeEnvelope::default()
+        }),
+        ..RuntimeManifest::default()
+    };
+    // 105 of 100, and still 102 after three sheds: hard throughout.
+    let run = shed_run_family(
+        manifest,
+        &FAMILY,
+        &[100, 1, 1, 1, 1, 1, 0],
+        Some(100),
+        &[],
+        BTreeMap::new(),
+        Rigging::default(),
+    );
+    let mut at: Vec<u64> = FAMILY[1..6]
+        .iter()
+        .map(|name| shed_witness(&run, name).shed.expect("a record").at_epoch_ms)
+        .collect();
+    run.stop();
+    at.sort_unstable();
+    let first_tick = at.iter().filter(|t| **t < at[0] + 1_500).count();
+    assert_eq!(first_tick, 3, "{at:?}");
+}
+
+/// BC9: a measure this ark does not implement is read, and nothing is shed on it.
+#[test]
+fn a_measure_this_ark_does_not_implement_sheds_nothing() {
+    ark_supervisor::driver::keep_said();
+    let mut manifest = shed_manifest("exec sleep 60", 2_000);
+    manifest.envelope.as_mut().unwrap().measure = ark_core::manifest::Measure::Unknown;
+    let run = shed_run(manifest, [60, 5, 5, 40], Some(100));
+    wait_until("every child running", Duration::from_secs(20), || {
+        run.all_running(&SHED_FAMILY).then_some(())
+    });
+    thread::sleep(Duration::from_millis(6_500));
+    assert!(run.all_running(&SHED_FAMILY));
+    run.stop();
+    let said = ark_supervisor::driver::said();
+    assert!(
+        said.iter().any(|line| line.contains("memory measure")
+            && line.contains("does not implement")
+            && line.contains("nothing is shed")),
+        "{said:?}"
     );
 }
 
@@ -2320,6 +2581,8 @@ fn a_shed_survives_a_passport_that_cannot_be_written_at_that_moment() {
         live: Default::default(),
         script: Default::default(),
         settle_as: Default::default(),
+        zombie_gate: Default::default(),
+        unknown_as: ark_core::shed::PressureUnknown::CommittedUnreadable,
     };
     let (supervisor, failed) =
         supervisor_with_flaky_sink(&manifest, &berth, Box::new(driver), |passport| {

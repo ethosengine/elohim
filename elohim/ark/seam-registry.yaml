@@ -957,6 +957,9 @@ decisionPoints:
     testName: a_band_sheds_only_once_it_holds_on_two_consecutive_readings
     kind: unit
   - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: at_most_three_are_shed_in_one_tick
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_spike_on_one_reading_sheds_nothing
     kind: integration
   - path: elohim/ark/supervisor/tests/supervise_death.rs
@@ -1013,6 +1016,9 @@ decisionPoints:
   - path: elohim/ark/core/src/witness.rs
     testName: an_s0_witness_keeps_its_cid_with_shed_absent
     kind: unit
+  - path: elohim/ark/core/src/shed.rs
+    testName: a_newer_band_or_holder_decodes_as_unknown_through_json_and_dag_cbor
+    kind: unit
 - name: lifecycle::step (shed arms)
   kind: verdict-fn
   sourceLocation:
@@ -1040,6 +1046,12 @@ decisionPoints:
   - path: elohim/ark/core/src/lifecycle.rs
     testName: a_death_racing_a_shed_request_is_judged_as_a_death
     kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_death_racing_a_shed_is_judged_as_a_death_and_its_request_dropped
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_shed_child_stays_shed_while_pressure_is_low
+    kind: integration
 - name: PressureStep
   kind: verdict-fn
   sourceLocation:
@@ -1064,7 +1076,11 @@ decisionPoints:
     justification: Signals only through the driver, to children of this supervisor.
   - id: C14
     status: answered
-    justification: One line per shed, one per band change, one the first time pressure is unknown.
+    justification: BC7 - one line when a shed is asked for, one from the child's own thread when it takes it ("is
+      shed at"), one when a request is dropped (its pid died before taking it, or it now runs another pid), one
+      per band change, one on each change into unknown pressure with its reason and one on each return to a known
+      reading. The step plans only on the measure it implements (Measure::Committed); another is said once and
+      nothing is shed.
   contractTests:
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_shed_death_is_witnessed_and_never_reaches_the_governor
@@ -1081,6 +1097,15 @@ decisionPoints:
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_shed_whose_leaf_is_left_says_so_and_sheds_nothing_more_that_tick
     kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: unknown_pressure_is_said_on_each_change_and_sheds_nothing
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_measure_this_ark_does_not_implement_sheds_nothing
+    kind: integration
+  - path: elohim/ark/core/src/manifest.rs
+    testName: a_measure_this_ark_does_not_implement_decodes_as_unknown
+    kind: unit
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: protected_and_unlisted_children_survive_hard_pressure
     kind: integration

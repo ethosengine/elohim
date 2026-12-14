@@ -418,6 +418,40 @@ mod tests {
         })
     }
 
+    /// BC8: a band or a holder a newer writer recorded decodes as unknown, through JSON and
+    /// dag-cbor alike.
+    #[test]
+    fn a_newer_band_or_holder_decodes_as_unknown_through_json_and_dag_cbor() {
+        use super::{Band, LimitHolder, ShedRecord};
+        #[derive(serde::Serialize)]
+        struct Newer {
+            band: &'static str,
+            rung: u32,
+            committed_bytes: u64,
+            limit_bytes: u64,
+            holder: &'static str,
+            at_epoch_ms: u64,
+        }
+        let newer = Newer {
+            band: "severe",
+            rung: 0,
+            committed_bytes: 1,
+            limit_bytes: 2,
+            holder: "hypervisor",
+            at_epoch_ms: 3,
+        };
+        let json = serde_json::to_vec(&newer).unwrap();
+        let cbor = serde_ipld_dagcbor::to_vec(&newer).unwrap();
+        for record in [
+            serde_json::from_slice::<ShedRecord>(&json).unwrap(),
+            serde_ipld_dagcbor::from_slice::<ShedRecord>(&cbor).unwrap(),
+        ] {
+            assert_eq!(record.band, Band::Unknown);
+            assert_eq!(record.holder, LimitHolder::Unknown);
+            assert_eq!(record.leaf, None);
+        }
+    }
+
     /// BC3: a band sheds only once it holds on two consecutive readings; below or unknown resets.
     #[test]
     fn a_band_sheds_only_once_it_holds_on_two_consecutive_readings() {
@@ -583,8 +617,9 @@ mod tests {
 
     #[test]
     fn within_a_rung_the_newest_start_is_shed_first() {
-        // A rung is one name; two running instances of it (a child still dying beside its
-        // successor) are shed newest first, and the plan carries each pid.
+        // shed_plan is pure and orders whatever it is given: a rung is one name, and instances of
+        // it go newest first with each pid. A run never gives it two (the board holds one running
+        // instance per name); this pins the order the plan would give.
         let envelope = envelope(&[], &["a", "b"]);
         let running = running(&[("b", 9, 900), ("a", 1, 100), ("a", 2, 200)]);
         let plan = shed_plan(&envelope, Band::Hard, &running);
