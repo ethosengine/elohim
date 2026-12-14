@@ -1990,8 +1990,10 @@ test('the sibling governance class covers every added carrier machinery path', (
 const inventoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const readInventory = path => readFileSync(join(inventoryRoot, path), 'utf8');
 
-test('X1 covers literal relative module imports of the runner and task', t => {
-  const roots = ['genesis/orchestrator/gate-runner.mjs', 'genesis/orchestrator/gate-task.mjs'];
+test('X1 covers literal relative module imports of the runner, task and suite', t => {
+  // gate-tree reaches the same suite through pnpm, outside the justfile command walk.
+  const roots = ['genesis/orchestrator/gate-runner.mjs', 'genesis/orchestrator/gate-task.mjs',
+    'genesis/orchestrator/suite-run.mjs'];
   // Each literal repository import must resolve, regardless of its filename extension.
   const snapshot = (_bin, [, refPath]) => {
     const path = refPath.slice(refPath.indexOf(':') + 1);
@@ -2005,6 +2007,7 @@ test('X1 covers literal relative module imports of the runner and task', t => {
   const { imports } = readDestinationFenceScope({ root: inventoryRoot, ref: 'X1-inputs', spawn: snapshot });
   assert.ok(imports.has('genesis/orchestrator/gate-preflight.mjs'));
   assert.ok(imports.has('genesis/orchestrator/attested-list.mjs'));
+  assert.ok(imports.has('genesis/orchestrator/hc-shell-fixture.mjs'));
   t.diagnostic('This walk establishes literal relative imports; computed imports and PATH tools remain unresolved.');
   assert.deepEqual([...imports].filter(path => !isSiblingGovernancePath(path)).sort(), []);
 });

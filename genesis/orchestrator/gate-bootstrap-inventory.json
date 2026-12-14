@@ -190,7 +190,7 @@
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
       "mode": "100644",
-      "sha256": "4599d67e00c3d47ca5197be413334b8b2657216b56a2ce70ff07bec70d2901d2",
+      "sha256": "4813b03a19b5c81b9e58be68f445a12ab5eb570f7e991abd25cae4c3747909eb",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grade.mjs": {

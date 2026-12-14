@@ -265,3 +265,5 @@ DELTA 2026-12-13 (F3b-exec-root, eprfs-live-corpus). At e777536d9 only eprfs, sc
 DELTA 2026-12-13 (F3b-exec-root, elohim-storage). The watcher fixture refused the crate-local Cargo profile before the change. With its bytes pinned to the storage recipe it accepts source edits and rejects profile, toolchain, driver, checker and job-cap drift. The six-step trace matches the standalone gate and retains the first failure. No change to carry grants.
 
 DELTA 2026-12-14 (F3b-exec-root, Doorway). The original clippy recipe left Node unresolved. The bound driver passed source-only admission and refused edits to the driver, dispatch, flags and Cargo lookup. Its trace matches the standalone gate, including schema_contract after a forced library test failure. Grant policy is unchanged.
+
+DELTA 2026-12-14 (F3b-exec-root, suite imports). The tree recipe reaches suite-run through pnpm and missed hc-shell-fixture.mjs. The X1 import walk caught the omission. Both halves now flag a simulated fixture edit and leave unrelated Markdown alone. Neither suite has a complete execution inventory yet.
