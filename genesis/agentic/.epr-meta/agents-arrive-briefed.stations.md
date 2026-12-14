@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 1
+version: 2
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -11,3 +11,7 @@ version: 1
 - **GS-8** — a collective's space admits the devices of its current members, and a new member's agent arrives briefed from that space alone
 
   Verify: a fresh session for the fixture developer, admitted by membership and holding only the collective's space, can do a first task without being walked through it, and can fetch nothing from the steward's own space.
+
+- **Peer-claim** — Fresh bound station claims leave unclaimed and next on every caught-up device without preventing a local claim
+
+  Verify: Two peers, then a lagging fold, expiry, revocation, and competing local work under @concern:agents-arrive-briefed
