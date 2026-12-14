@@ -568,15 +568,34 @@ pub struct Enforcement {
     /// When it is not, why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_leaf: Option<NoLeaf>,
-    /// When the child required a tier this one does not meet: the requirement. Such a child is
-    /// not started by a driver that refuses it; where a driver started it anyway, the supervisor's
-    /// re-check kills it and [`Enforcement::started_then_killed`] says it ran.
+    /// When the child required a tier this one does not meet at its start: the requirement. A
+    /// start-time fact only: such a child is not started by a driver that refuses it; where a
+    /// driver started it anyway, the supervisor's re-check kills it and
+    /// [`Enforcement::started_then_killed`] says it ran. A tier lost while running is
+    /// [`Enforcement::withdrawn`], never this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_below: Option<EffectiveTier>,
     /// The child refused below its requirement had already been started (a driver that did not
     /// refuse it, caught by the supervisor's re-check) and was killed.
     #[serde(default, skip_serializing_if = "is_false")]
     pub started_then_killed: bool,
+    /// The child met its required tier at start, lost it while running, and was withdrawn.
+    /// Absent from a record that was never withdrawn, so such a record keeps its address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawn: Option<Withdrawal>,
+}
+
+/// A running child withdrawn because the tier it required no longer holds: tiers and a reason,
+/// never a path.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub struct Withdrawal {
+    /// The tier the child required.
+    pub required: EffectiveTier,
+    /// The tier it held when withdrawn.
+    pub held: EffectiveTier,
+    /// Why the bound was lowered.
+    pub why: NoLeaf,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -715,6 +734,14 @@ impl Enforcement {
         if let Some(required) = &self.refused_below {
             line.push_str(&format!("; refused: requires {}", tier_word(required)));
         }
+        if let Some(withdrawal) = &self.withdrawn {
+            line.push_str(&format!(
+                "; withdrawn: requires {}, held {} after {:?}",
+                tier_word(&withdrawal.required),
+                tier_word(&withdrawal.held),
+                withdrawal.why
+            ));
+        }
         line
     }
 }
@@ -740,6 +767,7 @@ pub fn unbounded(bound: &ChildBound, why: NotApplied) -> Enforcement {
         no_leaf: None,
         refused_below: None,
         started_then_killed: false,
+        withdrawn: None,
         confinement: Confinement::Cooperative,
     }
 }
@@ -1690,6 +1718,7 @@ mod tests {
             no_leaf: None,
             refused_below: None,
             started_then_killed: false,
+            withdrawn: None,
             confinement: Confinement::Cooperative,
         }
         .summary()
@@ -2138,6 +2167,7 @@ mod tests {
             no_leaf: Some(NoLeaf::Shared),
             refused_below: None,
             started_then_killed: false,
+            withdrawn: None,
             confinement: Confinement::Cooperative,
         };
         let json = serde_json::to_string(&enforcement).unwrap();
@@ -2162,6 +2192,7 @@ mod tests {
             no_leaf: None,
             refused_below: None,
             started_then_killed: false,
+            withdrawn: None,
             confinement: Confinement::Cooperative,
         };
         assert!(
@@ -2190,6 +2221,7 @@ mod tests {
             no_leaf: None,
             refused_below: None,
             started_then_killed: false,
+            withdrawn: None,
         };
         assert!(!at(EffectiveTier::Enforced, Confinement::Cooperative).admits_guest());
         assert!(!at(EffectiveTier::Bounded, Confinement::Isolated).admits_guest());

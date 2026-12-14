@@ -1390,6 +1390,7 @@ fn claimed_enforced() -> ark_core::enforce::Enforcement {
         no_leaf: None,
         refused_below: None,
         started_then_killed: false,
+        withdrawn: None,
     }
 }
 
@@ -1584,7 +1585,18 @@ fn a_child_that_required_enforced_and_lost_it_is_stopped_witnessed_and_not_resta
         "never reported higher"
     );
     let enforcement = entry.enforcement.as_ref().expect("the lowered enforcement");
-    assert_eq!(enforcement.refused_below, Some(EffectiveTier::Enforced));
+    assert_eq!(
+        enforcement.refused_below, None,
+        "refused_below is a start-time fact; a withdrawal never sets it"
+    );
+    assert_eq!(
+        enforcement.withdrawn,
+        Some(ark_core::enforce::Withdrawal {
+            required: EffectiveTier::Enforced,
+            held: EffectiveTier::None,
+            why: NoLeaf::LeftLeaf,
+        })
+    );
     assert_eq!(enforcement.no_leaf, Some(NoLeaf::LeftLeaf));
     assert_eq!(
         enforcement.resources[0].applied,

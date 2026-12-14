@@ -693,7 +693,9 @@ decisionPoints:
   - id: C7
     status: answered
     justification: A child that required a tier and lost it is stopped and witnessed with the lowered enforcement
-      and the requirement it missed (refused_below), never quietly kept and never restarted.
+      and the withdrawal on its enforcement (Enforcement.withdrawn, the tier required, the tier held and why),
+      never quietly kept and never restarted. refused_below stays the start-time refusal and is never set by a
+      withdrawal; the Stop intent keeps its reason text, but nothing reads the fact from it.
   contractTests:
   - path: elohim/ark/core/src/lifecycle.rs
     testName: a_withdrawn_child_is_stopped_witnessed_and_never_decided
@@ -701,6 +703,9 @@ decisionPoints:
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_child_that_required_enforced_and_lost_it_is_stopped_witnessed_and_not_restarted
     kind: integration
+  - path: elohim/ark/core/src/witness.rs
+    testName: an_enforced_witness_keeps_its_cid_with_no_withdrawal
+    kind: unit
 - name: BoundingDriver::recheck
   kind: verdict-fn
   sourceLocation:

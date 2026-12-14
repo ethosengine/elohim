@@ -238,6 +238,7 @@ mod tests {
             no_leaf: None,
             refused_below: None,
             started_then_killed: false,
+            withdrawn: None,
         }
     }
 

@@ -336,6 +336,42 @@ mod tests {
         assert_eq!(decoded, witness);
     }
 
+    /// A witness whose passport carries an enforcement record, as stored before a withdrawal could
+    /// be recorded. Built from JSON so it reads the stored shape, not today's struct.
+    fn enforced_witness() -> DeathWitness {
+        let mut witness = witness();
+        witness.passport.processes[0].enforcement = Some(
+            serde_json::from_str(
+                r#"{
+                    "tier": "enforced",
+                    "confinement": "cooperative",
+                    "resources": [{"resource": "memory", "declared": 33554432,
+                                   "applied": {"by": "leaf"}}],
+                    "leaf": true,
+                    "refused_below": "enforced"
+                }"#,
+            )
+            .unwrap(),
+        );
+        witness
+    }
+
+    /// The address of [`enforced_witness`], computed before the withdrawal field existed.
+    const ENFORCED_WITNESS_CID: &str =
+        "bafyreicz2fqbi7m2vuzs6vrmus67nvvkt2svvppn2c3sfd2ceh2s4gm6vy";
+
+    /// BB5: the enforcement record gained an optional withdrawal; a record without one keeps its
+    /// address, and its serialized form carries no `withdrawn` key.
+    #[test]
+    fn an_enforced_witness_keeps_its_cid_with_no_withdrawal() {
+        let witness = enforced_witness();
+        assert_eq!(witness.cid().unwrap(), ENFORCED_WITNESS_CID);
+        let json = serde_json::to_value(&witness).unwrap();
+        assert!(json["passport"]["processes"][0]["enforcement"]
+            .get("withdrawn")
+            .is_none());
+    }
+
     #[test]
     fn an_s0_witness_keeps_its_cid_with_shed_absent() {
         let witness = witness();

@@ -38,6 +38,7 @@ use std::{
 use ark_core::{
     berth::Berth,
     drift::must_stop,
+    enforce::Withdrawal,
     lifecycle::{step, Action, ChildState, Event, IncidentCloseKind},
     manifest::{ChildSpec, ManifestError, Probe, ProcessKind, RuntimeManifest},
     rea::ReaProjectionError,
@@ -140,7 +141,9 @@ impl Clock for SystemClock {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunOutcome {
     /// `0` when the run stopped cleanly; `3` when a declared process was permanently
-    /// abandoned.
+    /// abandoned or withdrawn (it required a tier and lost it while running).
+    /// [`Enforcement::withdrawn`](ark_core::enforce::Enforcement::withdrawn) on its passport entry
+    /// says which.
     pub exit_code: i32,
     /// The berth passport as it stood when the last thread finished.
     pub passport: Passport,
@@ -463,7 +466,8 @@ impl Supervisor {
         let passport = passport.lock().expect("passport lock").clone();
         Ok(RunOutcome {
             // 3 says the ark did not deliver the manifest: a declared process was permanently
-            // abandoned, and reporting 0 would tell the mesh a dead conductor is fine.
+            // abandoned or withdrawn below its required tier, and reporting 0 would tell the mesh
+            // a dead conductor is fine.
             exit_code: if abandoned { 3 } else { 0 },
             passport,
         })
@@ -886,7 +890,12 @@ impl Worker {
         let mut enforcement = recheck.enforcement;
         let withdraw = must_stop(&enforcement, required.as_ref());
         if withdraw {
-            enforcement.refused_below.clone_from(&required);
+            // A withdrawal is its own fact; `refused_below` stays the start-time refusal.
+            enforcement.withdrawn = Some(Withdrawal {
+                required: required.clone().unwrap_or_default(),
+                held: enforcement.tier.clone(),
+                why: recheck.why,
+            });
         }
         let tier = enforcement.tier.clone();
         self.update_passport(|entry| {
