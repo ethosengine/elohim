@@ -311,6 +311,61 @@ pub fn shed_plan(
 
 /// Whether to shed again this tick: fewer than [`SHEDS_PER_TICK`] shed so far, and the
 /// re-measured band still `High` or above.
+/// BC3: the readings, one tick apart, a band must hold before a rung is shed. A spike on one
+/// reading sheds nothing. A departure from ram-guard, which acts on one sample: a shed here is not
+/// undone until ark next starts, so it waits for the band to hold.
+pub const READINGS_TO_SHED: usize = 2;
+
+/// One reading as [`BandHold`] keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeldReading {
+    /// Its band.
+    pub band: Band,
+    /// Committed bytes on that reading.
+    pub committed_bytes: u64,
+    /// The governing limit on that reading.
+    pub limit_bytes: u64,
+}
+
+/// The last readings, for a band that must hold on [`READINGS_TO_SHED`] consecutive readings.
+/// A reading below soft, or an unknown one, resets it.
+#[derive(Clone, Debug, Default)]
+pub struct BandHold {
+    readings: Vec<HeldReading>,
+}
+
+impl BandHold {
+    /// Takes one reading (`None` when pressure is unknown). Returns the band held on the last
+    /// [`READINGS_TO_SHED`] readings, the lowest of them, or `None` while no band has held.
+    pub fn observe(&mut self, reading: Option<HeldReading>) -> Option<Band> {
+        let Some(reading) = reading.filter(|r| r.band.rank() > Band::Below.rank()) else {
+            self.readings.clear();
+            return None;
+        };
+        self.readings.push(reading);
+        if self.readings.len() > READINGS_TO_SHED {
+            self.readings.remove(0);
+        }
+        if self.readings.len() < READINGS_TO_SHED {
+            return None;
+        }
+        self.readings
+            .iter()
+            .map(|r| r.band)
+            .min_by_key(|band| band.rank())
+    }
+
+    /// Forgets every reading: pressure was unknown.
+    pub fn reset(&mut self) {
+        self.readings.clear();
+    }
+
+    /// The readings the band held on, oldest first.
+    pub fn readings(&self) -> &[HeldReading] {
+        &self.readings
+    }
+}
+
 pub fn keep_shedding(band: Band, shed_this_tick: usize) -> bool {
     shed_this_tick < SHEDS_PER_TICK && band.rank() >= Band::High.rank()
 }
@@ -335,6 +390,46 @@ pub struct ShedRecord {
 
 #[cfg(test)]
 mod tests {
+    fn held(band: Band, committed_bytes: u64) -> Option<super::HeldReading> {
+        Some(super::HeldReading {
+            band,
+            committed_bytes,
+            limit_bytes: 100,
+        })
+    }
+
+    /// BC3: a band sheds only once it holds on two consecutive readings; below or unknown resets.
+    #[test]
+    fn a_band_sheds_only_once_it_holds_on_two_consecutive_readings() {
+        use super::{Band, BandHold, READINGS_TO_SHED};
+        assert_eq!(READINGS_TO_SHED, 2);
+        // High then below: nothing.
+        let mut hold = BandHold::default();
+        assert_eq!(hold.observe(held(Band::High, 85)), None);
+        assert_eq!(hold.observe(held(Band::Below, 10)), None);
+        // High, high: high, carrying both readings, the second last.
+        let mut hold = BandHold::default();
+        assert_eq!(hold.observe(held(Band::High, 85)), None);
+        assert_eq!(hold.observe(held(Band::High, 90)), Some(Band::High));
+        let figures: Vec<u64> = hold.readings().iter().map(|r| r.committed_bytes).collect();
+        assert_eq!(figures, vec![85, 90]);
+        // High, unknown, high: nothing; the unknown reading reset the count.
+        let mut hold = BandHold::default();
+        assert_eq!(hold.observe(held(Band::High, 85)), None);
+        assert_eq!(hold.observe(None), None);
+        assert_eq!(hold.observe(held(Band::High, 85)), None);
+        // Hard then high holds high (the lower); a third reading at hard holds hard.
+        let mut hold = BandHold::default();
+        assert_eq!(hold.observe(held(Band::Hard, 95)), None);
+        assert_eq!(hold.observe(held(Band::High, 85)), Some(Band::High));
+        assert_eq!(hold.observe(held(Band::Hard, 95)), Some(Band::High));
+        assert_eq!(hold.observe(held(Band::Hard, 96)), Some(Band::Hard));
+        // Soft keeps the count but never sheds: soft then high holds soft.
+        let mut hold = BandHold::default();
+        assert_eq!(hold.observe(held(Band::Soft, 75)), None);
+        assert_eq!(hold.observe(held(Band::High, 85)), Some(Band::Soft));
+    }
+
     use super::*;
     use crate::limits::{Knob, Level, Unseen};
 

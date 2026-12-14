@@ -1662,6 +1662,8 @@ struct PressureDriver {
     /// `None`: the governing memory limit is unknown.
     limit: Option<u64>,
     live: std::sync::Arc<std::sync::Mutex<BTreeMap<u32, String>>>,
+    /// Readings to give first, one per call (`None`: unknown); then the weights of live children.
+    script: std::sync::Mutex<std::collections::VecDeque<Option<u64>>>,
 }
 
 impl Driver for PressureDriver {
@@ -1696,6 +1698,16 @@ impl Driver for PressureDriver {
         let Some(limit_bytes) = self.limit else {
             return Pressure::Unknown(PressureUnknown::NoGoverningLimit);
         };
+        if let Some(scripted) = self.script.lock().unwrap().pop_front() {
+            return match scripted {
+                Some(committed_bytes) => Pressure::Known {
+                    committed_bytes,
+                    limit_bytes,
+                    holder: LimitHolder::ServiceManager,
+                },
+                None => Pressure::Unknown(PressureUnknown::CommittedUnreadable),
+            };
+        }
         let committed_bytes = self
             .live
             .lock()
@@ -1742,12 +1754,23 @@ struct ShedRun {
 }
 
 fn shed_run(manifest: RuntimeManifest, weights: [u64; 4], limit: Option<u64>) -> ShedRun {
+    shed_run_scripted(manifest, weights, limit, &[])
+}
+
+/// As [`shed_run`], but the driver gives `script` first, one reading per call (`None`: unknown).
+fn shed_run_scripted(
+    manifest: RuntimeManifest,
+    weights: [u64; 4],
+    limit: Option<u64>,
+    script: &[Option<u64>],
+) -> ShedRun {
     let root = tempfile::tempdir().unwrap();
     let berth = berth_for(&manifest, root.path().into(), &SHED_FAMILY);
     let driver = PressureDriver {
         weights: SHED_FAMILY.into_iter().zip(weights).collect(),
         limit,
         live: Default::default(),
+        script: std::sync::Mutex::new(script.iter().copied().collect()),
     };
     let supervisor = supervisor_with_driver(&manifest, &berth, Box::new(driver));
     let shutdown = supervisor.shutdown_flag();
@@ -1993,6 +2016,65 @@ fn a_stored_manifest_with_bands_out_of_order_starts_and_sheds_nothing() {
     );
 }
 
+/// BC3: one reading at high, then below: nothing is shed.
+#[test]
+fn a_spike_on_one_reading_sheds_nothing() {
+    let run = shed_run_scripted(
+        shed_manifest("exec sleep 60", 2_000),
+        [0, 0, 0, 0],
+        Some(100),
+        &[Some(90), Some(10)],
+    );
+    wait_until("every child running", Duration::from_secs(20), || {
+        run.all_running(&SHED_FAMILY).then_some(())
+    });
+    thread::sleep(Duration::from_millis(6_500));
+    assert!(run.all_running(&SHED_FAMILY));
+    for name in SHED_FAMILY {
+        assert!(witnesses_of(&run.spool, name).is_empty(), "{name}");
+    }
+    run.stop();
+}
+
+/// BC3: high on two consecutive readings sheds rung 0, and its record carries the second reading.
+#[test]
+fn high_on_two_consecutive_readings_sheds_rung_zero_with_the_second_reading() {
+    let run = shed_run_scripted(
+        shed_manifest("exec sleep 60", 2_000),
+        [0, 0, 0, 0],
+        Some(100),
+        &[Some(85), Some(90)],
+    );
+    let witness = shed_witness(&run, "hog-a");
+    let shed = witness.shed.expect("a shed record");
+    assert_eq!(shed.band, ark_core::shed::Band::High);
+    assert_eq!(shed.rung, 0);
+    assert_eq!(shed.committed_bytes, 90);
+    thread::sleep(Duration::from_millis(2_500));
+    assert!(run.all_running(&["keeper", "hog-b", "bystander"]));
+    run.stop();
+}
+
+/// BC3: high, unknown, high: the unknown reading reset the count, so nothing is shed.
+#[test]
+fn an_unknown_reading_between_two_highs_sheds_nothing() {
+    let run = shed_run_scripted(
+        shed_manifest("exec sleep 60", 2_000),
+        [0, 0, 0, 0],
+        Some(100),
+        &[Some(90), None, Some(90)],
+    );
+    wait_until("every child running", Duration::from_secs(20), || {
+        run.all_running(&SHED_FAMILY).then_some(())
+    });
+    thread::sleep(Duration::from_millis(8_500));
+    assert!(run.all_running(&SHED_FAMILY));
+    for name in SHED_FAMILY {
+        assert!(witnesses_of(&run.spool, name).is_empty(), "{name}");
+    }
+    run.stop();
+}
+
 /// A spool whose passport write fails once, the first time a passport matching `trigger` is
 /// written: a passport that cannot be written at that moment.
 struct FlakySink {
@@ -2131,6 +2213,7 @@ fn a_shed_survives_a_passport_that_cannot_be_written_at_that_moment() {
         weights: SHED_FAMILY.into_iter().zip([30, 30, 10, 15]).collect(),
         limit: Some(100),
         live: Default::default(),
+        script: Default::default(),
     };
     let (supervisor, failed) =
         supervisor_with_flaky_sink(&manifest, &berth, Box::new(driver), |passport| {

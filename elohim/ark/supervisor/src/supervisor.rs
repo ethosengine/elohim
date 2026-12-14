@@ -43,7 +43,8 @@ use ark_core::{
     manifest::{ChildSpec, ManifestError, Probe, ProcessKind, RuntimeManifest},
     rea::ReaProjectionError,
     shed::{
-        band_of, keep_shedding, shed_plan, Band, Pressure, ShedBands, ShedCandidate, ShedRecord,
+        band_of, keep_shedding, shed_plan, Band, BandHold, HeldReading, Pressure, ShedBands,
+        ShedCandidate, ShedRecord,
     },
     BoundedBy, Clock, DeathRecord, DeathTally, DeathWitness, ExitClass, GiveUpReason, Incident,
     IncidentClose, Intent, IntentAction, Passport, ProcessPassport, ProcessSample, RestartContext,
@@ -1702,6 +1703,8 @@ struct PressureStep {
 /// and one the first time pressure is unknown.
 #[derive(Default)]
 struct PressureLines {
+    /// BC3: the readings a band must hold on before a rung is shed.
+    hold: BandHold,
     band: Option<Band>,
     said_unknown: bool,
 }
@@ -1740,6 +1743,7 @@ impl PressureStep {
                         },
                     ) => (band, committed_bytes, limit_bytes, holder),
                     (_, Pressure::Unknown(why)) => {
+                        lines.hold.reset();
                         if !lines.said_unknown {
                             eprintln!("ark: memory pressure is unknown ({why:?}); nothing is shed");
                             lines.said_unknown = true;
@@ -1754,9 +1758,25 @@ impl PressureStep {
                 );
                 lines.band = Some(band);
             }
+            // BC3: shed only on a band held on consecutive readings. Within a tick, the
+            // re-measure after a shed is the next reading.
+            let Some(band) = lines.hold.observe(Some(HeldReading {
+                band,
+                committed_bytes,
+                limit_bytes,
+            })) else {
+                return;
+            };
             if !keep_shedding(band, shed_this_tick) {
                 return;
             }
+            let figures = lines
+                .hold
+                .readings()
+                .iter()
+                .map(|r| format!("{} of {}", r.committed_bytes, r.limit_bytes))
+                .collect::<Vec<_>>()
+                .join(" then ");
             let running: Vec<ShedCandidate> = self
                 .board
                 .lock()
@@ -1787,10 +1807,10 @@ impl PressureStep {
                     record,
                 });
             }
-            eprintln!(
-                "ark: shedding {} (rung {}) at {band:?}: {committed_bytes} of {limit_bytes} bytes committed, limit held by {holder:?}",
+            say(&format!(
+                "ark: shedding {} (rung {}) at {band:?}, held on readings of {figures} bytes committed, limit held by {holder:?}",
                 next.name, next.rung
-            );
+            ));
             self.wait_for_death(&next.name, next.pid);
             shed_this_tick += 1;
         }
