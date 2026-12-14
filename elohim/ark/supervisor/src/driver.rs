@@ -161,6 +161,15 @@ pub trait Driver: Send + Sync {
         None
     }
 
+    /// Consume a known death with the driver's record for that incarnation.
+    fn reap_and_settle(
+        &self,
+        pid: u32,
+    ) -> Result<(Settled, ProcessSample), crate::reaper::ReapError> {
+        let (class, sample) = crate::reaper::reap_with_rusage(pid)?;
+        Ok((self.settle(pid, class), sample))
+    }
+
     /// Called once a child's death has been reaped: reads what the child's own leaf counted and
     /// releases what the driver held for it (the leaf, when it can be removed). The default
     /// bounds nothing, so it returns the class unchanged.

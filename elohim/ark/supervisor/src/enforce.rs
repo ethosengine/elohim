@@ -2702,7 +2702,29 @@ impl Driver for BoundingDriver {
     }
 
     fn settle(&self, pid: u32, class: ExitClass) -> Settled {
-        let Some(record) = lock(&self.running).remove(&pid) else {
+        let record = lock(&self.running).remove(&pid);
+        self.settle_record(pid, class, record)
+    }
+    fn reap_and_settle(
+        &self,
+        pid: u32,
+    ) -> Result<(Settled, ProcessSample), crate::reaper::ReapError> {
+        self.reap_using(pid, crate::reaper::reap_with_rusage)
+    }
+}
+impl BoundingDriver {
+    fn reap_using(
+        &self,
+        pid: u32,
+        reap: impl FnOnce(u32) -> Result<(ExitClass, ProcessSample), crate::reaper::ReapError>,
+    ) -> Result<(Settled, ProcessSample), crate::reaper::ReapError> {
+        // The kernel still owns the zombie's pid. No map guard spans wait4 or cleanup.
+        let record = lock(&self.running).remove(&pid);
+        let (class, sample) = reap(pid)?;
+        Ok((self.settle_record(pid, class, record), sample))
+    }
+    fn settle_record(&self, pid: u32, class: ExitClass, record: Option<LeafRecord>) -> Settled {
+        let Some(record) = record else {
             return Settled {
                 class,
                 breach: None,
@@ -3995,6 +4017,44 @@ mod tests {
                 "peak {peak}"
             );
         }
+    }
+
+    #[test]
+    fn a_reap_cannot_settle_the_next_owner_of_the_pid() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let start = || {
+            driver
+                .start(
+                    &spec(Some(ProcessQuota {
+                        pids_max: Some(16),
+                        ..ProcessQuota::default()
+                    })),
+                    &berth(data.path()),
+                )
+                .unwrap()
+                .pid
+        };
+        let first = start();
+        let sibling = start();
+        let (other_class, _) = crate::reaper::reap_with_rusage(sibling).unwrap();
+        let old = leaf_of(&dir, data.path(), 0);
+        let new = leaf_of(&dir, data.path(), 1);
+        for path in [&old, &new] {
+            fs::write(path.join("cgroup.procs"), "").unwrap();
+        }
+        driver
+            .reap_using(first, |pid| {
+                let result = crate::reaper::reap_with_rusage(pid)?;
+                let mut map = lock(&driver.running);
+                let replacement = map.remove(&sibling).unwrap();
+                map.insert(pid, replacement);
+                Ok(result)
+            })
+            .unwrap();
+        assert!(!old.exists() && new.exists());
+        driver.settle(first, other_class);
     }
 
     #[test]

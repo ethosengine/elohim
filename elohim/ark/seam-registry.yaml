@@ -1129,6 +1129,9 @@ decisionPoints:
       nothing is shed.
   contractTests:
   - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_reap_cannot_settle_the_next_owner_of_the_pid
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
     testName: an_already_missing_leaf_does_not_wait_for_drain
     kind: unit
   - path: elohim/ark/supervisor/src/supervisor.rs

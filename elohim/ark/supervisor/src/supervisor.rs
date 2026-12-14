@@ -56,9 +56,7 @@ use elohim_epr_rea::model::atom_cid;
 use crate::{
     driver::{say, Driver, DriverError, LeafEnd},
     pipes::{spawn_line_reader, StreamTap},
-    reaper::{
-        become_subreaper, proc_status_sample, reap_with_rusage, wait_nowait, ReapError, WaitEvent,
-    },
+    reaper::{become_subreaper, proc_status_sample, wait_nowait, ReapError, WaitEvent},
 };
 
 /// Schema version carried by the records this loop writes.
@@ -1067,13 +1065,13 @@ impl Worker {
         // The zombie's `/proc` first, because `wait4` frees the pid for reuse the instant it
         // returns; `rusage` second, because a zombie has neither peak RSS nor CPU time.
         let live = proc_status_sample(pid).unwrap_or(sample);
-        let (class, accounted) = reap_with_rusage(pid).map_err(|source| SupervisorError::Reap {
-            process: self.spec.name.clone(),
-            source,
-        })?;
-        // Reaped first, so the child's leaf has stopped counting: a bounding driver reads what
-        // the leaf saw and may promote a kill for the bound to its own class.
-        let settled = self.driver.settle(pid, class);
+        let (settled, accounted) =
+            self.driver
+                .reap_and_settle(pid)
+                .map_err(|source| SupervisorError::Reap {
+                    process: self.spec.name.clone(),
+                    source,
+                })?;
         let class = settled.class;
         let leaf_end = settled.leaf;
         // BC4: a shed child's record says what became of its leaf.
