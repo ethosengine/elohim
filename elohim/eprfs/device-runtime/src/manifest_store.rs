@@ -19,6 +19,12 @@ pub const WORKSPACE_BASE: &str = include_str!(
 fn invalid(error: impl std::fmt::Display) -> Refusal {
     Refusal::new("manifest-invalid", error.to_string())
 }
+fn unknown_measure(manifest: &RuntimeManifest) -> bool {
+    manifest
+        .envelope
+        .as_ref()
+        .is_some_and(|e| e.measure == ark_core::manifest::Measure::Unknown)
+}
 /// Parse the committed base, without creating device state.
 pub fn workspace_base() -> Result<RuntimeManifest> {
     RuntimeManifest::from_json(WORKSPACE_BASE).map_err(invalid)
@@ -247,7 +253,18 @@ impl ManifestStore {
     fn reconcile_base(&self) -> Result<RuntimeManifest> {
         self.reconcile().map(|(manifest, _)| manifest)
     }
+    // An explicit base will be serialized again, even when the chain has no head.
+    // The fallback cannot reproduce a newer writer's measure or its content address.
+    fn check_base_measure(&self) -> Result<()> {
+        if self.explicit_base && unknown_measure(&self.base) {
+            return Err(invalid(
+                "the base declares an unknown memory measure. Use an ark that knows that measure before applying it",
+            ));
+        }
+        Ok(())
+    }
     fn reconcile(&self) -> Result<(RuntimeManifest, Vec<String>)> {
+        self.check_base_measure()?;
         // AZ: with no head, `project` saves an explicit base as runtime-manifest.json and no
         // `commit` runs, so the base is checked here as the declaration it is, against the saved
         // base it would replace, before the store writes any of its files (the chain directory
@@ -320,6 +337,7 @@ impl ManifestStore {
     /// owner marker on a projection). The one gap: a projection parent that cannot be
     /// created fails apply but passes preview, because checking it would mean creating it.
     pub fn preview(&self) -> Result<ManifestPreview> {
+        self.check_base_measure()?;
         self.check_projections()?;
         if self.head()?.is_none() {
             return ManifestPreview::between(&self.saved_base()?, &self.base()?);
@@ -488,13 +506,18 @@ impl ManifestStore {
     }
     fn project(&self, manifest: &RuntimeManifest) -> Result<()> {
         self.claim_projections()?;
-        files::atomic_bytes(
-            &self.root.join("runtime-manifest.json"),
-            declaration::render_manifest(&self.base()?)
-                .map_err(invalid)?
-                .as_bytes(),
-            0o600,
-        )?;
+        // A headless replay reads this file as its own source. Keep its exact bytes
+        // when we cannot render the measure, but still repair the other projections.
+        let base = self.base()?;
+        if !unknown_measure(&base) {
+            files::atomic_bytes(
+                &self.root.join("runtime-manifest.json"),
+                declaration::render_manifest(&base)
+                    .map_err(invalid)?
+                    .as_bytes(),
+                0o600,
+            )?;
+        }
         if let Some(path) = &self.projections.runtime_config {
             let replay = self.chain().join(format!(
                 "{}.runtime-config",
@@ -1002,6 +1025,47 @@ fn observe_with(
 mod tests {
     use super::*;
     use ark_core::declaration::FollowMode;
+
+    #[test]
+    fn replay_keeps_an_unknown_measure_in_the_saved_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = dir.path().join("runtime-manifest.json");
+        let mut base: serde_json::Value = serde_json::from_str(WORKSPACE_BASE).unwrap();
+        base["envelope"] = serde_json::json!({"measure": "working_set"});
+        let original = base.to_string();
+        fs::write(&saved, &original).unwrap();
+        let store = ManifestStore::from_source(
+            dir.path(),
+            None,
+            Projections {
+                runtime_config: None,
+                bin_tools: None,
+            },
+        )
+        .unwrap();
+        store.apply().unwrap();
+        assert_eq!(fs::read_to_string(saved).unwrap(), original);
+    }
+
+    #[test]
+    fn applying_an_unrecognized_measure_cannot_save_the_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut base = workspace_base().unwrap();
+        base.envelope = Some(serde_json::from_str(r#"{"measure":"working_set"}"#).unwrap());
+        let store = ManifestStore::new(
+            dir.path(),
+            base,
+            Projections {
+                runtime_config: None,
+                bin_tools: None,
+            },
+        )
+        .unwrap();
+        assert!(store.preview().is_err());
+        let error = store.apply().unwrap_err();
+        assert!(error.to_string().contains("unknown memory measure"));
+        assert!(!dir.path().join("runtime-manifest.json").exists());
+    }
 
     #[test]
     fn committed_base_survives_a_failed_projection_after_an_act() {
