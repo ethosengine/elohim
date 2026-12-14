@@ -444,6 +444,24 @@ commands:
         # volume's first window skips .worktrees, the cargo pool and build output; without it each
         # window's watcher grew to 16-17 GB (2026-12-09). Idempotent and fail-open.
         python3 genesis/agentic/bin/editor-watcher-excludes || true
+  - id: setup-codex-daemon
+    exec:
+      component: tools
+      commandLine: |
+        # Codex's app-server daemon runs its OWN package under $CODEX_HOME (on the PVC), apart from the
+        # image's npm CLI, and its updater fetches new releases by itself. On 2026-12-10 it moved to
+        # 0.176.0, which needs AVX2 and dies at once on shem (Xeon E5-2667), so every daemon-backed
+        # command failed with "app-server-control.sock: Connection reset by peer" (2026-12-14). The
+        # image pins the CLI (che-devworkspaces udi-plus CODEX_VERSION); this copies that CLI into the
+        # daemon and pins it, which also stops the daemon's auto-update. It acts only when the daemon's
+        # package differs from the CLI or is still on auto-update. Idempotent and fail-open.
+        # Return to production updates: `codex app-server daemon update`.
+        d="${CODEX_HOME:-$HOME/.codex}/packages/app-server-daemon"
+        cli=$(codex --version 2>/dev/null | awk '{print $2}')
+        have=$("$d/current/bin/codex" --version 2>/dev/null | awk '{print $2}')
+        if [ -n "$cli" ] && { [ "$have" != "$cli" ] || [ -f "$d/auto-update-version" ]; }; then
+          codex app-server daemon update --from-cli -y || true
+        fi
 
   # DORMANT: not in postStart. The shift launcher runs only when invoked (`just dev shift ...`);
   # see genesis/data/timeline/backlog/shift-launcher-lease-and-session-adaptation.md.
@@ -479,4 +497,5 @@ events:
     - setup-device-memory
     - setup-local-hooks
     - setup-editor-watcher
+    - setup-codex-daemon
  #   - setup-mempalace
