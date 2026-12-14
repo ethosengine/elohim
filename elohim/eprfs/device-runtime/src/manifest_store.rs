@@ -125,10 +125,16 @@ impl ManifestStore {
     // headless-applied base is refused for a new child above the bound and for any change to
     // such a child, including a grace lowered but still above the bound or a changed argv; one
     // carrying a saved child unchanged is accepted.
-    fn grace_prior(&self) -> Result<RuntimeManifest> {
+    // BA3: with no head, a saved base that cannot be read, parsed or validated is no prior, for
+    // both calls: every child of the judged manifest counts as newly declared and only a grace
+    // above the bound refuses, as before AY for an act, which never read that file. An absent
+    // file still falls back to the workspace base (`saved_base`). Only this reading tolerates
+    // the unreadable file: `base`, `read`, `project` and `preview` of a store without an
+    // explicit base still refuse it, because there it is that store's base.
+    fn grace_prior(&self) -> Result<Option<RuntimeManifest>> {
         match self.head()? {
-            Some(head) => self.version(&head.cid),
-            None => self.saved_base(),
+            Some(head) => self.version(&head.cid).map(Some),
+            None => Ok(self.saved_base().ok()),
         }
     }
     fn chain(&self) -> PathBuf {
@@ -197,10 +203,10 @@ impl ManifestStore {
         // changes above the grace bound, judged against `grace_prior` (the stored head, else
         // the saved base). A child carried forward unchanged stays, with or without a head, so
         // it can still be stopped and declared again. A base saved without a head is checked
-        // in `reconcile` (AZ).
+        // in `reconcile` (AZ). An unreadable saved base with no head is no prior (BA3).
         let prior = self.grace_prior()?;
         manifest
-            .check_declared_shutdown_grace(Some(&prior))
+            .check_declared_shutdown_grace(prior.as_ref())
             .map_err(invalid)?;
         let base = self.base()?;
         let base_cid = base.cid().map_err(invalid)?;
@@ -242,12 +248,13 @@ impl ManifestStore {
         // `commit` runs, so the base is checked here as the declaration it is, against the saved
         // base it would replace, before the store writes any of its files (the chain directory
         // and its lock file already exist: the caller's lock creates them, as before AZ).
-        // BA1: a saved base that cannot be read, parsed or validated is no prior here, so every
-        // child of the applied base counts as newly declared and only a grace above the bound
-        // refuses; anything else is projected over the unreadable file, as before AZ.
+        // BA1, BA3: a saved base that cannot be read, parsed or validated is no prior (that
+        // rule lives in `grace_prior`), so every child of the applied base counts as newly
+        // declared and only a grace above the bound refuses; anything else is projected over
+        // the unreadable file, as before AZ.
         if self.explicit_base && self.head()?.is_none() {
             self.base
-                .check_declared_shutdown_grace(self.grace_prior().ok().as_ref())
+                .check_declared_shutdown_grace(self.grace_prior()?.as_ref())
                 .map_err(invalid)?;
         }
         self.claim_projections()?;

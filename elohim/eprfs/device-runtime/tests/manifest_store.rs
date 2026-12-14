@@ -1148,3 +1148,63 @@ fn an_unreadable_saved_base_does_not_stop_a_headless_apply_or_boot() {
     );
     assert!(!dir.path().join("manifest/head").exists());
 }
+
+/// BA3: the same rule in the one reader. On a chain with no head, a saved base that cannot be
+/// read, parsed or validated is no prior for every grace check, so `commit` no longer refuses
+/// it: an act through an explicit base succeeds, a storage boot with a changed seed succeeds, and
+/// an act whose explicit base declares a grace above the bound is still refused with the grace
+/// refusal and its cure, not a parse error. (A run act cannot set a grace itself; its over-bound
+/// child comes from the base.)
+#[test]
+fn an_unreadable_saved_base_does_not_stop_a_headless_act_or_a_seed_boot() {
+    let corrupt = b"{ not a runtime manifest".to_vec();
+    let ordinary = base_with("peer", &["serve"]);
+
+    // An act through an explicit base.
+    let (dir, _) = fixture();
+    fs::write(dir.path().join("runtime-manifest.json"), &corrupt).unwrap();
+    let acted = deployed(dir.path(), ordinary.clone())
+        .act(named("other", &[]))
+        .unwrap();
+    assert!(acted.process("other").is_some() && acted.process("peer").is_some());
+    assert!(dir.path().join("manifest/head").exists());
+
+    // Storage boot with a changed seed, which commits through seed_settings.
+    let (dir, _) = fixture();
+    fs::write(dir.path().join("runtime-manifest.json"), &corrupt).unwrap();
+    fs::write(
+        dir.path().join("runtime-config-seed.toml"),
+        "seed_a = \"1\"\n",
+    )
+    .unwrap();
+    let base = dir.path().join("deployed-base.json");
+    fs::write(&base, serde_json::to_vec(&ordinary).unwrap()).unwrap();
+    let config = dir.path().join("runtime-config.toml");
+    manifest_store::boot_runtime_config(Some(&config), Some(&base), Some("seed_b = \"2\"\n"))
+        .unwrap();
+    assert!(dir.path().join("manifest/head").exists());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("runtime-config-seed.toml")).unwrap(),
+        "seed_b = \"2\"\n"
+    );
+
+    // An act whose explicit base declares a grace above the bound: the grace refusal.
+    let (dir, _) = fixture();
+    fs::write(dir.path().join("runtime-manifest.json"), &corrupt).unwrap();
+    let mut above = ordinary.clone();
+    above.processes[0].policy.shutdown.grace_ms = ark_core::manifest::MAX_SHUTDOWN_GRACE_MS + 1;
+    let said = deployed(dir.path(), above)
+        .act(named("other", &[]))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        said.contains("declares shutdown grace_ms 600001, above the bound 600000 ms")
+            && said.contains("`epr device apply --base <manifest.json>`"),
+        "{said}"
+    );
+    assert!(!dir.path().join("manifest/head").exists());
+    assert_eq!(
+        fs::read(dir.path().join("runtime-manifest.json")).unwrap(),
+        corrupt
+    );
+}
