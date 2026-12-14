@@ -1827,10 +1827,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-14 (still unwired; same topic, unlanded): AZ, correcting the AY line above where it claimed too much. Before AY the bin cure on a chain with no head was refused only when two or more saved children were above the bound (stopping the only one left nothing to refuse), so AY made the cure work for that case alone; the AY test showed it only from AZ2, with two children above the bound (red against the pre-AY head-only prior at the `--stop` step, green after). And a base applied on a chain with no head (`epr device apply --base`, storage boot with ELOHIM_RUNTIME_MANIFEST_PATH) was saved without a grace check until AZ1: reconcile now judges such a base against the saved base before anything is written, refusing a grace newly declared or raised above the bound and accepting one carried unchanged (`a_base_applied_without_a_head_is_checked_as_a_declaration`, `storage_boot_refuses_a_headless_base_above_the_grace_bound`, red then green). Storage boot returns that refusal, so a node handed such a base does not start, as with the adoption AV refuses. Not measured: a live device or node holding such a base.
-    evidence-fingerprint: sha256:e9f5d4cd0f01b6aa
-    evidence-bytes: 13435
-    evidence-entries: 14
+      DELTA 2026-12-14 (still unwired; same topic, unlanded): BA, correcting the AZ line above where it was narrower than the code. The grace check compares whole child declarations: a child whose shutdown grace is above 600000 ms is refused unless it equals, field for field, the prior's child of that name, so besides a new or raised grace, lowering such a grace to a value still above the bound or changing that child's argv is refused too. "Before anything is written" means the store's files: the chain directory and its lock file are created by the lock taken before the check, as before. BA1: on a chain with no head, a saved base that cannot be read, parsed or validated is no prior for the headless check, so a base with ordinary graces is applied and storage boot repairs the file as before AZ1, while a grace above the bound is still refused with its cure (`an_unreadable_saved_base_does_not_stop_a_headless_apply_or_boot`, red then green). Not changed: a headless act's commit still refuses an unreadable saved base (since AY), so a boot with a changed seed on such a chain does not start (read in the code, not run). Not measured: a live device or node in either state.
+    evidence-fingerprint: sha256:45f3aae0b9a8a3ab
+    evidence-bytes: 14613
+    evidence-entries: 15
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then

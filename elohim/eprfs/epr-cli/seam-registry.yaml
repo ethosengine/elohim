@@ -2583,7 +2583,9 @@ decisionPoints:
     stopped. Also recorded, not built (AZ): inside a memory-bounded leaf the payload-format probe
     copies the epr binary into TMPDIR; when that is a tmpfs the copy counts against the leaf''s
     memory bound, the probe''s write fails, and the refusal says the device''s payload store is not
-    initialized, which is not the cause (seen in round nine''s leaf-deferral run, first attempt).'
+    initialized, which is not the cause (seen in round nine''s leaf-deferral run, first attempt).
+    Also recorded, not built (BA): on a device with no saved base, the prior for the headless grace
+    check is the carried workspace base, which is not something that device declared.'
 - name: device::status::device_supervisor
   kind: verdict-fn
   sourceLocation:

@@ -119,9 +119,12 @@ impl ManifestStore {
     // explicit base. An explicit base is never read here: until it is the head or the saved base
     // its children are newly declared. Two calls judge against it: `commit`, for every manifest
     // that becomes the head (an act, an adoption), and `reconcile`, for an explicit base on a
-    // chain with no head, before `project` saves it (an apply, the first act). So an adopted, a
-    // first-head or a headless-applied base that newly declares or raises a grace above the
-    // bound is refused, and one carrying a saved child unchanged is accepted.
+    // chain with no head, before `project` saves it (an apply, the first act). The comparison is
+    // of whole child declarations: a child whose grace is above the bound is refused unless it
+    // equals, field for field, the prior's child of that name. So an adopted, a first-head or a
+    // headless-applied base is refused for a new child above the bound and for any change to
+    // such a child, including a grace lowered but still above the bound or a changed argv; one
+    // carrying a saved child unchanged is accepted.
     fn grace_prior(&self) -> Result<RuntimeManifest> {
         match self.head()? {
             Some(head) => self.version(&head.cid),
