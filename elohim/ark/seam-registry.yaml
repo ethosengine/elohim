@@ -908,7 +908,7 @@ decisionPoints:
   sourceLocation:
     file: core/src/manifest.rs
     modulePath: ark_core::manifest
-  summary: BC6. A new or changed envelope (or a shed_order child added, removed or changed in kind) is refused at
+  summary: A prior with an unknown measure cannot be rewritten. A new or changed envelope (or a shed_order child added, removed or changed in kind) is refused at
     declaration when ark could not use it - graded bands out of 0 < soft < high < hard <= 100, a shed_order name
     that is not a declared child or is a delegated one (another runtime owns it and ark never starts it), or a
     name twice in shed_order - naming the cure. The shutdown grace's "new or changed against the prior" rule, at
@@ -924,6 +924,9 @@ decisionPoints:
     status: answered
     justification: Stored bands out of order shed nothing, with one line at start; the planner is safe on any input.
   contractTests:
+  - path: elohim/ark/core/src/manifest.rs
+    testName: an_unknown_prior_measure_cannot_be_rewritten
+    kind: unit
   - path: elohim/ark/core/src/manifest.rs
     testName: moving_a_pin_preserves_stored_bands_but_swapping_bands_does_not
     kind: unit

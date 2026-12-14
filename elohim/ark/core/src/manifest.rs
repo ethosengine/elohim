@@ -730,6 +730,12 @@ impl RuntimeManifest {
         &self,
         prior: Option<&RuntimeManifest>,
     ) -> Result<(), ManifestError> {
+        if prior
+            .and_then(|head| head.envelope.as_ref())
+            .is_some_and(|e| e.measure == Measure::Unknown)
+        {
+            return Err(ManifestError::Invalid("the prior declares an unknown memory measure. Use an ark that knows that measure before superseding it".into()));
+        }
         let Some(envelope) = &self.envelope else {
             return Ok(());
         };
@@ -1705,5 +1711,16 @@ mod tests {
         assert_eq!(next.check_declared_envelope(Some(&head)), Ok(()));
         next.envelope.as_mut().unwrap().graded = graded(90, 88, 80).envelope.unwrap().graded;
         assert!(next.check_declared_envelope(Some(&head)).is_err());
+    }
+    #[test]
+    fn an_unknown_prior_measure_cannot_be_rewritten() {
+        let mut head = graded(70, 80, 88);
+        head.envelope.as_mut().unwrap().measure = Measure::Unknown;
+        let err = crate::declaration::supersede(
+            &head,
+            crate::declaration::ManifestAct::ReplaceFollows(head.follows.clone()),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("measure"));
     }
 }
