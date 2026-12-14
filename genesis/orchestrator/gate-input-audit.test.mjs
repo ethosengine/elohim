@@ -653,12 +653,16 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // and the two bridges carry both sets of added reads, computed at the replayed commit.
   // Replayed again onto 7269789149 (2026-12-14): dev's local-ledger and eprfs-peer reads and the
   // envelope topic's reads both hold; all five digests computed at the replayed commit.
+  // 2026-12-14, envelope drift topic: each of the five gained one read,
+  // elohim/ark/core/src/drift.rs, which ark-core's lib.rs boundary test reads through include_str!
+  // (the purity scan covers every module); with that one path removed each set hashes to its
+  // previous pin, so nothing else moved.
   const expected = new Map([
-    ['elohim-storage', '67e6e7f39644d301580847ee6ce51afeb5b08cabecc053b9c209e25fbdcf9f7a'],
-    ['steward-node', 'e44521bce493e79048fdbbfc4d19c753a8689c5262c2c352235246047c7a0839'],
-    ['elohim-ark', '065a55ffa9ec5efc8520f22e8d28b698f6057f4f65b3bdb74a2b580370d81911'],
-    ['cargo-bridge', 'cd5e320611b38c4a5f814c2efe1bf1bf9374346e252c5f1d435bdb33ebe9cdc4'],
-    ['jenkins-bridge', '459ccaf1f7282400f7fc6b4e73da2acdc88a57e5a0ed6f92dde752c3c6d4579d'],
+    ['elohim-storage', '4c7ee8567bc40d1e1dcfdc4ce96acfc10c8def66058cfc7d188bc7364a9b890f'],
+    ['steward-node', 'c40a624384db4f2cfbb9a0d37cf4fcc3594e76802034351621b4fef0baaa12b7'],
+    ['elohim-ark', 'f38eab3cd3658b80ba0e4776ca389b1e01726c646f3e249604d65e529abb79d0'],
+    ['cargo-bridge', 'f640807e1c1e4003cf483d492f1ffe24cf8c1fcbf7794cfcbcf4bfb7d66c0f9b'],
+    ['jenkins-bridge', '39af88ca0ebde1f42c71c94f1c94095f396d308528ecc7224483eefd80c33ca1'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
