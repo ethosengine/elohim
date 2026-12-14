@@ -1079,10 +1079,10 @@ habits:
       - "a2o @concern:workspace-device-arrival (genesis/a2o/features/devflow/workspace-device-arrival.feature — a keyless workspace is refused by name and nothing else blocks; a second device joins through the first with no key crossing; a missing model names its provisioner; @act:host @requires:epr-cli; all five scenarios are wired, including local candidates with degraded enhancements)"
       - "epr flow report --headline — the `index:` slot reads within the fold-lag ceiling on this device (index-fold-lag-ceiling@1; lag reached its limit once on 2026-10-16), and `participant:` names a standing human by the tracked roster"
     evidence: >
-      DELTA 2026-12-07 (status unchanged): `device-arrive.sh --full` is the one arrival command for after a restart (git trust, hooks path, XDG check, embed model, device memory, then arrival and its status; fail-open and offline-safe); 17 s and all `ok` by hand on Shem; postStart switches after one restarted device has run it (backlog row 242).
-    evidence-fingerprint: sha256:74aeefbbfe080d14
-    evidence-bytes: 28495
-    evidence-entries: 30
+      DELTA 2026-12-14 (status capacity deadline, status unchanged). EPRFS dev #326 timed out reading processor and memory files before PATH checks. A 150,000-line cpuinfo fixture reproduced it. Waiting for the named stage before the 5 ms test deadline and holding it through the timeout snapshot passed 100/100 slow-input trials and all five capacity tests. The production budget remains two seconds.
+    evidence-fingerprint: sha256:d360e49804c4ddec
+    evidence-bytes: 28892
+    evidence-entries: 31
     refs:
       - "spec: elohim/lvi/docs/specs/2026-10-10-workspace-arrival-as-declared-device.md (the mapping of every init surface onto DevspaceSeed / Berth / device key / model pin; the three enrollment layers; the record-without-witness seam §6.3)"
       - "the devfile's arrival commands: devfile.base.yaml `setup-embed-model` + `setup-device-memory` (postStart); the provisioners genesis/agentic/bin/{embed-model-provision,device-memory-sync}"
