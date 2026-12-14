@@ -1306,8 +1306,9 @@ mod tests {
     }
 
     /// BC9: a measure a newer writer declared decodes as unknown; committed keeps its encoding.
+    /// Compatibility guard for the existing wire encoding.
     #[test]
-    fn a_measure_this_ark_does_not_implement_decodes_as_unknown() {
+    fn guard_existing_a_measure_this_ark_does_not_implement_decodes_as_unknown() {
         let measure: Measure = serde_json::from_str("\"working_set\"").unwrap();
         assert_eq!(measure, Measure::Unknown);
         assert_eq!(

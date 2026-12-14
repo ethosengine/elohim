@@ -242,6 +242,53 @@ fn witness_of(spool: &Spool, process: &str) -> ark_core::DeathWitness {
     spool.read_witness(&summary.cid).unwrap()
 }
 
+/// A real shed reaches a fork that created a new session. The enclosing test
+/// process must own its entire delegated scope.
+#[test]
+fn a_shed_empties_the_leaf_even_when_a_helper_left_the_group() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(own) = delegated_to_us() else {
+        println!("unmeasured: no delegated cgroup");
+        return;
+    };
+    let scratch = Scratch::make(own);
+    println!("shed fixture under {}", scratch.dir.display());
+    fs::write(scratch.dir.join("memory.max"), (128 * MIB).to_string()).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let marker = data.path().join("helper");
+    let script=format!("setsid python3 -c 'import time; a=bytearray(8*1024*1024); time.sleep(20)' & echo $! > '{}'; wait",marker.display());
+    let manifest = RuntimeManifest {
+        processes: vec![spec("forker", &script, memory(32 * MIB))],
+        envelope: Some(ark_core::manifest::RuntimeEnvelope {
+            graded: Some(ark_core::manifest::Bands {
+                soft_pct: 1,
+                high_pct: 2,
+                hard_pct: 3,
+            }),
+            shed_order: vec!["forker".into()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let berth = berth_for(&manifest, data.path().into());
+    let enclosure = Enclosure::establish(
+        Box::new(DirFs::at(scratch.dir.clone())),
+        std::process::id(),
+        &berth,
+        BerthLock::take(&berth).unwrap().unwrap(),
+    );
+    assert_eq!(enclosure.not_delegated(), None);
+    let driver = BoundingDriver::with(enclosure, None, elohim_device_runtime::limits::sense());
+    let spool = supervise(&manifest, &berth, Box::new(driver));
+    let record = witness_of(&spool, "forker").shed.unwrap();
+    assert_eq!(record.leaf, Some(ark_core::shed::ShedLeaf::Emptied));
+    assert!(gone_within(wait_for_pid(&marker), Duration::from_secs(2)));
+    assert!(!fs::read_dir(&scratch.dir)
+        .unwrap()
+        .flatten()
+        .any(|entry| entry.file_name().to_string_lossy().contains("-forker-")));
+}
+
 #[test]
 fn enforced_in_a_delegated_cgroup() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());

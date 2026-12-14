@@ -2317,7 +2317,7 @@ fn a_death_racing_a_shed_is_judged_as_a_death_and_its_request_dropped() {
         },
     );
     // The witness is written before its verdict is decided: wait for the verdict.
-    wait_until(
+    let summary = wait_until(
         "hog-a's death with its verdict",
         Duration::from_secs(20),
         || {
@@ -2326,6 +2326,9 @@ fn a_death_racing_a_shed_is_judged_as_a_death_and_its_request_dropped() {
                 .find(|witness| witness.verdict.is_some())
         },
     );
+    let witness = run.spool.read_witness(&summary.cid).unwrap();
+    assert!(witness.verdict.is_some());
+    assert_eq!(witness.shed, None);
     thread::sleep(Duration::from_millis(1_000));
     let entry = passport_of(&run.spool)
         .and_then(|passport| passport.processes.into_iter().find(|p| p.name == "hog-a"))

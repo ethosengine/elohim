@@ -423,8 +423,9 @@ mod tests {
 
     /// BC8: a band or a holder a newer writer recorded decodes as unknown, through JSON and
     /// dag-cbor alike.
+    /// Compatibility guard for the existing wire encoding.
     #[test]
-    fn a_newer_band_or_holder_decodes_as_unknown_through_json_and_dag_cbor() {
+    fn guard_existing_a_newer_band_or_holder_decodes_as_unknown_through_json_and_dag_cbor() {
         use super::{Band, LimitHolder, ShedRecord};
         #[derive(serde::Serialize)]
         struct Newer {

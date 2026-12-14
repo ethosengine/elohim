@@ -1060,7 +1060,7 @@ decisionPoints:
     testName: an_s0_witness_keeps_its_cid_with_shed_absent
     kind: unit
   - path: elohim/ark/core/src/shed.rs
-    testName: a_newer_band_or_holder_decodes_as_unknown_through_json_and_dag_cbor
+    testName: guard_existing_a_newer_band_or_holder_decodes_as_unknown_through_json_and_dag_cbor
     kind: unit
 - name: lifecycle::step (shed arms)
   kind: verdict-fn
@@ -1089,9 +1089,6 @@ decisionPoints:
   - path: elohim/ark/core/src/lifecycle.rs
     testName: a_death_racing_a_shed_request_is_judged_as_a_death
     kind: unit
-  - path: elohim/ark/supervisor/tests/supervise_death.rs
-    testName: a_death_racing_a_shed_is_judged_as_a_death_and_its_request_dropped
-    kind: integration
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_shed_child_stays_shed_while_pressure_is_low
     kind: integration
@@ -1137,6 +1134,12 @@ decisionPoints:
     testName: a_departed_or_replaced_child_cannot_take_a_stale_request
     kind: unit
   - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_death_racing_a_shed_is_judged_as_a_death_and_its_request_dropped
+    kind: integration
+  - path: elohim/ark/supervisor/tests/enforce_real.rs
+    testName: a_shed_empties_the_leaf_even_when_a_helper_left_the_group
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_shed_death_is_witnessed_and_never_reaches_the_governor
     kind: integration
   - path: elohim/ark/supervisor/tests/supervise_death.rs
@@ -1164,7 +1167,7 @@ decisionPoints:
     testName: a_measure_this_ark_does_not_implement_sheds_nothing
     kind: integration
   - path: elohim/ark/core/src/manifest.rs
-    testName: a_measure_this_ark_does_not_implement_decodes_as_unknown
+    testName: guard_existing_a_measure_this_ark_does_not_implement_decodes_as_unknown
     kind: unit
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: protected_and_unlisted_children_survive_hard_pressure
