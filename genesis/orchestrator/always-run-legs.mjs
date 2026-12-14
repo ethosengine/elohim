@@ -28,17 +28,23 @@ export function readingLegs(hookText) {
 // `if`, `while`, `until`, `!`, `time`, an assignment or a redirection). A call is a command word
 // that is exactly `gate_step_reading` once quotes are removed and that holds no expansion; its leg,
 // the second argument, must be a literal name in the same sense, and it needs a third (the
-// outcome). It is reported at the line where its command word starts.
+// outcome). The first and second arguments must each expand to exactly one word, so the leg cannot
+// shift: an unquoted expansion, glob or brace (`{0,charlie}`), and a quoted `"$@"` or `${…}` that
+// holds `@` or `*`, refuse there. It is reported at the line where its command word starts.
 //
 // Fail closed: every word, comment and here-document body that holds `gate_step` or `step_reading`
 // once quotes, backslashes, `$`, braces and commas are dropped is a call as above or one of these
 // shapes, or it is `unparsed`: the one function definition (`gate_step_reading() {`); a call with
-// no arguments (the EXIT fill); the assignment that adds it to the exit handlers
-// (`NAME="$NAME gate_step_reading"`); the helper's own dynamic fill `<status> "$reading_name"
-// skipped` documented above the function; and a full-line comment. So a name bash would join and
-// the scan would not (`gate_step_\<newline>reading`), one in an argument, a string, `eval`,
-// `command`, `builtin`, a substitution, a variable, a brace expansion or a trailing comment, and a
-// text the lexer cannot read to its end, each refuse.
+// no arguments (the EXIT fill, which writes only legs the table names); the one assignment that
+// adds it to the exit handlers (`NAME="$NAME gate_step_reading"`, its own command), whose NAME is
+// then expanded only in its own assignments and as a `for <v> in $NAME` list whose <v> runs with
+// no arguments; the helper's own fill `<status> "$reading_name" skipped`, once and inside that one
+// definition's body; and a full-line comment. So a name bash would join and the scan would not
+// (`gate_step_\<newline>reading`), one in an argument, a string, `eval`, `command`, `builtin`, a
+// substitution, a variable, a brace expansion or a trailing comment, and a text the lexer cannot
+// read to its end, each refuse. Out of reach: a name assembled from pieces that hold neither stem
+// (`a=gate_ste; b=p_reading; $a$b …`), and an indirect read of the exit-list variable (`${!x}`,
+// `declare -n`, `printf -v`); the scan reads the text, it does not track values.
 const READING = 'gate_step_reading';
 const STEMS = ['gate_step', 'step_reading'];
 const LEG_NAME = /^[a-z][a-z0-9-]*$/;
@@ -164,15 +170,18 @@ export function lexShell(text) {
     return { end: index + 1, expansion: false };
   }
 
-  // `"…"` (or the `"` of `$"…"`) from the opening quote.
+  // `"…"` (or the `"` of `$"…"`) from the opening quote. `multi` marks a quoted expansion that can
+  // be other than one word: `"$@"`, and (read wide) any `${…}` that holds `@` or `*`, so
+  // `"${a[@]}"`, `"${@:2}"` and `"${!p@}"`; `"$*"` is refused with them.
   function double(index) {
     let value = '';
     let expansion = false;
+    let multi = false;
     let i = index + 1;
     for (;;) {
       at(i, 'double quote', index);
       const c = text[i];
-      if (c === '"') return { end: i + 1, value, expansion };
+      if (c === '"') return { end: i + 1, value, expansion, multi };
       if (c === '\\') {
         at(i + 1, 'double quote', index);
         const e = text[i + 1];
@@ -186,6 +195,7 @@ export function lexShell(text) {
         const read = dollar(i, true);
         value += text.slice(i, read.end);
         expansion ||= read.expansion;
+        multi ||= /^\$(?:[@*]|\{[^]*[@*])/.test(text.slice(i, read.end));
         i = read.end;
         continue;
       }
@@ -194,11 +204,15 @@ export function lexShell(text) {
     }
   }
 
-  // One word from `index`; returns the token.
+  // One word from `index`; returns the token. `single` is true when bash expands the word to
+  // exactly one word whatever the values: false for an unquoted expansion (`$x`, `${…}`, `$(…)`,
+  // backticks, `$@`, `$*`), an unquoted glob or brace-opening character (`* ? [ {`), and a quoted
+  // expansion that can be other than one word (`double` above).
   function word(index) {
     let value = '';
     let loose = '';
     let expansion = false;
+    let one = true;
     let i = index;
     while (i < text.length && !META.has(text[i])) {
       const c = text[i];
@@ -211,25 +225,30 @@ export function lexShell(text) {
       if (c === "'") { const read = single(i); value += read.value; loose += read.value; i = read.end; continue; }
       if (c === '"') {
         const read = double(i);
-        value += read.value; loose += read.value; expansion ||= read.expansion; i = read.end;
+        value += read.value; loose += read.value; expansion ||= read.expansion; one &&= !read.multi; i = read.end;
         continue;
       }
       if (c === '$' && text[i + 1] === "'") { const read = ansi(i); value += read.value; loose += read.value; i = read.end; continue; }
       if (c === '$' && text[i + 1] === '"') {
         const read = double(i + 1);
-        value += read.value; loose += read.value; expansion ||= read.expansion; i = read.end;
+        value += read.value; loose += read.value; expansion ||= read.expansion; one &&= !read.multi; i = read.end;
         continue;
       }
       if (c === '$') {
         const read = dollar(i, false);
         value += text.slice(i, read.end); loose += text.slice(i, read.end);
-        expansion ||= read.expansion; i = read.end;
+        expansion ||= read.expansion; one &&= !read.expansion; i = read.end;
         continue;
       }
-      if (c === '`') { const end = backtick(i); value += text.slice(i, end); loose += text.slice(i, end); expansion = true; i = end; continue; }
+      if (c === '`') {
+        const end = backtick(i);
+        value += text.slice(i, end); loose += text.slice(i, end); expansion = true; one = false; i = end;
+        continue;
+      }
+      if ('*?[{'.includes(c)) one = false;
       value += c; loose += c; i += 1;
     }
-    return { kind: 'word', raw: text.slice(index, i), value, loose, literal: !expansion, start: index, end: i };
+    return { kind: 'word', raw: text.slice(index, i), value, loose, literal: !expansion, single: one, start: index, end: i };
   }
 
   // Tokens from `index` to the end of the text, or (nested) to the `)` that closes a `$(`; a nested
@@ -281,7 +300,7 @@ export function lexShell(text) {
       }
       if ((c === '<' || c === '>') && text[i + 1] === '(') {
         const end = lex(i + 2, true);
-        sink.push({ kind: 'word', raw: text.slice(i, end), value: text.slice(i, end), loose: text.slice(i, end), literal: false, start: i, end, command: false, redirect });
+        sink.push({ kind: 'word', raw: text.slice(i, end), value: text.slice(i, end), loose: text.slice(i, end), literal: false, single: false, start: i, end, command: false, redirect });
         redirect = false;
         command = false;
         i = end;
@@ -357,13 +376,43 @@ export function scanReadingCalls(hookText) {
     return { calls, unparsed };
   }
   const { tokens, comments, heredocs } = lexed;
+  const isCallWord = token => token.kind === 'word' && token.command && token.literal && token.value === READING;
+  const bare = (token, value) => token?.kind === 'word' && token.command && token.literal && token.raw === value;
+  const endsCommand = token => !token || (token.kind === 'op' && !REDIRECTS.has(token.op));
+
+  // The helper's body: from the `{` after the first `gate_step_reading()` to the `}` that closes
+  // it, counting `{` and `}` only where they are reserved words (in command position).
+  let body = null;
+  const first = tokens.findIndex((token, index) => isCallWord(token)
+    && tokens[index + 1]?.op === '(' && tokens[index + 2]?.op === ')');
+  if (first >= 0) {
+    let at = first + 3;
+    while (tokens[at]?.op === '\n') at += 1;
+    if (bare(tokens[at], '{')) {
+      let depth = 0;
+      for (let index = at; index < tokens.length; index += 1) {
+        if (bare(tokens[index], '{')) depth += 1;
+        else if (bare(tokens[index], '}') && --depth === 0) { body = { start: tokens[at].end, end: tokens[index].start }; break; }
+      }
+    }
+  }
+
   let definitions = 0;
+  let fills = 0;
+  let exitList = null;
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
     if (token.kind !== 'word' || !holdsStem(token.loose)) continue;
-    if (!(token.command && token.literal && token.value === READING)) {
-      if (!EXIT_LIST.test(token.raw) || EXIT_LIST.exec(token.raw)[1] !== EXIT_LIST.exec(token.raw)[2]) {
-        refuse(token.start, token.end, 'not a command word that names the function and nothing else');
+    if (!isCallWord(token)) {
+      // The one assignment that adds the function to the EXIT handlers: an assignment in command
+      // position that is its whole command, written once.
+      const list = EXIT_LIST.exec(token.raw);
+      if (list && list[1] === list[2] && token.command && endsCommand(tokens[index + 1]) && !exitList) {
+        exitList = { name: list[1], index };
+      } else {
+        refuse(token.start, token.end, list && list[1] === list[2]
+          ? 'an exit-list assignment that is not its own command, or a second one'
+          : 'not a command word that names the function and nothing else');
       }
       continue;
     }
@@ -382,11 +431,49 @@ export function scanReadingCalls(hookText) {
       if (arg.kind === 'word' && !arg.redirect && !arg.fd) args.push(arg);
     }
     if (args.length === 0) continue;
-    const [, leg, outcome] = args;
+    const [status, leg, outcome] = args;
+    if (!status.single || (leg && !leg.single)) {
+      refuse(token.start, end, 'an argument before or at its leg could expand to other than one word');
+      continue;
+    }
     if (leg && outcome && leg.literal && LEG_NAME.test(leg.value)) {
       calls.push({ name: leg.value, outcome: outcome.literal ? outcome.value : outcome.raw, line: lineOf(token.start) });
-    } else if (!(leg?.raw === '"$reading_name"' && outcome?.literal && outcome.value === 'skipped')) {
+    } else if (leg?.raw === '"$reading_name"' && outcome?.literal && outcome.value === 'skipped') {
+      // The helper's own fill of every leg not reached: clear once, inside the helper's body.
+      const inside = body && token.start >= body.start && end <= body.end;
+      if (inside && fills === 0) fills += 1;
+      else refuse(token.start, end, 'a fill of skipped outside the helper\'s own definition, or a second one');
+    } else {
       refuse(token.start, end, 'its leg is not a literal name, or it has no outcome');
+    }
+  }
+
+  // The exit-list variable is read only by its own assignments and as the word list of
+  // `for <v> in $NAME`, and <v> is only run as a command with no arguments; any other expansion
+  // of either could run the function with a leg the scan does not see.
+  if (exitList) {
+    const expands = (token, name) => token.kind === 'word'
+      && new RegExp(`\\$(?:${name}|\\{[#!]?${name})(?![A-Za-z0-9_])`).test(token.raw);
+    const loops = new Set();
+    for (let index = 0; index < tokens.length; index += 1) {
+      const token = tokens[index];
+      if (!expands(token, exitList.name)) continue;
+      const own = token.command && token.raw.startsWith(`${exitList.name}=`);
+      const list = tokens[index - 1]?.kind === 'word' && tokens[index - 1].raw === 'in'
+        && tokens[index - 2]?.kind === 'word' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(tokens[index - 2].raw)
+        && bare({ ...tokens[index - 3], command: true }, 'for')
+        && token.raw === `$${exitList.name}` && tokens[index + 1]?.kind === 'op';
+      if (list) loops.add(tokens[index - 2].raw);
+      else if (!own) refuse(token.start, token.end, `expands ${exitList.name}, which holds the function, other than in its own assignment or a for-list`);
+    }
+    for (const name of loops) {
+      for (let index = 0; index < tokens.length; index += 1) {
+        const token = tokens[index];
+        if (!expands(token, name)) continue;
+        if (!(token.command && (token.raw === `"$${name}"` || token.raw === `$${name}`) && endsCommand(tokens[index + 1]))) {
+          refuse(token.start, token.end, `expands ${name}, a handler from ${exitList.name}, other than as a command with no arguments`);
+        }
+      }
     }
   }
   for (const comment of comments) {
