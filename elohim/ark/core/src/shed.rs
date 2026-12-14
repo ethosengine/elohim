@@ -318,6 +318,10 @@ pub const READINGS_TO_SHED: usize = 2;
 /// One reading as [`BandHold`] keeps it.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeldReading {
+    /// Whether a tighter limit could be hidden on this particular tick.
+    pub incomplete: bool,
+    /// The holder observed on this tick.
+    pub holder: LimitHolder,
     /// Its band.
     pub band: Band,
     /// Committed bytes on that reading.
@@ -391,7 +395,7 @@ pub struct ShedRecord {
     /// The two samples, oldest first. Absent on earlier records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readings: Option<[HeldReading; READINGS_TO_SHED]>,
-    /// The band the reading that planned it fell in.
+    /// The lower of the two observed bands. Each uses its own limit.
     pub band: Band,
     /// Its `shed_order` position.
     pub rung: u32,
@@ -415,10 +419,29 @@ pub struct ShedRecord {
 mod tests {
     fn held(band: Band, committed_bytes: u64) -> Option<super::HeldReading> {
         Some(super::HeldReading {
+            incomplete: false,
+            holder: LimitHolder::Machine,
             band,
             committed_bytes,
             limit_bytes: 100,
         })
+    }
+
+    #[test]
+    fn a_lower_limit_changes_the_new_reading_without_regrading_the_first() {
+        let mut hold = BandHold::default();
+        let observe = |hold: &mut BandHold, limit_bytes| {
+            hold.observe(Some(HeldReading {
+                committed_bytes: 85,
+                limit_bytes,
+                holder: LimitHolder::Machine,
+                incomplete: false,
+                band: band_for(&ShedBands::default(), 85, limit_bytes),
+            }))
+        };
+        assert_eq!(observe(&mut hold, 100), None);
+        assert_eq!(observe(&mut hold, 80), Some(Band::High));
+        assert_eq!(observe(&mut hold, 80), Some(Band::Hard));
     }
 
     /// BC8: a band or a holder a newer writer recorded decodes as unknown, through JSON and

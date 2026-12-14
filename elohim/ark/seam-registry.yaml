@@ -994,6 +994,9 @@ decisionPoints:
     testName: an_unknown_limit_or_unknown_use_sheds_nothing_and_says_so
     kind: unit
   - path: elohim/ark/core/src/shed.rs
+    testName: a_lower_limit_changes_the_new_reading_without_regrading_the_first
+    kind: unit
+  - path: elohim/ark/core/src/shed.rs
     testName: a_band_sheds_only_once_it_holds_on_two_consecutive_readings
     kind: unit
   - path: elohim/ark/supervisor/tests/supervise_death.rs
@@ -1046,7 +1049,7 @@ decisionPoints:
     file: core/src/shed.rs
     modulePath: elohim_ark_core::shed
   summary: The additive optional `shed` record on the death witness and the passport entry (band, rung,
-    committed and limit bytes, the holder of the limit as a kind, never a path). Skipped when absent, so older
+    both readings with their limits, holders and chain completeness, never a path). Skipped when absent, so older
     readers and historical CIDs are unaffected; the shed intent reuses IntentAction::Stop.
   concernIds:
   - id: C4
@@ -1182,9 +1185,6 @@ decisionPoints:
     is stopped by signals to its pid and its process group only, so a descendant that left the group may outlive
     it; its record says leaf absent. A crash of ark between a child taking the request (its record on the
     passport) and its signal being sent is recorded as a shed though no signal went. A shed closes a crash-loop
-    incident already open for that child as stopped. A request for a pid that died could be taken by a later
-    spawn that reuses the pid number (the death check clears it and the tick withdraws it, so only a reuse
-    within that window remains). The systemd hybrid layout (cgroup v1 controllers with a v2 unified tree) gives
-    unknown pressure, so nothing is shed there. A descendant killed with a shed child's leaf is re-parented to
-    ark, a subreaper that reaps only the pids it spawned, and stays a zombie (no memory, outside the removed
-    leaf) until ark exits.
+    incident already open for that child as stopped. A limit lowered between readings changes only the new band.
+    The lower band governs until a second reading confirms the higher pressure. Even if the new limit
+    is below current use, a first Hard reading alone never triggers a shed.

@@ -1914,6 +1914,8 @@ impl PressureStep {
             lines.band = Some(band);
         }
         let Some(band) = lines.hold.observe(Some(HeldReading {
+            incomplete,
+            holder,
             band,
             committed_bytes,
             limit_bytes,
@@ -1930,10 +1932,10 @@ impl PressureStep {
             .map(|r| format!("{} of {}", r.committed_bytes, r.limit_bytes))
             .collect::<Vec<_>>()
             .join(" then ");
-        let running: Vec<ShedCandidate> = self
-            .board
-            .lock()
-            .expect("shed board lock")
+        // Keep planning and posting in one critical section, even across pid reuse.
+        let at_epoch_ms = self.clock.now_epoch_ms();
+        let mut board = self.board.lock().expect("shed board lock");
+        let running: Vec<ShedCandidate> = board
             .values()
             .filter(|slot| !slot.stopping && !slot.taken && slot.request.is_none())
             .filter_map(|slot| slot.running.clone())
@@ -1949,20 +1951,16 @@ impl PressureStep {
             committed_bytes,
             limit_bytes,
             holder,
-            at_epoch_ms: self.clock.now_epoch_ms(),
+            at_epoch_ms,
             leaf: None,
         };
-        let posted = self
-            .board
-            .lock()
-            .expect("shed board lock")
-            .get_mut(&next.name)
-            .is_some_and(|slot| {
-                slot.post(ShedRequest {
-                    pid: next.pid,
-                    record,
-                })
-            });
+        let posted = board.get_mut(&next.name).is_some_and(|slot| {
+            slot.post(ShedRequest {
+                pid: next.pid,
+                record,
+            })
+        });
+        drop(board);
         if !posted {
             say(&format!(
                 "ark: {} (pid {}) was already gone or stopping before the shed",
