@@ -10,6 +10,7 @@
           "bridges/k8s/**",
           "elohim/ark/core/**",
           "elohim/placement/core/**",
+          "crates/elohim-host-contract/**",
           "elohim/eprfs/Cargo.toml",
           "elohim/eprfs/eprfs-core/**",
           "elohim/epr/**",
