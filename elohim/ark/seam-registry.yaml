@@ -799,9 +799,9 @@ decisionPoints:
     in a cgroup other than ark's own (the scope a dead ark of this berth ran in, told by device and inode, never
     by string), kills and removes it only when every proof holds together. the lock; the enclosure directory's
     path still naming the directory the lock was taken in, held open for the lock's life (otherwise nothing is
-    cleared, with one line); the ledger (0600, read and written relative to that held directory, which must be
-    0700 or the ledger is refused with a line naming `chmod 700`, owned by this user, never followed through a
-    symlink), each line absolute, without `..`, under the cgroup2 mount ark is in (any other line is dropped and
+    cleared, with one line); the ledger (0600, read and written relative to that held directory, which the lock
+    narrows to 0700 when ark starts, so the refusal - a line naming `chmod 700` - fires only for a mode widened
+    afterwards; owned by this user, never followed through a symlink), each line absolute, without `..`, under the cgroup2 mount ark is in (any other line is dropped and
     counted); the old scope on a cgroup2 filesystem (statfs magic); this user's ownership of both the old scope
     and the leaf, each a real directory; and the leaf being neither ark's own cgroup nor an ancestor of it (by
     device and inode) nor holding ark's own pid anywhere in its subtree (an unreadable subtree is left). A leaf

@@ -219,7 +219,8 @@
 //! another cgroup cannot prove it this berth's and reports and leaves it. The next append that
 //! works records every leaf that was missed, with one line. Past 64 lines an append compacts the
 //! ledger, dropping only the leaves found missing. The ledger is opened relative to the enclosure directory the lock
-//! was taken in, held open for the lock's life, and that directory must be 0700. When ark starts
+//! was taken in, held open for the lock's life; ark narrows that directory to 0700 when it takes
+//! the lock, and refuses the ledger if it is widened afterwards. When ark starts
 //! in a different cgroup from the dead ark's (told by device and inode, never by string), it kills
 //! and removes the dead ark's leaves in that old scope only when the lock, the enclosure path still
 //! naming the held directory, the ledger (an absolute line under ark's cgroup2 mount, no `..`), a
@@ -567,8 +568,10 @@ pub struct BerthLock {
 /// it. It is read and written relative to the enclosure directory the lock was taken in, held
 /// open ([`BerthLock`]), never by re-resolving its path: an ark whose enclosure directory was
 /// replaced under it keeps writing its own ledger and never another ark's. That directory must be
-/// this user's and 0700 (a wider one refuses the ledger, naming the cure); the file is never
-/// followed through a symlink, must be this user's, and is made 0600.
+/// this user's. [`BerthLock::take`] narrows its mode to 0700 when ark starts, so the check made on
+/// each ledger access (no group or other bits, or the ledger is refused with a line naming the
+/// cure) fires only for a change made after that; the file is never followed through a symlink,
+/// must be this user's, and is made 0600.
 struct Ledger {
     /// The enclosure directory, held open.
     dir: fs::File,
@@ -715,11 +718,20 @@ impl Ledger {
     /// renamed over the ledger and the directory synced, so an interrupted rewrite leaves the old
     /// ledger readable and complete.
     fn rewrite(&self, kept: &[PathBuf]) -> io::Result<()> {
-        self.rewrite_stopping(kept, false)
+        self.write_temp(kept)?;
+        self.commit_temp()
     }
 
-    /// [`Self::rewrite`], stopping before the rename when `stop` (the test's interruption).
-    fn rewrite_stopping(&self, kept: &[PathBuf], stop: bool) -> io::Result<()> {
+    /// [`Self::rewrite`] interrupted before the rename (tests only).
+    #[cfg(test)]
+    fn rewrite_stopping(&self, kept: &[PathBuf]) -> io::Result<()> {
+        self.write_temp(kept)?;
+        Err(io::Error::other("interrupted before the rename"))
+    }
+
+    /// The rewrite's first half: `kept` written to the temporary file in the held directory and
+    /// synced.
+    fn write_temp(&self, kept: &[PathBuf]) -> io::Result<()> {
         let mut file =
             self.open_named(Self::TEMP, libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC)?;
         let mut text = String::new();
@@ -730,11 +742,12 @@ impl Ledger {
             }
         }
         file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        if stop {
-            return Err(io::Error::other("interrupted before the rename"));
-        }
+        file.sync_all()
+    }
+
+    /// The rewrite's second half: the temporary file renamed over the ledger, and the directory
+    /// synced.
+    fn commit_temp(&self) -> io::Result<()> {
         // SAFETY: a valid directory descriptor, twice, and two NUL-terminated names.
         let renamed = unsafe {
             libc::renameat(
@@ -5582,7 +5595,7 @@ mod tests {
         );
         ledger.append(&one).unwrap();
         ledger.append(&two).unwrap();
-        assert!(ledger.rewrite_stopping(&[one.clone()], true).is_err());
+        assert!(ledger.rewrite_stopping(&[one.clone()]).is_err());
         assert_eq!(ledger.read().unwrap(), vec![one.clone(), two.clone()]);
         // And a rewrite that completes replaces it whole, leaving no temporary file.
         ledger.rewrite(&[two.clone()]).unwrap();
