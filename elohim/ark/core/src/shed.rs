@@ -7,8 +7,9 @@
 //!   ram-guard takes: `anon + kernel + shmem + unevictable` from one `memory.stat`. A stat that
 //!   lacks any of the four is unknown, never a partial sum and never `memory.current`.
 //! - [`pressure`]: the reading against the chain's governing memory limit, naming who holds that
-//!   limit by kind ([`LimitHolder`]). No governing limit, or no committed reading, is
-//!   [`Pressure::Unknown`], and nothing is shed on it.
+//!   limit by kind ([`LimitHolder`]). No governing limit, a limit the chain marks incomplete (a
+//!   hidden boundary may hold a tighter one), or no committed reading, is [`Pressure::Unknown`],
+//!   and nothing is shed on it.
 //! - [`band_for`]: which band a known reading falls in, with integer math in `u128`. The bands
 //!   are ram-guard's 70/80/88 unless the manifest declares `graded` bands ([`ShedBands`]).
 //! - [`shed_plan`]: which running children to shed, in order. Each `shed_order` position is a
@@ -153,6 +154,11 @@ pub fn bands_in_order(bands: &Bands) -> bool {
 pub enum PressureUnknown {
     /// The chain names no governing memory limit (or names a limit of zero bytes).
     NoGoverningLimit,
+    /// The chain is incomplete for memory: a boundary it could not see (a namespace root's
+    /// hidden ancestors, an unreadable level, a virtual machine's host, a v1 memory controller)
+    /// may hold a tighter limit than the one it names, so the limit it names may not govern and
+    /// a committed figure divided by it is no reading.
+    HiddenLimit,
     /// The committed measure could not be read at the governing level.
     CommittedUnreadable,
     /// The driver senses no host (a stand-in driver).
@@ -176,11 +182,16 @@ pub enum Pressure {
 }
 
 /// The pressure a governing memory limit and a committed reading make. Never substitutes a
-/// figure: either missing is [`Pressure::Unknown`].
+/// figure: either missing is [`Pressure::Unknown`], and so is a limit the chain marks
+/// [`Governed::incomplete`] ([`PressureUnknown::HiddenLimit`]): a reading is used only when use
+/// and limit come from the same level and the chain above that level was seen whole.
 pub fn pressure(governing: Option<&Governed<u64>>, committed: Option<u64>) -> Pressure {
     let Some(limit) = governing.filter(|limit| limit.value > 0) else {
         return Pressure::Unknown(PressureUnknown::NoGoverningLimit);
     };
+    if limit.incomplete {
+        return Pressure::Unknown(PressureUnknown::HiddenLimit);
+    }
     let Some(committed_bytes) = committed else {
         return Pressure::Unknown(PressureUnknown::CommittedUnreadable);
     };
@@ -510,6 +521,39 @@ mod tests {
                 holder: LimitHolder::ServiceManager,
             }
         );
+    }
+
+    /// BC1: a governing limit the chain marks incomplete (a hidden boundary may hold a tighter
+    /// one) gives unknown pressure, whatever the committed reading: a figure divided by a limit
+    /// that may not govern is not a reading.
+    #[test]
+    fn an_incomplete_governing_limit_is_unknown_pressure() {
+        let mut hidden = governed(64 * 1024 * MIB, Enforcer::Machine);
+        hidden.at = Level::Machine;
+        hidden.incomplete = true;
+        hidden.unseen.hidden_ancestors = true;
+        assert_eq!(
+            pressure(Some(&hidden), Some(60 * 1024 * MIB)),
+            Pressure::Unknown(PressureUnknown::HiddenLimit)
+        );
+        // Checked before the committed reading, so its own reason is the one said.
+        assert_eq!(
+            pressure(Some(&hidden), None),
+            Pressure::Unknown(PressureUnknown::HiddenLimit)
+        );
+        let mut pod = governed(8 * 1024 * MIB, Enforcer::ClusterAgent);
+        pod.incomplete = true;
+        pod.unseen.hidden_ancestors = true;
+        assert_eq!(
+            pressure(Some(&pod), Some(MIB)),
+            Pressure::Unknown(PressureUnknown::HiddenLimit)
+        );
+        // A complete chain governed at a pod level is a known reading at that level.
+        let complete = governed(8 * 1024 * MIB, Enforcer::ClusterAgent);
+        assert!(matches!(
+            pressure(Some(&complete), Some(MIB)),
+            Pressure::Known { .. }
+        ));
     }
 
     #[test]

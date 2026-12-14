@@ -133,11 +133,23 @@ pub fn sense_use(chain: &LimitChain) -> Usage {
 /// `probe`: beside the working set [`sense_use_with`] reads, at the same level, so pressure is
 /// always measured against the limit that holds it.
 ///
-/// At a boundary the level's own `memory.stat`; on a machine-governed host the root cgroup's
-/// `memory.stat`. `None` (unknown) when no level governs memory, the stat is unreadable, or it
-/// lacks any of the four: never `memory.current` and never a meminfo figure in its place.
+/// At a boundary the level's own `memory.stat`: the limit and the use are two files of one
+/// directory. On a machine-governed host the root cgroup's `memory.stat` at the cgroup2 mount
+/// (`/sys/fs/cgroup`), which counts every process on the machine only when that mount is the
+/// host's whole tree. That is what a complete chain says: the fold marks memory
+/// [`incomplete`](ark_core::limits::Governed::incomplete) when the visible root is a namespace
+/// root or a subtree mount (its ancestors are hidden, and its `memory.stat` is the namespace's
+/// own), when membership could not be read, when memory sits on a v1 controller, or when any
+/// level could not be read. So at machine level an incomplete chain is unknown here, and the
+/// pressure built on it is unknown too (`ark_core::shed::PressureUnknown::HiddenLimit`).
+///
+/// `None` (unknown) when no level governs memory, the machine-level chain is incomplete, the
+/// stat is unreadable, or it lacks any of the four: never `memory.current` and never a meminfo
+/// figure in its place.
 pub fn sense_committed_with(probe: &Probe<'_>, chain: &LimitChain) -> Option<u64> {
-    let stat = match chain.governing.memory?.at {
+    let memory = chain.governing.memory?;
+    let stat = match memory.at {
+        Level::Machine if memory.incomplete => return None,
         Level::Machine => probe.root.join("sys/fs/cgroup/memory.stat"),
         Level::Boundary(index) => chain.boundaries.get(index)?.source.join("memory.stat"),
     };
@@ -834,18 +846,19 @@ mod tests {
 
     #[test]
     fn committed_on_a_machine_governed_host_is_the_root_stat_never_meminfo() {
-        let host = Tree::new(8 * 1024 * 1024, 4, "fpu", "");
-        fs::remove_file(host.0.path().join("proc/self/cgroup")).unwrap();
-        text(
-            &host,
-            "proc/meminfo",
-            "MemTotal: 8388608 kB\nMemAvailable: 6291456 kB\n",
-        );
-        let chain = host.sense(&no_env);
-        assert_eq!(chain.governing.memory.unwrap().at, Level::Machine);
-        assert_eq!(committed_of(&host, &chain), None, "no root stat: unknown");
-        text(&host, "sys/fs/cgroup/memory.stat", STAT);
+        // BC1: a complete chain (the whole tree mounted, every level read) governed by the
+        // machine; the root stat is the machine's.
+        let (host, chain) = machine_governed("/user.slice/session-2.scope", WHOLE, false, STAT);
         assert_eq!(committed_of(&host, &chain), Some(1234));
+        fs::remove_file(host.0.path().join("sys/fs/cgroup/memory.stat")).unwrap();
+        assert_eq!(committed_of(&host, &chain), None, "no root stat: unknown");
+        // With no cgroup membership at all the chain is incomplete: unknown, root stat or not.
+        let bare = Tree::new(8 * 1024 * 1024, 4, "fpu", "");
+        fs::remove_file(bare.0.path().join("proc/self/cgroup")).unwrap();
+        text(&bare, "sys/fs/cgroup/memory.stat", STAT);
+        let chain = bare.sense(&no_env);
+        assert_eq!(chain.governing.memory.unwrap().at, Level::Machine);
+        assert_eq!(committed_of(&bare, &chain), None);
     }
 
     #[test]
@@ -877,6 +890,120 @@ mod tests {
             "the read must fail otherwise"
         );
         assert_eq!(committed_of(&tree, &chain), None);
+    }
+
+    /// The levels of a host tree from the root down to `leaf`, each with no limit (so the
+    /// machine governs memory), the root carrying `root_stat` as its `memory.stat`, read with
+    /// `mountinfo`'s cgroup2 line and the given markers.
+    fn machine_governed(
+        leaf: &str,
+        mountinfo: &str,
+        docker: bool,
+        root_stat: &str,
+    ) -> (Tree, LimitChain) {
+        let tree = Tree::new(64 * 1024 * 1024, 16, "fpu", &format!("0::{leaf}\n"));
+        tree.level("", &[("cgroup.controllers", "cpu memory pids\n")]);
+        let mut path = String::new();
+        for part in leaf.split('/').filter(|part| !part.is_empty()) {
+            path.push('/');
+            path.push_str(part);
+            tree.level(&path, UNLIMITED);
+        }
+        text(&tree, "sys/fs/cgroup/memory.stat", root_stat);
+        text(&tree, "proc/self/mountinfo", mountinfo);
+        if docker {
+            tree.write(".dockerenv", "");
+        }
+        let chain = tree.sense(&no_env);
+        assert_eq!(chain.governing.memory.unwrap().at, Level::Machine);
+        (tree, chain)
+    }
+
+    const WHOLE: &str = "35 24 0:30 / /sys/fs/cgroup rw,nosuid shared:9 - cgroup2 cgroup2 rw\n";
+    const SUBTREE: &str =
+        "1500 1490 0:30 /system.slice/docker-ab12.scope /sys/fs/cgroup ro,nosuid - \
+                           cgroup2 cgroup rw\n";
+
+    /// BC1: in a cgroup namespace whose root sits below the host's (a subtree mount), the visible
+    /// root's `memory.stat` is the namespace's own, not the machine's, and a hidden ancestor may
+    /// hold a tighter limit: committed memory is unknown there and so is pressure. The same tree
+    /// mounted whole is the machine's, and its reading is known.
+    #[test]
+    fn a_namespaced_root_with_a_hidden_ancestor_is_unknown_pressure() {
+        let (tree, chain) = machine_governed("/init.scope", SUBTREE, true, STAT);
+        assert!(chain.governing.memory.unwrap().incomplete);
+        let committed = committed_of(&tree, &chain);
+        assert_eq!(
+            committed, None,
+            "the namespace root's stat is not the machine's"
+        );
+        assert_eq!(
+            ark_core::shed::pressure(chain.governing.memory.as_ref(), committed),
+            ark_core::shed::Pressure::Unknown(ark_core::shed::PressureUnknown::HiddenLimit)
+        );
+        // A container placed at the namespace root, with no mountinfo line to say so: the
+        // marker rule hides the ancestors, so the same holds.
+        let (tree, chain) = machine_governed("/", "", true, STAT);
+        assert!(chain.governing.memory.unwrap().incomplete);
+        assert_eq!(committed_of(&tree, &chain), None);
+
+        let (tree, chain) = machine_governed("/user.slice/session-2.scope", WHOLE, false, STAT);
+        let memory = chain.governing.memory.unwrap();
+        assert!(!memory.incomplete, "{:?}", memory.unseen);
+        let committed = committed_of(&tree, &chain);
+        assert_eq!(committed, Some(1234));
+        assert!(matches!(
+            ark_core::shed::pressure(Some(&memory), committed),
+            ark_core::shed::Pressure::Known {
+                committed_bytes: 1234,
+                ..
+            }
+        ));
+    }
+
+    /// BC1: a complete chain governed at a scope level is a known reading at that level.
+    #[test]
+    fn a_complete_chain_governed_at_a_scope_is_a_known_reading_there() {
+        let leaf = "/user.slice/run-s16.scope";
+        let tree = Tree::new(64 * 1024 * 1024, 16, "fpu", &format!("0::{leaf}\n"));
+        tree.level("", &[("cgroup.controllers", "cpu memory pids\n")]);
+        tree.level("/user.slice", UNLIMITED);
+        let limit = format!("{}\n", 512 * 1024 * 1024);
+        tree.level(
+            leaf,
+            &[
+                UNLIMITED[0],
+                ("memory.max", limit.as_str()),
+                UNLIMITED[2],
+                UNLIMITED[3],
+                UNLIMITED[4],
+            ],
+        );
+        text(&tree, &format!("sys/fs/cgroup{leaf}/memory.stat"), STAT);
+        text(
+            &tree,
+            "sys/fs/cgroup/memory.stat",
+            "anon 999999\nkernel 1\nshmem 1\nunevictable 1\n",
+        );
+        text(&tree, "proc/self/mountinfo", WHOLE);
+        let chain = tree.sense(&no_env);
+        let memory = chain.governing.memory.unwrap();
+        assert!(matches!(memory.at, Level::Boundary(_)));
+        assert!(!memory.incomplete, "{:?}", memory.unseen);
+        let committed = committed_of(&tree, &chain);
+        assert_eq!(
+            committed,
+            Some(1234),
+            "the scope's own stat, not the root's"
+        );
+        assert_eq!(
+            ark_core::shed::pressure(Some(&memory), committed),
+            ark_core::shed::Pressure::Known {
+                committed_bytes: 1234,
+                limit_bytes: 512 * 1024 * 1024,
+                holder: ark_core::shed::LimitHolder::from(memory.enforcer),
+            }
+        );
     }
 
     #[test]
