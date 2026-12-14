@@ -2467,10 +2467,10 @@ habits:
       - "a2o @concern:measure-runs-on-a-peer (genesis/a2o/features/compute/measure-on-a-peer.feature; default profile: cd genesis/a2o && npx cucumber-js --tags '@concern:measure-runs-on-a-peer')"
       - "python3 -m unittest genesis.agentic.berth_test (the --class measure refusal case: a measure-class claim on the dev berth is refused exit 3, naming just measure as the alternative — landing in parallel under lane D1)"
     evidence: >
-      DELTA 2026-12-14 (status stays RED; station P1 fulfilled and approved in technical review; 2R revised a third time). P1 landed on dev at 904657fc80ad with one fleet roll (`elohim-edge/dev` #1984 SUCCESS, hApp:OK Push:OK Deploy:OK); the review verdict from another session is approved, and acceptance waits on an appointment. The 2R plan (`2026-12-13-carried-gate-enrollment-review-plan.md`) now answers the steward's two 2026-12-14 rulings on trust: decision D-TR is marked answered, and the plan describes how another admitted device challenges and re-derives a carried eprfs verdict, listing what of that path exists (verdicts cross, the key is recomputed, an opt-in sampler re-runs, any admitted red blocks reuse) and what does not (no decision reads a re-run, no signature check on a sibling verdict, no signed derivation for eprfs, no way to request a challenge). The sampler was not run on an eprfs verdict. A re-review of 2R by a session that did not do the work is owed.
-    evidence-fingerprint: sha256:91fbb06b21145a38
-    evidence-bytes: 17276
-    evidence-entries: 21
+      DELTA 2026-12-14 (status stays RED; 2R fourth revision after an independent read). A Codex seat on ethosengine (session 01a26201) read the 2R plan at d6b2091df9a0, found the eprfs baseline and the local execution-root recommendation sound, and corrected the challenge path: a device's own green holds back its own new red only when that green is the note at the same commit, for the same closure, signed by that device (`gate-evidence.mjs:1642`); its green for the closure at another commit does not, and that red is recorded and crosses. Steps 4 and 6 now say so. The same seat approved the revision at aff5424e54f3 by note before it landed; not a ledger record. No test covers a green at another commit: the commit scoping rests on reading the code.
+    evidence-fingerprint: sha256:bcf3be641ca4dd4e
+    evidence-bytes: 18029
+    evidence-entries: 22
     guard: >
       Regression risks: (1) a RUN_CLASSES vocabulary that drifts from `pipeline-registry.mjs:45`
       (`build|deploy|verify|measure|profile`) — the berth `--class` flag and this habit's checks
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-14 (status unchanged; CD-always-run sent back a second time by technical review, both holes closed). The reviewer found that `always-run-legs.mjs` joined a backslash-newline with a space where bash joins with nothing, and missed a quoted or escaped function name. The regex scan is replaced by a small bash lexer: a backslash-newline is removed with nothing in its place, quotes and backslashes are removed from each word, and any other occurrence of the name or a fragment of it that is not a recognised shape is an unparsed finding, as is a text the lexer cannot read to its end. Evidence: `node --test always-run-legs.test.mjs` 16 pass 0 fail (four new tests, each failing on the old scanner); `just gate orchestrator` EXIT=0 on the fix commit; the real hook reads 38 calls and 0 findings. Not covered: a name built from pieces where no fragment appears, indirection, and calls made outside the hook text; a hidden call naming an untabled leg is caught only by the hook's runtime lookup. A re-review by a session that did not do the work is owed.
-    evidence-fingerprint: sha256:c1bd0358652b34f5
-    evidence-bytes: 63547
-    evidence-entries: 73
+      DELTA 2026-12-14 (status unchanged; CD-always-run third round, read before landing by a seat on another device). An independent read of d6b2091df9a0 by a Codex seat on ethosengine (session 01a26201) found two more holes in `always-run-legs.mjs`: the helper's fill of `skipped` was clear anywhere, and a brace expansion as the first argument shifted the leg name. Both are closed, with a third of the same kind the fixing seat found (the exit-list assignment was clear anywhere, so a variable holding the function name ran an untabled leg unseen): the fill is clear only inside the helper's one definition and once, the status and leg arguments must each be one word, and the exit-list assignment is clear once as its own command. Evidence: five new tests failed on the old code; `node --test always-run-legs.test.mjs` 21 pass 0 fail; the real hook reads 38 calls and 0 findings; `just gate orchestrator` EXIT=0 on the fix bytes. The same seat read the fix at aff5424e54f3 before it landed and approved it by note; its verdict is not a ledger record, because station records from that device are sibling-only today. Not covered: a name assembled from pieces, indirect reads of the exit-list variable, and `eval` or `source` of text that never holds the name. Three rounds each found a new way round a text scan; a table of legs that the hook and the checker both read is the sturdier shape and is not designed.
+    evidence-fingerprint: sha256:5420fe4749c8376f
+    evidence-bytes: 64958
+    evidence-entries: 74
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
