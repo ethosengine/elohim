@@ -344,9 +344,9 @@ impl Supervisor {
         // orphan stays a zombie for the life of the run, because the only thing that would
         // harvest it is a blind `waitpid(-1)` — and a blind wait would consume a SUPERVISED
         // child's status ahead of `reap_with_rusage`, destroying the rusage its witness is
-        // made of. The orphan reaper this gap needs filters by supervised pid, so that it can
-        // harvest what nobody is waiting on and touch nothing that is being witnessed; that
-        // is S1 work.
+        // made of. One class is reaped (BD8): a process the bounding driver read from a leaf
+        // before killing it is reaped at settle by its own pid. Any other orphan (an unbounded
+        // child's, or one that left its leaf) still waits for the filtering reaper, S1 work.
         become_subreaper().map_err(SupervisorError::Subreaper)?;
 
         let incarnation = self.bump_incarnation()?;

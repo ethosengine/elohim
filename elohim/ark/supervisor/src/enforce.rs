@@ -1775,6 +1775,112 @@ struct LeafRecord {
     /// The tier the child's quota requires, if any: a lowering's one reason is the loss that
     /// took the tier below it ([`deciding_cause`]).
     required: Option<EffectiveTier>,
+    /// BD8: the processes ark read from the leaf before it killed the leaf, reaped by their own
+    /// pids at settle ([`reap_killed`]).
+    killed: Vec<KilledPid>,
+}
+
+/// BD8: a process read from a leaf before ark killed it, by its pid and its start time (so a
+/// reused pid is never taken for it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct KilledPid {
+    pid: libc::pid_t,
+    start: u64,
+}
+
+/// A process's state letter, parent pid and start time from `/proc/<pid>/stat`.
+fn proc_stat(pid: libc::pid_t) -> Option<(char, libc::pid_t, u64)> {
+    let text = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name may hold spaces and parentheses: the fields start after the last ") ".
+    let mut fields = text.rsplit_once(") ")?.1.split_whitespace();
+    let state = fields.next()?.chars().next()?;
+    let ppid = fields.next()?.parse().ok()?;
+    // Field 22 of the line is the start time; `fields` began at field 3 and has given two.
+    let start = fields.nth(17)?.parse().ok()?;
+    Some((state, ppid, start))
+}
+
+/// Every pid listed in a leaf and the cgroups below it, except `except` (the supervised child,
+/// which its own reaper waits on), each with its start time; a pid whose `/proc` cannot be read
+/// is gone already and is left out.
+fn read_before_kill(fs: &dyn CgroupFs, leaf: &Path, except: u32) -> Vec<KilledPid> {
+    let mut out = Vec::new();
+    let mut pending = vec![leaf.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        if let Ok(text) = fs.read(&dir.join("cgroup.procs")) {
+            for pid in text
+                .split_whitespace()
+                .filter_map(|p| p.parse::<u32>().ok())
+            {
+                if pid == except {
+                    continue;
+                }
+                let Ok(pid) = libc::pid_t::try_from(pid) else {
+                    continue;
+                };
+                if let Some((_, _, start)) = proc_stat(pid) {
+                    out.push(KilledPid { pid, start });
+                }
+            }
+        }
+        for child in fs.child_dirs(&dir).unwrap_or_default() {
+            pending.push(dir.join(child));
+        }
+    }
+    out
+}
+
+/// BD8: reaps, by its own pid and never by a wait for any child, each process read from a
+/// killed leaf that is now this process's child (a subreaper adopts an orphan of the leaf).
+/// A pid that is not this process's child, or whose start time differs (the pid was reused),
+/// is skipped without a line; one still alive when `bound` runs out is named in one line and
+/// left. `supervised` are the pids their own reapers wait on, never touched here.
+fn reap_killed(name: &str, killed: &[KilledPid], supervised: &[u32], bound: Duration) {
+    // SAFETY: getpid takes nothing and cannot fail.
+    let me = unsafe { libc::getpid() };
+    let deadline = Instant::now() + bound;
+    let mut waiting: Vec<KilledPid> = killed
+        .iter()
+        .copied()
+        .filter(|k| {
+            !supervised
+                .iter()
+                .any(|&s| libc::pid_t::try_from(s) == Ok(k.pid))
+        })
+        .collect();
+    loop {
+        waiting.retain(|k| {
+            let Some((_, ppid, start)) = proc_stat(k.pid) else {
+                // Gone: reaped already, by this process or by another parent.
+                return false;
+            };
+            if ppid != me || start != k.start {
+                // Not this process's child (yet, or at all), or not the process read: skipped.
+                return ppid != me && start == k.start && Instant::now() < deadline;
+            }
+            let mut status = 0;
+            // SAFETY: a wait for this one pid, which is this process's child with the start time
+            // read from the leaf; WNOHANG never blocks.
+            let reaped = unsafe { libc::waitpid(k.pid, &mut status, libc::WNOHANG) };
+            reaped != k.pid
+        });
+        if waiting.is_empty() || Instant::now() >= deadline {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    for k in waiting {
+        // Only a process that is still this process's child is named: one that never became it
+        // is not ark's to report.
+        if proc_stat(k.pid).is_some_and(|(_, ppid, start)| ppid == me && start == k.start) {
+            say(&format!(
+                "ark: pid {} from the leaf of {name} was not dead {}s after the leaf was killed; \
+                 it is left, unreaped",
+                k.pid,
+                bound.as_secs()
+            ));
+        }
+    }
 }
 
 /// Starts children like [`NativeDriver`] and bounds those that declare a bound.
@@ -2352,6 +2458,7 @@ impl Driver for BoundingDriver {
                 reapplied: Vec::new(),
                 contested: Vec::new(),
                 unknown_looks: 0,
+                killed: Vec::new(),
                 required: spec
                     .quota
                     .as_ref()
@@ -2386,6 +2493,15 @@ impl Driver for BoundingDriver {
         if signal == libc::SIGKILL {
             if let Some(leaf) = leaf {
                 let fs = Arc::clone(&lock(&self.enclosure).fs);
+                // BD8: what the leaf holds is read before the kill, to be reaped at settle.
+                let killed = read_before_kill(&*fs, Path::new(&leaf), pid);
+                if let Some(record) = lock(&self.running).get_mut(&pid) {
+                    for k in killed {
+                        if !record.killed.contains(&k) {
+                            record.killed.push(k);
+                        }
+                    }
+                }
                 // The leaf takes every process still in it. A failed write is not the end of
                 // the kill: the group and the child are killed below either way.
                 let _ = fs.write(&Path::new(&leaf).join("cgroup.kill"), "1");
@@ -2603,8 +2719,19 @@ impl Driver for BoundingDriver {
         // nested ark does), goes with it. "Anything left" is the leaf's `populated`, which
         // covers descendants; the count is of every process in the subtree.
         let remained = subtree_procs(&*fs, Path::new(&leaf));
+        let mut killed = record.killed.clone();
         if remained > 0 || populated(&*fs, Path::new(&leaf)).is_some_and(|count| count > 0) {
+            // BD8: read before the kill, as at a SIGKILL.
+            for k in read_before_kill(&*fs, Path::new(&leaf), pid) {
+                if !killed.contains(&k) {
+                    killed.push(k);
+                }
+            }
             let _ = fs.write(&Path::new(&leaf).join("cgroup.kill"), "1");
+        }
+        if !killed.is_empty() {
+            let supervised: Vec<u32> = lock(&self.running).keys().copied().collect();
+            reap_killed(&record.name, &killed, &supervised, LEAF_DRAIN);
         }
         let after = Self::events(&*fs, &leaf);
         let (class, mut breach) = classify_exit(
@@ -4048,6 +4175,111 @@ mod tests {
         );
         fs::write(leaf_of(&dir, data.path(), 0).join("cgroup.procs"), "").unwrap();
         driver.settle(started.pid, class);
+    }
+
+    /// BD8: starts a bounded child whose helper leaves the child's process group (a new
+    /// session) and holds on; returns the driver, the child's pid, the helper's pid and the leaf.
+    /// The helper is listed in the fixture leaf, as the kernel lists a forked process, and pid 1
+    /// beside it: a process ark did not start and never reaps.
+    fn a_child_with_a_helper_in_its_own_session(
+        dir: &tempfile::TempDir,
+        data: &Path,
+    ) -> (BoundingDriver, u32, libc::pid_t, PathBuf) {
+        crate::reaper::become_subreaper().unwrap();
+        let driver = BoundingDriver::with(established(dir, data), None, quiet_chain());
+        let marker = data.join("helper.pid");
+        let mut child = spec(Some(ProcessQuota {
+            pids_max: Some(16),
+            ..ProcessQuota::default()
+        }));
+        child.argv = vec![
+            "{artifact}".into(),
+            "-c".into(),
+            format!(
+                "setsid sleep 30 & echo $! > '{m}.partial' && mv '{m}.partial' '{m}'; exec sleep 30",
+                m = marker.display(),
+            ),
+        ];
+        let started = driver.start(&child, &berth(data)).unwrap();
+        let helper = wait_for_pid(&marker);
+        let leaf = leaf_of(dir, data, 0);
+        fs::write(
+            leaf.join("cgroup.procs"),
+            format!("{}\n{helper}\n1\n", started.pid),
+        )
+        .unwrap();
+        (driver, started.pid, helper, leaf)
+    }
+
+    fn zombie_or_alive(pid: libc::pid_t) -> bool {
+        // SAFETY: signal 0 only checks existence; a zombie still exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    /// BD8: when ark kills a leaf, the processes it read from the leaf before the kill and that
+    /// became its children are reaped by their own pids; nothing it did not start is waited on
+    /// or named, and no zombie child of ark remains.
+    #[test]
+    fn a_killed_leaf_leaves_no_zombie_of_its_helper() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let (driver, pid, helper, _leaf) =
+            a_child_with_a_helper_in_its_own_session(&dir, data.path());
+        crate::driver::keep_said();
+        driver.signal(pid, libc::SIGKILL).unwrap();
+        // The fixture's `cgroup.kill` only empties the file; the kernel's would kill the helper
+        // too, which left the child's group and session and so outlives the group kill.
+        // SAFETY: plain integers; this test's own grandchild.
+        unsafe { libc::kill(helper, libc::SIGKILL) };
+        let (class, _) = crate::reaper::reap_with_rusage(pid).unwrap();
+        // The helper is now this process's (the subreaper's) child: a zombie until reaped.
+        driver.settle(pid, class);
+        let left = zombie_or_alive(helper);
+        if left {
+            // SAFETY: the test's own child, by pid; never left behind.
+            unsafe { libc::waitpid(helper, std::ptr::null_mut(), 0) };
+        }
+        assert!(
+            !left,
+            "the helper killed with the leaf is left a zombie of ark"
+        );
+        let said = crate::driver::said();
+        assert!(
+            !said
+                .iter()
+                .any(|line| line.contains("pid 1 ") || line.contains("pid 1,")),
+            "a process ark did not start is skipped without a line: {said:?}"
+        );
+    }
+
+    /// BD8: a process read from the leaf that does not die within the settle bound is named in a
+    /// line and left running; it is never waited on past the bound.
+    #[test]
+    fn a_helper_that_outlives_the_bound_is_named_and_left() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let (driver, pid, helper, _leaf) =
+            a_child_with_a_helper_in_its_own_session(&dir, data.path());
+        crate::driver::keep_said();
+        driver.signal(pid, libc::SIGKILL).unwrap();
+        let (class, _) = crate::reaper::reap_with_rusage(pid).unwrap();
+        let begun = Instant::now();
+        driver.settle(pid, class);
+        let waited = begun.elapsed();
+        let alive = zombie_or_alive(helper);
+        // SAFETY: the test's own child, by pid; never left behind.
+        unsafe {
+            libc::kill(helper, libc::SIGKILL);
+            libc::waitpid(helper, std::ptr::null_mut(), 0);
+        }
+        assert!(alive, "the helper outlived the kill and is left running");
+        assert!(waited < LEAF_DRAIN + Duration::from_secs(3), "{waited:?}");
+        let said = crate::driver::said();
+        assert!(
+            said.iter()
+                .any(|line| line.contains(&format!("pid {helper}")) && line.contains("left")),
+            "{said:?}"
+        );
     }
 
     const PGID_VAR: &str = "ARK_TEST_JOIN_PGID";

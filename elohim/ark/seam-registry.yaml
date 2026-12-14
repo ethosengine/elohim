@@ -1096,7 +1096,11 @@ decisionPoints:
     the tick ends with one line and a request its thread never took is withdrawn, so no request outlives the tick
     that posted it. BC4 - a child with a leaf is stopped whole: at its death the driver kills what remains with
     the leaf's own cgroup.kill (never a walk of pids) and removes the leaf before the death is visible to the
-    pressure step; the record says Emptied, Left or Absent.
+    pressure step; the record says Emptied, Left or Absent. BD8 - the pids a leaf lists (except the supervised
+    child) are read, with their start times, before each kill of that leaf (a SIGKILL, or the kill at settle);
+    after the child is reaped, each that is now ark's child (an orphan the subreaper adopted) with the same start
+    time is reaped by its own pid with WNOHANG, never by a wait for any child; any other pid is skipped without
+    a line; one still alive after LEAF_DRAIN (2 s) is named in one line and left.
   concernIds:
   - id: C1
     status: n-a
@@ -1123,6 +1127,12 @@ decisionPoints:
     kind: integration
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_shed_whose_leaf_is_left_says_so_and_sheds_nothing_more_that_tick
+    kind: integration
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_killed_leaf_leaves_no_zombie_of_its_helper
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_helper_that_outlives_the_bound_is_named_and_left
     kind: integration
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: unknown_pressure_is_said_on_each_change_and_sheds_nothing
