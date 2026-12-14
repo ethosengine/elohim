@@ -476,6 +476,15 @@ const DNA_ENUMS = 'elohim/sdk/schemas/v1/enums';
 const DNA_RUST = 'elohim/holochain/dna/elohim/zomes/content_store_integrity/src/';
 const DNA_DOMAINS = ['imagodei', 'lamad', 'infrastructure', 'mishpat'];
 const AUDITED_NODE_LINES = new Map([REACH_PROGRAM, DNA_PROGRAM].map(path => ['node ' + path, path]));
+// This binds only the launcher. The suite constructs its test argv from the list at runtime.
+// Keep it out of AUDITED_NODE_LINES until the complete dispatch and lookups are covered.
+const NAMED_SUITE = {
+  path: 'genesis/orchestrator/suite-run.mjs',
+  binding: {
+    file: 'genesis/orchestrator/justfile', recipe: 'gate', line: 'node suite-run.mjs named',
+    manifest: 'genesis/orchestrator/build-manifest.json', project: 'orchestrator', kind: 'just', dir: 'genesis/orchestrator',
+  },
+};
 // H3: a recipe line that runs one repository script under a declared contract
 // (gate-bootstrap-inventory.json `recipes`). It binds only in the recipe the contract names; the
 // script's bytes, everything it runs and how each is resolved are checked against the contract.
@@ -621,7 +630,8 @@ function namedPackageScripts(lines, justDir) {
   return found;
 }
 
-function memberPrograms(dump, reached, justDir) {
+function memberPrograms(dump, reached, file) {
+  const justDir = dirname(file);
   const paths = new Set();
   const packages = [];
   const bindings = new Set();
@@ -673,6 +683,14 @@ function memberPrograms(dump, reached, justDir) {
     if (member.shebang || member.attributes?.length) unresolved.add(name);
     // In a script body or heredoc a command-shaped line can be data for another program.
     const plainShell = !member.shebang && !member.attributes?.length && !dump.settings?.shell && !text.includes('<<');
+    if (file === NAMED_SUITE.binding.file && name === NAMED_SUITE.binding.recipe && reached.size === 1 &&
+        plainShell && !customSetting && !member.parameters?.length && !member.dependencies?.length &&
+        member.body.length === 1 && member.body[0].length === 1 && member.body[0][0] === NAMED_SUITE.binding.line) {
+      bindings.add(NAMED_SUITE.path);
+      for (const path of ['suite-run.mjs', 'suite-reads.json', 'suite-skips.mjs']) paths.add(path);
+      unresolved.add('gate: named suite dispatch remains unaudited');
+      continue;
+    }
     // An audited dispatcher only applies to a whole line in the ordinary shell,
     // from the same cwd and with the exact argv. Quoted/displayed or wrapped commands do not bind.
     if (plainShell && lines.some(line => !closedShellLine(line, reached, name))) unresolved.add(`${name}: unsupported shell syntax`);
@@ -794,7 +812,7 @@ export function closureOfDump(dump, text, recipe, { justVersion = null, mentions
   }));
   const parts = Object.fromEntries(Object.keys(global).sort().map(key => [key, sha(json(global[key]))]));
   // `justVersion` is the raw `just --version` line, for messages only; the digest keys on its hash.
-  const programs = memberPrograms(dump, reached, dirname(file));
+  const programs = memberPrograms(dump, reached, file);
   // Not part of the digest (the unexports are, in G); read by the nested-Just lookup check.
   if ((dump.unexports || []).includes('PATH')) programs.unexportsPath = true;
   return { digest: sha(json({ v: 1, global: parts, members })), members, global: parts, justVersion, programs };
@@ -1252,11 +1270,14 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
         unresolved.add('recipe contract runs an unreviewed program: ' + path);
       }
     };
-    const bound = closure.programs.bindings.filter(path => Object.hasOwn(CONTRACTS, path));
-    for (const path of bound) {
-      walk(path);
-      paths.add(CONTRACTS[path].binding.manifest);
-      reviewed.set(CONTRACTS[path].binding.manifest, 'binding');
+    const contracts = [];
+    for (const path of closure.programs.bindings) {
+      if (path !== NAMED_SUITE.path && !Object.hasOwn(CONTRACTS, path)) continue;
+      const contract = path === NAMED_SUITE.path ? NAMED_SUITE : CONTRACTS[path];
+      if (contract !== NAMED_SUITE) walk(path);
+      contracts.push(contract);
+      paths.add(contract.binding.manifest);
+      reviewed.set(contract.binding.manifest, 'binding');
     }
     const launchEnv = options.env || process.env;
     for (const name of [...refusedEnv].sort()) {
@@ -1336,8 +1357,8 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       }
       if (kind === 'contract') for (const row of contractTextRows(path, pin, text)) unresolved.add(row);
     }
-    for (const path of bound) {
-      const why = contractBindingRow(CONTRACTS[path], { sources, recipe, file, project: options.project });
+    for (const contract of contracts) {
+      const why = contractBindingRow(contract, { sources, recipe, file, project: options.project });
       if (why) unresolved.add(why);
     }
     const described = path => {

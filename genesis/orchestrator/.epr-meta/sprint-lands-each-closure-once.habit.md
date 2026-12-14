@@ -267,3 +267,5 @@ DELTA 2026-12-13 (F3b-exec-root, elohim-storage). The watcher fixture refused th
 DELTA 2026-12-14 (F3b-exec-root, Doorway). The original clippy recipe left Node unresolved. The bound driver passed source-only admission and refused edits to the driver, dispatch, flags and Cargo lookup. Its trace matches the standalone gate, including schema_contract after a forced library test failure. Grant policy is unchanged.
 
 DELTA 2026-12-14 (F3b-exec-root, suite imports). The tree recipe reaches suite-run through pnpm and missed hc-shell-fixture.mjs. The X1 import walk caught the omission. Both halves now flag a simulated fixture edit and leave unrelated Markdown alone. Neither suite has a complete execution inventory yet.
+
+DELTA 2026-12-14 (F3b-exec-root, named suite). The exact named command now identifies the suite list and skip reporter alongside its runner and checks the manifest binding. The fixture isolated edits to both inputs and rejected alternate launches. Dynamic test dispatch remains unaudited, so the inventory still returns no digest.

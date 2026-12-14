@@ -712,6 +712,48 @@ test('X1 binds pnpm directories only at a launcher and keeps known programs of o
   assert.deepEqual(siblingGovernanceChange({ root: repo, project }).paths, [helper]);
 });
 
+test('F3b binds only the named orchestrator launch and keeps its dynamic suite unresolved', { skip }, t => {
+  const dir = 'genesis/orchestrator';
+  const file = dir + '/justfile';
+  const manifest = dir + '/build-manifest.json';
+  const list = dir + '/suite-reads.json';
+  const reporter = dir + '/suite-skips.mjs';
+  const project = { name: 'orchestrator', dir, run: { kind: 'just', recipe: 'gate' } };
+  const launch = 'node suite-run.mjs named';
+  const gate = 'gate:\n    ' + launch + '\n';
+  const config = run => JSON.stringify({ gate: { projects: { orchestrator: { dir, run } } } });
+  const { repo, base } = fixtureRepo(t, BASE, { extra: {
+    [file]: gate, [manifest]: config(project.run), [dir + '/suite-run.mjs']: '// runner\n',
+    [list]: '{}', [reporter]: '// reporter\n', 'other/justfile': gate,
+  } });
+  const read = (commit, extra = {}) => {
+    const inventory = recipeProgramInventoryAt(repo, commit, 'gate', { env, project, file, ...extra });
+    assert.equal(inventory.digest, null, 'the suite still dispatches unaudited programs');
+    return inventory;
+  };
+  const bound = read(base);
+  assert.deepEqual(bound.paths, [manifest, list, dir + '/suite-run.mjs', reporter]);
+  assert.ok(bound.unresolved.includes('gate: named suite dispatch remains unaudited'));
+  assert.ok(!bound.unresolved.includes('gate: unresolved command node'));
+  for (const path of [list, reporter]) {
+    const changed = commitFiles(repo, { [path]: 'changed\n' }, path);
+    const input = inventory => inventory.inputs.find(([file]) => file === path);
+    assert.notDeepEqual(input(read(changed)), input(bound), path);
+  }
+  assert.ok(!read(base, { file: 'other/justfile' }).paths.includes('other/suite-reads.json'));
+  assert.ok(read(base, { project: { ...project, name: 'other' } }).unresolved.some(s => s.includes('outside its binding')));
+  const moved = commitFiles(repo, { [manifest]: config({ kind: 'root-just', recipe: 'gate' }) }, 'other dispatch');
+  assert.ok(read(moved).unresolved.some(s => s.includes('outside its binding')));
+  const display = commitFiles(repo, { [file]: 'gate:\n    echo ' + launch + '\n' }, 'display only');
+  const echo = recipeProgramInventoryAt(repo, display, 'gate', { env, project, file });
+  assert.deepEqual(echo.paths, [], 'a literal echo runs no suite');
+  for (const body of ['node suite-run.mjs tree', launch + ' extra', 'env ' + launch,
+    launch + ' && true', launch + '\n    echo again', 'node suite-run.mjs "$SIDE"']) {
+    const changed = commitFiles(repo, { [file]: 'gate:\n    ' + body + '\n', [manifest]: config(project.run) }, body);
+    assert.ok(!read(changed).paths.includes(list), body);
+  }
+});
+
 test('X1 binds the GroovyMain script operand to the gate that runs it', { skip }, t => {
   const dir = 'genesis/orchestrator';
   const file = `${dir}/justfile`;
