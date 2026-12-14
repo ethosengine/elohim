@@ -1117,4 +1117,11 @@ decisionPoints:
     kind: integration
   gapNote: Recorded, not built. A shed child with no leaf (the native driver, or a child that declares no bound)
     is stopped by signals to its pid and its process group only, so a descendant that left the group may outlive
-    it; its record says leaf absent.
+    it; its record says leaf absent. A crash of ark between a child taking the request (its record on the
+    passport) and its signal being sent is recorded as a shed though no signal went. A shed closes a crash-loop
+    incident already open for that child as stopped. A request for a pid that died could be taken by a later
+    spawn that reuses the pid number (the death check clears it and the tick withdraws it, so only a reuse
+    within that window remains). The systemd hybrid layout (cgroup v1 controllers with a v2 unified tree) gives
+    unknown pressure, so nothing is shed there. A descendant killed with a shed child's leaf is re-parented to
+    ark, a subreaper that reaps only the pids it spawned, and stays a zombie (no memory, outside the removed
+    leaf) until ark exits.
