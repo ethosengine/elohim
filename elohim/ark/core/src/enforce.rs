@@ -524,9 +524,6 @@ pub enum NoLeaf {
     LeafGone,
     /// The child was seen outside its leaf while it ran.
     LeftLeaf,
-    /// The berth's private ledger of the leaves it makes could not be written, so no leaf was
-    /// made: a leaf ark cannot later prove is this berth's is one it would never remove.
-    LedgerRefused,
     /// A reason this reader does not know (written by a newer ark). Read, never written: a
     /// record from a newer ark stays readable instead of failing whole.
     #[serde(other)]
@@ -1357,6 +1354,10 @@ mod tests {
         assert_eq!(no_leaf, NoLeaf::Unknown);
         let known: NoLeaf = serde_json::from_str(r#"{"kind":"shared"}"#).unwrap();
         assert_eq!(known, NoLeaf::Shared);
+        // A value this ark once wrote and no longer has (the ledger never refuses a leaf now)
+        // reads the same way.
+        let removed: NoLeaf = serde_json::from_str(r#"{"kind":"ledger_refused"}"#).unwrap();
+        assert_eq!(removed, NoLeaf::Unknown);
 
         let record = r#"{
             "tier": "none",

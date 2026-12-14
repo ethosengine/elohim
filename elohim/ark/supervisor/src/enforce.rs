@@ -209,8 +209,10 @@
 //! removes and counts the leaves a dead ark of the same berth left (see "The berth's lock").
 //! Every leaf ark makes is first written to the berth's private ledger
 //! (`<data_root>/ark/enclosure/leaves`, beside the lock: 0600, owned by this user, never
-//! followed through a symlink); a ledger that cannot be written refuses the leaf
-//! ([`NoLeaf::LedgerRefused`]). The ledger is opened relative to the enclosure directory the lock
+//! followed through a symlink). A ledger that cannot be written does not refuse the leaf: the
+//! child is bounded at its tier, and ark says once that if it dies its leaves will be reported and
+//! left, never removed. Past 64 lines an append compacts the ledger to the leaves that still
+//! exist. The ledger is opened relative to the enclosure directory the lock
 //! was taken in, held open for the lock's life, and that directory must be 0700. When ark starts
 //! in a different cgroup from the dead ark's (told by device and inode, never by string), it kills
 //! and removes the dead ark's leaves in that old scope only when the lock, the enclosure path still
@@ -528,6 +530,8 @@ pub struct Enclosure {
     ledger_dropped: u32,
     /// The berth's private ledger of the leaves it makes; `None` without the berth's lock.
     ledger: Option<Ledger>,
+    /// Whether this ark has said its ledger could not be written: said once per incarnation.
+    ledger_unwritable_said: std::sync::atomic::AtomicBool,
     /// The uid an old scope and its leaves must be owned by before ark touches them.
     owner_uid: u32,
     // Held for the enclosure's life: no second ark of this berth establishes beside it.
@@ -565,6 +569,8 @@ struct Ledger {
 
 impl Ledger {
     const FILE: &'static std::ffi::CStr = c"leaves";
+    /// The line count past which an append compacts the ledger to the leaves that still exist.
+    const COMPACT_AT: usize = 64;
     /// The rewrite's temporary file, renamed over [`Self::FILE`].
     const TEMP: &'static std::ffi::CStr = c"leaves.new";
 
@@ -663,7 +669,20 @@ impl Ledger {
             })?;
         let mut file = self.open(libc::O_WRONLY | libc::O_APPEND | libc::O_CREAT)?;
         file.write_all(format!("{line}\n").as_bytes())?;
-        file.sync_data()
+        file.sync_data()?;
+        drop(file);
+        // Bounded growth: past the stated count, keep only the leaves that still exist and the
+        // one just written (made after this line). A compaction that fails leaves the appended
+        // ledger as it is.
+        let listed = self.read()?;
+        if listed.len() > Self::COMPACT_AT {
+            let kept: Vec<PathBuf> = listed
+                .into_iter()
+                .filter(|entry| entry == leaf || fs::symlink_metadata(entry).is_ok())
+                .collect();
+            let _ = self.rewrite(&kept);
+        }
+        Ok(())
     }
 
     fn read(&self) -> io::Result<Vec<PathBuf>> {
@@ -918,6 +937,7 @@ impl Enclosure {
             unlisted_left: 0,
             ledger_dropped: 0,
             ledger: None,
+            ledger_unwritable_said: std::sync::atomic::AtomicBool::new(false),
             // SAFETY: geteuid has no preconditions.
             owner_uid: unsafe { libc::geteuid() },
             _lock: None,
@@ -959,6 +979,7 @@ impl Enclosure {
             stale_removed: 0,
             unlisted_left: 0,
             ledger_dropped: 0,
+            ledger_unwritable_said: std::sync::atomic::AtomicBool::new(false),
             // The ledger lives in the directory the lock was taken in, held open: never resolved
             // by its path again.
             ledger: if proven {
@@ -1044,7 +1065,7 @@ impl Enclosure {
         let leaf = Path::new(&supervisor);
         let made = !children.contains(&supervisor);
         if made {
-            self.ledger_before_mkdir(&supervisor)?;
+            self.ledger_before_mkdir(&supervisor);
             self.fs.mkdir(leaf).map_err(|_| NoLeaf::SelfMoveFailed)?;
         }
         let wrote = self
@@ -1163,16 +1184,22 @@ impl Enclosure {
     /// a leaf the ledger lists, so a later ark of this berth can prove it is this berth's. A
     /// filesystem that cannot say where it is ledgers nothing; a ledger that cannot be written
     /// refuses the leaf.
-    fn ledger_before_mkdir(&self, name: &str) -> Result<(), NoLeaf> {
+    fn ledger_before_mkdir(&self, name: &str) {
         let (Some(ledger), Some(root)) = (&self.ledger, self.fs.root()) else {
-            return Ok(());
+            return;
         };
-        ledger.append(&root.join(name)).map_err(|error| {
-            say(&format!(
-                "ark: the berth's leaf ledger could not be written ({error}); no leaf is made"
-            ));
-            NoLeaf::LedgerRefused
-        })
+        if let Err(error) = ledger.append(&root.join(name)) {
+            if !self
+                .ledger_unwritable_said
+                .swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                say(&format!(
+                    "ark: the berth's leaf ledger could not be written ({error}); leaves are still \
+                     made and bound, but if this ark dies the next one can prove none of them this \
+                     berth's: they will be reported and left, never removed"
+                ));
+            }
+        }
     }
 
     /// Leaves a dead ark of this berth made in another scope (an earlier incarnation run in a
@@ -1781,13 +1808,12 @@ impl BoundingDriver {
             leaf_component(&spec.name),
             self.seq.fetch_add(1, Ordering::SeqCst)
         );
-        let ledgered = enclosure.ledger_before_mkdir(&name);
-        if let Err(why) = ledgered.and_then(|()| {
-            enclosure
-                .fs
-                .mkdir(Path::new(&name))
-                .map_err(|_| NoLeaf::LeafCreateFailed)
-        }) {
+        enclosure.ledger_before_mkdir(&name);
+        if let Err(why) = enclosure
+            .fs
+            .mkdir(Path::new(&name))
+            .map_err(|_| NoLeaf::LeafCreateFailed)
+        {
             for resource in bound.resources() {
                 refused.insert(resource, why);
             }
@@ -5357,5 +5383,86 @@ mod tests {
             .filter(|name| name != "enclosure.lock")
             .collect();
         assert_eq!(names, vec!["leaves".to_string()]);
+    }
+
+    /// BB4: a ledger that cannot be written does not refuse the leaf. The child is bounded at its
+    /// tier (one line, the first time this ark meets it), and after this ark dies the next one
+    /// reports the unlisted leaf and leaves it.
+    #[test]
+    fn an_unwritable_ledger_still_bounds_the_child_and_a_later_ark_leaves_its_leaf() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain())
+            .with_swap_total(None);
+        // The ledger becomes unwritable (a directory in its place: refused for any uid).
+        let ledger = data.path().join("ark/enclosure/leaves");
+        let saved = data.path().join("ark/enclosure/leaves.saved");
+        fs::rename(&ledger, &saved).unwrap();
+        fs::create_dir(&ledger).unwrap();
+        let quota = ProcessQuota {
+            require_tier: Some(EffectiveTier::Enforced),
+            ..memory_and_pids()
+        };
+        let mut pids = Vec::new();
+        for _ in 0..2 {
+            let started = driver
+                .start(&spec(Some(quota.clone())), &berth(data.path()))
+                .expect("a child requiring Enforced starts at Enforced without the ledger");
+            let enforcement = started.enforcement.clone().unwrap();
+            assert_eq!(enforcement.tier, EffectiveTier::Enforced);
+            assert_eq!(enforcement.no_leaf, None);
+            pids.push(started.pid);
+        }
+        let said: Vec<String> = crate::driver::said_here()
+            .into_iter()
+            .filter(|line| line.contains("leaf ledger could not be written"))
+            .collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("reported and left"), "{}", said[0]);
+        for pid in pids {
+            let _ = crate::reaper::reap_with_rusage(pid);
+        }
+        let child_leaf = leaf_of(&dir, data.path(), 0);
+        // ark is "killed": its lock is released, nothing of its enclosure is released.
+        drop(driver.enclosure.lock().unwrap()._lock.take());
+        std::mem::forget(driver);
+        fs::remove_dir(&ledger).unwrap();
+        fs::rename(&saved, &ledger).unwrap();
+        // The next ark of the berth starts in another scope.
+        let next = own(&format!("{}\n", std::process::id()));
+        let enclosure = established(&next, data.path());
+        assert_eq!(enclosure.not_delegated(), None);
+        assert!(child_leaf.is_dir(), "the unlisted leaf is left");
+        assert_eq!(
+            enclosure.unlisted_left, 2,
+            "both unlisted child leaves reported"
+        );
+        assert!(crate::driver::said_here()
+            .iter()
+            .any(|line| { line.contains("its ledger does not list it; it is left") }));
+    }
+
+    /// BB4: the ledger's growth is bounded. Past [`Ledger::COMPACT_AT`] lines an append keeps only
+    /// the leaves that still exist, and the one just written (its leaf is made after it).
+    #[test]
+    fn the_ledger_compacts_past_its_stated_count() {
+        let data = tempfile::tempdir().unwrap();
+        drop(berth_lock(data.path()));
+        let ledger = Ledger::of(data.path());
+        let scope = tempfile::tempdir().unwrap();
+        let alive = scope.path().join("ark-x-alive");
+        fs::create_dir(&alive).unwrap();
+        ledger.append(&alive).unwrap();
+        for n in 0..100 {
+            ledger
+                .append(&scope.path().join(format!("ark-x-gone-{n}")))
+                .unwrap();
+        }
+        let last = scope.path().join("ark-x-last");
+        ledger.append(&last).unwrap();
+        let lines = ledger.read().unwrap();
+        assert!(lines.len() <= 64, "{} lines", lines.len());
+        assert!(lines.contains(&alive), "a leaf that exists stays listed");
+        assert!(lines.contains(&last), "the leaf just written stays listed");
     }
 }
