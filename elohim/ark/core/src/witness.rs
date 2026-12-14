@@ -389,6 +389,7 @@ mod tests {
         // A shed witness is a new address, and round-trips through dag-cbor.
         let mut shed = witness.clone();
         shed.shed = Some(crate::shed::ShedRecord {
+            incomplete: None,
             band: crate::shed::Band::High,
             rung: 0,
             committed_bytes: 420 << 20,

@@ -1713,6 +1713,7 @@ impl Driver for PressureDriver {
         if let Some(scripted) = self.script.lock().unwrap().pop_front() {
             return match scripted {
                 Some(committed_bytes) => Pressure::Known {
+                    incomplete: false,
                     committed_bytes,
                     limit_bytes,
                     holder: LimitHolder::ServiceManager,
@@ -1743,6 +1744,7 @@ impl Driver for PressureDriver {
                 }
             }
             return Pressure::Known {
+                incomplete: false,
                 committed_bytes: limit_bytes * 9 / 10,
                 limit_bytes,
                 holder: LimitHolder::ServiceManager,
@@ -1756,6 +1758,7 @@ impl Driver for PressureDriver {
             .map(|name| self.weights.get(name.as_str()).copied().unwrap_or(0))
             .sum();
         Pressure::Known {
+            incomplete: false,
             committed_bytes,
             limit_bytes,
             holder: LimitHolder::ServiceManager,

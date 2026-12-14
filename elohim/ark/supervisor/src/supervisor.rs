@@ -1834,6 +1834,7 @@ struct PressureLines {
     /// BC7: why pressure is unknown now, when it is; said on each change into unknown.
     unknown: Option<PressureUnknown>,
     band: Option<Band>,
+    incomplete: Option<bool>,
 }
 
 impl PressureStep {
@@ -1859,7 +1860,7 @@ impl PressureStep {
         let mut shed_this_tick = 0;
         while !self.stopping() {
             let reading = self.driver.memory_pressure();
-            let (band, committed_bytes, limit_bytes, holder) =
+            let (band, committed_bytes, limit_bytes, holder, incomplete) =
                 match (band_of(&self.bands, &reading), reading) {
                     (
                         Some(band),
@@ -1867,8 +1868,9 @@ impl PressureStep {
                             committed_bytes,
                             limit_bytes,
                             holder,
+                            incomplete,
                         },
-                    ) => (band, committed_bytes, limit_bytes, holder),
+                    ) => (band, committed_bytes, limit_bytes, holder, incomplete),
                     (_, Pressure::Unknown(why)) => {
                         lines.hold.reset();
                         if lines.unknown != Some(why) {
@@ -1887,9 +1889,15 @@ impl PressureStep {
                      of {limit_bytes} bytes committed"
                 ));
             }
-            if lines.band != Some(band) {
+            let visibility = if incomplete {
+                "a tighter limit may be hidden"
+            } else {
+                "complete chain"
+            };
+            if lines.band != Some(band) || lines.incomplete != Some(incomplete) {
+                lines.incomplete = Some(incomplete);
                 say(&format!(
-                    "ark: memory band {band:?}: {committed_bytes} of {limit_bytes} bytes committed, limit held by {holder:?}"
+                    "ark: memory band {band:?}: {committed_bytes} of {limit_bytes} bytes committed, limit held by {holder:?}, {visibility}"
                 ));
                 lines.band = Some(band);
             }
@@ -1924,6 +1932,7 @@ impl PressureStep {
                 return;
             };
             let record = ShedRecord {
+                incomplete: Some(incomplete),
                 band,
                 rung: next.rung,
                 committed_bytes,
@@ -1944,7 +1953,7 @@ impl PressureStep {
                 });
             }
             say(&format!(
-                "ark: asked {} (pid {}) to shed (rung {}) at {band:?}, held on readings of {figures} bytes committed, limit held by {holder:?}",
+                "ark: asked {} (pid {}) to shed (rung {}) at {band:?}, held on readings of {figures} bytes committed, limit held by {holder:?}, {visibility}",
                 next.name, next.pid, next.rung
             ));
             // BC5: only a death seen (and an empty leaf) lets the re-measure count as the next

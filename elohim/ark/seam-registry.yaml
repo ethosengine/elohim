@@ -1024,10 +1024,13 @@ decisionPoints:
   concernIds:
   - id: C4
     status: answered
-    justification: Missing keys, an unreadable or incomplete chain, or no governing memory limit read as None.
+    justification: A finite boundary uses its own stat even with hidden ancestors. Machine usage requires the whole root.
   contractTests:
   - path: elohim/ark/core/src/shed.rs
     testName: committed_is_anon_kernel_shmem_unevictable_and_a_stat_without_them_is_unknown
+    kind: unit
+  - path: elohim/eprfs/device-runtime/src/limits.rs
+    testName: pressure_pairs_usage_with_the_visible_limit_on_five_hosts
     kind: unit
   - path: elohim/eprfs/device-runtime/src/limits.rs
     testName: committed_is_read_beside_the_working_set_at_the_governing_level

@@ -136,20 +136,12 @@ pub fn sense_use(chain: &LimitChain) -> Usage {
 /// At a boundary the level's own `memory.stat`: the limit and the use are two files of one
 /// directory. On a machine-governed host the root cgroup's `memory.stat` at the cgroup2 mount
 /// (`/sys/fs/cgroup`), which counts every process on the machine only when that mount is the
-/// host's whole tree. That is what a complete chain says: the fold marks memory
-/// [`incomplete`](ark_core::limits::Governed::incomplete) when the visible root is a namespace
-/// root or a subtree mount (its ancestors are hidden, and its `memory.stat` is the namespace's
-/// own), when membership could not be read, when memory sits on a v1 controller, or when any
-/// level could not be read. So at machine level an incomplete chain is unknown here, and the
-/// pressure built on it is unknown too (`ark_core::shed::PressureUnknown::HiddenLimit`).
-///
-/// `None` (unknown) when no level governs memory, the machine-level chain is incomplete, the
-/// stat is unreadable, or it lacks any of the four: never `memory.current` and never a meminfo
-/// figure in its place.
+/// host's whole tree. A guest kernel can see its own whole tree. A subtree cannot
+/// account for the machine, even if its stat is readable.
 pub fn sense_committed_with(probe: &Probe<'_>, chain: &LimitChain) -> Option<u64> {
     let memory = chain.governing.memory?;
     let stat = match memory.at {
-        Level::Machine if memory.incomplete => return None,
+        Level::Machine if ark_core::shed::machine_usage_hidden(&memory) => return None,
         Level::Machine => probe.root.join("sys/fs/cgroup/memory.stat"),
         Level::Boundary(index) => chain.boundaries.get(index)?.source.join("memory.stat"),
     };
@@ -1002,6 +994,7 @@ mod tests {
                 committed_bytes: 1234,
                 limit_bytes: 512 * 1024 * 1024,
                 holder: ark_core::shed::LimitHolder::from(memory.enforcer),
+                incomplete: false,
             }
         );
     }
@@ -1023,5 +1016,50 @@ mod tests {
                 .cpu_millis
                 .is_none_or(|cpu| cpu.unseen.machine));
         }
+    }
+
+    #[test]
+    fn pressure_pairs_usage_with_the_visible_limit_on_five_hosts() {
+        let mut known = Vec::new();
+        for (label, guest, namespace, finite) in [
+            ("scope", false, false, true),
+            ("finite namespace", false, true, true),
+            ("unlimited namespace", false, true, false),
+            ("guest", true, false, false),
+            ("guest scope", true, false, true),
+        ] {
+            let leaf = if namespace || !finite {
+                ""
+            } else {
+                "/run-test.scope"
+            };
+            let flags = if guest { "fpu hypervisor" } else { "fpu" };
+            let tree = Tree::new(
+                65536,
+                2,
+                flags,
+                &format!("0::/{name}\n", name = leaf.trim_start_matches('/')),
+            );
+            tree.level("", &[UNLIMITED[0]]);
+            tree.write("proc/self/mountinfo", WHOLE);
+            if finite || namespace {
+                tree.level(leaf, UNLIMITED);
+            }
+            if finite {
+                tree.level(leaf, &[("memory.max", "1048576\n")]);
+            }
+            tree.level(leaf, &[("memory.stat", STAT)]);
+            let chain = tree.sense(&no_env);
+            let reading = ark_core::shed::pressure(
+                chain.governing.memory.as_ref(),
+                committed_of(&tree, &chain),
+            );
+            eprintln!("{label}: {reading:?}");
+            if let ark_core::shed::Pressure::Known { incomplete, .. } = reading {
+                assert_eq!(incomplete, guest || namespace, "{label}");
+            }
+            known.push(matches!(reading, ark_core::shed::Pressure::Known {committed_bytes:1234,limit_bytes,..} if limit_bytes == if finite {1048576} else {67108864}));
+        }
+        assert_eq!(known, [true, true, false, true, true]);
     }
 }

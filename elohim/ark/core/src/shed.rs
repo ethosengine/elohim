@@ -7,9 +7,8 @@
 //!   ram-guard takes: `anon + kernel + shmem + unevictable` from one `memory.stat`. A stat that
 //!   lacks any of the four is unknown, never a partial sum and never `memory.current`.
 //! - [`pressure`]: the reading against the chain's governing memory limit, naming who holds that
-//!   limit by kind ([`LimitHolder`]). No governing limit, a limit the chain marks incomplete (a
-//!   hidden boundary may hold a tighter one), or no committed reading, is [`Pressure::Unknown`],
-//!   and nothing is shed on it.
+//!   limit by kind ([`LimitHolder`]). A machine limit needs a whole root. A finite cgroup limit
+//!   pairs with its own stat even when ancestors are hidden.
 //! - [`band_for`]: which band a known reading falls in, with integer math in `u128`. The bands
 //!   are ram-guard's 70/80/88 unless the manifest declares `graded` bands ([`ShedBands`]).
 //! - [`shed_plan`]: which running children to shed, in order. Each `shed_order` position is a
@@ -159,10 +158,7 @@ pub fn bands_in_order(bands: &Bands) -> bool {
 pub enum PressureUnknown {
     /// The chain names no governing memory limit (or names a limit of zero bytes).
     NoGoverningLimit,
-    /// The chain is incomplete for memory: a boundary it could not see (a namespace root's
-    /// hidden ancestors, an unreadable level, a virtual machine's host, a v1 memory controller)
-    /// may hold a tighter limit than the one it names, so the limit it names may not govern and
-    /// a committed figure divided by it is no reading.
+    /// The visible root cannot account for machine usage.
     HiddenLimit,
     /// The committed measure could not be read at the governing level.
     CommittedUnreadable,
@@ -181,20 +177,28 @@ pub enum Pressure {
         limit_bytes: u64,
         /// Who holds that limit.
         holder: LimitHolder,
+        /// A tighter limit may exist outside the visible chain.
+        incomplete: bool,
     },
     /// No figure to divide; nothing is shed.
     Unknown(PressureUnknown),
 }
 
-/// The pressure a governing memory limit and a committed reading make. Never substitutes a
-/// figure: either missing is [`Pressure::Unknown`], and so is a limit the chain marks
-/// [`Governed::incomplete`] ([`PressureUnknown::HiddenLimit`]): a reading is used only when use
-/// and limit come from the same level and the chain above that level was seen whole.
+/// Can the visible root account for machine usage? A virtual host alone does not
+/// hide any part of the guest kernel's own tree.
+pub fn machine_usage_hidden(limit: &Governed<u64>) -> bool {
+    matches!(limit.at, crate::limits::Level::Machine)
+        && (limit.unseen.hidden_ancestors
+            || limit.unseen.cgroup_unseen
+            || limit.unseen.v1_controller)
+}
+
+/// Pair a known limit with its own stat, retaining uncertainty about tighter limits.
 pub fn pressure(governing: Option<&Governed<u64>>, committed: Option<u64>) -> Pressure {
     let Some(limit) = governing.filter(|limit| limit.value > 0) else {
         return Pressure::Unknown(PressureUnknown::NoGoverningLimit);
     };
-    if limit.incomplete {
+    if machine_usage_hidden(limit) {
         return Pressure::Unknown(PressureUnknown::HiddenLimit);
     }
     let Some(committed_bytes) = committed else {
@@ -204,6 +208,7 @@ pub fn pressure(governing: Option<&Governed<u64>>, committed: Option<u64>) -> Pr
         committed_bytes,
         limit_bytes: limit.value,
         holder: limit.enforcer.into(),
+        incomplete: limit.incomplete,
     }
 }
 
@@ -401,6 +406,9 @@ pub struct ShedRecord {
     pub limit_bytes: u64,
     /// Who holds that limit.
     pub holder: LimitHolder,
+    /// Whether the chain was incomplete. Earlier records omit this fact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incomplete: Option<bool>,
     /// When the shed was asked, wall clock.
     pub at_epoch_ms: u64,
     /// BC4: what became of its leaf, once its death was seen; absent on a record taken before.
@@ -680,15 +688,13 @@ mod tests {
                 committed_bytes: 450 * MIB,
                 limit_bytes: 512 * MIB,
                 holder: LimitHolder::ServiceManager,
+                incomplete: false,
             }
         );
     }
 
-    /// BC1: a governing limit the chain marks incomplete (a hidden boundary may hold a tighter
-    /// one) gives unknown pressure, whatever the committed reading: a figure divided by a limit
-    /// that may not govern is not a reading.
     #[test]
-    fn an_incomplete_governing_limit_is_unknown_pressure() {
+    fn hidden_ancestors_prevent_pairing_machine_memory_with_a_subtree() {
         let mut hidden = governed(64 * 1024 * MIB, Enforcer::Machine);
         hidden.at = Level::Machine;
         hidden.incomplete = true;
@@ -702,19 +708,6 @@ mod tests {
             pressure(Some(&hidden), None),
             Pressure::Unknown(PressureUnknown::HiddenLimit)
         );
-        let mut pod = governed(8 * 1024 * MIB, Enforcer::ClusterAgent);
-        pod.incomplete = true;
-        pod.unseen.hidden_ancestors = true;
-        assert_eq!(
-            pressure(Some(&pod), Some(MIB)),
-            Pressure::Unknown(PressureUnknown::HiddenLimit)
-        );
-        // A complete chain governed at a pod level is a known reading at that level.
-        let complete = governed(8 * 1024 * MIB, Enforcer::ClusterAgent);
-        assert!(matches!(
-            pressure(Some(&complete), Some(MIB)),
-            Pressure::Known { .. }
-        ));
     }
 
     #[test]
@@ -743,6 +736,7 @@ mod tests {
     #[test]
     fn a_shed_record_round_trips_and_carries_no_path() {
         let record = ShedRecord {
+            incomplete: None,
             band: Band::Hard,
             rung: 1,
             committed_bytes: 460 * MIB,
