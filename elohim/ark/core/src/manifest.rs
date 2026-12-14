@@ -716,9 +716,8 @@ impl RuntimeManifest {
     /// BC6: the envelope's declaration check, with the shutdown grace's "new or changed against
     /// the prior" rule ([`Self::check_declared_shutdown_grace`]) and at the same places a manifest
     /// becomes a declaration: `declaration::supersede`, and the device store's commit and
-    /// headless apply. Never part of [`Self::validate`], so no read of a stored manifest fails on
-    /// it: a stored envelope ark cannot use is read, started, and not shed on (the supervisor
-    /// says why at start).
+    /// headless apply. Stored manifests still decode. At preflight and supervisor
+    /// construction the head must stand on its own, with no prior.
     ///
     /// Judged only when the envelope differs from `prior`'s, or a child its `shed_order` names
     /// appears, disappears or changes execution kind. Then the bands, when declared, must satisfy

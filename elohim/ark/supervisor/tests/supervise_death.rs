@@ -2075,42 +2075,27 @@ fn an_unknown_governing_memory_limit_sheds_no_child() {
     assert_eq!(run.stop().exit_code, 0, "{berth:?}");
 }
 
-/// BC6 (3, 4): a manifest whose stored bands are out of order (here 90/80/88, valid when it was
-/// stored) starts, and sheds nothing under hard pressure: one line at start says why. A
-/// shed_order name with no slot here is named in one line at start.
+/// Stored bytes remain readable. Starting a head checks its complete envelope.
 #[test]
-fn a_stored_manifest_with_bands_out_of_order_starts_and_sheds_nothing() {
-    ark_supervisor::driver::keep_said();
-    let mut manifest = shed_manifest("exec sleep 60", 2_000);
-    let envelope = manifest.envelope.as_mut().unwrap();
-    envelope.graded = Some(ark_core::manifest::Bands {
-        soft_pct: 90,
+fn starting_a_head_checks_stored_bands_and_duplicate_names() {
+    let data = tempfile::tempdir().unwrap();
+    let mut manifest = shed_manifest("exec sleep 60", 2000);
+    manifest.envelope.as_mut().unwrap().graded = Some(ark_core::manifest::Bands {
+        soft_pct: 0,
         high_pct: 80,
         hard_pct: 88,
     });
-    envelope.shed_order.push("ghost".into());
-    // 110 of 100: hard by any reading of these bands.
-    let run = shed_run(manifest, [60, 5, 5, 40], Some(100));
-    wait_until("every child running", Duration::from_secs(20), || {
-        run.all_running(&SHED_FAMILY).then_some(())
-    });
-    thread::sleep(Duration::from_millis(6_500));
-    assert!(run.all_running(&SHED_FAMILY));
-    for name in SHED_FAMILY {
-        assert!(witnesses_of(&run.spool, name).is_empty(), "{name}");
-    }
-    assert_eq!(run.stop().exit_code, 0);
-    let said = ark_supervisor::driver::said();
-    assert!(
-        said.iter()
-            .any(|line| line.contains("90/80/88") && line.contains("nothing is shed")),
-        "{said:?}"
-    );
-    assert!(
-        said.iter()
-            .any(|line| line.contains("ghost") && line.contains("shed_order")),
-        "{said:?}"
-    );
+    let check = |manifest: &RuntimeManifest| {
+        let berth = berth_for(manifest, data.path().into(), &SHED_FAMILY);
+        Supervisor::scope_for(manifest, &berth)
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(check(&manifest).contains("0 < soft"));
+    let env = manifest.envelope.as_mut().unwrap();
+    env.graded = None;
+    env.shed_order.push("hog-a".into());
+    assert!(check(&manifest).contains("more than once"));
 }
 
 /// BC3: one reading at high, then below: nothing is shed.

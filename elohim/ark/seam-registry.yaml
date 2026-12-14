@@ -914,15 +914,14 @@ decisionPoints:
     name twice in shed_order - naming the cure. The shutdown grace's "new or changed against the prior" rule, at
     the same places - declaration::supersede, and the device store's commit and headless apply. Never part of
     validate, so no stored manifest fails to decode on it. Ark's start and epr device supervise's preflight see
-    a stored head with no prior and do not refuse it; the supervisor says at start why it sheds nothing on bands
-    out of order, and names each shed_order name with no slot.
+    a stored head with no prior and check every band and name before starting it.
   concernIds:
   - id: C3
     status: answered
-    justification: A stored envelope stays readable and startable; a refused declaration names its cure.
+    justification: A stored envelope stays readable; a refused declaration names its cure.
   - id: C4
     status: answered
-    justification: Stored bands out of order shed nothing, with one line at start; the planner is safe on any input.
+    justification: Invalid bands and duplicate names are refused before start; the planner is safe on any input.
   contractTests:
   - path: elohim/ark/core/src/manifest.rs
     testName: an_unknown_prior_measure_cannot_be_rewritten
@@ -943,7 +942,7 @@ decisionPoints:
     testName: an_envelope_applied_without_a_head_is_checked_as_a_declaration
     kind: integration
   - path: elohim/ark/supervisor/tests/supervise_death.rs
-    testName: a_stored_manifest_with_bands_out_of_order_starts_and_sheds_nothing
+    testName: starting_a_head_checks_stored_bands_and_duplicate_names
     kind: integration
 - name: shed::shed_plan
   kind: pure-decision-predicate
@@ -980,7 +979,7 @@ decisionPoints:
     modulePath: elohim_ark_core::shed
   summary: Reads committed memory against the chain's governing memory limit into a band (>= at 70/80/88 by
     default, or the manifest's graded bands, which a declaration must give as 0 < soft < high < hard <= 100;
-    stored bands out of that order are read, and the supervisor sheds nothing on them). One shed consumes two consecutive readings
+    stored bands out of that order are read, and refused at startup). One shed consumes two consecutive readings
     one tick apart. The lower band governs. Unknown pressure or a reading below soft clears the pair.
   concernIds:
   - id: C4

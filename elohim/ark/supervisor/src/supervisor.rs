@@ -282,6 +282,9 @@ impl Supervisor {
 
         // AV: ark starts no manifest whose stop could outlast its waiters' bound.
         manifest.check_shutdown_grace()?;
+        manifest
+            .check_declared_envelope(None)
+            .inspect_err(|error| say(&format!("ark: {error}")))?;
 
         let declared = manifest.cid()?;
         if berth.manifest != declared {
@@ -506,33 +509,6 @@ impl Supervisor {
         else {
             return Ok(None);
         };
-        // BC6: whatever the manifest says, the planner is safe on it; these are said once, at
-        // start. A declaration would have refused them; a stored manifest is never refused.
-        for name in &envelope.shed_order {
-            match self.manifest.process(name) {
-                None => say(&format!(
-                    "ark: shed_order names {name}, which this manifest does not declare; \
-                     nothing by that name is shed"
-                )),
-                Some(spec) if spec.kind == ProcessKind::Delegated => say(&format!(
-                    "ark: shed_order names {name}, a delegated child ark does not run; it is \
-                     never shed"
-                )),
-                Some(_) => {}
-            }
-        }
-        if let Some(bands) = envelope
-            .graded
-            .as_ref()
-            .filter(|bands| !ark_core::shed::bands_in_order(bands))
-        {
-            say(&format!(
-                "ark: the envelope's graded bands {}/{}/{} are not 0 < soft < high < hard <= \
-                 100; nothing is shed in this incarnation",
-                bands.soft_pct, bands.high_pct, bands.hard_pct
-            ));
-            return Ok(None);
-        }
         match envelope.measure {
             ark_core::manifest::Measure::Committed => {}
             ark_core::manifest::Measure::Unknown => {

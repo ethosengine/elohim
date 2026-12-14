@@ -3046,3 +3046,19 @@ fn a_stale_record_is_not_a_running_ark() {
         Some(std::process::id())
     );
 }
+
+#[test]
+fn preflight_checks_the_envelope_before_replacing_a_run() {
+    let head = RuntimeManifest {
+        envelope: Some(ark_core::manifest::RuntimeEnvelope {
+            graded: Some(ark_core::manifest::Bands {
+                soft_pct: 0,
+                high_pct: 80,
+                hard_pct: 88,
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert!(preflight(&head).unwrap_err().contains("0 < soft"));
+}
