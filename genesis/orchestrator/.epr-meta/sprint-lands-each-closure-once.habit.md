@@ -271,3 +271,5 @@ DELTA 2026-12-14 (F3b-exec-root, suite imports). The tree recipe reaches suite-r
 DELTA 2026-12-14 (F3b-exec-root, named suite). The exact named command now identifies the suite list and skip reporter alongside its runner and checks the manifest binding. The fixture isolated edits to both inputs and rejected alternate launches. Dynamic test dispatch remains unaudited, so the inventory still returns no digest.
 
 DELTA 2026-12-14 (F3b-exec-root, dispatch audit). X1 covers literal suite-run imports. All 92 planned tests, the list and the skip reporter individually moved the view digest under simulated drift. The focused run in a .test. directory retained its reporter after file selection moved before argument construction. Execution-root admission remains closed.
+
+DELTA 2026-12-14 (F3b-exec-root, Berth fixture). The named view already keyed the fixture and hook. The partial machinery inventory now tracks both. Edits to either executed hook section, the fixture or its marker import changed the recorded inputs and triggered the governance check. Unrelated Markdown did neither. Nested shell execution remains unaudited.

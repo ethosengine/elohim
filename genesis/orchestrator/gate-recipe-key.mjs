@@ -480,11 +480,43 @@ const AUDITED_NODE_LINES = new Map([REACH_PROGRAM, DNA_PROGRAM].map(path => ['no
 // Keep it out of AUDITED_NODE_LINES until the complete dispatch and lookups are covered.
 const NAMED_SUITE = {
   path: 'genesis/orchestrator/suite-run.mjs',
+  list: 'genesis/orchestrator/suite-reads.json',
   binding: {
     file: 'genesis/orchestrator/justfile', recipe: 'gate', line: 'node suite-run.mjs named',
     manifest: 'genesis/orchestrator/build-manifest.json', project: 'orchestrator', kind: 'just', dir: 'genesis/orchestrator',
   },
 };
+
+// prepush-berth.test.mjs splices the integration claim and Phase L blocks into
+// bash -c. Its scratch tree supplies Git, Berth and pool-policy stubs. Track the
+// whole hook conservatively, without treating every suite read as a program or
+// claiming to have resolved commands executed inside that scratch environment.
+function berthFixturePrograms(text, paths, unresolved) {
+  const file = 'prepush-berth.test.mjs';
+  const hook = '.husky/pre-push.bash';
+  let groups;
+  try { groups = JSON.parse(text)?.groups; } catch { /* keep walking the other programs */ }
+  if (!Array.isArray(groups)) {
+    unresolved.add('named suite list unreadable');
+    return;
+  }
+  for (const group of groups) {
+    if (!Array.isArray(group?.files)) {
+      unresolved.add('named suite group unreadable');
+      continue;
+    }
+    for (const entry of group.files) {
+      if (entry?.file !== file || entry.tree) continue;
+      paths.add(posix.join(NAMED_SUITE.binding.dir, file));
+      paths.add(hook);
+      if (!Array.isArray(entry.reads) || !entry.reads.includes(hook)) {
+        unresolved.add(`${file}: missing declared read of ${hook}`);
+      }
+      unresolved.add(`${file}: nested shell execution remains unaudited`);
+    }
+  }
+}
+
 // H3: a recipe line that runs one repository script under a declared contract
 // (gate-bootstrap-inventory.json `recipes`). It binds only in the recipe the contract names; the
 // script's bytes, everything it runs and how each is resolved are checked against the contract.
@@ -1304,7 +1336,9 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
             !(reach && [REACH_PROGRAM, REACH_SCHEMA, 'genesis/build-manifest.json'].includes(path))) {
           unresolved.add('unreviewed program lookups: ' + path);
         }
-        if (packages.has(path)) {
+        if (path === NAMED_SUITE.list && closure.programs.bindings.includes(NAMED_SUITE.path)) {
+          berthFixturePrograms(text, paths, unresolved);
+        } else if (packages.has(path)) {
           const scripts = JSON.parse(text).scripts || {};
           for (const name of packages.get(path)) {
             if (typeof scripts[name] !== 'string') unresolved.add('package script unavailable: ' + path + '#' + name);

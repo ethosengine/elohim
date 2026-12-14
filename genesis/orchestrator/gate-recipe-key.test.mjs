@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { clearAdmitShadowBudget, grantAdmission } from './gate-grant.mjs';
 import { SIBLING_REUSE_GOVERNANCE_PATHS, execRootExpectation, governanceChangeAt, siblingGovernanceChange } from './gate-evidence.mjs';
 import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
-import { gitEnv, treeEntries } from './suite-inventory.mjs';
+import { gitEnv, suiteInventory, treeEntries } from './suite-inventory.mjs';
 import { rawCid } from './scripts/brit-attest.mjs';
 import { dirname, join } from 'node:path';
 import {
@@ -752,6 +752,58 @@ test('F3b binds only the named orchestrator launch and keeps its dynamic suite u
     const changed = commitFiles(repo, { [file]: 'gate:\n    ' + body + '\n', [manifest]: config(project.run) }, body);
     assert.ok(!read(changed).paths.includes(list), body);
   }
+});
+
+test('F3b tracks the named Berth test and the hook it slices without admitting shell execution', { skip }, t => {
+  const dir = 'genesis/orchestrator';
+  const file = dir + '/justfile';
+  const list = dir + '/suite-reads.json';
+  const testFile = dir + '/prepush-berth.test.mjs';
+  const hook = '.husky/pre-push.bash';
+  const markers = dir + '/gate-landing-markers.mjs';
+  const project = { name: 'orchestrator', dir, run: { kind: 'just', recipe: 'gate' } };
+  const entry = { file: 'prepush-berth.test.mjs', reads: [hook] };
+  const suite = files => JSON.stringify({ groups: [{ runner: 'node', files }] });
+  const listText = suite([entry]);
+  const source = path => readFileSync(join(import.meta.dirname, '../..', path), 'utf8');
+  const { repo, base } = fixtureRepo(t, BASE, { extra: {
+    [file]: 'gate:\n    node suite-run.mjs named\n',
+    [dir + '/build-manifest.json']: JSON.stringify({ gate: { projects: { orchestrator: project } } }),
+    [dir + '/suite-run.mjs']: '// runner\n', [dir + '/suite-skips.mjs']: '// reporter\n',
+    [list]: listText, [testFile]: source(testFile), [hook]: source(hook), [markers]: source(markers),
+  } });
+  const read = commit => {
+    const inventory = recipeProgramInventoryAt(repo, commit, 'gate', { env, project, file });
+    assert.equal(inventory.digest, null, 'the fixture constructs its own shell and PATH');
+    return inventory;
+  };
+  const view = commit => suiteInventory({ root: repo, commit, listText }).digest;
+  const before = read(base);
+  assert.ok(before.unresolved.includes('prepush-berth.test.mjs: nested shell execution remains unaudited'));
+  for (const [path, anchor] of [
+    [testFile], [hook, 'Berth: integration claims'], [hook, 'Phase L: land in the CAS window'], [markers],
+  ]) {
+    assert.ok(before.inputs.some(([name]) => name === path), path);
+    const bytes = source(path);
+    const edited = anchor ? bytes.replace(anchor, anchor + '\n# fixture drift ') : bytes + '\n';
+    assert.notEqual(edited, bytes);
+    const head = commitFiles(repo, { [path]: edited }, anchor ?? path);
+    assert.notEqual(view(head), view(base), path);
+    assert.notDeepEqual(read(head).inputs, before.inputs, path);
+    assert.deepEqual(governanceChangeAt({ root: repo, base, head, env, project, spawn: spawnSync }).paths, [path]);
+    git(repo, ['switch', '-q', '--detach', base]);
+  }
+  const docs = commitFiles(repo, { 'docs/unrelated.md': 'note\n' }, 'unrelated');
+  assert.equal(view(docs), view(base));
+  assert.deepEqual(read(docs).inputs, before.inputs);
+  assert.equal(governanceChangeAt({ root: repo, base, head: docs, env, project, spawn: spawnSync }).changed, false);
+  const other = { file: 'other.test.mjs', reads: [hook] };
+  const moved = commitFiles(repo, { [list]: suite([other, { file: entry.file, tree: 'moved' }]) }, 'other reader');
+  assert.ok(!read(moved).paths.includes(hook), 'a declared read alone does not establish execution');
+  const drift = commitFiles(repo, { [list]: suite([other, { ...entry, reads: [] }]) }, 'lost read');
+  assert.ok(read(drift).unresolved.some(row => row.includes('prepush-berth.test.mjs') && row.includes(hook)));
+  const malformed = commitFiles(repo, { [list]: '{' }, 'malformed list');
+  assert.ok(read(malformed).unresolved.includes('named suite list unreadable'));
 });
 
 test('X1 binds the GroovyMain script operand to the gate that runs it', { skip }, t => {
