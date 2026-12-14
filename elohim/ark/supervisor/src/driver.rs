@@ -107,8 +107,10 @@ pub enum LeafEnd {
 pub struct Recheck {
     /// The child's enforcement now, never above what it was ([`ark_core::drift::lower_for`]).
     pub enforcement: Enforcement,
-    /// Why the bound stopped holding (a knob that could not be put back, the leaf gone, the child
-    /// seen outside it).
+    /// Why the bound stopped holding (a knob that could not be put back or was contested, the
+    /// leaf gone, the child seen outside it). Each lowered resource carries its own reason in
+    /// `enforcement`; this one is the reason of the loss that took the tier below the child's
+    /// required tier ([`ark_core::drift::deciding_cause`]), and so a withdrawal's `why`.
     pub why: NoLeaf,
 }
 

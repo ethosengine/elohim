@@ -182,7 +182,10 @@
 //! `/proc/<pid>/cgroup`; an unreadable membership is never taken as having left) lowers everything
 //! the leaf held. Only a read that fails with "not found" makes a leaf gone: a look whose read
 //! failed for any other reason (too many open files, out of memory) is unknown, lowers nothing,
-//! is printed the first time for the child and is counted at settle. A lowering is printed, never raises a tier, and is sticky for the child's run: a
+//! is printed the first time for the child and is counted at settle. Each resource lowered in a
+//! look records the reason that lowered it ([`ark_core::drift::lower_each`]), and the lowering's
+//! one reason (a withdrawal's) is the loss that took the tier below the requirement
+//! ([`ark_core::drift::deciding_cause`]). A lowering is printed in one line, never raises a tier, and is sticky for the child's run: a
 //! lowered memory bound no longer makes a later kill a quota kill. A child that required a tier
 //! and lost it is withdrawn by the supervisor. At settle every knob write that still held is
 //! re-read and every drift seen while the child ran is named ([`Drift::KnobChanged`],
@@ -257,8 +260,8 @@ use std::{
 use ark_core::{
     berth::Berth,
     drift::{
-        answer_drift, is_contested, judge_drift, leaf_held, lower_for, DriftAnswer,
-        LeafObservation, Membership, Presence,
+        answer_drift, deciding_cause, is_contested, judge_drift, leaf_held, lower_each,
+        DriftAnswer, LeafObservation, Membership, Presence,
     },
     enforce::{
         child_bound, classify_exit, decide_tier, event_count, fallback, outer_for, peak_over_bound,
@@ -1756,6 +1759,9 @@ struct LeafRecord {
     /// How many looks could not read the leaf for a reason other than "not found": nothing was
     /// judged from them.
     unknown_looks: u32,
+    /// The tier the child's quota requires, if any: a lowering's one reason is the loss that
+    /// took the tier below it ([`deciding_cause`]).
+    required: Option<EffectiveTier>,
 }
 
 /// Starts children like [`NativeDriver`] and bounds those that declare a bound.
@@ -2333,6 +2339,10 @@ impl Driver for BoundingDriver {
                 reapplied: Vec::new(),
                 contested: Vec::new(),
                 unknown_looks: 0,
+                required: spec
+                    .quota
+                    .as_ref()
+                    .and_then(|quota| quota.require_tier.clone()),
             },
         );
         started.enforcement = Some(enforcement);
@@ -2441,8 +2451,14 @@ impl Driver for BoundingDriver {
             }
             return None;
         }
-        let mut lost: Vec<BoundResource> = Vec::new();
-        let mut why = None;
+        // Each lost resource with the reason that lowered it: a resource lowered in this look
+        // records its own reason, never another's.
+        let mut lost: Vec<(BoundResource, NoLeaf)> = Vec::new();
+        let lose = |lost: &mut Vec<(BoundResource, NoLeaf)>, resource, why| {
+            if !lost.iter().any(|(seen, _)| *seen == resource) {
+                lost.push((resource, why));
+            }
+        };
         let mut put_back = Vec::new();
         for kind in &drift {
             match answer_drift(kind, &held) {
@@ -2455,16 +2471,21 @@ impl Driver for BoundingDriver {
                     if held_again {
                         put_back.push(write.knob);
                     } else {
-                        let resource = write.knob.resource();
-                        if !lost.contains(&resource) {
-                            lost.push(resource);
-                        }
-                        why.get_or_insert(NoLeaf::KnobRefused { knob: write.knob });
+                        lose(
+                            &mut lost,
+                            write.knob.resource(),
+                            NoLeaf::KnobRefused { knob: write.knob },
+                        );
                     }
                 }
                 Some(DriftAnswer::LowerAll(reason)) => {
-                    lost = leaf_held(&enforcement);
-                    why = Some(reason);
+                    // The leaf itself holds nothing for the child: every resource it held is
+                    // lost for that one reason.
+                    lost = leaf_held(&enforcement)
+                        .into_iter()
+                        .map(|resource| (resource, reason))
+                        .collect();
+                    put_back.clear();
                     break;
                 }
                 None => {}
@@ -2502,38 +2523,44 @@ impl Driver for BoundingDriver {
             };
             if is_contested(run) {
                 // Put back whenever ark looked, changed between: the bound is mostly not in force.
-                say(&format!(
-                    "ark: {name}'s {} was contested: put back on {run} consecutive looks, so its \
-                     {:?} bound is no longer counted as held",
-                    knob.file(),
-                    knob.resource()
-                ));
-                let resource = knob.resource();
-                if !lost.contains(&resource) {
-                    lost.push(resource);
-                }
-                why.get_or_insert(NoLeaf::KnobContested { knob });
+                // Said once, in the lowering's line below.
+                lose(&mut lost, knob.resource(), NoLeaf::KnobContested { knob });
             }
         }
-        let why = why?;
-        let lowered = lower_for(&record.enforcement, &lost, why);
-        if lost.contains(&BoundResource::Memory) {
+        let why = deciding_cause(&record.enforcement, &lost, record.required.as_ref())?;
+        let lowered = lower_each(&record.enforcement, &lost);
+        let lost_resources: Vec<BoundResource> =
+            lost.iter().map(|(resource, _)| *resource).collect();
+        if lost_resources.contains(&BoundResource::Memory) {
             // The ceiling no longer holds: a later kill is never promoted to the bound's.
             record.memory_limit = None;
         }
         record
             .held
-            .retain(|write| !lost.contains(&write.knob.resource()));
-        if why == NoLeaf::LeftLeaf {
+            .retain(|write| !lost_resources.contains(&write.knob.resource()));
+        if lost.iter().any(|(_, why)| *why == NoLeaf::LeftLeaf) {
             record.left_leaf = true;
         }
         record
             .contested
-            .retain(|(knob, _)| !lost.contains(&knob.resource()));
+            .retain(|(knob, _)| !lost_resources.contains(&knob.resource()));
         record.tier = lowered.tier.clone();
         record.enforcement = lowered.clone();
+        let causes = lost
+            .iter()
+            .map(|(resource, cause)| match cause {
+                NoLeaf::KnobContested { knob } => format!(
+                    "{resource:?}: {} contested, put back on {} consecutive looks",
+                    knob.file(),
+                    ark_core::drift::CONTESTED_TICKS
+                ),
+                other => format!("{resource:?}: {other:?}"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         say(&format!(
-            "ark: {name}'s bound no longer holds ({why:?}); it now runs at {}",
+            "ark: {name}'s bound no longer holds ({why:?}; per resource: {causes}); it now runs \
+             at {}",
             lowered.summary()
         ));
         Some(Recheck {
@@ -4722,6 +4749,83 @@ mod tests {
             }]
         );
         assert_eq!(tier, EffectiveTier::Enforced);
+    }
+
+    /// BD4: one look where memory's put-back is refused and pids reaches its fifth contested
+    /// put-back. Each lowered resource carries the reason that lowered it; the recheck's one
+    /// reason (the withdrawal's) is the one whose loss took the tier below the requirement,
+    /// memory's here (the record lists memory first). BD7: one line says the lowering.
+    #[test]
+    fn a_mixed_look_lowers_each_resource_for_its_own_reason() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let (driver, locked) = locking_driver(&dir, data.path());
+        let quota = ProcessQuota {
+            require_tier: Some(EffectiveTier::Enforced),
+            ..memory_and_pids()
+        };
+        let started = driver
+            .start(&spec(Some(quota)), &berth(data.path()))
+            .unwrap();
+        let leaf = leaf_of(&dir, data.path(), 0);
+        for _ in 0..(ark_core::drift::CONTESTED_TICKS - 1) {
+            fs::write(leaf.join("pids.max"), "max\n").unwrap();
+            assert_eq!(driver.recheck(started.pid), None);
+        }
+        locked.store(true, Ordering::SeqCst);
+        fs::write(leaf.join("memory.max"), "max\n").unwrap();
+        fs::write(leaf.join("pids.max"), "max\n").unwrap();
+        let lowered = driver.recheck(started.pid).expect("the look lowers");
+        let refused = NoLeaf::KnobRefused {
+            knob: CgroupKnob::MemoryMax,
+        };
+        let contested = NoLeaf::KnobContested {
+            knob: CgroupKnob::PidsMax,
+        };
+        let of = |resource: BoundResource| {
+            lowered
+                .enforcement
+                .resources
+                .iter()
+                .find(|entry| entry.resource == resource)
+                .cloned()
+                .unwrap()
+        };
+        let memory = of(BoundResource::Memory);
+        assert_eq!(memory.leaf_refused, Some(refused));
+        assert_eq!(
+            memory.applied,
+            Applied::NotApplied {
+                why: NotApplied::LostWhileRunning
+            }
+        );
+        let pids = of(BoundResource::Pids);
+        assert_eq!(
+            pids.leaf_refused,
+            Some(contested),
+            "pids carries its own reason"
+        );
+        assert_eq!(
+            pids.applied,
+            Applied::NotApplied {
+                why: NotApplied::Contested
+            }
+        );
+        assert_eq!(lowered.why, refused, "memory's loss took the tier below");
+        let said = crate::driver::said_here();
+        let lowering: Vec<&String> = said
+            .iter()
+            .filter(|line| line.contains("contested") || line.contains("no longer holds"))
+            .collect();
+        assert_eq!(lowering.len(), 1, "one line for the lowering: {said:?}");
+        assert!(
+            lowering[0].contains("KnobRefused") && lowering[0].contains("pids.max"),
+            "{}",
+            lowering[0]
+        );
+        let _ = crate::reaper::reap_with_rusage(started.pid);
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        let _ = driver.settle(started.pid, ExitClass::Exited { code: 0 });
     }
 
     #[test]

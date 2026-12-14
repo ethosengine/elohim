@@ -725,7 +725,11 @@ decisionPoints:
     re-raised by a later look). A required tier no longer met raises a withdrawal. A knob put back on
     CONTESTED_TICKS (5) consecutive looks lowers its resource as contested (NotApplied::Contested,
     NoLeaf::KnobContested); a look that finds it as written ends the run, and an unknown look neither counts nor
-    ends it.
+    ends it. Each resource lowered in a look carries the reason that lowered it (lower_each); the Recheck's one
+    reason, and so a withdrawal's why, is deciding_cause's - losses taken in the record's resource order, the
+    first after which the tier no longer meets the child's required tier (with two qualifying, the one the
+    record lists first; with nothing required, the first lost). A contested lowering prints one line, the
+    lowering's, naming each resource with its reason.
   concernIds:
   - id: C1
     status: n-a
@@ -767,6 +771,12 @@ decisionPoints:
     kind: unit
   - path: elohim/ark/core/src/drift.rs
     testName: a_contested_knob_lowers_its_resource_as_contested
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: each_lost_resource_keeps_its_reason_and_the_withdrawal_names_the_deciding_one
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_mixed_look_lowers_each_resource_for_its_own_reason
     kind: unit
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: the_supervisors_tick_lowers_the_passport_tier_through_the_bounding_driver

@@ -11,8 +11,10 @@
 //! - [`answer_drift`]: what each drift asks for. A knob changed in a leaf that still exists is
 //!   re-applied; a leaf that is gone, or a child seen outside it, lowers every resource the leaf
 //!   held.
-//! - [`lower_for`]: the enforcement after a loss, recomputed with [`decide_tier`]. It never
-//!   raises a tier.
+//! - [`lower_for`] and [`lower_each`]: the enforcement after a loss, each lost resource with the
+//!   reason that lowered it, recomputed with [`decide_tier`]. It never raises a tier.
+//! - [`deciding_cause`]: the one reason a lowering (and a withdrawal) records: the loss that took
+//!   the tier below the requirement, losses taken in the record's order.
 //! - [`must_stop`]: whether a child that required a tier no longer meets it, and so is stopped.
 //!
 //! Nothing here performs I/O or names a path: the records these decisions change (the passport's
@@ -136,28 +138,87 @@ pub fn leaf_held(enforcement: &Enforcement) -> Vec<BoundResource> {
 /// record says the child is in no leaf of its own. The tier is recomputed with [`decide_tier`]
 /// and is never above the tier it had: lowering never raises.
 pub fn lower_for(enforcement: &Enforcement, lost: &[BoundResource], why: NoLeaf) -> Enforcement {
-    let mut out = enforcement.clone();
-    // A contested knob is its own fact: the knob held whenever ark looked, but not between.
-    let not_applied = if matches!(why, NoLeaf::KnobContested { .. }) {
-        NotApplied::Contested
-    } else {
-        NotApplied::LostWhileRunning
-    };
-    for resource in &mut out.resources {
-        if resource.applied == Applied::Leaf && lost.contains(&resource.resource) {
-            resource.applied = Applied::NotApplied { why: not_applied };
-            resource.leaf_refused = Some(why);
-            resource.notes.clear();
-            resource.cpu_weight = None;
-        }
-    }
+    let each: Vec<(BoundResource, NoLeaf)> = lost.iter().map(|resource| (*resource, why)).collect();
+    let mut out = lower_each(enforcement, &each);
     if matches!(why, NoLeaf::LeafGone | NoLeaf::LeftLeaf) {
         out.leaf = false;
         out.no_leaf = Some(why);
     }
+    out
+}
+
+/// [`lower_for`] where each lost resource carries its own reason: a resource lowered in one look
+/// records the reason that lowered it, never another resource's. A contested knob's resource
+/// becomes [`NotApplied::Contested`], any other loss [`NotApplied::LostWhileRunning`]. When any
+/// reason is that the leaf is gone or the child left it, the record says the child is in no leaf
+/// of its own, for the first such reason in the record's order. The tier never rises.
+pub fn lower_each(enforcement: &Enforcement, lost: &[(BoundResource, NoLeaf)]) -> Enforcement {
+    let mut out = enforcement.clone();
+    let reason = |resource: BoundResource| {
+        lost.iter()
+            .find(|(lost, _)| *lost == resource)
+            .map(|(_, why)| *why)
+    };
+    for resource in &mut out.resources {
+        let Some(why) = reason(resource.resource) else {
+            continue;
+        };
+        if resource.applied != Applied::Leaf {
+            continue;
+        }
+        // A contested knob is its own fact: the knob held whenever ark looked, but not between.
+        let not_applied = if matches!(why, NoLeaf::KnobContested { .. }) {
+            NotApplied::Contested
+        } else {
+            NotApplied::LostWhileRunning
+        };
+        resource.applied = Applied::NotApplied { why: not_applied };
+        resource.leaf_refused = Some(why);
+        resource.notes.clear();
+        resource.cpu_weight = None;
+        if matches!(why, NoLeaf::LeafGone | NoLeaf::LeftLeaf) && out.no_leaf.is_none() {
+            out.leaf = false;
+            out.no_leaf = Some(why);
+        }
+    }
     let recomputed = decide_tier(&out.resources);
     out.tier = lower_of(&enforcement.tier, &recomputed);
     out
+}
+
+/// The one reason a lowering records (and a withdrawal's `why`): the losses are taken one at a
+/// time in the order the record lists its resources, and the reason is that of the first loss
+/// after which the tier no longer meets `required`. When two would qualify, the resource the
+/// record lists first is chosen. With nothing required, or when no single step crosses the
+/// requirement, it is the first lost resource in the record's order. `None` when nothing that the
+/// leaf held was lost.
+pub fn deciding_cause(
+    before: &Enforcement,
+    lost: &[(BoundResource, NoLeaf)],
+    required: Option<&EffectiveTier>,
+) -> Option<NoLeaf> {
+    let in_order: Vec<(BoundResource, NoLeaf)> = before
+        .resources
+        .iter()
+        .filter(|resource| resource.applied == Applied::Leaf)
+        .filter_map(|resource| {
+            lost.iter()
+                .find(|(lost, _)| *lost == resource.resource)
+                .copied()
+        })
+        .collect();
+    let first = in_order.first().map(|(_, why)| *why);
+    let Some(required) = required else {
+        return first;
+    };
+    let mut now = before.clone();
+    for step in &in_order {
+        now = lower_each(&now, std::slice::from_ref(step));
+        if !meets(&now.tier, required) {
+            return Some(step.1);
+        }
+    }
+    first
 }
 
 /// The lower of two achieved tiers (an unknown tier ranks with None).
@@ -436,6 +497,65 @@ mod tests {
         assert!(!must_stop(&after, None), "nothing was required");
         // A required tier this build does not know is never met, so it always stops.
         assert!(must_stop(&before, Some(&EffectiveTier::Unknown)));
+    }
+
+    /// BD4: each lost resource carries its own reason, and the withdrawal's one reason is the
+    /// loss that took the tier below the requirement, losses taken in the record's order (so,
+    /// when two qualify, the resource the record lists first).
+    #[test]
+    fn each_lost_resource_keeps_its_reason_and_the_withdrawal_names_the_deciding_one() {
+        let before = enforced();
+        let contested = NoLeaf::KnobContested {
+            knob: CgroupKnob::PidsMax,
+        };
+        let refused = NoLeaf::KnobRefused {
+            knob: CgroupKnob::MemoryMax,
+        };
+        // Listed pids first: the record's order, not the list's, decides.
+        let lost = [
+            (BoundResource::Pids, contested),
+            (BoundResource::Memory, refused),
+        ];
+        let after = lower_each(&before, &lost);
+        let of = |resource: BoundResource| {
+            after
+                .resources
+                .iter()
+                .find(|entry| entry.resource == resource)
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(of(BoundResource::Memory).leaf_refused, Some(refused));
+        assert_eq!(
+            of(BoundResource::Memory).applied,
+            Applied::NotApplied {
+                why: NotApplied::LostWhileRunning
+            }
+        );
+        assert_eq!(of(BoundResource::Pids).leaf_refused, Some(contested));
+        assert_eq!(
+            of(BoundResource::Pids).applied,
+            Applied::NotApplied {
+                why: NotApplied::Contested
+            }
+        );
+        assert_eq!(of(BoundResource::CpuShare).applied, Applied::Leaf);
+        assert_eq!(
+            deciding_cause(&before, &lost, Some(&EffectiveTier::Enforced)),
+            Some(refused)
+        );
+        // Only pids lost: pids decides.
+        assert_eq!(
+            deciding_cause(
+                &before,
+                &[(BoundResource::Pids, contested)],
+                Some(&EffectiveTier::Enforced)
+            ),
+            Some(contested)
+        );
+        // Nothing required: the first lost in the record's order is the lowering's reason.
+        assert_eq!(deciding_cause(&before, &lost, None), Some(refused));
+        assert_eq!(deciding_cause(&before, &[], None), None);
     }
 
     /// BB8: a contested knob lowers its resource with its own reason, apart from a lost one.
