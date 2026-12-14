@@ -1827,10 +1827,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-14 (still unwired; same topic, unlanded): fix round BD on the two lines above, correcting them where these rulings change what they said. An unwritable leaf ledger names the leaf it could not record and says a later ark in this same cgroup clears it as usual while one elsewhere reports and leaves it; the missed leaves are recorded once the ledger can be written again; compaction drops an entry only when its leaf is not found (BD1-BD3). Each lost resource keeps its own reason, and a withdrawal names the loss that took the tier below the requirement, in record order (BD4); a contested lowering prints one line (BD7). A withdrawal or shed is signalled even when its stop intent cannot be written, said once and written late; an operator stop is unchanged (BD5); a withdrawn or shed child is witnessed even when its death-time passport write keeps failing (BD6). Processes ark read from a leaf before killing it are reaped by their own pids with WNOHANG within 2 s, others skipped, so a helper that left the group leaves no zombie (BD8). Evidence: unit and integration reds and greens, s17 logs; no live probe, so it stays unwired.
-    evidence-fingerprint: sha256:8d0eebb46a429c69
-    evidence-bytes: 24334
-    evidence-entries: 21
+      DELTA 2026-12-14 (BE, local, still unwired). Ark pairs a finite cgroup limit with that group's usage even if a tighter limit may be hidden. A guest kernel's whole root counts for machine memory. A namespace without a visible limit gives unknown pressure. Each shed needs two consecutive readings one tick apart after the previous shed ends. Relief is slower than ram-guard's three per tick because a shed lasts until restart and the kernel enforces the backstop. A 512 MiB scope showed a spike spared every child, sustained pressure shed three in order and an escaped child recorded Left. Preflight and startup check the whole envelope. A new pin leaves stored bands unchanged at declaration and an unknown prior measure blocks rewriting.
+    evidence-fingerprint: sha256:98071fc940f69437
+    evidence-bytes: 25074
+    evidence-entries: 22
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then
