@@ -1103,7 +1103,7 @@ decisionPoints:
     modulePath: elohim_ark_supervisor::supervisor
   summary: The one place that reads memory pressure and plans sheds, a single ark-pressure thread started only
     when the envelope declares a shed order. Per 2 s tick, one reading and one plan over every running child;
-    it posts at most one shed and clears both readings. The child's own thread takes the request after its death check and
+    it rechecks the running pid and stop state under the posting lock, posts at most one shed and clears both readings. The child's own thread takes the request after its death check and
     signals only a pid it spawned and has not reaped. A shed leaves the run's exit code as it would have been.
     BC2 - a shed child whose restart policy is permanent holds the run open (its thread waits) until ark's stop
     is asked, then the run ends by the ordinary shutdown with its ordinary exit code; a shed child that is not
@@ -1128,6 +1128,9 @@ decisionPoints:
       reading. The step plans only on the measure it implements (Measure::Committed); another is said once and
       nothing is shed.
   contractTests:
+  - path: elohim/ark/supervisor/src/supervisor.rs
+    testName: a_departed_or_replaced_child_cannot_take_a_stale_request
+    kind: unit
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_shed_death_is_witnessed_and_never_reaches_the_governor
     kind: integration

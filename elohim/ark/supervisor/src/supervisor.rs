@@ -103,12 +103,27 @@ type SharedClock = Arc<dyn Clock + Send + Sync>;
 /// the signalling, so `pid` is always one it spawned and has not reaped.
 #[derive(Default)]
 struct ShedSlot {
+    stopping: bool,
     running: Option<ShedCandidate>,
     request: Option<ShedRequest>,
     /// The child took a request: it is being shed or was shed, and is never planned again.
     taken: bool,
     /// BC5: how the leaf of the child's last death ended, set with `running` cleared.
     leaf_end: Option<LeafEnd>,
+}
+
+impl ShedSlot {
+    fn post(&mut self, request: ShedRequest) -> bool {
+        if self.stopping
+            || self.taken
+            || self.request.is_some()
+            || self.running.as_ref().map(|child| child.pid) != Some(request.pid)
+        {
+            return false;
+        }
+        self.request = Some(request);
+        true
+    }
 }
 
 /// A shed posted for one pid; a request for any other pid is stale and dropped.
@@ -730,6 +745,21 @@ impl Worker {
             };
 
             let (next, actions) = step(self.state.clone(), event);
+            if matches!(
+                next,
+                ChildState::Withdrawing { .. }
+                    | ChildState::ReadinessFailed { .. }
+                    | ChildState::Dying { .. }
+            ) {
+                if let Some(slot) = self
+                    .board
+                    .lock()
+                    .expect("shed board lock")
+                    .get_mut(&self.spec.name)
+                {
+                    slot.stopping = true;
+                }
+            }
             self.state = self.stamp(next);
             self.write_unwritten_intents();
 
@@ -1469,16 +1499,17 @@ impl Worker {
             started_at_epoch_ms: started.started_at_epoch_ms,
         };
         let pid = running.pid;
-        self.board
-            .lock()
-            .expect("shed board lock")
-            .entry(self.spec.name.clone())
-            .or_default()
-            .running = Some(ShedCandidate {
-            name: self.spec.name.clone(),
-            pid,
-            started_at_epoch_ms: running.started_at_epoch_ms,
-        });
+        self.board.lock().expect("shed board lock").insert(
+            self.spec.name.clone(),
+            ShedSlot {
+                running: Some(ShedCandidate {
+                    name: self.spec.name.clone(),
+                    pid,
+                    started_at_epoch_ms: running.started_at_epoch_ms,
+                }),
+                ..ShedSlot::default()
+            },
+        );
         self.running = Some(running);
 
         self.update_passport(|entry| {
@@ -1930,7 +1961,7 @@ impl PressureStep {
             .lock()
             .expect("shed board lock")
             .values()
-            .filter(|slot| !slot.taken && slot.request.is_none())
+            .filter(|slot| !slot.stopping && !slot.taken && slot.request.is_none())
             .filter_map(|slot| slot.running.clone())
             .collect();
         let Some(next) = shed_plan(&self.envelope, band, &running).into_iter().next() else {
@@ -1947,16 +1978,23 @@ impl PressureStep {
             at_epoch_ms: self.clock.now_epoch_ms(),
             leaf: None,
         };
-        if let Some(slot) = self
+        let posted = self
             .board
             .lock()
             .expect("shed board lock")
             .get_mut(&next.name)
-        {
-            slot.request = Some(ShedRequest {
-                pid: next.pid,
-                record,
+            .is_some_and(|slot| {
+                slot.post(ShedRequest {
+                    pid: next.pid,
+                    record,
+                })
             });
+        if !posted {
+            say(&format!(
+                "ark: {} (pid {}) was already gone or stopping before the shed",
+                next.name, next.pid
+            ));
+            return;
         }
         say(&format!(
                 "ark: asked {} (pid {}) to shed (rung {}) at {band:?}, held on readings of {figures} bytes committed, limit held by {holder:?}, {visibility}",
@@ -2080,6 +2118,35 @@ fn merge_samples(live: ProcessSample, accounted: ProcessSample) -> ProcessSample
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_departed_or_replaced_child_cannot_take_a_stale_request() {
+        let record = ShedRecord {
+            readings: None,
+            incomplete: None,
+            band: Band::Hard,
+            rung: 0,
+            committed_bytes: 9,
+            limit_bytes: 10,
+            holder: ark_core::shed::LimitHolder::Machine,
+            at_epoch_ms: 1,
+            leaf: None,
+        };
+        let request = ShedRequest { pid: 12, record };
+        let mut slot = ShedSlot::default();
+        assert!(!slot.post(request));
+        slot.running = Some(ShedCandidate {
+            name: "child".into(),
+            pid: 13,
+            started_at_epoch_ms: 0,
+        });
+        assert!(!slot.post(request));
+        slot.stopping = true;
+        assert!(!slot.post(ShedRequest { pid: 13, record }));
+        assert!(slot.request.is_none());
+        slot.stopping = false;
+        assert!(slot.post(ShedRequest { pid: 13, record }));
+    }
 
     #[test]
     fn merged_samples_prefer_the_kernels_accounting_and_never_invent_a_zero() {
