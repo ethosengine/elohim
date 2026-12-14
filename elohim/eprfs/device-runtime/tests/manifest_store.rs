@@ -1101,3 +1101,50 @@ fn storage_boot_refuses_a_headless_base_above_the_grace_bound() {
     fs::write(&base, serde_json::to_vec(&carried).unwrap()).unwrap();
     manifest_store::boot_runtime_config(Some(&config), Some(&base), None).unwrap();
 }
+
+/// BA1: on a chain with no head, a saved base that cannot be read, parsed or validated is no
+/// prior for the headless grace check. A base with ordinary graces is applied over it and rewrites
+/// it, as before AZ1, and storage boot with that state succeeds; a base declaring a grace above
+/// the bound is still refused with the grace refusal and its cure, never a parse error.
+#[test]
+fn an_unreadable_saved_base_does_not_stop_a_headless_apply_or_boot() {
+    let (dir, _) = fixture();
+    let saved_path = dir.path().join("runtime-manifest.json");
+    let corrupt = b"{ not a runtime manifest".to_vec();
+    fs::write(&saved_path, &corrupt).unwrap();
+    let ordinary = base_with("peer", &["serve"]);
+
+    // A grace above the bound is still refused, by the grace check, and nothing is written.
+    let mut above = ordinary.clone();
+    above.processes[0].policy.shutdown.grace_ms = ark_core::manifest::MAX_SHUTDOWN_GRACE_MS + 1;
+    let said = deployed(dir.path(), above).apply().unwrap_err().to_string();
+    assert!(
+        said.contains("declares shutdown grace_ms 600001, above the bound 600000 ms")
+            && said.contains("`epr device apply --base <manifest.json>`"),
+        "{said}"
+    );
+    assert_eq!(fs::read(&saved_path).unwrap(), corrupt);
+    assert!(!dir.path().join("manifest/head").exists());
+
+    // Ordinary graces: applied over the unreadable file, which is rewritten.
+    assert_eq!(
+        deployed(dir.path(), ordinary.clone()).apply().unwrap(),
+        ordinary
+    );
+    assert_eq!(
+        ark_core::RuntimeManifest::from_json(&fs::read_to_string(&saved_path).unwrap()).unwrap(),
+        ordinary
+    );
+
+    // Storage boot with the same state: Ok, and the file is repaired.
+    fs::write(&saved_path, &corrupt).unwrap();
+    let base = dir.path().join("deployed-base.json");
+    fs::write(&base, serde_json::to_vec(&ordinary).unwrap()).unwrap();
+    let config = dir.path().join("runtime-config.toml");
+    manifest_store::boot_runtime_config(Some(&config), Some(&base), None).unwrap();
+    assert_eq!(
+        ark_core::RuntimeManifest::from_json(&fs::read_to_string(&saved_path).unwrap()).unwrap(),
+        ordinary
+    );
+    assert!(!dir.path().join("manifest/head").exists());
+}

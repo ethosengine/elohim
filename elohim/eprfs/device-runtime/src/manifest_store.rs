@@ -236,11 +236,15 @@ impl ManifestStore {
     }
     fn reconcile(&self) -> Result<(RuntimeManifest, Vec<String>)> {
         // AZ: with no head, `project` saves an explicit base as runtime-manifest.json and no
-        // `commit` runs, so the base is checked here as the declaration it is, before anything
-        // is written, against the saved base it would replace.
+        // `commit` runs, so the base is checked here as the declaration it is, against the saved
+        // base it would replace, before the store writes any of its files (the chain directory
+        // and its lock file already exist: the caller's lock creates them, as before AZ).
+        // BA1: a saved base that cannot be read, parsed or validated is no prior here, so every
+        // child of the applied base counts as newly declared and only a grace above the bound
+        // refuses; anything else is projected over the unreadable file, as before AZ.
         if self.explicit_base && self.head()?.is_none() {
             self.base
-                .check_declared_shutdown_grace(Some(&self.grace_prior()?))
+                .check_declared_shutdown_grace(self.grace_prior().ok().as_ref())
                 .map_err(invalid)?;
         }
         self.claim_projections()?;
