@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-13 (status unchanged; Row-21 and CD-always-run delivered, neither reviewed nor accepted). Row-21: `handover-record.mjs` now names the commit each listed verdict was minted at (`mintedAt`, printed as `(minted at <12>)`); the closure lookup stays opt-in behind `HANDOVER_CLOSURE_LOOKUP=1`, so by default a verdict is still listed only at the head it was minted on. CD-always-run: `always-run-legs.json` lists the 30 pre-push legs (13 run with no change test, each with a reason, owner and retire-when; 14 path-gated; 3 selection-gated) and `always-run-legs.test.mjs` refuses a leg in `pre-push.bash` that the registry does not name. The registry sits beside the hook and not in `pool-policy.json`; that placement is the steward's to rule. Evidence is each seat's own focused tests in its worktree; the gates of the landing push are the first full run.
-    evidence-fingerprint: sha256:23b625a6588d24bc
-    evidence-bytes: 61270
-    evidence-entries: 70
+      DELTA 2026-12-14 (status unchanged; a hole in the CD-always-run check, found by an outside read at 8a0332f636 and closed). `readingCalls` saw a leg only as a bare name at the start of a line, so `gate_step_reading 0 "charlie" ran …` or `true && gate_step_reading 0 charlie ran …` added a leg with 0 findings. `scanReadingCalls` now finds the call anywhere on a line, reads a bare or quoted leg, and reports any other form as `unparsed gate_step_reading invocation at line N`; the helper's own `"$reading_name" skipped` fill is the one exemption. Negative tests cover each form, and the real hook still reads 0 findings.
+    evidence-fingerprint: sha256:fc4555fc64d36c6a
+    evidence-bytes: 61895
+    evidence-entries: 71
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
