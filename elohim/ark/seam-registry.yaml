@@ -1050,6 +1050,9 @@ decisionPoints:
     it posts a shed to that child's handle and waits for its death (its grace plus a second), re-measures, and
     goes on while keep_shedding allows. The child's own thread takes the request after its death check and
     signals only a pid it spawned and has not reaped. A shed leaves the run's exit code as it would have been.
+    BC2 - a shed child whose restart policy is permanent holds the run open (its thread waits) until ark's stop
+    is asked, then the run ends by the ordinary shutdown with its ordinary exit code; a shed child that is not
+    permanent ends its thread at once.
   concernIds:
   - id: C1
     status: n-a
@@ -1063,6 +1066,9 @@ decisionPoints:
     kind: integration
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_run_with_one_shed_child_and_healthy_siblings_exits_as_it_would_without_the_shed
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_run_whose_only_permanent_child_is_shed_stays_up_until_asked_to_stop
     kind: integration
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: protected_and_unlisted_children_survive_hard_pressure

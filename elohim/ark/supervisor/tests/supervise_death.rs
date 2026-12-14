@@ -2075,6 +2075,35 @@ fn an_unknown_reading_between_two_highs_sheds_nothing() {
     run.stop();
 }
 
+/// BC2: the only permanent child is shed. The run stays up (the shed is not the end of a run that
+/// was meant to keep it), the passport shows it shed the whole time, and asking the run to stop
+/// ends it by the ordinary shutdown with exit code 0.
+#[test]
+fn a_run_whose_only_permanent_child_is_shed_stays_up_until_asked_to_stop() {
+    let mut manifest = shed_manifest("exec sleep 60", 2_000);
+    for spec in &mut manifest.processes {
+        if spec.name != "hog-a" {
+            spec.argv = vec!["{artifact}".into(), "-c".into(), "exit 0".into()];
+            spec.policy.restart = ark_core::manifest::Restart::Transient;
+        }
+    }
+    let run = shed_run_scripted(manifest, [0, 0, 0, 0], Some(100), &[Some(90), Some(90)]);
+    let witness = shed_witness(&run, "hog-a");
+    assert!(witness.shed.is_some());
+    let shed_now = |run: &ShedRun| {
+        passport_of(&run.spool)
+            .and_then(|passport| passport.processes.into_iter().find(|p| p.name == "hog-a"))
+            .is_some_and(|entry| entry.shed.is_some() && entry.pid.is_none())
+    };
+    for _ in 0..3 {
+        thread::sleep(Duration::from_millis(1_000));
+        assert!(!run.running.is_finished(), "the run ended on the shed");
+        assert!(shed_now(&run));
+    }
+    let outcome = run.stop();
+    assert_eq!(outcome.exit_code, 0);
+}
+
 /// A spool whose passport write fails once, the first time a passport matching `trigger` is
 /// written: a passport that cannot be written at that moment.
 struct FlakySink {

@@ -724,9 +724,29 @@ impl Worker {
                 .any(|action| matches!(action, Action::RecordIntent(IntentAction::Kill)));
             for action in actions {
                 if self.apply(action, &mut events, &mut kill_recorded)? == Flow::Exit {
+                    self.hold_open_while_shed();
                     return Ok(());
                 }
             }
+        }
+    }
+
+    /// BC2: a shed child whose restart policy is permanent was declared to run for as long as ark
+    /// does, so a shed is not the end of the run: its thread stays until ark's stop is asked, and
+    /// the run then ends by the ordinary shutdown with its ordinary exit code. A shed child that is
+    /// not permanent ends its thread at once, as before (the split `epr device supervise` already
+    /// makes when it waits only for permanent children).
+    fn hold_open_while_shed(&self) {
+        if !matches!(self.state, ChildState::Shed)
+            || !matches!(
+                self.spec.policy.restart,
+                ark_core::manifest::Restart::Permanent
+            )
+        {
+            return;
+        }
+        while !self.shutdown.load(Ordering::SeqCst) {
+            thread::sleep(SLEEP_TICK);
         }
     }
 
