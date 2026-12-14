@@ -210,11 +210,15 @@
 //! Every leaf ark makes is first written to the berth's private ledger
 //! (`<data_root>/ark/enclosure/leaves`, beside the lock: 0600, owned by this user, never
 //! followed through a symlink); a ledger that cannot be written refuses the leaf
-//! ([`NoLeaf::LedgerRefused`]). When ark starts in a different cgroup from the dead ark's, it
-//! kills and removes the dead ark's leaves in that old scope only when the lock, the ledger and
-//! this user's ownership of the old scope and the leaf all prove them this berth's; a leaf with
-//! the berth's prefix the ledger does not list is printed and left, and the old scope itself is
-//! never written.
+//! ([`NoLeaf::LedgerRefused`]). The ledger is opened relative to the enclosure directory the lock
+//! was taken in, held open for the lock's life, and that directory must be 0700. When ark starts
+//! in a different cgroup from the dead ark's (told by device and inode, never by string), it kills
+//! and removes the dead ark's leaves in that old scope only when the lock, the enclosure path still
+//! naming the held directory, the ledger (an absolute line under ark's cgroup2 mount, no `..`), a
+//! cgroup2 scope, and this user's ownership of the old scope and the leaf all prove them this
+//! berth's, and the leaf is neither ark's own cgroup nor an ancestor of it nor holds ark's pid; a
+//! leaf with the berth's prefix the ledger does not list is printed and left, and the old scope
+//! itself is never written.
 //! The [`Enclosure`]'s drop releases it: while any leaf of this berth holds a process it disables
 //! nothing and says so; otherwise it removes the empty leaves, disables only the controllers it
 //! turned on itself (never one that was on when it arrived), moves ark back into `<own>` and
@@ -308,6 +312,16 @@ pub trait CgroupFs: Send + Sync {
     /// The same kind of filesystem rooted at another cgroup directory (an old scope a dead ark
     /// of this berth ran in); `None` when this one cannot make it.
     fn open_at(&self, _root: &Path) -> Option<Box<dyn CgroupFs>> {
+        None
+    }
+    /// Whether the absolute directory `abs` is on a cgroup2 filesystem; `false` when it cannot
+    /// say, and then nothing there is touched on this berth's account.
+    fn on_cgroup2(&self, _abs: &Path) -> bool {
+        false
+    }
+    /// The cgroup2 mount this cgroup is on; `None` when it cannot say, and then no ledgered leaf
+    /// outside the current scope is touched.
+    fn mount(&self) -> Option<PathBuf> {
         None
     }
 }
@@ -460,6 +474,19 @@ impl CgroupFs for DirFs {
         Some(self.root.clone())
     }
 
+    fn on_cgroup2(&self, abs: &Path) -> bool {
+        // A fixture tree stands in for the cgroup2 mount.
+        self.fixture || is_cgroup2(abs)
+    }
+
+    fn mount(&self) -> Option<PathBuf> {
+        if self.fixture {
+            // Every fixture scope is a directory under the temporary root.
+            return Some(std::env::temp_dir());
+        }
+        cgroup2_mount_of(&self.root)
+    }
+
     fn open_at(&self, root: &Path) -> Option<Box<dyn CgroupFs>> {
         Some(Box::new(Self {
             root: root.to_path_buf(),
@@ -496,6 +523,9 @@ pub struct Enclosure {
     stale_removed: u32,
     /// Leaves with this berth's prefix in an old scope that the ledger does not list: left.
     unlisted_left: u32,
+    /// Ledger lines dropped unread: relative, with a `..`, not under the cgroup mount ark is in,
+    /// or not a leaf of this berth.
+    ledger_dropped: u32,
     /// The berth's private ledger of the leaves it makes; `None` without the berth's lock.
     ledger: Option<Ledger>,
     /// The uid an old scope and its leaves must be owned by before ark touches them.
@@ -511,39 +541,89 @@ pub struct Enclosure {
 pub struct BerthLock {
     flock: Flock,
     data_root: PathBuf,
+    /// The enclosure directory the lock file was opened in, held open for the lock's life: the
+    /// berth's ledger is read and written relative to it, never through its path.
+    dir: fs::File,
+    /// That directory's path, only to check it still names the held directory.
+    dir_path: PathBuf,
 }
 
 /// The berth's private ledger of the leaves it makes: one absolute cgroup directory per line, in
 /// `<data_root>/ark/enclosure/leaves` beside the berth's lock. Each leaf is written here before it
 /// is made, and an ark of this berth removes a leaf in an old scope only when this ledger lists
-/// it. The directory and the file are opened without following a symlink and refused unless
-/// this user owns them; the file is made 0600.
+/// it. It is read and written relative to the enclosure directory the lock was taken in, held
+/// open ([`BerthLock`]), never by re-resolving its path: an ark whose enclosure directory was
+/// replaced under it keeps writing its own ledger and never another ark's. That directory must be
+/// this user's and 0700 (a wider one refuses the ledger, naming the cure); the file is never
+/// followed through a symlink, must be this user's, and is made 0600.
 struct Ledger {
-    dir: PathBuf,
+    /// The enclosure directory, held open.
+    dir: fs::File,
+    /// Its path: only to check it still names the held directory, and to name the cure.
+    path: PathBuf,
 }
 
 impl Ledger {
     const FILE: &'static std::ffi::CStr = c"leaves";
 
+    /// The ledger in the directory `lock` was taken in.
+    fn held(lock: &BerthLock) -> io::Result<Self> {
+        Ok(Self {
+            dir: lock.dir.try_clone()?,
+            path: lock.dir_path.clone(),
+        })
+    }
+
+    /// The ledger of `data_root`'s berth, its directory opened by path (tests only: ark opens it
+    /// through its lock).
+    #[cfg(test)]
     fn of(data_root: &Path) -> Self {
-        Self {
-            dir: data_root.join("ark").join("enclosure"),
+        let path = data_root.join("ark").join("enclosure");
+        let dir = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&path)
+            .expect("the enclosure directory exists");
+        Self { dir, path }
+    }
+
+    /// Whether the enclosure directory's path no longer names the directory held open (it was
+    /// replaced, moved, or cannot be read).
+    fn replaced(&self) -> bool {
+        match (fs::symlink_metadata(&self.path), self.dir.metadata()) {
+            (Ok(named), Ok(held)) => named.dev() != held.dev() || named.ino() != held.ino(),
+            _ => true,
         }
+    }
+
+    /// Refuse a held directory that is not this user's, or is open to group or other.
+    fn check_dir(&self, me: u32) -> io::Result<()> {
+        let meta = self.dir.metadata()?;
+        refuse_unless_owned(&meta, me)?;
+        let mode = meta.mode() & 0o7777;
+        if mode & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "the berth's enclosure directory {} is open to group or other (mode {mode:o}); \
+                     `chmod 700 {}` it",
+                    self.path.display(),
+                    self.path.display()
+                ),
+            ));
+        }
+        Ok(())
     }
 
     fn open(&self, flags: libc::c_int) -> io::Result<fs::File> {
         // SAFETY: geteuid has no preconditions.
         let me = unsafe { libc::geteuid() };
-        let dir = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(&self.dir)?;
-        refuse_unless_owned(&dir.metadata()?, me)?;
+        self.check_dir(me)?;
         // SAFETY: a valid directory descriptor and a NUL-terminated name; the descriptor
         // returned is owned by the `File` made from it below and by nothing else.
         let fd = unsafe {
             libc::openat(
-                dir.as_raw_fd(),
+                self.dir.as_raw_fd(),
                 Self::FILE.as_ptr(),
                 flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                 0o600 as libc::c_uint,
@@ -591,8 +671,8 @@ impl Ledger {
         }
         Ok(text
             .lines()
+            .filter(|line| !line.is_empty())
             .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
             .collect())
     }
 
@@ -639,6 +719,8 @@ impl BerthLock {
         let path = Self::path(berth);
         let dir = path.parent().unwrap_or(Path::new("."));
         fs::create_dir_all(dir.parent().unwrap_or(Path::new(".")))?;
+        // The lock file, the ledger and the check that the path still names this directory all
+        // hang off the one descriptor opened below.
         match fs::DirBuilder::new().mode(0o700).create(dir) {
             Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
             _ => {}
@@ -684,6 +766,8 @@ impl BerthLock {
             Ok(flock) => Ok(Some(Self {
                 flock,
                 data_root: berth.data_root.clone(),
+                dir,
+                dir_path: path.parent().unwrap_or(Path::new(".")).to_path_buf(),
             })),
             Err(_) => {
                 match Self::holder(berth) {
@@ -800,6 +884,7 @@ impl Enclosure {
             stale_killed: 0,
             stale_removed: 0,
             unlisted_left: 0,
+            ledger_dropped: 0,
             ledger: None,
             // SAFETY: geteuid has no preconditions.
             owner_uid: unsafe { libc::geteuid() },
@@ -841,7 +926,24 @@ impl Enclosure {
             stale_killed: 0,
             stale_removed: 0,
             unlisted_left: 0,
-            ledger: proven.then(|| Ledger::of(&berth.data_root)),
+            ledger_dropped: 0,
+            // The ledger lives in the directory the lock was taken in, held open: never resolved
+            // by its path again.
+            ledger: if proven {
+                match Ledger::held(&lock) {
+                    Ok(ledger) => Some(ledger),
+                    Err(error) => {
+                        say(&format!(
+                            "ark: the berth's enclosure directory could not be held for its leaf \
+                             ledger ({error}); no leaf is ledgered and none in an old scope is \
+                             touched"
+                        ));
+                        None
+                    }
+                }
+            } else {
+                None
+            },
             owner_uid,
             _lock: Some(lock),
         };
@@ -1034,46 +1136,92 @@ impl Enclosure {
             return Ok(());
         };
         ledger.append(&root.join(name)).map_err(|error| {
-            eprintln!(
+            say(&format!(
                 "ark: the berth's leaf ledger could not be written ({error}); no leaf is made"
-            );
+            ));
             NoLeaf::LedgerRefused
         })
     }
 
     /// Leaves a dead ark of this berth made in another scope (an earlier incarnation run in a
     /// different cgroup) and left behind. Under the berth's lock (which proves that ark dead),
-    /// a leaf there is killed and removed only when three proofs hold together: the lock, the
-    /// berth's private ledger lists it, and the old scope and the leaf are directories (never
-    /// followed through a symlink) owned by this user. A leaf with this berth's prefix that the
-    /// ledger does not list is reported and left. The old scope itself is never written.
+    /// a leaf there is killed and removed only when every proof holds together:
+    ///
+    /// - the lock, and the enclosure directory's path still naming the directory the lock was
+    ///   taken in (otherwise nothing is cleared, with one line);
+    /// - the berth's private ledger lists it, as an absolute path with no `..` under the cgroup
+    ///   mount ark itself is in (any other line is dropped and counted);
+    /// - its scope is another directory than ark's current one, by device and inode, never by
+    ///   string; that scope is on a cgroup2 filesystem; and the scope and the leaf are
+    ///   directories (never followed through a symlink) owned by this user;
+    /// - the leaf is not ark's own cgroup or an ancestor of it (by device and inode), and ark's
+    ///   own pid is not in its subtree.
+    ///
+    /// A leaf with this berth's prefix that the ledger does not list is reported and left. The
+    /// old scope itself is never written.
     fn clear_old_scopes(&mut self) {
         let (Some(ledger), Some(root)) = (&self.ledger, self.fs.root()) else {
+            return;
+        };
+        if ledger.replaced() {
+            say(
+                "ark: the berth's enclosure directory was replaced under this ark; no leaf in an \
+                 old scope is touched, and old leaves are left",
+            );
+            return;
+        }
+        let Some(mount) = self.fs.mount() else {
+            say(
+                "ark: the cgroup2 mount ark is in is not known; no leaf in an old scope is touched",
+            );
+            return;
+        };
+        let Some(current_scope) = dev_ino(&root) else {
+            say("ark: ark's own cgroup cannot be read; no leaf in an old scope is touched");
             return;
         };
         let entries = match ledger.read() {
             Ok(entries) => entries,
             Err(error) => {
-                eprintln!(
-                    "ark: the berth's leaf ledger could not be read ({error}); no leaf in an old scope is touched"
-                );
+                say(&format!(
+                    "ark: the berth's leaf ledger could not be read ({error}); no leaf in an old \
+                     scope is touched"
+                ));
                 return;
             }
         };
+        // Ark's own cgroup and every ancestor of it, by device and inode: never killed or removed.
+        let protected: BTreeSet<(u64, u64)> = self
+            .supervisor
+            .as_ref()
+            .map(|supervisor| root.join(supervisor))
+            .iter()
+            .flat_map(|own| own.ancestors().map(Path::to_path_buf).collect::<Vec<_>>())
+            .filter_map(|path| dev_ino(&path))
+            .collect();
         let mut kept = Vec::new();
+        let mut dropped = 0_u32;
         let mut scopes: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
         for entry in entries {
-            let (Some(scope), Some(name)) = (
+            let well_formed = entry.is_absolute()
+                && !entry
+                    .components()
+                    .any(|part| part == std::path::Component::ParentDir)
+                && entry.starts_with(&mount);
+            let parts = (
                 entry.parent(),
                 entry.file_name().and_then(|name| name.to_str()),
-            ) else {
+            );
+            let (true, (Some(scope), Some(name))) = (well_formed, parts) else {
+                dropped += 1;
                 continue;
             };
             // Never this berth's: an entry the ledger cannot vouch for is dropped.
             if !name.starts_with(&self.prefix) {
+                dropped += 1;
                 continue;
             }
-            if scope == root {
+            if dev_ino(scope) == Some(current_scope) {
                 // The current scope's leaves were judged above; one still there stays listed.
                 if fs::symlink_metadata(&entry).is_ok() {
                     kept.push(entry);
@@ -1085,6 +1233,13 @@ impl Enclosure {
                 .or_default()
                 .insert(name.to_string());
         }
+        if dropped > 0 {
+            say(&format!(
+                "ark: {dropped} line(s) of the berth's leaf ledger were dropped: not an absolute \
+                 path under the cgroup mount ark is in without `..`, or not a leaf of this berth"
+            ));
+        }
+        self.ledger_dropped += dropped;
         let (mut killed, mut removed, mut left) = (0_u32, 0_u32, 0_u32);
         for (scope, listed) in scopes {
             let keep_all = |kept: &mut Vec<PathBuf>| {
@@ -1095,13 +1250,23 @@ impl Enclosure {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Ok(meta) if meta.file_type().is_dir() && meta.uid() == self.owner_uid => {}
                 _ => {
-                    eprintln!(
-                        "ark: an old scope of this berth's leaves is not a directory owned by this user; nothing in it is touched"
+                    say(
+                        "ark: an old scope of this berth's leaves is not a directory owned by \
+                         this user; nothing in it is touched",
                     );
                     left += u32::try_from(listed.len()).unwrap_or(u32::MAX);
                     keep_all(&mut kept);
                     continue;
                 }
+            }
+            if !self.fs.on_cgroup2(&scope) {
+                say(
+                    "ark: an old scope of this berth's leaves is not on a cgroup2 filesystem; \
+                     nothing in it is touched",
+                );
+                left += u32::try_from(listed.len()).unwrap_or(u32::MAX);
+                keep_all(&mut kept);
+                continue;
             }
             let Some(old) = self.fs.open_at(&scope) else {
                 keep_all(&mut kept);
@@ -1120,23 +1285,37 @@ impl Enclosure {
                     continue;
                 }
                 if !listed.contains(&name) {
-                    eprintln!(
-                        "ark: {name} in an old scope carries this berth's prefix but its ledger does not list it; it is left"
-                    );
+                    say(&format!(
+                        "ark: {name} in an old scope carries this berth's prefix but its ledger \
+                         does not list it; it is left"
+                    ));
                     self.unlisted_left += 1;
                     continue;
                 }
-                let owned = fs::symlink_metadata(scope.join(&name))
+                let at = scope.join(&name);
+                let owned = fs::symlink_metadata(&at)
                     .is_ok_and(|meta| meta.file_type().is_dir() && meta.uid() == self.owner_uid);
                 if !owned {
-                    eprintln!(
-                        "ark: {name} in an old scope is not a directory owned by this user; it is left"
-                    );
+                    say(&format!(
+                        "ark: {name} in an old scope is not a directory owned by this user; it \
+                         is left"
+                    ));
                     left += 1;
-                    kept.push(scope.join(&name));
+                    kept.push(at);
                     continue;
                 }
                 let leaf = Path::new(&name);
+                let is_ark = dev_ino(&at).is_none_or(|id| protected.contains(&id))
+                    || holds_pid(&*old, leaf, self.pid) != Some(false);
+                if is_ark {
+                    say(&format!(
+                        "ark: {name} in an old scope is ark's own cgroup, an ancestor of it, or \
+                         holds ark itself (or cannot be read); it is left"
+                    ));
+                    left += 1;
+                    kept.push(at);
+                    continue;
+                }
                 if populated(&*old, leaf) != Some(0)
                     && old.write(&leaf.join("cgroup.kill"), "1").is_ok()
                 {
@@ -1146,21 +1325,24 @@ impl Enclosure {
                     removed += 1;
                 } else {
                     left += 1;
-                    kept.push(scope.join(&name));
+                    kept.push(at);
                 }
             }
         }
         if let Err(error) = ledger.rewrite(&kept) {
-            eprintln!("ark: the berth's leaf ledger could not be rewritten ({error})");
+            say(&format!(
+                "ark: the berth's leaf ledger could not be rewritten ({error})"
+            ));
         }
         self.stale_killed += killed;
         self.stale_removed += removed;
         self.stale_left += left;
         if killed + removed + left > 0 {
-            eprintln!(
-                "ark: a dead ark of this berth left {} leaf(s) in an old scope: {killed} killed, {removed} removed, {left} kept",
+            say(&format!(
+                "ark: a dead ark of this berth left {} leaf(s) in an old scope: {killed} killed, \
+                 {removed} removed, {left} kept",
                 removed + left
-            );
+            ));
         }
     }
 
@@ -1281,6 +1463,65 @@ fn refuse_unless_owned(meta: &fs::Metadata, uid: u32) -> io::Result<()> {
             "the berth's lock is not owned by this user",
         ))
     }
+}
+
+/// A path's device and inode, the path's last component not followed; `None` when unreadable.
+fn dev_ino(path: &Path) -> Option<(u64, u64)> {
+    fs::symlink_metadata(path)
+        .ok()
+        .map(|meta| (meta.dev(), meta.ino()))
+}
+
+/// Whether `pid` is in the leaf or any cgroup below it: `None` when a `cgroup.procs` of the
+/// subtree, or its list of child cgroups, cannot be read.
+fn holds_pid(fs: &dyn CgroupFs, leaf: &Path, pid: u32) -> Option<bool> {
+    let procs = fs.read(&leaf.join("cgroup.procs")).ok()?;
+    if procs
+        .split_whitespace()
+        .any(|seen| seen.parse::<u32>().ok() == Some(pid))
+    {
+        return Some(true);
+    }
+    for child in fs.child_dirs(leaf).ok()? {
+        if holds_pid(fs, &leaf.join(child), pid)? {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// The cgroup2 filesystem's magic number (`CGROUP2_SUPER_MAGIC`).
+const CGROUP2_MAGIC: i64 = 0x6367_7270;
+
+/// Whether `abs` is on a cgroup2 filesystem (`statfs`); `false` when it cannot be told.
+fn is_cgroup2(abs: &Path) -> bool {
+    let Ok(c_path) = std::ffi::CString::new(abs.as_os_str().as_encoded_bytes()) else {
+        return false;
+    };
+    // SAFETY: an all-zero `statfs` is a valid value of a plain C struct.
+    let mut buf: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c_path` is NUL-terminated and outlives the call; `buf` is a valid, writable
+    // `statfs`.
+    if unsafe { libc::statfs(c_path.as_ptr(), &mut buf) } != 0 {
+        return false;
+    }
+    // `f_type` is an i64 on some targets and a narrower integer on others: compare widened.
+    i128::from(buf.f_type) == i128::from(CGROUP2_MAGIC)
+}
+
+/// The cgroup2 mount point `path` is under, from `/proc/self/mountinfo` (the deepest one);
+/// `None` when none is.
+fn cgroup2_mount_of(path: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string("/proc/self/mountinfo").ok()?;
+    text.lines()
+        .filter_map(|line| {
+            let (mount, kind) = line.split_once(" - ")?;
+            (kind.split_whitespace().next()? == "cgroup2")
+                .then(|| mount.split_whitespace().nth(4).map(PathBuf::from))
+                .flatten()
+        })
+        .filter(|mount| path.starts_with(mount))
+        .max_by_key(|mount| mount.components().count())
 }
 
 /// Whether a leaf is populated: `Some(0)` empty, `None` unreadable.
@@ -4720,6 +4961,343 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("could not be read on 2 look(s)")),
             "the count at settle: {:?}",
+            crate::driver::said_here()
+        );
+    }
+
+    /// The raw text of a ledger file, wherever it now is.
+    fn ledger_text(file: &Path) -> String {
+        fs::read_to_string(file).unwrap_or_default()
+    }
+
+    /// A populated leaf `name` in the fixture scope `scope`, holding `procs`.
+    fn busy_leaf(scope: &Path, name: &str, procs: &str) {
+        DirFs::fixture(scope.to_path_buf())
+            .mkdir(Path::new(name))
+            .unwrap();
+        fs::write(scope.join(name).join("cgroup.procs"), procs).unwrap();
+        fs::write(
+            scope.join(name).join("cgroup.events"),
+            "populated 1\nfrozen 0\n",
+        )
+        .unwrap();
+    }
+
+    /// BB2 (1): the ledger is written through the enclosure directory the lock was taken in. An
+    /// ark whose enclosure directory was replaced under it (a second ark of the berth then took
+    /// a new lock in the new one) keeps writing its own ledger and never the other's.
+    #[test]
+    fn an_ark_whose_enclosure_directory_was_replaced_keeps_writing_its_own_ledger() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = own(&format!("{}\n", std::process::id()));
+        let enclosure = established(&dir, data.path());
+        let first = data.path().join("ark/enclosure");
+        let moved = data.path().join("ark/enclosure-replaced");
+        fs::rename(&first, &moved).unwrap();
+        let second = berth_lock(data.path());
+        let driver = BoundingDriver::with(enclosure, None, quiet_chain());
+        let started = driver
+            .start(
+                &spec(Some(ProcessQuota {
+                    pids_max: Some(16),
+                    ..ProcessQuota::default()
+                })),
+                &berth(data.path()),
+            )
+            .unwrap();
+        let leaf = leaf_of(&dir, data.path(), 0);
+        let line = leaf.to_string_lossy().into_owned();
+        assert!(
+            ledger_text(&moved.join("leaves")).contains(&line),
+            "the first ark's own ledger lists its leaf"
+        );
+        assert!(
+            !ledger_text(&first.join("leaves")).contains(&line),
+            "the second ark's ledger never does"
+        );
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        driver.settle(started.pid, class);
+        drop(second);
+    }
+
+    /// BB2 (2): before any old-scope clear, the enclosure directory's path must still be the
+    /// directory the lock was taken in. Here the lock file was carried into a new directory (so
+    /// the lock still proves itself) while the old directory, and its ledger, were moved away.
+    #[test]
+    fn an_enclosure_directory_replaced_before_establish_clears_nothing_in_an_old_scope() {
+        let data = tempfile::tempdir().unwrap();
+        let prefix = leaf_prefix(&berth(data.path()));
+        let names = [
+            format!("{prefix}0123456789ab-child-0"),
+            format!("{prefix}0123456789ab-child-1"),
+        ];
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let old = old_scope_with_leaves(data.path(), &names, &names);
+        let lock = berth_lock(data.path());
+        let held = data.path().join("ark/enclosure");
+        let moved = data.path().join("ark/enclosure-replaced");
+        fs::rename(&held, &moved).unwrap();
+        fs::DirBuilder::new().mode(0o700).create(&held).unwrap();
+        fs::rename(moved.join("enclosure.lock"), held.join("enclosure.lock")).unwrap();
+        let dir = own(&format!("{}\n", std::process::id()));
+        let enclosure = Enclosure::establish(
+            Box::new(DirFs::fixture(dir.path().to_path_buf())),
+            std::process::id(),
+            &berth(data.path()),
+            lock,
+        );
+        assert_eq!(enclosure.not_delegated(), None);
+        for name in &names {
+            assert!(old.path().join(name).is_dir(), "{name} left");
+        }
+        assert_eq!(
+            fs::read_to_string(old.path().join(names[1]).join("cgroup.procs")).unwrap(),
+            "777\n",
+            "nothing killed"
+        );
+        assert!(
+            crate::driver::said_here()
+                .iter()
+                .any(|line| line.contains("enclosure directory was replaced")),
+            "{:?}",
+            crate::driver::said_here()
+        );
+    }
+
+    /// BB2 (3): a listed leaf is never killed or removed when it is ark's own cgroup or an
+    /// ancestor of it, or when ark's own pid is in its subtree.
+    #[test]
+    fn a_listed_leaf_that_is_an_ancestor_of_ark_or_holds_ark_is_left() {
+        // ark starts inside a dead ark's leaf: the leaf is an ancestor of ark's own cgroup.
+        let data = tempfile::tempdir().unwrap();
+        let prefix = leaf_prefix(&berth(data.path()));
+        let outer = own("");
+        let name = format!("{prefix}0123456789ab-child-0");
+        busy_leaf(outer.path(), &name, "");
+        let inner = outer.path().join(&name).join("inner");
+        fs::create_dir(&inner).unwrap();
+        for (file, text) in [
+            ("cgroup.procs", format!("{}\n", std::process::id())),
+            ("cgroup.controllers", "cpu memory pids\n".to_string()),
+            ("cgroup.subtree_control", String::new()),
+            ("cgroup.type", "domain\n".to_string()),
+        ] {
+            fs::write(inner.join(file), text).unwrap();
+        }
+        drop(berth_lock(data.path()));
+        Ledger::of(data.path())
+            .append(&outer.path().join(&name))
+            .unwrap();
+        let enclosure = established_at(&inner, data.path());
+        assert_eq!(enclosure.not_delegated(), None);
+        assert!(outer.path().join(&name).is_dir(), "the ancestor is left");
+        assert_eq!(
+            fs::read_to_string(inner.join(format!("{prefix}supervisor/cgroup.procs"))).unwrap(),
+            std::process::id().to_string(),
+            "ark was not killed with it"
+        );
+        drop(enclosure);
+
+        // A listed leaf whose subtree holds ark's own pid.
+        let data = tempfile::tempdir().unwrap();
+        let prefix = leaf_prefix(&berth(data.path()));
+        let old = own("");
+        let name = format!("{prefix}0123456789ab-child-0");
+        busy_leaf(old.path(), &name, &format!("{}\n", std::process::id()));
+        drop(berth_lock(data.path()));
+        Ledger::of(data.path())
+            .append(&old.path().join(&name))
+            .unwrap();
+        let dir = own(&format!("{}\n", std::process::id()));
+        let enclosure = established(&dir, data.path());
+        assert!(
+            old.path().join(&name).is_dir(),
+            "a leaf holding ark is left"
+        );
+        assert_eq!(
+            fs::read_to_string(old.path().join(&name).join("cgroup.procs")).unwrap(),
+            format!("{}\n", std::process::id()),
+            "and not killed"
+        );
+        assert!(enclosure.stale_left() >= 1);
+    }
+
+    /// An enclosure established in the fixture directory `at` (not a tempdir of its own).
+    fn established_at(at: &Path, data: &Path) -> Enclosure {
+        Enclosure::establish(
+            Box::new(DirFs::fixture(at.to_path_buf())),
+            std::process::id(),
+            &berth(data),
+            berth_lock(data),
+        )
+    }
+
+    /// BB2 (4): the current scope is told by device and inode, never by its string: a ledger line
+    /// that names ark's own scope through another path is not an old scope.
+    #[test]
+    fn the_current_scope_named_by_another_path_is_not_an_old_scope() {
+        let data = tempfile::tempdir().unwrap();
+        let prefix = leaf_prefix(&berth(data.path()));
+        let dir = own(&format!("{}\n", std::process::id()));
+        let links = tempfile::tempdir().unwrap();
+        let alias = links.path().join("alias");
+        std::os::unix::fs::symlink(dir.path().parent().unwrap(), &alias).unwrap();
+        let aliased = alias
+            .join(dir.path().file_name().unwrap())
+            .join(format!("{prefix}supervisor"));
+        drop(berth_lock(data.path()));
+        Ledger::of(data.path()).append(&aliased).unwrap();
+        let enclosure = established(&dir, data.path());
+        assert_eq!(enclosure.not_delegated(), None);
+        assert_eq!(
+            enclosure.stale_left(),
+            0,
+            "nothing was judged an old scope's"
+        );
+        assert!(
+            !crate::driver::said_here()
+                .iter()
+                .any(|line| line.contains("old scope")),
+            "{:?}",
+            crate::driver::said_here()
+        );
+    }
+
+    /// A fixture that is not on a cgroup2 filesystem.
+    struct OffCgroup2(DirFs);
+    impl CgroupFs for OffCgroup2 {
+        fn read(&self, rel: &Path) -> io::Result<String> {
+            self.0.read(rel)
+        }
+        fn write(&self, rel: &Path, value: &str) -> io::Result<()> {
+            self.0.write(rel, value)
+        }
+        fn mkdir(&self, rel: &Path) -> io::Result<()> {
+            self.0.mkdir(rel)
+        }
+        fn rmdir(&self, rel: &Path) -> io::Result<()> {
+            self.0.rmdir(rel)
+        }
+        fn child_dirs(&self, rel: &Path) -> io::Result<Vec<String>> {
+            self.0.child_dirs(rel)
+        }
+        fn writable(&self, rel: &Path) -> bool {
+            self.0.writable(rel)
+        }
+        fn open_for_join(&self, rel: &Path) -> io::Result<OwnedFd> {
+            self.0.open_for_join(rel)
+        }
+        fn root(&self) -> Option<PathBuf> {
+            self.0.root()
+        }
+        fn open_at(&self, root: &Path) -> Option<Box<dyn CgroupFs>> {
+            self.0.open_at(root)
+        }
+        fn mount(&self) -> Option<PathBuf> {
+            self.0.mount()
+        }
+        fn membership(&self, pid: u32) -> Option<String> {
+            self.0.membership(pid)
+        }
+    }
+
+    /// BB2 (5): an old scope must be on a cgroup2 filesystem, and a ledger line that is relative,
+    /// carries a `..`, or is not under the cgroup mount ark is in is dropped and counted.
+    #[test]
+    fn a_ledger_line_off_the_mount_or_a_scope_off_cgroup2_is_never_acted_on() {
+        let data = tempfile::tempdir().unwrap();
+        let prefix = leaf_prefix(&berth(data.path()));
+        let old = own("");
+        let name = format!("{prefix}0123456789ab-child-0");
+        busy_leaf(old.path(), &name, "777\n");
+        let scope_name = old.path().file_name().unwrap();
+        let dotted = old.path().join("..").join(scope_name).join(&name);
+        drop(berth_lock(data.path()));
+        let ledger = Ledger::of(data.path());
+        ledger.append(&dotted).unwrap();
+        ledger
+            .append(Path::new(&format!("relative/{name}")))
+            .unwrap();
+        ledger
+            .append(Path::new(&format!("/nonexistent-mount/scope/{name}")))
+            .unwrap();
+        let dir = own(&format!("{}\n", std::process::id()));
+        let enclosure = established(&dir, data.path());
+        assert!(
+            old.path().join(&name).is_dir(),
+            "a `..` line is never acted on"
+        );
+        assert_eq!(
+            fs::read_to_string(old.path().join(&name).join("cgroup.procs")).unwrap(),
+            "777\n"
+        );
+        assert!(
+            crate::driver::said_here()
+                .iter()
+                .any(|line| line.contains("3 line(s)") && line.contains("dropped")),
+            "{:?}",
+            crate::driver::said_here()
+        );
+        drop(enclosure);
+
+        // A well-formed line, in a scope not on a cgroup2 filesystem: left.
+        let data = tempfile::tempdir().unwrap();
+        let prefix = leaf_prefix(&berth(data.path()));
+        let old = own("");
+        let name = format!("{prefix}0123456789ab-child-0");
+        busy_leaf(old.path(), &name, "777\n");
+        drop(berth_lock(data.path()));
+        Ledger::of(data.path())
+            .append(&old.path().join(&name))
+            .unwrap();
+        let dir = own(&format!("{}\n", std::process::id()));
+        let enclosure = Enclosure::establish(
+            Box::new(OffCgroup2(DirFs::fixture(dir.path().to_path_buf()))),
+            std::process::id(),
+            &berth(data.path()),
+            berth_lock(data.path()),
+        );
+        assert_eq!(enclosure.not_delegated(), None);
+        assert!(old.path().join(&name).is_dir(), "left off cgroup2");
+        assert_eq!(
+            fs::read_to_string(old.path().join(&name).join("cgroup.procs")).unwrap(),
+            "777\n"
+        );
+    }
+
+    /// BB2 (6): the enclosure directory must be 0700. A wider one refuses the ledger, and the
+    /// refusal names the cure.
+    #[test]
+    fn an_enclosure_directory_open_to_others_refuses_the_ledger_and_names_the_cure() {
+        let data = tempfile::tempdir().unwrap();
+        let prefix = leaf_prefix(&berth(data.path()));
+        let names = [
+            format!("{prefix}0123456789ab-child-0"),
+            format!("{prefix}0123456789ab-child-1"),
+        ];
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let old = old_scope_with_leaves(data.path(), &names, &names);
+        let lock = berth_lock(data.path());
+        let enclosure_dir = data.path().join("ark/enclosure");
+        fs::set_permissions(&enclosure_dir, fs::Permissions::from_mode(0o750)).unwrap();
+        let refused = Ledger::of(data.path()).read().unwrap_err();
+        assert!(refused.to_string().contains("chmod 700"), "{refused}");
+        let dir = own(&format!("{}\n", std::process::id()));
+        let _enclosure = Enclosure::establish(
+            Box::new(DirFs::fixture(dir.path().to_path_buf())),
+            std::process::id(),
+            &berth(data.path()),
+            lock,
+        );
+        for name in &names {
+            assert!(old.path().join(name).is_dir(), "{name} left");
+        }
+        assert!(
+            crate::driver::said_here()
+                .iter()
+                .any(|line| line.contains("chmod 700")),
+            "{:?}",
             crate::driver::said_here()
         );
     }

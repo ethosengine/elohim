@@ -750,11 +750,17 @@ decisionPoints:
     file: supervisor/src/enforce.rs
     modulePath: elohim_ark_supervisor::enforce
   summary: At establish, under the berth's lock, reads the berth's private leaf ledger and, for each listed leaf
-    in a cgroup other than ark's own (the scope a dead ark of this berth ran in), kills and removes it only when
-    the three proofs hold together. the lock, the ledger (0600 in the 0700 enclosure directory, owned by this
-    user, opened without following a symlink) and this user's ownership of both the old scope and the leaf, each
-    a real directory. A leaf with the berth's prefix the ledger does not list is printed and left; the old scope
-    itself is never written. Every leaf ark makes is ledgered before mkdir, and a ledger that cannot be written
+    in a cgroup other than ark's own (the scope a dead ark of this berth ran in, told by device and inode, never
+    by string), kills and removes it only when every proof holds together. the lock; the enclosure directory's
+    path still naming the directory the lock was taken in, held open for the lock's life (otherwise nothing is
+    cleared, with one line); the ledger (0600, read and written relative to that held directory, which must be
+    0700 or the ledger is refused with a line naming `chmod 700`, owned by this user, never followed through a
+    symlink), each line absolute, without `..`, under the cgroup2 mount ark is in (any other line is dropped and
+    counted); the old scope on a cgroup2 filesystem (statfs magic); this user's ownership of both the old scope
+    and the leaf, each a real directory; and the leaf being neither ark's own cgroup nor an ancestor of it (by
+    device and inode) nor holding ark's own pid anywhere in its subtree (an unreadable subtree is left). A leaf
+    with the berth's prefix the ledger does not list is printed and left; the old scope itself is never
+    written. Every leaf ark makes is ledgered before mkdir, and a ledger that cannot be written
     refuses the leaf (NoLeaf::LedgerRefused).
   concernIds:
   - id: C1
@@ -782,6 +788,27 @@ decisionPoints:
   - path: elohim/ark/supervisor/src/enforce.rs
     testName: the_leaf_ledger_is_private_and_never_followed_through_a_symlink
     kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_ark_whose_enclosure_directory_was_replaced_keeps_writing_its_own_ledger
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_enclosure_directory_replaced_before_establish_clears_nothing_in_an_old_scope
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_listed_leaf_that_is_an_ancestor_of_ark_or_holds_ark_is_left
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: the_current_scope_named_by_another_path_is_not_an_old_scope
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_ledger_line_off_the_mount_or_a_scope_off_cgroup2_is_never_acted_on
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_enclosure_directory_open_to_others_refuses_the_ledger_and_names_the_cure
+    kind: unit
+  gapNote: Recorded, not built. When ark runs as root every directory is root's, so the ownership proof is
+    empty and only the lock, the held enclosure directory, the ledger and the cgroup2 checks stand. Every proof
+    is a check made before the act (kill, rmdir); a leaf replaced between the check and the act is not caught.
 - name: shed::shed_plan
   kind: pure-decision-predicate
   sourceLocation:
