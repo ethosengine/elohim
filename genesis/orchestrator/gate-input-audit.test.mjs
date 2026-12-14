@@ -656,13 +656,14 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // 2026-12-14, envelope drift topic: each of the five gained one read,
   // elohim/ark/core/src/drift.rs, which ark-core's lib.rs boundary test reads through include_str!
   // (the purity scan covers every module); with that one path removed each set hashes to its
-  // previous pin, so nothing else moved.
+  // previous pin, so nothing else moved. The envelope shed topic added one more the same way,
+  // elohim/ark/core/src/shed.rs; with it removed each set hashes to the drift pin.
   const expected = new Map([
-    ['elohim-storage', '4c7ee8567bc40d1e1dcfdc4ce96acfc10c8def66058cfc7d188bc7364a9b890f'],
-    ['steward-node', 'c40a624384db4f2cfbb9a0d37cf4fcc3594e76802034351621b4fef0baaa12b7'],
-    ['elohim-ark', 'f38eab3cd3658b80ba0e4776ca389b1e01726c646f3e249604d65e529abb79d0'],
-    ['cargo-bridge', 'f640807e1c1e4003cf483d492f1ffe24cf8c1fcbf7794cfcbcf4bfb7d66c0f9b'],
-    ['jenkins-bridge', '39af88ca0ebde1f42c71c94f1c94095f396d308528ecc7224483eefd80c33ca1'],
+    ['elohim-storage', 'a7fb1e35fe0b1c94d6da74525392be894e06b75e59f6f716b8bc2ba0aaeb4509'],
+    ['steward-node', 'f2efe846352cb5f535325df0c8950a78ac838882cb51d321f946581c6d92a9f0'],
+    ['elohim-ark', '3db3e21ae0df7663876d0bf5d371d2ba6d4eebdd3558eab5aeac6f8d58ab680b'],
+    ['cargo-bridge', '6bef70f959ada4f1281be146fc2e20e9cca226c1debcf2bb0e8d43ba89dc702f'],
+    ['jenkins-bridge', '148cfab1ba892c0843776571b86e142bf08f1cf74bf1c86dc5b42979763a3484'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
