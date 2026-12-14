@@ -208,6 +208,10 @@ impl ManifestStore {
         manifest
             .check_declared_shutdown_grace(prior.as_ref())
             .map_err(invalid)?;
+        // BC6: the envelope by the same rule, against the same prior.
+        manifest
+            .check_declared_envelope(prior.as_ref())
+            .map_err(invalid)?;
         let base = self.base()?;
         let base_cid = base.cid().map_err(invalid)?;
         files::atomic_bytes(
@@ -253,8 +257,13 @@ impl ManifestStore {
         // declared and only a grace above the bound refuses; anything else is projected over
         // the unreadable file, as before AZ.
         if self.explicit_base && self.head()?.is_none() {
+            let prior = self.grace_prior()?;
             self.base
-                .check_declared_shutdown_grace(self.grace_prior()?.as_ref())
+                .check_declared_shutdown_grace(prior.as_ref())
+                .map_err(invalid)?;
+            // BC6: the envelope by the same rule, against the same prior.
+            self.base
+                .check_declared_envelope(prior.as_ref())
                 .map_err(invalid)?;
         }
         self.claim_projections()?;

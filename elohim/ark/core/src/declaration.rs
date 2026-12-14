@@ -474,6 +474,8 @@ pub fn supersede(
     // AV: a new declaration is refused above the grace bound; what the head already carries
     // is not, so a head stored before the bound can be stopped and declared again.
     next.check_declared_shutdown_grace(Some(head))?;
+    // BC6: the same rule for the envelope: a new or changed one is refused if ark cannot use it.
+    next.check_declared_envelope(Some(head))?;
     Ok(next)
 }
 /// Render the legacy watched list. Pins remain constraints in the manifest.

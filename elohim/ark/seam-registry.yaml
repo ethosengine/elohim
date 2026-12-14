@@ -862,6 +862,42 @@ decisionPoints:
     empty and only the lock, the held enclosure directory, the ledger and the cgroup2 checks stand. Every proof
     is a check made before the act (kill, rmdir); a leaf replaced between the check and the act is not caught.
     The ledger append, and its compaction, run under the enclosure's mutex, so a slow disk slows every start.
+- name: RuntimeManifest::check_declared_envelope
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/manifest.rs
+    modulePath: ark_core::manifest
+  summary: BC6. A new or changed envelope (or a shed_order child declared anew or changed) is refused at
+    declaration when ark could not use it - graded bands out of 0 < soft < high < hard <= 100, a shed_order name
+    that is not a declared child or is a delegated one (another runtime owns it and ark never starts it), or a
+    name twice in shed_order - naming the cure. The shutdown grace's "new or changed against the prior" rule, at
+    the same places - declaration::supersede, and the device store's commit and headless apply. Never part of
+    validate, so no stored manifest fails to decode on it. Ark's start and epr device supervise's preflight see
+    a stored head with no prior and do not refuse it; the supervisor says at start why it sheds nothing on bands
+    out of order, and names each shed_order name with no slot.
+  concernIds:
+  - id: C3
+    status: answered
+    justification: A stored envelope stays readable and startable; a refused declaration names its cure.
+  - id: C4
+    status: answered
+    justification: Stored bands out of order shed nothing, with one line at start; the planner is safe on any input.
+  contractTests:
+  - path: elohim/ark/core/src/manifest.rs
+    testName: declaring_an_unusable_envelope_is_refused_and_one_carried_unchanged_is_not
+    kind: unit
+  - path: elohim/ark/core/src/manifest.rs
+    testName: a_stored_manifest_with_bands_out_of_order_decodes
+    kind: unit
+  - path: elohim/ark/core/src/manifest.rs
+    testName: an_act_on_a_head_with_stored_bands_out_of_order_is_accepted
+    kind: unit
+  - path: elohim/eprfs/device-runtime/tests/manifest_store.rs
+    testName: an_envelope_applied_without_a_head_is_checked_as_a_declaration
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_stored_manifest_with_bands_out_of_order_starts_and_sheds_nothing
+    kind: integration
 - name: shed::shed_plan
   kind: pure-decision-predicate
   sourceLocation:
@@ -896,8 +932,9 @@ decisionPoints:
     file: core/src/shed.rs
     modulePath: elohim_ark_core::shed
   summary: Reads committed memory against the chain's governing memory limit into a band (>= at 70/80/88 by
-    default, or the manifest's graded bands, validated soft < high < hard <= 100). keep_shedding allows at most
-    three sheds a tick and only while the re-measured band is high or above.
+    default, or the manifest's graded bands, which a declaration must give as 0 < soft < high < hard <= 100;
+    stored bands out of that order are read, and the supervisor sheds nothing on them). keep_shedding allows at
+    most three sheds a tick and only while the re-measured band is high or above.
   concernIds:
   - id: C4
     status: answered
@@ -914,7 +951,7 @@ decisionPoints:
     testName: an_unknown_limit_or_unknown_use_sheds_nothing_and_says_so
     kind: unit
   - path: elohim/ark/core/src/manifest.rs
-    testName: graded_bands_out_of_order_are_refused_at_validation
+    testName: a_stored_manifest_with_bands_out_of_order_decodes
     kind: unit
 - name: shed::committed_memory
   kind: pure-decision-predicate

@@ -705,6 +705,74 @@ impl RuntimeManifest {
         }
     }
 
+    /// BC6: the envelope's declaration check, with the shutdown grace's "new or changed against
+    /// the prior" rule ([`Self::check_declared_shutdown_grace`]) and at the same places a manifest
+    /// becomes a declaration: `declaration::supersede`, and the device store's commit and
+    /// headless apply. Never part of [`Self::validate`], so no read of a stored manifest fails on
+    /// it: a stored envelope ark cannot use is read, started, and not shed on (the supervisor
+    /// says why at start).
+    ///
+    /// Judged only when the envelope differs from `prior`'s, or a child its `shed_order` names
+    /// differs from `prior`'s child of that name. Then the bands, when declared, must satisfy
+    /// `0 < soft < high < hard <= 100` ([`crate::shed::bands_in_order`]); every `shed_order`
+    /// name must be a declared child this ark can shed, which a [`ProcessKind::Delegated`] one
+    /// is not (ark never starts it: another runtime owns it); and no name may appear in
+    /// `shed_order` twice. The refusal names the cure.
+    pub fn check_declared_envelope(
+        &self,
+        prior: Option<&RuntimeManifest>,
+    ) -> Result<(), ManifestError> {
+        let Some(envelope) = &self.envelope else {
+            return Ok(());
+        };
+        let child_changed =
+            |name: &String| prior.and_then(|prior| prior.process(name)) != self.process(name);
+        let changed = prior.map(|prior| &prior.envelope) != Some(&self.envelope)
+            || envelope.shed_order.iter().any(child_changed);
+        if !changed {
+            return Ok(());
+        }
+        let refuse = |what: String| {
+            ManifestError::Invalid(format!(
+                "{what}; declare the envelope again without it in the manifest that declares it \
+                 and adopt that with `epr device apply --base <manifest.json>`"
+            ))
+        };
+        if let Some(bands) = envelope
+            .graded
+            .as_ref()
+            .filter(|bands| !crate::shed::bands_in_order(bands))
+        {
+            return Err(refuse(format!(
+                "graded bands must be 0 < soft < high < hard <= 100, got {}/{}/{}",
+                bands.soft_pct, bands.high_pct, bands.hard_pct
+            )));
+        }
+        let mut named = BTreeSet::new();
+        for name in &envelope.shed_order {
+            if !named.insert(name.as_str()) {
+                return Err(refuse(format!(
+                    "process {name} appears in shed_order more than once"
+                )));
+            }
+            match self.process(name) {
+                None => {
+                    return Err(refuse(format!(
+                        "shed_order names {name}, which is not a declared process"
+                    )))
+                }
+                Some(child) if child.kind == ProcessKind::Delegated => {
+                    return Err(refuse(format!(
+                        "shed_order names {name}, a delegated child: another runtime owns it, \
+                         ark never starts it and cannot shed it"
+                    )))
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), ManifestError> {
         if self.schema != MANIFEST_SCHEMA && self.schema != MANIFEST_SCHEMA_REQUIRE_TIER {
             return Err(ManifestError::Schema(format!(
@@ -810,15 +878,9 @@ impl RuntimeManifest {
                     )));
                 }
             }
-            if let Some(bands) = &envelope.graded {
-                // Shedding reads these bands (`crate::shed`); out of order they cannot be read.
-                if !crate::shed::bands_in_order(bands) {
-                    return Err(ManifestError::Invalid(format!(
-                        "graded bands must be soft < high < hard <= 100, got {}/{}/{}",
-                        bands.soft_pct, bands.high_pct, bands.hard_pct
-                    )));
-                }
-            }
+            // BC6: band order and values are not read here. A stored manifest is never refused
+            // for them; a declaration is (`check_declared_envelope`), and ark sheds nothing on
+            // bands it cannot use.
             if let Some(root) = envelope.bound.memory_bytes {
                 // u128 keeps the refusal exact even when u64 child quotas overflow u64.
                 let children: u128 = self.memory_quota_parts().map(u128::from).sum();
@@ -1196,26 +1258,122 @@ mod tests {
         );
     }
 
+    fn graded(soft: u8, high: u8, hard: u8) -> RuntimeManifest {
+        let mut manifest = quota_manifest(Some(100), 90, 10);
+        manifest.envelope.as_mut().unwrap().graded = Some(Bands {
+            soft_pct: soft,
+            high_pct: high,
+            hard_pct: hard,
+        });
+        manifest
+    }
+
+    /// BC6 (1): a stored manifest is never refused for its bands. Decoding and validation read
+    /// bands in any order, from JSON and from dag-cbor, as they were stored.
     #[test]
-    fn graded_bands_out_of_order_are_refused_at_validation() {
-        let with = |soft, high, hard| {
-            let mut manifest = quota_manifest(Some(100), 90, 10);
-            manifest.envelope.as_mut().unwrap().graded = Some(Bands {
-                soft_pct: soft,
-                high_pct: high,
-                hard_pct: hard,
-            });
-            manifest.validate()
-        };
-        for (soft, high, hard) in [(80, 70, 88), (70, 80, 80), (70, 70, 88), (70, 80, 101)] {
-            let refused = with(soft, high, hard).unwrap_err().to_string();
-            assert!(
-                refused.contains("graded"),
-                "{soft}/{high}/{hard}: {refused}"
-            );
+    fn a_stored_manifest_with_bands_out_of_order_decodes() {
+        for (soft, high, hard) in [
+            (80, 70, 88),
+            (70, 80, 80),
+            (70, 70, 88),
+            (70, 80, 101),
+            (0, 80, 88),
+        ] {
+            let stored = graded(soft, high, hard);
+            assert_eq!(stored.validate(), Ok(()), "{soft}/{high}/{hard}");
+            let read = RuntimeManifest::from_cbor(&stored.canonical_bytes().unwrap()).unwrap();
+            assert_eq!(read, stored);
+            let json = serde_json::to_string(&stored).unwrap();
+            assert_eq!(RuntimeManifest::from_json(&json).unwrap(), stored);
         }
-        assert_eq!(with(70, 85, 100), Ok(()));
-        assert_eq!(with(70, 80, 88), Ok(()));
+    }
+
+    /// BC6 (2): an act on a head whose stored bands are out of order carries the envelope
+    /// unchanged, and `supersede` accepts it.
+    #[test]
+    fn an_act_on_a_head_with_stored_bands_out_of_order_is_accepted() {
+        let head = graded(90, 80, 88);
+        let next = crate::declaration::supersede(
+            &head,
+            crate::declaration::ManifestAct::ReplaceFollows(head.follows.clone()),
+        )
+        .unwrap();
+        assert_eq!(next.envelope, head.envelope);
+    }
+
+    /// BC6 (2): a new or changed envelope is refused at declaration: bands out of
+    /// `0 < soft < high < hard <= 100`, a shed_order name that this ark cannot shed (not
+    /// declared, or delegated to another runtime), or a name twice in shed_order. The refusal
+    /// names the cure. An envelope carried unchanged against the prior is accepted.
+    #[test]
+    fn declaring_an_unusable_envelope_is_refused_and_one_carried_unchanged_is_not() {
+        for (soft, high, hard) in [
+            (80, 70, 88),
+            (70, 80, 80),
+            (70, 70, 88),
+            (70, 80, 101),
+            (0, 80, 88),
+        ] {
+            let declared = graded(soft, high, hard);
+            let refused = declared
+                .check_declared_envelope(None)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refused.contains("0 < soft < high < hard <= 100")
+                    && refused.contains(&format!("{soft}/{high}/{hard}"))
+                    && refused.contains("epr device apply --base"),
+                "{refused}"
+            );
+            // Carried unchanged from the head it already was: accepted.
+            assert_eq!(declared.check_declared_envelope(Some(&declared)), Ok(()));
+            // Changed against that head (another bad set): refused again.
+            let mut changed = declared.clone();
+            changed
+                .envelope
+                .as_mut()
+                .unwrap()
+                .graded
+                .as_mut()
+                .unwrap()
+                .hard_pct = 120;
+            assert!(changed.check_declared_envelope(Some(&declared)).is_err());
+        }
+        assert_eq!(graded(70, 85, 100).check_declared_envelope(None), Ok(()));
+        assert_eq!(graded(1, 2, 3).check_declared_envelope(None), Ok(()));
+        assert_eq!(
+            quota_manifest(Some(100), 90, 10).check_declared_envelope(None),
+            Ok(())
+        );
+
+        // A name twice in shed_order.
+        let mut twice = quota_manifest(Some(100), 90, 10);
+        let name = twice.processes[0].name.clone();
+        twice.envelope.as_mut().unwrap().shed_order = vec![name.clone(), name.clone()];
+        let refused = twice.check_declared_envelope(None).unwrap_err().to_string();
+        assert!(
+            refused.contains("more than once") && refused.contains(&name),
+            "{refused}"
+        );
+        assert_eq!(twice.check_declared_envelope(Some(&twice)), Ok(()));
+
+        // A delegated child: ark never runs it, so it cannot shed it.
+        let mut delegated = quota_manifest(Some(100), 90, 10);
+        delegated.processes[0].kind = ProcessKind::Delegated;
+        delegated.envelope.as_mut().unwrap().shed_order = vec![name.clone()];
+        let refused = delegated
+            .check_declared_envelope(None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("delegated") && refused.contains(&name),
+            "{refused}"
+        );
+        // The child changed to delegated under an unchanged envelope is a change too.
+        let mut native = delegated.clone();
+        native.processes[0].kind = ProcessKind::Native;
+        assert_eq!(native.check_declared_envelope(None), Ok(()));
+        assert!(delegated.check_declared_envelope(Some(&native)).is_err());
     }
 
     #[test]

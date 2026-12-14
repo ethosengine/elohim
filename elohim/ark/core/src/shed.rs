@@ -134,8 +134,10 @@ impl ShedBands {
         }
     }
 
-    /// The envelope's declared bands, which replace the defaults when present. Their order is
-    /// refused at manifest validation ([`bands_in_order`]), not here.
+    /// The envelope's declared bands, which replace the defaults when present, whatever their
+    /// order: a declaration out of order is refused
+    /// ([`RuntimeManifest::check_declared_envelope`]), and the supervisor sheds nothing on stored
+    /// bands that are not [`bands_in_order`].
     pub fn from_envelope(envelope: &RuntimeEnvelope) -> Self {
         envelope
             .graded
@@ -144,9 +146,12 @@ impl ShedBands {
     }
 }
 
-/// Whether declared bands are usable: `soft < high < hard <= 100`.
+/// Whether declared bands are usable: `0 < soft < high < hard <= 100`.
 pub fn bands_in_order(bands: &Bands) -> bool {
-    bands.soft_pct < bands.high_pct && bands.high_pct < bands.hard_pct && bands.hard_pct <= 100
+    0 < bands.soft_pct
+        && bands.soft_pct < bands.high_pct
+        && bands.high_pct < bands.hard_pct
+        && bands.hard_pct <= 100
 }
 
 /// Why pressure is unknown. Nothing is shed while it is.
@@ -397,7 +402,13 @@ mod tests {
 
     #[test]
     fn bands_are_in_order_when_soft_is_below_high_is_below_hard_at_most_100() {
-        for (soft, high, hard) in [(80, 70, 88), (70, 80, 80), (70, 70, 88), (70, 80, 101)] {
+        for (soft, high, hard) in [
+            (80, 70, 88),
+            (70, 80, 80),
+            (70, 70, 88),
+            (70, 80, 101),
+            (0, 80, 88),
+        ] {
             assert!(
                 !bands_in_order(&Bands {
                     soft_pct: soft,

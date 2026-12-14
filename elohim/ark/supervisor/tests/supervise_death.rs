@@ -1955,6 +1955,44 @@ fn an_unknown_governing_memory_limit_sheds_no_child() {
     assert_eq!(run.stop().exit_code, 0, "{berth:?}");
 }
 
+/// BC6 (3, 4): a manifest whose stored bands are out of order (here 90/80/88, valid when it was
+/// stored) starts, and sheds nothing under hard pressure: one line at start says why. A
+/// shed_order name with no slot here is named in one line at start.
+#[test]
+fn a_stored_manifest_with_bands_out_of_order_starts_and_sheds_nothing() {
+    ark_supervisor::driver::keep_said();
+    let mut manifest = shed_manifest("exec sleep 60", 2_000);
+    let envelope = manifest.envelope.as_mut().unwrap();
+    envelope.graded = Some(ark_core::manifest::Bands {
+        soft_pct: 90,
+        high_pct: 80,
+        hard_pct: 88,
+    });
+    envelope.shed_order.push("ghost".into());
+    // 110 of 100: hard by any reading of these bands.
+    let run = shed_run(manifest, [60, 5, 5, 40], Some(100));
+    wait_until("every child running", Duration::from_secs(20), || {
+        run.all_running(&SHED_FAMILY).then_some(())
+    });
+    thread::sleep(Duration::from_millis(6_500));
+    assert!(run.all_running(&SHED_FAMILY));
+    for name in SHED_FAMILY {
+        assert!(witnesses_of(&run.spool, name).is_empty(), "{name}");
+    }
+    assert_eq!(run.stop().exit_code, 0);
+    let said = ark_supervisor::driver::said();
+    assert!(
+        said.iter()
+            .any(|line| line.contains("90/80/88") && line.contains("nothing is shed")),
+        "{said:?}"
+    );
+    assert!(
+        said.iter()
+            .any(|line| line.contains("ghost") && line.contains("shed_order")),
+        "{said:?}"
+    );
+}
+
 /// A spool whose passport write fails once, the first time a passport matching `trigger` is
 /// written: a passport that cannot be written at that moment.
 struct FlakySink {

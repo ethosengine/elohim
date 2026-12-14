@@ -988,6 +988,49 @@ fn preview_refuses_another_chains_projection_without_claiming_anything() {
     assert_eq!(b.apply().unwrap_err().kind, refused.kind);
 }
 
+/// BC6: a base applied on a chain with no head is a declaration for its envelope too. One that
+/// newly declares graded bands out of order is refused with the cure and leaves the saved base's
+/// bytes as they were; one that carries a saved base's out-of-order bands unchanged is accepted.
+#[test]
+fn an_envelope_applied_without_a_head_is_checked_as_a_declaration() {
+    let bad = |mut base: ark_core::RuntimeManifest| {
+        base.envelope = Some(ark_core::manifest::RuntimeEnvelope {
+            graded: Some(ark_core::manifest::Bands {
+                soft_pct: 90,
+                high_pct: 80,
+                hard_pct: 88,
+            }),
+            ..Default::default()
+        });
+        base
+    };
+    // Newly declared over the workspace base: refused, nothing written.
+    let (dir, _) = fixture();
+    let declared = bad(base_with("peer", &["serve"]));
+    let said = deployed(dir.path(), declared)
+        .apply()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        said.contains("90/80/88") && said.contains("`epr device apply --base <manifest.json>`"),
+        "{said}"
+    );
+    assert!(!dir.path().join("runtime-manifest.json").exists());
+    assert!(!dir.path().join("manifest/head").exists());
+
+    // Stored before this rule (the saved base already carries them): carried unchanged, accepted.
+    let (dir, _) = fixture();
+    let saved = bad(base_with("peer", &["serve"]));
+    let path = dir.path().join("runtime-manifest.json");
+    fs::write(
+        &path,
+        ark_core::declaration::render_manifest(&saved).unwrap(),
+    )
+    .unwrap();
+    let applied = deployed(dir.path(), saved.clone()).apply().unwrap();
+    assert_eq!(applied.envelope, saved.envelope);
+}
+
 // AZ1: a chain with no head whose saved base (`runtime-manifest.json`) already declares `peer`
 // above the shutdown-grace bound, as an epr from before the bound left it. Returns the saved
 // base and the path of its projection.
