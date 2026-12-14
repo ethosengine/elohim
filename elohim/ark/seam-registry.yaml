@@ -554,7 +554,10 @@ decisionPoints:
       limit and tier; a refused fork is counted, not called a kill. Every enforcement record says what it holds
       against (Confinement), and everything this driver produces is Cooperative; a guest is admitted only at
       Enforced and Isolated, which nothing produces yet. Knob changes, a child last seen outside its leaf and a
-      vanished leaf are recorded at settle as drift kinds, never by a periodic poll.
+      vanished leaf are looked for every two seconds while the child runs (drift::judge_drift on the child's own
+      supervision thread) and recorded at settle as drift kinds; a knob put back and read back keeps the tier,
+      and a loss lowers it in the passport with a typed reason (NotApplied::LostWhileRunning, NoLeaf::LeafGone,
+      NoLeaf::LeftLeaf), never reported as the higher tier.
   contractTests:
   - path: elohim/ark/core/src/enforce.rs
     testName: the_tier_is_the_lowest_any_declared_resource_reached
@@ -618,3 +621,154 @@ decisionPoints:
     or take the berth lock. The Enforced leg of the real-cgroup test is measured only in the manual lane `systemd-run --user --scope
     -p Delegate=yes -- <test binary>`, and the Bounded leg only outside one; each leg prints `unmeasured:` and passes
     where it cannot measure, so a gate run proves only the leg its own cgroup allows.
+- name: drift::judge_drift
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/drift.rs
+    modulePath: ark_core::drift
+  summary: Says what has drifted in one running child's leaf from one observation (the leaf exists, each held
+    knob's current value, where the child's pid is a member). A gone leaf is the only drift named for it; a knob
+    that reads back other than as written, or cannot be read, is changed; a child seen in another cgroup has left
+    its leaf, and a membership that cannot be read judges nothing. Its siblings answer each drift (answer_drift
+    puts a changed knob back once, a gone leaf or a child seen elsewhere lowers everything the leaf held),
+    lower the record (lower_for turns each lost resource into NotApplied::LostWhileRunning and takes the lower of
+    the old tier and the recomputed one, so lowering never raises a tier), and say whether the child must stop
+    (must_stop, a required tier no longer met). Pure; the supervisor's bounding driver observes and writes.
+  concernIds:
+  - id: C1
+    status: n-a
+    justification: Judges one child's bound on this device; selects no head and crowns no authority.
+  - id: C4
+    status: answered
+    justification: An unreadable membership is Unknown and lowers nothing; an unreadable knob is changed and is put
+      back, never assumed held. The new reasons land in NotApplied and NoLeaf, which carry a serde Unknown fallback
+      an older reader ranks as tier None, the achieved side's lowest rung.
+  - id: C7
+    status: answered
+    justification: The tier after a loss is the lower of what was held and what remains; a lowered memory bound
+      clears the recorded limit, so a later kill is never promoted to a quota kill against a bound no longer held.
+  - id: C14
+    status: answered
+    justification: Every loss names its typed reason (LostWhileRunning, LeafGone, LeftLeaf) on the resource and
+      the record; a put-back is counted and printed, the first time in full and then as a count.
+  contractTests:
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_knob_that_reads_back_as_written_is_no_drift
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_changed_knob_in_an_existing_leaf_is_reapplied_not_lowered
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_gone_leaf_lowers_every_leaf_held_resource_to_none
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_child_seen_elsewhere_lowers_and_an_unknown_membership_does_not
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: lowering_never_raises_a_tier
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_lowered_child_below_its_requirement_must_stop
+    kind: unit
+- name: lifecycle::withdraw
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/lifecycle.rs
+    modulePath: ark_core::lifecycle
+  summary: A booting or live child asked to withdraw (Event::WithdrawRequested, raised by the supervisor when the
+    tier the child required is no longer met) records a Stop intent before its signal, waits its grace, is killed
+    when the grace runs out, and at its death is witnessed and closed as Stopped and never restarted
+    (ChildState::Withdrawn). It is never decided as a crash; any other event in Withdrawing is a no-op.
+  concernIds:
+  - id: C4
+    status: answered
+    justification: The withdrawal reuses the existing Stop intent and Stopped incident close; no new value enters
+      IntentAction or IncidentClose, which carry no unknown fallback. ChildState and Event are not serialized.
+  - id: C7
+    status: answered
+    justification: A child that required a tier and lost it is stopped and witnessed with the lowered enforcement
+      and the requirement it missed (refused_below), never quietly kept and never restarted.
+  contractTests:
+  - path: elohim/ark/core/src/lifecycle.rs
+    testName: a_withdrawn_child_is_stopped_witnessed_and_never_decided
+    kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_child_that_required_enforced_and_lost_it_is_stopped_witnessed_and_not_restarted
+    kind: integration
+- name: BoundingDriver::recheck
+  kind: verdict-fn
+  sourceLocation:
+    file: supervisor/src/enforce.rs
+    modulePath: elohim_ark_supervisor::enforce
+  summary: Once every two seconds, on the child's own supervision thread after its death check finds it
+    unreaped (Worker::watch_bound in supervisor.rs), reads the child's leaf, its held knobs and the pid's
+    membership, puts a changed knob back once and reads it back, and on a loss returns the lowered Enforcement
+    and its reason, which the supervisor writes into the passport. A lowered record stays lowered (it is never
+    re-raised by a later look). A required tier no longer met raises a withdrawal.
+  concernIds:
+  - id: C1
+    status: n-a
+    justification: Reads and writes only the child's own leaf on this device.
+  - id: C4
+    status: answered
+    justification: A put-back that fails or reads back wrong lowers that resource and says so; it is never
+      reported as held. The death-before-shutdown order of the supervision loop is unchanged; the look runs only
+      after the death check returned nothing.
+  - id: C14
+    status: answered
+    justification: The first put-back of a knob prints one line and later ones a count at settle; a loss prints
+      the lowered tier and reason, and the passport carries them.
+  contractTests:
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: the_watch_tick_reapplies_a_raised_memory_max_and_the_tier_stays_enforced
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_knob_that_cannot_be_put_back_lowers_its_resource_and_the_recheck_says_so
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_gone_leaf_or_a_child_seen_elsewhere_lowers_everything_the_leaf_held
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_lowered_memory_bound_never_promotes_a_later_kill_to_a_quota_kill
+    kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_knob_that_cannot_be_reapplied_lowers_the_passport_tier_and_says_so
+    kind: integration
+- name: Enclosure::clear_old_scopes
+  kind: verdict-fn
+  sourceLocation:
+    file: supervisor/src/enforce.rs
+    modulePath: elohim_ark_supervisor::enforce
+  summary: At establish, under the berth's lock, reads the berth's private leaf ledger and, for each listed leaf
+    in a cgroup other than ark's own (the scope a dead ark of this berth ran in), kills and removes it only when
+    the three proofs hold together. the lock, the ledger (0600 in the 0700 enclosure directory, owned by this
+    user, opened without following a symlink) and this user's ownership of both the old scope and the leaf, each
+    a real directory. A leaf with the berth's prefix the ledger does not list is printed and left; the old scope
+    itself is never written. Every leaf ark makes is ledgered before mkdir, and a ledger that cannot be written
+    refuses the leaf (NoLeaf::LedgerRefused).
+  concernIds:
+  - id: C1
+    status: n-a
+    justification: Touches only cgroups this berth's ledger names and this user owns.
+  - id: C4
+    status: answered
+    justification: Any proof that cannot be made leaves the leaf and keeps its ledger entry; a scope gone is
+      dropped from the ledger, never guessed about. LedgerRefused lands in NoLeaf, which has a serde Unknown
+      fallback read at tier None.
+  - id: C14
+    status: answered
+    justification: The count of leaves killed, removed and kept, and each unlisted leaf left, are printed at
+      establish.
+  contractTests:
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: leaves_this_berth_made_in_a_dead_arks_old_scope_are_killed_and_removed_under_the_lock
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_prefixed_leaf_not_in_the_ledger_in_an_old_scope_is_reported_and_left
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_old_scope_owned_by_another_uid_or_through_a_symlink_is_not_touched
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: the_leaf_ledger_is_private_and_never_followed_through_a_symlink
+    kind: unit
