@@ -2447,10 +2447,27 @@ struct FlakySink {
     inner: Spool,
     trigger: fn(&Passport) -> bool,
     failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Further passport writes matching `trigger` to refuse after the first (BD6: a passport
+    /// that keeps failing).
+    more_passport_refusals: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// Stop intents to refuse (BD5), counted down.
+    stop_intent_refusals: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// Passport writes refused, all told.
+    passport_refused: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl WitnessSink for FlakySink {
     fn intent(&mut self, i: &Intent) -> Result<(), ark_core::SinkError> {
+        if matches!(i.action, ark_core::intent::IntentAction::Stop { .. })
+            && self
+                .stop_intent_refusals
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_ok()
+        {
+            return Err(ark_core::SinkError::Io(
+                "injected: the intent log refused".into(),
+            ));
+        }
         self.inner.intent(i)
     }
     fn witness(&mut self, w: &ark_core::DeathWitness) -> Result<String, ark_core::SinkError> {
@@ -2460,7 +2477,14 @@ impl WitnessSink for FlakySink {
         self.inner.incident(i)
     }
     fn passport(&mut self, p: &Passport) -> Result<(), ark_core::SinkError> {
-        if (self.trigger)(p) && !self.failed.swap(true, Ordering::SeqCst) {
+        if (self.trigger)(p)
+            && (!self.failed.swap(true, Ordering::SeqCst)
+                || self
+                    .more_passport_refusals
+                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .is_ok())
+        {
+            self.passport_refused.fetch_add(1, Ordering::SeqCst);
             return Err(ark_core::SinkError::Io("injected: the disk refused".into()));
         }
         self.inner.passport(p)
@@ -2489,12 +2513,37 @@ fn supervisor_with_flaky_sink(
     driver: Box<dyn Driver>,
     trigger: fn(&Passport) -> bool,
 ) -> (Supervisor, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let (supervisor, failed, _) =
+        supervisor_with_refusing_sink(manifest, berth, driver, trigger, 0, 0);
+    (supervisor, failed)
+}
+
+/// [`supervisor_with_flaky_sink`], refusing `more_passport` further matching passport writes and
+/// the first `stop_intents` stop intents; the third value counts the passport writes refused.
+fn supervisor_with_refusing_sink(
+    manifest: &RuntimeManifest,
+    berth: &Berth,
+    driver: Box<dyn Driver>,
+    trigger: fn(&Passport) -> bool,
+    more_passport: u32,
+    stop_intents: u32,
+) -> (
+    Supervisor,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    std::sync::Arc<std::sync::atomic::AtomicU32>,
+) {
     let scope = Supervisor::scope_for(manifest, berth).unwrap();
     let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let refused = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     let sink = FlakySink {
         inner: Spool::open(&berth.data_root, scope).unwrap(),
         trigger,
         failed: failed.clone(),
+        more_passport_refusals: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(
+            more_passport,
+        )),
+        stop_intent_refusals: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(stop_intents)),
+        passport_refused: refused.clone(),
     };
     let supervisor = Supervisor::new(
         manifest.clone(),
@@ -2504,7 +2553,108 @@ fn supervisor_with_flaky_sink(
         Box::new(SystemClock),
     )
     .unwrap();
-    (supervisor, failed)
+    (supervisor, failed, refused)
+}
+
+/// BD5: a stop intent that cannot be written never holds back a withdrawal's signal. The child
+/// is signalled and witnessed as withdrawn, its sibling keeps running, the run is not brought
+/// down, the failure is said in one line, and the intent is written at the next state change.
+#[test]
+fn a_withdrawal_whose_stop_intent_cannot_be_written_still_signals_and_writes_it_late() {
+    use ark_core::{
+        enforce::NoLeaf, intent::IntentAction, manifest::ProcessQuota, passport::EffectiveTier,
+    };
+
+    ark_supervisor::driver::keep_said();
+    let root = tempfile::tempdir().unwrap();
+    let mut required = child("required", "exec sleep 30", Vec::new(), policy(0, 2_000));
+    required.quota = Some(ProcessQuota {
+        memory_max_bytes: Some(32 << 20),
+        require_tier: Some(EffectiveTier::Enforced),
+        ..ProcessQuota::default()
+    });
+    let sibling = child("sibling", "exec sleep 30", Vec::new(), policy(0, 2_000));
+    let manifest = RuntimeManifest {
+        schema: 2,
+        processes: vec![required, sibling],
+        ..RuntimeManifest::default()
+    };
+    let berth = berth_for(&manifest, root.path().into(), &["required", "sibling"]);
+    let (driver, _looks, started) = losing("required", NoLeaf::LeftLeaf);
+    let (supervisor, _failed, _refused) =
+        supervisor_with_refusing_sink(&manifest, &berth, Box::new(driver), |_| false, 0, 1);
+    let shutdown = supervisor.shutdown_flag();
+    let running = thread::spawn(move || supervisor.run());
+    let spool = reader(&berth, &manifest);
+    let summary = wait_until("the withdrawal witness", Duration::from_secs(20), || {
+        witnesses_of(&spool, "required").into_iter().next()
+    });
+    let full = spool.read_witness(&summary.cid).unwrap();
+    // Signalled with the policy's stop signal (2), never killed: the signal went out at once.
+    assert_eq!(
+        full.exit,
+        ark_core::exit::ExitClass::Signaled {
+            signal: libc::SIGINT,
+            core_dumped: false
+        }
+    );
+    let last = full
+        .last_intent
+        .as_ref()
+        .expect("the witness names the decision");
+    assert!(
+        matches!(last.action, IntentAction::Stop { .. }) && last.reason.starts_with("withdrawn"),
+        "{last:?}"
+    );
+    let entry = full
+        .passport
+        .processes
+        .iter()
+        .find(|entry| entry.name == "required")
+        .unwrap();
+    assert!(entry
+        .enforcement
+        .as_ref()
+        .is_some_and(|enforcement| enforcement.withdrawn.is_some()));
+    let pid = started.lock().unwrap().expect("started");
+    // SAFETY: signal 0 only checks existence; the supervisor reaped its own child.
+    assert_ne!(unsafe { libc::kill(pid as libc::pid_t, 0) }, 0);
+    let sibling_pid = passport_of(&spool)
+        .unwrap()
+        .processes
+        .into_iter()
+        .find(|entry| entry.name == "sibling")
+        .and_then(|entry| entry.pid)
+        .expect("the sibling keeps running");
+    // SAFETY: signal 0 only checks existence.
+    assert_eq!(unsafe { libc::kill(sibling_pid as libc::pid_t, 0) }, 0);
+    // Written late, at the death that followed.
+    let intents = intents_of(root.path(), "required");
+    assert!(
+        intents
+            .iter()
+            .any(|intent| matches!(intent.action, IntentAction::Stop { .. })
+                && intent.reason.starts_with("withdrawn")),
+        "{intents:?}"
+    );
+    shutdown.store(true, Ordering::SeqCst);
+    let outcome = running
+        .join()
+        .unwrap()
+        .expect("the run is not brought down");
+    assert_eq!(outcome.exit_code, 3);
+    let said = ark_supervisor::driver::said();
+    let lines: Vec<_> = said
+        .iter()
+        .filter(|line| line.contains("required") && line.contains("intent"))
+        .collect();
+    assert_eq!(
+        lines.len(),
+        2,
+        "one line for the failure, one when written: {said:?}"
+    );
+    assert!(lines[0].contains("could not be written") && lines[0].contains("signal is sent"));
+    assert!(lines[1].contains("now written"));
 }
 
 /// BB7: a passport that cannot be written when a withdrawal is decided never loses the

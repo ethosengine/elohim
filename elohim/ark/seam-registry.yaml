@@ -697,8 +697,14 @@ decisionPoints:
       never quietly kept and never restarted. refused_below stays the start-time refusal and is never set by a
       withdrawal; the Stop intent keeps its reason text, but nothing reads the fact from it. A passport that
       cannot be written at the withdrawal never loses it: the held passport keeps it, the child is still
-      stopped, the next write carries it and the error is printed.
+      stopped, the next write carries it and the error is printed. A Stop intent the sink refuses during a
+      withdrawal or a shed (a stop ark decided) never holds back the signal and never ends the run: one line says
+      so, and the intent is written at the next state change that can write it (Worker::record_intent). An
+      operator's stop (Dying) is unchanged: a refused intent is an error before the signal.
   contractTests:
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_withdrawal_whose_stop_intent_cannot_be_written_still_signals_and_writes_it_late
+    kind: integration
   - path: elohim/ark/core/src/lifecycle.rs
     testName: a_withdrawn_child_is_stopped_witnessed_and_never_decided
     kind: unit

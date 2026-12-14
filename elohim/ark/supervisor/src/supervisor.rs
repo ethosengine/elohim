@@ -408,6 +408,7 @@ impl Supervisor {
                 withdraw_reason: None,
                 shed_record: None,
                 board: Arc::clone(&board),
+                unwritten_intents: Vec::new(),
             };
             let name = spec.name.clone();
             let shutdown = Arc::clone(&self.shutdown);
@@ -710,6 +711,9 @@ struct Worker {
     shed_record: Option<ShedRecord>,
     /// The pressure step's handles, this child's among them.
     board: ShedBoard,
+    /// BD5: intents of a decided stop (a withdrawal's or a shed's) the sink refused, oldest
+    /// first, written at the next state change that can write them.
+    unwritten_intents: Vec<Intent>,
 }
 
 impl Worker {
@@ -727,6 +731,7 @@ impl Worker {
 
             let (next, actions) = step(self.state.clone(), event);
             self.state = self.stamp(next);
+            self.write_unwritten_intents();
 
             // One batch, one kill intent: `step` records the intent itself where it knows a
             // kill is coming (a rung that ran out of patience), and stays silent where the
@@ -1250,7 +1255,28 @@ impl Worker {
             action: action.clone(),
             reason: self.reason_for(&action),
         };
-        self.sink.lock().expect("sink lock").intent(&intent)?;
+        let written = self.sink.lock().expect("sink lock").intent(&intent);
+        if let Err(error) = written {
+            if !self.stop_is_decided() {
+                // An ordinary stop, a restart or a first start: the write-ahead rule holds and
+                // the run fails before the action (unchanged).
+                return Err(error.into());
+            }
+            // BD5: a withdrawal or a shed was decided by ark itself; its signal is sent whether
+            // or not the intent was written, and the intent is written at the next state change
+            // if it can be. One line per failure; later failures while one is pending are not
+            // repeated.
+            if self.unwritten_intents.is_empty() {
+                say(&format!(
+                    "ark: {}'s stop intent could not be written ({error}); the signal is sent \
+                     anyway, and the intent is written at the next state change if it can be",
+                    self.spec.name
+                ));
+            }
+            self.unwritten_intents.push(intent.clone());
+            self.last_intent = Some(intent);
+            return Ok(());
+        }
 
         // A restart is an output of the incident it recovers from: the atom appended to the
         // flow sidecar is the same one named here, so the projection and the log agree.
@@ -1264,6 +1290,39 @@ impl Worker {
 
         self.last_intent = Some(intent);
         Ok(())
+    }
+
+    /// Whether the child is being stopped by ark's own decision (a withdrawal or a shed), whose
+    /// stop is carried out even when its intent cannot be written (BD5).
+    fn stop_is_decided(&self) -> bool {
+        matches!(
+            self.state,
+            ChildState::Withdrawing { .. } | ChildState::Shedding { .. }
+        )
+    }
+
+    /// BD5: writes the intents a decided stop could not write, in order, stopping at the first
+    /// that still fails (said once, when it first failed).
+    fn write_unwritten_intents(&mut self) {
+        if self.unwritten_intents.is_empty() {
+            return;
+        }
+        let mut sink = self.sink.lock().expect("sink lock");
+        let mut written = 0;
+        for intent in &self.unwritten_intents {
+            if sink.intent(intent).is_err() {
+                break;
+            }
+            written += 1;
+        }
+        drop(sink);
+        self.unwritten_intents.drain(..written);
+        if written > 0 && self.unwritten_intents.is_empty() {
+            say(&format!(
+                "ark: {}'s stop intent is now written ({written} late)",
+                self.spec.name
+            ));
+        }
     }
 
     fn reason_for(&self, action: &IntentAction) -> String {
