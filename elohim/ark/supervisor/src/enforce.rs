@@ -565,6 +565,8 @@ struct Ledger {
 
 impl Ledger {
     const FILE: &'static std::ffi::CStr = c"leaves";
+    /// The rewrite's temporary file, renamed over [`Self::FILE`].
+    const TEMP: &'static std::ffi::CStr = c"leaves.new";
 
     /// The ledger in the directory `lock` was taken in.
     fn held(lock: &BerthLock) -> io::Result<Self> {
@@ -616,6 +618,10 @@ impl Ledger {
     }
 
     fn open(&self, flags: libc::c_int) -> io::Result<fs::File> {
+        self.open_named(Self::FILE, flags)
+    }
+
+    fn open_named(&self, name: &std::ffi::CStr, flags: libc::c_int) -> io::Result<fs::File> {
         // SAFETY: geteuid has no preconditions.
         let me = unsafe { libc::geteuid() };
         self.check_dir(me)?;
@@ -624,7 +630,7 @@ impl Ledger {
         let fd = unsafe {
             libc::openat(
                 self.dir.as_raw_fd(),
-                Self::FILE.as_ptr(),
+                name.as_ptr(),
                 flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                 0o600 as libc::c_uint,
             )
@@ -676,8 +682,17 @@ impl Ledger {
             .collect())
     }
 
+    /// Replace the ledger with `kept`: written to a temporary file in the held directory, synced,
+    /// renamed over the ledger and the directory synced, so an interrupted rewrite leaves the old
+    /// ledger readable and complete.
     fn rewrite(&self, kept: &[PathBuf]) -> io::Result<()> {
-        let mut file = self.open(libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC)?;
+        self.rewrite_stopping(kept, false)
+    }
+
+    /// [`Self::rewrite`], stopping before the rename when `stop` (the test's interruption).
+    fn rewrite_stopping(&self, kept: &[PathBuf], stop: bool) -> io::Result<()> {
+        let mut file =
+            self.open_named(Self::TEMP, libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC)?;
         let mut text = String::new();
         for leaf in kept {
             if let Some(line) = leaf.to_str() {
@@ -686,7 +701,24 @@ impl Ledger {
             }
         }
         file.write_all(text.as_bytes())?;
-        file.sync_data()
+        file.sync_all()?;
+        drop(file);
+        if stop {
+            return Err(io::Error::other("interrupted before the rename"));
+        }
+        // SAFETY: a valid directory descriptor, twice, and two NUL-terminated names.
+        let renamed = unsafe {
+            libc::renameat(
+                self.dir.as_raw_fd(),
+                Self::TEMP.as_ptr(),
+                self.dir.as_raw_fd(),
+                Self::FILE.as_ptr(),
+            )
+        };
+        if renamed != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        self.dir.sync_all()
     }
 }
 
@@ -5300,5 +5332,30 @@ mod tests {
             "{:?}",
             crate::driver::said_here()
         );
+    }
+
+    /// BB3: a rewrite interrupted before it commits leaves the old ledger readable and complete.
+    #[test]
+    fn a_ledger_rewrite_interrupted_before_the_rename_leaves_the_old_ledger_whole() {
+        let data = tempfile::tempdir().unwrap();
+        drop(berth_lock(data.path()));
+        let ledger = Ledger::of(data.path());
+        let (one, two) = (
+            PathBuf::from("/sys/fs/cgroup/a/ark-x-one"),
+            PathBuf::from("/sys/fs/cgroup/a/ark-x-two"),
+        );
+        ledger.append(&one).unwrap();
+        ledger.append(&two).unwrap();
+        assert!(ledger.rewrite_stopping(&[one.clone()], true).is_err());
+        assert_eq!(ledger.read().unwrap(), vec![one.clone(), two.clone()]);
+        // And a rewrite that completes replaces it whole, leaving no temporary file.
+        ledger.rewrite(&[two.clone()]).unwrap();
+        assert_eq!(ledger.read().unwrap(), vec![two]);
+        let names: Vec<String> = fs::read_dir(data.path().join("ark/enclosure"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != "enclosure.lock")
+            .collect();
+        assert_eq!(names, vec!["leaves".to_string()]);
     }
 }

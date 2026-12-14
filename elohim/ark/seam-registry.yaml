@@ -760,7 +760,8 @@ decisionPoints:
     and the leaf, each a real directory; and the leaf being neither ark's own cgroup nor an ancestor of it (by
     device and inode) nor holding ark's own pid anywhere in its subtree (an unreadable subtree is left). A leaf
     with the berth's prefix the ledger does not list is printed and left; the old scope itself is never
-    written. Every leaf ark makes is ledgered before mkdir, and a ledger that cannot be written
+    written. The ledger is rewritten by a temporary file in the held directory, synced, renamed over it and
+    the directory synced, so an interrupted rewrite leaves the old ledger readable and complete. Every leaf ark makes is ledgered before mkdir, and a ledger that cannot be written
     refuses the leaf (NoLeaf::LedgerRefused).
   concernIds:
   - id: C1
@@ -805,6 +806,9 @@ decisionPoints:
     kind: unit
   - path: elohim/ark/supervisor/src/enforce.rs
     testName: an_enclosure_directory_open_to_others_refuses_the_ledger_and_names_the_cure
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_ledger_rewrite_interrupted_before_the_rename_leaves_the_old_ledger_whole
     kind: unit
   gapNote: Recorded, not built. When ark runs as root every directory is root's, so the ownership proof is
     empty and only the lock, the held enclosure directory, the ledger and the cgroup2 checks stand. Every proof
