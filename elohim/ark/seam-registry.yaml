@@ -720,7 +720,10 @@ decisionPoints:
     unreaped (Worker::watch_bound in supervisor.rs), reads the child's leaf, its held knobs and the pid's
     membership, puts a changed knob back once and reads it back, and on a loss returns the lowered Enforcement
     and its reason, which the supervisor writes into the passport. A lowered record stays lowered (it is never
-    re-raised by a later look). A required tier no longer met raises a withdrawal.
+    re-raised by a later look). A required tier no longer met raises a withdrawal. A knob put back on
+    CONTESTED_TICKS (5) consecutive looks lowers its resource as contested (NotApplied::Contested,
+    NoLeaf::KnobContested); a look that finds it as written ends the run, and an unknown look neither counts nor
+    ends it.
   concernIds:
   - id: C1
     status: n-a
@@ -753,6 +756,15 @@ decisionPoints:
     kind: unit
   - path: elohim/ark/supervisor/src/enforce.rs
     testName: a_kill_after_a_put_back_carries_the_knob_changed_drift
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: four_contested_looks_then_a_quiet_one_keep_the_tier
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: five_contested_looks_lower_the_resource_and_withdraw_a_child_that_required_it
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_contested_knob_lowers_its_resource_as_contested
     kind: unit
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_knob_that_cannot_be_reapplied_lowers_the_passport_tier_and_says_so

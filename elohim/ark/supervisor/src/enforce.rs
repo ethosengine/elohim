@@ -254,8 +254,8 @@ use std::{
 use ark_core::{
     berth::Berth,
     drift::{
-        answer_drift, judge_drift, leaf_held, lower_for, DriftAnswer, LeafObservation, Membership,
-        Presence,
+        answer_drift, is_contested, judge_drift, leaf_held, lower_for, DriftAnswer,
+        LeafObservation, Membership, Presence,
     },
     enforce::{
         child_bound, classify_exit, decide_tier, event_count, fallback, outer_for, peak_over_bound,
@@ -1699,6 +1699,9 @@ struct LeafRecord {
     seen: Vec<Drift>,
     /// Per knob, how many times a recheck put it back.
     reapplied: Vec<(CgroupKnob, u32)>,
+    /// Per knob, how many consecutive looks have put it back: a look that finds it as written
+    /// ends the run, and a run of [`ark_core::drift::CONTESTED_TICKS`] lowers its resource.
+    contested: Vec<(CgroupKnob, u32)>,
     /// How many looks could not read the leaf for a reason other than "not found": nothing was
     /// judged from them.
     unknown_looks: u32,
@@ -2277,6 +2280,7 @@ impl Driver for BoundingDriver {
                 enforcement: enforcement.clone(),
                 seen: Vec::new(),
                 reapplied: Vec::new(),
+                contested: Vec::new(),
                 unknown_looks: 0,
             },
         );
@@ -2380,6 +2384,10 @@ impl Driver for BoundingDriver {
         }
         let drift = judge_drift(&held, &seen);
         if drift.is_empty() {
+            // Every knob read as written: any run of put-backs ends here.
+            if let Some(record) = lock(&self.running).get_mut(&pid) {
+                record.contested.clear();
+            }
             return None;
         }
         let mut lost: Vec<BoundResource> = Vec::new();
@@ -2419,15 +2427,41 @@ impl Driver for BoundingDriver {
                 record.seen.push(kind);
             }
         }
+        // A knob not put back on this look read as written (or was lost): its run ends.
+        record.contested.retain(|(knob, _)| put_back.contains(knob));
         for knob in put_back {
             if let Some((_, count)) = record.reapplied.iter_mut().find(|(seen, _)| *seen == knob) {
                 *count += 1;
             } else {
-                eprintln!(
+                say(&format!(
                     "ark: {name}'s {} changed in its leaf while it ran and was put back",
                     knob.file()
-                );
+                ));
                 record.reapplied.push((knob, 1));
+            }
+            let run = match record.contested.iter_mut().find(|(seen, _)| *seen == knob) {
+                Some((_, run)) => {
+                    *run += 1;
+                    *run
+                }
+                None => {
+                    record.contested.push((knob, 1));
+                    1
+                }
+            };
+            if is_contested(run) {
+                // Put back whenever ark looked, changed between: the bound is mostly not in force.
+                say(&format!(
+                    "ark: {name}'s {} was contested: put back on {run} consecutive looks, so its \
+                     {:?} bound is no longer counted as held",
+                    knob.file(),
+                    knob.resource()
+                ));
+                let resource = knob.resource();
+                if !lost.contains(&resource) {
+                    lost.push(resource);
+                }
+                why.get_or_insert(NoLeaf::KnobContested { knob });
             }
         }
         let why = why?;
@@ -2442,12 +2476,15 @@ impl Driver for BoundingDriver {
         if why == NoLeaf::LeftLeaf {
             record.left_leaf = true;
         }
+        record
+            .contested
+            .retain(|(knob, _)| !lost.contains(&knob.resource()));
         record.tier = lowered.tier.clone();
         record.enforcement = lowered.clone();
-        eprintln!(
+        say(&format!(
             "ark: {name}'s bound no longer holds ({why:?}); it now runs at {}",
             lowered.summary()
-        );
+        ));
         Some(Recheck {
             enforcement: lowered,
             why,
@@ -2502,11 +2539,11 @@ impl Driver for BoundingDriver {
         }
         for (knob, count) in &record.reapplied {
             if *count > 1 {
-                eprintln!(
+                say(&format!(
                     "ark: {}'s {} was put back {count} times while it ran",
                     record.name,
                     knob.file()
-                );
+                ));
             }
         }
         // The peak is the evidence of what the leaf held: above the planned memory.max, the bound
@@ -5508,6 +5545,108 @@ mod tests {
                 knob: CgroupKnob::MemoryMax
             }),
             "{breach:?}"
+        );
+    }
+
+    /// BB8: a knob put back on four consecutive looks, then found as written, keeps the tier;
+    /// the quiet look ends the run, so four more put-backs still keep it.
+    #[test]
+    fn four_contested_looks_then_a_quiet_one_keep_the_tier() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let started = driver
+            .start(&spec(Some(memory_and_pids())), &berth(data.path()))
+            .unwrap();
+        let leaf = leaf_of(&dir, data.path(), 0);
+        for _ in 0..2 {
+            for _ in 0..(ark_core::drift::CONTESTED_TICKS - 1) {
+                fs::write(leaf.join("memory.max"), "max\n").unwrap();
+                assert_eq!(driver.recheck(started.pid), None, "put back, the tier held");
+            }
+            // The knob reads as written: the run ends.
+            assert_eq!(driver.recheck(started.pid), None);
+        }
+        let _ = crate::reaper::reap_with_rusage(started.pid);
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        let _ = driver.settle(started.pid, ExitClass::Exited { code: 0 });
+        assert_eq!(
+            started.enforcement.unwrap().tier,
+            EffectiveTier::Enforced,
+            "the fixture starts enforced"
+        );
+    }
+
+    /// BB8: a knob put back on five consecutive looks lowers its resource with its own reason;
+    /// a child that required the tier is withdrawn. The first put-back and the lowering are
+    /// said; the total is said at settle.
+    #[test]
+    fn five_contested_looks_lower_the_resource_and_withdraw_a_child_that_required_it() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let started = driver
+            .start(&spec(Some(memory_and_pids())), &berth(data.path()))
+            .unwrap();
+        assert_eq!(
+            started.enforcement.as_ref().unwrap().tier,
+            EffectiveTier::Enforced
+        );
+        let leaf = leaf_of(&dir, data.path(), 0);
+        for _ in 0..(ark_core::drift::CONTESTED_TICKS - 1) {
+            fs::write(leaf.join("memory.max"), "max\n").unwrap();
+            assert_eq!(driver.recheck(started.pid), None);
+        }
+        fs::write(leaf.join("memory.max"), "max\n").unwrap();
+        let lowered = driver
+            .recheck(started.pid)
+            .expect("the fifth contested look lowers");
+        let contested = NoLeaf::KnobContested {
+            knob: CgroupKnob::MemoryMax,
+        };
+        assert_eq!(lowered.why, contested);
+        let memory = lowered
+            .enforcement
+            .resources
+            .iter()
+            .find(|resource| resource.resource == BoundResource::Memory)
+            .unwrap();
+        assert_eq!(
+            memory.applied,
+            Applied::NotApplied {
+                why: NotApplied::Contested
+            }
+        );
+        assert_eq!(memory.leaf_refused, Some(contested));
+        assert_ne!(lowered.enforcement.tier, EffectiveTier::Enforced);
+        assert!(
+            ark_core::drift::must_stop(&lowered.enforcement, Some(&EffectiveTier::Enforced)),
+            "a child that required enforced is withdrawn"
+        );
+        let said = crate::driver::said_here();
+        assert_eq!(
+            said.iter()
+                .filter(|line| line.contains("memory.max changed in its leaf"))
+                .count(),
+            1,
+            "the first put-back is said once: {said:?}"
+        );
+        assert!(
+            said.iter()
+                .any(|line| line.contains("contested") && line.contains("memory.max")),
+            "the lowering is said: {said:?}"
+        );
+        let _ = crate::reaper::reap_with_rusage(started.pid);
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        let _ = driver.settle(started.pid, ExitClass::Exited { code: 0 });
+        assert!(
+            crate::driver::said_here()
+                .iter()
+                .any(|line| line.contains(&format!(
+                    "memory.max was put back {} times",
+                    ark_core::drift::CONTESTED_TICKS
+                ))),
+            "the total is said at settle"
         );
     }
 }

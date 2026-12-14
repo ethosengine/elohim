@@ -412,6 +412,11 @@ pub enum NotApplied {
     /// resource's `leaf_refused` says which). Nothing replaces it: no rlimit or nice can be
     /// applied to a process after it started.
     LostWhileRunning,
+    /// The child's own leaf held this resource at start, but a writer kept changing its knob:
+    /// ark put it back on [`crate::drift::CONTESTED_TICKS`] consecutive looks, so the bound was
+    /// mostly not in force and is no longer counted as held (the resource's `leaf_refused` names
+    /// the knob).
+    Contested,
     /// A reason this reader does not know (written by a newer ark). Read, never written: a
     /// record from a newer ark stays readable instead of failing whole.
     #[serde(other)]
@@ -524,6 +529,12 @@ pub enum NoLeaf {
     LeafGone,
     /// The child was seen outside its leaf while it ran.
     LeftLeaf,
+    /// A knob had to be put back on [`crate::drift::CONTESTED_TICKS`] consecutive looks while
+    /// the child ran: something keeps changing it.
+    KnobContested {
+        /// The knob.
+        knob: CgroupKnob,
+    },
     /// A reason this reader does not know (written by a newer ark). Read, never written: a
     /// record from a newer ark stays readable instead of failing whole.
     #[serde(other)]

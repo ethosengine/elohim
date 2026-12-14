@@ -137,11 +137,15 @@ pub fn leaf_held(enforcement: &Enforcement) -> Vec<BoundResource> {
 /// and is never above the tier it had: lowering never raises.
 pub fn lower_for(enforcement: &Enforcement, lost: &[BoundResource], why: NoLeaf) -> Enforcement {
     let mut out = enforcement.clone();
+    // A contested knob is its own fact: the knob held whenever ark looked, but not between.
+    let not_applied = if matches!(why, NoLeaf::KnobContested { .. }) {
+        NotApplied::Contested
+    } else {
+        NotApplied::LostWhileRunning
+    };
     for resource in &mut out.resources {
         if resource.applied == Applied::Leaf && lost.contains(&resource.resource) {
-            resource.applied = Applied::NotApplied {
-                why: NotApplied::LostWhileRunning,
-            };
+            resource.applied = Applied::NotApplied { why: not_applied };
             resource.leaf_refused = Some(why);
             resource.notes.clear();
             resource.cpu_weight = None;
@@ -163,6 +167,16 @@ fn lower_of(a: &EffectiveTier, b: &EffectiveTier) -> EffectiveTier {
     } else {
         a.clone()
     }
+}
+
+/// How many consecutive looks may each find the same knob changed and put it back before the
+/// resource it holds is lowered as contested ([`NoLeaf::KnobContested`]). A look that finds the
+/// knob as written ends the run.
+pub const CONTESTED_TICKS: u32 = 5;
+
+/// Whether a run of `consecutive` put-backs of one knob makes it contested.
+pub fn is_contested(consecutive: u32) -> bool {
+    consecutive >= CONTESTED_TICKS
 }
 
 /// Whether a running child must be stopped: it required a tier, and what it now holds does not
@@ -422,5 +436,40 @@ mod tests {
         assert!(!must_stop(&after, None), "nothing was required");
         // A required tier this build does not know is never met, so it always stops.
         assert!(must_stop(&before, Some(&EffectiveTier::Unknown)));
+    }
+
+    /// BB8: a contested knob lowers its resource with its own reason, apart from a lost one.
+    #[test]
+    fn a_contested_knob_lowers_its_resource_as_contested() {
+        let before = enforced();
+        let why = NoLeaf::KnobContested {
+            knob: CgroupKnob::MemoryMax,
+        };
+        let after = lower_for(&before, &[BoundResource::Memory], why);
+        let memory = after
+            .resources
+            .iter()
+            .find(|resource| resource.resource == BoundResource::Memory)
+            .unwrap();
+        assert_eq!(
+            memory.applied,
+            Applied::NotApplied {
+                why: NotApplied::Contested
+            }
+        );
+        assert_eq!(memory.leaf_refused, Some(why));
+        assert!(after.leaf, "the leaf itself still holds the child");
+        assert!(must_stop(&after, Some(&EffectiveTier::Enforced)));
+        assert!(!is_contested(CONTESTED_TICKS - 1));
+        assert!(is_contested(CONTESTED_TICKS));
+        // The new values on the wire, and an older reader's view of them.
+        assert_eq!(
+            serde_json::to_string(&NotApplied::Contested).unwrap(),
+            "\"contested\""
+        );
+        assert_eq!(
+            serde_json::to_value(&why).unwrap(),
+            serde_json::json!({"kind": "knob_contested", "knob": "memory_max"})
+        );
     }
 }
