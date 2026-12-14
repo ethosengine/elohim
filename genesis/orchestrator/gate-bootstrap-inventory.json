@@ -190,7 +190,7 @@
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
       "mode": "100644",
-      "sha256": "332cb0a95b806ab5cb7904bf0af17ec365d6ee40f73664ef9e3f92b1e73119a7",
+      "sha256": "4599d67e00c3d47ca5197be413334b8b2657216b56a2ce70ff07bec70d2901d2",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grade.mjs": {
@@ -574,6 +574,31 @@
     }
   },
   "recipes": {
+    "genesis/orchestrator/gate-doorway.sh": {
+      "mode": "100644",
+      "sha256": "cbd9a72eee9d23537f8d077eb413ca4745309b4b38fbe0d81b24c8e5ac59981d",
+      "binding": {
+        "file": "justfile",
+        "recipe": "_gate-doorway",
+        "line": "bash genesis/orchestrator/gate-doorway.sh",
+        "project": "doorway",
+        "manifest": "elohim/holochain/build-manifest.json",
+        "kind": "root-just",
+        "dir": "doorway/doorway-service",
+        "workspace": "doorway/doorway-service"
+      },
+      "interpreter": "bash from the trusted device PATH, set -u",
+      "cwd": "Start at the checkout root and enter doorway/doorway-service for every command",
+      "cwds": ["doorway/doorway-service"],
+      "cargoCwds": ["doorway/doorway-service"],
+      "executes": ["genesis/orchestrator/gate-steps.sh", "genesis/orchestrator/cargo-lint.mjs"],
+      "envRefused": ["CDPATH", "BASHOPTS"],
+      "resolutions": [
+        "The manifest clears RUSTFLAGS. Cargo uses the pinned toolchain and audited root configuration.",
+        "gate-steps.sh runs fmt, the Node cargo-lint.mjs wrapper and a literal bash command. The only argument to that command is the same pinned gate-steps.sh path.",
+        "The inner gate-steps.sh runs the library and binary tests then schema_contract, preserving both results even on failure."
+      ]
+    },
     "genesis/orchestrator/gate-eprfs-live-corpus.sh": {
       "mode": "100644",
       "sha256": "310c97ff328be9427280cd2d8be976bce65819a9169ea69e257801a1c8c27740",

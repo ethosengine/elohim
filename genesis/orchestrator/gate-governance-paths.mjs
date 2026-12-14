@@ -22,6 +22,7 @@ export const EPRFS_PROGRAMS = [
 // Every root-just recipe whose body is a repository script (F3 slice 1, ruling H5): the recipe's
 // key covers the programs it runs, whatever else the justfile holds.
 export const RECIPE_PROGRAMS = Object.freeze({
+  '_gate-doorway': Object.freeze(['genesis/orchestrator/gate-doorway.sh']),
   '_gate-eprfs': Object.freeze([...EPRFS_PROGRAMS]),
   '_gate-eprfs-live-corpus': Object.freeze(['genesis/orchestrator/gate-eprfs-live-corpus.sh']),
   '_gate-elohim-storage': Object.freeze(['genesis/orchestrator/gate-elohim-storage.sh', 'scripts/ci/check-image-include-targets.py']),

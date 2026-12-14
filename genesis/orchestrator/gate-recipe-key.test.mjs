@@ -1456,6 +1456,75 @@ test('F3b: storage matches the six standalone checks and keeps running after a f
   assert.match(failed.stdout, /<test> <--no-fail-fast>/);
 });
 
+test('F3b: Doorway accepts source edits but holds the driver, argv and Cargo lookup', { skip }, t => {
+  const { root, base: fixture } = execRootFixture(t);
+  const project = 'doorway';
+  const dir = 'doorway/doorway-service';
+  const driver = 'genesis/orchestrator/gate-doorway.sh';
+  const manifest = 'elohim/holochain/build-manifest.json';
+  git(root, ['switch', '-qc', 'doorway', fixture]);
+  const base = commitFiles(root, {
+    [dir + '/justfile']: readFileSync(join(import.meta.dirname, '../../doorway/doorway-service/justfile'), 'utf8'),
+    [dir + '/Cargo.toml']: '[package]\nname = "doorway"\nversion = "0.1.0"\n',
+  }, 'doorway workspace');
+  const expect = (commit, extra = {}) => execRootExpectation({ root, execRoot: base, commit, project, env: { ...env, ...extra } });
+  const change = commitFiles(root, { [dir + '/src/lib.rs']: '// candidate\n' }, 'doorway source only');
+  const result = expect(change);
+  assert.equal(result.ok, true, result.why);
+  for (const side of [result.trusted, result.candidate]) {
+    assert.deepEqual(side.lookups.cargo.cwds, [dir]);
+    assert.deepEqual(side.lookups.cargo.audited, ['.cargo/config.toml']);
+    assert.ok(side.rows.some(([path]) => path === driver));
+  }
+  for (const name of ['CDPATH', 'BASH_ENV', 'CARGO_NET_OFFLINE']) {
+    assert.equal(expect(change, { [name]: 'override' }).ok, false, name);
+  }
+  const original = path => git(root, ['show', base + ':' + path]) + '\n';
+  const spec = JSON.parse(original(manifest));
+  const cargo = spec.gate.projects.doorway.run.cargo;
+  assert.equal(cargo.rustflags, '');
+  cargo.rustflags = '-C opt-level=1';
+  for (const [path, text] of [
+    [driver, original(driver) + '# changed\n'],
+    [manifest, JSON.stringify(spec)],
+    ['justfile', original('justfile').replace('bash ' + driver, 'bash ' + driver + ' --extra')],
+    [dir + '/.cargo/config.toml', '[build]\njobs = 1\n'],
+    ['doorway/rust-toolchain', 'stable\n'],
+  ]) {
+    git(root, ['switch', '-q', '--detach', base]);
+    const answer = expect(commitFiles(root, { [path]: text }, 'change ' + path));
+    assert.equal(answer.ok, false, path);
+  }
+});
+
+test('F3b: Doorway preserves its standalone nested test and runs schema after a failed unit test', { skip }, t => {
+  const { root } = execRootFixture(t);
+  const dir = join(root, 'doorway/doorway-service');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'justfile'), readFileSync(join(import.meta.dirname, '../../doorway/doorway-service/justfile')));
+  for (const tool of ['cargo', 'node']) {
+    writeFileSync(join(root, tool), [
+      '#!/bin/sh',
+      'printf "%s %s [%s]" "$0" "$PWD" "$RUSTFLAGS"',
+      'for arg do printf " <%s>" "$arg"; done',
+      'echo',
+      'if [ "$2" = --lib ]; then exit "$UNIT_EXIT"; fi',
+    ].join('\n'), { mode: 0o755 });
+  }
+  const run = (standalone, unit) => spawnSync(JUST, [standalone ? 'gate' : '_gate-doorway'], {
+    cwd: standalone ? dir : root, encoding: 'utf8',
+    env: { PATH: root + ':' + PATH, RUSTFLAGS: '', UNIT_EXIT: String(unit) },
+  });
+  for (const exit of [0, 7]) {
+    const old = run(true, exit);
+    const current = run(false, exit);
+    assert.equal(old.status, exit, old.stderr);
+    assert.equal(current.status, exit, current.stderr);
+    assert.equal(current.stdout, old.stdout.replaceAll('../../genesis/', root + '/genesis/'));
+    assert.match(current.stdout, /<test> <--lib> <--bins>[\s\S]*<test> <--test> <schema_contract>/);
+  }
+});
+
 // ---------------------------------------------------------------- F3b: steward-node under its recipe contract
 
 const STEWARD_SCRIPT = 'genesis/orchestrator/gate-steward-node.sh';
