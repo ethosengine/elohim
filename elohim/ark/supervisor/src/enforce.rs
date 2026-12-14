@@ -5466,4 +5466,48 @@ mod tests {
         assert!(lines.contains(&alive), "a leaf that exists stays listed");
         assert!(lines.contains(&last), "the leaf just written stays listed");
     }
+
+    /// BB6 (recorded, not built): a put-back can block, and can itself cause the kill. When it
+    /// does, the witness of that kill still carries the put-back as drift: a quota kill right
+    /// after ark rewrote the ceiling is never read as a plain one.
+    #[test]
+    fn a_kill_after_a_put_back_carries_the_knob_changed_drift() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain())
+            .with_swap_total(None);
+        let started = driver
+            .start(&spec(Some(memory_and_pids())), &berth(data.path()))
+            .unwrap();
+        let leaf = leaf_of(&dir, data.path(), 0);
+        fs::write(leaf.join("memory.max"), "max\n").unwrap();
+        assert_eq!(driver.recheck(started.pid), None, "put back, the tier held");
+        let _ = crate::reaper::reap_with_rusage(started.pid);
+        // The put-back ceiling then kills the child.
+        for file in ["memory.events", "memory.events.local"] {
+            fs::write(
+                leaf.join(file),
+                "low 0\nhigh 3\nmax 9\noom 1\noom_kill 1\noom_group_kill 1\n",
+            )
+            .unwrap();
+        }
+        fs::write(leaf.join("memory.peak"), (32 * MIB).to_string()).unwrap();
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        let settled = driver.settle(
+            started.pid,
+            ExitClass::Signaled {
+                signal: 9,
+                core_dumped: false,
+            },
+        );
+        let breach = settled
+            .breach
+            .expect("the kill and the drift are witnessed");
+        assert!(
+            breach.drift.contains(&Drift::KnobChanged {
+                knob: CgroupKnob::MemoryMax
+            }),
+            "{breach:?}"
+        );
+    }
 }

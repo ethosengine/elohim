@@ -746,9 +746,15 @@ decisionPoints:
   - path: elohim/ark/supervisor/src/enforce.rs
     testName: only_a_leaf_that_does_not_exist_is_gone_and_any_other_read_error_is_unknown
     kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_kill_after_a_put_back_carries_the_knob_changed_drift
+    kind: unit
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_knob_that_cannot_be_reapplied_lowers_the_passport_tier_and_says_so
     kind: integration
+  gapNote: Recorded, not built. A put-back can block (a cgroup write under memory pressure) and can itself
+    cause the kill (memory.max rewritten below current use). Such a kill is witnessed as a quota kill at the
+    held bound, and its breach carries the KnobChanged drift, so it is never read as a plain one.
 - name: Enclosure::clear_old_scopes
   kind: verdict-fn
   sourceLocation:
