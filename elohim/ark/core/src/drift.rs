@@ -6,7 +6,8 @@
 //!
 //! - [`judge_drift`]: which ways the leaf drifted from what held at start ([`Drift`] kinds). A leaf
 //!   that no longer exists is only [`Drift::LeafGone`]; a membership that could not be read is
-//!   never [`Drift::LeftLeaf`].
+//!   never [`Drift::LeftLeaf`]; a look that could not be read ([`Presence::Unknown`]) judges
+//!   nothing.
 //! - [`answer_drift`]: what each drift asks for. A knob changed in a leaf that still exists is
 //!   re-applied; a leaf that is gone, or a child seen outside it, lowers every resource the leaf
 //!   held.
@@ -37,11 +38,23 @@ pub enum Membership {
     Unknown,
 }
 
+/// Whether a running child's leaf was seen to exist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presence {
+    /// The leaf was read.
+    Exists,
+    /// The leaf does not exist: its read failed with "not found", and nothing else.
+    Gone,
+    /// The leaf could not be read for another reason (too many open files, out of memory, an
+    /// interrupted call): nothing is known of it, and nothing is judged from this look.
+    Unknown,
+}
+
 /// What one look at a running child's leaf saw.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LeafObservation {
-    /// Whether the leaf still exists.
-    pub exists: bool,
+    /// Whether the leaf exists, does not, or could not be told.
+    pub presence: Presence,
     /// Each knob read, with its text; `None` when it could not be read.
     pub knobs: Vec<(CgroupKnob, Option<String>)>,
     /// Where the child was.
@@ -50,13 +63,16 @@ pub struct LeafObservation {
 
 /// The ways a leaf drifted from the writes that held at start (`held`), as `seen`.
 ///
-/// A leaf that is gone is [`Drift::LeafGone`] alone: its knobs cannot be read and the child cannot
-/// be in it. Otherwise every held write whose knob reads differently, or could not be read, or
+/// A look that could not be read ([`Presence::Unknown`]) is no drift at all: only a leaf that does
+/// not exist is gone, and an unknown look lowers nothing. A leaf that is gone is
+/// [`Drift::LeafGone`] alone: its knobs cannot be read and the child cannot be in it. Otherwise every held write whose knob reads differently, or could not be read, or
 /// was not read, is [`Drift::KnobChanged`], and a child seen elsewhere is [`Drift::LeftLeaf`]. An
 /// unknown membership is no drift.
 pub fn judge_drift(held: &[KnobWrite], seen: &LeafObservation) -> Vec<Drift> {
-    if !seen.exists {
-        return vec![Drift::LeafGone];
+    match seen.presence {
+        Presence::Unknown => return Vec::new(),
+        Presence::Gone => return vec![Drift::LeafGone],
+        Presence::Exists => {}
     }
     let mut out = Vec::new();
     for write in held {
@@ -177,7 +193,7 @@ mod tests {
 
     fn seen(knobs: &[(CgroupKnob, Option<&str>)], member: Membership) -> LeafObservation {
         LeafObservation {
-            exists: true,
+            presence: Presence::Exists,
             knobs: knobs
                 .iter()
                 .map(|(knob, text)| (*knob, text.map(str::to_string)))
@@ -290,9 +306,23 @@ mod tests {
     }
 
     #[test]
+    fn a_look_that_could_not_be_read_judges_nothing() {
+        let unknown = LeafObservation {
+            presence: Presence::Unknown,
+            knobs: Vec::new(),
+            member: Membership::Elsewhere,
+        };
+        assert_eq!(
+            judge_drift(&held(), &unknown),
+            vec![],
+            "unknown is not gone"
+        );
+    }
+
+    #[test]
     fn a_gone_leaf_lowers_every_leaf_held_resource_to_none() {
         let gone = LeafObservation {
-            exists: false,
+            presence: Presence::Gone,
             knobs: Vec::new(),
             member: Membership::Elsewhere,
         };

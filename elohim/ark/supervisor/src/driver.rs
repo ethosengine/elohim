@@ -235,6 +235,52 @@ pub fn require_tier(
     }
 }
 
+/// Lines kept for a test that asserts what ark said; `None` (nothing kept) unless a test asked.
+static SAID: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+thread_local! {
+    /// What this thread said, for a unit test that runs the code on its own thread.
+    static SAID_HERE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Print one line of what ark says to its operator (standard error). A test may also keep it:
+/// see [`keep_said`]. Nothing is kept outside a test.
+pub fn say(line: &str) {
+    eprintln!("{line}");
+    #[cfg(test)]
+    SAID_HERE.with(|said| said.borrow_mut().push(line.to_string()));
+    if let Some(kept) = SAID
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .as_mut()
+    {
+        kept.push(line.to_string());
+    }
+}
+
+/// Start keeping every line [`say`] prints, in this process, for a test that asserts on them
+/// (an integration test, whose supervision threads are not its own). Never called by ark.
+pub fn keep_said() {
+    SAID.lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get_or_insert_with(Vec::new);
+}
+
+/// The lines kept since [`keep_said`]; empty when nothing asked to keep them.
+pub fn said() -> Vec<String> {
+    SAID.lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone()
+        .unwrap_or_default()
+}
+
+/// What this thread said (unit tests only).
+#[cfg(test)]
+pub(crate) fn said_here() -> Vec<String> {
+    SAID_HERE.with(|said| said.borrow().clone())
+}
+
 #[cfg(test)]
 mod tests {
     use ark_core::enforce::{unbounded, ChildBound, NotApplied};

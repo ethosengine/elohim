@@ -627,7 +627,9 @@ decisionPoints:
     file: core/src/drift.rs
     modulePath: ark_core::drift
   summary: Says what has drifted in one running child's leaf from one observation (the leaf exists, each held
-    knob's current value, where the child's pid is a member). A gone leaf is the only drift named for it; a knob
+    knob's current value, where the child's pid is a member). Only a read that failed with "not found" makes the
+    leaf gone; a look that could not be read for any other reason (Presence::Unknown) judges nothing and lowers
+    nothing. A gone leaf is the only drift named for it; a knob
     that reads back other than as written, or cannot be read, is changed; a child seen in another cgroup has left
     its leaf, and a membership that cannot be read judges nothing. Its siblings answer each drift (answer_drift
     puts a changed knob back once, a gone leaf or a child seen elsewhere lowers everything the leaf held),
@@ -640,8 +642,9 @@ decisionPoints:
     justification: Judges one child's bound on this device; selects no head and crowns no authority.
   - id: C4
     status: answered
-    justification: An unreadable membership is Unknown and lowers nothing; an unreadable knob is changed and is put
-      back, never assumed held. The new reasons land in NotApplied and NoLeaf, which carry a serde Unknown fallback
+    justification: An unreadable membership is Unknown and lowers nothing; a knob that does not exist is changed
+      and is put back, never assumed held; a leaf or knob read that fails other than "not found" makes the whole
+      look unknown, never a gone leaf (LeafObservation is not serialized). The new reasons land in NotApplied and NoLeaf, which carry a serde Unknown fallback
       an older reader ranks as tier None, the achieved side's lowest rung.
   - id: C7
     status: answered
@@ -669,6 +672,9 @@ decisionPoints:
     kind: unit
   - path: elohim/ark/core/src/drift.rs
     testName: a_lowered_child_below_its_requirement_must_stop
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_look_that_could_not_be_read_judges_nothing
     kind: unit
 - name: lifecycle::withdraw
   kind: pure-decision-predicate
@@ -712,8 +718,9 @@ decisionPoints:
   - id: C4
     status: answered
     justification: A put-back that fails or reads back wrong lowers that resource and says so; it is never
-      reported as held. The death-before-shutdown order of the supervision loop is unchanged; the look runs only
-      after the death check returned nothing.
+      reported as held. A look whose leaf read failed other than "not found" is unknown: it lowers nothing and
+      withdraws nothing, is printed the first time for the child and counted at settle. The death-before-shutdown
+      order of the supervision loop is unchanged; the look runs only after the death check returned nothing.
   - id: C14
     status: answered
     justification: The first put-back of a knob prints one line and later ones a count at settle; a loss prints
@@ -730,6 +737,9 @@ decisionPoints:
     kind: unit
   - path: elohim/ark/supervisor/src/enforce.rs
     testName: a_lowered_memory_bound_never_promotes_a_later_kill_to_a_quota_kill
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: only_a_leaf_that_does_not_exist_is_gone_and_any_other_read_error_is_unknown
     kind: unit
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_knob_that_cannot_be_reapplied_lowers_the_passport_tier_and_says_so

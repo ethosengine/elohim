@@ -180,7 +180,9 @@
 //! resource it held to [`NotApplied::LostWhileRunning`]; a leaf that is gone
 //! ([`NoLeaf::LeafGone`]) or a child seen outside it ([`NoLeaf::LeftLeaf`], from
 //! `/proc/<pid>/cgroup`; an unreadable membership is never taken as having left) lowers everything
-//! the leaf held. A lowering is printed, never raises a tier, and is sticky for the child's run: a
+//! the leaf held. Only a read that fails with "not found" makes a leaf gone: a look whose read
+//! failed for any other reason (too many open files, out of memory) is unknown, lowers nothing,
+//! is printed the first time for the child and is counted at settle. A lowering is printed, never raises a tier, and is sticky for the child's run: a
 //! lowered memory bound no longer makes a later kill a quota kill. A child that required a tier
 //! and lost it is withdrawn by the supervisor. At settle every knob write that still held is
 //! re-read and every drift seen while the child ran is named ([`Drift::KnobChanged`],
@@ -247,6 +249,7 @@ use ark_core::{
     berth::Berth,
     drift::{
         answer_drift, judge_drift, leaf_held, lower_for, DriftAnswer, LeafObservation, Membership,
+        Presence,
     },
     enforce::{
         child_bound, classify_exit, decide_tier, event_count, fallback, outer_for, peak_over_bound,
@@ -265,7 +268,7 @@ use elohim_device_runtime::flock::Flock;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    driver::{require_tier, Driver, DriverError, Fingerprint, Recheck, Settled, Started},
+    driver::{require_tier, say, Driver, DriverError, Fingerprint, Recheck, Settled, Started},
     native::{launch, NativeDriver},
 };
 
@@ -1396,6 +1399,9 @@ struct LeafRecord {
     seen: Vec<Drift>,
     /// Per knob, how many times a recheck put it back.
     reapplied: Vec<(CgroupKnob, u32)>,
+    /// How many looks could not read the leaf for a reason other than "not found": nothing was
+    /// judged from them.
+    unknown_looks: u32,
 }
 
 /// Starts children like [`NativeDriver`] and bounds those that declare a bound.
@@ -1606,9 +1612,16 @@ impl BoundingDriver {
     /// existence, and the child's last known membership.
     fn drift(fs: &dyn CgroupFs, leaf: &str, held: &[KnobWrite], left_leaf: bool) -> Vec<Drift> {
         let mut out = Vec::new();
-        if fs.read(&Path::new(leaf).join("cgroup.procs")).is_err() {
-            out.push(Drift::LeafGone);
-            return out;
+        match fs.read(&Path::new(leaf).join("cgroup.procs")) {
+            Ok(_) => {}
+            // Only "not found" means gone.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                out.push(Drift::LeafGone);
+                return out;
+            }
+            // Unreadable for another reason: nothing more is judged at settle than what the
+            // child's looks already saw.
+            Err(_) => return out,
         }
         for write in held {
             let now = fs.read(&Path::new(leaf).join(write.knob.file()));
@@ -1964,6 +1977,7 @@ impl Driver for BoundingDriver {
                 enforcement: enforcement.clone(),
                 seen: Vec::new(),
                 reapplied: Vec::new(),
+                unknown_looks: 0,
             },
         );
         started.enforcement = Some(enforcement);
@@ -2048,7 +2062,22 @@ impl Driver for BoundingDriver {
             let enclosure = lock(&self.enclosure);
             (enclosure.own.clone(), Arc::clone(&enclosure.fs))
         };
-        let seen = observe(&*fs, &leaf, &held, own.as_deref(), pid);
+        let (seen, unread) = observe(&*fs, &leaf, &held, own.as_deref(), pid);
+        if seen.presence == Presence::Unknown {
+            // Only "not found" means gone: any other failed read is an unknown look, which
+            // lowers nothing and withdraws nothing. Said the first time, counted at settle.
+            let mut running = lock(&self.running);
+            let record = running.get_mut(&pid)?;
+            record.unknown_looks += 1;
+            if record.unknown_looks == 1 {
+                say(&format!(
+                    "ark: {name}'s leaf could not be read ({}); nothing is judged from such a look \
+                     and nothing is lowered",
+                    unread.unwrap_or_default()
+                ));
+            }
+            return None;
+        }
         let drift = judge_drift(&held, &seen);
         if drift.is_empty() {
             return None;
@@ -2157,6 +2186,13 @@ impl Driver for BoundingDriver {
             record.ark_killed,
             self.page_bytes,
         );
+        if record.unknown_looks > 0 {
+            say(&format!(
+                "ark: {}'s leaf could not be read on {} look(s) while it ran; nothing was judged \
+                 from them",
+                record.name, record.unknown_looks
+            ));
+        }
         let mut drift = Self::drift(&*fs, &leaf, &record.held, record.left_leaf);
         // What a recheck saw while the child ran happened, whether or not it was put back.
         for kind in &record.seen {
@@ -2210,34 +2246,55 @@ impl Driver for BoundingDriver {
 
 /// One look at a running child's leaf: whether it exists, each held knob as it reads now, and
 /// where the child is (unknown when ark does not know its own cgroup's path, or the membership
-/// could not be read).
+/// could not be read). Only a read that fails with "not found" makes the leaf
+/// [`Presence::Gone`]; any other failed read, of `cgroup.procs` or of a held knob, makes the
+/// whole look [`Presence::Unknown`], with the error's text beside it.
 fn observe(
     fs: &dyn CgroupFs,
     leaf: &str,
     held: &[KnobWrite],
     own: Option<&str>,
     pid: u32,
-) -> LeafObservation {
-    let exists = fs.read(&Path::new(leaf).join("cgroup.procs")).is_ok();
-    let knobs = held
-        .iter()
-        .map(|write| {
-            (
-                write.knob,
-                fs.read(&Path::new(leaf).join(write.knob.file())).ok(),
-            )
-        })
-        .collect();
+) -> (LeafObservation, Option<String>) {
+    let mut unread = None;
+    let presence = match fs.read(&Path::new(leaf).join("cgroup.procs")) {
+        Ok(_) => Presence::Exists,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Presence::Gone,
+        Err(error) => {
+            unread = Some(error.to_string());
+            Presence::Unknown
+        }
+    };
+    let mut knobs = Vec::new();
+    for write in held {
+        let text = match fs.read(&Path::new(leaf).join(write.knob.file())) {
+            Ok(text) => Some(text),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => {
+                unread.get_or_insert_with(|| error.to_string());
+                None
+            }
+        };
+        knobs.push((write.knob, text));
+    }
+    let presence = if presence == Presence::Exists && unread.is_some() {
+        Presence::Unknown
+    } else {
+        presence
+    };
     let member = match (own, fs.membership(pid)) {
         (Some(own), Some(now)) if still_in(&now, own, leaf) => Membership::InLeaf,
         (Some(_), Some(_)) => Membership::Elsewhere,
         _ => Membership::Unknown,
     };
-    LeafObservation {
-        exists,
-        knobs,
-        member,
-    }
+    (
+        LeafObservation {
+            presence,
+            knobs,
+            member,
+        },
+        unread,
+    )
 }
 
 /// Ark's own cgroup (`<own>`, as `/proc` shows it) from where its self-move landed: `now` is
@@ -4571,5 +4628,99 @@ mod tests {
         assert!(ledger.read().is_err(), "a symlinked ledger is refused");
         assert!(ledger.append(Path::new("/z")).is_err());
         assert_eq!(fs::read_to_string(&target).unwrap(), "/sys/fs/cgroup/x/y\n");
+    }
+
+    /// A fixture whose reads of a child leaf's `cgroup.procs` (not the supervisor leaf's) fail
+    /// with `errno` while it is non-zero.
+    struct ProcsFail(DirFs, Arc<std::sync::atomic::AtomicI32>);
+    impl CgroupFs for ProcsFail {
+        fn read(&self, rel: &Path) -> io::Result<String> {
+            let errno = self.1.load(Ordering::SeqCst);
+            let child_procs = rel.ends_with("cgroup.procs")
+                && rel.components().count() > 1
+                && !rel.to_string_lossy().contains("supervisor");
+            if errno != 0 && child_procs {
+                return Err(io::Error::from_raw_os_error(errno));
+            }
+            self.0.read(rel)
+        }
+        fn write(&self, rel: &Path, value: &str) -> io::Result<()> {
+            self.0.write(rel, value)
+        }
+        fn mkdir(&self, rel: &Path) -> io::Result<()> {
+            self.0.mkdir(rel)
+        }
+        fn rmdir(&self, rel: &Path) -> io::Result<()> {
+            self.0.rmdir(rel)
+        }
+        fn child_dirs(&self, rel: &Path) -> io::Result<Vec<String>> {
+            self.0.child_dirs(rel)
+        }
+        fn writable(&self, rel: &Path) -> bool {
+            self.0.writable(rel)
+        }
+        fn open_for_join(&self, rel: &Path) -> io::Result<OwnedFd> {
+            self.0.open_for_join(rel)
+        }
+    }
+
+    /// BB1: only "does not exist" means the leaf is gone. A read that fails for any other reason
+    /// (too many open files here) is an unknown look: nothing is lowered, one line the first
+    /// time, and a count at settle.
+    #[test]
+    fn only_a_leaf_that_does_not_exist_is_gone_and_any_other_read_error_is_unknown() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let errno = Arc::new(std::sync::atomic::AtomicI32::new(0));
+        let enclosure = Enclosure::establish(
+            Box::new(ProcsFail(
+                DirFs::fixture(dir.path().to_path_buf()),
+                Arc::clone(&errno),
+            )),
+            std::process::id(),
+            &berth(data.path()),
+            berth_lock(data.path()),
+        );
+        let driver = BoundingDriver::with(enclosure, None, quiet_chain());
+        let started = driver
+            .start(&spec(Some(memory_and_pids())), &berth(data.path()))
+            .unwrap();
+        let at_start = started.enforcement.clone().unwrap();
+        assert_eq!(at_start.tier, EffectiveTier::Enforced);
+        let unknown_lines = || {
+            crate::driver::said_here()
+                .into_iter()
+                .filter(|line| line.contains("could not be read"))
+                .count()
+        };
+
+        errno.store(libc::EMFILE, Ordering::SeqCst);
+        assert_eq!(driver.recheck(started.pid), None, "unreadable is not gone");
+        assert_eq!(driver.recheck(started.pid), None);
+        assert_eq!(
+            lock(&driver.running).get(&started.pid).unwrap().enforcement,
+            at_start,
+            "nothing lowered"
+        );
+        assert_eq!(unknown_lines(), 1, "one line, the first time");
+
+        errno.store(libc::ENOENT, Ordering::SeqCst);
+        let recheck = driver
+            .recheck(started.pid)
+            .expect("a leaf that does not exist is gone");
+        assert_eq!(recheck.why, NoLeaf::LeafGone);
+
+        errno.store(0, Ordering::SeqCst);
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        let leaf = leaf_of(&dir, data.path(), 0);
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        driver.settle(started.pid, class);
+        assert!(
+            crate::driver::said_here()
+                .iter()
+                .any(|line| line.contains("could not be read on 2 look(s)")),
+            "the count at settle: {:?}",
+            crate::driver::said_here()
+        );
     }
 }
