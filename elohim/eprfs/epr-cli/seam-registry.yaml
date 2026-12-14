@@ -2572,7 +2572,11 @@ decisionPoints:
     death while Dying closes as a clean stop whatever its class (ark core lifecycle.rs); a torn last
     line of restarts.jsonl joins the next append and both rows are lost; a replayed carried row
     after a reboot hands over when the earlier unit never wrote; restarts.jsonl is read whole and
-    has no size bound.'
+    has no size bound. Also recorded, not built (AX 2): the carried hand unit''s readiness wait
+    starts after it has released the restart turn, so a landing that restarts ark in that window
+    makes the unit write not-ready (ark exited) for the ark it brought up, although the landing''s
+    own row follows; and the AR test''s carried case calls supervise_recorded directly with a held
+    turn, never through carried_hand.'
 - name: device::status::device_supervisor
   kind: verdict-fn
   sourceLocation:

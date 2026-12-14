@@ -646,17 +646,23 @@ fn carried_outcome(
             // AH, AM: refused means nothing was signalled and the ark this unit found still runs
             // (or none ran); any signal sent, or a different ark running now, is failed and says
             // what was signalled and whether each still runs.
-            let other = now.filter(|now| Some(*now) != before);
+            let other = different_ark(before, now);
             if stopped.is_empty() && other.is_none() {
                 return ("refused", Some(error.clone()));
             }
-            let other = other.map(|other| format!("a different ark, pid {other}, runs now"));
             (
                 "failed",
                 Some(signalled_reason(error, stopped, runs, other)),
             )
         }
     }
+}
+
+/// AM, AX 1: the clause a failure's reason adds when the ark running now is not the one this
+/// call found (`before`): a landing started a different one in the meantime.
+fn different_ark(before: Option<u32>, now: Option<u32>) -> Option<String> {
+    now.filter(|now| Some(*now) != before)
+        .map(|other| format!("a different ark, pid {other}, runs now"))
 }
 
 /// AL 4, AM 2: a failure's reason after anything was signalled: the error, then each signal and
@@ -1480,7 +1486,11 @@ fn supervise_recorded(
     if let Err(error) = &supervised {
         let recorded = carried || trigger == "arrival" || stale.is_some();
         if before.is_some() && recorded && !stopped.is_empty() {
-            let reason = signalled_reason(error, stopped, &is_same_process, None);
+            // AX 1: a landing may have started a different ark meanwhile; say so, as a
+            // carried unit's outcome does.
+            let now = running(data_root).ok().flatten().map(|now| now.pid);
+            let other = different_ark(before.as_ref().map(|before| before.pid), now);
+            let reason = signalled_reason(error, stopped, &is_same_process, other);
             // The ark that ran was signalled, so the device is degraded either way (gone, or
             // still running past the bound); the line says so with its cure, as it did before.
             say!("device ark: {reason}; the device is degraded; cure: epr device supervise");
@@ -7077,6 +7087,65 @@ mod tests {
                 "{reason}"
             );
         }
+    }
+
+    /// AX 1: a stop that reaches the bound while a different ark has started (a landing that
+    /// took the device in that window) writes `failed` naming the pid signalled, that it still
+    /// runs, and that a different ark, with its pid, runs now, as a carried unit's outcome says.
+    /// The first stand-in marks that it was signalled; the test then starts the second, which
+    /// is recorded as the device's ark.
+    #[test]
+    fn a_stop_past_the_bound_says_a_different_ark_runs_now() {
+        let fixture = fixture(
+            "echo \"$$\" > \"$PWD/pid\"\ntrap 'touch \"$PWD/termed\"' TERM\nwhile :; do sleep 0.1; done",
+        );
+        let first = start_stand_in(&fixture);
+        let head = RuntimeManifest::default();
+        let mut stopped = StopRecord::default();
+        let second = std::sync::Mutex::new(None::<Started>);
+        let result = thread::scope(|scope| {
+            scope.spawn(|| {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !fixture.data_root.join("termed").exists() && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                *second.lock().unwrap() = Some(start_stand_in(&fixture));
+            });
+            with_stop_bound(Duration::from_secs(3), || {
+                supervise_recorded(
+                    &fixture.data_root,
+                    None,
+                    &head,
+                    None,
+                    false,
+                    None,
+                    "arrival",
+                    None,
+                    &mut stopped,
+                )
+            })
+        });
+        let second = second.into_inner().unwrap();
+        for pid in std::iter::once(first.pid).chain(second.as_ref().map(|s| s.pid)) {
+            let _ = Command::new("kill")
+                .args(["-KILL", &pid.to_string()])
+                .status();
+        }
+        let second = second.expect("the second stand-in never started");
+        let error = result.unwrap_err();
+        let row = receipt::newest(&fixture.data_root).unwrap_or_else(|| panic!("no row; {error}"));
+        assert_eq!(
+            (row.trigger.as_str(), row.outcome.as_str()),
+            ("arrival", "failed")
+        );
+        let reason = row.reason.unwrap_or_default();
+        assert!(
+            reason.contains(&format!(
+                "ark pid {} was signalled and still runs",
+                first.pid
+            )) && reason.contains(&format!("a different ark, pid {}, runs now", second.pid)),
+            "{reason}"
+        );
     }
 
     /// AM 3: the SIGTERM `stop_ark_by` sends to a real stand-in is in the record it returns.
