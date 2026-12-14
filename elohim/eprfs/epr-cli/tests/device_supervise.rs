@@ -641,6 +641,83 @@ fn a_stored_head_above_the_grace_bound_is_read_stopped_and_declared_again_offlin
     );
 }
 
+/// AY: a chain with no head reads its saved base (`runtime-manifest.json`), and the store
+/// judges a declared grace against that same manifest. A child the saved base already declares
+/// above the bound is carried forward, so an act that leaves it unchanged is accepted, and the
+/// bin cure (`run --name <n> --stop`, then run again) works end to end; a base that newly
+/// declares or raises a grace above the bound is still refused, and no head is written.
+#[test]
+fn a_saved_base_above_the_grace_bound_takes_acts_and_the_bin_cure_without_a_head_offline() {
+    let fx = fixture_with(PathBuf::from("/nonexistent/ark"));
+    fx.ok(&["device", "run", "epr"]);
+    let above = ark_core::manifest::MAX_SHUTDOWN_GRACE_MS + 1;
+    let grace = |fx: &Fixture, name: &str| {
+        let rendered: Value =
+            serde_json::from_str(&fx.ok(&["device", "show", "--render", "manifest"])).unwrap();
+        rendered["processes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .map(|p| p["policy"]["shutdown"]["grace_ms"].clone())
+    };
+    // As an epr before the bound left it: a saved base declaring the longer grace, no head.
+    let root = fx.base.join("device");
+    let chain = root.join("manifest");
+    let head: Value = serde_json::from_slice(&fs::read(chain.join("head")).unwrap()).unwrap();
+    let cid = head["cid"].as_str().unwrap();
+    let mut saved =
+        ark_core::RuntimeManifest::from_cbor(&fs::read(chain.join(format!("{cid}.cbor"))).unwrap())
+            .unwrap();
+    saved.processes[0].policy.shutdown.grace_ms = above;
+    saved.supersedes = None;
+    let saved_path = root.join("runtime-manifest.json");
+    let headless = || {
+        fs::write(
+            &saved_path,
+            ark_core::declaration::render_manifest(&saved).unwrap(),
+        )
+        .unwrap();
+        fs::remove_file(chain.join("head")).unwrap();
+    };
+    headless();
+    assert_eq!(grace(&fx, "epr"), Some(json!(above)));
+
+    // The bin cure the refusals name, from the headless chain: undeclare, declare again.
+    fx.ok(&["device", "run", "epr", "--name", "epr", "--stop"]);
+    assert_eq!(grace(&fx, "epr"), None);
+    fx.ok(&["device", "run", "epr", "--name", "epr"]);
+    assert_eq!(grace(&fx, "epr"), Some(json!(20_000)));
+
+    // An act that leaves the saved base's child unchanged is accepted, and carries it.
+    headless();
+    fx.ok(&["device", "run", "epr", "--name", "peer"]);
+    assert_eq!(grace(&fx, "epr"), Some(json!(above)));
+    assert_eq!(grace(&fx, "peer"), Some(json!(20_000)));
+
+    // A base that raises that grace further is a new declaration and is refused.
+    headless();
+    let mut raised = saved.clone();
+    raised.processes[0].policy.shutdown.grace_ms = above + 1;
+    let raised_path = fx.base.join("raised.manifest.json");
+    fs::write(
+        &raised_path,
+        ark_core::declaration::render_manifest(&raised).unwrap(),
+    )
+    .unwrap();
+    let refused = fx.epr_with(
+        &["device", "run", "epr", "--name", "peer"],
+        &[("ELOHIM_RUNTIME_MANIFEST_PATH", raised_path.as_os_str())],
+    );
+    let said = stderr(&refused);
+    assert!(!refused.status.success(), "{said}");
+    assert!(
+        said.contains("process epr declares shutdown grace_ms 600002, above the bound 600000 ms"),
+        "{said}"
+    );
+    assert!(!chain.join("head").exists(), "a refused act writes no head");
+}
+
 /// A named run act declares a second resident of one tool: `peer` runs `bin:epr` beside any
 /// default `epr`, with its declared environment kept in the stored manifest. The printed
 /// view follows the runtime-declaration schema, which carries no environment.

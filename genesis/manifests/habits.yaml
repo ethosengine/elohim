@@ -1827,10 +1827,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-13 (still unwired; same topic, unlanded): an eighth review round. The shutdown-grace bound is no longer refused on read: a head stored with a grace above 600000 ms is read, stopped and declared again, while a new declaration (supersede, the manifest store's commit), ark's start (`Supervisor::scope_for`) and `epr device supervise`'s preflight each refuse it naming the child, its value, the bound and a working cure (shown in `a_stored_head_above_the_grace_bound_is_read_stopped_and_declared_again_offline`). A carried hand restart waits only for permanent children. A failed stop says when a different ark runs now. Not claimed: a carried unit's readiness wait races a landing that restarts ark after the turn is released (recorded in the seam registry).
-    evidence-fingerprint: sha256:fcc38b2aca43d8b6
-    evidence-bytes: 11560
-    evidence-entries: 12
+      DELTA 2026-12-14 (still unwired; same topic, unlanded): AY. The manifest store judges a declared shutdown grace against the manifest it supersedes as the chain holds it, the stored head or else the saved base (`runtime-manifest.json`), so a chain with no head whose saved base carries a grace above 600000 ms takes an act that leaves that child unchanged and the bin cure (`run --name <n> --stop`, then run again), and still refuses a base that newly declares or raises a grace above the bound. Evidence: `a_saved_base_above_the_grace_bound_takes_acts_and_the_bin_cure_without_a_head_offline` red before (the unchanged act refused), green after, with the AV test and the device-runtime suite. Not measured: a live device holding such a saved base.
+    evidence-fingerprint: sha256:4493c051069c88a4
+    evidence-bytes: 12309
+    evidence-entries: 13
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then

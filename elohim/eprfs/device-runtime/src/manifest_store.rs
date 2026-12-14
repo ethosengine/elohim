@@ -114,6 +114,16 @@ impl ManifestStore {
         validate_secrets(&base)?;
         Ok(base)
     }
+    // The one reading of what the device already declared, for the grace bound (AY): the stored
+    // head, else the saved base, which is what `read()` returns on a chain without an explicit
+    // base. An explicit base is not read here: until it is the head or the saved base, its
+    // children are newly declared, so an adopted or first-head base above the bound is refused.
+    fn grace_prior(&self) -> Result<RuntimeManifest> {
+        match self.head()? {
+            Some(head) => self.version(&head.cid),
+            None => self.saved_base(),
+        }
+    }
     fn chain(&self) -> PathBuf {
         self.root.join("manifest")
     }
@@ -176,15 +186,13 @@ impl ManifestStore {
         self.write_act(ManifestAct::Follow { channel, mode, pin }, None)
     }
     fn commit(&self, manifest: &RuntimeManifest) -> Result<()> {
-        // AV: the one place a manifest becomes the head refuses a child it introduces or
-        // changes above the grace bound (an adopted base, a first head); one carried forward
-        // from the head stays, so that head can still be stopped and declared again.
-        let prior = match self.head()? {
-            Some(head) => Some(self.version(&head.cid)?),
-            None => None,
-        };
+        // AV, AY: the one place a manifest becomes the head refuses a child it introduces or
+        // changes above the grace bound, judged against `grace_prior` (the stored head, else
+        // the saved base). A child carried forward unchanged stays, with or without a head, so
+        // it can still be stopped and declared again.
+        let prior = self.grace_prior()?;
         manifest
-            .check_declared_shutdown_grace(prior.as_ref())
+            .check_declared_shutdown_grace(Some(&prior))
             .map_err(invalid)?;
         let base = self.base()?;
         let base_cid = base.cid().map_err(invalid)?;
