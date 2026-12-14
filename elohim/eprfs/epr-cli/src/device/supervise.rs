@@ -968,8 +968,9 @@ fn preflight(head: &RuntimeManifest) -> Outcome<()> {
     // stopped, rather than by the new ark after the old one has gone.
     head.check_shutdown_grace()
         .map_err(|e| format!("REFUSED: {e}"))?;
-    head.check_declared_envelope(None)
-        .map_err(|e| format!("REFUSED: {e}"))?;
+    if let Err(error) = head.check_declared_envelope(None) {
+        eprintln!("warning: {error}. Ark will start with shedding disabled");
+    }
     let registry = manifest_store::registry(head).map_err(|e| e.to_string())?;
     for process in &head.processes {
         let tool = channel_tool(&process.artifact).ok_or_else(|| {

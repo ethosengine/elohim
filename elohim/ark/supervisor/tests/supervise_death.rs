@@ -2075,27 +2075,54 @@ fn an_unknown_governing_memory_limit_sheds_no_child() {
     assert_eq!(run.stop().exit_code, 0, "{berth:?}");
 }
 
-/// Stored bytes remain readable. Starting a head checks its complete envelope.
+/// Existing heads can still serve even when their shedding declarations are unusable.
 #[test]
-fn starting_a_head_checks_stored_bands_and_duplicate_names() {
-    let data = tempfile::tempdir().unwrap();
-    let mut manifest = shed_manifest("exec sleep 60", 2000);
-    manifest.envelope.as_mut().unwrap().graded = Some(ark_core::manifest::Bands {
+fn a_stored_head_with_unusable_shedding_starts_without_shedding() {
+    let mut bad_bands = shed_manifest("exec sleep 60", 2000);
+    bad_bands.envelope.as_mut().unwrap().graded = Some(ark_core::manifest::Bands {
         soft_pct: 0,
         high_pct: 80,
         hard_pct: 88,
     });
-    let check = |manifest: &RuntimeManifest| {
-        let berth = berth_for(manifest, data.path().into(), &SHED_FAMILY);
-        Supervisor::scope_for(manifest, &berth)
+    let mut duplicate = shed_manifest("exec sleep 60", 2000);
+    duplicate
+        .envelope
+        .as_mut()
+        .unwrap()
+        .shed_order
+        .push("hog-a".into());
+    for (manifest, reason) in [(bad_bands, "0 < soft"), (duplicate, "more than once")] {
+        assert!(manifest
+            .check_declared_envelope(None)
             .unwrap_err()
             .to_string()
-    };
-    assert!(check(&manifest).contains("0 < soft"));
-    let env = manifest.envelope.as_mut().unwrap();
-    env.graded = None;
-    env.shed_order.push("hog-a".into());
-    assert!(check(&manifest).contains("more than once"));
+            .contains(reason));
+        ark_supervisor::driver::keep_said();
+        let run = shed_run(manifest, [60, 5, 5, 40], Some(100));
+        wait_until("healthy siblings", Duration::from_secs(20), || {
+            run.all_running(&SHED_FAMILY).then_some(())
+        });
+        thread::sleep(Duration::from_millis(5000));
+        assert!(run.all_running(&SHED_FAMILY));
+        assert_eq!(run.stop().exit_code, 0);
+        assert!(ark_supervisor::driver::said()
+            .iter()
+            .any(|line| line.contains(reason) && line.contains("nothing is shed")));
+    }
+}
+
+#[test]
+fn a_delegated_shed_name_does_not_block_a_stored_head() {
+    let data = tempfile::tempdir().unwrap();
+    let mut head = shed_manifest("exec sleep 60", 2000);
+    head.processes
+        .iter_mut()
+        .find(|child| child.name == "hog-a")
+        .unwrap()
+        .kind = ProcessKind::Delegated;
+    assert!(head.check_declared_envelope(None).is_err());
+    let berth = berth_for(&head, data.path().into(), &SHED_FAMILY);
+    Supervisor::scope_for(&head, &berth).unwrap();
 }
 
 /// BC3: one reading at high, then below: nothing is shed.

@@ -716,8 +716,8 @@ impl RuntimeManifest {
     /// BC6: the envelope's declaration check, with the shutdown grace's "new or changed against
     /// the prior" rule ([`Self::check_declared_shutdown_grace`]) and at the same places a manifest
     /// becomes a declaration: `declaration::supersede`, and the device store's commit and
-    /// headless apply. Stored manifests still decode. At preflight and supervisor
-    /// construction the head must stand on its own, with no prior.
+    /// headless apply. Stored manifests still decode. Preflight and startup use this check
+    /// without a prior to diagnose and disable unusable shedding.
     ///
     /// Judged only when the envelope differs from `prior`'s, or a child its `shed_order` names
     /// appears, disappears or changes execution kind. Then the bands, when declared, must satisfy

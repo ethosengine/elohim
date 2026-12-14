@@ -3048,7 +3048,7 @@ fn a_stale_record_is_not_a_running_ark() {
 }
 
 #[test]
-fn preflight_checks_the_envelope_before_replacing_a_run() {
+fn preflight_keeps_an_existing_head_with_unusable_shedding_available() {
     let head = RuntimeManifest {
         envelope: Some(ark_core::manifest::RuntimeEnvelope {
             graded: Some(ark_core::manifest::Bands {
@@ -3060,5 +3060,6 @@ fn preflight_checks_the_envelope_before_replacing_a_run() {
         }),
         ..Default::default()
     };
-    assert!(preflight(&head).unwrap_err().contains("0 < soft"));
+    assert!(head.check_declared_envelope(None).is_err());
+    preflight(&head).unwrap();
 }

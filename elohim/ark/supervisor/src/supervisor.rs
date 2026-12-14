@@ -282,9 +282,6 @@ impl Supervisor {
 
         // AV: ark starts no manifest whose stop could outlast its waiters' bound.
         manifest.check_shutdown_grace()?;
-        manifest
-            .check_declared_envelope(None)
-            .inspect_err(|error| say(&format!("ark: {error}")))?;
 
         let declared = manifest.cid()?;
         if berth.manifest != declared {
@@ -501,6 +498,14 @@ impl Supervisor {
         board: &ShedBoard,
         finished: &Arc<AtomicBool>,
     ) -> Result<Option<thread::JoinHandle<()>>, SupervisorError> {
+        // A stored head may predate declaration checks. Keep serving, but never
+        // act on an unusable shed order or a set of invalid thresholds.
+        if let Err(error) = self.manifest.check_declared_envelope(None) {
+            say(&format!(
+                "ark: {error} — nothing is shed in this incarnation"
+            ));
+            return Ok(None);
+        }
         let Some(envelope) = self
             .manifest
             .envelope
