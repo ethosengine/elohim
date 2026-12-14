@@ -181,15 +181,29 @@ pub(super) fn observe_bounded(
     layout: Option<&DeviceLayout>,
     toolchain: &ToolchainFact,
 ) -> Capacity {
-    observe_bounded_for(layout, toolchain, status_budget(), None)
+    observe_bounded_for(
+        layout,
+        toolchain,
+        status_budget(),
+        #[cfg(test)]
+        None,
+    )
 }
 
 fn observe_bounded_for(
     layout: Option<&DeviceLayout>,
     toolchain: &ToolchainFact,
     budget: Duration,
-    stall_at: Option<&'static str>,
+    #[cfg(test)] stall_at: Option<&'static str>,
 ) -> Capacity {
+    // The test measures the timeout at a named operation. Scheduling and earlier
+    // filesystem reads must not consume its budget. Bound both rendezvous waits.
+    #[cfg(test)]
+    const SYNC_LIMIT: Duration = Duration::from_secs(10);
+    #[cfg(test)]
+    let (arrived, ready) = mpsc::channel();
+    #[cfg(test)]
+    let (release, resume) = mpsc::channel();
     let layout = layout.cloned();
     let toolchain = toolchain.clone();
     let fallback_layout = layout.clone();
@@ -206,8 +220,12 @@ fn observe_bounded_for(
                 if let Ok(mut current) = worker_stage.lock() {
                     *current = name;
                 }
+                #[cfg(test)]
                 if stall_at == Some(name) {
-                    std::thread::sleep(Duration::from_millis(100));
+                    arrived.send(()).expect("capacity test is waiting");
+                    resume
+                        .recv_timeout(SYNC_LIMIT)
+                        .expect("capacity test did not release the worker");
                 }
             };
             let capacity = observe_values(
@@ -226,6 +244,12 @@ fn observe_bounded_for(
             format!("capacity worker: {error}"),
         );
     }
+    #[cfg(test)]
+    if stall_at.is_some() {
+        ready
+            .recv_timeout(SYNC_LIMIT)
+            .expect("capacity worker did not reach the requested stage");
+    }
     match receive.recv_timeout(budget) {
         Ok(capacity) => capacity,
         Err(_) => {
@@ -233,6 +257,12 @@ fn observe_bounded_for(
                 .lock()
                 .map(|value| (*value).to_owned())
                 .unwrap_or_else(|_| "capacity inputs".into());
+            #[cfg(test)]
+            if stall_at.is_some() {
+                release
+                    .send(())
+                    .expect("capacity worker left before timeout");
+            }
             Capacity::timed_out(fallback_layout.as_ref(), &fallback_toolchain, current)
         }
     }
