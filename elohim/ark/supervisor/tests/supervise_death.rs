@@ -2763,6 +2763,306 @@ fn a_shed_survives_a_passport_that_cannot_be_written_at_that_moment() {
     );
 }
 
+/// BD6: a supervisor over the bounding driver on a fixture cgroup (this test process alone in
+/// it, delegated), with the cgroup's directory to find the child's leaf in.
+fn bounding_supervisor(
+    manifest: &RuntimeManifest,
+    berth: &Berth,
+) -> (Supervisor, tempfile::TempDir) {
+    use ark_core::limits::{CgroupState, CoresSource, Governing, Hard, LimitChain};
+    use ark_supervisor::enforce::{BerthLock, BoundingDriver, DirFs, Enclosure};
+
+    let cgroup = tempfile::tempdir().unwrap();
+    for (file, text) in [
+        ("cgroup.procs", format!("{}\n", std::process::id())),
+        (
+            "cgroup.controllers",
+            "cpuset cpu io memory pids\n".to_string(),
+        ),
+        ("cgroup.subtree_control", String::new()),
+        ("cgroup.type", "domain\n".to_string()),
+    ] {
+        std::fs::write(cgroup.path().join(file), text).unwrap();
+    }
+    std::fs::create_dir_all(&berth.data_root).unwrap();
+    let enclosure = Enclosure::establish(
+        Box::new(DirFs::fixture(cgroup.path().to_path_buf())),
+        std::process::id(),
+        berth,
+        BerthLock::take(berth).unwrap().expect("this berth's lock"),
+    );
+    assert_eq!(enclosure.not_delegated(), None);
+    let chain = LimitChain {
+        hard: Hard {
+            memory_bytes: Some(8 << 30),
+            cores: Some(8),
+            cores_source: CoresSource::CpuInfo,
+            virtual_machine: Some(false),
+        },
+        boundaries: Vec::new(),
+        cgroup: CgroupState::V1Only,
+        governing: Governing {
+            memory: None,
+            cpu_millis: None,
+            pids: None,
+        },
+    };
+    let driver = BoundingDriver::with(enclosure, None, chain);
+    (
+        supervisor_with_driver(manifest, berth, Box::new(driver)),
+        cgroup,
+    )
+}
+
+/// The child's leaf in a fixture cgroup (any directory but the supervisor's own).
+fn child_leaf(cgroup: &std::path::Path) -> std::path::PathBuf {
+    std::fs::read_dir(cgroup)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.is_dir()
+                && !path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .ends_with("supervisor")
+        })
+        .expect("the child's leaf")
+}
+
+fn bounded_manifest(require: bool) -> RuntimeManifest {
+    use ark_core::{manifest::ProcessQuota, passport::EffectiveTier};
+    let mut bounded = child("bounded", "exec sleep 30", Vec::new(), policy(60, 2_000));
+    bounded.quota = Some(ProcessQuota {
+        memory_max_bytes: Some(32 << 20),
+        require_tier: require.then_some(EffectiveTier::Enforced),
+        ..ProcessQuota::default()
+    });
+    RuntimeManifest {
+        schema: 2,
+        processes: vec![bounded],
+        ..RuntimeManifest::default()
+    }
+}
+
+/// BD6 (BB8 through the supervisor): a memory.max raised again before every two-second look is
+/// put back five times running; the resource is lowered as contested and the child, which
+/// required Enforced, is withdrawn and witnessed with that reason.
+#[test]
+fn a_contested_knob_on_a_child_that_required_the_tier_ends_in_a_witnessed_withdrawal() {
+    use ark_core::enforce::{Applied, CgroupKnob, NoLeaf, NotApplied};
+
+    let root = tempfile::tempdir().unwrap();
+    let manifest = bounded_manifest(true);
+    let berth = berth_for(&manifest, root.path().join("data"), &["bounded"]);
+    let (supervisor, cgroup) = bounding_supervisor(&manifest, &berth);
+    let shutdown = supervisor.shutdown_flag();
+    let running = thread::spawn(move || supervisor.run());
+    let spool = reader(&berth, &manifest);
+    wait_until("bounded starts", Duration::from_secs(10), || {
+        passport_of(&spool)?
+            .processes
+            .into_iter()
+            .find(|entry| entry.name == "bounded" && entry.pid.is_some())
+    });
+    let knob = child_leaf(cgroup.path()).join("memory.max");
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let raiser = {
+        let stop = stop.clone();
+        let knob = knob.clone();
+        thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                if knob.exists() {
+                    let _ = std::fs::write(&knob, "max\n");
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        })
+    };
+    let summary = wait_until("the withdrawal witness", Duration::from_secs(25), || {
+        witnesses_of(&spool, "bounded").into_iter().next()
+    });
+    stop.store(true, Ordering::SeqCst);
+    raiser.join().unwrap();
+    let full = spool.read_witness(&summary.cid).unwrap();
+    let contested = NoLeaf::KnobContested {
+        knob: CgroupKnob::MemoryMax,
+    };
+    let enforcement = full.passport.processes[0]
+        .enforcement
+        .clone()
+        .expect("the lowered record");
+    assert_eq!(
+        enforcement.withdrawn.as_ref().map(|w| w.why.clone()),
+        Some(contested.clone()),
+        "{enforcement:?}"
+    );
+    assert_eq!(
+        enforcement.resources[0].applied,
+        Applied::NotApplied {
+            why: NotApplied::Contested
+        }
+    );
+    assert_eq!(enforcement.resources[0].leaf_refused, Some(contested));
+    assert!(
+        matches!(
+            full.last_intent.as_ref().map(|i| &i.action),
+            Some(IntentAction::Stop { .. })
+        ),
+        "{:?}",
+        full.last_intent
+    );
+    shutdown.store(true, Ordering::SeqCst);
+    let outcome = running.join().unwrap().unwrap();
+    assert_eq!(outcome.exit_code, 3, "a withdrawn child is not delivered");
+}
+
+/// BD6 (BB6 at the witness): a quota kill right after ark put the ceiling back is witnessed
+/// with the exit class of a quota kill and the put-back as drift, in the DeathWitness itself.
+#[test]
+fn a_kill_after_a_put_back_is_witnessed_with_its_drift() {
+    use ark_core::enforce::{CgroupKnob, Drift};
+
+    ark_supervisor::driver::keep_said();
+    let root = tempfile::tempdir().unwrap();
+    let manifest = bounded_manifest(false);
+    let berth = berth_for(&manifest, root.path().join("data"), &["bounded"]);
+    let (supervisor, cgroup) = bounding_supervisor(&manifest, &berth);
+    let shutdown = supervisor.shutdown_flag();
+    let running = thread::spawn(move || supervisor.run());
+    let spool = reader(&berth, &manifest);
+    let pid = wait_until("bounded starts", Duration::from_secs(10), || {
+        passport_of(&spool)?
+            .processes
+            .into_iter()
+            .find(|entry| entry.name == "bounded")
+            .and_then(|entry| entry.pid)
+    });
+    let leaf = child_leaf(cgroup.path());
+    std::fs::write(leaf.join("memory.max"), "max\n").unwrap();
+    wait_until("the put-back", Duration::from_secs(10), || {
+        ark_supervisor::driver::said()
+            .iter()
+            .any(|line| line.contains("bounded's memory.max changed in its leaf"))
+            .then_some(())
+    });
+    // The put-back ceiling then kills the child: the kernel's counters, as the fixture holds them.
+    for file in ["memory.events", "memory.events.local"] {
+        std::fs::write(
+            leaf.join(file),
+            "low 0\nhigh 3\nmax 9\noom 1\noom_kill 1\noom_group_kill 1\n",
+        )
+        .unwrap();
+    }
+    std::fs::write(leaf.join("memory.peak"), (32u64 << 20).to_string()).unwrap();
+    std::fs::write(leaf.join("cgroup.procs"), "").unwrap();
+    sigkill(pid);
+    let summary = wait_until("the kill's witness", Duration::from_secs(10), || {
+        witnesses_of(&spool, "bounded").into_iter().next()
+    });
+    let full = spool.read_witness(&summary.cid).unwrap();
+    assert_eq!(
+        full.exit,
+        ExitClass::OomKilled,
+        "a quota kill, in the witness"
+    );
+    let breach = full.breach.as_ref().expect("the breach is witnessed");
+    assert!(
+        breach.drift.contains(&Drift::KnobChanged {
+            knob: CgroupKnob::MemoryMax
+        }),
+        "{breach:?}"
+    );
+    shutdown.store(true, Ordering::SeqCst);
+    let _ = running.join().unwrap();
+}
+
+/// BD6 (BB7): a passport that fails to write on every state change of a withdrawal still loses
+/// nothing: the child is stopped and witnessed as withdrawn, the run ends 3, and the failure is
+/// said once per failed write.
+#[test]
+fn a_withdrawal_survives_a_passport_that_keeps_failing_to_write() {
+    use ark_core::{enforce::NoLeaf, manifest::ProcessQuota, passport::EffectiveTier};
+
+    ark_supervisor::driver::keep_said();
+    let root = tempfile::tempdir().unwrap();
+    let mut refused_often = child(
+        "refused-often",
+        "exec sleep 30",
+        Vec::new(),
+        policy(0, 2_000),
+    );
+    refused_often.quota = Some(ProcessQuota {
+        memory_max_bytes: Some(32 << 20),
+        require_tier: Some(EffectiveTier::Enforced),
+        ..ProcessQuota::default()
+    });
+    let manifest = RuntimeManifest {
+        schema: 2,
+        processes: vec![refused_often],
+        ..RuntimeManifest::default()
+    };
+    let berth = berth_for(&manifest, root.path().into(), &["refused-often"]);
+    let (driver, _looks, started) = losing("refused-often", NoLeaf::LeftLeaf);
+    // Every passport carrying the withdrawal fails to write, up to ten times: the withdrawal,
+    // the stop, the death and the settle each try.
+    let (supervisor, _failed, refused) = supervisor_with_refusing_sink(
+        &manifest,
+        &berth,
+        Box::new(driver),
+        |passport| {
+            passport.processes.iter().any(|entry| {
+                entry
+                    .enforcement
+                    .as_ref()
+                    .is_some_and(|enforcement| enforcement.withdrawn.is_some())
+            })
+        },
+        9,
+        0,
+    );
+    let shutdown = supervisor.shutdown_flag();
+    let running = thread::spawn(move || supervisor.run());
+    let spool = reader(&berth, &manifest);
+    let summary = wait_until("the withdrawal witness", Duration::from_secs(20), || {
+        witnesses_of(&spool, "refused-often").into_iter().next()
+    });
+    let full = spool.read_witness(&summary.cid).unwrap();
+    assert!(
+        full.passport.processes[0]
+            .enforcement
+            .as_ref()
+            .is_some_and(|enforcement| enforcement.withdrawn.is_some()),
+        "the witness carries the withdrawal"
+    );
+    assert!(
+        matches!(full.exit, ExitClass::Signaled { .. }),
+        "{:?}",
+        full.exit
+    );
+    let pid = started.lock().unwrap().expect("started");
+    // SAFETY: signal 0 only checks existence; the supervisor reaped its own child.
+    assert_ne!(unsafe { libc::kill(pid as libc::pid_t, 0) }, 0, "stopped");
+    shutdown.store(true, Ordering::SeqCst);
+    let outcome = running
+        .join()
+        .unwrap()
+        .expect("the run survives the writes");
+    assert_eq!(outcome.exit_code, 3);
+    let failures = refused.load(Ordering::SeqCst) as usize;
+    assert!(
+        failures >= 2,
+        "the passport kept failing across state changes: {failures}"
+    );
+    let said = ark_supervisor::driver::said()
+        .iter()
+        .filter(|line| {
+            line.contains("refused-often") && line.contains("passport could not be written")
+        })
+        .count();
+    assert_eq!(said, failures, "one line per failed write");
+}
+
 /// BB9 (1): the two-second tick, driven by the supervisor through the bounding driver (not
 /// `recheck` called directly), lowers the tier the passport carries: the tier is read from the
 /// passport after the tick, not taken from the start. The failed re-apply is said.
@@ -2778,6 +3078,15 @@ fn the_supervisors_tick_lowers_the_passport_tier_through_the_bounding_driver() {
     };
     use ark_supervisor::enforce::{BerthLock, BoundingDriver, DirFs, Enclosure};
 
+    // BD6: the put-back is refused by a 0444 knob, which root writes anyway.
+    // SAFETY: geteuid takes nothing and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!(
+            "skipped: running as root, which writes a 0444 file, so this test cannot make the \
+             put-back fail"
+        );
+        return;
+    }
     ark_supervisor::driver::keep_said();
     let root = tempfile::tempdir().unwrap();
     // A fixture cgroup: this test process alone in it, delegated, offering the controllers.

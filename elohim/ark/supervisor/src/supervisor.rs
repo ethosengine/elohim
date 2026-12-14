@@ -1112,13 +1112,21 @@ impl Worker {
         // The passport says what is true NOW, and what is true now is that nothing is
         // running under this name — on every death path, including a deliberate stop, which
         // writes no witness at all.
-        self.update_passport(|entry| {
+        let mark_dead = |entry: &mut ProcessPassport| {
             entry.pid = None;
             entry.ready = false;
             if shed_now.is_some() {
                 entry.shed = shed_now;
             }
-        })?;
+        };
+        // BD6: the death of a child under a stop ark decided (a withdrawal or a shed) is
+        // witnessed even when this write fails: the held passport keeps the fact, the failure is
+        // said, and the next write carries it. Any other death keeps the write-ahead rule.
+        if self.stop_is_decided() {
+            self.update_passport_or_say(mark_dead);
+        } else {
+            self.update_passport(mark_dead)?;
+        }
         self.pending_death = Some(PendingDeath {
             pid,
             class,

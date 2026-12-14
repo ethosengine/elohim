@@ -6074,14 +6074,68 @@ mod tests {
             // The knob reads as written: the run ends.
             assert_eq!(driver.recheck(started.pid), None);
         }
+        // BD6: the tier the child holds after the looks, read from the driver's record (the
+        // start's record would read Enforced whatever the looks did).
+        assert_eq!(
+            lock(&driver.running)
+                .get(&started.pid)
+                .unwrap()
+                .enforcement
+                .tier,
+            EffectiveTier::Enforced,
+            "the tier after the looks"
+        );
         let _ = crate::reaper::reap_with_rusage(started.pid);
         fs::write(leaf.join("cgroup.procs"), "").unwrap();
         let _ = driver.settle(started.pid, ExitClass::Exited { code: 0 });
+    }
+
+    /// BD6: an unknown look between contested looks neither counts toward the run nor ends it:
+    /// three put-backs, an unknown look, a fourth put-back keep the tier; the fifth lowers it.
+    #[test]
+    fn an_unknown_look_between_contested_looks_neither_counts_nor_resets() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let started = driver
+            .start(&spec(Some(memory_and_pids())), &berth(data.path()))
+            .unwrap();
+        let leaf = leaf_of(&dir, data.path(), 0);
+        let knob = leaf.join("memory.max");
+        let contested = |driver: &BoundingDriver| {
+            fs::write(&knob, "max\n").unwrap();
+            driver.recheck(started.pid)
+        };
+        for _ in 0..3 {
+            assert_eq!(contested(&driver), None);
+        }
+        // An unknown look: the knob cannot be read for a reason other than "not found".
+        let written = fs::read_to_string(&knob).unwrap();
+        fs::remove_file(&knob).unwrap();
+        fs::create_dir(&knob).unwrap();
         assert_eq!(
-            started.enforcement.unwrap().tier,
-            EffectiveTier::Enforced,
-            "the fixture starts enforced"
+            driver.recheck(started.pid),
+            None,
+            "an unknown look lowers nothing"
         );
+        fs::remove_dir(&knob).unwrap();
+        fs::write(&knob, &written).unwrap();
+        // Counted as a put-back, this would be the fifth.
+        assert_eq!(contested(&driver), None, "the unknown look did not count");
+        assert_eq!(
+            lock(&driver.running)
+                .get(&started.pid)
+                .unwrap()
+                .enforcement
+                .tier,
+            EffectiveTier::Enforced
+        );
+        // Reset by it, this would be the second.
+        let lowered = contested(&driver).expect("the unknown look did not end the run");
+        assert_eq!(lowered.enforcement.tier, EffectiveTier::None);
+        let _ = crate::reaper::reap_with_rusage(started.pid);
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        let _ = driver.settle(started.pid, ExitClass::Exited { code: 0 });
     }
 
     /// BB8: a knob put back on five consecutive looks lowers its resource with its own reason;
