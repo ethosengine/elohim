@@ -1827,10 +1827,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-14 (still unwired; same topic, unlanded): BA, correcting the AZ line above where it was narrower than the code. The grace check compares whole child declarations: a child whose shutdown grace is above 600000 ms is refused unless it equals, field for field, the prior's child of that name, so besides a new or raised grace, lowering such a grace to a value still above the bound or changing that child's argv is refused too. "Before anything is written" means the store's files: the chain directory and its lock file are created by the lock taken before the check, as before. BA1: on a chain with no head, a saved base that cannot be read, parsed or validated is no prior for the headless check, so a base with ordinary graces is applied and storage boot repairs the file as before AZ1, while a grace above the bound is still refused with its cure (`an_unreadable_saved_base_does_not_stop_a_headless_apply_or_boot`, red then green). Not changed: a headless act's commit still refuses an unreadable saved base (since AY), so a boot with a changed seed on such a chain does not start (read in the code, not run). Not measured: a live device or node in either state.
-    evidence-fingerprint: sha256:45f3aae0b9a8a3ab
-    evidence-bytes: 14613
-    evidence-entries: 15
+      DELTA 2026-12-14 (still unwired; same topic, unlanded): BA3, correcting the BA line above where it said a headless act's commit still refuses an unreadable saved base and a boot with a changed seed on such a chain does not start. On a chain with no head, a saved base that cannot be read, parsed or validated is now no prior for every grace check (`grace_prior`, 47a2f02d4), so an act through an explicit base succeeds there and `boot_runtime_config` with a changed seed returns Ok; only a child whose grace is above 600000 ms is refused, with the grace refusal and its cure, not a parse error (test `an_unreadable_saved_base_does_not_stop_a_headless_act_or_a_seed_boot`, red then green). A store without an explicit base still refuses that file, which is its base, as before AY.
+    evidence-fingerprint: sha256:7f90c9fe450f73e0
+    evidence-bytes: 15394
+    evidence-entries: 16
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then
