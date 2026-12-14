@@ -21,15 +21,39 @@ export function readingLegs(hookText) {
   });
 }
 
-// Each `gate_step_reading <status> <leg> <outcome> …` call whose leg is a literal name, with its
-// 1-based line. The helper's own skipped fill passes "$reading_name" and is not a call site.
-export function readingCalls(hookText) {
+// Every `gate_step_reading` invocation in the hook text, wherever it stands on its line (after a
+// `[ … ] ||` guard, `true &&`, `;`, `if …; then`, …). Its leg must be a literal name: bare,
+// 'single' or "double" quoted. Three shapes are not call sites: a call with no arguments (the EXIT
+// fill and the string that installs it), the function definition, and the helper's own dynamic fill
+// `<status> "$reading_name" skipped` documented above the function. Anything else is `unparsed`.
+const READING_WORD = /(?:^|[\s;&|(){`])gate_step_reading(?=[\s;&|)}"'`]|$)/g;
+const LEG_TOKEN = /^(?:([a-z][a-z0-9-]*)|'([a-z][a-z0-9-]*)'|"([a-z][a-z0-9-]*)")(?=\s|$)/;
+
+export function scanReadingCalls(hookText) {
   const calls = [];
+  const unparsed = [];
   hookText.split('\n').forEach((line, index) => {
-    const match = /^\s*(?:\[[^\]]*\]\s*(?:\|\||&&)\s*)?gate_step_reading\s+\S+\s+([a-z][a-z0-9-]*)\s+(\S+)/.exec(line);
-    if (match) calls.push({ name: match[1], outcome: match[2], line: index + 1 });
+    if (/^\s*#/.test(line)) return;
+    for (const hit of line.matchAll(READING_WORD)) {
+      const rest = line.slice(hit.index + hit[0].length).trimStart();
+      if (rest === '' || /^(?:[;&|)}#]|\\$|["'`]\s*(?:$|[;&|)}]))/.test(rest)) continue;
+      const parts = /^(\S+)\s+(.*)$/.exec(rest);
+      const leg = parts ? LEG_TOKEN.exec(parts[2]) : null;
+      const outcome = leg ? /^\s*(\S+)/.exec(parts[2].slice(leg[0].length)) : null;
+      if (leg && outcome) {
+        calls.push({ name: leg[1] || leg[2] || leg[3], outcome: outcome[1], line: index + 1 });
+      } else if (!/^\S+\s+"\$reading_name"\s+skipped(?:\s|$)/.test(rest)) {
+        unparsed.push({ line: index + 1, text: line.trim() });
+      }
+    }
   });
-  return calls;
+  return { calls, unparsed };
+}
+
+// Each `gate_step_reading <status> <leg> <outcome> …` call whose leg is a literal name, with its
+// 1-based line.
+export function readingCalls(hookText) {
+  return scanReadingCalls(hookText).calls;
 }
 
 export function habitIds(habitsYaml) {
@@ -50,7 +74,10 @@ export function checkAlwaysRunLegs({ hookText, registry, habits }) {
   const table = readingLegs(hookText);
   if (!table) return { findings: ['the hook has no GATE_READING_LEGS table'], legs: [] };
   const rows = registry?.legs && typeof registry.legs === 'object' ? registry.legs : {};
-  const calls = readingCalls(hookText);
+  const { calls, unparsed } = scanReadingCalls(hookText);
+  for (const bad of unparsed) {
+    findings.push(`unparsed gate_step_reading invocation at line ${bad.line}: ${bad.text}`);
+  }
   const lines = hookText.split('\n');
   const tabled = new Map(table.map(leg => [leg.name, leg]));
 

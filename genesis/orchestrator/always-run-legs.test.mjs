@@ -10,6 +10,7 @@ import {
   loadRepository,
   readingCalls,
   readingLegs,
+  scanReadingCalls,
 } from './always-run-legs.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -160,4 +161,53 @@ test('reading calls take literal leg names only, including a call behind a test'
     { name: 'submodules', outcome: 'ran', line: 1 },
     { name: 'rust-style', outcome: '"$OUTCOME"', line: 3 },
   ]);
+});
+
+test('an invocation the scan cannot read to a literal leg is a finding, not a silent pass', () => {
+  const check = body => checkAlwaysRunLegs({
+    hookText: hook([['charlie']], body),
+    registry: { legs: { charlie: ALWAYS } },
+    habits: HABITS,
+  }).findings;
+  assert.deepEqual(check('gate_step_reading 0 charlie ran 1 a b'), []);
+  assert.deepEqual(check('gate_step_reading 0 "$reading_name" skipped 0 a b true\ngate_step_reading 0 charlie ran 1 a b'), []);
+  assert.deepEqual(check('gate_step_reading() {\n  gate_step_reading\n}\ngate_step_reading 0 charlie ran 1 a b'), []);
+  // quoted names parse to the literal leg, so a quoted leg the table lacks is named
+  const unlisted = checkAlwaysRunLegs({
+    hookText: hook([['charlie']], 'gate_step_reading 0 "delta" ran 1 a b\ngate_step_reading 0 charlie ran 1 a b'),
+    registry: { legs: { charlie: ALWAYS } },
+    habits: HABITS,
+  }).findings;
+  assert.equal(unlisted.length, 2);
+  assert.match(unlisted[0], /^delta \(line 3\)/);
+  assert.deepEqual(readingCalls("x && gate_step_reading 0 'echo' ran 1 a b").map(c => c.name), ['echo']);
+  // the same shapes written so the scan cannot read them
+  for (const bad of [
+    'gate_step_reading 0 "charlie$X" ran 1 a b',
+    'true && gate_step_reading 0 "$LEG" ran 1 a b',
+    'gate_step_reading 0 "$reading_name" ran 1 a b',
+    'gate_step_reading 0 charlie',
+  ]) {
+    const found = check(`gate_step_reading 0 charlie ran 1 a b\n${bad}`);
+    assert.equal(found.length, 1, bad);
+    assert.match(found[0], /^unparsed gate_step_reading invocation at line 4: /, bad);
+  }
+  // the escapes the outside read found: they are seen, not skipped
+  assert.deepEqual(check('true && gate_step_reading 0 charlie ran 1 a b'), []);
+  assert.deepEqual(check('if true; then gate_step_reading 0 "charlie" ran 1 a b; fi'), []);
+  assert.match(
+    checkAlwaysRunLegs({
+      hookText: hook([['alpha']], 'true && gate_step_reading 0 "charlie" ran 1 a b'),
+      registry: { legs: {} },
+      habits: HABITS,
+    }).findings.join('\n'),
+    /charlie \(line 3\)/,
+  );
+});
+
+test('the real hook has no unparsed gate_step_reading invocation', () => {
+  const { hookText } = loadRepository(ROOT);
+  assert.deepEqual(scanReadingCalls(hookText).unparsed, []);
+  assert.ok(scanReadingCalls(hookText).calls.length > 20);
+  assert.deepEqual(checkAlwaysRunLegs(loadRepository(ROOT)).findings, []);
 });
