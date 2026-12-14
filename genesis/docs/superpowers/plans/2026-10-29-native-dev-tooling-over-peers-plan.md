@@ -877,7 +877,7 @@ The steward asked on 2026-11-24 whether wall clock, already counted per CI stage
 
 State, 2026-12-02. The opt-in `GATE_READ_SELECT=shadow` replay on the historical `b8f60c283b..cecab9d08` landing returned the same six effective gates and exit 0. It named eprfs among 13 candidates for the change to `.claude/epr-meta/policies.yaml`. The historical eprfs workspace recipe includes the canon parity integration test that reads the registry. All five bridge manifests cover test code in `crates/seam-contracts/src/canon.rs`, while their recipes run tests in their own Cargo workspaces. The remaining candidates need a recipe check. The original missed eprfs test left dev red until `e14abce95`. Enforcing selection by declared reads still requires adversarial review and a steward ruling.
 
-- [ ] **CD-always-run — every leg that runs with no change test in front of it has a written reason, an owner and a retire-when, and a test fails for a leg with neither a key nor a reason** (serves push-gate-pays-once)
+- [x] **CD-always-run — every leg that runs with no change test in front of it has a written reason, an owner and a retire-when, and a test fails for a leg with neither a key nor a reason** (serves push-gate-pays-once)
 
 State: not built. The census lists the pre-push legs with no changed-path selector and the CI stages with no condition; the pattern exists for gates as `gate_reuse.withheld` in `genesis/agentic/pool-policy.json`.
 

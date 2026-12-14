@@ -5,7 +5,7 @@ status: draft
 date: 2026-12-13
 serves: [push-gate-pays-once]
 cites:
-  - "on-demand-source-and-shared-builds-plan | The parent plan whose station 3R this plan answers and whose cache protocol it follows. | sha256:e33ee32d53f3727c | path: genesis/docs/superpowers/plans/2026-12-06-on-demand-source-and-shared-builds-plan.md"
+  - "on-demand-source-and-shared-builds-plan | The parent plan whose station 3R this plan answers and whose cache protocol it follows. | sha256:29d07ab4abe954fb | path: genesis/docs/superpowers/plans/2026-12-06-on-demand-source-and-shared-builds-plan.md"
   - "verdict-is-an-attestation-on-an-artifact-design | A verdict is an attestation on an artifact | sha256:a462e54b6056be46 | path: genesis/docs/superpowers/specs/2026-11-24-verdict-is-an-attestation-on-an-artifact-design.md"
 ---
 

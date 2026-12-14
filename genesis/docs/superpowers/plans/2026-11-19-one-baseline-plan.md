@@ -124,7 +124,7 @@ held the attested brit, rakia and sophia gates; attested pins are now outside `g
 Reported: gate-evidence 96 of 96, orchestrator gate green on ethosengine. It touches
 `pool-policy.json gate_reuse`, a governance path, so its landing reuses no sibling verdict.
 
-- [ ] **Row-21 — the hand-over record lists a verdict by closure, with the commit it was minted at** (serves push-gate-pays-once)
+- [x] **Row-21 — the hand-over record lists a verdict by closure, with the commit it was minted at** (serves push-gate-pays-once)
 
 State: held with row 20. `handover-record.mjs` reads a build note at the pushed head only.
 

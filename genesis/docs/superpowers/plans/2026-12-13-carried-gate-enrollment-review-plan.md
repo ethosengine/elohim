@@ -5,7 +5,7 @@ status: draft
 date: 2026-12-13
 serves: [measure-runs-on-a-peer]
 cites:
-  - "on-demand-source-and-shared-builds-plan | The parent plan whose station 2R this plan answers and whose 2D delivery it precedes. | sha256:e33ee32d53f3727c | path: genesis/docs/superpowers/plans/2026-12-06-on-demand-source-and-shared-builds-plan.md"
+  - "on-demand-source-and-shared-builds-plan | The parent plan whose station 2R this plan answers and whose 2D delivery it precedes. | sha256:29d07ab4abe954fb | path: genesis/docs/superpowers/plans/2026-12-06-on-demand-source-and-shared-builds-plan.md"
 ---
 
 # Carried gate enrollment: orchestrator
