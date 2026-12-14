@@ -82,6 +82,22 @@ pub struct Settled {
     pub class: ExitClass,
     /// What the child's leaf counted over its life, when anything was counted.
     pub breach: Option<Breach>,
+    /// BC4: how the child's leaf ended.
+    pub leaf: LeafEnd,
+}
+
+/// BC4: how a dead child's leaf ended, once the driver settled it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LeafEnd {
+    /// The child had no leaf: its stop reached its pid and its process group only, so a
+    /// descendant that left the group may outlive it.
+    #[default]
+    NoLeaf,
+    /// Whatever remained in the leaf was killed with the leaf's own `cgroup.kill` (never a walk of
+    /// pids), and the leaf was removed: nothing the child started runs on.
+    Emptied,
+    /// The leaf could not be removed: something may still run in it.
+    Left,
 }
 
 /// What one periodic look at a running child's bound changed: the enforcement is lower than it
@@ -145,6 +161,7 @@ pub trait Driver: Send + Sync {
         Settled {
             class,
             breach: None,
+            leaf: LeafEnd::NoLeaf,
         }
     }
 

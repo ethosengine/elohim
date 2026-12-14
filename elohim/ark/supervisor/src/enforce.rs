@@ -274,7 +274,9 @@ use elohim_device_runtime::flock::Flock;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    driver::{require_tier, say, Driver, DriverError, Fingerprint, Recheck, Settled, Started},
+    driver::{
+        require_tier, say, Driver, DriverError, Fingerprint, LeafEnd, Recheck, Settled, Started,
+    },
     native::{launch, NativeDriver},
 };
 
@@ -2496,12 +2498,14 @@ impl Driver for BoundingDriver {
             return Settled {
                 class,
                 breach: None,
+                leaf: LeafEnd::NoLeaf,
             };
         };
         let Some(leaf) = record.leaf else {
             return Settled {
                 class,
                 breach: None,
+                leaf: LeafEnd::NoLeaf,
             };
         };
         // The filesystem handle only: draining a leaf never holds the enclosure lock.
@@ -2571,13 +2575,20 @@ impl Driver for BoundingDriver {
                 record.name
             );
         }
-        if !remove_leaf(&*fs, &leaf) {
+        let leaf = if remove_leaf(&*fs, &leaf) {
+            LeafEnd::Emptied
+        } else {
             eprintln!(
                 "ark: the leaf of {} was not removed: something still runs in it",
                 record.name
             );
+            LeafEnd::Left
+        };
+        Settled {
+            class,
+            breach,
+            leaf,
         }
-        Settled { class, breach }
     }
 }
 

@@ -44,7 +44,7 @@ use ark_core::{
     rea::ReaProjectionError,
     shed::{
         band_of, keep_shedding, shed_plan, Band, BandHold, HeldReading, Pressure, ShedBands,
-        ShedCandidate, ShedRecord,
+        ShedCandidate, ShedLeaf, ShedRecord,
     },
     BoundedBy, Clock, DeathRecord, DeathTally, DeathWitness, ExitClass, GiveUpReason, Incident,
     IncidentClose, Intent, IntentAction, Passport, ProcessPassport, ProcessSample, RestartContext,
@@ -54,7 +54,7 @@ use ark_core::{
 use elohim_epr_rea::model::atom_cid;
 
 use crate::{
-    driver::{say, Driver, DriverError},
+    driver::{say, Driver, DriverError, LeafEnd},
     pipes::{spawn_line_reader, StreamTap},
     reaper::{
         become_subreaper, proc_status_sample, reap_with_rusage, wait_nowait, ReapError, WaitEvent,
@@ -107,6 +107,8 @@ struct ShedSlot {
     request: Option<ShedRequest>,
     /// The child took a request: it is being shed or was shed, and is never planned again.
     taken: bool,
+    /// BC5: how the leaf of the child's last death ended, set with `running` cleared.
+    leaf_end: Option<LeafEnd>,
 }
 
 /// A shed posted for one pid; a request for any other pid is stale and dropped.
@@ -1017,6 +1019,12 @@ impl Worker {
         // the leaf saw and may promote a kill for the bound to its own class.
         let settled = self.driver.settle(pid, class);
         let class = settled.class;
+        let leaf_end = settled.leaf;
+        // BC4: a shed child's record says what became of its leaf.
+        if let Some(record) = self.shed_record.as_mut() {
+            record.leaf = Some(shed_leaf(leaf_end));
+        }
+        let shed_now = self.shed_record;
         if let Some(killed) = settled
             .breach
             .as_ref()
@@ -1065,6 +1073,7 @@ impl Worker {
             .get_mut(&self.spec.name)
         {
             slot.running = None;
+            slot.leaf_end = Some(leaf_end);
             // A request for the pid that just died is stale: that death is judged as a death.
             slot.request = None;
         }
@@ -1074,6 +1083,9 @@ impl Worker {
         self.update_passport(|entry| {
             entry.pid = None;
             entry.ready = false;
+            if shed_now.is_some() {
+                entry.shed = shed_now;
+            }
         })?;
         self.pending_death = Some(PendingDeath {
             pid,
@@ -1815,6 +1827,7 @@ impl PressureStep {
                 limit_bytes,
                 holder,
                 at_epoch_ms: self.clock.now_epoch_ms(),
+                leaf: None,
             };
             if let Some(slot) = self
                 .board
@@ -1831,28 +1844,76 @@ impl PressureStep {
                 "ark: shedding {} (rung {}) at {band:?}, held on readings of {figures} bytes committed, limit held by {holder:?}",
                 next.name, next.rung
             ));
-            self.wait_for_death(&next.name, next.pid);
+            // BC5: only a death seen (and an empty leaf) lets the re-measure count as the next
+            // reading; otherwise nothing more is shed this tick.
+            if !self.wait_for_death(&next.name, next.pid) {
+                self.end_tick_unseen(&next.name, next.pid);
+                return;
+            }
             shed_this_tick += 1;
         }
     }
 
-    /// Waits until the child no longer runs `pid`, for at most its grace plus a second.
-    fn wait_for_death(&self, name: &str, pid: u32) {
+    /// BC5: whether the child was seen to stop running `pid`, with its leaf emptied (or no leaf at
+    /// all), within its grace plus a second. The death check settles the leaf before it clears
+    /// `running`, so a cleared `running` carries how the leaf ended.
+    fn wait_for_death(&self, name: &str, pid: u32) -> bool {
         let grace = self.graces.get(name).copied().unwrap_or(0);
         let deadline = deadline_after(Duration::from_millis(grace.saturating_add(1_000)));
         while Instant::now() < deadline && !self.stopping() {
-            let still = self
-                .board
-                .lock()
-                .expect("shed board lock")
-                .get(name)
-                .and_then(|slot| slot.running.as_ref().map(|running| running.pid))
-                == Some(pid);
-            if !still {
-                return;
+            {
+                let board = self.board.lock().expect("shed board lock");
+                let Some(slot) = board.get(name) else {
+                    return false;
+                };
+                if slot.running.as_ref().map(|running| running.pid) != Some(pid) {
+                    return slot.leaf_end != Some(LeafEnd::Left);
+                }
             }
             thread::sleep(SLEEP_TICK);
         }
+        false
+    }
+
+    /// BC5: the death (or the empty leaf) was not seen in time. A request the child never took
+    /// is withdrawn, so no request outlives the tick that posted it; one line says which.
+    fn end_tick_unseen(&self, name: &str, pid: u32) {
+        let withdrawn = {
+            let mut board = self.board.lock().expect("shed board lock");
+            board.get_mut(name).is_some_and(|slot| {
+                let posted = slot
+                    .request
+                    .as_ref()
+                    .is_some_and(|request| request.pid == pid);
+                if posted {
+                    slot.request = None;
+                }
+                posted
+            })
+        };
+        if self.stopping() {
+            return;
+        }
+        if withdrawn {
+            say(&format!(
+                "ark: withdrew the shed asked of {name} (pid {pid}): its thread did not take it \
+                 within its grace and a second; nothing more is shed this tick"
+            ));
+        } else {
+            say(&format!(
+                "ark: {name} (pid {pid}) was not seen to die with its leaf empty within its grace \
+                 and a second; nothing more is shed this tick"
+            ));
+        }
+    }
+}
+
+/// BC4: the record's word for how a shed child's leaf ended.
+fn shed_leaf(end: LeafEnd) -> ShedLeaf {
+    match end {
+        LeafEnd::NoLeaf => ShedLeaf::Absent,
+        LeafEnd::Emptied => ShedLeaf::Emptied,
+        LeafEnd::Left => ShedLeaf::Left,
     }
 }
 

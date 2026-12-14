@@ -1664,6 +1664,8 @@ struct PressureDriver {
     live: std::sync::Arc<std::sync::Mutex<BTreeMap<u32, String>>>,
     /// Readings to give first, one per call (`None`: unknown); then the weights of live children.
     script: std::sync::Mutex<std::collections::VecDeque<Option<u64>>>,
+    /// By name: how long settling a death takes, and how its leaf ends (default: at once, no leaf).
+    settle_as: BTreeMap<&'static str, (u64, ark_supervisor::driver::LeafEnd)>,
 }
 
 impl Driver for PressureDriver {
@@ -1689,8 +1691,13 @@ impl Driver for PressureDriver {
     }
 
     fn settle(&self, pid: u32, class: ExitClass) -> ark_supervisor::driver::Settled {
-        self.live.lock().unwrap().remove(&pid);
-        NativeDriver.settle(pid, class)
+        let name = self.live.lock().unwrap().remove(&pid);
+        let mut settled = NativeDriver.settle(pid, class);
+        if let Some((delay_ms, leaf)) = name.and_then(|name| self.settle_as.get(name.as_str())) {
+            thread::sleep(Duration::from_millis(*delay_ms));
+            settled.leaf = *leaf;
+        }
+        settled
     }
 
     fn memory_pressure(&self) -> ark_core::shed::Pressure {
@@ -1764,6 +1771,17 @@ fn shed_run_scripted(
     limit: Option<u64>,
     script: &[Option<u64>],
 ) -> ShedRun {
+    shed_run_with(manifest, weights, limit, script, BTreeMap::new())
+}
+
+/// As [`shed_run_scripted`], with how each named child's death settles.
+fn shed_run_with(
+    manifest: RuntimeManifest,
+    weights: [u64; 4],
+    limit: Option<u64>,
+    script: &[Option<u64>],
+    settle_as: BTreeMap<&'static str, (u64, ark_supervisor::driver::LeafEnd)>,
+) -> ShedRun {
     let root = tempfile::tempdir().unwrap();
     let berth = berth_for(&manifest, root.path().into(), &SHED_FAMILY);
     let driver = PressureDriver {
@@ -1771,6 +1789,7 @@ fn shed_run_scripted(
         limit,
         live: Default::default(),
         script: std::sync::Mutex::new(script.iter().copied().collect()),
+        settle_as,
     };
     let supervisor = supervisor_with_driver(&manifest, &berth, Box::new(driver));
     let shutdown = supervisor.shutdown_flag();
@@ -2104,6 +2123,63 @@ fn a_run_whose_only_permanent_child_is_shed_stays_up_until_asked_to_stop() {
     assert_eq!(outcome.exit_code, 0);
 }
 
+/// Hard on both rungs, with `hog-a`'s death settling as given; returns hog-a's and hog-b's
+/// shed records, once hog-b's is witnessed.
+fn shed_two_with_hog_a_settling(
+    delay_ms: u64,
+    leaf: ark_supervisor::driver::LeafEnd,
+) -> (ark_core::shed::ShedRecord, ark_core::shed::ShedRecord) {
+    // A grace of 300 ms: hog-a's wait is bounded at 1.3 s.
+    let run = shed_run_with(
+        shed_manifest("exec sleep 60", 300),
+        [60, 5, 5, 40],
+        Some(100),
+        &[],
+        BTreeMap::from([("hog-a", (delay_ms, leaf))]),
+    );
+    let a = shed_witness(&run, "hog-a").shed.expect("hog-a's record");
+    let b = shed_witness(&run, "hog-b").shed.expect("hog-b's record");
+    run.stop();
+    (a, b)
+}
+
+/// BC5: a shed child whose death outlasts the wait (its grace and a second) ends the tick: nothing
+/// more is shed in it, one line says why, and the next rung waits for the next tick. BC4: a child
+/// with no leaf says so on its record.
+#[test]
+fn a_shed_whose_death_outlasts_its_wait_sheds_nothing_more_that_tick() {
+    use ark_supervisor::driver::LeafEnd;
+    ark_supervisor::driver::keep_said();
+    let (a, b) = shed_two_with_hog_a_settling(2_000, LeafEnd::NoLeaf);
+    assert!(
+        b.at_epoch_ms >= a.at_epoch_ms + 2_500,
+        "hog-b was shed {} ms after hog-a, inside hog-a's tick",
+        b.at_epoch_ms - a.at_epoch_ms
+    );
+    assert_eq!(a.leaf, Some(ark_core::shed::ShedLeaf::Absent));
+    let said = ark_supervisor::driver::said();
+    assert!(
+        said.iter().any(|line| line.contains("hog-a")
+            && line.contains("was not seen to die")
+            && line.contains("nothing more is shed this tick")),
+        "{said:?}"
+    );
+}
+
+/// BC4/BC5: a shed child whose leaf could not be emptied says so on its record, and ends the tick
+/// as an unseen death does.
+#[test]
+fn a_shed_whose_leaf_is_left_says_so_and_sheds_nothing_more_that_tick() {
+    use ark_supervisor::driver::LeafEnd;
+    let (a, b) = shed_two_with_hog_a_settling(0, LeafEnd::Left);
+    assert_eq!(a.leaf, Some(ark_core::shed::ShedLeaf::Left));
+    assert!(
+        b.at_epoch_ms >= a.at_epoch_ms + 1_500,
+        "hog-b was shed {} ms after hog-a, inside hog-a's tick",
+        b.at_epoch_ms - a.at_epoch_ms
+    );
+}
+
 /// A spool whose passport write fails once, the first time a passport matching `trigger` is
 /// written: a passport that cannot be written at that moment.
 struct FlakySink {
@@ -2243,6 +2319,7 @@ fn a_shed_survives_a_passport_that_cannot_be_written_at_that_moment() {
         limit: Some(100),
         live: Default::default(),
         script: Default::default(),
+        settle_as: Default::default(),
     };
     let (supervisor, failed) =
         supervisor_with_flaky_sink(&manifest, &berth, Box::new(driver), |passport| {

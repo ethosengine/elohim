@@ -1052,7 +1052,12 @@ decisionPoints:
     signals only a pid it spawned and has not reaped. A shed leaves the run's exit code as it would have been.
     BC2 - a shed child whose restart policy is permanent holds the run open (its thread waits) until ark's stop
     is asked, then the run ends by the ordinary shutdown with its ordinary exit code; a shed child that is not
-    permanent ends its thread at once.
+    permanent ends its thread at once. BC5 - the next rung is planned in the same tick only once the shed
+    child's death was seen and its leaf ended empty (or it had none) within its grace and a second; otherwise
+    the tick ends with one line and a request its thread never took is withdrawn, so no request outlives the tick
+    that posted it. BC4 - a child with a leaf is stopped whole: at its death the driver kills what remains with
+    the leaf's own cgroup.kill (never a walk of pids) and removes the leaf before the death is visible to the
+    pressure step; the record says Emptied, Left or Absent.
   concernIds:
   - id: C1
     status: n-a
@@ -1071,6 +1076,12 @@ decisionPoints:
     testName: a_run_whose_only_permanent_child_is_shed_stays_up_until_asked_to_stop
     kind: integration
   - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_shed_whose_death_outlasts_its_wait_sheds_nothing_more_that_tick
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_shed_whose_leaf_is_left_says_so_and_sheds_nothing_more_that_tick
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: protected_and_unlisted_children_survive_hard_pressure
     kind: integration
   - path: elohim/ark/supervisor/tests/supervise_death.rs
@@ -1079,3 +1090,6 @@ decisionPoints:
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: an_unknown_governing_memory_limit_sheds_no_child
     kind: integration
+  gapNote: Recorded, not built. A shed child with no leaf (the native driver, or a child that declares no bound)
+    is stopped by signals to its pid and its process group only, so a descendant that left the group may outlive
+    it; its record says leaf absent.

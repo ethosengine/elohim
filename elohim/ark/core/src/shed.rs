@@ -370,6 +370,23 @@ pub fn keep_shedding(band: Band, shed_this_tick: usize) -> bool {
     shed_this_tick < SHEDS_PER_TICK && band.rank() >= Band::High.rank()
 }
 
+/// BC4: what became of a shed child's leaf, on its record.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ShedLeaf {
+    /// Its leaf was killed whole (the leaf's own kill, never a walk of pids) and removed before the
+    /// pressure step measured again: nothing it started runs on.
+    Emptied,
+    /// Its leaf could not be removed: something may still run in it.
+    Left,
+    /// It had no leaf. Its stop reached its pid and its process group only, so a descendant that
+    /// left the group may outlive it.
+    Absent,
+    /// A kind a newer writer recorded.
+    #[serde(other)]
+    Unknown,
+}
+
 /// That a child was shed, and on what reading. Kinds and figures only, never a path.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -386,6 +403,9 @@ pub struct ShedRecord {
     pub holder: LimitHolder,
     /// When the shed was asked, wall clock.
     pub at_epoch_ms: u64,
+    /// BC4: what became of its leaf, once its death was seen; absent on a record taken before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaf: Option<ShedLeaf>,
 }
 
 #[cfg(test)]
@@ -694,6 +714,7 @@ mod tests {
             limit_bytes: 512 * MIB,
             holder: LimitHolder::ServiceManager,
             at_epoch_ms: 1_700_000_000_000,
+            leaf: None,
         };
         let json = serde_json::to_string(&record).unwrap();
         assert!(!json.contains('/'), "{json}");

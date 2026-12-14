@@ -395,6 +395,7 @@ mod tests {
             limit_bytes: 512 << 20,
             holder: crate::shed::LimitHolder::ServiceManager,
             at_epoch_ms: 1_500,
+            leaf: None,
         });
         shed.passport.processes[0].shed = shed.shed;
         let decoded: DeathWitness =
