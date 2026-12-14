@@ -552,6 +552,11 @@ safe; `intend.rs` `land` shows otherwise.
 
 ## 13. For the steward's word
 
+**Ruled 2026-12-14** by the steward (human:matthew), answering in session ebb99316, and recorded as
+ruling notes on this document: trust profile, "Accept, inform only (Recommended)"; records made
+before the landing, "Backfill once (Recommended)"; the policy key, "Add the key (Recommended)".
+The items below are what was asked.
+
 - **The trust profile.** A record binds when an admitted sibling device of this steward signs that
   it serves this repository's store. That is trustful, not trustless. An admitted device that lies
   or is mistaken binds what it signs until its admission is revoked, and revocation takes effect at
