@@ -359,16 +359,37 @@ RUN sed -i \
     epr-rea/Cargo.toml
 
 # elohim-placement-core inherits the same [workspace.dependencies] forms as ark-core (versions =
-# elohim/Cargo.toml); its seam-contracts path needs one fewer `../` in the flattened layout.
+# elohim/Cargo.toml); its seam-contracts and elohim-host-contract paths need one fewer `../` in the
+# flattened layout (/app/placement/core → /app/crates/*, never /crates/*).
 RUN sed -i \
     -e 's|path = "../../../crates/seam-contracts"|path = "../../crates/seam-contracts"|' \
+    -e 's|path = "../../../crates/elohim-host-contract"|path = "../../crates/elohim-host-contract"|' \
     -e 's|serde = { workspace = true }|serde = { version = "1.0", features = ["derive"] }|' \
     -e 's|serde_json = { workspace = true }|serde_json = "1.0"|' \
     -e 's|serde_ipld_dagcbor = { workspace = true }|serde_ipld_dagcbor = "0.6"|' \
     -e 's|cid = { workspace = true }|cid = { version = "0.11", features = ["serde-codec"] }|' \
     -e 's|thiserror = { workspace = true }|thiserror = "2.0"|' \
     -e 's|sha2 = { workspace = true }|sha2 = "0.10"|' \
-    placement/core/Cargo.toml
+    placement/core/Cargo.toml && \
+    if grep -n 'path = "../../../' placement/core/Cargo.toml | grep -v '^[0-9]*:#'; then \
+      echo "elohim-placement-core still names a path above /app (lines above); add a rewrite to this RUN" >&2; exit 1; \
+    fi
+
+# elohim-host-contract (host-compatibility, station measure-runs-on-a-peer/P1, 2026-12-13): the
+# pure admission placement-core's compatibility stage calls, so storage resolves it through
+# placement-core. Same shape as elohim-blob-store above: it rides the wholesale `COPY crates`,
+# declares its own `[workspace]` and every package field literally, so only its epr path is
+# re-rooted (../../elohim/epr → /app/epr) and its `registry = "elohim"` key dropped (the registry
+# is configured only in the repo's .cargo/config.toml). Without this the resolve aborts:
+# "failed to read /elohim/epr/Cargo.toml".
+RUN sed -i \
+    -e 's|path = "../../elohim/epr"|path = "../../epr"|' \
+    -e 's|, registry = "elohim"||' \
+    crates/elohim-host-contract/Cargo.toml && \
+    grep -q 'path = "../../epr"' crates/elohim-host-contract/Cargo.toml && \
+    if grep -n 'elohim/' crates/elohim-host-contract/Cargo.toml | grep -v '^[0-9]*:#' | grep 'path = '; then \
+      echo "elohim-host-contract still names an in-repo path (lines above); add a rewrite to this RUN" >&2; exit 1; \
+    fi
 
 # eprfs-core + eprfs-serve inherit from elohim/eprfs/Cargo.toml's [workspace.package] and
 # [workspace.dependencies] — inline them. Their `registry = "elohim"` keys name the publish
