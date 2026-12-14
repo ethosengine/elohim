@@ -363,8 +363,8 @@
           "cargo-build-doorway"
         ],
         "run": {
-          "kind": "just",
-          "recipe": "gate",
+          "kind": "root-just",
+          "recipe": "_gate-doorway",
           "cargo": {
             "workspace": "doorway/doorway-service",
             "profile": "dev",
