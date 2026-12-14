@@ -1827,10 +1827,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-14 (BE7 review, local, still unwired). On a device without a head, replay keeps the exact saved bytes of an unfamiliar memory measure. Preview and apply refuse a new base that would lose the value. Both regressions reproduced before the fix and all 346 device-runtime library tests passed after it.
-    evidence-fingerprint: sha256:f5898dab78aa00cb
-    evidence-bytes: 25546
-    evidence-entries: 23
+      DELTA 2026-12-14 (BD2 review, local, still unwired). If the leaf ledger fails again midway through recovery, Ark keeps the failed and untried paths and retries them on the next successful append. The interrupted retry lost its last path before the fix. All 126 supervisor library tests passed after it.
+    evidence-fingerprint: sha256:0bd3b00edf24cf43
+    evidence-bytes: 25850
+    evidence-entries: 24
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then

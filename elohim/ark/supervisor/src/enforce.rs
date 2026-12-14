@@ -1238,24 +1238,24 @@ impl Enclosure {
                 unledgered.push(leaf);
             }
             Ok(()) if !unledgered.is_empty() => {
-                let pending = std::mem::take(&mut *unledgered);
-                let count = pending.len();
+                let count = unledgered.len();
                 let mut recorded = 0_usize;
-                for (n, missed) in pending.into_iter().enumerate() {
-                    if let Err(error) = ledger.append(&missed) {
+                for missed in unledgered.iter() {
+                    if let Err(error) = ledger.append(missed) {
                         // Written once already in this call: a failure now is a new change, said
                         // with what is still not recorded.
-                        unledgered.push(missed);
                         say(&format!(
                             "ark: the berth's leaf ledger could not be written ({error}) while \
                              recording the leaves it had missed; {} of {count} remain not \
                              recorded",
-                            count - n
+                            count - recorded
                         ));
                         break;
                     }
                     recorded += 1;
                 }
+                // Keep the failed entry and every entry we have yet to try.
+                unledgered.drain(..recorded);
                 if recorded == count {
                     say(&format!(
                         "ark: the berth's leaf ledger can be written again; the {count} leaf(s) \
@@ -5986,6 +5986,32 @@ mod tests {
         assert!(crate::driver::said_here()
             .iter()
             .any(|line| { line.contains("its ledger does not list it; it is left") }));
+    }
+
+    #[test]
+    fn an_interrupted_ledger_retry_keeps_the_unattempted_leaves() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let enclosure = Enclosure::establish(
+            Box::new(DirFs::fixture(dir.path().to_path_buf())),
+            std::process::id(),
+            &berth(data.path()),
+            berth_lock(data.path()),
+        );
+        assert_eq!(enclosure.not_delegated(), None);
+        let first = dir.path().join("first");
+        let last = dir.path().join("last");
+        // An unencodable line forces a failure midway through retry, even as root.
+        let broken = dir.path().join("broken\nline");
+        lock(&enclosure.unledgered).extend([first.clone(), broken.clone(), last.clone()]);
+        enclosure.ledger_before_mkdir("new");
+        assert_eq!(*lock(&enclosure.unledgered), [broken, last.clone()]);
+        lock(&enclosure.unledgered)[0] = dir.path().join("repaired");
+        enclosure.ledger_before_mkdir("next");
+        assert!(lock(&enclosure.unledgered).is_empty());
+        let listed = Ledger::of(data.path()).read().unwrap();
+        assert_eq!(listed.iter().filter(|p| **p == first).count(), 1);
+        assert!(listed.contains(&last));
     }
 
     /// BD1, BD2: the unwritable-ledger line names the leaf that was not recorded and says what a
