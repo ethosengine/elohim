@@ -210,9 +210,12 @@
 //! Every leaf ark makes is first written to the berth's private ledger
 //! (`<data_root>/ark/enclosure/leaves`, beside the lock: 0600, owned by this user, never
 //! followed through a symlink). A ledger that cannot be written does not refuse the leaf: the
-//! child is bounded at its tier, and ark says once that if it dies its leaves will be reported and
-//! left, never removed. Past 64 lines an append compacts the ledger to the leaves that still
-//! exist. The ledger is opened relative to the enclosure directory the lock
+//! child is bounded at its tier and the leaf is kept as not recorded. Ark says so once when
+//! recording starts to fail, naming the leaf: if it dies, a later ark started in this same cgroup
+//! clears that leaf as usual (leaves in the current scope need no ledger), and one started in
+//! another cgroup cannot prove it this berth's and reports and leaves it. The next append that
+//! works records every leaf that was missed, with one line. Past 64 lines an append compacts the
+//! ledger, dropping only the leaves found missing. The ledger is opened relative to the enclosure directory the lock
 //! was taken in, held open for the lock's life, and that directory must be 0700. When ark starts
 //! in a different cgroup from the dead ark's (told by device and inode, never by string), it kills
 //! and removes the dead ark's leaves in that old scope only when the lock, the enclosure path still
@@ -532,8 +535,9 @@ pub struct Enclosure {
     ledger_dropped: u32,
     /// The berth's private ledger of the leaves it makes; `None` without the berth's lock.
     ledger: Option<Ledger>,
-    /// Whether this ark has said its ledger could not be written: said once per incarnation.
-    ledger_unwritable_said: std::sync::atomic::AtomicBool,
+    /// The leaves this incarnation could not write to its ledger, oldest first. Non-empty while
+    /// the ledger is failing; recorded (and emptied) by the next append that succeeds.
+    unledgered: std::sync::Mutex<Vec<PathBuf>>,
     /// The uid an old scope and its leaves must be owned by before ark touches them.
     owner_uid: u32,
     // Held for the enclosure's life: no second ark of this berth establishes beside it.
@@ -673,14 +677,15 @@ impl Ledger {
         file.write_all(format!("{line}\n").as_bytes())?;
         file.sync_data()?;
         drop(file);
-        // Bounded growth: past the stated count, keep only the leaves that still exist and the
-        // one just written (made after this line). A compaction that fails leaves the appended
-        // ledger as it is.
+        // Bounded growth: past the stated count, drop only the entries whose leaf is not found;
+        // the one just written (made after this line) always stays. A stat that fails for any
+        // other reason keeps its entry: the leaf may still exist. A compaction that fails leaves
+        // the appended ledger as it is.
         let listed = self.read()?;
         if listed.len() > Self::COMPACT_AT {
             let kept: Vec<PathBuf> = listed
                 .into_iter()
-                .filter(|entry| entry == leaf || fs::symlink_metadata(entry).is_ok())
+                .filter(|entry| entry == leaf || !not_found(entry))
                 .collect();
             let _ = self.rewrite(&kept);
         }
@@ -741,6 +746,12 @@ impl Ledger {
         }
         self.dir.sync_all()
     }
+}
+
+/// Whether `path` is known not to exist: its stat failed as not-found. Any other failure is not
+/// knowledge that it is gone.
+fn not_found(path: &Path) -> bool {
+    matches!(fs::symlink_metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound)
 }
 
 impl BerthLock {
@@ -939,7 +950,7 @@ impl Enclosure {
             unlisted_left: 0,
             ledger_dropped: 0,
             ledger: None,
-            ledger_unwritable_said: std::sync::atomic::AtomicBool::new(false),
+            unledgered: std::sync::Mutex::new(Vec::new()),
             // SAFETY: geteuid has no preconditions.
             owner_uid: unsafe { libc::geteuid() },
             _lock: None,
@@ -981,7 +992,7 @@ impl Enclosure {
             stale_removed: 0,
             unlisted_left: 0,
             ledger_dropped: 0,
-            ledger_unwritable_said: std::sync::atomic::AtomicBool::new(false),
+            unledgered: std::sync::Mutex::new(Vec::new()),
             // The ledger lives in the directory the lock was taken in, held open: never resolved
             // by its path again.
             ledger: if proven {
@@ -1183,24 +1194,61 @@ impl Enclosure {
     }
 
     /// Write a leaf into the berth's ledger before it is made (write-ahead): a leaf ark made is
-    /// a leaf the ledger lists, so a later ark of this berth can prove it is this berth's. A
-    /// filesystem that cannot say where it is ledgers nothing; a ledger that cannot be written
-    /// refuses the leaf.
+    /// a leaf the ledger lists, so a later ark of this berth started in another cgroup can prove
+    /// it is this berth's. A filesystem that cannot say where it is ledgers nothing. A ledger that
+    /// cannot be written never refuses the leaf: the leaf is still made and bound, and it is kept
+    /// as not recorded. One line on each change: when recording first fails (naming the leaf),
+    /// and when an append works again, which then records every leaf this incarnation could not
+    /// and says how many.
     fn ledger_before_mkdir(&self, name: &str) {
         let (Some(ledger), Some(root)) = (&self.ledger, self.fs.root()) else {
             return;
         };
-        if let Err(error) = ledger.append(&root.join(name)) {
-            if !self
-                .ledger_unwritable_said
-                .swap(true, std::sync::atomic::Ordering::SeqCst)
-            {
-                say(&format!(
-                    "ark: the berth's leaf ledger could not be written ({error}); leaves are still \
-                     made and bound, but if this ark dies the next one can prove none of them this \
-                     berth's: they will be reported and left, never removed"
-                ));
+        let leaf = root.join(name);
+        let mut unledgered = self
+            .unledgered
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match ledger.append(&leaf) {
+            Err(error) => {
+                if unledgered.is_empty() {
+                    say(&format!(
+                        "ark: the berth's leaf ledger could not be written ({error}); {} is made \
+                         and bound but not recorded. If this ark dies, a later ark started in this \
+                         same cgroup clears it as usual; one started in another cgroup cannot prove \
+                         it this berth's, and reports and leaves it",
+                        leaf.display()
+                    ));
+                }
+                unledgered.push(leaf);
             }
+            Ok(()) if !unledgered.is_empty() => {
+                let pending = std::mem::take(&mut *unledgered);
+                let count = pending.len();
+                let mut recorded = 0_usize;
+                for (n, missed) in pending.into_iter().enumerate() {
+                    if let Err(error) = ledger.append(&missed) {
+                        // Written once already in this call: a failure now is a new change, said
+                        // with what is still not recorded.
+                        unledgered.push(missed);
+                        say(&format!(
+                            "ark: the berth's leaf ledger could not be written ({error}) while \
+                             recording the leaves it had missed; {} of {count} remain not \
+                             recorded",
+                            count - n
+                        ));
+                        break;
+                    }
+                    recorded += 1;
+                }
+                if recorded == count {
+                    say(&format!(
+                        "ark: the berth's leaf ledger can be written again; the {count} leaf(s) \
+                         this ark could not record are now recorded"
+                    ));
+                }
+            }
+            Ok(()) => {}
         }
     }
 
@@ -1283,8 +1331,9 @@ impl Enclosure {
                 continue;
             }
             if dev_ino(scope) == Some(current_scope) {
-                // The current scope's leaves were judged above; one still there stays listed.
-                if fs::symlink_metadata(&entry).is_ok() {
+                // The current scope's leaves were judged above; one not found is dropped, and any
+                // other (still there, or its stat failed otherwise) stays listed.
+                if !not_found(&entry) {
                     kept.push(entry);
                 }
                 continue;
@@ -5475,7 +5524,7 @@ mod tests {
             .filter(|line| line.contains("leaf ledger could not be written"))
             .collect();
         assert_eq!(said.len(), 1, "{said:?}");
-        assert!(said[0].contains("reported and left"), "{}", said[0]);
+        assert!(said[0].contains("reports and leaves"), "{}", said[0]);
         for pid in pids {
             let _ = crate::reaper::reap_with_rusage(pid);
         }
@@ -5497,6 +5546,70 @@ mod tests {
         assert!(crate::driver::said_here()
             .iter()
             .any(|line| { line.contains("its ledger does not list it; it is left") }));
+    }
+
+    /// BD1, BD2: the unwritable-ledger line names the leaf that was not recorded and says what a
+    /// later ark does with it (one started in this same cgroup clears it as usual; one started
+    /// elsewhere reports and leaves it). Once the ledger can be written again, the leaves this
+    /// ark could not record are recorded, and that is said once.
+    #[test]
+    fn an_unrecorded_leaf_is_named_and_recorded_once_the_ledger_can_be_written_again() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let lock = berth_lock(data.path());
+        // A directory where the ledger file should be: refused for any uid, and a rewrite by
+        // rename cannot replace it either.
+        let ledger = data.path().join("ark/enclosure/leaves");
+        fs::create_dir(&ledger).unwrap();
+        let enclosure = Enclosure::establish(
+            Box::new(DirFs::fixture(dir.path().to_path_buf())),
+            std::process::id(),
+            &berth(data.path()),
+            lock,
+        );
+        assert_eq!(enclosure.not_delegated(), None);
+        let supervisor = dir
+            .path()
+            .join(format!("{}supervisor", leaf_prefix(&berth(data.path()))));
+        let said: Vec<String> = crate::driver::said_here()
+            .into_iter()
+            .filter(|line| line.contains("leaf ledger could not be written"))
+            .collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].contains(&supervisor.display().to_string()),
+            "the line names the leaf not recorded: {}",
+            said[0]
+        );
+        assert!(
+            said[0].contains("same cgroup") && said[0].contains("reports and leaves"),
+            "the line says what each later ark does: {}",
+            said[0]
+        );
+        assert!(!said[0].contains("none of them"), "{}", said[0]);
+        // The ledger becomes writable again: the next leaf is recorded, and with it the leaf
+        // that was not.
+        fs::remove_dir(&ledger).unwrap();
+        let driver = BoundingDriver::with(enclosure, None, quiet_chain()).with_swap_total(None);
+        let started = driver
+            .start(&spec(Some(memory_and_pids())), &berth(data.path()))
+            .unwrap();
+        let child = leaf_of(&dir, data.path(), 0);
+        let listed = Ledger::of(data.path()).read().unwrap();
+        assert!(listed.contains(&child), "{listed:?}");
+        assert!(
+            listed.contains(&supervisor),
+            "recorded once writable: {listed:?}"
+        );
+        let again: Vec<String> = crate::driver::said_here()
+            .into_iter()
+            .filter(|line| line.contains("leaf ledger can be written again"))
+            .collect();
+        assert_eq!(again.len(), 1, "{again:?}");
+        assert!(again[0].contains("1 leaf"), "{}", again[0]);
+        let _ = crate::reaper::reap_with_rusage(started.pid);
+        fs::write(child.join("cgroup.procs"), "").unwrap();
+        let _ = driver.settle(started.pid, ExitClass::Exited { code: 0 });
     }
 
     /// BB4: the ledger's growth is bounded. Past [`Ledger::COMPACT_AT`] lines an append keeps only
@@ -5521,6 +5634,32 @@ mod tests {
         assert!(lines.len() <= 64, "{} lines", lines.len());
         assert!(lines.contains(&alive), "a leaf that exists stays listed");
         assert!(lines.contains(&last), "the leaf just written stays listed");
+    }
+
+    /// BD3: compaction drops an entry only when its leaf is not found. A leaf whose stat fails for
+    /// another reason (here a symlink loop in its path, which fails for any uid) stays listed.
+    #[test]
+    fn compaction_keeps_an_entry_whose_stat_fails_for_a_reason_other_than_not_found() {
+        let data = tempfile::tempdir().unwrap();
+        drop(berth_lock(data.path()));
+        let ledger = Ledger::of(data.path());
+        let scope = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink("loop", scope.path().join("loop")).unwrap();
+        let unreadable = scope.path().join("loop").join("ark-x-unreadable");
+        let stat = fs::symlink_metadata(&unreadable).unwrap_err();
+        assert_ne!(stat.kind(), io::ErrorKind::NotFound, "{stat}");
+        ledger.append(&unreadable).unwrap();
+        for n in 0..100 {
+            ledger
+                .append(&scope.path().join(format!("ark-x-gone-{n}")))
+                .unwrap();
+        }
+        let lines = ledger.read().unwrap();
+        assert!(lines.len() <= 64, "{} lines", lines.len());
+        assert!(
+            lines.contains(&unreadable),
+            "an entry whose stat failed but not as not-found keeps its proof"
+        );
     }
 
     /// BB6 (recorded, not built): a put-back can block, and can itself cause the kill. When it

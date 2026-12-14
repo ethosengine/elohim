@@ -798,10 +798,13 @@ decisionPoints:
     with the berth's prefix the ledger does not list is printed and left; the old scope itself is never
     written. The ledger is rewritten by a temporary file in the held directory, synced, renamed over it and
     the directory synced, so an interrupted rewrite leaves the old ledger readable and complete. Every leaf
-    ark makes is ledgered before mkdir; a ledger that cannot be written does not refuse the leaf (the child is
-    bounded at its tier, one line the first time per incarnation says its leaves will be reported and left if
-    ark dies). Past 64 lines an append compacts the ledger to the leaves that still exist and the one just
-    written.
+    ark makes is ledgered before mkdir; a ledger that cannot be written does not refuse the leaf: the child is
+    bounded at its tier and the leaf is kept as not recorded. One line when recording starts to fail names the
+    leaf and says what a later ark does with it (one started in this same cgroup clears it as usual, since the
+    current scope's prefixed leaves are cleared at establish without the ledger; one started in another cgroup
+    cannot prove it this berth's and reports and leaves it); the next append that works records every leaf
+    missed, with one line. Past 64 lines an append compacts the ledger, dropping only an entry whose leaf is
+    not found (any other error keeps it), and the one just written always stays.
   concernIds:
   - id: C1
     status: n-a
@@ -809,8 +812,10 @@ decisionPoints:
   - id: C4
     status: answered
     justification: Any proof that cannot be made leaves the leaf and keeps its ledger entry; a scope gone is
-      dropped from the ledger, never guessed about. An unwritable ledger costs only the later proof, never the
-      bound; NoLeaf's former ledger_refused value, removed, reads as its serde Unknown fallback.
+      dropped from the ledger, never guessed about. An unwritable ledger costs only the proof an ark started in
+      another cgroup needs, never the bound; an ark started in this same cgroup clears the leaves as usual. Leaves
+      not recorded are recorded once the ledger can be written again. NoLeaf's former ledger_refused value,
+      removed, reads as its serde Unknown fallback.
   - id: C14
     status: answered
     justification: The count of leaves killed, removed and kept, and each unlisted leaf left, are printed at
@@ -857,6 +862,12 @@ decisionPoints:
     kind: unit
   - path: elohim/ark/supervisor/src/enforce.rs
     testName: the_ledger_compacts_past_its_stated_count
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: compaction_keeps_an_entry_whose_stat_fails_for_a_reason_other_than_not_found
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_unrecorded_leaf_is_named_and_recorded_once_the_ledger_can_be_written_again
     kind: unit
   gapNote: Recorded, not built. When ark runs as root every directory is root's, so the ownership proof is
     empty and only the lock, the held enclosure directory, the ledger and the cgroup2 checks stand. Every proof
