@@ -1510,7 +1510,7 @@ impl BoundingDriver {
                 .map_err(|_| NoLeaf::LeafCreateFailed)
         }) {
             for resource in bound.resources() {
-                refused.insert(resource, why.clone());
+                refused.insert(resource, why);
             }
             return LeafApplied {
                 leaf: None,
@@ -2098,7 +2098,7 @@ impl Driver for BoundingDriver {
             }
         }
         let why = why?;
-        let lowered = lower_for(&record.enforcement, &lost, why.clone());
+        let lowered = lower_for(&record.enforcement, &lost, why);
         if lost.contains(&BoundResource::Memory) {
             // The ceiling no longer holds: a later kill is never promoted to the bound's.
             record.memory_limit = None;
