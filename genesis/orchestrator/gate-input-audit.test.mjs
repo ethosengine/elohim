@@ -625,6 +625,12 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // the whole fixtures directory; the pin refused it. Computed against 3e555c3b1d (the producer, whose
   // five digests equal dev 1db0d18688's): each read set differs by those two paths and nothing was
   // removed; elohim-storage, steward-node and elohim-ark did not move.
+  // 2026-12-12 (envelope topic): all five gained five reads, elohim/ark/core/src/{admission,
+  // admission_words,enforce,limits,share}.rs, the new ark-core modules its cfg(test) purity boundary in
+  // src/lib.rs embeds by name (the crate's own sources, scanned for denied packages). cargo-bridge and
+  // jenkins-bridge also gained elohim/eprfs/epr-cli/src/device/device-offer.schema.json, which
+  // src/device/capacity.rs embeds (the device offer is checked against it). Computed against dev
+  // c4f4c241c8: each read set differs from that dev's by those paths and nothing was removed.
   // 2026-12-13: flow_parity.rs declares the fabric spec's station-is-a-stage-of-its-habits-process
   // and backlog-items-as-intents design documents. Against 5b71a9074, each bridge gained exactly
   // those two paths at 5f44eb6fd. The other three read sets are byte-identical.
@@ -643,12 +649,16 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // flow_parity declarations now supply the two spec reads, so this branch adds only the epr-cli
   // and eprfs-peer source reads, and the two bridge digests below were re-measured on the rebased
   // tree.
+  // Replayed onto that dev: both moves hold; the three non-bridge digests are the envelope topic's,
+  // and the two bridges carry both sets of added reads, computed at the replayed commit.
+  // Replayed again onto 7269789149 (2026-12-14): dev's local-ledger and eprfs-peer reads and the
+  // envelope topic's reads both hold; all five digests computed at the replayed commit.
   const expected = new Map([
-    ['elohim-storage', '55c1b7024ee4217a0690551bd3e11b4de8c4b4d62dbe3ee98ecd11641aecbeff'],
-    ['steward-node', 'c60df4cd0347f69d2eb0c132ae241310ac259f24046672f71f8ca1e9a0cc9eac'],
-    ['elohim-ark', '22254ea20725fa50ead5bd29c97937335a6fa25b2442c25cb592d114c7349012'],
-    ['cargo-bridge', 'd0a7ef5b1600a9c1122741f51088a8a17d788614d4cabcf0ebb2aa3b012f1236'],
-    ['jenkins-bridge', 'f7b7b70e1e76a15021c398559a638815b8b63caff24f3ad269673e9723f9175c'],
+    ['elohim-storage', '67e6e7f39644d301580847ee6ce51afeb5b08cabecc053b9c209e25fbdcf9f7a'],
+    ['steward-node', 'e44521bce493e79048fdbbfc4d19c753a8689c5262c2c352235246047c7a0839'],
+    ['elohim-ark', '065a55ffa9ec5efc8520f22e8d28b698f6057f4f65b3bdb74a2b580370d81911'],
+    ['cargo-bridge', 'cd5e320611b38c4a5f814c2efe1bf1bf9374346e252c5f1d435bdb33ebe9cdc4'],
+    ['jenkins-bridge', '459ccaf1f7282400f7fc6b4e73da2acdc88a57e5a0ed6f92dde752c3c6d4579d'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
