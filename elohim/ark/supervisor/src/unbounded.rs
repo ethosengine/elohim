@@ -52,6 +52,10 @@ impl UnboundedDriver {
 }
 
 impl Driver for UnboundedDriver {
+    fn memory_pressure(&self) -> ark_core::shed::Pressure {
+        self.native.memory_pressure()
+    }
+
     fn fingerprint(&self) -> Fingerprint {
         self.native.fingerprint()
     }

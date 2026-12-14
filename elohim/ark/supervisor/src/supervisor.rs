@@ -22,7 +22,7 @@
 //! a poll, or a spawn.
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     fs::{DirBuilder, File, OpenOptions},
     net::{Ipv4Addr, SocketAddr, TcpStream},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -41,6 +41,9 @@ use ark_core::{
     lifecycle::{step, Action, ChildState, Event, IncidentCloseKind},
     manifest::{ChildSpec, ManifestError, Probe, ProcessKind, RuntimeManifest},
     rea::ReaProjectionError,
+    shed::{
+        band_of, keep_shedding, shed_plan, Band, Pressure, ShedBands, ShedCandidate, ShedRecord,
+    },
     BoundedBy, Clock, DeathRecord, DeathTally, DeathWitness, ExitClass, GiveUpReason, Incident,
     IncidentClose, Intent, IntentAction, Passport, ProcessPassport, ProcessSample, RestartContext,
     RestartGovernor, RestartGrant, RestartRequest, RestartVerdict, RuntimeScope, SinkError,
@@ -92,6 +95,27 @@ const FILE_MODE: u32 = 0o600;
 
 type SharedSink = Arc<Mutex<Box<dyn WitnessSink + Send>>>;
 type SharedClock = Arc<dyn Clock + Send + Sync>;
+
+/// One child's handle on the pressure step: what it runs now, and a shed posted to it. The pressure
+/// step only ever posts; the child's own thread takes the request, after its death check, and does
+/// the signalling, so `pid` is always one it spawned and has not reaped.
+#[derive(Default)]
+struct ShedSlot {
+    running: Option<ShedCandidate>,
+    request: Option<ShedRequest>,
+    /// The child took a request: it is being shed or was shed, and is never planned again.
+    taken: bool,
+}
+
+/// A shed posted for one pid; a request for any other pid is stale and dropped.
+#[derive(Clone, Copy)]
+struct ShedRequest {
+    pid: u32,
+    record: ShedRecord,
+}
+
+/// Every child's [`ShedSlot`], by name, under one lock.
+type ShedBoard = Arc<Mutex<BTreeMap<String, ShedSlot>>>;
 
 /// Receives the process state associated with every durable passport rewrite.
 pub trait StateObserver: Send + Sync {
@@ -339,6 +363,10 @@ impl Supervisor {
                 message: error.to_string(),
             })?;
 
+        let board: ShedBoard = Arc::default();
+        let finished = Arc::new(AtomicBool::new(false));
+        let pressure = self.start_pressure_step(&board, &finished)?;
+
         let mut threads = Vec::with_capacity(self.manifest.processes.len());
         for spec in &self.manifest.processes {
             if spec.kind == ProcessKind::Delegated {
@@ -372,6 +400,8 @@ impl Supervisor {
                 gave_up: false,
                 last_watch: Instant::now(),
                 withdraw_reason: None,
+                shed_record: None,
+                board: Arc::clone(&board),
             };
             let name = spec.name.clone();
             let shutdown = Arc::clone(&self.shutdown);
@@ -392,6 +422,9 @@ impl Supervisor {
                         if outcome.is_ok() {
                             guard.disarm();
                         }
+                        // A shed child (`ChildState::Shed`) is not in this list: a shed is the
+                        // envelope doing what the manifest declared, and it leaves the ark's exit
+                        // code as it would have been without it.
                         outcome.map(|()| worker.gave_up || worker.state == ChildState::Withdrawn)
                     })
                     .map_err(|error| SupervisorError::Io {
@@ -414,6 +447,15 @@ impl Supervisor {
                 }
             }
         }
+        // Every child is down: the pressure step has nothing left to read for.
+        finished.store(true, Ordering::SeqCst);
+        if let Some(handle) = pressure {
+            if handle.join().is_err() {
+                failure = failure.or(Some(SupervisorError::Panicked {
+                    process: PRESSURE_THREAD.to_string(),
+                }));
+            }
+        }
         if let Some(error) = failure {
             return Err(error);
         }
@@ -425,6 +467,47 @@ impl Supervisor {
             exit_code: if abandoned { 3 } else { 0 },
             passport,
         })
+    }
+
+    /// Starts the one place that reads memory pressure and plans sheds, when the manifest's
+    /// envelope declares a shed order. A single thread, so one reading and one plan per tick
+    /// cover every running child, and two children can never each shed "the first rung".
+    fn start_pressure_step(
+        &self,
+        board: &ShedBoard,
+        finished: &Arc<AtomicBool>,
+    ) -> Result<Option<thread::JoinHandle<()>>, SupervisorError> {
+        let Some(envelope) = self
+            .manifest
+            .envelope
+            .clone()
+            .filter(|envelope| !envelope.shed_order.is_empty())
+        else {
+            return Ok(None);
+        };
+        let step = PressureStep {
+            bands: ShedBands::from_envelope(&envelope),
+            envelope,
+            graces: self
+                .manifest
+                .processes
+                .iter()
+                .map(|spec| (spec.name.clone(), spec.policy.shutdown.grace_ms))
+                .collect(),
+            board: Arc::clone(board),
+            driver: Arc::clone(&self.driver),
+            clock: Arc::clone(&self.clock),
+            shutdown: Arc::clone(&self.shutdown),
+            finished: Arc::clone(finished),
+        };
+        thread::Builder::new()
+            .name(PRESSURE_THREAD.to_string())
+            .spawn(move || step.run())
+            .map(Some)
+            .map_err(|error| SupervisorError::Io {
+                path: PathBuf::from(format!("thread {PRESSURE_THREAD}")),
+                message: error.to_string(),
+            })
     }
 
     /// Reads the previous passport and returns the incarnation this run occupies.
@@ -464,6 +547,7 @@ impl Supervisor {
                     effective_tier: tier.clone(),
                     deaths_in_window: 0,
                     enforcement: None,
+                    shed: None,
                 })
                 .collect(),
             follows: observation.follows,
@@ -578,6 +662,10 @@ struct Worker {
     last_watch: Instant,
     /// Why the child is being withdrawn, once it is: it lost a tier it required.
     withdraw_reason: Option<String>,
+    /// The record of the shed this child is under, once the pressure step asked for one.
+    shed_record: Option<ShedRecord>,
+    /// The pressure step's handles, this child's among them.
+    board: ShedBoard,
 }
 
 impl Worker {
@@ -633,6 +721,16 @@ impl Worker {
                     since_epoch_ms: self.now_ms(),
                 }
             }
+            ChildState::Shedding {
+                pid,
+                since_epoch_ms: 0,
+            } => {
+                self.grace_expired = false;
+                ChildState::Shedding {
+                    pid,
+                    since_epoch_ms: self.now_ms(),
+                }
+            }
             ChildState::ReadinessFailed {
                 pid,
                 rung,
@@ -654,7 +752,9 @@ impl Worker {
     fn poll(&mut self) -> Result<Option<Event>, SupervisorError> {
         match self.state.clone() {
             // Terminal: `Idle` is only re-entered after a stop, and `GaveUp` is permanent.
-            ChildState::Idle | ChildState::GaveUp | ChildState::Withdrawn => Ok(None),
+            ChildState::Idle | ChildState::GaveUp | ChildState::Withdrawn | ChildState::Shed => {
+                Ok(None)
+            }
             // Transient: the follow-up event is always enqueued by the action that made them.
             ChildState::Spawning { .. } | ChildState::Dead => Ok(None),
             ChildState::Booting { pid, rung } => self.poll_booting(pid, rung),
@@ -664,6 +764,10 @@ impl Worker {
                 since_epoch_ms,
             }
             | ChildState::Withdrawing {
+                pid,
+                since_epoch_ms,
+            }
+            | ChildState::Shedding {
                 pid,
                 since_epoch_ms,
             }
@@ -704,6 +808,9 @@ impl Worker {
             if let Some(event) = self.shutdown_event() {
                 return Ok(Some(event));
             }
+            if let Some(event) = self.shed_event(pid)? {
+                return Ok(Some(event));
+            }
             if let Some(event) = self.watch_bound(pid)? {
                 return Ok(Some(event));
             }
@@ -726,6 +833,9 @@ impl Worker {
                 return Ok(Some(event));
             }
             if let Some(event) = self.shutdown_event() {
+                return Ok(Some(event));
+            }
+            if let Some(event) = self.shed_event(pid)? {
                 return Ok(Some(event));
             }
             if let Some(event) = self.watch_bound(pid)? {
@@ -798,6 +908,34 @@ impl Worker {
         }))
     }
 
+    /// Takes a shed the pressure step posted for this very pid. Called only after `check_death`
+    /// found the child alive and unreaped, so a death that raced the request has already been
+    /// judged as a death, and the request (for a pid now gone) is dropped there. The record is on
+    /// the passport before the signal is sent.
+    fn shed_event(&mut self, pid: u32) -> Result<Option<Event>, SupervisorError> {
+        let request = {
+            let mut board = self.board.lock().expect("shed board lock");
+            let Some(slot) = board.get_mut(&self.spec.name) else {
+                return Ok(None);
+            };
+            match slot.request.take() {
+                Some(request) if request.pid == pid => {
+                    slot.taken = true;
+                    Some(request)
+                }
+                _ => None,
+            }
+        };
+        let Some(request) = request else {
+            return Ok(None);
+        };
+        self.shed_record = Some(request.record);
+        self.update_passport(|entry| entry.shed = Some(request.record))?;
+        Ok(Some(Event::ShedRequested {
+            signal: self.spec.policy.shutdown.signal,
+        }))
+    }
+
     /// Learns of a death without consuming it, then consumes it with its accounting.
     fn check_death(&mut self, pid: u32) -> Result<Option<Event>, SupervisorError> {
         let observed = wait_nowait(pid).map_err(|source| SupervisorError::Reap {
@@ -860,6 +998,16 @@ impl Worker {
 
         let passport = self.passport.lock().expect("passport lock").clone();
         self.running = None;
+        if let Some(slot) = self
+            .board
+            .lock()
+            .expect("shed board lock")
+            .get_mut(&self.spec.name)
+        {
+            slot.running = None;
+            // A request for the pid that just died is stale: that death is judged as a death.
+            slot.request = None;
+        }
         // The passport says what is true NOW, and what is true now is that nothing is
         // running under this name — on every death path, including a deliberate stop, which
         // writes no witness at all.
@@ -1027,6 +1175,13 @@ impl Worker {
             }
             IntentAction::Stop { signal, grace_ms } => match &self.withdraw_reason {
                 Some(reason) => format!("{reason}: signal {signal}, then {grace_ms}ms of grace"),
+                // The shed itself is recorded in the passport's and the witness's `shed` record,
+                // never in this text.
+                None if self.shed_record.is_some() => {
+                    format!(
+                        "stopped by the pressure step: signal {signal}, then {grace_ms}ms of grace"
+                    )
+                }
                 None => format!("shutdown requested: signal {signal}, then {grace_ms}ms of grace"),
             },
             IntentAction::Kill => {
@@ -1148,6 +1303,16 @@ impl Worker {
             started_at_epoch_ms: started.started_at_epoch_ms,
         };
         let pid = running.pid;
+        self.board
+            .lock()
+            .expect("shed board lock")
+            .entry(self.spec.name.clone())
+            .or_default()
+            .running = Some(ShedCandidate {
+            name: self.spec.name.clone(),
+            pid,
+            started_at_epoch_ms: running.started_at_epoch_ms,
+        });
         self.running = Some(running);
 
         self.update_passport(|entry| {
@@ -1241,6 +1406,9 @@ impl Worker {
             bounded_by: None,
             pain: None,
             breach: death.breach.clone(),
+            // Set only for a death the pressure step asked for: a shed child is never started
+            // again in this incarnation, so no later death can carry it.
+            shed: self.shed_record,
         }
     }
 
@@ -1438,12 +1606,14 @@ impl Worker {
             | ChildState::Live { pid }
             | ChildState::ReadinessFailed { pid, .. }
             | ChildState::Dying { pid, .. }
-            | ChildState::Withdrawing { pid, .. } => Some(pid),
+            | ChildState::Withdrawing { pid, .. }
+            | ChildState::Shedding { pid, .. } => Some(pid),
             ChildState::Idle
             | ChildState::Spawning { .. }
             | ChildState::Dead
             | ChildState::GaveUp
-            | ChildState::Withdrawn => None,
+            | ChildState::Withdrawn
+            | ChildState::Shed => None,
         };
         observer.on_state(
             &self.spec.name,
@@ -1455,6 +1625,142 @@ impl Worker {
 
     fn now_ms(&self) -> u64 {
         self.clock.now_epoch_ms()
+    }
+}
+
+/// The pressure step's thread name.
+const PRESSURE_THREAD: &str = "ark-pressure";
+
+/// The one place that reads memory pressure and plans sheds ([`Supervisor::start_pressure_step`]).
+/// Per tick: read through the one reader, plan over every running child, post one shed to that
+/// child's handle, wait for its death (bounded by its grace plus a second), re-measure, and go on
+/// while [`keep_shedding`] says so: at most three a tick, and only while still high or above.
+struct PressureStep {
+    envelope: ark_core::manifest::RuntimeEnvelope,
+    bands: ShedBands,
+    graces: BTreeMap<String, u64>,
+    board: ShedBoard,
+    driver: Arc<dyn Driver>,
+    clock: SharedClock,
+    shutdown: Arc<AtomicBool>,
+    finished: Arc<AtomicBool>,
+}
+
+/// What the pressure step has already said, so it says each thing once: one line per band change,
+/// and one the first time pressure is unknown.
+#[derive(Default)]
+struct PressureLines {
+    band: Option<Band>,
+    said_unknown: bool,
+}
+
+impl PressureStep {
+    fn stopping(&self) -> bool {
+        self.shutdown.load(Ordering::SeqCst) || self.finished.load(Ordering::SeqCst)
+    }
+
+    fn run(self) {
+        let mut lines = PressureLines::default();
+        loop {
+            let deadline = deadline_after(WATCH_TICK);
+            while Instant::now() < deadline {
+                if self.stopping() {
+                    return;
+                }
+                thread::sleep(SLEEP_TICK);
+            }
+            self.tick(&mut lines);
+        }
+    }
+
+    fn tick(&self, lines: &mut PressureLines) {
+        let mut shed_this_tick = 0;
+        while !self.stopping() {
+            let reading = self.driver.memory_pressure();
+            let (band, committed_bytes, limit_bytes, holder) =
+                match (band_of(&self.bands, &reading), reading) {
+                    (
+                        Some(band),
+                        Pressure::Known {
+                            committed_bytes,
+                            limit_bytes,
+                            holder,
+                        },
+                    ) => (band, committed_bytes, limit_bytes, holder),
+                    (_, Pressure::Unknown(why)) => {
+                        if !lines.said_unknown {
+                            eprintln!("ark: memory pressure is unknown ({why:?}); nothing is shed");
+                            lines.said_unknown = true;
+                        }
+                        return;
+                    }
+                    (None, Pressure::Known { .. }) => return,
+                };
+            if lines.band != Some(band) {
+                eprintln!(
+                    "ark: memory band {band:?}: {committed_bytes} of {limit_bytes} bytes committed, limit held by {holder:?}"
+                );
+                lines.band = Some(band);
+            }
+            if !keep_shedding(band, shed_this_tick) {
+                return;
+            }
+            let running: Vec<ShedCandidate> = self
+                .board
+                .lock()
+                .expect("shed board lock")
+                .values()
+                .filter(|slot| !slot.taken && slot.request.is_none())
+                .filter_map(|slot| slot.running.clone())
+                .collect();
+            let Some(next) = shed_plan(&self.envelope, band, &running).into_iter().next() else {
+                return;
+            };
+            let record = ShedRecord {
+                band,
+                rung: next.rung,
+                committed_bytes,
+                limit_bytes,
+                holder,
+                at_epoch_ms: self.clock.now_epoch_ms(),
+            };
+            if let Some(slot) = self
+                .board
+                .lock()
+                .expect("shed board lock")
+                .get_mut(&next.name)
+            {
+                slot.request = Some(ShedRequest {
+                    pid: next.pid,
+                    record,
+                });
+            }
+            eprintln!(
+                "ark: shedding {} (rung {}) at {band:?}: {committed_bytes} of {limit_bytes} bytes committed, limit held by {holder:?}",
+                next.name, next.rung
+            );
+            self.wait_for_death(&next.name, next.pid);
+            shed_this_tick += 1;
+        }
+    }
+
+    /// Waits until the child no longer runs `pid`, for at most its grace plus a second.
+    fn wait_for_death(&self, name: &str, pid: u32) {
+        let grace = self.graces.get(name).copied().unwrap_or(0);
+        let deadline = deadline_after(Duration::from_millis(grace.saturating_add(1_000)));
+        while Instant::now() < deadline && !self.stopping() {
+            let still = self
+                .board
+                .lock()
+                .expect("shed board lock")
+                .get(name)
+                .and_then(|slot| slot.running.as_ref().map(|running| running.pid))
+                == Some(pid);
+            if !still {
+                return;
+            }
+            thread::sleep(SLEEP_TICK);
+        }
     }
 }
 
@@ -1470,6 +1776,8 @@ fn child_state_name(state: &ChildState) -> &'static str {
         ChildState::GaveUp => "give_up",
         ChildState::Withdrawing { .. } => "withdrawing",
         ChildState::Withdrawn => "withdrawn",
+        ChildState::Shedding { .. } => "shedding",
+        ChildState::Shed => "shed",
     }
 }
 

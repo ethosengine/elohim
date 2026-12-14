@@ -32,6 +32,7 @@ use ark_core::{
         fold, parse_membership, parse_mount_root, CgroupObservation, FileText, Level,
         LevelObservation, LimitChain, MachineObservation, Markers,
     },
+    shed::committed_memory,
 };
 
 /// Where and how to sense. The filesystem root is injectable so tests run on fixture trees.
@@ -118,6 +119,37 @@ pub fn sense_use_with(probe: &Probe<'_>, chain: &LimitChain) -> Usage {
 /// What is in use on the running host, for a chain [`sense`] returned.
 pub fn sense_use(chain: &LimitChain) -> Usage {
     sense_use_with(
+        &Probe {
+            root: Path::new("/"),
+            env: &|name| std::env::var_os(name),
+            parallelism: None,
+        },
+        chain,
+    )
+}
+
+/// The committed memory (`anon + kernel + shmem + unevictable`, the measure a runtime manifest
+/// declares as `Measure::Committed`) at the level that governs memory in `chain`, read under
+/// `probe`: beside the working set [`sense_use_with`] reads, at the same level, so pressure is
+/// always measured against the limit that holds it.
+///
+/// At a boundary the level's own `memory.stat`; on a machine-governed host the root cgroup's
+/// `memory.stat`. `None` (unknown) when no level governs memory, the stat is unreadable, or it
+/// lacks any of the four: never `memory.current` and never a meminfo figure in its place.
+pub fn sense_committed_with(probe: &Probe<'_>, chain: &LimitChain) -> Option<u64> {
+    let stat = match chain.governing.memory?.at {
+        Level::Machine => probe.root.join("sys/fs/cgroup/memory.stat"),
+        Level::Boundary(index) => chain.boundaries.get(index)?.source.join("memory.stat"),
+    };
+    match read(&stat) {
+        FileText::Text(text) => committed_memory(&text),
+        FileText::Missing | FileText::Unreadable => None,
+    }
+}
+
+/// The committed memory on the running host, for a chain [`sense`] returned.
+pub fn sense_committed(chain: &LimitChain) -> Option<u64> {
+    sense_committed_with(
         &Probe {
             root: Path::new("/"),
             env: &|name| std::env::var_os(name),
@@ -776,6 +808,55 @@ mod tests {
         // The two files are read one after the other; a torn reading is unknown, never zero.
         let (tree, chain) = governed_leaf("100\n", Some("inactive_file 4096\n"));
         assert_eq!(use_of(&tree, &chain).memory_bytes, None);
+    }
+
+    const STAT: &str = "anon 1000\nfile 99999\nkernel 200\nshmem 30\ninactive_file 5000\n\
+                        unevictable 4\n";
+
+    fn committed_of(tree: &Tree, chain: &LimitChain) -> Option<u64> {
+        sense_committed_with(
+            &Probe {
+                root: tree.0.path(),
+                env: &no_env,
+                parallelism: Some(1),
+            },
+            chain,
+        )
+    }
+
+    #[test]
+    fn committed_is_read_beside_the_working_set_at_the_governing_level() {
+        let (tree, chain) = governed_leaf("1073741824\n", Some(STAT));
+        assert_eq!(committed_of(&tree, &chain), Some(1234));
+        // The working set at the same level is a different measure from the same stat.
+        assert_eq!(use_of(&tree, &chain).memory_bytes, Some(1073741824 - 5000));
+    }
+
+    #[test]
+    fn committed_on_a_machine_governed_host_is_the_root_stat_never_meminfo() {
+        let host = Tree::new(8 * 1024 * 1024, 4, "fpu", "");
+        fs::remove_file(host.0.path().join("proc/self/cgroup")).unwrap();
+        text(
+            &host,
+            "proc/meminfo",
+            "MemTotal: 8388608 kB\nMemAvailable: 6291456 kB\n",
+        );
+        let chain = host.sense(&no_env);
+        assert_eq!(chain.governing.memory.unwrap().at, Level::Machine);
+        assert_eq!(committed_of(&host, &chain), None, "no root stat: unknown");
+        text(&host, "sys/fs/cgroup/memory.stat", STAT);
+        assert_eq!(committed_of(&host, &chain), Some(1234));
+    }
+
+    #[test]
+    fn committed_is_unknown_when_unreadable_incomplete_or_ungoverned() {
+        for stat in [None, Some("anon 5\nshmem 1\nunevictable 0\n")] {
+            let (tree, chain) = governed_leaf("1073741824\n", stat);
+            assert_eq!(committed_of(&tree, &chain), None, "{stat:?}");
+        }
+        let (tree, mut chain) = governed_leaf("1073741824\n", Some(STAT));
+        chain.governing.memory = None;
+        assert_eq!(committed_of(&tree, &chain), None, "no governing level");
     }
 
     #[test]

@@ -1638,3 +1638,307 @@ fn intent_count(
         .filter(|intent| which(&intent.action))
         .count()
 }
+
+// ---------------------------------------------------------------------------------------------
+// Shedding under memory pressure (part three). The pressure is scripted by the driver: each live
+// child commits its declared weight of a 100-byte governing limit, and a reaped child commits
+// nothing, so a shed lowers the next reading exactly as a real one would.
+
+/// Wraps the native driver; answers [`Driver::memory_pressure`] from the children alive now.
+struct PressureDriver {
+    weights: BTreeMap<&'static str, u64>,
+    /// `None`: the governing memory limit is unknown.
+    limit: Option<u64>,
+    live: std::sync::Arc<std::sync::Mutex<BTreeMap<u32, String>>>,
+}
+
+impl Driver for PressureDriver {
+    fn fingerprint(&self) -> Fingerprint {
+        NativeDriver.fingerprint()
+    }
+
+    fn start(&self, spec: &ChildSpec, berth: &Berth) -> Result<Started, DriverError> {
+        let started = NativeDriver.start(spec, berth)?;
+        self.live
+            .lock()
+            .unwrap()
+            .insert(started.pid, spec.name.clone());
+        Ok(started)
+    }
+
+    fn signal(&self, pid: u32, signal: i32) -> Result<(), DriverError> {
+        NativeDriver.signal(pid, signal)
+    }
+
+    fn stats(&self, pid: u32) -> Option<ProcessSample> {
+        NativeDriver.stats(pid)
+    }
+
+    fn settle(&self, pid: u32, class: ExitClass) -> ark_supervisor::driver::Settled {
+        self.live.lock().unwrap().remove(&pid);
+        NativeDriver.settle(pid, class)
+    }
+
+    fn memory_pressure(&self) -> ark_core::shed::Pressure {
+        use ark_core::shed::{LimitHolder, Pressure, PressureUnknown};
+        let Some(limit_bytes) = self.limit else {
+            return Pressure::Unknown(PressureUnknown::NoGoverningLimit);
+        };
+        let committed_bytes = self
+            .live
+            .lock()
+            .unwrap()
+            .values()
+            .map(|name| self.weights.get(name.as_str()).copied().unwrap_or(0))
+            .sum();
+        Pressure::Known {
+            committed_bytes,
+            limit_bytes,
+            holder: LimitHolder::ServiceManager,
+        }
+    }
+}
+
+const SHED_FAMILY: [&str; 4] = ["keeper", "hog-a", "hog-b", "bystander"];
+
+/// A protected `keeper`, `shed_order: [hog-a, hog-b]`, an unlisted `bystander`; every child
+/// sleeps until it is stopped. `hog-a` runs `hog_a_script`.
+fn shed_manifest(hog_a_script: &str, grace_ms: u64) -> RuntimeManifest {
+    let sleeper = |name: &str| child(name, "exec sleep 60", Vec::new(), policy(0, grace_ms));
+    RuntimeManifest {
+        processes: vec![
+            sleeper("keeper"),
+            child("hog-a", hog_a_script, Vec::new(), policy(0, grace_ms)),
+            sleeper("hog-b"),
+            sleeper("bystander"),
+        ],
+        envelope: Some(ark_core::manifest::RuntimeEnvelope {
+            protected: vec!["keeper".into()],
+            shed_order: vec!["hog-a".into(), "hog-b".into()],
+            ..ark_core::manifest::RuntimeEnvelope::default()
+        }),
+        ..RuntimeManifest::default()
+    }
+}
+
+struct ShedRun {
+    root: tempfile::TempDir,
+    berth: Berth,
+    spool: Spool,
+    shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    running: thread::JoinHandle<Result<RunOutcome, SupervisorError>>,
+}
+
+fn shed_run(manifest: RuntimeManifest, weights: [u64; 4], limit: Option<u64>) -> ShedRun {
+    let root = tempfile::tempdir().unwrap();
+    let berth = berth_for(&manifest, root.path().into(), &SHED_FAMILY);
+    let driver = PressureDriver {
+        weights: SHED_FAMILY.into_iter().zip(weights).collect(),
+        limit,
+        live: Default::default(),
+    };
+    let supervisor = supervisor_with_driver(&manifest, &berth, Box::new(driver));
+    let shutdown = supervisor.shutdown_flag();
+    let running = thread::spawn(move || supervisor.run());
+    let spool = reader(&berth, &manifest);
+    ShedRun {
+        root,
+        berth,
+        spool,
+        shutdown,
+        running,
+    }
+}
+
+impl ShedRun {
+    fn pid(&self, process: &str) -> Option<u32> {
+        passport_of(&self.spool)?
+            .processes
+            .into_iter()
+            .find(|entry| entry.name == process)
+            .and_then(|entry| entry.pid)
+    }
+
+    fn all_running(&self, processes: &[&str]) -> bool {
+        processes.iter().all(|name| self.pid(name).is_some())
+    }
+
+    fn stop(self) -> RunOutcome {
+        self.shutdown.store(true, Ordering::SeqCst);
+        self.running.join().unwrap().unwrap()
+    }
+}
+
+fn shed_witness(run: &ShedRun, process: &str) -> ark_core::DeathWitness {
+    let summary = wait_until(
+        &format!("the shed witness of {process}"),
+        Duration::from_secs(20),
+        || witnesses_of(&run.spool, process).into_iter().next(),
+    );
+    run.spool.read_witness(&summary.cid).unwrap()
+}
+
+#[test]
+fn a_shed_death_is_witnessed_and_never_reaches_the_governor() {
+    use ark_core::shed::{Band, LimitHolder};
+
+    // 30 + 30 + 10 + 15 = 85 of 100: high, not hard. Shedding hog-a leaves 55.
+    let run = shed_run(
+        shed_manifest("exec sleep 60", 2_000),
+        [30, 30, 10, 15],
+        Some(100),
+    );
+    let witness = shed_witness(&run, "hog-a");
+
+    let record = witness.shed.expect("the witness carries the shed record");
+    assert_eq!(record.band, Band::High);
+    assert_eq!(record.rung, 0);
+    assert_eq!((record.committed_bytes, record.limit_bytes), (85, 100));
+    assert_eq!(record.holder, LimitHolder::ServiceManager);
+    assert_eq!(witness.verdict, None, "never judged");
+    assert_eq!(witness.refusal, None);
+    let summary = witnesses_of(&run.spool, "hog-a");
+    assert_eq!(
+        summary.len(),
+        1,
+        "one witness, never re-written with a verdict"
+    );
+
+    // Stopped with its own signal after a Stop intent; never a Restart or a GiveUp.
+    let intents = intents_of(run.root.path(), "hog-a");
+    assert!(intents
+        .iter()
+        .any(|intent| matches!(intent.action, IntentAction::Stop { signal: 2, .. })));
+    assert!(!intents.iter().any(|intent| matches!(
+        intent.action,
+        IntentAction::Restart { .. } | IntentAction::GiveUp
+    )));
+    // The incident is closed just after the witness is written; wait for the close.
+    let incident = wait_until("hog-a's incident closed", Duration::from_secs(10), || {
+        incidents_of(&run.spool, "hog-a")
+            .pop()
+            .filter(|incident| incident.closed.is_some())
+    });
+    assert!(matches!(
+        incident.closed,
+        Some(IncidentClose::Stopped { .. })
+    ));
+
+    // The passport says it was shed, and counts no death toward its restart window.
+    let entry = passport_of(&run.spool)
+        .unwrap()
+        .processes
+        .into_iter()
+        .find(|entry| entry.name == "hog-a")
+        .unwrap();
+    assert_eq!(entry.shed, Some(record));
+    assert_eq!(entry.deaths_in_window, 0);
+    assert_eq!(entry.pid, None);
+    assert!(run.all_running(&["keeper", "hog-b", "bystander"]));
+
+    // Below high now: nothing else is shed on later ticks.
+    thread::sleep(Duration::from_millis(4_500));
+    assert!(run.all_running(&["keeper", "hog-b", "bystander"]));
+    assert!(witnesses_of(&run.spool, "hog-b").is_empty());
+    run.stop();
+}
+
+#[test]
+fn a_run_with_one_shed_child_and_healthy_siblings_exits_as_it_would_without_the_shed() {
+    // The same manifest twice: once never under pressure, once with hog-a shed.
+    let calm = shed_run(
+        shed_manifest("exec sleep 60", 2_000),
+        [30, 30, 10, 15],
+        Some(1_000),
+    );
+    wait_until("every child running", Duration::from_secs(20), || {
+        calm.all_running(&SHED_FAMILY).then_some(())
+    });
+    thread::sleep(Duration::from_millis(2_500));
+    assert!(witnesses_of(&calm.spool, "hog-a").is_empty());
+    let without = calm.stop();
+
+    let pressed = shed_run(
+        shed_manifest("exec sleep 60", 2_000),
+        [30, 30, 10, 15],
+        Some(100),
+    );
+    shed_witness(&pressed, "hog-a");
+    let with = pressed.stop();
+
+    assert_eq!(without.exit_code, 0);
+    assert_eq!(
+        with.exit_code, without.exit_code,
+        "a shed is not an abandonment: the exit code is unaffected"
+    );
+}
+
+#[test]
+fn protected_and_unlisted_children_survive_hard_pressure() {
+    use ark_core::shed::Band;
+
+    // 60 + 5 + 5 + 40 = 110 of 100: hard, and still hard once both hogs are shed.
+    let run = shed_run(
+        shed_manifest("exec sleep 60", 2_000),
+        [60, 5, 5, 40],
+        Some(100),
+    );
+    let a = shed_witness(&run, "hog-a").shed.unwrap();
+    let b = shed_witness(&run, "hog-b").shed.unwrap();
+    assert_eq!((a.band, a.rung), (Band::Hard, 0));
+    assert_eq!((b.band, b.rung), (Band::Hard, 1));
+    assert_eq!(a.committed_bytes, 110, "planned on the first reading");
+    assert_eq!(b.committed_bytes, 105, "re-measured after hog-a was shed");
+
+    // Hard pressure persists; nothing else is ever planned.
+    thread::sleep(Duration::from_millis(4_500));
+    assert!(run.all_running(&["keeper", "bystander"]));
+    assert!(witnesses_of(&run.spool, "keeper").is_empty());
+    assert!(witnesses_of(&run.spool, "bystander").is_empty());
+    let outcome = run.stop();
+    assert_eq!(outcome.exit_code, 0);
+}
+
+#[test]
+fn a_shed_child_that_ignores_its_signal_is_killed_after_its_grace() {
+    // hog-a ignores SIGINT (its policy signal); its grace of 500 ms runs out and it is killed.
+    let run = shed_run(
+        shed_manifest("trap '' INT; while :; do sleep 1; done", 500),
+        [30, 30, 10, 15],
+        Some(100),
+    );
+    let witness = shed_witness(&run, "hog-a");
+    assert!(witness.shed.is_some());
+    assert_eq!(
+        witness.exit,
+        ExitClass::Signaled {
+            signal: 9,
+            core_dumped: false
+        }
+    );
+    let intents = intents_of(run.root.path(), "hog-a");
+    assert!(intents
+        .iter()
+        .any(|intent| matches!(intent.action, IntentAction::Kill)));
+    assert_eq!(witness.verdict, None);
+    run.stop();
+}
+
+#[test]
+fn an_unknown_governing_memory_limit_sheds_no_child() {
+    let run = shed_run(
+        shed_manifest("exec sleep 60", 2_000),
+        [30, 30, 10, 15],
+        None,
+    );
+    wait_until("every child running", Duration::from_secs(20), || {
+        run.all_running(&SHED_FAMILY).then_some(())
+    });
+    thread::sleep(Duration::from_millis(4_500));
+    assert!(run.all_running(&SHED_FAMILY));
+    for name in SHED_FAMILY {
+        assert!(witnesses_of(&run.spool, name).is_empty(), "{name}");
+    }
+    let berth = run.berth.clone();
+    assert_eq!(run.stop().exit_code, 0, "{berth:?}");
+}

@@ -19,6 +19,7 @@ use ark_core::{
     manifest::{ChildSpec, ProcessKind},
     passport::EffectiveTier,
     sample::ProcessSample,
+    shed::{Pressure, PressureUnknown},
 };
 
 /// Host facts a driver reports about the machine it launches into.
@@ -146,6 +147,23 @@ pub trait Driver: Send + Sync {
             breach: None,
         }
     }
+
+    /// One reading of memory pressure at the level that governs this device's memory, for the
+    /// supervisor's single pressure step. The default senses nothing: a stand-in driver never
+    /// reads the host it is not running on, so nothing is shed under it.
+    fn memory_pressure(&self) -> Pressure {
+        Pressure::Unknown(PressureUnknown::NotSensed)
+    }
+}
+
+/// Memory pressure on the running host, read through the one reader
+/// (`elohim_device_runtime::limits`): the committed measure at the governing level, against the
+/// governing memory limit. The drivers that run children on this host answer
+/// [`Driver::memory_pressure`] with it.
+pub fn sense_memory_pressure() -> Pressure {
+    let chain = elohim_device_runtime::limits::sense();
+    let committed = elohim_device_runtime::limits::sense_committed(&chain);
+    ark_core::shed::pressure(chain.governing.memory.as_ref(), committed)
 }
 
 /// A refusal or failure on the path from declaration to running process.

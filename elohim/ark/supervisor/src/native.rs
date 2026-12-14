@@ -74,6 +74,10 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
 }
 
 impl Driver for NativeDriver {
+    fn memory_pressure(&self) -> ark_core::shed::Pressure {
+        crate::driver::sense_memory_pressure()
+    }
+
     fn provides(&self) -> host_contract::Provides {
         crate::host::observe_host()
     }

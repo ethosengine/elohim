@@ -21,6 +21,7 @@ pub mod rea;
 pub mod ring;
 pub mod sample;
 pub mod share;
+pub mod shed;
 pub mod sink;
 pub mod tally;
 pub mod task;
@@ -79,6 +80,7 @@ mod boundary {
         ("ring.rs", include_str!("ring.rs")),
         ("sample.rs", include_str!("sample.rs")),
         ("share.rs", include_str!("share.rs")),
+        ("shed.rs", include_str!("shed.rs")),
         ("sink.rs", include_str!("sink.rs")),
         ("tally.rs", include_str!("tally.rs")),
         ("task.rs", include_str!("task.rs")),

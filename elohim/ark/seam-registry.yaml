@@ -772,3 +772,157 @@ decisionPoints:
   - path: elohim/ark/supervisor/src/enforce.rs
     testName: the_leaf_ledger_is_private_and_never_followed_through_a_symlink
     kind: unit
+- name: shed::shed_plan
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/shed.rs
+    modulePath: elohim_ark_core::shed
+  summary: Plans which running children to shed at a band. Each shed_order position is a rung; high plans rung
+    0 only, hard walks every rung, soft and below plan nothing. Within a rung the newest start goes first. A
+    protected child and a child in neither list are never planned. No manifest schema change.
+  concernIds:
+  - id: C1
+    status: n-a
+    justification: Pure; reads the envelope and the candidates it is handed.
+  - id: C4
+    status: answered
+    justification: An unknown band plans nothing; a name in both lists stays protected.
+  contractTests:
+  - path: elohim/ark/core/src/shed.rs
+    testName: high_sheds_only_the_first_rung_and_hard_walks_every_rung
+    kind: unit
+  - path: elohim/ark/core/src/shed.rs
+    testName: within_a_rung_the_newest_start_is_shed_first
+    kind: unit
+  - path: elohim/ark/core/src/shed.rs
+    testName: a_protected_child_is_never_planned
+    kind: unit
+  - path: elohim/ark/core/src/shed.rs
+    testName: a_child_in_neither_list_is_never_planned
+    kind: unit
+- name: shed::band_for
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/shed.rs
+    modulePath: elohim_ark_core::shed
+  summary: Reads committed memory against the chain's governing memory limit into a band (>= at 70/80/88 by
+    default, or the manifest's graded bands, validated soft < high < hard <= 100). keep_shedding allows at most
+    three sheds a tick and only while the re-measured band is high or above.
+  concernIds:
+  - id: C4
+    status: answered
+    justification: No governing limit, a zero limit or unreadable committed memory is Pressure::Unknown and
+      sheds nothing, with one line; no fallback figure is invented.
+  contractTests:
+  - path: elohim/ark/core/src/shed.rs
+    testName: bands_default_to_ram_guards_70_80_88_and_take_the_manifests_graded
+    kind: unit
+  - path: elohim/ark/core/src/shed.rs
+    testName: at_most_three_per_tick_and_shedding_stops_once_below_high
+    kind: unit
+  - path: elohim/ark/core/src/shed.rs
+    testName: an_unknown_limit_or_unknown_use_sheds_nothing_and_says_so
+    kind: unit
+  - path: elohim/ark/core/src/manifest.rs
+    testName: graded_bands_out_of_order_are_refused_at_validation
+    kind: unit
+- name: shed::committed_memory
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/shed.rs
+    modulePath: elohim_ark_core::shed
+  summary: The manifest's Measure::Committed, ram-guard's sum of anon + kernel + shmem + unevictable from a
+    memory.stat. A stat missing any of the four is unknown, never a partial sum. The one reader
+    (eprfs/device-runtime limits::sense_committed) reads that stat at the governing level, the root stat at
+    machine level, never memory.current or meminfo.
+  concernIds:
+  - id: C4
+    status: answered
+    justification: Missing keys, an unreadable or incomplete chain, or no governing memory limit read as None.
+  contractTests:
+  - path: elohim/ark/core/src/shed.rs
+    testName: committed_is_anon_kernel_shmem_unevictable_and_a_stat_without_them_is_unknown
+    kind: unit
+  - path: elohim/eprfs/device-runtime/src/limits.rs
+    testName: committed_is_read_beside_the_working_set_at_the_governing_level
+    kind: unit
+  - path: elohim/eprfs/device-runtime/src/limits.rs
+    testName: committed_on_a_machine_governed_host_is_the_root_stat_never_meminfo
+    kind: unit
+  - path: elohim/eprfs/device-runtime/src/limits.rs
+    testName: committed_is_unknown_when_unreadable_incomplete_or_ungoverned
+    kind: unit
+- name: shed::ShedRecord
+  kind: boundary-answer-type
+  sourceLocation:
+    file: core/src/shed.rs
+    modulePath: elohim_ark_core::shed
+  summary: The additive optional `shed` record on the death witness and the passport entry (band, rung,
+    committed and limit bytes, the holder of the limit as a kind, never a path). Skipped when absent, so older
+    readers and historical CIDs are unaffected; the shed intent reuses IntentAction::Stop.
+  concernIds:
+  - id: C4
+    status: answered
+    justification: Band and LimitHolder carry serde Unknown fallbacks; Band::Unknown ranks lowest (achieved side).
+  contractTests:
+  - path: elohim/ark/core/src/shed.rs
+    testName: a_shed_record_round_trips_and_carries_no_path
+    kind: unit
+  - path: elohim/ark/core/src/witness.rs
+    testName: an_s0_witness_keeps_its_cid_with_shed_absent
+    kind: unit
+- name: lifecycle::step (shed arms)
+  kind: verdict-fn
+  sourceLocation:
+    file: core/src/lifecycle.rs
+    modulePath: elohim_ark_core::lifecycle
+  summary: ShedRequested moves a booting or live child to Shedding with a Stop intent and its own shutdown
+    signal; GraceExpired there kills; its death is witnessed and its incident closed Stopped with no verdict, and
+    it stays Shed for the incarnation, never reaching the restart governor or its window.
+  concernIds:
+  - id: C4
+    status: answered
+    justification: A death that races the request is judged as a death; a request for a reaped pid is dropped.
+  contractTests:
+  - path: elohim/ark/core/src/lifecycle.rs
+    testName: a_shed_request_stops_the_child_with_its_own_signal
+    kind: unit
+  - path: elohim/ark/core/src/lifecycle.rs
+    testName: a_shed_death_closes_its_incident_without_a_verdict
+    kind: unit
+  - path: elohim/ark/core/src/lifecycle.rs
+    testName: a_death_racing_a_shed_request_is_judged_as_a_death
+    kind: unit
+- name: PressureStep
+  kind: verdict-fn
+  sourceLocation:
+    file: supervisor/src/supervisor.rs
+    modulePath: elohim_ark_supervisor::supervisor
+  summary: The one place that reads memory pressure and plans sheds, a single ark-pressure thread started only
+    when the envelope declares a shed order. Per 2 s tick, one reading and one plan over every running child;
+    it posts a shed to that child's handle and waits for its death (its grace plus a second), re-measures, and
+    goes on while keep_shedding allows. The child's own thread takes the request after its death check and
+    signals only a pid it spawned and has not reaped. A shed leaves the run's exit code as it would have been.
+  concernIds:
+  - id: C1
+    status: n-a
+    justification: Signals only through the driver, to children of this supervisor.
+  - id: C14
+    status: answered
+    justification: One line per shed, one per band change, one the first time pressure is unknown.
+  contractTests:
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_shed_death_is_witnessed_and_never_reaches_the_governor
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_run_with_one_shed_child_and_healthy_siblings_exits_as_it_would_without_the_shed
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: protected_and_unlisted_children_survive_hard_pressure
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_shed_child_that_ignores_its_signal_is_killed_after_its_grace
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: an_unknown_governing_memory_limit_sheds_no_child
+    kind: integration

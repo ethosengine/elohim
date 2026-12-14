@@ -194,6 +194,7 @@ fn passport(tiers: &[EffectiveTier]) -> Passport {
                 effective_tier: tier.clone(),
                 deaths_in_window: 0,
                 enforcement: None,
+                shed: None,
             })
             .collect(),
         follows: Vec::new(),

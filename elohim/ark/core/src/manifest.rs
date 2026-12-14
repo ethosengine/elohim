@@ -214,11 +214,13 @@ pub struct RuntimeEnvelope {
     pub headroom_bytes: Option<u64>,
     /// The measure: declares what memory counts; does not take a measurement.
     pub measure: Measure,
-    /// Provider's protected set: named children a future shedder must preserve.
+    /// Provider's protected set: named children the pressure step never sheds.
     pub protected: Vec<String>,
-    /// Recipient's shed order: named children, disposable first; no shedding occurs here.
+    /// Recipient's shed order: named children, disposable first. Each position is a rung the
+    /// supervisor's pressure step sheds under memory pressure (`crate::shed`); a child in
+    /// neither list is never shed.
     pub shed_order: Vec<String>,
-    /// Graded obligations: declared soft/high/hard bands, not enforcement.
+    /// Graded obligations: soft/high/hard bands that replace the default 70/80/88 for shedding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graded: Option<Bands>,
 }
@@ -808,6 +810,15 @@ impl RuntimeManifest {
                     )));
                 }
             }
+            if let Some(bands) = &envelope.graded {
+                // Shedding reads these bands (`crate::shed`); out of order they cannot be read.
+                if !crate::shed::bands_in_order(bands) {
+                    return Err(ManifestError::Invalid(format!(
+                        "graded bands must be soft < high < hard <= 100, got {}/{}/{}",
+                        bands.soft_pct, bands.high_pct, bands.hard_pct
+                    )));
+                }
+            }
             if let Some(root) = envelope.bound.memory_bytes {
                 // u128 keeps the refusal exact even when u64 child quotas overflow u64.
                 let children: u128 = self.memory_quota_parts().map(u128::from).sum();
@@ -1183,6 +1194,28 @@ mod tests {
                 "process conductor appears in both protected and shed_order".into()
             ))
         );
+    }
+
+    #[test]
+    fn graded_bands_out_of_order_are_refused_at_validation() {
+        let with = |soft, high, hard| {
+            let mut manifest = quota_manifest(Some(100), 90, 10);
+            manifest.envelope.as_mut().unwrap().graded = Some(Bands {
+                soft_pct: soft,
+                high_pct: high,
+                hard_pct: hard,
+            });
+            manifest.validate()
+        };
+        for (soft, high, hard) in [(80, 70, 88), (70, 80, 80), (70, 70, 88), (70, 80, 101)] {
+            let refused = with(soft, high, hard).unwrap_err().to_string();
+            assert!(
+                refused.contains("graded"),
+                "{soft}/{high}/{hard}: {refused}"
+            );
+        }
+        assert_eq!(with(70, 85, 100), Ok(()));
+        assert_eq!(with(70, 80, 88), Ok(()));
     }
 
     #[test]

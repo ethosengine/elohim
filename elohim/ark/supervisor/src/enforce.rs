@@ -1768,6 +1768,10 @@ fn data_rlimit(bytes: u64) -> u64 {
 }
 
 impl Driver for BoundingDriver {
+    fn memory_pressure(&self) -> ark_core::shed::Pressure {
+        self.native.memory_pressure()
+    }
+
     fn fingerprint(&self) -> Fingerprint {
         let mut fingerprint = self.native.fingerprint();
         // The tier is per child, computed at each start and written to that child's passport

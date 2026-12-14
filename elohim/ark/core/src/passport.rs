@@ -57,6 +57,11 @@ pub struct ProcessPassport {
     /// bound was declared or no bounding driver ran, so every historical passport keeps its bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enforcement: Option<crate::enforce::Enforcement>,
+    /// Set when this child was shed under memory pressure in this incarnation; it is not started
+    /// again until the ark restarts. Kinds and figures only. Absent otherwise, so every
+    /// historical passport keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shed: Option<crate::shed::ShedRecord>,
 }
 
 /// Observed follow mode and the release this runtime actually applied.

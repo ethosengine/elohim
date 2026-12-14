@@ -40,6 +40,13 @@ pub enum ChildState {
     /// A withdrawn child is down, its death witnessed, and it is not started again in this
     /// incarnation.
     Withdrawn,
+    /// A running child is being shed: memory pressure at the governing level asked for it.
+    /// Its death is witnessed and never reaches the restart governor. The supervisor stamps
+    /// `since_epoch_ms` just as it does for `Dying`.
+    Shedding { pid: u32, since_epoch_ms: u64 },
+    /// A shed child is down, its death witnessed, and it is not started again in this
+    /// incarnation. Not an abandonment: it does not change the ark's exit code.
+    Shed,
     /// A child died unexpectedly and awaits a restart verdict.
     Dead,
     /// Restart policy permanently stopped retrying the child.
@@ -64,6 +71,9 @@ pub enum Event {
     /// Withdraw the running child with the policy-selected signal: it required a tier it no
     /// longer holds. Not a shutdown of the ark, and not a death to be judged.
     WithdrawRequested { signal: i32 },
+    /// Shed the running child with the policy-selected signal: the one pressure step planned
+    /// it. Not a shutdown of the ark, and not a death to be judged.
+    ShedRequested { signal: i32 },
     /// The graceful shutdown period elapsed.
     GraceExpired,
     /// Restart policy reached a verdict for the latest death.
@@ -239,6 +249,36 @@ pub fn step(state: ChildState, event: Event) -> (ChildState, Vec<Action>) {
         (state @ ChildState::Withdrawing { .. }, Event::GraceExpired) => {
             (state, vec![Action::Kill])
         }
+        (
+            ChildState::Booting { pid, .. } | ChildState::Live { pid },
+            Event::ShedRequested { signal },
+        ) => (
+            ChildState::Shedding {
+                pid,
+                since_epoch_ms: 0,
+            },
+            vec![
+                Action::RecordIntent(IntentAction::Stop {
+                    signal,
+                    // Placeholder, as for a stop: the supervisor stamps the child's own grace.
+                    grace_ms: 0,
+                }),
+                Action::SendSignal(signal),
+            ],
+        ),
+        // A shed child's death is witnessed in its own incident and closed as stopped, as a
+        // withdrawal's is: the governor is never asked, so it is never restarted, never counted
+        // toward the restart window, and never an abandonment.
+        (ChildState::Shedding { .. }, Event::Died { class: _ }) => (
+            ChildState::Shed,
+            vec![
+                Action::OpenIncident,
+                Action::WriteWitness,
+                Action::CloseIncident(IncidentCloseKind::Stopped),
+                Action::Exit,
+            ],
+        ),
+        (state @ ChildState::Shedding { .. }, Event::GraceExpired) => (state, vec![Action::Kill]),
         (ChildState::Dying { .. }, Event::Died { class: _ }) => (
             ChildState::Idle,
             vec![
@@ -572,6 +612,119 @@ mod tests {
         ] {
             assert_eq!(
                 step(state.clone(), Event::WithdrawRequested { signal: 15 }),
+                (state, vec![])
+            );
+        }
+    }
+
+    fn died(signal: i32) -> Event {
+        Event::Died {
+            class: ExitClass::Signaled {
+                signal,
+                core_dumped: false,
+            },
+        }
+    }
+
+    #[test]
+    fn a_shed_request_stops_the_child_with_its_own_signal() {
+        for state in [
+            ChildState::Booting { pid: 42, rung: 0 },
+            ChildState::Live { pid: 42 },
+        ] {
+            let (next, actions) = step(state, Event::ShedRequested { signal: 15 });
+            assert_eq!(
+                next,
+                ChildState::Shedding {
+                    pid: 42,
+                    since_epoch_ms: 0
+                }
+            );
+            assert!(matches!(
+                &actions[0],
+                Action::RecordIntent(IntentAction::Stop { signal: 15, .. })
+            ));
+            assert_eq!(actions[1], Action::SendSignal(15));
+        }
+    }
+
+    #[test]
+    fn a_shed_death_closes_its_incident_without_a_verdict() {
+        let shedding = ChildState::Shedding {
+            pid: 42,
+            since_epoch_ms: 1_000,
+        };
+        let (next, actions) = step(shedding, died(15));
+        assert_eq!(next, ChildState::Shed);
+        assert_eq!(
+            actions,
+            vec![
+                Action::OpenIncident,
+                Action::WriteWitness,
+                Action::CloseIncident(IncidentCloseKind::Stopped),
+                Action::Exit,
+            ]
+        );
+        assert!(!actions.contains(&Action::Decide), "never judged");
+    }
+
+    #[test]
+    fn a_shed_that_outlasts_its_grace_is_killed() {
+        let shedding = ChildState::Shedding {
+            pid: 42,
+            since_epoch_ms: 1_000,
+        };
+        assert_eq!(
+            step(shedding.clone(), Event::GraceExpired),
+            (shedding.clone(), vec![Action::Kill])
+        );
+        // A shutdown asked meanwhile changes nothing: the shed is already a stop.
+        assert_eq!(
+            step(shedding.clone(), Event::StopRequested { signal: 2 }),
+            (shedding, vec![])
+        );
+    }
+
+    #[test]
+    fn a_shed_child_stays_shed_for_the_incarnation() {
+        for event in [
+            Event::SpawnRequested,
+            Event::StopRequested { signal: 2 },
+            Event::ShedRequested { signal: 15 },
+            Event::GraceExpired,
+            died(9),
+        ] {
+            assert_eq!(step(ChildState::Shed, event), (ChildState::Shed, vec![]));
+        }
+    }
+
+    #[test]
+    fn a_death_racing_a_shed_request_is_judged_as_a_death() {
+        // The supervisor looks for a death before it reads a shed request: the death arrives
+        // first, and it is judged.
+        let (next, actions) = step(ChildState::Live { pid: 42 }, died(9));
+        assert_eq!(next, ChildState::Dead);
+        assert!(actions.contains(&Action::Decide), "{actions:?}");
+        // The request it raced finds no running child, and changes nothing.
+        for state in [
+            ChildState::Dead,
+            ChildState::Idle,
+            ChildState::Dying {
+                pid: 42,
+                since_epoch_ms: 1,
+            },
+            ChildState::Withdrawing {
+                pid: 42,
+                since_epoch_ms: 1,
+            },
+            ChildState::ReadinessFailed {
+                pid: 42,
+                rung: 0,
+                since_epoch_ms: 1,
+            },
+        ] {
+            assert_eq!(
+                step(state.clone(), Event::ShedRequested { signal: 15 }),
                 (state, vec![])
             );
         }
