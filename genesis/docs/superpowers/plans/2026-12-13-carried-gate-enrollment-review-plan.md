@@ -1,6 +1,6 @@
 ---
 id: carried-orchestrator-mounted-view-enrollment
-title: Enroll the orchestrator gate for carried mounted execution
+title: Enroll the eprfs gate for carried mounted execution
 status: draft
 date: 2026-12-13
 serves: [measure-runs-on-a-peer]

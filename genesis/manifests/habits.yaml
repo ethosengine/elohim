@@ -2467,10 +2467,10 @@ habits:
       - "a2o @concern:measure-runs-on-a-peer (genesis/a2o/features/compute/measure-on-a-peer.feature; default profile: cd genesis/a2o && npx cucumber-js --tags '@concern:measure-runs-on-a-peer')"
       - "python3 -m unittest genesis.agentic.berth_test (the --class measure refusal case: a measure-class claim on the dev berth is refused exit 3, naming just measure as the alternative — landing in parallel under lane D1)"
     evidence: >
-      DELTA 2026-12-13 (status unchanged): the 2R review plan for enrolling the orchestrator gate (`genesis/docs/superpowers/plans/2026-12-13-carried-gate-enrollment-review-plan.md`) was drafted by a design seat and its citations checked by an independent seat; no run or measurement has been made.
-    evidence-fingerprint: sha256:6b2ad9d557ce4219
-    evidence-bytes: 14456
-    evidence-entries: 18
+      DELTA 2026-12-14 (status unchanged; 2R sent back by technical review and revised, not yet re-reviewed). The review found the plan's chosen gate, the orchestrator named suite, is refused by the carrier's own start check at 36cdbb6976 (`execution-root coverage incomplete: gate: unresolved command node`). The revision recommends `eprfs`, which that check accepts, argues the choice against orchestrator on governance-class share of the candidate tree (118 of 368 files against 52 of 875), names the trusted-root question as an open decision for the steward, and maps each rollback step to an existing test or marks it untested until 2D. Evidence is a read-only probe of `execRootExpectation` and reruns of the existing stop tests; no mounted run exists.
+    evidence-fingerprint: sha256:45ccfdc9b3ec8616
+    evidence-bytes: 15210
+    evidence-entries: 19
     guard: >
       Regression risks: (1) a RUN_CLASSES vocabulary that drifts from `pipeline-registry.mjs:45`
       (`build|deploy|verify|measure|profile`) — the berth `--class` flag and this habit's checks
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-14 (status unchanged; a hole in the CD-always-run check, found by an outside read at 8a0332f636 and closed). `readingCalls` saw a leg only as a bare name at the start of a line, so `gate_step_reading 0 "charlie" ran …` or `true && gate_step_reading 0 charlie ran …` added a leg with 0 findings. `scanReadingCalls` now finds the call anywhere on a line, reads a bare or quoted leg, and reports any other form as `unparsed gate_step_reading invocation at line N`; the helper's own `"$reading_name" skipped` fill is the one exemption. Negative tests cover each form, and the real hook still reads 0 findings.
-    evidence-fingerprint: sha256:fc4555fc64d36c6a
-    evidence-bytes: 61895
-    evidence-entries: 71
+      DELTA 2026-12-14 (status unchanged; CD-always-run sent back by technical review, second hole closed). A call continued with a backslash (`gate_step_reading \` then `0 delta ran …` on the next line) was skipped as if it had no arguments, so an untabled leg gave 0 findings. `scanReadingCalls` now joins continued lines before scanning and reports at the line where the call starts; the lone-backslash exemption is removed and the header comment lists exactly the exempt shapes. It does not model a backslash inside single quotes or a heredoc. Negative tests cover the continued forms.
+    evidence-fingerprint: sha256:1748925927452fdf
+    evidence-bytes: 62482
+    evidence-entries: 72
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
