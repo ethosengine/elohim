@@ -2467,10 +2467,10 @@ habits:
       - "a2o @concern:measure-runs-on-a-peer (genesis/a2o/features/compute/measure-on-a-peer.feature; default profile: cd genesis/a2o && npx cucumber-js --tags '@concern:measure-runs-on-a-peer')"
       - "python3 -m unittest genesis.agentic.berth_test (the --class measure refusal case: a measure-class claim on the dev berth is refused exit 3, naming just measure as the alternative — landing in parallel under lane D1)"
     evidence: >
-      DELTA 2026-12-14 (status unchanged; 2R sent back by technical review and revised, not yet re-reviewed). The review found the plan's chosen gate, the orchestrator named suite, is refused by the carrier's own start check at 36cdbb6976 (`execution-root coverage incomplete: gate: unresolved command node`). The revision recommends `eprfs`, which that check accepts, argues the choice against orchestrator on governance-class share of the candidate tree (118 of 368 files against 52 of 875), names the trusted-root question as an open decision for the steward, and maps each rollback step to an existing test or marks it untested until 2D. Evidence is a read-only probe of `execRootExpectation` and reruns of the existing stop tests; no mounted run exists.
-    evidence-fingerprint: sha256:45ccfdc9b3ec8616
-    evidence-bytes: 15210
-    evidence-entries: 19
+      DELTA 2026-12-14 (status stays RED; station P1, placement tests rung, landed with a fleet roll on the steward's word). placement-core `admit` gains a compatibility stage between the gate and capacity (`IneligibleReason::Incompatible`), evaluated only against the deciding device's own host (`HostView::Own`; `Provides` is never serialized); a need carries its variant set in `Requirements::variants` and the drafted commitment carries the admitted variant. An independent review sent it back once: the storage Edge image could not resolve the new `elohim-host-contract` path dependency. The Dockerfile now re-roots it, shown by a podman build of the `dep-sources` stage with the old Dockerfile as the failing control; CI's own image build is the remaining proof. `Requirements` now refuses an unknown axis, so no producer may emit variant sets until every decoding peer runs this rule. `just gate elohim-placement` exits 0. Station `P1-refusal-crosses` is declared for the gap the review named. Peer execution, ark admission from the commitment (P2) and the a2o leg remain unobserved.
+    evidence-fingerprint: sha256:76867888f19ccf5d
+    evidence-bytes: 16296
+    evidence-entries: 20
     guard: >
       Regression risks: (1) a RUN_CLASSES vocabulary that drifts from `pipeline-registry.mjs:45`
       (`build|deploy|verify|measure|profile`) — the berth `--class` flag and this habit's checks

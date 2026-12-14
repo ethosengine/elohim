@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: measure-runs-on-a-peer
-version: 1
+version: 2
 ---
 
 - **F4** — carrying is the one offload path: a peer carries a job from a projected view, and `just measure` runs on that path
@@ -23,3 +23,9 @@ version: 1
 - **2R** — **Review one carried gate for enrollment.** Deliver an independently reviewed focused plan naming the gate, its discovered input, actual worker mount capability, eager baseline, evidence authority and tested rollback procedure.
 
 - **2D** — **Carry the enrolled gate through its normal invocation.** Prove cold and warm mounted runs on a peer under grant, eager parity, a lost mount, an absent carrier and rollback. Identify the mode that actually produced each verdict.
+
+- **P1-refusal-crosses** — a provider's `Incompatible` refusal (the effect only, no axis detail) crosses to the other peers, so each drops that provider from its chosen set and re-ranks; today `elohim/placement/core/src/decide.rs` treats every peer host as admitting
+
+  After: P1
+
+  Verify: a placement test with two peers: the provider refuses a need as incompatible in its own pass, and the requester's next pass no longer shows that provider as chosen and pending. Required before any producer emits variant sets for a need that names no carrier.
