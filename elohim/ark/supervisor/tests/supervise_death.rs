@@ -1954,3 +1954,171 @@ fn an_unknown_governing_memory_limit_sheds_no_child() {
     let berth = run.berth.clone();
     assert_eq!(run.stop().exit_code, 0, "{berth:?}");
 }
+
+/// A spool whose passport write fails once, the first time a passport matching `trigger` is
+/// written: a passport that cannot be written at that moment.
+struct FlakySink {
+    inner: Spool,
+    trigger: fn(&Passport) -> bool,
+    failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl WitnessSink for FlakySink {
+    fn intent(&mut self, i: &Intent) -> Result<(), ark_core::SinkError> {
+        self.inner.intent(i)
+    }
+    fn witness(&mut self, w: &ark_core::DeathWitness) -> Result<String, ark_core::SinkError> {
+        self.inner.witness(w)
+    }
+    fn incident(&mut self, i: &Incident) -> Result<(), ark_core::SinkError> {
+        self.inner.incident(i)
+    }
+    fn passport(&mut self, p: &Passport) -> Result<(), ark_core::SinkError> {
+        if (self.trigger)(p) && !self.failed.swap(true, Ordering::SeqCst) {
+            return Err(ark_core::SinkError::Io("injected: the disk refused".into()));
+        }
+        self.inner.passport(p)
+    }
+    fn tally(
+        &mut self,
+        process: &str,
+        t: &ark_core::DeathTally,
+    ) -> Result<(), ark_core::SinkError> {
+        self.inner.tally(process, t)
+    }
+    fn load_tally(
+        &self,
+        process: &str,
+    ) -> Result<Option<ark_core::DeathTally>, ark_core::SinkError> {
+        self.inner.load_tally(process)
+    }
+    fn load_passport(&self) -> Result<Option<Passport>, ark_core::SinkError> {
+        self.inner.load_passport()
+    }
+}
+
+fn supervisor_with_flaky_sink(
+    manifest: &RuntimeManifest,
+    berth: &Berth,
+    driver: Box<dyn Driver>,
+    trigger: fn(&Passport) -> bool,
+) -> (Supervisor, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    let scope = Supervisor::scope_for(manifest, berth).unwrap();
+    let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sink = FlakySink {
+        inner: Spool::open(&berth.data_root, scope).unwrap(),
+        trigger,
+        failed: failed.clone(),
+    };
+    let supervisor = Supervisor::new(
+        manifest.clone(),
+        berth.clone(),
+        driver,
+        Box::new(sink),
+        Box::new(SystemClock),
+    )
+    .unwrap();
+    (supervisor, failed)
+}
+
+/// BB7: a passport that cannot be written when a withdrawal is decided never loses the
+/// withdrawal. The child is still stopped and witnessed as withdrawn, the run still ends 3, and
+/// the error is printed.
+#[test]
+fn a_withdrawal_survives_a_passport_that_cannot_be_written_at_that_moment() {
+    use ark_core::{enforce::NoLeaf, manifest::ProcessQuota, passport::EffectiveTier};
+
+    ark_supervisor::driver::keep_said();
+    let root = tempfile::tempdir().unwrap();
+    let mut required = child("required", "exec sleep 30", Vec::new(), policy(0, 2_000));
+    required.quota = Some(ProcessQuota {
+        memory_max_bytes: Some(32 << 20),
+        require_tier: Some(EffectiveTier::Enforced),
+        ..ProcessQuota::default()
+    });
+    let manifest = RuntimeManifest {
+        schema: 2,
+        processes: vec![required],
+        ..RuntimeManifest::default()
+    };
+    let berth = berth_for(&manifest, root.path().into(), &["required"]);
+    let (driver, _looks, _started) = losing("required", NoLeaf::LeftLeaf);
+    let (supervisor, failed) =
+        supervisor_with_flaky_sink(&manifest, &berth, Box::new(driver), |passport| {
+            passport.processes.iter().any(|entry| {
+                entry
+                    .enforcement
+                    .as_ref()
+                    .is_some_and(|enforcement| enforcement.withdrawn.is_some())
+            })
+        });
+    let shutdown = supervisor.shutdown_flag();
+    let running = thread::spawn(move || supervisor.run());
+    let spool = reader(&berth, &manifest);
+    let summary = wait_until("the withdrawal witness", Duration::from_secs(20), || {
+        witnesses_of(&spool, "required").into_iter().next()
+    });
+    assert!(
+        failed.load(Ordering::SeqCst),
+        "the passport write was refused"
+    );
+    let full = spool.read_witness(&summary.cid).unwrap();
+    let entry = &full.passport.processes[0];
+    assert!(
+        entry
+            .enforcement
+            .as_ref()
+            .is_some_and(|enforcement| enforcement.withdrawn.is_some()),
+        "the witness carries the withdrawal"
+    );
+    shutdown.store(true, Ordering::SeqCst);
+    let outcome = running.join().unwrap().expect("the run survives the write");
+    assert_eq!(outcome.exit_code, 3);
+    assert!(
+        ark_supervisor::driver::said()
+            .iter()
+            .any(|line| line.contains("required") && line.contains("passport could not be written")),
+        "the error is reported"
+    );
+}
+
+/// BB7: a passport that cannot be written when a shed is taken never loses the shed.
+#[test]
+fn a_shed_survives_a_passport_that_cannot_be_written_at_that_moment() {
+    ark_supervisor::driver::keep_said();
+    let manifest = shed_manifest("exec sleep 60", 2_000);
+    let root = tempfile::tempdir().unwrap();
+    let berth = berth_for(&manifest, root.path().into(), &SHED_FAMILY);
+    let driver = PressureDriver {
+        weights: SHED_FAMILY.into_iter().zip([30, 30, 10, 15]).collect(),
+        limit: Some(100),
+        live: Default::default(),
+    };
+    let (supervisor, failed) =
+        supervisor_with_flaky_sink(&manifest, &berth, Box::new(driver), |passport| {
+            passport.processes.iter().any(|entry| entry.shed.is_some())
+        });
+    let shutdown = supervisor.shutdown_flag();
+    let running = thread::spawn(move || supervisor.run());
+    let spool = reader(&berth, &manifest);
+    let summary = wait_until("the shed witness of hog-a", Duration::from_secs(20), || {
+        witnesses_of(&spool, "hog-a").into_iter().next()
+    });
+    assert!(
+        failed.load(Ordering::SeqCst),
+        "the passport write was refused"
+    );
+    let witness = spool.read_witness(&summary.cid).unwrap();
+    assert!(
+        witness.shed.is_some(),
+        "the witness carries the shed record"
+    );
+    shutdown.store(true, Ordering::SeqCst);
+    running.join().unwrap().expect("the run survives the write");
+    assert!(
+        ark_supervisor::driver::said()
+            .iter()
+            .any(|line| line.contains("hog-a") && line.contains("passport could not be written")),
+        "the error is reported"
+    );
+}

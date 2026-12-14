@@ -53,7 +53,7 @@ use ark_core::{
 use elohim_epr_rea::model::atom_cid;
 
 use crate::{
-    driver::{Driver, DriverError},
+    driver::{say, Driver, DriverError},
     pipes::{spawn_line_reader, StreamTap},
     reaper::{
         become_subreaper, proc_status_sample, reap_with_rusage, wait_nowait, ReapError, WaitEvent,
@@ -898,10 +898,12 @@ impl Worker {
             });
         }
         let tier = enforcement.tier.clone();
-        self.update_passport(|entry| {
+        // A passport that cannot be written now never loses the withdrawal: the fact is held
+        // in memory, the child is still stopped, and the next write (its death) carries it.
+        self.update_passport_or_say(|entry| {
             entry.effective_tier = tier.clone();
             entry.enforcement = Some(enforcement);
-        })?;
+        });
         if !withdraw {
             return Ok(None);
         }
@@ -939,7 +941,8 @@ impl Worker {
             return Ok(None);
         };
         self.shed_record = Some(request.record);
-        self.update_passport(|entry| entry.shed = Some(request.record))?;
+        // As with a withdrawal: a failed write never loses the shed.
+        self.update_passport_or_say(|entry| entry.shed = Some(request.record));
         Ok(Some(Event::ShedRequested {
             signal: self.spec.policy.shutdown.signal,
         }))
@@ -1593,6 +1596,19 @@ impl Worker {
         write_passport(&self.sink, &self.passport)?;
         self.notify_state();
         Ok(())
+    }
+
+    /// [`Self::update_passport`] for a fact that must never be lost to a write: the mutation
+    /// always lands in the held passport, and a write that fails is reported and left for the
+    /// next write to carry.
+    fn update_passport_or_say(&self, mutate: impl FnOnce(&mut ProcessPassport)) {
+        if let Err(error) = self.update_passport(mutate) {
+            say(&format!(
+                "ark: {}'s passport could not be written ({error}); the fact is kept and the \
+                 next passport write carries it",
+                self.spec.name
+            ));
+        }
     }
 
     fn set_last_verdict(&self, verdict: RestartVerdict) -> Result<(), SupervisorError> {

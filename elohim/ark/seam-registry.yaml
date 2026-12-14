@@ -695,7 +695,9 @@ decisionPoints:
     justification: A child that required a tier and lost it is stopped and witnessed with the lowered enforcement
       and the withdrawal on its enforcement (Enforcement.withdrawn, the tier required, the tier held and why),
       never quietly kept and never restarted. refused_below stays the start-time refusal and is never set by a
-      withdrawal; the Stop intent keeps its reason text, but nothing reads the fact from it.
+      withdrawal; the Stop intent keeps its reason text, but nothing reads the fact from it. A passport that
+      cannot be written at the withdrawal never loses it: the held passport keeps it, the child is still
+      stopped, the next write carries it and the error is printed.
   contractTests:
   - path: elohim/ark/core/src/lifecycle.rs
     testName: a_withdrawn_child_is_stopped_witnessed_and_never_decided
@@ -706,6 +708,9 @@ decisionPoints:
   - path: elohim/ark/core/src/witness.rs
     testName: an_enforced_witness_keeps_its_cid_with_no_withdrawal
     kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_withdrawal_survives_a_passport_that_cannot_be_written_at_that_moment
+    kind: integration
 - name: BoundingDriver::recheck
   kind: verdict-fn
   sourceLocation:
@@ -945,10 +950,15 @@ decisionPoints:
   - id: C4
     status: answered
     justification: A death that races the request is judged as a death; a request for a reaped pid is dropped.
+      A passport that cannot be written when the shed is taken never loses it (Worker::update_passport_or_say):
+      the child is still shed and witnessed with its record, and the error is printed.
   contractTests:
   - path: elohim/ark/core/src/lifecycle.rs
     testName: a_shed_request_stops_the_child_with_its_own_signal
     kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_shed_survives_a_passport_that_cannot_be_written_at_that_moment
+    kind: integration
   - path: elohim/ark/core/src/lifecycle.rs
     testName: a_shed_death_closes_its_incident_without_a_verdict
     kind: unit
