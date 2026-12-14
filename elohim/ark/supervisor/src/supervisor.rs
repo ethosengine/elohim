@@ -43,8 +43,8 @@ use ark_core::{
     manifest::{ChildSpec, ManifestError, Probe, ProcessKind, RuntimeManifest},
     rea::ReaProjectionError,
     shed::{
-        band_of, keep_shedding, shed_plan, Band, BandHold, HeldReading, Pressure, PressureUnknown,
-        ShedBands, ShedCandidate, ShedLeaf, ShedRecord,
+        band_of, shed_plan, Band, BandHold, HeldReading, Pressure, PressureUnknown, ShedBands,
+        ShedCandidate, ShedLeaf, ShedRecord,
     },
     BoundedBy, Clock, DeathRecord, DeathTally, DeathWitness, ExitClass, GiveUpReason, Incident,
     IncidentClose, Intent, IntentAction, Passport, ProcessPassport, ProcessSample, RestartContext,
@@ -1811,9 +1811,7 @@ impl Worker {
 const PRESSURE_THREAD: &str = "ark-pressure";
 
 /// The one place that reads memory pressure and plans sheds ([`Supervisor::start_pressure_step`]).
-/// Per tick: read through the one reader, plan over every running child, post one shed to that
-/// child's handle, wait for its death (bounded by its grace plus a second), re-measure, and go on
-/// while [`keep_shedding`] says so: at most three a tick, and only while still high or above.
+/// Post at most one request per tick. Each request consumes both readings.
 struct PressureStep {
     envelope: ark_core::manifest::RuntimeEnvelope,
     bands: ShedBands,
@@ -1857,112 +1855,116 @@ impl PressureStep {
     }
 
     fn tick(&self, lines: &mut PressureLines) {
-        let mut shed_this_tick = 0;
-        while !self.stopping() {
-            let reading = self.driver.memory_pressure();
-            let (band, committed_bytes, limit_bytes, holder, incomplete) =
-                match (band_of(&self.bands, &reading), reading) {
-                    (
-                        Some(band),
-                        Pressure::Known {
-                            committed_bytes,
-                            limit_bytes,
-                            holder,
-                            incomplete,
-                        },
-                    ) => (band, committed_bytes, limit_bytes, holder, incomplete),
-                    (_, Pressure::Unknown(why)) => {
-                        lines.hold.reset();
-                        if lines.unknown != Some(why) {
-                            say(&format!(
-                                "ark: memory pressure is unknown ({why:?}); nothing is shed"
-                            ));
-                            lines.unknown = Some(why);
-                        }
-                        return;
-                    }
-                    (None, Pressure::Known { .. }) => return,
-                };
-            if let Some(was) = lines.unknown.take() {
-                say(&format!(
-                    "ark: memory pressure is known again (was unknown: {was:?}): {committed_bytes} \
-                     of {limit_bytes} bytes committed"
-                ));
-            }
-            let visibility = if incomplete {
-                "a tighter limit may be hidden"
-            } else {
-                "complete chain"
-            };
-            if lines.band != Some(band) || lines.incomplete != Some(incomplete) {
-                lines.incomplete = Some(incomplete);
-                say(&format!(
-                    "ark: memory band {band:?}: {committed_bytes} of {limit_bytes} bytes committed, limit held by {holder:?}, {visibility}"
-                ));
-                lines.band = Some(band);
-            }
-            // BC3: shed only on a band held on consecutive readings. Within a tick, the
-            // re-measure after a shed is the next reading.
-            let Some(band) = lines.hold.observe(Some(HeldReading {
-                band,
-                committed_bytes,
-                limit_bytes,
-            })) else {
-                return;
-            };
-            if !keep_shedding(band, shed_this_tick) {
-                return;
-            }
-            let figures = lines
-                .hold
-                .readings()
-                .iter()
-                .map(|r| format!("{} of {}", r.committed_bytes, r.limit_bytes))
-                .collect::<Vec<_>>()
-                .join(" then ");
-            let running: Vec<ShedCandidate> = self
+        if self.stopping()
+            || self
                 .board
                 .lock()
                 .expect("shed board lock")
                 .values()
-                .filter(|slot| !slot.taken && slot.request.is_none())
-                .filter_map(|slot| slot.running.clone())
-                .collect();
-            let Some(next) = shed_plan(&self.envelope, band, &running).into_iter().next() else {
-                return;
+                .any(|slot| slot.taken && slot.running.is_some())
+        {
+            lines.hold.reset();
+            return;
+        }
+        let reading = self.driver.memory_pressure();
+        let (band, committed_bytes, limit_bytes, holder, incomplete) =
+            match (band_of(&self.bands, &reading), reading) {
+                (
+                    Some(band),
+                    Pressure::Known {
+                        committed_bytes,
+                        limit_bytes,
+                        holder,
+                        incomplete,
+                    },
+                ) => (band, committed_bytes, limit_bytes, holder, incomplete),
+                (_, Pressure::Unknown(why)) => {
+                    lines.hold.reset();
+                    if lines.unknown != Some(why) {
+                        say(&format!(
+                            "ark: memory pressure is unknown ({why:?}); nothing is shed"
+                        ));
+                        lines.unknown = Some(why);
+                    }
+                    return;
+                }
+                (None, Pressure::Known { .. }) => return,
             };
-            let record = ShedRecord {
-                incomplete: Some(incomplete),
-                band,
-                rung: next.rung,
-                committed_bytes,
-                limit_bytes,
-                holder,
-                at_epoch_ms: self.clock.now_epoch_ms(),
-                leaf: None,
-            };
-            if let Some(slot) = self
-                .board
-                .lock()
-                .expect("shed board lock")
-                .get_mut(&next.name)
-            {
-                slot.request = Some(ShedRequest {
-                    pid: next.pid,
-                    record,
-                });
-            }
+        if let Some(was) = lines.unknown.take() {
             say(&format!(
+                "ark: memory pressure is known again (was unknown: {was:?}): {committed_bytes} \
+                     of {limit_bytes} bytes committed"
+            ));
+        }
+        let visibility = if incomplete {
+            "a tighter limit may be hidden"
+        } else {
+            "complete chain"
+        };
+        if lines.band != Some(band) || lines.incomplete != Some(incomplete) {
+            lines.incomplete = Some(incomplete);
+            say(&format!(
+                    "ark: memory band {band:?}: {committed_bytes} of {limit_bytes} bytes committed, limit held by {holder:?}, {visibility}"
+                ));
+            lines.band = Some(band);
+        }
+        let Some(band) = lines.hold.observe(Some(HeldReading {
+            band,
+            committed_bytes,
+            limit_bytes,
+        })) else {
+            return;
+        };
+        if band.rank() < Band::High.rank() {
+            return;
+        }
+        let figures = lines
+            .hold
+            .readings()
+            .iter()
+            .map(|r| format!("{} of {}", r.committed_bytes, r.limit_bytes))
+            .collect::<Vec<_>>()
+            .join(" then ");
+        let running: Vec<ShedCandidate> = self
+            .board
+            .lock()
+            .expect("shed board lock")
+            .values()
+            .filter(|slot| !slot.taken && slot.request.is_none())
+            .filter_map(|slot| slot.running.clone())
+            .collect();
+        let Some(next) = shed_plan(&self.envelope, band, &running).into_iter().next() else {
+            return;
+        };
+        let record = ShedRecord {
+            readings: Some(lines.hold.readings().try_into().expect("held pair")),
+            incomplete: Some(incomplete),
+            band,
+            rung: next.rung,
+            committed_bytes,
+            limit_bytes,
+            holder,
+            at_epoch_ms: self.clock.now_epoch_ms(),
+            leaf: None,
+        };
+        if let Some(slot) = self
+            .board
+            .lock()
+            .expect("shed board lock")
+            .get_mut(&next.name)
+        {
+            slot.request = Some(ShedRequest {
+                pid: next.pid,
+                record,
+            });
+        }
+        say(&format!(
                 "ark: asked {} (pid {}) to shed (rung {}) at {band:?}, held on readings of {figures} bytes committed, limit held by {holder:?}, {visibility}",
                 next.name, next.pid, next.rung
             ));
-            // BC5: only a death seen (and an empty leaf) lets the re-measure count as the next
-            // reading; otherwise nothing more is shed this tick.
-            if !self.wait_for_death(&next.name, next.pid) {
-                self.end_tick_unseen(&next.name, next.pid);
-                return;
-            }
-            shed_this_tick += 1;
+        lines.hold.reset();
+        if !self.wait_for_death(&next.name, next.pid) {
+            self.end_tick_unseen(&next.name, next.pid);
         }
     }
 

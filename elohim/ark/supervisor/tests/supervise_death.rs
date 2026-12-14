@@ -2379,10 +2379,9 @@ fn a_shed_child_stays_shed_while_pressure_is_low() {
     run.stop();
 }
 
-/// BC8: at most three sheds a tick. Five rungs held at hard through the tick: exactly three are
-/// shed in it, the rest a tick later.
+/// Each rung needs a fresh pair of ticks after the last death.
 #[test]
-fn at_most_three_are_shed_in_one_tick() {
+fn five_rungs_need_five_fresh_pairs_of_ticks() {
     const FAMILY: [&str; 7] = [
         "keeper",
         "hog-a",
@@ -2402,7 +2401,7 @@ fn at_most_three_are_shed_in_one_tick() {
         }),
         ..RuntimeManifest::default()
     };
-    // 105 of 100, and still 102 after three sheds: hard throughout.
+    // 105 of 100, and still 100 after five sheds: hard throughout.
     let run = shed_run_family(
         manifest,
         &FAMILY,
@@ -2412,14 +2411,21 @@ fn at_most_three_are_shed_in_one_tick() {
         BTreeMap::new(),
         Rigging::default(),
     );
-    let mut at: Vec<u64> = FAMILY[1..6]
+    let at: Vec<u64> = FAMILY[1..6]
         .iter()
-        .map(|name| shed_witness(&run, name).shed.expect("a record").at_epoch_ms)
+        .enumerate()
+        .map(|(i, name)| {
+            let record = shed_witness(&run, name).shed.unwrap();
+            assert_eq!(record.rung, i as u32);
+            assert_eq!(
+                record.readings.unwrap().map(|r| r.committed_bytes),
+                [105 - i as u64; 2]
+            );
+            record.at_epoch_ms
+        })
         .collect();
     run.stop();
-    at.sort_unstable();
-    let first_tick = at.iter().filter(|t| **t < at[0] + 1_500).count();
-    assert_eq!(first_tick, 3, "{at:?}");
+    assert!(at.windows(2).all(|p| p[1] >= p[0] + 3900), "{at:?}");
 }
 
 /// BC9: a measure this ark does not implement is read, and nothing is shed on it.

@@ -14,8 +14,7 @@
 //! - [`shed_plan`]: which running children to shed, in order. Each `shed_order` position is a
 //!   rung; `High` sheds rung 0 only and `Hard` walks every rung; within a rung the newest start
 //!   goes first. A `protected` child and a child in neither list are never planned.
-//! - [`keep_shedding`]: after each shed and its re-measure, whether to shed again this tick: at
-//!   most [`SHEDS_PER_TICK`], and only while the band is still `High` or above.
+//! - [`BandHold`]: a fresh pair of consecutive readings for each shed.
 //!
 //! A shed is recorded as a [`ShedRecord`]: kinds and figures only, never a path, carried in an
 //! additive optional field of the witness and the passport. Nothing here performs I/O.
@@ -26,9 +25,6 @@ use crate::{
     limits::{Enforcer, Governed},
     manifest::{Bands, RuntimeEnvelope},
 };
-
-/// The most children shed in one tick; each shed is followed by a re-measure (ram-guard's cap).
-pub const SHEDS_PER_TICK: usize = 3;
 
 /// The bands ram-guard sheds at when the manifest declares none: soft, high, hard.
 pub const DEFAULT_BANDS: Bands = Bands {
@@ -314,15 +310,13 @@ pub fn shed_plan(
     plan
 }
 
-/// Whether to shed again this tick: fewer than [`SHEDS_PER_TICK`] shed so far, and the
-/// re-measured band still `High` or above.
 /// BC3: the readings, one tick apart, a band must hold before a rung is shed. A spike on one
 /// reading sheds nothing. A departure from ram-guard, which acts on one sample: a shed here is not
 /// undone until ark next starts, so it waits for the band to hold.
 pub const READINGS_TO_SHED: usize = 2;
 
 /// One reading as [`BandHold`] keeps it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeldReading {
     /// Its band.
     pub band: Band,
@@ -371,10 +365,6 @@ impl BandHold {
     }
 }
 
-pub fn keep_shedding(band: Band, shed_this_tick: usize) -> bool {
-    shed_this_tick < SHEDS_PER_TICK && band.rank() >= Band::High.rank()
-}
-
 /// BC4: what became of a shed child's leaf, on its record.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -396,6 +386,9 @@ pub enum ShedLeaf {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub struct ShedRecord {
+    /// The two samples, oldest first. Absent on earlier records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readings: Option<[HeldReading; READINGS_TO_SHED]>,
     /// The band the reading that planned it fell in.
     pub band: Band,
     /// Its `shed_order` position.
@@ -594,7 +587,6 @@ mod tests {
         assert!(shed_plan(&envelope, Band::Soft, &running).is_empty());
         assert!(shed_plan(&envelope, Band::Below, &running).is_empty());
         assert!(shed_plan(&envelope, Band::Unknown, &running).is_empty());
-        assert!(!keep_shedding(Band::Soft, 0));
     }
 
     #[test]
@@ -736,6 +728,7 @@ mod tests {
     #[test]
     fn a_shed_record_round_trips_and_carries_no_path() {
         let record = ShedRecord {
+            readings: None,
             incomplete: None,
             band: Band::Hard,
             rung: 1,

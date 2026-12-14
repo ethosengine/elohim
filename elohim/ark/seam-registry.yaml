@@ -974,11 +974,8 @@ decisionPoints:
     modulePath: elohim_ark_core::shed
   summary: Reads committed memory against the chain's governing memory limit into a band (>= at 70/80/88 by
     default, or the manifest's graded bands, which a declaration must give as 0 < soft < high < hard <= 100;
-    stored bands out of that order are read, and the supervisor sheds nothing on them). keep_shedding allows at
-    most three sheds a tick and only while the re-measured band is high or above. BC3 - a rung is shed only on a
-    band held on READINGS_TO_SHED (2) consecutive readings one tick apart (BandHold, the lower of them); a reading
-    below soft or unknown resets the count, and within a tick the re-measure after a confirmed shed is the next
-    reading. A departure from ram-guard, which acts on one sample - a shed is not undone until ark next starts.
+    stored bands out of that order are read, and the supervisor sheds nothing on them). One shed consumes two consecutive readings
+    one tick apart. The lower band governs. Unknown pressure or a reading below soft clears the pair.
   concernIds:
   - id: C4
     status: answered
@@ -989,16 +986,13 @@ decisionPoints:
     testName: bands_default_to_ram_guards_70_80_88_and_take_the_manifests_graded
     kind: unit
   - path: elohim/ark/core/src/shed.rs
-    testName: at_most_three_per_tick_and_shedding_stops_once_below_high
-    kind: unit
-  - path: elohim/ark/core/src/shed.rs
     testName: an_unknown_limit_or_unknown_use_sheds_nothing_and_says_so
     kind: unit
   - path: elohim/ark/core/src/shed.rs
     testName: a_band_sheds_only_once_it_holds_on_two_consecutive_readings
     kind: unit
   - path: elohim/ark/supervisor/tests/supervise_death.rs
-    testName: at_most_three_are_shed_in_one_tick
+    testName: five_rungs_need_five_fresh_pairs_of_ticks
     kind: integration
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_spike_on_one_reading_sheds_nothing
@@ -1103,14 +1097,12 @@ decisionPoints:
     modulePath: elohim_ark_supervisor::supervisor
   summary: The one place that reads memory pressure and plans sheds, a single ark-pressure thread started only
     when the envelope declares a shed order. Per 2 s tick, one reading and one plan over every running child;
-    it posts a shed to that child's handle and waits for its death (its grace plus a second), re-measures, and
-    goes on while keep_shedding allows. The child's own thread takes the request after its death check and
+    it posts at most one shed and clears both readings. The child's own thread takes the request after its death check and
     signals only a pid it spawned and has not reaped. A shed leaves the run's exit code as it would have been.
     BC2 - a shed child whose restart policy is permanent holds the run open (its thread waits) until ark's stop
     is asked, then the run ends by the ordinary shutdown with its ordinary exit code; a shed child that is not
-    permanent ends its thread at once. BC5 - the next rung is planned in the same tick only once the shed
-    child's death was seen and its leaf ended empty (or it had none) within its grace and a second; otherwise
-    the tick ends with one line and a request its thread never took is withdrawn, so no request outlives the tick
+    permanent ends its thread at once. A new pair starts after the shed finishes. A request the child
+    never took is withdrawn at the end of the tick
     that posted it. BC4 - a child with a leaf is stopped whole: at its death the driver kills what remains with
     the leaf's own cgroup.kill (never a walk of pids) and removes the leaf before the death is visible to the
     pressure step; the record says Emptied, Left or Absent. BD8 - the pids a leaf lists (except the supervised
