@@ -23,8 +23,11 @@ export function readingLegs(hookText) {
 
 // Every `gate_step_reading` invocation in the hook text, wherever it stands on its line (after a
 // `[ … ] ||` guard, `true &&`, `;`, `if …; then`, …). Its leg must be a literal name: bare,
-// 'single' or "double" quoted. Three shapes are not call sites: a call with no arguments (the EXIT
-// fill and the string that installs it), the function definition, and the helper's own dynamic fill
+// 'single' or "double" quoted. A backslash-continued call is joined to one logical line first and
+// reported at the line where it starts. These shapes alone are not call sites: a comment line; the
+// function definition (`gate_step_reading() {`); a call with no arguments, that is the word at the
+// end of its line, before `; & | ) }` or `#`, or as the closing word of a quoted string (the EXIT
+// fill and the string that installs it); and the helper's own dynamic fill
 // `<status> "$reading_name" skipped` documented above the function. Anything else is `unparsed`.
 const READING_WORD = /(?:^|[\s;&|(){`])gate_step_reading(?=[\s;&|)}"'`]|$)/g;
 const LEG_TOKEN = /^(?:([a-z][a-z0-9-]*)|'([a-z][a-z0-9-]*)'|"([a-z][a-z0-9-]*)")(?=\s|$)/;
@@ -32,21 +35,28 @@ const LEG_TOKEN = /^(?:([a-z][a-z0-9-]*)|'([a-z][a-z0-9-]*)'|"([a-z][a-z0-9-]*)"
 export function scanReadingCalls(hookText) {
   const calls = [];
   const unparsed = [];
-  hookText.split('\n').forEach((line, index) => {
-    if (/^\s*#/.test(line)) return;
+  const physical = hookText.split('\n');
+  for (let index = 0; index < physical.length; index += 1) {
+    const start = index + 1;
+    let line = physical[index];
+    if (/^\s*#/.test(line)) continue;
+    while (/(?<!\\)(?:\\\\)*\\$/.test(line) && index + 1 < physical.length) {
+      index += 1;
+      line = `${line.slice(0, -1)} ${physical[index]}`;
+    }
     for (const hit of line.matchAll(READING_WORD)) {
       const rest = line.slice(hit.index + hit[0].length).trimStart();
-      if (rest === '' || /^(?:[;&|)}#]|\\$|["'`]\s*(?:$|[;&|)}]))/.test(rest)) continue;
+      if (rest === '' || /^(?:[;&|)}#]|["'`]\s*(?:$|[;&|)}]))/.test(rest)) continue;
       const parts = /^(\S+)\s+(.*)$/.exec(rest);
       const leg = parts ? LEG_TOKEN.exec(parts[2]) : null;
       const outcome = leg ? /^\s*(\S+)/.exec(parts[2].slice(leg[0].length)) : null;
       if (leg && outcome) {
-        calls.push({ name: leg[1] || leg[2] || leg[3], outcome: outcome[1], line: index + 1 });
+        calls.push({ name: leg[1] || leg[2] || leg[3], outcome: outcome[1], line: start });
       } else if (!/^\S+\s+"\$reading_name"\s+skipped(?:\s|$)/.test(rest)) {
-        unparsed.push({ line: index + 1, text: line.trim() });
+        unparsed.push({ line: start, text: line.trim() });
       }
     }
-  });
+  }
   return { calls, unparsed };
 }
 

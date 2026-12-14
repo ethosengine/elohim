@@ -211,3 +211,23 @@ test('the real hook has no unparsed gate_step_reading invocation', () => {
   assert.ok(scanReadingCalls(hookText).calls.length > 20);
   assert.deepEqual(checkAlwaysRunLegs(loadRepository(ROOT)).findings, []);
 });
+
+test('a backslash-continued call is joined and read; one that names an untabled leg is a finding', () => {
+  const bodyFor = call => `gate_step_reading 0 charlie ran 1 a b\n${call}`;
+  const check = call => checkAlwaysRunLegs({
+    hookText: hook([['charlie']], bodyFor(call)),
+    registry: { legs: { charlie: ALWAYS } },
+    habits: HABITS,
+  }).findings;
+  const calls = readingCalls(bodyFor('gate_step_reading \\\n  0 charlie ran 1 a b'));
+  assert.deepEqual(calls.map(call => [call.name, call.line]), [['charlie', 1], ['charlie', 2]]);
+  assert.deepEqual(check('gate_step_reading \\\n  0 charlie ran 1 a b'), []);
+  const found = check('gate_step_reading \\\n  0 delta ran 1 a b');
+  assert.equal(found.length, 2);
+  assert.match(found[0], /^delta \(line 4\)/);
+  const bad = check('true && gate_step_reading \\\n  0 "$LEG" ran 1 a b');
+  assert.equal(bad.length, 1);
+  assert.match(bad[0], /^unparsed gate_step_reading invocation at line 4: /);
+  // a comment line never continues onto the next line
+  assert.deepEqual(check('# note \\\n  gate_step_reading 0 charlie ran 1 a b'), []);
+});
