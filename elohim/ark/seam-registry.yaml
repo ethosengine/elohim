@@ -711,6 +711,8 @@ decisionPoints:
   - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_withdrawal_survives_a_passport_that_cannot_be_written_at_that_moment
     kind: integration
+  gapNote: Recorded, not built. A child that dies between its thread's death check and the withdrawal's signal
+    is recorded as a withdrawal (witnessed Stopped, not judged as a crash); the shutdown path has the same window.
 - name: BoundingDriver::recheck
   kind: verdict-fn
   sourceLocation:
@@ -767,6 +769,12 @@ decisionPoints:
     testName: a_contested_knob_lowers_its_resource_as_contested
     kind: unit
   - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: the_supervisors_tick_lowers_the_passport_tier_through_the_bounding_driver
+    kind: integration
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_unreadable_membership_is_unknown_and_never_left_leaf
+    kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
     testName: a_knob_that_cannot_be_reapplied_lowers_the_passport_tier_and_says_so
     kind: integration
   gapNote: Recorded, not built. A put-back can block (a cgroup write under memory pressure) and can itself
@@ -808,6 +816,9 @@ decisionPoints:
     justification: The count of leaves killed, removed and kept, and each unlisted leaf left, are printed at
       establish.
   contractTests:
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_old_scope_is_never_cleared_without_proof_of_this_berths_lock
+    kind: unit
   - path: elohim/ark/supervisor/src/enforce.rs
     testName: leaves_this_berth_made_in_a_dead_arks_old_scope_are_killed_and_removed_under_the_lock
     kind: unit

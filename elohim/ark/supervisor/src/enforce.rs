@@ -4698,6 +4698,14 @@ mod tests {
             .resources
             .iter()
             .any(|entry| entry.resource == BoundResource::Pids && entry.applied == Applied::Leaf));
+        // BB9 (2): the failed re-apply is said, with what the child now runs at.
+        assert!(
+            crate::driver::said_here()
+                .iter()
+                .any(|line| line.contains("bound no longer holds (KnobRefused")),
+            "the lowering is said: {:?}",
+            crate::driver::said_here()
+        );
         // Sticky: the same loss is not reported again, and nothing raises it.
         assert_eq!(driver.recheck(started.pid), None);
         let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
@@ -5647,6 +5655,103 @@ mod tests {
                     ark_core::drift::CONTESTED_TICKS
                 ))),
             "the total is said at settle"
+        );
+    }
+
+    /// A fixture whose membership read fails, as an unreadable `/proc/<pid>/cgroup` does.
+    struct NoMembership(DirFs);
+    impl CgroupFs for NoMembership {
+        fn read(&self, rel: &Path) -> io::Result<String> {
+            self.0.read(rel)
+        }
+        fn write(&self, rel: &Path, value: &str) -> io::Result<()> {
+            self.0.write(rel, value)
+        }
+        fn mkdir(&self, rel: &Path) -> io::Result<()> {
+            self.0.mkdir(rel)
+        }
+        fn rmdir(&self, rel: &Path) -> io::Result<()> {
+            self.0.rmdir(rel)
+        }
+        fn child_dirs(&self, rel: &Path) -> io::Result<Vec<String>> {
+            self.0.child_dirs(rel)
+        }
+        fn writable(&self, rel: &Path) -> bool {
+            self.0.writable(rel)
+        }
+        fn open_for_join(&self, rel: &Path) -> io::Result<OwnedFd> {
+            self.0.open_for_join(rel)
+        }
+        fn membership(&self, _pid: u32) -> Option<String> {
+            None
+        }
+    }
+
+    /// BB9 (3): a membership that cannot be read is unknown, never "left its leaf", even when
+    /// ark knows its own cgroup.
+    #[test]
+    fn an_unreadable_membership_is_unknown_and_never_left_leaf() {
+        let dir = own("");
+        let fixture = DirFs::fixture(dir.path().to_path_buf());
+        fixture.mkdir(Path::new("leaf")).unwrap();
+        let held = vec![KnobWrite {
+            knob: CgroupKnob::MemoryMax,
+            value: (32 * MIB).to_string(),
+        }];
+        fs::write(dir.path().join("leaf/memory.max"), (32 * MIB).to_string()).unwrap();
+        let fs = NoMembership(fixture);
+        let (seen, unread) = observe(&fs, "leaf", &held, Some("/fixture-own"), 4242);
+        assert_eq!(seen.presence, Presence::Exists);
+        assert_eq!(seen.member, Membership::Unknown);
+        assert_eq!(unread, None);
+        assert!(
+            !judge_drift(&held, &seen).contains(&Drift::LeftLeaf),
+            "an unread membership is never taken as having left"
+        );
+    }
+
+    /// BB9 (4): a lock that is not this berth's clears nothing in an old scope, even one the
+    /// held ledger lists.
+    #[test]
+    fn an_old_scope_is_never_cleared_without_proof_of_this_berths_lock() {
+        let data = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let prefix = leaf_prefix(&berth(data.path()));
+        let names = [
+            format!("{prefix}0123456789ab-child-0"),
+            format!("{prefix}0123456789ab-child-1"),
+        ];
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let old = old_scope_with_leaves(data.path(), &names, &names);
+        // The other berth's ledger lists the same leaves: only the proof stands between them.
+        drop(berth_lock(elsewhere.path()));
+        let other = Ledger::of(elsewhere.path());
+        for name in &names {
+            other.append(&old.path().join(name)).unwrap();
+        }
+        let dir = own(&format!("{}\n", std::process::id()));
+        let enclosure = Enclosure::establish(
+            Box::new(DirFs::fixture(dir.path().to_path_buf())),
+            std::process::id(),
+            &berth(data.path()),
+            berth_lock(elsewhere.path()),
+        );
+        assert_eq!(enclosure.not_delegated(), Some(NoLeaf::NoBerthLock));
+        for name in &names {
+            assert!(old.path().join(name).is_dir(), "{name} left");
+        }
+        assert_eq!(
+            fs::read_to_string(old.path().join(names[1]).join("cgroup.kill")).unwrap(),
+            "",
+            "the busy leaf was never killed"
+        );
+        assert_eq!(
+            (
+                enclosure.stale_killed(),
+                enclosure.stale_removed(),
+                enclosure.stale_left()
+            ),
+            (0, 0, 0)
         );
     }
 }

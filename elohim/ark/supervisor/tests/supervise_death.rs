@@ -2122,3 +2122,131 @@ fn a_shed_survives_a_passport_that_cannot_be_written_at_that_moment() {
         "the error is reported"
     );
 }
+
+/// BB9 (1): the two-second tick, driven by the supervisor through the bounding driver (not
+/// `recheck` called directly), lowers the tier the passport carries: the tier is read from the
+/// passport after the tick, not taken from the start. The failed re-apply is said.
+#[test]
+fn the_supervisors_tick_lowers_the_passport_tier_through_the_bounding_driver() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use ark_core::{
+        enforce::{Applied, CgroupKnob, NoLeaf, NotApplied},
+        limits::{CgroupState, CoresSource, Governing, Hard, LimitChain},
+        manifest::ProcessQuota,
+        passport::EffectiveTier,
+    };
+    use ark_supervisor::enforce::{BerthLock, BoundingDriver, DirFs, Enclosure};
+
+    ark_supervisor::driver::keep_said();
+    let root = tempfile::tempdir().unwrap();
+    // A fixture cgroup: this test process alone in it, delegated, offering the controllers.
+    let cgroup = tempfile::tempdir().unwrap();
+    for (file, text) in [
+        ("cgroup.procs", format!("{}\n", std::process::id())),
+        (
+            "cgroup.controllers",
+            "cpuset cpu io memory pids\n".to_string(),
+        ),
+        ("cgroup.subtree_control", String::new()),
+        ("cgroup.type", "domain\n".to_string()),
+    ] {
+        std::fs::write(cgroup.path().join(file), text).unwrap();
+    }
+    let mut bounded = child("bounded", "exec sleep 30", Vec::new(), policy(0, 2_000));
+    bounded.quota = Some(ProcessQuota {
+        memory_max_bytes: Some(32 << 20),
+        ..ProcessQuota::default()
+    });
+    let manifest = RuntimeManifest {
+        schema: 2,
+        processes: vec![bounded],
+        ..RuntimeManifest::default()
+    };
+    let berth = berth_for(&manifest, root.path().join("data"), &["bounded"]);
+    std::fs::create_dir_all(&berth.data_root).unwrap();
+    let enclosure = Enclosure::establish(
+        Box::new(DirFs::fixture(cgroup.path().to_path_buf())),
+        std::process::id(),
+        &berth,
+        BerthLock::take(&berth).unwrap().expect("this berth's lock"),
+    );
+    assert_eq!(enclosure.not_delegated(), None);
+    let chain = LimitChain {
+        hard: Hard {
+            memory_bytes: Some(8 << 30),
+            cores: Some(8),
+            cores_source: CoresSource::CpuInfo,
+            virtual_machine: Some(false),
+        },
+        boundaries: Vec::new(),
+        cgroup: CgroupState::V1Only,
+        governing: Governing {
+            memory: None,
+            cpu_millis: None,
+            pids: None,
+        },
+    };
+    let driver = BoundingDriver::with(enclosure, None, chain);
+    let supervisor = supervisor_with_driver(&manifest, &berth, Box::new(driver));
+    let shutdown = supervisor.shutdown_flag();
+    let running = thread::spawn(move || supervisor.run());
+    let spool = reader(&berth, &manifest);
+    let started = wait_until("bounded starts enforced", Duration::from_secs(10), || {
+        passport_of(&spool)?
+            .processes
+            .into_iter()
+            .find(|entry| entry.name == "bounded" && entry.pid.is_some())
+    });
+    assert_eq!(started.effective_tier, EffectiveTier::Enforced);
+    // Someone raises the ceiling and takes the knob from ark: it cannot be put back.
+    let leaf = std::fs::read_dir(cgroup.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.is_dir()
+                && !path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .ends_with("supervisor")
+        })
+        .expect("the child's leaf");
+    let knob = leaf.join("memory.max");
+    std::fs::write(&knob, "max\n").unwrap();
+    std::fs::set_permissions(&knob, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let entry = wait_until(
+        "the tick lowers the passport tier",
+        Duration::from_secs(10),
+        || {
+            passport_of(&spool)?.processes.into_iter().find(|entry| {
+                entry.name == "bounded" && entry.effective_tier != EffectiveTier::Enforced
+            })
+        },
+    );
+    assert_eq!(entry.effective_tier, EffectiveTier::None);
+    assert_eq!(entry.pid, started.pid, "lowered, still the same child");
+    let memory = &entry.enforcement.expect("the lowered record").resources[0];
+    assert_eq!(
+        memory.applied,
+        Applied::NotApplied {
+            why: NotApplied::LostWhileRunning
+        }
+    );
+    assert_eq!(
+        memory.leaf_refused,
+        Some(NoLeaf::KnobRefused {
+            knob: CgroupKnob::MemoryMax
+        })
+    );
+    assert!(
+        ark_supervisor::driver::said()
+            .iter()
+            .any(|line| line.contains("bounded's bound no longer holds (KnobRefused")),
+        "the failed re-apply is said"
+    );
+    std::fs::set_permissions(&knob, std::fs::Permissions::from_mode(0o644)).unwrap();
+    shutdown.store(true, Ordering::SeqCst);
+    let outcome = running.join().unwrap().unwrap();
+    assert_eq!(outcome.exit_code, 0, "nothing required the tier");
+}
