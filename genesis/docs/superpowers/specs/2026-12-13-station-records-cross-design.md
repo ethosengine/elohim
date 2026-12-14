@@ -18,8 +18,9 @@ refines:
 graduation-trigger: >-
   On two of the steward's devices running the landed dev with a restarted `epr peer serve`, a
   claim, a fulfilment, a verdict and an acceptance recorded on one device read in the other's
-  `epr flow context` as "claimed on <device>" and so on within one fold. That station is no longer
-  actionable there, and nothing on the reading device counts the crossed records as its own.
+  `epr flow context` as "claimed on <device>" and so on within one fold. The station stays
+  actionable there, annotated, and nothing on the reading device counts the crossed records as its
+  own.
 cites:
   - "station-seated-in-habit-scope-design | The first slice whose §14 Crossing requirements this design answers; its §4 identity, §6 state and §7 store provenance are reused | sha256:39417d7cdf2b0625 | path: genesis/docs/superpowers/specs/2026-12-08-station-seated-in-habit-scope-design.md"
   - "station-is-a-stage-of-its-habits-process-design | The station design whose §11 leaves records crossing to the first slice's §14 and changes nothing in it | sha256:869baf205447c984 | path: genesis/docs/superpowers/specs/2026-12-10-station-is-a-stage-of-its-habits-process-design.md"
@@ -302,9 +303,14 @@ remedy is to revoke its admission, which check 1 makes take effect at the next r
 
 **Crossing ships with the statement, not before it.** `commit:` is not carried.
 
-**Unbound records suppress no work.** A record that fails checks 1 to 3 reads `crossed, not
-bound`. Pending, contested and undeclared records are information too. None of them changes a
-count, the arrival line, the choice of next station, or whether a station is actionable (§8, §10).
+**No crossed record suppresses work (integrator decision, 2026-12-13).** A record that fails
+checks 1 to 3 reads `crossed, not bound`. Pending, contested and undeclared records are information
+too. In this landing a bound crossed record is also information only: no crossed record, bound or
+not, changes a count, the arrival line, the choice of next station, or whether a station is
+actionable (§8, §10). It adds an annotation and a crossed line. Letting a bound crossed claim take
+a station out of a sibling's unclaimed count and out of "next" is a later station, after the
+binding, historical-eligibility and emission defects the review found are fixed (report, "Phase B
+confirm fixes").
 
 ## 7. Recovery before exposure
 
@@ -371,8 +377,9 @@ any count, the arrival line or the choice of next station:
   replay. The envelope filter (§3) keeps crossing events out of all of them, own and folded alike.
 - **A local claim over a bound crossed standing claim** warns and is not refused.
 - **Wording.** A crossed claim's `wording:` is judged against this checkout's span digest.
-- **Arrival.** `flow/arrival.rs` leaves bound crossed claims out of the unclaimed count and out of
-  "next", and adds "claimed on <device>: N". The arrival reader re-checks admission (§6).
+- **Arrival.** `flow/arrival.rs` counts every local candidate and chooses "next" from them alone;
+  a bound crossed claim only adds "claimed on <device>: N" (the integrator's annotate-only decision,
+  2026-12-13; suppression is a later station). The arrival reader re-checks admission (§6).
   `LEDGER_SCOPE` and the arrival text become "this device's ledger and what has folded from
   <devices>".
 - **Intents need not cross.** A station intent is a pure function of (habit, name).
@@ -550,8 +557,8 @@ safe; `intend.rs` `land` shows otherwise.
   or is mistaken binds what it signs until its admission is revoked, and revocation takes effect at
   the next read.
 - **What the trustful binding is accepted for.** Crossed records **inform only**. A bound crossed
-  record is counted nowhere and cannot be acted on. At most, it leaves a station out of a
-  sibling's unclaimed count and out of "next". Actor claims do not cross: the envelope carries
+  record is counted nowhere and cannot be acted on. In this landing it does not even leave a
+  station out of a sibling's unclaimed count or out of "next": it annotates only. Actor claims do not cross: the envelope carries
   `provider` and no `actor-claim:` slot, so a crossed verdict cannot satisfy the first slice's
   §7.5 on another device. When "acting on a crossed record" is designed (§11), the binding is
   argued again. (This is Fable's condition for accepting it, 2026-12-13.)
