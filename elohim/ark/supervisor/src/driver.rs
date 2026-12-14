@@ -13,7 +13,7 @@ use std::{
 
 use ark_core::{
     berth::Berth,
-    enforce::{meets, Breach, Enforcement},
+    enforce::{meets, Breach, Enforcement, NoLeaf},
     exit::ExitClass,
     limits::LimitChain,
     manifest::{ChildSpec, ProcessKind},
@@ -83,6 +83,18 @@ pub struct Settled {
     pub breach: Option<Breach>,
 }
 
+/// What one periodic look at a running child's bound changed: the enforcement is lower than it
+/// was, and why. A look that changed nothing (no drift, or a changed knob put back and read back
+/// as written) returns no `Recheck`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recheck {
+    /// The child's enforcement now, never above what it was ([`ark_core::drift::lower_for`]).
+    pub enforcement: Enforcement,
+    /// Why the bound stopped holding (a knob that could not be put back, the leaf gone, the child
+    /// seen outside it).
+    pub why: NoLeaf,
+}
+
 /// The seam between a declared child and a running one.
 ///
 /// `Send + Sync` is part of the seam, not an implementation detail: the supervisor gives each
@@ -113,6 +125,15 @@ pub trait Driver: Send + Sync {
     /// Absence is unsupported or unreadable, never the pre-spawn artifact hash.
     /// The caller must still own the unreaped child to prevent PID reuse.
     fn running_artifact_sha256(&self, _pid: u32) -> Option<String> {
+        None
+    }
+
+    /// Look once at a running child's bound, as the supervisor's watch does on its tick: put back
+    /// a knob that changed in a leaf that still exists, and lower the enforcement where the bound
+    /// no longer holds. `Some` only when the enforcement was lowered by this look. The caller
+    /// must still own the unreaped child, so `pid` names no other process. The default bounds
+    /// nothing, so it has nothing to look at.
+    fn recheck(&self, _pid: u32) -> Option<Recheck> {
         None
     }
 

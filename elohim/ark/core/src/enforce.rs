@@ -407,6 +407,11 @@ pub enum NotApplied {
     /// The operator declined enforcement for this ark (`ARK_ENFORCEMENT=off`): the child was
     /// started as the native driver starts it, and nothing holds its bound.
     DeclinedByOperator,
+    /// The child's own leaf held this resource at start and stopped holding it while the child
+    /// ran (a knob that could not be put back, the leaf gone, or the child seen outside it; the
+    /// resource's `leaf_refused` says which). Nothing replaces it: no rlimit or nice can be
+    /// applied to a process after it started.
+    LostWhileRunning,
     /// A reason this reader does not know (written by a newer ark). Read, never written: a
     /// record from a newer ark stays readable instead of failing whole.
     #[serde(other)]
@@ -515,6 +520,13 @@ pub enum NoLeaf {
         /// The knob.
         knob: CgroupKnob,
     },
+    /// The child's leaf no longer existed while the child ran.
+    LeafGone,
+    /// The child was seen outside its leaf while it ran.
+    LeftLeaf,
+    /// The berth's private ledger of the leaves it makes could not be written, so no leaf was
+    /// made: a leaf ark cannot later prove is this berth's is one it would never remove.
+    LedgerRefused,
     /// A reason this reader does not know (written by a newer ark). Read, never written: a
     /// record from a newer ark stays readable instead of failing whole.
     #[serde(other)]

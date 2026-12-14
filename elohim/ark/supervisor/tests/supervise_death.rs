@@ -34,7 +34,7 @@ use ark_core::{
     ProcessSample, RestartVerdict, RuntimeScope, WitnessSink, UNIT_PROCESS_MS,
 };
 use ark_supervisor::{
-    driver::{Driver, DriverError, Fingerprint, Started},
+    driver::{Driver, DriverError, Fingerprint, Recheck, Started},
     native::{sha256_file, NativeDriver},
     reaper::wait_nowait,
     spool::{Spool, WitnessSummary},
@@ -1359,4 +1359,282 @@ fn a_child_that_dies_as_the_stop_is_asked_is_not_spawned_again() {
         .find(|(process, _)| process == "dies")
         .map(|(_, state)| state.clone());
     assert_eq!(last.as_deref(), Some("idle"), "the last state announced");
+}
+
+/// A driver that starts like the native one, claims an Enforced leaf for memory, and whose
+/// periodic look finds the memory bound lost (for `why`) once, from its second look on.
+struct LosingDriver {
+    target: &'static str,
+    why: ark_core::enforce::NoLeaf,
+    looks: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    started: std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+}
+
+fn claimed_enforced() -> ark_core::enforce::Enforcement {
+    use ark_core::enforce::{
+        decide_tier, Applied, BoundResource, Confinement, Enforcement, ResourceEnforcement,
+    };
+    let resources = vec![ResourceEnforcement {
+        resource: BoundResource::Memory,
+        declared: 32 << 20,
+        applied: Applied::Leaf,
+        leaf_refused: None,
+        notes: Vec::new(),
+        cpu_weight: None,
+    }];
+    Enforcement {
+        tier: decide_tier(&resources),
+        confinement: Confinement::Cooperative,
+        resources,
+        leaf: true,
+        no_leaf: None,
+        refused_below: None,
+        started_then_killed: false,
+    }
+}
+
+impl Driver for LosingDriver {
+    fn fingerprint(&self) -> Fingerprint {
+        NativeDriver.fingerprint()
+    }
+
+    fn start(&self, spec: &ChildSpec, berth: &Berth) -> Result<Started, DriverError> {
+        let mut plain = spec.clone();
+        plain.quota = None;
+        let mut started = NativeDriver.start(&plain, berth)?;
+        started.enforcement = Some(claimed_enforced());
+        if spec.name == self.target {
+            *self.started.lock().unwrap() = Some(started.pid);
+        }
+        Ok(started)
+    }
+
+    fn signal(&self, pid: u32, signal: i32) -> Result<(), DriverError> {
+        NativeDriver.signal(pid, signal)
+    }
+
+    fn stats(&self, pid: u32) -> Option<ProcessSample> {
+        NativeDriver.stats(pid)
+    }
+
+    fn recheck(&self, pid: u32) -> Option<Recheck> {
+        use ark_core::{drift::lower_for, enforce::BoundResource};
+        if *self.started.lock().unwrap() != Some(pid) {
+            return None;
+        }
+        // The target's first look finds the bound; the second finds it lost; later looks find
+        // nothing new.
+        (self.looks.fetch_add(1, Ordering::SeqCst) == 1).then(|| Recheck {
+            enforcement: lower_for(
+                &claimed_enforced(),
+                &[BoundResource::Memory],
+                self.why.clone(),
+            ),
+            why: self.why.clone(),
+        })
+    }
+}
+
+fn losing(
+    target: &'static str,
+    why: ark_core::enforce::NoLeaf,
+) -> (
+    LosingDriver,
+    std::sync::Arc<std::sync::atomic::AtomicU32>,
+    std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+) {
+    let looks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let started = std::sync::Arc::new(std::sync::Mutex::new(None));
+    (
+        LosingDriver {
+            target,
+            why,
+            looks: looks.clone(),
+            started: started.clone(),
+        },
+        looks,
+        started,
+    )
+}
+
+#[test]
+fn a_knob_that_cannot_be_reapplied_lowers_the_passport_tier_and_says_so() {
+    use ark_core::{
+        enforce::{Applied, CgroupKnob, NoLeaf, NotApplied},
+        manifest::ProcessQuota,
+        passport::EffectiveTier,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let mut bounded = child("bounded", "exec sleep 30", Vec::new(), policy(0, 2_000));
+    bounded.quota = Some(ProcessQuota {
+        memory_max_bytes: Some(32 << 20),
+        ..ProcessQuota::default()
+    });
+    let manifest = RuntimeManifest {
+        schema: 2,
+        processes: vec![bounded],
+        ..RuntimeManifest::default()
+    };
+    let berth = berth_for(&manifest, root.path().into(), &["bounded"]);
+    let why = NoLeaf::KnobRefused {
+        knob: CgroupKnob::MemoryMax,
+    };
+    let (driver, looks, started) = losing("bounded", why.clone());
+    let supervisor = supervisor_with_driver(&manifest, &berth, Box::new(driver));
+    let shutdown = supervisor.shutdown_flag();
+    let running = thread::spawn(move || supervisor.run());
+    let spool = reader(&berth, &manifest);
+    let entry = wait_until(
+        "the lowered tier in the passport",
+        Duration::from_secs(15),
+        || {
+            passport_of(&spool)?.processes.into_iter().find(|entry| {
+                // The entry before the start also reads None: only a lowered enforcement counts.
+                entry.name == "bounded"
+                    && entry.effective_tier == EffectiveTier::None
+                    && entry
+                        .enforcement
+                        .as_ref()
+                        .is_some_and(|enforcement| enforcement.tier == EffectiveTier::None)
+            })
+        },
+    );
+    // Lowered, still running, and not withdrawn: nothing required the tier.
+    let pid = started.lock().unwrap().expect("started");
+    assert_eq!(entry.pid, Some(pid));
+    let enforcement = entry.enforcement.expect("the lowered enforcement");
+    assert_eq!(
+        enforcement.resources[0].applied,
+        Applied::NotApplied {
+            why: NotApplied::LostWhileRunning
+        }
+    );
+    assert_eq!(enforcement.resources[0].leaf_refused, Some(why));
+    assert_eq!(enforcement.refused_below, None);
+    assert!(looks.load(Ordering::SeqCst) >= 2);
+    // A few more ticks: the child keeps running, and the tier is never raised again.
+    thread::sleep(Duration::from_millis(4_500));
+    // SAFETY: signal 0 only checks existence.
+    assert_eq!(unsafe { libc::kill(pid as libc::pid_t, 0) }, 0);
+    let entry = passport_of(&spool)
+        .unwrap()
+        .processes
+        .into_iter()
+        .find(|entry| entry.name == "bounded")
+        .unwrap();
+    assert_eq!(entry.effective_tier, EffectiveTier::None);
+    shutdown.store(true, Ordering::SeqCst);
+    let outcome = running.join().unwrap().unwrap();
+    assert_eq!(outcome.exit_code, 0);
+    assert!(
+        witnesses_of(&spool, "bounded").is_empty(),
+        "a stop is not a death"
+    );
+}
+
+#[test]
+fn a_child_that_required_enforced_and_lost_it_is_stopped_witnessed_and_not_restarted() {
+    use ark_core::{
+        enforce::{Applied, NoLeaf, NotApplied},
+        intent::IntentAction,
+        manifest::ProcessQuota,
+        passport::EffectiveTier,
+        witness::IncidentClose,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let mut required = child("required", "exec sleep 30", Vec::new(), policy(0, 2_000));
+    required.quota = Some(ProcessQuota {
+        memory_max_bytes: Some(32 << 20),
+        require_tier: Some(EffectiveTier::Enforced),
+        ..ProcessQuota::default()
+    });
+    // A sibling with no requirement keeps running through the withdrawal.
+    let sibling = child("sibling", "exec sleep 30", Vec::new(), policy(0, 2_000));
+    let manifest = RuntimeManifest {
+        schema: 2,
+        processes: vec![required, sibling],
+        ..RuntimeManifest::default()
+    };
+    let berth = berth_for(&manifest, root.path().into(), &["required", "sibling"]);
+    let (driver, _looks, started) = losing("required", NoLeaf::LeftLeaf);
+    let supervisor = supervisor_with_driver(&manifest, &berth, Box::new(driver));
+    let shutdown = supervisor.shutdown_flag();
+    let running = thread::spawn(move || supervisor.run());
+    let spool = reader(&berth, &manifest);
+
+    let witness = wait_until("the withdrawal witness", Duration::from_secs(20), || {
+        witnesses_of(&spool, "required").into_iter().next()
+    });
+    assert_eq!(
+        witness.verdict, None,
+        "a withdrawal is never judged as a crash"
+    );
+    let full = spool.read_witness(&witness.cid).unwrap();
+    let entry = full
+        .passport
+        .processes
+        .iter()
+        .find(|entry| entry.name == "required")
+        .unwrap();
+    assert_eq!(
+        entry.effective_tier,
+        EffectiveTier::None,
+        "never reported higher"
+    );
+    let enforcement = entry.enforcement.as_ref().expect("the lowered enforcement");
+    assert_eq!(enforcement.refused_below, Some(EffectiveTier::Enforced));
+    assert_eq!(enforcement.no_leaf, Some(NoLeaf::LeftLeaf));
+    assert_eq!(
+        enforcement.resources[0].applied,
+        Applied::NotApplied {
+            why: NotApplied::LostWhileRunning
+        }
+    );
+
+    // Stopped with its own signal, after an intent that says why; started once only.
+    let intents = intents_of(root.path(), "required");
+    assert!(
+        intents
+            .iter()
+            .any(|intent| matches!(intent.action, IntentAction::Stop { .. })
+                && intent.reason.starts_with("withdrawn")),
+        "{intents:?}"
+    );
+    thread::sleep(Duration::from_millis(1_500));
+    let spawns = intent_count(root.path(), "required", |action| {
+        matches!(action, IntentAction::Spawn | IntentAction::Restart { .. })
+    });
+    assert_eq!(spawns, 1, "not restarted in this incarnation");
+    let incident = incidents_of(&spool, "required").pop().expect("an incident");
+    assert!(
+        matches!(incident.closed, Some(IncidentClose::Stopped { .. })),
+        "{incident:?}"
+    );
+    let pid = started.lock().unwrap().expect("started");
+    // SAFETY: signal 0 only checks existence; the supervisor reaped its own child.
+    assert_ne!(unsafe { libc::kill(pid as libc::pid_t, 0) }, 0);
+    let sibling_pid = passport_of(&spool)
+        .unwrap()
+        .processes
+        .into_iter()
+        .find(|entry| entry.name == "sibling")
+        .and_then(|entry| entry.pid);
+    assert!(sibling_pid.is_some(), "the sibling keeps running");
+
+    shutdown.store(true, Ordering::SeqCst);
+    let outcome = running.join().unwrap().unwrap();
+    assert_eq!(outcome.exit_code, 3, "a withdrawn child is not delivered");
+}
+
+fn intent_count(
+    root: &std::path::Path,
+    process: &str,
+    which: impl Fn(&ark_core::intent::IntentAction) -> bool,
+) -> usize {
+    intents_of(root, process)
+        .iter()
+        .filter(|intent| which(&intent.action))
+        .count()
 }

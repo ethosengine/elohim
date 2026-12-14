@@ -33,6 +33,13 @@ pub enum ChildState {
         rung: usize,
         since_epoch_ms: u64,
     },
+    /// A running child is being stopped because ark withdrew it: it required a tier and no
+    /// longer holds it. Its death is witnessed and never reaches the restart governor.
+    /// The supervisor stamps `since_epoch_ms` just as it does for `Dying`.
+    Withdrawing { pid: u32, since_epoch_ms: u64 },
+    /// A withdrawn child is down, its death witnessed, and it is not started again in this
+    /// incarnation.
+    Withdrawn,
     /// A child died unexpectedly and awaits a restart verdict.
     Dead,
     /// Restart policy permanently stopped retrying the child.
@@ -54,6 +61,9 @@ pub enum Event {
     Died { class: ExitClass },
     /// Request graceful shutdown with the policy-selected signal.
     StopRequested { signal: i32 },
+    /// Withdraw the running child with the policy-selected signal: it required a tier it no
+    /// longer holds. Not a shutdown of the ark, and not a death to be judged.
+    WithdrawRequested { signal: i32 },
     /// The graceful shutdown period elapsed.
     GraceExpired,
     /// Restart policy reached a verdict for the latest death.
@@ -198,6 +208,37 @@ pub fn step(state: ChildState, event: Event) -> (ChildState, Vec<Action>) {
                 Action::SendSignal(signal),
             ],
         ),
+        (
+            ChildState::Booting { pid, .. } | ChildState::Live { pid },
+            Event::WithdrawRequested { signal },
+        ) => (
+            ChildState::Withdrawing {
+                pid,
+                since_epoch_ms: 0,
+            },
+            vec![
+                Action::RecordIntent(IntentAction::Stop {
+                    signal,
+                    // Placeholder, as for a stop: the supervisor stamps the child's own grace.
+                    grace_ms: 0,
+                }),
+                Action::SendSignal(signal),
+            ],
+        ),
+        // A withdrawn child's death is witnessed in its own incident and closed as stopped; the
+        // governor is never asked, so it is never restarted and never counted as a crash.
+        (ChildState::Withdrawing { .. }, Event::Died { class: _ }) => (
+            ChildState::Withdrawn,
+            vec![
+                Action::OpenIncident,
+                Action::WriteWitness,
+                Action::CloseIncident(IncidentCloseKind::Stopped),
+                Action::Exit,
+            ],
+        ),
+        (state @ ChildState::Withdrawing { .. }, Event::GraceExpired) => {
+            (state, vec![Action::Kill])
+        }
         (ChildState::Dying { .. }, Event::Died { class: _ }) => (
             ChildState::Idle,
             vec![
@@ -456,6 +497,84 @@ mod tests {
             step(state.clone(), Event::GraceExpired),
             (state, vec![Action::Kill])
         );
+    }
+
+    #[test]
+    fn a_withdrawn_child_is_stopped_witnessed_and_never_decided() {
+        for state in [
+            ChildState::Booting { pid: 42, rung: 0 },
+            ChildState::Live { pid: 42 },
+        ] {
+            let (next, actions) = step(state, Event::WithdrawRequested { signal: 15 });
+            assert_eq!(
+                next,
+                ChildState::Withdrawing {
+                    pid: 42,
+                    since_epoch_ms: 0
+                }
+            );
+            assert!(matches!(
+                &actions[0],
+                Action::RecordIntent(IntentAction::Stop { signal: 15, .. })
+            ));
+            assert_eq!(actions[1], Action::SendSignal(15));
+        }
+        let withdrawing = ChildState::Withdrawing {
+            pid: 42,
+            since_epoch_ms: 1_000,
+        };
+        assert_eq!(
+            step(withdrawing.clone(), Event::GraceExpired),
+            (withdrawing.clone(), vec![Action::Kill])
+        );
+        // A shutdown asked meanwhile changes nothing: the withdrawal is already a stop.
+        assert_eq!(
+            step(withdrawing.clone(), Event::StopRequested { signal: 2 }),
+            (withdrawing.clone(), vec![])
+        );
+        let (next, actions) = step(
+            withdrawing,
+            Event::Died {
+                class: ExitClass::Signaled {
+                    signal: 15,
+                    core_dumped: false,
+                },
+            },
+        );
+        assert_eq!(next, ChildState::Withdrawn);
+        assert_eq!(
+            actions,
+            vec![
+                Action::OpenIncident,
+                Action::WriteWitness,
+                Action::CloseIncident(IncidentCloseKind::Stopped),
+                Action::Exit,
+            ]
+        );
+        assert!(
+            !actions.contains(&Action::Decide),
+            "never judged as a crash"
+        );
+        // A withdrawal asked of a child already being stopped, or already killed for a failed
+        // readiness rung, changes nothing: that death is judged as it already would be.
+        for state in [
+            ChildState::Dying {
+                pid: 42,
+                since_epoch_ms: 1,
+            },
+            ChildState::ReadinessFailed {
+                pid: 42,
+                rung: 0,
+                since_epoch_ms: 1,
+            },
+            ChildState::Withdrawn,
+            ChildState::Idle,
+        ] {
+            assert_eq!(
+                step(state.clone(), Event::WithdrawRequested { signal: 15 }),
+                (state, vec![])
+            );
+        }
     }
 
     #[test]

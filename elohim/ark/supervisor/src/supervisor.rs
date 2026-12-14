@@ -37,6 +37,7 @@ use std::{
 
 use ark_core::{
     berth::Berth,
+    drift::must_stop,
     lifecycle::{step, Action, ChildState, Event, IncidentCloseKind},
     manifest::{ChildSpec, ManifestError, Probe, ProcessKind, RuntimeManifest},
     rea::ReaProjectionError,
@@ -63,6 +64,8 @@ const BOOT_POLL: Duration = Duration::from_millis(100);
 const LIVE_POLL: Duration = Duration::from_millis(250);
 /// Interval between polls while a child is expected to terminate.
 const DYING_POLL: Duration = Duration::from_millis(100);
+/// How often a running child's bound is looked at ([`Driver::recheck`]).
+const WATCH_TICK: Duration = Duration::from_secs(2);
 /// Granularity at which a backoff sleep re-checks the shutdown flag.
 const SLEEP_TICK: Duration = Duration::from_millis(50);
 /// How long a child started below its required tier, then killed, is waited for before it is
@@ -367,6 +370,8 @@ impl Supervisor {
                 last_give_up_reason: None,
                 grace_expired: false,
                 gave_up: false,
+                last_watch: Instant::now(),
+                withdraw_reason: None,
             };
             let name = spec.name.clone();
             let shutdown = Arc::clone(&self.shutdown);
@@ -387,7 +392,7 @@ impl Supervisor {
                         if outcome.is_ok() {
                             guard.disarm();
                         }
-                        outcome.map(|()| worker.gave_up)
+                        outcome.map(|()| worker.gave_up || worker.state == ChildState::Withdrawn)
                     })
                     .map_err(|error| SupervisorError::Io {
                         path: PathBuf::from(format!("thread ark-{name}")),
@@ -569,6 +574,10 @@ struct Worker {
     last_give_up_reason: Option<GiveUpReason>,
     grace_expired: bool,
     gave_up: bool,
+    /// When the child's bound was last looked at ([`Worker::watch_bound`]).
+    last_watch: Instant,
+    /// Why the child is being withdrawn, once it is: it lost a tier it required.
+    withdraw_reason: Option<String>,
 }
 
 impl Worker {
@@ -614,6 +623,16 @@ impl Worker {
                     since_epoch_ms: self.now_ms(),
                 }
             }
+            ChildState::Withdrawing {
+                pid,
+                since_epoch_ms: 0,
+            } => {
+                self.grace_expired = false;
+                ChildState::Withdrawing {
+                    pid,
+                    since_epoch_ms: self.now_ms(),
+                }
+            }
             ChildState::ReadinessFailed {
                 pid,
                 rung,
@@ -635,12 +654,16 @@ impl Worker {
     fn poll(&mut self) -> Result<Option<Event>, SupervisorError> {
         match self.state.clone() {
             // Terminal: `Idle` is only re-entered after a stop, and `GaveUp` is permanent.
-            ChildState::Idle | ChildState::GaveUp => Ok(None),
+            ChildState::Idle | ChildState::GaveUp | ChildState::Withdrawn => Ok(None),
             // Transient: the follow-up event is always enqueued by the action that made them.
             ChildState::Spawning { .. } | ChildState::Dead => Ok(None),
             ChildState::Booting { pid, rung } => self.poll_booting(pid, rung),
             ChildState::Live { pid } => self.poll_live(pid),
             ChildState::Dying {
+                pid,
+                since_epoch_ms,
+            }
+            | ChildState::Withdrawing {
                 pid,
                 since_epoch_ms,
             }
@@ -681,6 +704,9 @@ impl Worker {
             if let Some(event) = self.shutdown_event() {
                 return Ok(Some(event));
             }
+            if let Some(event) = self.watch_bound(pid)? {
+                return Ok(Some(event));
+            }
             if self.probe_satisfied(&probe) {
                 return Ok(Some(Event::RungPassed { rung, of }));
             }
@@ -700,6 +726,9 @@ impl Worker {
                 return Ok(Some(event));
             }
             if let Some(event) = self.shutdown_event() {
+                return Ok(Some(event));
+            }
+            if let Some(event) = self.watch_bound(pid)? {
                 return Ok(Some(event));
             }
             thread::sleep(LIVE_POLL);
@@ -723,6 +752,50 @@ impl Worker {
             }
             thread::sleep(DYING_POLL);
         }
+    }
+
+    /// Looks at the child's bound once per [`WATCH_TICK`], through the driver
+    /// ([`Driver::recheck`]). Called only after `check_death` found the child alive and unreaped,
+    /// from the one thread that reaps it, so `pid` names no other process. A lowering is written
+    /// to the passport at once, at the tier the child now holds; a child that required a tier it
+    /// no longer meets is withdrawn: the passport records the requirement it missed, and the
+    /// returned event stops it with its own shutdown signal.
+    fn watch_bound(&mut self, pid: u32) -> Result<Option<Event>, SupervisorError> {
+        if self.last_watch.elapsed() < WATCH_TICK {
+            return Ok(None);
+        }
+        self.last_watch = Instant::now();
+        let Some(recheck) = self.driver.recheck(pid) else {
+            return Ok(None);
+        };
+        let required = self
+            .spec
+            .quota
+            .as_ref()
+            .and_then(|quota| quota.require_tier.clone());
+        let mut enforcement = recheck.enforcement;
+        let withdraw = must_stop(&enforcement, required.as_ref());
+        if withdraw {
+            enforcement.refused_below.clone_from(&required);
+        }
+        let tier = enforcement.tier.clone();
+        self.update_passport(|entry| {
+            entry.effective_tier = tier.clone();
+            entry.enforcement = Some(enforcement);
+        })?;
+        if !withdraw {
+            return Ok(None);
+        }
+        let reason = format!(
+            "withdrawn: required tier {:?}, holds {tier:?} after {:?}",
+            required.unwrap_or_default(),
+            recheck.why
+        );
+        eprintln!("ark: {} {reason}", self.spec.name);
+        self.withdraw_reason = Some(reason);
+        Ok(Some(Event::WithdrawRequested {
+            signal: self.spec.policy.shutdown.signal,
+        }))
     }
 
     /// Learns of a death without consuming it, then consumes it with its accounting.
@@ -952,9 +1025,10 @@ impl Worker {
             IntentAction::Restart { attempt, after_s } => {
                 format!("restart attempt {attempt} after {after_s}s of backoff")
             }
-            IntentAction::Stop { signal, grace_ms } => {
-                format!("shutdown requested: signal {signal}, then {grace_ms}ms of grace")
-            }
+            IntentAction::Stop { signal, grace_ms } => match &self.withdraw_reason {
+                Some(reason) => format!("{reason}: signal {signal}, then {grace_ms}ms of grace"),
+                None => format!("shutdown requested: signal {signal}, then {grace_ms}ms of grace"),
+            },
             IntentAction::Kill => {
                 if self.grace_expired {
                     "grace period expired".to_string()
@@ -1363,11 +1437,13 @@ impl Worker {
             ChildState::Booting { pid, .. }
             | ChildState::Live { pid }
             | ChildState::ReadinessFailed { pid, .. }
-            | ChildState::Dying { pid, .. } => Some(pid),
+            | ChildState::Dying { pid, .. }
+            | ChildState::Withdrawing { pid, .. } => Some(pid),
             ChildState::Idle
             | ChildState::Spawning { .. }
             | ChildState::Dead
-            | ChildState::GaveUp => None,
+            | ChildState::GaveUp
+            | ChildState::Withdrawn => None,
         };
         observer.on_state(
             &self.spec.name,
@@ -1392,6 +1468,8 @@ fn child_state_name(state: &ChildState) -> &'static str {
         ChildState::ReadinessFailed { .. } => "readiness_failed",
         ChildState::Dead => "dead",
         ChildState::GaveUp => "give_up",
+        ChildState::Withdrawing { .. } => "withdrawing",
+        ChildState::Withdrawn => "withdrawn",
     }
 }
 

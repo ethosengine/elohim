@@ -171,12 +171,21 @@
 //! transient scope from `systemd-run`, a rootless container, a bus-activated service) is placed
 //! by that manager outside the leaf and is not bounded, stopped or counted by it.
 //!
-//! At settle, ark re-reads every knob write that held at start and names each that reads back
-//! differently ([`Drift::KnobChanged`]); a leaf that no longer exists is [`Drift::LeafGone`]; and a
-//! child last seen outside its leaf is [`Drift::LeftLeaf`]. Membership is read from
-//! `/proc/<pid>/cgroup` at the moments ark already looks at a child (a stats read, a signal), never
-//! by a periodic poll, so a child that leaves and is never looked at again is not seen leaving.
-//! Drift is recorded as kinds on the witness's `breach` and printed.
+//! While a bounded child runs, the supervisor looks at its leaf on a fixed tick
+//! ([`BoundingDriver`]'s `recheck`, every two seconds, from the child's own supervision thread
+//! while the child is unreaped, so its pid names no other process). Every decision is
+//! [`ark_core::drift`]'s. A knob that changed in a leaf that still exists is written again as it
+//! was at start and read back; the tier stays while the read-back matches. The first put-back of
+//! each knob is printed, and the count at settle. A knob that cannot be put back lowers the
+//! resource it held to [`NotApplied::LostWhileRunning`]; a leaf that is gone
+//! ([`NoLeaf::LeafGone`]) or a child seen outside it ([`NoLeaf::LeftLeaf`], from
+//! `/proc/<pid>/cgroup`; an unreadable membership is never taken as having left) lowers everything
+//! the leaf held. A lowering is printed, never raises a tier, and is sticky for the child's run: a
+//! lowered memory bound no longer makes a later kill a quota kill. A child that required a tier
+//! and lost it is withdrawn by the supervisor. At settle every knob write that still held is
+//! re-read and every drift seen while the child ran is named ([`Drift::KnobChanged`],
+//! [`Drift::LeafGone`], [`Drift::LeftLeaf`]); drift is recorded as kinds on the witness's
+//! `breach` and printed. Between ticks a child can leave and return unseen.
 //!
 //! A guest (code run on behalf of someone ark does not trust to cooperate) is admitted only at
 //! Enforced AND [`Confinement::Isolated`] ([`Enforcement::admits_guest`]). Isolated needs a
@@ -228,6 +237,9 @@ use std::{
 
 use ark_core::{
     berth::Berth,
+    drift::{
+        answer_drift, judge_drift, leaf_held, lower_for, DriftAnswer, LeafObservation, Membership,
+    },
     enforce::{
         child_bound, classify_exit, decide_tier, event_count, fallback, outer_for, peak_over_bound,
         plan_writes, planned_memory_max, read_back_matches, swap_knob_satisfied, unbounded,
@@ -245,7 +257,7 @@ use elohim_device_runtime::flock::Flock;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    driver::{require_tier, Driver, DriverError, Fingerprint, Settled, Started},
+    driver::{require_tier, Driver, DriverError, Fingerprint, Recheck, Settled, Started},
     native::{launch, NativeDriver},
 };
 
@@ -1082,8 +1094,14 @@ struct LeafRecord {
     ark_killed: bool,
     /// The knob writes that held at start, re-read at settle for drift.
     held: Vec<KnobWrite>,
-    /// The child was last seen (at a stats read or a signal) outside its leaf.
+    /// The child was last seen (at a stats read, a signal or a recheck) outside its leaf.
     left_leaf: bool,
+    /// What the child holds now: as it started, or lower after a recheck. Never raised.
+    enforcement: Enforcement,
+    /// Every drift a recheck saw while the child ran, named again at settle.
+    seen: Vec<Drift>,
+    /// Per knob, how many times a recheck put it back.
+    reapplied: Vec<(CgroupKnob, u32)>,
 }
 
 /// Starts children like [`NativeDriver`] and bounds those that declare a bound.
@@ -1639,6 +1657,9 @@ impl Driver for BoundingDriver {
                 ark_killed: false,
                 held,
                 left_leaf: false,
+                enforcement: enforcement.clone(),
+                seen: Vec::new(),
+                reapplied: Vec::new(),
             },
         );
         started.enforcement = Some(enforcement);
@@ -1703,6 +1724,103 @@ impl Driver for BoundingDriver {
         self.native.running_artifact_sha256(pid)
     }
 
+    fn recheck(&self, pid: u32) -> Option<Recheck> {
+        let (name, leaf, held, enforcement) = {
+            let running = lock(&self.running);
+            let record = running.get(&pid)?;
+            // A lowering is sticky: once the leaf holds nothing for the child, there is nothing
+            // left to look at, and nothing found later raises it again.
+            if !record.enforcement.leaf {
+                return None;
+            }
+            (
+                record.name.clone(),
+                record.leaf.clone()?,
+                record.held.clone(),
+                record.enforcement.clone(),
+            )
+        };
+        let (own, fs) = {
+            let enclosure = lock(&self.enclosure);
+            (enclosure.own.clone(), Arc::clone(&enclosure.fs))
+        };
+        let seen = observe(&*fs, &leaf, &held, own.as_deref(), pid);
+        let drift = judge_drift(&held, &seen);
+        if drift.is_empty() {
+            return None;
+        }
+        let mut lost: Vec<BoundResource> = Vec::new();
+        let mut why = None;
+        let mut put_back = Vec::new();
+        for kind in &drift {
+            match answer_drift(kind, &held) {
+                Some(DriftAnswer::Reapply(write)) => {
+                    let file = Path::new(&leaf).join(write.knob.file());
+                    let held_again = fs.write(&file, &write.value).is_ok()
+                        && fs
+                            .read(&file)
+                            .is_ok_and(|read| read_back_matches(&write, &read));
+                    if held_again {
+                        put_back.push(write.knob);
+                    } else {
+                        let resource = write.knob.resource();
+                        if !lost.contains(&resource) {
+                            lost.push(resource);
+                        }
+                        why.get_or_insert(NoLeaf::KnobRefused { knob: write.knob });
+                    }
+                }
+                Some(DriftAnswer::LowerAll(reason)) => {
+                    lost = leaf_held(&enforcement);
+                    why = Some(reason);
+                    break;
+                }
+                None => {}
+            }
+        }
+        let mut running = lock(&self.running);
+        // Settled meanwhile: the death is the record now, and settle reads the leaf itself.
+        let record = running.get_mut(&pid)?;
+        for kind in drift {
+            if !record.seen.contains(&kind) {
+                record.seen.push(kind);
+            }
+        }
+        for knob in put_back {
+            if let Some((_, count)) = record.reapplied.iter_mut().find(|(seen, _)| *seen == knob) {
+                *count += 1;
+            } else {
+                eprintln!(
+                    "ark: {name}'s {} changed in its leaf while it ran and was put back",
+                    knob.file()
+                );
+                record.reapplied.push((knob, 1));
+            }
+        }
+        let why = why?;
+        let lowered = lower_for(&record.enforcement, &lost, why.clone());
+        if lost.contains(&BoundResource::Memory) {
+            // The ceiling no longer holds: a later kill is never promoted to the bound's.
+            record.memory_limit = None;
+        }
+        record
+            .held
+            .retain(|write| !lost.contains(&write.knob.resource()));
+        if why == NoLeaf::LeftLeaf {
+            record.left_leaf = true;
+        }
+        record.tier = lowered.tier.clone();
+        record.enforcement = lowered.clone();
+        eprintln!(
+            "ark: {name}'s bound no longer holds ({why:?}); it now runs at {}",
+            lowered.summary()
+        );
+        Some(Recheck {
+            enforcement: lowered,
+            why,
+        })
+    }
+
     fn settle(&self, pid: u32, class: ExitClass) -> Settled {
         let Some(record) = lock(&self.running).remove(&pid) else {
             return Settled {
@@ -1736,6 +1854,21 @@ impl Driver for BoundingDriver {
             self.page_bytes,
         );
         let mut drift = Self::drift(&*fs, &leaf, &record.held, record.left_leaf);
+        // What a recheck saw while the child ran happened, whether or not it was put back.
+        for kind in &record.seen {
+            if !drift.contains(kind) {
+                drift.push(kind.clone());
+            }
+        }
+        for (knob, count) in &record.reapplied {
+            if *count > 1 {
+                eprintln!(
+                    "ark: {}'s {} was put back {count} times while it ran",
+                    record.name,
+                    knob.file()
+                );
+            }
+        }
         // The peak is the evidence of what the leaf held: above the planned memory.max, the bound
         // was exceeded while the child ran, whatever the knob reads now.
         // A few pages past it beside a kill is the kernel's own overshoot, not drift.
@@ -1768,6 +1901,38 @@ impl Driver for BoundingDriver {
             );
         }
         Settled { class, breach }
+    }
+}
+
+/// One look at a running child's leaf: whether it exists, each held knob as it reads now, and
+/// where the child is (unknown when ark does not know its own cgroup's path, or the membership
+/// could not be read).
+fn observe(
+    fs: &dyn CgroupFs,
+    leaf: &str,
+    held: &[KnobWrite],
+    own: Option<&str>,
+    pid: u32,
+) -> LeafObservation {
+    let exists = fs.read(&Path::new(leaf).join("cgroup.procs")).is_ok();
+    let knobs = held
+        .iter()
+        .map(|write| {
+            (
+                write.knob,
+                fs.read(&Path::new(leaf).join(write.knob.file())).ok(),
+            )
+        })
+        .collect();
+    let member = match (own, fs.membership(pid)) {
+        (Some(own), Some(now)) if still_in(&now, own, leaf) => Membership::InLeaf,
+        (Some(_), Some(_)) => Membership::Elsewhere,
+        _ => Membership::Unknown,
+    };
+    LeafObservation {
+        exists,
+        knobs,
+        member,
     }
 }
 
@@ -3704,5 +3869,208 @@ mod tests {
         assert_eq!(a.len(), "ark-".len() + 12 + 1);
         let _ = OuterEnforcer::ServiceManager;
         let _: RuntimeEnvelope = RuntimeEnvelope::default();
+    }
+
+    /// A fixture whose `memory.max` refuses writes once `locked` is set: a knob ark set at start
+    /// that it cannot put back later.
+    struct MaxLocks(DirFs, Arc<std::sync::atomic::AtomicBool>);
+    impl CgroupFs for MaxLocks {
+        fn read(&self, rel: &Path) -> io::Result<String> {
+            self.0.read(rel)
+        }
+        fn write(&self, rel: &Path, value: &str) -> io::Result<()> {
+            if rel.ends_with("memory.max") && self.1.load(Ordering::SeqCst) {
+                return Err(io::Error::from_raw_os_error(libc::EACCES));
+            }
+            self.0.write(rel, value)
+        }
+        fn mkdir(&self, rel: &Path) -> io::Result<()> {
+            self.0.mkdir(rel)
+        }
+        fn rmdir(&self, rel: &Path) -> io::Result<()> {
+            self.0.rmdir(rel)
+        }
+        fn child_dirs(&self, rel: &Path) -> io::Result<Vec<String>> {
+            self.0.child_dirs(rel)
+        }
+        fn writable(&self, rel: &Path) -> bool {
+            self.0.writable(rel)
+        }
+        fn open_for_join(&self, rel: &Path) -> io::Result<OwnedFd> {
+            self.0.open_for_join(rel)
+        }
+    }
+
+    fn locking_driver(
+        dir: &tempfile::TempDir,
+        data: &Path,
+    ) -> (BoundingDriver, Arc<std::sync::atomic::AtomicBool>) {
+        let locked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let enclosure = Enclosure::establish(
+            Box::new(MaxLocks(
+                DirFs::fixture(dir.path().to_path_buf()),
+                Arc::clone(&locked),
+            )),
+            std::process::id(),
+            &berth(data),
+            berth_lock(data),
+        );
+        let driver = BoundingDriver::with(enclosure, None, quiet_chain()).with_swap_total(None);
+        (driver, locked)
+    }
+
+    fn memory_and_pids() -> ProcessQuota {
+        ProcessQuota {
+            memory_max_bytes: Some(32 * MIB),
+            pids_max: Some(16),
+            ..ProcessQuota::default()
+        }
+    }
+
+    #[test]
+    fn the_watch_tick_reapplies_a_raised_memory_max_and_the_tier_stays_enforced() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let started = driver
+            .start(&spec(Some(memory_and_pids())), &berth(data.path()))
+            .unwrap();
+        let tier = started.enforcement.as_ref().unwrap().tier.clone();
+        let leaf = leaf_of(&dir, data.path(), 0);
+        // Nothing changed: the look says nothing.
+        assert_eq!(driver.recheck(started.pid), None);
+        // Someone raised the ceiling while the child ran: the next look puts it back, and the
+        // tier stays.
+        fs::write(leaf.join("memory.max"), "max\n").unwrap();
+        assert_eq!(driver.recheck(started.pid), None, "put back, not lowered");
+        assert_eq!(
+            fs::read_to_string(leaf.join("memory.max")).unwrap(),
+            (32 * MIB).to_string()
+        );
+        fs::write(leaf.join("memory.max"), "max\n").unwrap();
+        assert_eq!(driver.recheck(started.pid), None);
+        assert_eq!(
+            fs::read_to_string(leaf.join("memory.max")).unwrap(),
+            (32 * MIB).to_string()
+        );
+        // The witness still says it happened, though the knob reads as written at settle.
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        let settled = driver.settle(started.pid, class);
+        assert_eq!(
+            settled.breach.expect("the drift is witnessed").drift,
+            vec![Drift::KnobChanged {
+                knob: CgroupKnob::MemoryMax
+            }]
+        );
+        assert_eq!(tier, EffectiveTier::Enforced);
+    }
+
+    #[test]
+    fn a_knob_that_cannot_be_put_back_lowers_its_resource_and_the_recheck_says_so() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let (driver, locked) = locking_driver(&dir, data.path());
+        let started = driver
+            .start(&spec(Some(memory_and_pids())), &berth(data.path()))
+            .unwrap();
+        let leaf = leaf_of(&dir, data.path(), 0);
+        locked.store(true, Ordering::SeqCst);
+        fs::write(leaf.join("memory.max"), "max\n").unwrap();
+        let recheck = driver.recheck(started.pid).expect("the bound was lowered");
+        assert_eq!(
+            recheck.why,
+            NoLeaf::KnobRefused {
+                knob: CgroupKnob::MemoryMax
+            }
+        );
+        assert_eq!(recheck.enforcement.tier, EffectiveTier::None);
+        let memory = &recheck.enforcement.resources[0];
+        assert_eq!(memory.resource, BoundResource::Memory);
+        assert_eq!(
+            memory.applied,
+            Applied::NotApplied {
+                why: NotApplied::LostWhileRunning
+            }
+        );
+        // The pids bound still holds in the leaf, which is still there.
+        assert!(recheck.enforcement.leaf);
+        assert!(recheck
+            .enforcement
+            .resources
+            .iter()
+            .any(|entry| entry.resource == BoundResource::Pids && entry.applied == Applied::Leaf));
+        // Sticky: the same loss is not reported again, and nothing raises it.
+        assert_eq!(driver.recheck(started.pid), None);
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        driver.settle(started.pid, class);
+    }
+
+    #[test]
+    fn a_gone_leaf_or_a_child_seen_elsewhere_lowers_everything_the_leaf_held() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let driver = BoundingDriver::with(established(&dir, data.path()), None, quiet_chain());
+        let started = driver
+            .start(&spec(Some(memory_and_pids())), &berth(data.path()))
+            .unwrap();
+        let leaf = leaf_of(&dir, data.path(), 0);
+        let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        fs::remove_dir_all(&leaf).unwrap();
+        let recheck = driver.recheck(started.pid).expect("lowered");
+        assert_eq!(recheck.why, NoLeaf::LeafGone);
+        assert_eq!(recheck.enforcement.tier, EffectiveTier::None);
+        assert!(!recheck.enforcement.leaf);
+        let settled = driver.settle(started.pid, class);
+        assert_eq!(
+            settled.breach.expect("witnessed").drift,
+            vec![Drift::LeafGone]
+        );
+    }
+
+    #[test]
+    fn a_lowered_memory_bound_never_promotes_a_later_kill_to_a_quota_kill() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let data = tempfile::tempdir().unwrap();
+        let (driver, locked) = locking_driver(&dir, data.path());
+        let started = driver
+            .start(
+                &spec(Some(ProcessQuota {
+                    memory_max_bytes: Some(32 * MIB),
+                    ..ProcessQuota::default()
+                })),
+                &berth(data.path()),
+            )
+            .unwrap();
+        let leaf = leaf_of(&dir, data.path(), 0);
+        locked.store(true, Ordering::SeqCst);
+        fs::write(leaf.join("memory.max"), "max\n").unwrap();
+        assert!(driver.recheck(started.pid).is_some());
+        let _ = crate::reaper::reap_with_rusage(started.pid);
+        // A kill that would read as the leaf's own ceiling, had the ceiling still held.
+        for file in ["memory.events", "memory.events.local"] {
+            fs::write(
+                leaf.join(file),
+                "low 0\nhigh 3\nmax 9\noom 1\noom_kill 1\noom_group_kill 1\n",
+            )
+            .unwrap();
+        }
+        fs::write(leaf.join("memory.peak"), (32 * MIB).to_string()).unwrap();
+        fs::write(leaf.join("cgroup.procs"), "").unwrap();
+        let settled = driver.settle(
+            started.pid,
+            ExitClass::Signaled {
+                signal: 9,
+                core_dumped: false,
+            },
+        );
+        assert_ne!(settled.class, ExitClass::OomKilled);
+        let breach = settled.breach.expect("the drift and the counts are kept");
+        assert_eq!(breach.killed, None, "never a quota kill at a lowered bound");
+        assert!(breach.drift.contains(&Drift::KnobChanged {
+            knob: CgroupKnob::MemoryMax
+        }));
     }
 }

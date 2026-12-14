@@ -9,6 +9,7 @@ pub mod admission_words;
 pub mod berth;
 pub mod candidate;
 pub mod declaration;
+pub mod drift;
 pub mod enforce;
 pub mod exit;
 pub mod intent;
@@ -65,6 +66,7 @@ mod boundary {
         ("berth.rs", include_str!("berth.rs")),
         ("candidate.rs", include_str!("candidate.rs")),
         ("declaration.rs", include_str!("declaration.rs")),
+        ("drift.rs", include_str!("drift.rs")),
         ("enforce.rs", include_str!("enforce.rs")),
         ("exit.rs", include_str!("exit.rs")),
         ("intent.rs", include_str!("intent.rs")),
