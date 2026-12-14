@@ -169,8 +169,14 @@ pub struct Demand {
 }
 
 /// What a carrier must offer.
+///
+/// Unknown keys are refused (host-compatibility spec §9 C10), as `Need` refuses them and the
+/// schema's `additionalProperties: false` declares: a peer that dropped an axis it does not know
+/// would decode a different need, with a different id, from the same bytes. This binds every peer
+/// that runs this rule. A peer built before it still drops unknown keys, so a producer must not
+/// emit a new axis (`variants` included) until every peer that may decode the need runs this rule.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Requirements {
     pub always_on: bool,
     /// For a task: `disk_bytes` plus the materialized view's size (F16).
@@ -521,5 +527,21 @@ mod tests {
         let mut v: serde_json::Value = serde_json::to_value(&n).unwrap();
         v["device"] = serde_json::json!("phone");
         assert!(serde_json::from_value::<Need>(v).is_err());
+    }
+
+    /// Host-compatibility spec §9 C10: a requirement axis this peer does not know is refused, not
+    /// dropped. Dropping it would decode a different `Requirements`, and so a different `Need::id`,
+    /// from the same bytes. Both encodings are checked, because the id is over DAG-CBOR.
+    #[test]
+    fn requirements_refuse_an_unknown_axis_rather_than_drop_it() {
+        let n = need(NeedTerms::None);
+        let mut v: serde_json::Value = serde_json::to_value(&n).unwrap();
+        v["requires"]["gpuMillis"] = serde_json::json!(500);
+        assert!(serde_json::from_value::<Need>(v.clone()).is_err());
+        let cbor = serde_ipld_dagcbor::to_vec(&v).unwrap();
+        assert!(serde_ipld_dagcbor::from_slice::<Need>(&cbor).is_err());
+        // The known form still round-trips, so the refusal is the unknown key's.
+        let cbor = serde_ipld_dagcbor::to_vec(&n).unwrap();
+        assert_eq!(serde_ipld_dagcbor::from_slice::<Need>(&cbor).unwrap(), n);
     }
 }
