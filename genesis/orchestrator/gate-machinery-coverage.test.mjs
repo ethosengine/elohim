@@ -9,9 +9,76 @@ import { fileURLToPath } from 'node:url';
 
 import { gateMachineryInventoryAt, recipeProgramInventoryAt } from './gate-recipe-key.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
-import { gitEnv } from './suite-inventory.mjs';
+import { blobAt, git, gitEnv, SUITE_DIR, SUITE_LIST, suiteInventory } from './suite-inventory.mjs';
+import { loadSuite, namedPlan, runSteps } from './suite-run.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
+
+// X1 in gate-evidence.test.mjs walks suite-run's literal imports. The partial NAMED_SUITE
+// binding deliberately skips the audited-program walk. Check the runtime argv separately:
+// a view fingerprint is not an execution-root digest and cannot authorize a carried run.
+test('F3b named dispatch binds each test and the reporter to the keyed view', t => {
+  const commit = git(['rev-parse', '--verify', 'HEAD^{commit}'], { cwd: root }).trim();
+  const listText = blobAt(root, commit, SUITE_LIST);
+  const suite = loadSuite(listText);
+  const inventory = suiteInventory({ root, commit, listText });
+  const steps = namedPlan(suite, { view: '/view', scratch: '/scratch' });
+  const reporter = join(SUITE_DIR, 'suite-skips.mjs');
+  const inputs = [SUITE_LIST, reporter];
+  let index = 0;
+  for (const [groupIndex, group] of suite.groups.entries()) {
+    const files = group.files.filter(entry => entry.reads).map(entry => entry.file);
+    if (!files.length) continue;
+    const step = steps[index++];
+    assert.equal(step.runner, 'node', 'audit new named runners before widening dispatch');
+    assert.equal(step.cmd, process.execPath);
+    assert.equal(step.skips, '/scratch/skips/group-' + groupIndex + '.jsonl');
+    assert.deepEqual(step.args, [
+      '--test', '--test-isolation=process', '--test-reporter=spec', '--test-reporter-destination=stdout',
+      '--test-reporter=/view/' + reporter, '--test-reporter-destination=' + step.skips, ...files,
+    ]);
+    for (const file of files) {
+      assert.match(file, /^[\w.][\w./-]*\.test\.mjs$/, file);
+      inputs.push(join(SUITE_DIR, file));
+    }
+  }
+  assert.equal(index, steps.length);
+  assert.ok(index > 0);
+  assert.equal(new Set(inputs).size, inputs.length, 'no duplicate resolved inputs');
+
+  // Replay the committed superproject blobs in memory, changing just one object ID per
+  // probe. Submodule pins stay out of this fixture; the real inventory above resolves them.
+  const rows = new Map(inventory.entries.map(e => [e.path, e]));
+  const digest = changed => suiteInventory({ root, commit, listText, spawn(_cmd, args) {
+    if (args[0] === 'config') return { status: 1 }; // fixture has no submodules
+    assert.equal(args[0], 'ls-tree');
+    const stdout = [...rows.values()].map(({ mode, oid, path }) =>
+      mode + ' blob ' + (path === changed ? '0'.repeat(oid.length) : oid) + '\t' + path + '\0').join('');
+    return { status: 0, stdout };
+  } }).digest;
+  rows.set('docs/undeclared.md', { mode: '100644', oid: '1'.repeat(commit.length), path: 'docs/undeclared.md' });
+  const baseline = digest();
+  assert.equal(digest('docs/undeclared.md'), baseline, 'unrelated Markdown stays outside the view');
+  for (const path of inputs) {
+    assert.match(rows.get(path)?.mode ?? '', /^100(644|755)$/, path);
+    assert.notEqual(digest(path), baseline, path);
+  }
+  t.diagnostic(`${inputs.length - 2} named tests in ${index} groups plus suite list and skip reporter`);
+});
+
+test('F3b named dispatch filters files before constructing reporter options', () => {
+  const files = ['suite-list.test.mjs', 'b.test.mjs'].map(file => ({ file, reads: [] }));
+  const suite = { groups: [{ runner: 'node', files }] };
+  const options = { view: '/tmp/job.test.root/checkout', scratch: '/tmp/job.test.root' };
+  const [full] = namedPlan(suite, options);
+  const [one] = namedPlan(suite, { ...options, only: files[0].file });
+  assert.deepEqual(one.args, full.args.slice(0, -1));
+  const run = runSteps([one], 'named', {
+    cwd: join(root, SUITE_DIR), env: {}, spawn: () => ({ status: 0 }),
+  });
+  assert.equal(run.groups[0].files, 1, 'reporter flags are not test inputs');
+  assert.throws(() => namedPlan(suite, { ...options, only: '--test' }), /not a named file/);
+});
 
 test('every registered local gate has a recipe inventory or an explicit coverage gap', t => {
   const env = gitEnv();

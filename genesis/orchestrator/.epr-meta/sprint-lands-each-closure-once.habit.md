@@ -269,3 +269,5 @@ DELTA 2026-12-14 (F3b-exec-root, Doorway). The original clippy recipe left Node 
 DELTA 2026-12-14 (F3b-exec-root, suite imports). The tree recipe reaches suite-run through pnpm and missed hc-shell-fixture.mjs. The X1 import walk caught the omission. Both halves now flag a simulated fixture edit and leave unrelated Markdown alone. Neither suite has a complete execution inventory yet.
 
 DELTA 2026-12-14 (F3b-exec-root, named suite). The exact named command now identifies the suite list and skip reporter alongside its runner and checks the manifest binding. The fixture isolated edits to both inputs and rejected alternate launches. Dynamic test dispatch remains unaudited, so the inventory still returns no digest.
+
+DELTA 2026-12-14 (F3b-exec-root, dispatch audit). X1 covers literal suite-run imports. All 92 planned tests, the list and the skip reporter individually moved the view digest under simulated drift. The focused run in a .test. directory retained its reporter after file selection moved before argument construction. Execution-root admission remains closed.

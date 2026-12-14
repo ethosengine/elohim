@@ -89,10 +89,13 @@ export function loadSuite(text = readFileSync(join(HERE, 'suite-reads.json'), 'u
 }
 
 /** The commands one side runs: [{ runner, cmd, args }] in group order. */
-export function plan(suite, side, { skipsDir = null, reporter = './suite-skips.mjs' } = {}) {
+export function plan(suite, side, { skipsDir = null, reporter = './suite-skips.mjs', only = null } = {}) {
   const steps = [];
   for (const [index, group] of suite.groups.entries()) {
-    const files = group.files.filter(entry => side === 'all' || (side === 'tree') === Boolean(entry.tree)).map(entry => entry.file);
+    const files = group.files
+      .filter(entry => side === 'all' || (side === 'tree') === Boolean(entry.tree))
+      .filter(entry => !only || entry.file === only)
+      .map(entry => entry.file);
     if (!files.length) continue;
     if (group.runner === 'bash') {
       for (const file of files) steps.push({ runner: 'bash', cmd: 'bash', args: [file] });
@@ -189,7 +192,8 @@ let interrupted = null;
 export function runSteps(steps, side, { cwd, env, spawn, hcTools }) {
   // node --test skips a file it cannot find without failing, so a listed file that is absent here
   // refuses the half before anything runs.
-  const absent = steps.flatMap(step => step.args.filter(a => /\.test\.(mjs|ts|sh)$/.test(a) && !existsSync(resolve(cwd, a))));
+  const testFile = arg => /\.test\.(mjs|ts|sh)$/.test(arg);
+  const absent = steps.flatMap(step => step.args.filter(a => testFile(a) && !existsSync(resolve(cwd, a))));
   if (absent.length) {
     process.stdout.write(`[suite] ${side}: listed but absent: ${absent.join(' ')}\n`);
     return { status: 1, groups: [], findings: [`listed but absent: ${absent.join(' ')}`] };
@@ -210,9 +214,10 @@ export function runSteps(steps, side, { cwd, env, spawn, hcTools }) {
       return { status: result.status, groups, findings: [`not run: ${result.notRun}`], notRun: result.notRun };
     }
     const code = result.status ?? 1;
-    groups.push({ runner: step.runner, files: step.args.filter(a => /\.test\./.test(a)).length, status: result.status, signal: result.signal || null });
+    const files = step.args.filter(testFile).length;
+    groups.push({ runner: step.runner, files, status: result.status, signal: result.signal || null });
     if (code !== 0) {
-      process.stdout.write(`[suite] ${side} group (${step.runner}) failed with ${code}: ${step.args.filter(a => /\.test\./.test(a)).length} file(s)\n`);
+      process.stdout.write(`[suite] ${side} group (${step.runner}) failed with ${code}: ${files} file(s)\n`);
       if (status === 0) status = code;
     }
     if (result.signal || interrupted) {
@@ -264,6 +269,15 @@ export function restoredView(root, view, expected) {
   return { source: 'head', commit: expected.commit, inventory: expected.inventory, dirty: [], files, suite, ...verified, node: process.version };
 }
 
+// The reporter is the view's copy of suite-skips.mjs, not this checkout's.
+export function namedPlan(suite, { view, scratch, only = null }) {
+  const steps = plan(suite, 'named', {
+    skipsDir: join(scratch, 'skips'), reporter: join(view, SUITE_DIR, 'suite-skips.mjs'), only,
+  });
+  if (only && !steps.length) throw new Error(`suite-run: ${only} is not a named file`);
+  return steps;
+}
+
 function runNamed({ spawn = spawnSync, keep = false, only = null, expected = readExpected(), result }) {
   const env = gitEnv();
   const restored = process.env.GATE_ARK_INPUT === ROOT;
@@ -299,13 +313,7 @@ function runNamed({ spawn = spawnSync, keep = false, only = null, expected = rea
       return;
     }
     const ran = process.hrtime.bigint();
-    // The reporter is the view's copy of suite-skips.mjs, not this checkout's.
-    const steps = plan(built.suite, 'named', { skipsDir: join(scratch, 'skips'), reporter: join(view, SUITE_DIR, 'suite-skips.mjs') }).flatMap(step => {
-      if (!only) return [step];
-      const args = step.args.filter(arg => !/\.test\./.test(arg) || arg === only);
-      return args.some(arg => arg === only) ? [{ ...step, args }] : [];
-    });
-    if (only && !steps.length) throw new Error(`suite-run: ${only} is not a named file`);
+    const steps = namedPlan(built.suite, { view, scratch, only });
     const run = runSteps(steps, 'named', { cwd: join(view, SUITE_DIR), env: testEnv, spawn });
     result.groups = run.groups;
     result.findings.push(...run.findings, ...skipFindings(steps, built.suite.allowedSkips, { dir: join(view, SUITE_DIR) }));
