@@ -641,15 +641,22 @@ fn a_stored_head_above_the_grace_bound_is_read_stopped_and_declared_again_offlin
     );
 }
 
-/// AY: a chain with no head reads its saved base (`runtime-manifest.json`), and the store
+/// AY, AZ2: a chain with no head reads its saved base (`runtime-manifest.json`), and the store
 /// judges a declared grace against that same manifest. A child the saved base already declares
-/// above the bound is carried forward, so an act that leaves it unchanged is accepted, and the
-/// bin cure (`run --name <n> --stop`, then run again) works end to end; a base that newly
-/// declares or raises a grace above the bound is still refused, and no head is written.
+/// above the bound is carried forward, so an act that leaves it unchanged is accepted.
+///
+/// The saved base declares two children above the bound, `epr` and `peer`, so the bin cure
+/// (`run --name epr --stop`, then run again) is shown while `peer` stays above the bound. That
+/// cure step is the one AY made possible: before AY, commit judged a headless chain against no
+/// prior, so every child of the next manifest counted as newly declared, and stopping `epr` left
+/// `peer` to refuse (s14/logs/az2-red.log, against commit's pre-AY head-only prior, fails at the
+/// `--stop` step). With a single over-bound child, stopping it left nothing to refuse, so the
+/// cure passed before AY too.
 #[test]
 fn a_saved_base_above_the_grace_bound_takes_acts_and_the_bin_cure_without_a_head_offline() {
     let fx = fixture_with(PathBuf::from("/nonexistent/ark"));
     fx.ok(&["device", "run", "epr"]);
+    fx.ok(&["device", "run", "epr", "--name", "peer"]);
     let above = ark_core::manifest::MAX_SHUTDOWN_GRACE_MS + 1;
     let grace = |fx: &Fixture, name: &str| {
         let rendered: Value =
@@ -661,7 +668,8 @@ fn a_saved_base_above_the_grace_bound_takes_acts_and_the_bin_cure_without_a_head
             .find(|p| p["name"] == name)
             .map(|p| p["policy"]["shutdown"]["grace_ms"].clone())
     };
-    // As an epr before the bound left it: a saved base declaring the longer grace, no head.
+    // As an epr before the bound left it: a saved base declaring both children with the longer
+    // grace, no head.
     let root = fx.base.join("device");
     let chain = root.join("manifest");
     let head: Value = serde_json::from_slice(&fs::read(chain.join("head")).unwrap()).unwrap();
@@ -669,7 +677,10 @@ fn a_saved_base_above_the_grace_bound_takes_acts_and_the_bin_cure_without_a_head
     let mut saved =
         ark_core::RuntimeManifest::from_cbor(&fs::read(chain.join(format!("{cid}.cbor"))).unwrap())
             .unwrap();
-    saved.processes[0].policy.shutdown.grace_ms = above;
+    assert_eq!(saved.processes.len(), 2);
+    for process in &mut saved.processes {
+        process.policy.shutdown.grace_ms = above;
+    }
     saved.supersedes = None;
     let saved_path = root.join("runtime-manifest.json");
     let headless = || {
@@ -682,20 +693,29 @@ fn a_saved_base_above_the_grace_bound_takes_acts_and_the_bin_cure_without_a_head
     };
     headless();
     assert_eq!(grace(&fx, "epr"), Some(json!(above)));
+    assert_eq!(grace(&fx, "peer"), Some(json!(above)));
 
-    // The bin cure the refusals name, from the headless chain: undeclare, declare again.
+    // The bin cure the refusals name, from the headless chain, for one child while the other
+    // stays above the bound: undeclare, declare again.
     fx.ok(&["device", "run", "epr", "--name", "epr", "--stop"]);
     assert_eq!(grace(&fx, "epr"), None);
+    assert_eq!(grace(&fx, "peer"), Some(json!(above)));
     fx.ok(&["device", "run", "epr", "--name", "epr"]);
     assert_eq!(grace(&fx, "epr"), Some(json!(20_000)));
+    assert_eq!(grace(&fx, "peer"), Some(json!(above)));
 
-    // An act that leaves the saved base's child unchanged is accepted, and carries it.
+    // An act that leaves the saved base's children unchanged is accepted, and carries them.
     headless();
-    fx.ok(&["device", "run", "epr", "--name", "peer"]);
+    fx.ok(&["device", "run", "epr", "--name", "other"]);
     assert_eq!(grace(&fx, "epr"), Some(json!(above)));
-    assert_eq!(grace(&fx, "peer"), Some(json!(20_000)));
+    assert_eq!(grace(&fx, "peer"), Some(json!(above)));
+    assert_eq!(grace(&fx, "other"), Some(json!(20_000)));
 
-    // A base that raises that grace further is a new declaration and is refused.
+    // An act through a base that raises a grace further is refused. Setting
+    // ELOHIM_RUNTIME_MANIFEST_PATH makes that base explicit, so this is the act-without-a-head
+    // path with an explicit base: since AZ1 the store's reconcile refuses the base itself, before
+    // the act, as the declaration it is (the base applied alone is AZ1's
+    // `a_base_applied_without_a_head_is_checked_as_a_declaration` in device-runtime).
     headless();
     let mut raised = saved.clone();
     raised.processes[0].policy.shutdown.grace_ms = above + 1;
@@ -706,7 +726,7 @@ fn a_saved_base_above_the_grace_bound_takes_acts_and_the_bin_cure_without_a_head
     )
     .unwrap();
     let refused = fx.epr_with(
-        &["device", "run", "epr", "--name", "peer"],
+        &["device", "run", "epr", "--name", "other"],
         &[("ELOHIM_RUNTIME_MANIFEST_PATH", raised_path.as_os_str())],
     );
     let said = stderr(&refused);
