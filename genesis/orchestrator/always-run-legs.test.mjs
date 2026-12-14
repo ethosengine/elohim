@@ -231,3 +231,106 @@ test('a backslash-continued call is joined and read; one that names an untabled 
   // a comment line never continues onto the next line
   assert.deepEqual(check('# note \\\n  gate_step_reading 0 charlie ran 1 a b'), []);
 });
+
+// The fixtures below put the shape under test on line 4 of the hook, after a plain call of charlie.
+const shapeCheck = (shape, legs = [['charlie']]) => checkAlwaysRunLegs({
+  hookText: hook(legs, `gate_step_reading 0 charlie ran 1 a b\n${shape}`),
+  registry: { legs: { charlie: ALWAYS } },
+  habits: HABITS,
+}).findings;
+
+test('a backslash-newline inside a word is removed with nothing in its place, as bash removes it', () => {
+  // bash reads `gate_step_\<newline>reading` as the one word gate_step_reading
+  assert.deepEqual(readingCalls('true && gate_step_\\\nreading 0 delta ran 1 a b'),
+    [{ name: 'delta', outcome: 'ran', line: 1 }]);
+  assert.deepEqual(shapeCheck('gate_step_\\\nreading 0 charlie ran 1 a b'), []);
+  const named = shapeCheck('gate_step_\\\nreading 0 delta ran 1 a b');
+  assert.match(named[0], /^delta \(line 4\)/);
+  // inside a leg name too, and inside double quotes; single quotes keep the backslash-newline
+  assert.deepEqual(readingCalls('gate_step_reading 0 del\\\nta ran'), [{ name: 'delta', outcome: 'ran', line: 1 }]);
+  assert.deepEqual(readingCalls('gate_step_reading 0 "del\\\nta" ran'), [{ name: 'delta', outcome: 'ran', line: 1 }]);
+  const kept = shapeCheck("gate_step_reading 0 'char\\\nlie' ran 1 a b");
+  assert.equal(kept.length, 1);
+  assert.match(kept[0], /^unparsed gate_step_reading invocation at line 4: /);
+  // a split name whose leg is not literal refuses
+  const dynamic = shapeCheck('gate_step_\\\nreading 0 "$LEG" ran 1 a b');
+  assert.equal(dynamic.length, 1);
+  assert.match(dynamic[0], /^unparsed gate_step_reading invocation at line 4: .*its leg is not a literal name/);
+});
+
+test('a quoted or escaped function name is read as the call bash makes', () => {
+  for (const name of [
+    '"gate_step_reading"',
+    "'gate_step_reading'",
+    '\\gate_step_reading',
+    'gate_step_"reading"',
+    "gate_step_'reading'",
+    "$'gate_step_reading'",
+    "$'\\x67ate_step_reading'",
+    "$'\\147ate_step_reading'",
+    '$"gate_step_reading"',
+  ]) {
+    assert.deepEqual(shapeCheck(`${name} 0 charlie ran 1 a b`), [], name);
+    const named = shapeCheck(`true && ${name} 0 delta ran 1 a b`);
+    assert.equal(named.length, 2, name);
+    assert.match(named[0], /^delta \(line 4\)/, name);
+  }
+});
+
+test('every other occurrence of the name, or of a piece of it, refuses', () => {
+  for (const shape of [
+    'eval "gate_step_reading 0 charlie ran 1 a b"',
+    'command gate_step_reading 0 charlie ran 1 a b',
+    'builtin gate_step_reading 0 charlie ran 1 a b',
+    'bash -c \'gate_step_reading 0 charlie ran 1 a b\'',
+    'echo "gate_step_reading 0 charlie ran 1 a b"',
+    'f=gate_step_reading; "$f" 0 charlie ran 1 a b',
+    'f=gate_step_; "${f}reading" 0 charlie ran 1 a b',
+    'gate_step_{reading,} 0 charlie ran 1 a b',
+    'g${x}ate_step_reading 0 charlie ran 1 a b',
+    'gate_step_reading$x 0 charlie ran 1 a b',
+    'x=$(gate_step_reading 0 charlie ran 1 a b)',
+    'x=`gate_step_reading 0 charlie ran 1 a b`',
+    'gate_step_reading 0 charlie gate_step_reading 1 a b',
+    'function gate_step_reading { :; }',
+    'alias r=gate_step_reading',
+    'true # gate_step_reading 0 charlie ran 1 a b',
+    'gate_step_reading() { :; }\ngate_step_reading() { :; }',
+  ]) {
+    const found = shapeCheck(shape);
+    assert.ok(found.length >= 1, shape);
+    assert.match(found[0], /^unparsed gate_step_reading invocation at line [45]: /, shape);
+  }
+  // a here-document body, and a text the scan cannot read to its end
+  const doc = shapeCheck('cat <<EOF\ngate_step_reading 0 charlie ran 1 a b\nEOF');
+  assert.equal(doc.length, 1);
+  assert.match(doc[0], /^unparsed gate_step_reading invocation at line 5: .*here-document/);
+  const open = shapeCheck('echo "never closed');
+  assert.equal(open.length, 1);
+  assert.match(open[0], /^unparsed gate_step_reading invocation at line 4: .*could not read the hook to its end/);
+  // and the shapes that are not leg readings stay clear
+  assert.deepEqual(shapeCheck('HOOK_ON_EXIT="$HOOK_ON_EXIT gate_step_reading"'), []);
+  assert.deepEqual(shapeCheck('# a comment line naming gate_step_reading'), []);
+  assert.deepEqual(shapeCheck('[ -z "$X" ] || { gate_step_reading; exit 1; }'), []);
+  assert.match(shapeCheck('OTHER="$HOOK_ON_EXIT gate_step_reading"')[0], /^unparsed .* at line 4: /);
+});
+
+test('the real hook: a real call rewritten quoted, escaped or split is still read as that call', () => {
+  const repository = loadRepository(ROOT);
+  const original = 'gate_step_reading 0 sweettest ran \\';
+  assert.ok(repository.hookText.includes(original));
+  const before = readingCalls(repository.hookText);
+  for (const rewrite of ['"gate_step_reading" 0 sweettest ran \\', '\\gate_step_reading 0 sweettest ran \\']) {
+    const hookText = repository.hookText.replace(original, rewrite);
+    assert.deepEqual(readingCalls(hookText), before, rewrite);
+    assert.deepEqual(checkAlwaysRunLegs({ ...repository, hookText }).findings, [], rewrite);
+  }
+  const split = repository.hookText.replace(original, 'gate_step_\\\nreading 0 sweettest ran \\');
+  assert.deepEqual(readingCalls(split).map(call => call.name), before.map(call => call.name));
+  assert.deepEqual(checkAlwaysRunLegs({ ...repository, hookText: split }).findings, []);
+  // and its leg written so the scan cannot read it is refused at that call's line
+  const line = before.find(call => call.name === 'sweettest').line;
+  const dynamic = repository.hookText.replace(original, 'gate_step_reading 0 "$SWEETTEST_LEG" ran \\');
+  const found = checkAlwaysRunLegs({ ...repository, hookText: dynamic }).findings;
+  assert.ok(found.some(finding => finding.startsWith(`unparsed gate_step_reading invocation at line ${line}: `)), found.join('\n'));
+});
