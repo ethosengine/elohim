@@ -859,6 +859,26 @@ mod tests {
         assert_eq!(committed_of(&tree, &chain), None, "no governing level");
     }
 
+    /// A governing-level stat that exists but cannot be read (here: a directory, EISDIR, so the
+    /// failure is not "not found" and holds for any uid) is unknown committed memory, never zero:
+    /// ark reads it as unknown pressure and sheds nothing (ruling BB1).
+    #[test]
+    fn committed_is_unknown_when_the_stat_exists_but_cannot_be_read() {
+        let (tree, chain) = governed_leaf("1073741824\n", None);
+        let stat = tree
+            .0
+            .path()
+            .join("sys/fs/cgroup/system.slice/docker-ab12.scope/memory.stat");
+        fs::create_dir(&stat).unwrap();
+        let error = fs::read_to_string(&stat).unwrap_err();
+        assert_ne!(
+            error.kind(),
+            ErrorKind::NotFound,
+            "the read must fail otherwise"
+        );
+        assert_eq!(committed_of(&tree, &chain), None);
+    }
+
     #[test]
     fn the_running_host_answers_without_panicking() {
         let chain = sense();
