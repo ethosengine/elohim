@@ -287,8 +287,7 @@ use crate::{
     native::{launch, NativeDriver},
 };
 
-/// How long cleanup waits for a reaped child's descendants to leave its leaf.
-const LEAF_DRAIN: Duration = Duration::from_secs(2);
+use crate::driver::LEAF_DRAIN;
 
 /// The controllers ark may enable for its leaves.
 const CONTROLLERS: [&str; 3] = ["memory", "pids", "cpu"];
@@ -1190,7 +1189,7 @@ impl Enclosure {
             {
                 self.stale_killed += 1;
             }
-            if remove_leaf(&*self.fs, &name) {
+            if remove_leaf(&*self.fs, &name) != LeafEnd::Left {
                 self.stale_removed += 1;
             } else {
                 self.stale_left += 1;
@@ -1447,7 +1446,7 @@ impl Enclosure {
                 {
                     killed += 1;
                 }
-                if remove_leaf(&*old, &name) {
+                if remove_leaf(&*old, &name) != LeafEnd::Left {
                     removed += 1;
                 } else {
                     left += 1;
@@ -1546,7 +1545,7 @@ impl Enclosure {
             ));
         }
         for name in &leaves {
-            remove_tree(&*self.fs, Path::new(name.as_str()));
+            let _ = remove_tree(&*self.fs, Path::new(name.as_str()));
         }
         self.supervisor = None;
         if !self.ours.is_empty() {
@@ -1660,26 +1659,30 @@ fn populated(fs: &dyn CgroupFs, leaf: &Path) -> Option<u64> {
 /// Remove a leaf and every cgroup below it, waiting up to [`LEAF_DRAIN`] for the subtree to
 /// empty. Removal is depth-first, so an empty sub-cgroup a child made never keeps the leaf.
 /// Holds no lock: callers pass the filesystem handle, never the enclosure guard.
-fn remove_leaf(fs: &dyn CgroupFs, leaf: &str) -> bool {
+fn remove_leaf(fs: &dyn CgroupFs, leaf: &str) -> LeafEnd {
     let deadline = Instant::now() + LEAF_DRAIN;
+    let path = Path::new(leaf);
+    let mut retry_empty = false;
     loop {
-        if remove_tree(fs, Path::new(leaf)) {
-            return true;
+        match remove_tree(fs, path) {
+            Ok(()) => return LeafEnd::Emptied,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return LeafEnd::Gone,
+            Err(_) if retry_empty || Instant::now() >= deadline => return LeafEnd::Left,
+            Err(_) => {}
         }
-        let populated = populated(fs, Path::new(leaf));
-        if Instant::now() >= deadline || populated == Some(0) && !remove_tree(fs, Path::new(leaf)) {
-            return false;
+        retry_empty = populated(fs, path) == Some(0);
+        if !retry_empty {
+            thread::sleep(Duration::from_millis(50));
         }
-        thread::sleep(Duration::from_millis(50));
     }
 }
 
-/// Remove `rel`'s child cgroups, deepest first, then `rel` itself; whether `rel` is gone.
-fn remove_tree(fs: &dyn CgroupFs, rel: &Path) -> bool {
+/// Remove descendants first. Only the root removal establishes the leaf's fate.
+fn remove_tree(fs: &dyn CgroupFs, rel: &Path) -> io::Result<()> {
     for child in fs.child_dirs(rel).unwrap_or_default() {
-        remove_tree(fs, &rel.join(child));
+        let _ = remove_tree(fs, &rel.join(child));
     }
-    fs.rmdir(rel).is_ok()
+    fs.rmdir(rel)
 }
 
 /// How many processes a leaf and every cgroup below it hold now (0 where unreadable).
@@ -2791,15 +2794,26 @@ impl Driver for BoundingDriver {
                 record.name
             );
         }
-        let leaf = if remove_leaf(&*fs, &leaf) {
-            LeafEnd::Emptied
-        } else {
-            eprintln!(
-                "ark: the leaf of {} was not removed: something still runs in it",
+        let mut leaf = remove_leaf(&*fs, &leaf);
+        if leaf == LeafEnd::Gone {
+            say(&format!(
+                "ark: the leaf of {} was already gone",
                 record.name
-            );
-            LeafEnd::Left
-        };
+            ));
+        }
+        if leaf == LeafEnd::Left {
+            say(&format!(
+                "ark: could not remove the leaf of {}",
+                record.name
+            ));
+        }
+        if record.left_leaf {
+            say(&format!(
+                "ark: {} left its leaf before the stop",
+                record.name
+            ));
+            leaf = LeafEnd::Left;
+        }
         Settled {
             class,
             breach,
@@ -3002,6 +3016,15 @@ mod tests {
             .find(|name| name.ends_with(&suffix))
             .unwrap_or_else(|| panic!("no leaf for child {n}"));
         dir.path().join(name)
+    }
+
+    #[test]
+    fn an_already_missing_leaf_does_not_wait_for_drain() {
+        let dir = own(&format!("{}\n", std::process::id()));
+        let fs = DirFs::fixture(dir.path().to_owned());
+        let start = Instant::now();
+        assert_eq!(remove_leaf(&fs, "already-gone"), LeafEnd::Gone);
+        assert!(start.elapsed() < LEAF_DRAIN / 2);
     }
 
     #[test]
@@ -3688,8 +3711,16 @@ mod tests {
             let (class, _) = crate::reaper::reap_with_rusage(started.pid).unwrap();
             let leaf = leaf_of(&dir, data.path(), 0);
             fs::write(leaf.join("cgroup.procs"), "").unwrap();
-            let drift = driver
-                .settle(started.pid, class)
+            let settled = driver.settle(started.pid, class);
+            assert_eq!(
+                settled.leaf,
+                if left {
+                    LeafEnd::Left
+                } else {
+                    LeafEnd::Emptied
+                }
+            );
+            let drift = settled
                 .breach
                 .map(|breach| breach.drift)
                 .unwrap_or_default();

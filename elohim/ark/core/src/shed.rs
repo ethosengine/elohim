@@ -372,6 +372,8 @@ pub enum ShedLeaf {
     /// Its leaf was killed whole (the leaf's own kill, never a walk of pids) and removed before the
     /// pressure step measured again: nothing it started runs on.
     Emptied,
+    /// The leaf disappeared before removal. Its contents could not be verified.
+    Gone,
     /// Its leaf could not be removed: something may still run in it.
     Left,
     /// It had no leaf. Its stop reached its pid and its process group only, so a descendant that

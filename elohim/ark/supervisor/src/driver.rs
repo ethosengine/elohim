@@ -86,6 +86,9 @@ pub struct Settled {
     pub leaf: LeafEnd,
 }
 
+/// Bound on each of helper reaping and cgroup removal.
+pub(crate) const LEAF_DRAIN: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// BC4: how a dead child's leaf ended, once the driver settled it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LeafEnd {
@@ -96,6 +99,8 @@ pub enum LeafEnd {
     /// Whatever remained in the leaf was killed with the leaf's own `cgroup.kill` (never a walk of
     /// pids), and the leaf was removed: nothing the child started runs on.
     Emptied,
+    /// The leaf disappeared before removal. Its contents could not be verified.
+    Gone,
     /// The leaf could not be removed: something may still run in it.
     Left,
 }

@@ -2007,11 +2007,20 @@ impl PressureStep {
     }
 
     /// BC5: whether the child was seen to stop running `pid`, with its leaf emptied (or no leaf at
-    /// all), within its grace plus a second. The death check settles the leaf before it clears
+    /// all), within its grace and drain bound. The death check settles the leaf before it clears
     /// `running`, so a cleared `running` carries how the leaf ended.
     fn wait_for_death(&self, name: &str, pid: u32) -> bool {
         let grace = self.graces.get(name).copied().unwrap_or(0);
-        let deadline = deadline_after(Duration::from_millis(grace.saturating_add(1_000)));
+        // Taking a request, observing grace expiry and kill, draining pipes,
+        // reaping orphan helpers and finally removing the leaf each have a bound.
+        let deadline = deadline_after(
+            Duration::from_millis(grace)
+                + LIVE_POLL.max(BOOT_POLL + TCP_CONNECT_TIMEOUT)
+                + DYING_POLL * 2
+                + PIPE_DRAIN_GRACE
+                + crate::driver::LEAF_DRAIN * 2
+                + SLEEP_TICK,
+        );
         while Instant::now() < deadline && !self.stopping() {
             {
                 let board = self.board.lock().expect("shed board lock");
@@ -2019,7 +2028,7 @@ impl PressureStep {
                     return false;
                 };
                 if slot.running.as_ref().map(|running| running.pid) != Some(pid) {
-                    return slot.leaf_end != Some(LeafEnd::Left);
+                    return matches!(slot.leaf_end, Some(LeafEnd::NoLeaf | LeafEnd::Emptied));
                 }
             }
             thread::sleep(SLEEP_TICK);
@@ -2049,12 +2058,12 @@ impl PressureStep {
         if withdrawn {
             say(&format!(
                 "ark: withdrew the shed asked of {name} (pid {pid}): its thread did not take it \
-                 within its grace and a second; nothing more is shed this tick"
+                 within its grace and drain bound; nothing more is shed this tick"
             ));
         } else {
             say(&format!(
                 "ark: {name} (pid {pid}) was not seen to die with its leaf empty within its grace \
-                 and a second; nothing more is shed this tick"
+                 and drain bound; nothing more is shed this tick"
             ));
         }
     }
@@ -2066,6 +2075,7 @@ fn shed_leaf(end: LeafEnd) -> ShedLeaf {
         LeafEnd::NoLeaf => ShedLeaf::Absent,
         LeafEnd::Emptied => ShedLeaf::Emptied,
         LeafEnd::Left => ShedLeaf::Left,
+        LeafEnd::Gone => ShedLeaf::Gone,
     }
 }
 

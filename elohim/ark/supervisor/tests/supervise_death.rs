@@ -2221,7 +2221,7 @@ fn shed_two_with_hog_a_settling(
     delay_ms: u64,
     leaf: ark_supervisor::driver::LeafEnd,
 ) -> (ark_core::shed::ShedRecord, ark_core::shed::ShedRecord) {
-    // A grace of 300 ms: hog-a's wait is bounded at 1.3 s.
+    // A grace of 300 ms: the wait also includes both leaf drains.
     let run = shed_run_with(
         shed_manifest("exec sleep 60", 300),
         [60, 5, 5, 40],
@@ -2235,14 +2235,14 @@ fn shed_two_with_hog_a_settling(
     (a, b)
 }
 
-/// BC5: a shed child whose death outlasts the wait (its grace and a second) ends the tick: nothing
+/// BC5: a shed child whose death outlasts the wait (its grace and drains) ends the tick: nothing
 /// more is shed in it, one line says why, and the next rung waits for the next tick. BC4: a child
 /// with no leaf says so on its record.
 #[test]
 fn a_shed_whose_death_outlasts_its_wait_sheds_nothing_more_that_tick() {
     use ark_supervisor::driver::LeafEnd;
     ark_supervisor::driver::keep_said();
-    let (a, b) = shed_two_with_hog_a_settling(2_000, LeafEnd::NoLeaf);
+    let (a, b) = shed_two_with_hog_a_settling(6_000, LeafEnd::NoLeaf);
     assert!(
         b.at_epoch_ms >= a.at_epoch_ms + 2_500,
         "hog-b was shed {} ms after hog-a, inside hog-a's tick",
