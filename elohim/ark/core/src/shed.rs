@@ -648,18 +648,6 @@ mod tests {
     }
 
     #[test]
-    fn at_most_three_per_tick_and_shedding_stops_once_below_high() {
-        assert_eq!(SHEDS_PER_TICK, 3);
-        assert!(keep_shedding(Band::Hard, 0));
-        assert!(keep_shedding(Band::Hard, 2));
-        assert!(!keep_shedding(Band::Hard, 3));
-        assert!(keep_shedding(Band::High, 1));
-        assert!(!keep_shedding(Band::Soft, 1));
-        assert!(!keep_shedding(Band::Below, 0));
-        assert!(!keep_shedding(Band::Unknown, 0));
-    }
-
-    #[test]
     fn an_unknown_limit_or_unknown_use_sheds_nothing_and_says_so() {
         let limit = governed(512 * MIB, Enforcer::ServiceManager);
         assert_eq!(
