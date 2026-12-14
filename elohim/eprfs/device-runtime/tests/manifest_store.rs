@@ -987,3 +987,117 @@ fn preview_refuses_another_chains_projection_without_claiming_anything() {
     );
     assert_eq!(b.apply().unwrap_err().kind, refused.kind);
 }
+
+// AZ1: a chain with no head whose saved base (`runtime-manifest.json`) already declares `peer`
+// above the shutdown-grace bound, as an epr from before the bound left it. Returns the saved
+// base and the path of its projection.
+fn headless_saved_above_the_bound(
+    dir: &std::path::Path,
+) -> (ark_core::RuntimeManifest, std::path::PathBuf) {
+    let mut saved = base_with("peer", &["serve"]);
+    saved.processes[0].policy.shutdown.grace_ms = ark_core::manifest::MAX_SHUTDOWN_GRACE_MS + 1;
+    let path = dir.join("runtime-manifest.json");
+    fs::write(
+        &path,
+        ark_core::declaration::render_manifest(&saved).unwrap(),
+    )
+    .unwrap();
+    assert!(!dir.join("manifest/head").exists());
+    (saved, path)
+}
+
+/// AZ1: a base applied on a chain with no head is a declaration. Applying one that newly
+/// declares or raises a grace above the bound is refused with the refusal and cure of every
+/// other path, and leaves the saved base's bytes as they were; applying one that carries the
+/// saved base's over-bound child unchanged is accepted; after a refused apply an act still works.
+#[test]
+fn a_base_applied_without_a_head_is_checked_as_a_declaration() {
+    let (dir, _) = fixture();
+    let (saved, saved_path) = headless_saved_above_the_bound(dir.path());
+    let above = ark_core::manifest::MAX_SHUTDOWN_GRACE_MS + 1;
+    let refused_with_cure = |error: elohim_device_runtime::bin_store::Refusal, value: u64| {
+        let said = error.to_string();
+        assert!(
+            said.contains(&format!(
+                "declares shutdown grace_ms {value}, above the bound 600000 ms"
+            )) && said.contains("`epr device apply --base <manifest.json>`"),
+            "{said}"
+        );
+    };
+
+    // Raising the saved child's grace: refused, nothing projected, no head.
+    let before = fs::read(&saved_path).unwrap();
+    let mut raised = saved.clone();
+    raised.processes[0].policy.shutdown.grace_ms = above + 1;
+    refused_with_cure(deployed(dir.path(), raised).apply().unwrap_err(), above + 1);
+    assert_eq!(fs::read(&saved_path).unwrap(), before);
+    assert!(!dir.path().join("manifest/head").exists());
+
+    // Newly declaring a second child above the bound: refused the same way.
+    let mut added = saved.clone();
+    let mut other = base_with("other", &[]).processes.remove(0);
+    other.policy.shutdown.grace_ms = above;
+    added.processes.push(other);
+    refused_with_cure(deployed(dir.path(), added).apply().unwrap_err(), above);
+    assert_eq!(fs::read(&saved_path).unwrap(), before);
+    assert!(!dir.path().join("manifest/head").exists());
+
+    // After a refused apply an act still works, and carries the saved child unchanged.
+    let default = ManifestStore::from_source(
+        dir.path(),
+        None,
+        Projections {
+            runtime_config: Some(dir.path().join("runtime-config.toml")),
+            bin_tools: Some(dir.path().join("bin/bin-tools.json")),
+        },
+    )
+    .unwrap();
+    let acted = default.act(named("other", &[])).unwrap();
+    assert_eq!(acted.process("peer"), saved.process("peer"));
+    assert!(dir.path().join("manifest/head").exists());
+
+    // A base carrying an already-saved over-bound child unchanged is accepted on a headless
+    // chain. (A second chain: the one above now has a head.)
+    let (dir, _) = fixture();
+    let (saved, saved_path) = headless_saved_above_the_bound(dir.path());
+    let mut carried = saved.clone();
+    carried.follows[0].mode = FollowMode::Canary;
+    assert_eq!(
+        deployed(dir.path(), carried.clone()).apply().unwrap(),
+        carried
+    );
+    assert_eq!(
+        ark_core::RuntimeManifest::from_json(&fs::read_to_string(&saved_path).unwrap()).unwrap(),
+        carried
+    );
+    assert!(!dir.path().join("manifest/head").exists());
+}
+
+/// AZ1, storage boot: a node started with `ELOHIM_RUNTIME_MANIFEST_PATH` naming a base that
+/// raises a saved grace above the bound, on a chain with no head, gets the refusal from boot
+/// repair (it is not one of the kinds boot defers), and the saved base is left as it was.
+#[test]
+fn storage_boot_refuses_a_headless_base_above_the_grace_bound() {
+    let (dir, _) = fixture();
+    let (saved, saved_path) = headless_saved_above_the_bound(dir.path());
+    let before = fs::read(&saved_path).unwrap();
+    let mut raised = saved.clone();
+    raised.processes[0].policy.shutdown.grace_ms = ark_core::manifest::MAX_SHUTDOWN_GRACE_MS + 2;
+    let base = dir.path().join("deployed-base.json");
+    fs::write(&base, serde_json::to_vec(&raised).unwrap()).unwrap();
+    let config = dir.path().join("runtime-config.toml");
+    let error = manifest_store::boot_runtime_config_reporting(Some(&config), Some(&base), None)
+        .unwrap_err();
+    assert_eq!(error.kind, "manifest-invalid", "{error}");
+    assert!(
+        error.to_string().contains("above the bound 600000 ms"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&saved_path).unwrap(), before);
+    assert!(!dir.path().join("manifest/head").exists());
+    // The carried base boots.
+    let mut carried = saved;
+    carried.follows[0].mode = FollowMode::Canary;
+    fs::write(&base, serde_json::to_vec(&carried).unwrap()).unwrap();
+    manifest_store::boot_runtime_config(Some(&config), Some(&base), None).unwrap();
+}

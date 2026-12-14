@@ -114,10 +114,14 @@ impl ManifestStore {
         validate_secrets(&base)?;
         Ok(base)
     }
-    // The one reading of what the device already declared, for the grace bound (AY): the stored
-    // head, else the saved base, which is what `read()` returns on a chain without an explicit
-    // base. An explicit base is not read here: until it is the head or the saved base, its
-    // children are newly declared, so an adopted or first-head base above the bound is refused.
+    // The one reading of what the device already declared, for the grace bound (AY, AZ): the
+    // stored head, else the saved base, which is what `read()` returns on a chain without an
+    // explicit base. An explicit base is never read here: until it is the head or the saved base
+    // its children are newly declared. Two calls judge against it: `commit`, for every manifest
+    // that becomes the head (an act, an adoption), and `reconcile`, for an explicit base on a
+    // chain with no head, before `project` saves it (an apply, the first act). So an adopted, a
+    // first-head or a headless-applied base that newly declares or raises a grace above the
+    // bound is refused, and one carrying a saved child unchanged is accepted.
     fn grace_prior(&self) -> Result<RuntimeManifest> {
         match self.head()? {
             Some(head) => self.version(&head.cid),
@@ -189,7 +193,8 @@ impl ManifestStore {
         // AV, AY: the one place a manifest becomes the head refuses a child it introduces or
         // changes above the grace bound, judged against `grace_prior` (the stored head, else
         // the saved base). A child carried forward unchanged stays, with or without a head, so
-        // it can still be stopped and declared again.
+        // it can still be stopped and declared again. A base saved without a head is checked
+        // in `reconcile` (AZ).
         let prior = self.grace_prior()?;
         manifest
             .check_declared_shutdown_grace(Some(&prior))
@@ -230,6 +235,14 @@ impl ManifestStore {
         self.reconcile().map(|(manifest, _)| manifest)
     }
     fn reconcile(&self) -> Result<(RuntimeManifest, Vec<String>)> {
+        // AZ: with no head, `project` saves an explicit base as runtime-manifest.json and no
+        // `commit` runs, so the base is checked here as the declaration it is, before anything
+        // is written, against the saved base it would replace.
+        if self.explicit_base && self.head()?.is_none() {
+            self.base
+                .check_declared_shutdown_grace(Some(&self.grace_prior()?))
+                .map_err(invalid)?;
+        }
         self.claim_projections()?;
         let manifest = self.read()?;
         let Some(adoption) = self.adoption(&manifest)? else {
