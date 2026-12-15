@@ -19,6 +19,7 @@
           "elohim/sdk/domains/elohim-agent/adapter/**",
           "elohim/ark/core/**",
           "elohim/ark/supervisor/**",
+          "elohim/elohim-live-session/**",
           "elohim/placement/core/**",
           "elohim/elohim-compute/**",
           "elohim/elohim-settings/**",

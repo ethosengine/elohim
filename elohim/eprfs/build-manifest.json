@@ -21,6 +21,7 @@
           ".husky/hooks-path.test.mjs",
           "elohim/ark/core/**",
           "elohim/ark/supervisor/**",
+          "elohim/elohim-live-session/**",
           "elohim/placement/core/**",
           "elohim/elohim-compute/**",
           "elohim/elohim-settings/**",
