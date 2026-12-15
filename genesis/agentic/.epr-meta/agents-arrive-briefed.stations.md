@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 4
+version: 6
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -27,3 +27,15 @@ version: 4
   After: Work-intents
 
   Verify: Start both runtimes, change one peer intent and reconnect. The next brief reports the change and names the peer without blocking edits.
+
+- **Work-follow** — People and agents follow relevant local reconciliation changes without losing updates or treating silence as withdrawal
+
+  After: Work-brief
+
+  Verify: Exercise local edits, fresh and stale peers, gaps, expiry and bounded delivery through both runtime adapters.
+
+- **Live-relays** — Admitted devices choose bounded live session hosts and retain direct collaboration when hosts disappear
+
+  After: Work-brief
+
+  Verify: Check signed focus, replay, dual paths, isolated fixture circles, expiry, quota and direct fallback.
