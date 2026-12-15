@@ -967,7 +967,7 @@ test('F3b tracks tree Python dispatch at the requested commit without admitting 
     '.gitignore': '', [file]: fixture, [lib + '__tests__/other_test.py']: 'pass\n',
     ...Object.fromEntries(paths.filter(p => p !== 'justfile').map(p => [p, 'pass\n'])),
     [delivery]: '// separate entry point',
-    [attest]: "import '../pipeline-registry.mjs';",
+    [attest]: fixtureImport('../pipeline-registry.mjs'),
   } });
   const read = (rev, name = 'gate-tree') => recipeProgramInventoryAt(repo, rev, name, { env, file });
   const before = read(base);
