@@ -47,7 +47,22 @@ import {
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { deviceHead, storeOf, toolWrapper, wrappedTool } from './device-epr.mjs';
 
+import { TREE_TSX_ENV, treeLoaderDigest, usesTreeTsx } from './suite-inventory.mjs';
+
 export { toolWrapper };
+
+// Only these ordered argv lists have been reviewed. Bind the complete vectors,
+// including shell bodies and Python isolation flags. Tool identity and test
+// dispatch are separate checks. A changed list still contributes file operands.
+const PROBE_DIGEST = {
+  named: 'c2d632d7569defb094497caa8fd3f8d65a3917460455f87df76a51bc41b885c5',
+  tree: '5876c35c782b4658176b84fa3a979db731149f58421213f4cca93162023ff7b7',
+};
+
+export function reviewedProbes(side, tools) {
+  return Array.isArray(tools) && Object.hasOwn(PROBE_DIGEST, side) &&
+    createHash('sha256').update(JSON.stringify(tools)).digest('hex') === PROBE_DIGEST[side];
+}
 
 /** The device directories every constructed PATH ends with. */
 export const SYSTEM_PATH = Object.freeze(['/usr/local/bin', '/usr/bin', '/bin']);
@@ -134,7 +149,8 @@ export function envelopeDeclaration(project, root) {
   const list = ENVELOPE_LISTS[project?.name];
   if (!list) return null;
   try {
-    return { list, decl: JSON.parse(readFileSync(resolve(root, list), 'utf8')).treeEnv };
+    const suite = JSON.parse(readFileSync(resolve(root, list), 'utf8'));
+    return { list, decl: suite.treeEnv, tsx: usesTreeTsx(suite) };
   } catch (error) {
     return { list, decl: null, error: `${list} cannot be read (${String(error?.message || error).split('\n')[0]})` };
   }
@@ -404,7 +420,12 @@ export function gateEnvelope(project, base, root, { cargoEnv = null } = {}) {
   const declared = envelopeDeclaration(project, root);
   if (!declared) return null;
   if (declared.error) return { env: {}, refused: `${REFUSAL_PREFIX}: ${declared.error} (restore it and rerun: just gate ${project.name})` };
-  return treeEnvelope(base, declared.decl, { stage: 'gate', cargoEnv });
+  const built = treeEnvelope(base, declared.decl, { stage: 'gate', cargoEnv });
+  if (!built.refused && declared.tsx) {
+    try { built.env[TREE_TSX_ENV] = treeLoaderDigest(root); }
+    catch (error) { return { env: {}, refused: REFUSAL_PREFIX + ': ' + error.message }; }
+  }
+  return built;
 }
 
 const hashes = new Map();

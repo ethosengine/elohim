@@ -96,9 +96,9 @@ import picomatch from 'picomatch';
 import { resolveBin } from './gate-evidence.mjs';
 import { globCovers, readCovers } from './gate-input-audit.mjs';
 import { literalImportClosure } from './gate-fence-scope.mjs';
-import { auditedPrograms, bootstrapInventoryAt, recipeContracts } from './gate-bootstrap-inventory.mjs';
+import { auditedPrograms, bootstrapInventoryAt, cargoStepContracts, recipeContracts } from './gate-bootstrap-inventory.mjs';
 import { catBlobs } from './fleet-roll-guard.mjs';
-import { declarationProblems } from './suite-env.mjs';
+import { declarationProblems, reviewedProbes } from './suite-env.mjs';
 import { gitEnv, moduleStore } from './suite-inventory.mjs';
 
 /** `GATE_RECIPE_KEY=shadow|off`, default shadow. There is deliberately no `on` yet. */
@@ -477,6 +477,22 @@ const DNA_ENUMS = 'elohim/sdk/schemas/v1/enums';
 const DNA_RUST = 'elohim/holochain/dna/elohim/zomes/content_store_integrity/src/';
 const DNA_DOMAINS = ['imagodei', 'lamad', 'infrastructure', 'mishpat'];
 const AUDITED_NODE_LINES = new Map([REACH_PROGRAM, DNA_PROGRAM].map(path => ['node ' + path, path]));
+// Audited native gates have one command: gate-steps.sh dispatches literal
+// fmt, cargo-lint.mjs and test argv. The local justfiles are pinned whole.
+// The shared root file binds each raw Just body (including expressions),
+// keeping unrelated recipes independent. No shell expansion is inferred.
+// Device PATH supplies bash, env, node and cargo. Cargo's cwd and ancestry
+// are checked even where the manifest names a pool alias as its workspace.
+const STEP_GATES = new Map(Object.entries(cargoStepContracts()).map(([project, pin]) => {
+  const local = Boolean(pin.fileSha256);
+  const file = local ? pin.dir + '/justfile' : 'justfile';
+  const recipe = local ? 'gate' : '_gate-' + project;
+  const binding = { file, recipe, project, kind: local ? 'just' : 'root-just', dir: pin.dir,
+    manifest: pin.manifest, workspace: pin.workspace };
+  return [file + '#' + recipe, { binding, ...pin }];
+}));
+const STEP_PROGRAMS = ['genesis/orchestrator/gate-steps.sh', 'genesis/orchestrator/cargo-lint.mjs'];
+
 // This binds only the launcher. The suite constructs its test argv from the list at runtime.
 // Keep it out of AUDITED_NODE_LINES until the complete dispatch and lookups are covered.
 const NAMED_SUITE = {
@@ -539,7 +555,10 @@ function suitePrograms(text, paths, suiteEntries, unresolved, side) {
   // their program. Never execute a probe while inspecting another commit.
   const tools = side === 'tree' ? suite.treeTools : suite.tools;
   if (!Array.isArray(tools)) unresolved.add(`${side} suite tool probes unreadable`);
-  else for (const argv of tools) {
+  else if (!reviewedProbes(side, tools)) {
+    unresolved.add(side + ' suite probe list differs from the reviewed argv');
+  }
+  for (const argv of Array.isArray(tools) ? tools : []) {
     if (!Array.isArray(argv) || !argv[0] || !argv.every(word => typeof word === 'string')) {
       unresolved.add(`${side} suite probe argv unreadable`);
       continue;
@@ -553,7 +572,6 @@ function suitePrograms(text, paths, suiteEntries, unresolved, side) {
       if (leavesTree(path) || traversesParentAfterDirectory(program)) unresolved.add(`${side} suite probe outside checkout`);
       else paths.add(path);
     }
-    unresolved.add(`${side} suite probe requires interpreter review: ${JSON.stringify(command)}`);
   }
   if (side === 'tree') {
     for (const why of declarationProblems(suite.treeEnv)) unresolved.add('tree suite environment: ' + why);
@@ -603,7 +621,7 @@ function suitePrograms(text, paths, suiteEntries, unresolved, side) {
 // script's bytes, everything it runs and how each is resolved are checked against the contract.
 const CONTRACTS = recipeContracts();
 const PROGRAMS = auditedPrograms();
-const CONTRACT_LINES = new Map(Object.entries(CONTRACTS).filter(([, contract]) => contract.binding?.line)
+const CONTRACT_LINES = new Map(Object.entries(CONTRACTS).filter(([, contract]) => contract.binding?.line && !contract.binding.member)
   .map(([path, contract]) => [contract.binding.line, { path, recipe: contract.binding.recipe }]));
 const auditedLine = (command, member) => AUDITED_NODE_LINES.get(command)
   ?? (CONTRACT_LINES.get(command)?.recipe === member ? CONTRACT_LINES.get(command).path : undefined);
@@ -743,7 +761,8 @@ function namedPackageScripts(lines, justDir) {
   return found;
 }
 
-function memberPrograms(dump, reached, file) {
+function memberPrograms(dump, reached, file, source) {
+  let steps;
   const justDir = dirname(file);
   const paths = new Set();
   const packages = [];
@@ -784,6 +803,15 @@ function memberPrograms(dump, reached, file) {
         (member.dependencies || []).some(dep => externalExpression(dep.star) || (dep.arguments || []).some(externalExpression))) {
       unresolved.add(name);
     }
+    const gate = STEP_GATES.get(file + '#' + name);
+    if (gate && reached.size === 1 && !customSetting && !member.shebang && !member.attributes?.length &&
+        !member.dependencies?.length && !member.parameters?.length && !dump.unexports?.length &&
+        (gate.fileSha256 ? sha(source) === gate.fileSha256 : sha(json(member.body)) === gate.bodySha256)) {
+      steps = gate;
+      usesRootSubstitution = Boolean(gate.bodySha256);
+      for (const path of STEP_PROGRAMS) paths.add(posix.relative(justDir, path));
+      continue;
+    }
     const lines = member.body.map(line => line.map(part => {
       if (typeof part === 'string') return part;
       const [expr] = part;
@@ -801,6 +829,14 @@ function memberPrograms(dump, reached, file) {
     if (file === NAMED_SUITE.binding.file && !customSetting && !member.attributes?.length &&
         !member.parameters?.length && !member.dependencies?.length &&
         member.body.every(line => line.length === 1 && typeof line[0] === 'string')) {
+      // A recipe member is bound only when its whole body is one fixed command.
+      const launcher = 'genesis/orchestrator/gate-groovy.mjs';
+      const binding = CONTRACTS[launcher].binding;
+      if (plainShell && name === binding.member && text === binding.line) {
+        bindings.add(launcher);
+        paths.add('gate-groovy.mjs');
+        continue;
+      }
       if (name === 'test-berth' && plainShell && text === 'cd ../.. && python3 -m unittest genesis/agentic/berth_test.py') {
         bindings.add(BERTH_TEST);
       }
@@ -885,7 +921,7 @@ function memberPrograms(dump, reached, file) {
     }
     if (/`|\$\(|[<>]|\u0001/.test(text)) unresolved.add(name);
   }
-  return { paths: [...paths].sort(), packages, bindings: [...bindings].sort(), usesRootSubstitution, nestedJust, unresolved: [...unresolved].sort() };
+  return { ...(steps && { steps }), paths: [...paths].sort(), packages, bindings: [...bindings].sort(), usesRootSubstitution, nestedJust, unresolved: [...unresolved].sort() };
 }
 
 /**
@@ -944,7 +980,7 @@ export function closureOfDump(dump, text, recipe, { justVersion = null, mentions
   }));
   const parts = Object.fromEntries(Object.keys(global).sort().map(key => [key, sha(json(global[key]))]));
   // `justVersion` is the raw `just --version` line, for messages only; the digest keys on its hash.
-  const programs = memberPrograms(dump, reached, file);
+  const programs = memberPrograms(dump, reached, file, text);
   // Not part of the digest (the unexports are, in G); read by the nested-Just lookup check.
   if ((dump.unexports || []).includes('PATH')) programs.unexportsPath = true;
   return { digest: sha(json({ v: 1, global: parts, members })), members, global: parts, justVersion, programs };
@@ -1247,6 +1283,13 @@ export function contractTextRows(path, contract, text) {
 function contractBindingRow(contract, { sources, recipe, file, project }) {
   const binding = contract.binding;
   const config = JSON.parse(sources.get(binding.manifest) || 'null')?.gate?.projects?.[binding.project];
+  // The live registry prefixes relative paths with ./ and the commit reader does not.
+  const manifest = project?.manifestPath;
+  if (contract.cwd && (config?.run?.cargo?.profile !== 'dev' ||
+      (project && (project.run?.cargo?.profile !== 'dev' || project.run?.recipe !== recipe ||
+        (manifest && manifest !== binding.manifest && manifest !== './' + binding.manifest))))) {
+    return 'step recipe dispatched outside its native profile: ' + recipe;
+  }
   if (file !== binding.file || recipe !== binding.recipe || config?.run?.recipe !== recipe ||
       config.run.kind !== binding.kind || config.dir !== binding.dir ||
       (config.run.cargo?.workspace ?? null) !== (binding.workspace ?? null) ||
@@ -1430,6 +1473,10 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
         for (const cwd of contract.cargoCwds) contractCwds.add(cwd);
         for (const name of contract.envRefused) refusedEnv.add(name);
         for (const child of contract.executes) walk(child);
+        for (const [fixture, pin] of Object.entries(contract.fixtureInputs || {})) {
+          paths.add(fixture);
+          reviewed.set(fixture, pin);
+        }
       } else if (Object.hasOwn(PROGRAMS, path)) {
         reviewed.set(path, 'program');
       } else {
@@ -1437,6 +1484,16 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       }
     };
     const contracts = [];
+    const steps = closure.programs.steps;
+    if (steps) {
+      if (recipeEntry?.[1] !== '100644') unresolved.add('unexpected step recipe mode');
+      contracts.push(steps);
+      paths.add(steps.binding.manifest);
+      reviewed.set(steps.binding.manifest, 'binding');
+      contractCwds.add(steps.cwd);
+      if (steps.bodySha256) refusedEnv.add('CDPATH');
+      for (const child of STEP_PROGRAMS) walk(child);
+    }
     for (const path of closure.programs.bindings) {
       if (path !== NAMED_SUITE.path && !Object.hasOwn(CONTRACTS, path)) continue;
       const contract = path === NAMED_SUITE.path ? NAMED_SUITE : CONTRACTS[path];
@@ -1543,7 +1600,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       const text = sources.get(path);
       if (text == null) continue; // already a missing-program row
       if (kind === 'binding') continue;
-      const pin = kind === 'contract' ? CONTRACTS[path] : PROGRAMS[path];
+      const pin = typeof kind === 'object' ? kind : kind === 'contract' ? CONTRACTS[path] : PROGRAMS[path];
       if (inputs.get(path)?.[1] !== pin.mode || sha(text) !== pin.sha256) {
         unresolved.add('unreviewed program lookups: ' + path);
         continue;

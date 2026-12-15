@@ -141,6 +141,9 @@ function inspectPythonTree(entries, prefix, observed, unresolved) {
 export function recipeContracts() {
   return structuredClone(declaration.recipes || {});
 }
+export function cargoStepContracts() {
+  return structuredClone(declaration.cargoSteps);
+}
 export function auditedPrograms() {
   return structuredClone(declaration.programs);
 }
@@ -308,8 +311,14 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
     for (const cwd of new Set(recipeCargoCwds)) {
       cargoCwds.add(cwd);
       if (!Object.hasOwn(lookup.cargo.workspaceConfigs, cwd)) continue;
-      const path = cwd + '/.cargo/config.toml';
-      programs[path] = lookup.cargo.workspaceConfigs[cwd];
+      const config = lookup.cargo.workspaceConfigs[cwd];
+      const dir = config.directory ?? cwd;
+      if (dir !== cwd && !cwd.startsWith(dir + '/')) {
+        unresolved.add('cargo configuration outside the recipe ancestry: ' + dir);
+        continue;
+      }
+      const path = dir + '/.cargo/config.toml';
+      programs[path] = config;
       lookup.cargo.audited.push(path);
     }
     if (cargoCwds.size) committedCargoRows(tree, [...cargoCwds], observed, unresolved, lookup.cargo);

@@ -16,11 +16,11 @@
     "hcNotGated lists shell tests outside the gate, relative to app/elohim-app/scripts, their environment, runner and trigger.",
     "notInSuite names the test files under genesis/orchestrator that no orchestrator recipe runs, with the reason."
   ],
-  "tools": [["bash", "-c", ""], ["git", "--version"], ["python3", "-c", ""], ["sleep", "0"], ["curl", "--version"]],
+  "tools": [["bash", "-c", ""], ["git", "--version"], ["python3", "-I", "-S", "-c", ""], ["sleep", "0"], ["curl", "--version"]],
   "treeTools": [
     ["/bin/sh", "-c", "exit 0"], ["/bin/bash", "-c", "test -r /proc/self/stat && test -r /proc/self/cmdline"],
     ["/bin/bash", "-c", "MONGOD_BIN=/bin/false; test -x \"$MONGOD_BIN\" && ! \"$MONGOD_BIN\""],
-    ["awk", "BEGIN { exit 0 }"], ["python3", "-c", "import os, pathlib, signal, subprocess, tempfile, time"],
+    ["awk", "BEGIN { exit 0 }"], ["python3", "-I", "-S", "-c", "import os, pathlib, signal, subprocess, tempfile, time"],
     ["setsid", "--version"], ["nohup", "--version"],
     ["bash", "-c", ""], ["env", "--version"], ["sleep", "0"], ["readlink", "--version"],
     ["cp", "--version"], ["dirname", "--version"], ["grep", "--version"], ["mkdir", "--version"],
