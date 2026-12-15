@@ -43,7 +43,12 @@ fn stamp(input: &Value, field: &str) -> Result<DateTime<Utc>, StorageError> {
 ///
 /// Index 0 is the historical default a scope-less request notarizes; new
 /// scopes append so no existing caller's notarized bytes change.
-const GRANT_SCOPES: [&str; 3] = ["sweettest-feedback", "hosted-cell", MEASURE_STAGE_SCOPE];
+const GRANT_SCOPES: [&str; 4] = [
+    "sweettest-feedback",
+    "hosted-cell",
+    MEASURE_STAGE_SCOPE,
+    "live-session",
+];
 
 /// The event class a peer-executed a2o stage spends: a measure-class run on a
 /// neighbour's capacity. It is an EVENT class, never the envelope's

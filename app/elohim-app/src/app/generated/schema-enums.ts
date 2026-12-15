@@ -312,8 +312,18 @@ export const FRAME_CAPABILITIES_TABLE: readonly FrameCapabilityEntry[] = [
   { value: 'geolocation', label: 'Location', sandbox: null, allow: 'geolocation', device: true },
 ];
 
-export const CORE_GRANT_SCOPES = ['sweettest-feedback', 'hosted-cell', 'measure-stage'] as const;
-export const ALL_GRANT_SCOPES = ['sweettest-feedback', 'hosted-cell', 'measure-stage'] as const;
+export const CORE_GRANT_SCOPES = [
+  'sweettest-feedback',
+  'hosted-cell',
+  'measure-stage',
+  'live-session',
+] as const;
+export const ALL_GRANT_SCOPES = [
+  'sweettest-feedback',
+  'hosted-cell',
+  'measure-stage',
+  'live-session',
+] as const;
 export const GRANT_SCOPES = ALL_GRANT_SCOPES;
 export type GrantScope = (typeof ALL_GRANT_SCOPES)[number];
 

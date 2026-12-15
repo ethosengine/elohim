@@ -13,6 +13,11 @@ Feature: The landing queue — each change is checked once, against the dev it w
       and reports why it could not read the queue;
     - a change is recorded as landed only when the server has it.
 
+  Before a push, a participant can inspect the queue against the locally fetched dev tree.
+  Peers with the same evidence see the same proposed order, the contacts for each change and
+  matching gate work. A moved base calls for integration with the author. Stale participants
+  remain visible without reserving a turn. No recommendation starts a push or takes a lease.
+
   The words this story uses, so it can be read cold.
 
   The repository and its checks

@@ -3729,6 +3729,13 @@ fn lane_freeze_survives_restart_and_never_activates_on_legacy_or_tampered_eviden
     append(root, [claim("fixture")]);
     save_served_table(&a, root, None);
     let did = a.key.did_key();
+    let policy_path = root.join("genesis/agentic/pool-policy.json");
+    std::fs::create_dir_all(policy_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        policy_path,
+        r#"{"berth":{"resources":{"dev-integration":{"capacity":1,"scope":"steward"}},"channel":{"freshness_s":120,"max_skew_s":30}}}"#,
+    )
+    .unwrap();
     let run = |args: &[&str]| a.command().current_dir(root).args(args).output().unwrap();
     assert!(leases_json(&a, a.root(), &policy)
         .get("lanePresence")
@@ -3749,13 +3756,24 @@ fn lane_freeze_survives_restart_and_never_activates_on_legacy_or_tampered_eviden
         .get("lanePresence")
         .is_none());
     use elohim_epr_cli::flow::station_crossing as crossing;
-    let policy_path = root.join("genesis/agentic/pool-policy.json");
-    std::fs::create_dir_all(policy_path.parent().unwrap()).unwrap();
-    std::fs::write(
-        policy_path,
-        r#"{"berth":{"channel":{"freshness_s":120,"max_skew_s":30}}}"#,
-    )
-    .unwrap();
+    let before = tree_listing(&a.peer_dir());
+    let status = run(&["peer", "lane-status", "--json"]);
+    assert!(
+        status.status.success(),
+        "{}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    let row: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(row["phase"], "legacy");
+    assert_eq!(row["readyToAcknowledge"], false);
+    assert_eq!(before, tree_listing(&a.peer_dir()));
+    assert!(run(&["peer", "lane-unstage"]).status.success());
+    assert!(!run(&["peer", "lane-freeze", "--peer", &did])
+        .status
+        .success());
+    assert!(run(&["peer", "lane-stage", "--peer", &did])
+        .status
+        .success());
     let stage: crossing::SignedStatement =
         serde_json::from_slice(&std::fs::read(a.peer_dir().join("lane-stage-v1.json")).unwrap())
             .unwrap();
@@ -3763,6 +3781,12 @@ fn lane_freeze_survives_restart_and_never_activates_on_legacy_or_tampered_eviden
     save_served_table(&a, root, Some((&other, now_unix_s() * 1000)));
     let mut heads = HeadTable::load(&a.peer_dir()).unwrap();
     heads.channel.advertised.insert(other.clone(), 1);
+    heads.devices.get_mut(&other).unwrap().coverage = Some(eprfs_peer::FoldCoverage {
+        events: 0,
+        log_offset: std::fs::metadata(root.join(".eprfs/status/flows.jsonl"))
+            .unwrap()
+            .len(),
+    });
     heads.save(&a.peer_dir()).unwrap();
     let mut s = stage.statement;
     s.device = other.clone();
@@ -3789,6 +3813,7 @@ fn lane_freeze_survives_restart_and_never_activates_on_legacy_or_tampered_eviden
     let view = leases_json(&a, a.root(), &policy);
     assert_eq!(view["lanePresence"]["always_on"], serde_json::json!([did]));
     assert!(view["lanePresence"]["active_from_ms"].is_null());
+    assert!(!run(&["peer", "lane-unstage"]).status.success());
     let path = a.peer_dir().join("lane-freeze-v1.json");
     let mut signed: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -3803,4 +3828,148 @@ fn lane_freeze_survives_restart_and_never_activates_on_legacy_or_tampered_eviden
     ])
     .status
     .success());
+}
+
+/// Each command starts a new process. The isolated fixture signs its votes with
+/// a controlled time so that neither of the two 660s drains needs a real sleep.
+#[test]
+fn lane_freeze_rolls_twice_on_two_real_device_keys() {
+    use elohim_epr_cli::flow::station_crossing::{cache_statement, SignedStatement};
+    let (keys, a, b) = household();
+    let policy = steward_policy(keys.path());
+    for (device, sibling) in [(&a, &b), (&b, &a)] {
+        let root = device.checkout.path();
+        append(root, [claim("fixture")]);
+        let path = root.join("genesis/agentic/pool-policy.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, r#"{"berth":{"resources":{"dev-integration":{"capacity":1,"scope":"steward"}},"channel":{"freshness_s":120,"max_skew_s":30}}}"#).unwrap();
+        save_served_table(
+            device,
+            root,
+            Some((&sibling.key.did_key(), now_unix_s() * 1000)),
+        );
+    }
+    let read = |device: &Device, file: &str| -> SignedStatement {
+        let bytes = std::fs::read(device.peer_dir().join(file)).unwrap();
+        SignedStatement::verified(&bytes, &device.key.did_key()).unwrap()
+    };
+    let publish = |device: &Device, recipient: &Device, seq: u64| {
+        let mut statement = read(device, "lane-stage-v1.json").statement;
+        if device.peer_dir().join("lane-freeze-v1.json").exists() {
+            statement.lane_v1 = read(device, "lane-freeze-v1.json").statement.lane_v1;
+        }
+        statement.stores.push(statement.chain_root.clone());
+        let did = device.key.did_key();
+        let bytes = statement.sign(|m| device.key.sign(m)).to_bytes();
+        let root = recipient.checkout.path();
+        let mut heads = HeadTable::load(&recipient.peer_dir()).unwrap();
+        heads.channel.advertised.insert(did.clone(), seq);
+        let head = heads.devices.get_mut(&did).unwrap();
+        head.seq = seq;
+        head.folded_at = now_unix_s() * 1000;
+        head.coverage = Some(eprfs_peer::FoldCoverage {
+            events: 0,
+            log_offset: std::fs::metadata(root.join(".eprfs/status/flows.jsonl"))
+                .unwrap()
+                .len(),
+        });
+        assert!(cache_statement(root, &did, seq, &head.root.to_string(), &bytes, None).unwrap());
+        heads.save(&recipient.peer_dir()).unwrap();
+    };
+    let call = |d: &Device, verb: &str, host: &str, ok: bool| {
+        let result = d
+            .command()
+            .current_dir(d.checkout.path())
+            .args(["peer", verb, "--peer", host])
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.success(),
+            ok,
+            "{verb}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    let mut previous = "legacy".to_owned();
+    for (seq, host) in [(1, a.key.did_key()), (6, b.key.did_key())] {
+        for d in [&a, &b] {
+            call(d, "lane-stage", &host, true);
+        }
+        publish(&a, &b, seq);
+        publish(&b, &a, seq);
+        call(&b, "lane-freeze", &host, false);
+        call(&a, "lane-freeze", &host, true);
+        publish(&a, &b, seq + 1);
+        // The new vote has arrived but B has not yet acknowledged it.
+        let pending = leases_json(&b, b.root(), &policy);
+        assert!(pending["lanePresence"].is_object());
+        assert!(pending["lanePresence"]["active_from_ms"].is_null());
+        call(&b, "lane-freeze", &host, true);
+        publish(&b, &a, seq + 1);
+        for d in [&a, &b] {
+            assert!(leases_json(d, d.root(), &policy)["lanePresence"]["active_from_ms"].is_null());
+            call(d, "lane-stage", &host, false);
+            let mut fixture = read(d, "lane-freeze-v1.json").statement;
+            let vote = fixture.lane_v1.as_mut().unwrap();
+            assert_eq!(vote.revision.as_ref().unwrap().predecessor, previous);
+            vote.frozen_ms -= 661_000;
+            std::fs::write(
+                d.peer_dir().join("lane-freeze-v1.json"),
+                fixture.sign(|m| d.key.sign(m)).to_bytes(),
+            )
+            .unwrap();
+        }
+        publish(&a, &b, seq + 2);
+        publish(&b, &a, seq + 2);
+        let left = leases_json(&a, a.root(), &policy);
+        let right = leases_json(&b, b.root(), &policy);
+        assert_eq!(left["lanePresence"], right["lanePresence"]);
+        assert!(left["lanePresence"]["active_from_ms"].is_number());
+        assert_eq!(left["lanePresence"]["always_on"], serde_json::json!([host]));
+        previous = left["lanePresence"]["revision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    }
+}
+
+#[test]
+fn live_host_requires_separate_signed_bounded_delegation() {
+    let (dir, issuer, reader) = household();
+    let call = |d: &Device, args: &[&str]| {
+        d.command()
+            .current_dir(d.root())
+            .args(["peer", "live-host"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let host = reader.key.did_key();
+    let delegation = call(&issuer, &["issue", &host]);
+    assert!(
+        delegation.status.success(),
+        "{}",
+        String::from_utf8_lossy(&delegation.stderr)
+    );
+    let file = dir.path().join("host.json");
+    let install = ["install", file.to_str().unwrap()];
+    assert!(!call(&reader, &["issue", &host]).status.success());
+    let mut edited: serde_json::Value = serde_json::from_slice(&delegation.stdout).unwrap();
+    edited["terms"]["hosts"] = serde_json::json!([issuer.key.did_key()]);
+    std::fs::write(&file, edited.to_string()).unwrap();
+    assert!(!call(&reader, &install).status.success());
+    std::fs::write(&file, &delegation.stdout).unwrap();
+    let accepted = call(&reader, &install);
+    assert!(
+        accepted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&accepted.stderr)
+    );
+    assert!(!call(&reader, &install).status.success(), "no replay");
+    let status: serde_json::Value =
+        serde_json::from_slice(&call(&reader, &["status"]).stdout).unwrap();
+    assert_eq!(status["authorized"], serde_json::json!([host]));
+    assert_eq!(status["boundedPeer"], false);
+    let (_other_keys, _, foreign) = household();
+    assert!(!call(&foreign, &install).status.success());
 }

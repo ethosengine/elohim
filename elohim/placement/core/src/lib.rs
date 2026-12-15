@@ -43,6 +43,7 @@ pub mod eligibility;
 pub mod explain;
 pub mod floor;
 pub mod kind;
+pub mod live;
 pub mod manifest;
 pub mod need;
 pub mod offer;
@@ -105,6 +106,7 @@ mod boundary {
         ("floor.rs", include_str!("floor.rs")),
         ("kind.rs", include_str!("kind.rs")),
         ("lib.rs", include_str!("lib.rs")),
+        ("live.rs", include_str!("live.rs")),
         ("manifest.rs", include_str!("manifest.rs")),
         ("need.rs", include_str!("need.rs")),
         ("offer.rs", include_str!("offer.rs")),

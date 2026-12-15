@@ -160,6 +160,8 @@ pub struct LeaseEvent {
     pub seen: BTreeMap<String, u64>,
     /// This mooring's author understands the nack leaf protocol.
     pub reads_nacks: bool,
+    /// Revision seen by the landing client before writing this claim or renewal.
+    pub lane_revision: Option<String>,
 }
 
 impl LeaseEvent {
@@ -247,6 +249,7 @@ impl LeaseEvent {
                 .get("seen")
                 .and_then(|seen| serde_json::from_str(seen).ok())
                 .unwrap_or_default(),
+            lane_revision: env.get("lane_revision").map(|value| (*value).to_owned()),
             reads_nacks: env.get("reads").is_some_and(|reads| *reads == "nacks/1"),
         })
     }
@@ -618,6 +621,10 @@ fn replay<'e>(
                 open.insert(key, opened(event));
             }
             LeaseKind::Renew => match open.get_mut(&key) {
+                Some(lease)
+                    if event.lane_revision.is_some()
+                        && event.claimed_at != Some(lease.claimed_at) => {}
+                None if event.lane_revision.is_some() => {}
                 Some(lease) => {
                     lease.since = event.at;
                     lease.ttl_s = event.ttl_s;
@@ -691,11 +698,14 @@ pub fn steward_lease_view(
     lease_view_with_presence(me, store, heads, admitted, now, settlement, None)
 }
 
-/// The first lane epoch is immutable. A pending transition permits no direct landing.
+/// A pending role transition permits no direct landing.
 #[derive(Clone, Debug, Serialize)]
 pub struct LanePresence {
     pub always_on: BTreeSet<String>,
     pub active_from_ms: Option<u64>,
+    /// Absent for the original, unversioned agreement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 /// Apply the signed role agreement to dev-integration alone. Missing policy retains legacy rules.
@@ -721,6 +731,27 @@ pub fn lease_view_with_presence(
         .into_iter()
         .filter(|device| *device != me)
         .collect();
+    // Filter before replay. A late renewal from a retired revision must not extend
+    // a new claim by the same session (or revive the former claim on a sibling).
+    let current = |event: &LeaseEvent| {
+        if event.resource.as_deref() != Some("dev-integration")
+            || !matches!(event.kind, LeaseKind::Claim | LeaseKind::Renew)
+        {
+            return true;
+        }
+        let Some(roles) = policy else { return true };
+        let Some(revision) = roles.revision.as_deref() else {
+            return true;
+        };
+        event.lane_revision.as_deref() == Some(revision)
+            && roles.always_on.contains(event.via.as_deref().unwrap_or(me))
+            && roles.active_from_ms.is_some_and(|start| {
+                event
+                    .claimed_at
+                    .is_some_and(|at| at >= start && at <= event.at)
+            })
+            && matches!(event.ttl_s, Some(1..=600))
+    };
     let live = |leases: BTreeMap<(Resource, String), Lease>| {
         leases
             .into_iter()
@@ -734,7 +765,7 @@ pub fn lease_view_with_presence(
     let mut mine: Vec<&LeaseEvent> = store
         .own
         .iter()
-        .filter(|event| event.via.is_none())
+        .filter(|event| event.via.is_none() && current(event))
         .collect();
     mine.sort_by_key(|event| device_order(event));
     let mut own: BTreeMap<Resource, Lease> = BTreeMap::new();
@@ -747,7 +778,7 @@ pub fn lease_view_with_presence(
         }
     }
     let mut by_device: BTreeMap<&str, Vec<&LeaseEvent>> = BTreeMap::new();
-    for event in &store.folded {
+    for event in store.folded.iter().filter(|event| current(event)) {
         // A contested or unknown device's leases are ignored entirely.
         if let Some(device) = event
             .via

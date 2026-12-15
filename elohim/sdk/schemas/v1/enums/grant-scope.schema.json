@@ -7,7 +7,8 @@
   "enum": [
     "sweettest-feedback",
     "hosted-cell",
-    "measure-stage"
+    "measure-stage",
+    "live-session"
   ],
   "_codegen": {
     "constant": "GRANT_SCOPES"

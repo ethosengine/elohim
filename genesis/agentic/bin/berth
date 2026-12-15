@@ -2150,7 +2150,7 @@ class Berth:
     @staticmethod
     def _holder_event_fields(lease):
         if lease.get("kind") != "grant":
-            return {}
+            return {"lane_revision": lease["lane_revision"]} if "lane_revision" in lease else {}
         return {"holder_kind": "grant", "commitment": lease.get("commitment"),
                 "pid": lease.get("pid"), "pid_start": lease.get("pid_start")}
 
@@ -2367,10 +2367,22 @@ class Berth:
         steward = self.steward_scoped(resource)
         seen = None
         renewing = False
+        revision = None
         if steward:
-            steward, seen, renewing, refused = self._steward_precheck(resource, session, klass)
+            steward, seen, renewing, refused, revision = self._steward_precheck(resource, session, klass)
             if refused:
                 return False, None, refused
+            if revision is not None:
+                if ttl_s is None:
+                    ttl_s = 600
+                if not 1 <= ttl_s <= 600:
+                    return False, None, "dev-integration revision requires a lease of 1 to 600 seconds"
+            if renewing == "unreadable" and resource == "dev-integration":
+                # Report the unconfirmed renewal without extending the prior
+                # lease across a freeze that the reader could not inspect.
+                return None, self._mine(resource, session), (
+                    f"renewal did not reach this device's channel store: {self.channel_error}"
+                )
             if renewing == "unreadable":
                 # Preserve a held lease when the view itself is unavailable. The renew is still
                 # recorded, and the fold failure below says it was not confirmed elsewhere.
@@ -2378,7 +2390,7 @@ class Berth:
         with self._locked():
             ok, lease, reason = self._claim_locked(resource, session, note, ttl_s if explicit_ttl else None,
                                                    ttl_s, klass, seat, overriding, session_source,
-                                                   seen=seen, closure=closure)
+                                                   seen=seen, closure=closure, lane_revision=revision)
         failed = self.take_fold_failures(resource) if ok else []
         if failed:
             if renewing or reason.startswith("renewed"):
@@ -2409,7 +2421,7 @@ class Berth:
         return ok, lease, reason
 
     def _claim_locked(self, resource, session, note, explicit_ttl, ttl_s, klass, seat, overriding, session_source=None,
-                      seen=None, closure=None, grant=None):
+                      seen=None, closure=None, grant=None, lane_revision=None):
         if resource not in self.capacities:
             self.capacities[resource] = 1
         leases = self.leases()
@@ -2419,6 +2431,8 @@ class Berth:
         if mine:
             covered = None
             for lease in mine:
+                if lease.get("lane_revision") != lane_revision:
+                    return False, lease, "landing revision changed; release the previous lease and claim again"
                 held_class = lease.get("class")
                 if held_class and held_class != klass:
                     held_spec = (self.classes.get(resource) or {}).get(held_class)
@@ -2464,6 +2478,8 @@ class Berth:
             prior = cur["holder"] if cur else None
             takeover = prior if prior and not self._same_holder(cur, session, grant) else None
             lease = self._new_lease(resource, session, note, ttl_s, klass, seat, closure, grant=grant)
+            if lane_revision is not None:
+                lease["lane_revision"] = lane_revision
             leases[resource] = lease
             self._write_leases(leases)
             self.record("claim", resource=resource, session=session, note=note, ttl_s=ttl_s,
@@ -2552,6 +2568,9 @@ class Berth:
             view, err = self.peer_leases()
             if err:
                 return False, [], err
+            _, refusal = self._lane_presence(resource, view)
+            if refusal:
+                return False, [], refusal
             standing = view.get("standing")
             if standing == "not_a_device":
                 print(self._not_a_device_line(resource, "checking"), file=sys.stderr)
@@ -2810,11 +2829,32 @@ class Berth:
     @staticmethod
     def _lane_presence(resource, view):
         """The native lease reader verifies the policy against the admitted roster."""
-        if resource != "dev-integration" or "lanePresence" not in view:
+        if resource != "dev-integration":
             return None, None
+        if "lanePresence" not in view:
+            # A missing key, endpoint or older reader must not silently restore
+            # container-only authority after this device has voted. Only native
+            # epr verifies the vote. File presence can deny, never grant.
+            config = os.environ.get("XDG_CONFIG_HOME", "")
+            if not os.path.isabs(config):
+                config = os.path.expanduser("~/.config")
+            path = os.path.join(config, "epr", "peer", "lane-freeze-v1.json")
+            try:
+                os.lstat(path)
+            except FileNotFoundError:
+                return None, None
+            except OSError as error:
+                return None, f"dev-integration cannot inspect lane acknowledgement: {error}"
+            return None, "dev-integration frozen: local acknowledgement missing from peer view"
         policy = view["lanePresence"]
-        if not isinstance(policy, dict) or type(policy.get("active_from_ms")) is not int:
+        if (not isinstance(policy, dict) or type(policy.get("active_from_ms")) is not int
+                or type(view.get("now")) is not int or policy["active_from_ms"] > view["now"]):
             return None, "dev-integration frozen pending signed peer agreement and lease drain"
+        if "revision" in policy and (not isinstance(policy["revision"], str)
+                                     or not re.fullmatch(r"[0-9a-f]{64}", policy["revision"])):
+            return None, "dev-integration revision unreadable"
+        if view.get("laneIncomplete"):
+            return None, "dev-integration: incomplete lease refusal coverage"
         required = policy.get("always_on")
         if not isinstance(required, list) or not required or not all(isinstance(d, str) for d in required):
             return None, "dev-integration role policy unreadable"
@@ -2824,7 +2864,7 @@ class Berth:
         return set(required), None
 
     def _steward_precheck(self, resource, session, klass):
-        """Before any steward lease is written: (steward, seen, renewing, refusal). A lease this session
+        """Before any steward lease is written: (steward, seen, renewing, refusal, revision). A lease this session
         already holds is still read and settled after its renew; an unreadable view preserves the old
         effective lease but reports that its renew was not confirmed. A workspace that is not a device
         claims container-scoped, with one line; a revoked device or another device's lease already in
@@ -2833,24 +2873,24 @@ class Berth:
         mine = self._mine(resource, session)
         view, err = self.peer_leases()
         if err:
-            if mine and mine.get("effective"):
-                return True, None, "unreadable", None
+            if mine and mine.get("effective") and not mine.get("lane_revision"):
+                return True, None, "unreadable", None, None
             if not self.epr_bin():
                 self.record("refuse", resource=resource, session=session, reason="no-epr", **{"class": klass})
-            return True, None, False, err
+            return True, None, False, err, None
+        _, refusal = self._lane_presence(resource, view)
+        if refusal:
+            return True, None, False, refusal, None
         standing = view.get("standing")
         if standing == "not_a_device":
             print(self._not_a_device_line(resource), file=sys.stderr)
-            return False, None, False, None
+            return False, None, False, None, None
         if standing == "revoked":
             reason = f"revoked: {view.get('why')}"
             self.record("refuse", resource=resource, session=session, reason="revoked", **{"class": klass})
-            return True, None, False, reason
+            return True, None, False, reason, None
         if standing != "device":
-            return True, None, False, f"the steward lease view names no standing (`{standing}`)"
-        _, refusal = self._lane_presence(resource, view)
-        if refusal:
-            return True, None, False, refusal
+            return True, None, False, f"the steward lease view names no standing (`{standing}`)", None
         verdict = view.get(resource)
         if isinstance(verdict, dict) and verdict.get("verdict") == "held_by":
             reason = steward_reason(verdict, self._view_now(view))
@@ -2860,9 +2900,10 @@ class Berth:
                 # This session's own unsettled lease lost: it must not linger here or on the channel.
                 self._release(resource, session, reason=f"steward: {reason}",
                               expected_claimed_at=mine.get("claimed_at"))
-            return True, None, False, reason
+            return True, None, False, reason, None
         seen = view.get("seen") if isinstance(view.get("seen"), dict) else {}
-        return True, seen, "renewing" if mine else False, None
+        revision = view.get("lanePresence", {}).get("revision") if resource == "dev-integration" else None
+        return True, seen, "renewing" if mine else False, None, revision
 
     def claim_check(self, resource, session):
         """Read only where a steward claim stands for `session`.
@@ -2883,6 +2924,9 @@ class Berth:
             return False, f"revoked: {view.get('why')}"
         if standing != "device":
             return None, f"the steward lease view names no standing (`{standing}`)"
+        _, refusal = self._lane_presence(resource, view)
+        if refusal:
+            return False, refusal
         verdict = view.get(resource)
         if not isinstance(verdict, dict):
             return None, (f"this device's lease on {resource} is not in its channel store "
@@ -2924,15 +2968,15 @@ class Berth:
         view, err = self.peer_leases(timeout=left(), remember=False)
         if err:
             return "unreadable", [f"{name}: lane not judged — {err}"]
+        required, refusal = self._lane_presence(resource, view)
+        if refusal:
+            return "cannot", [f"{name}: {refusal}"]
         standing = view.get("standing")
         if standing == "not_a_device":
             return "ready", []
         if standing != "device":
             why = view.get("why") or f"standing `{standing}`"
             return "continue", [f"{name}: lane not judged — {why}"]
-        required, refusal = self._lane_presence(resource, view)
-        if refusal:
-            return "cannot", [f"{name}: {refusal}"]
         lines = []
         verdict = view.get(resource)
         if isinstance(verdict, dict) and verdict.get("verdict") in ("held_by", "refused_by"):
@@ -3109,6 +3153,10 @@ class Berth:
         override_written = None
         if err:
             reason = err
+        elif (resource == "dev-integration"
+              and (self._lane_presence(resource, view)[1] or
+                   (view.get("lanePresence") or {}).get("revision") != lease.get("lane_revision"))):
+            reason = "landing revision changed or is no longer active"
         elif kind is None:
             reason = (f"this device's lease on {resource} is not in its channel store (the dev-berth-events@1 fold "
                       f"did not land — is `epr flow note` working?), so no other device can see it")

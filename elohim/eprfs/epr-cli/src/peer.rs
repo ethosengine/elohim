@@ -105,6 +105,8 @@ fn withheld_crossings(root: &Path, allow: &CrossingAllowList) -> PeerResult<Vec<
 /// One line per withheld measure and kind, naming the policy file that omits it and the cure.
 mod follow_status;
 mod lane;
+#[cfg(unix)]
+mod live_host;
 pub(crate) mod verdict_derivation;
 
 fn withheld_lines(withheld: &[WithheldCrossing], policy: &Path) -> Vec<String> {
@@ -207,8 +209,11 @@ pub type PeerResult<T> = Result<T, PeerCliError>;
 
 pub fn usage() -> String {
     "usage: epr peer <\n  \
-     lane-stage --peer ALWAYS_ON_DID [--peer ALWAYS_ON_DID ...] [--root DIR] (publish reversible readiness)\n  \
-     | lane-freeze --peer ALWAYS_ON_DID [--peer ALWAYS_ON_DID ...] [--root DIR] (one-time local freeze for dev-integration)\n  \
+     live-host issue [HOST_DID ...] | live-host install FILE | live-host status\n  \
+     | lane-stage --peer ALWAYS_ON_DID [--peer ALWAYS_ON_DID ...] [--root DIR] (publish reversible readiness)\n  \
+     | lane-status [--json] (read signed stages, holds, drain and current revision)\n  \
+     | lane-unstage [--root DIR] (withdraw local readiness)\n  \
+     | lane-freeze --peer ALWAYS_ON_DID [--peer ALWAYS_ON_DID ...] [--root DIR] (acknowledge a staged dev-integration revision)\n  \
      | id [--json]\n  \
      | serve [--check] [--root DIR] [--handle H] [--listen IP:PORT] \
      [--peer NODE_ID@IP:PORT]... [--policy PATH] [--payload-store DIR] [--install-root DIR]... \
@@ -244,11 +249,15 @@ pub fn run(args: &[String]) -> PeerResult<ExitCode> {
             println!("{}", usage());
             Ok(ExitCode::SUCCESS)
         }
+        #[cfg(unix)]
+        Some("live-host") => live_host::run(&args[1..]),
         Some("id") => id(&Options::parse(&args[1..])?),
         Some("serve") => serve(Options::parse(&args[1..])?),
         Some("status") => status(&Options::parse(&args[1..])?),
-        Some("lane-stage") => lane::prepare(&args[1..], false),
-        Some("lane-freeze") => lane::prepare(&args[1..], true),
+        Some(verb @ ("lane-stage" | "lane-freeze" | "lane-unstage")) => {
+            lane::prepare(&args[1..], verb)
+        }
+        Some("lane-status") => lane::status(&args[1..]),
         Some("leases") => leases(&Options::parse(&args[1..])?),
         Some("verdicts") => verdicts(&Options::parse(&args[1..])?),
         Some("artifacts") => artifacts(&Options::parse(&args[1..])?),
@@ -263,6 +272,8 @@ pub fn run(args: &[String]) -> PeerResult<ExitCode> {
                     "serve",
                     "status",
                     "leases",
+                    "lane-status",
+                    "lane-unstage",
                     "lane-stage",
                     "lane-freeze",
                     "verdicts",
@@ -1118,12 +1129,35 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
         Err(error) => eprintln!("epr peer: withheld crossings not checked: {error}"),
     }
     let did = device.key.did_key();
+    #[cfg(unix)]
+    let (live, publish) = {
+        let repo = crate::flow::repository_agent(&options.root).ok();
+        let pair = repo.map(|r| {
+            let (mut opts, publisher) = eprfs_peer::live::Options::new(r.0);
+            live_host::configure(&mut opts, &device, &options.root);
+            (opts, publisher)
+        });
+        pair.unzip()
+    };
+    #[cfg(unix)]
+    let mooring_limit = std::fs::read(&policy)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v["berth"]["mooring_ttl_s"].as_u64())
+        .unwrap_or(10800);
     let signer_key = Arc::new(device.key);
     let statement_key = Arc::clone(&signer_key);
     let projection_key = Arc::clone(&signer_key);
     let binding_slot = Arc::new(eprfs_peer::BindingSlot::with_projection(
         move |base, records| {
             // Only durable, explicitly shared offers. The live-session plane owns passing state.
+            #[cfg(unix)]
+            if let Some(publisher) = &publish {
+                publisher.update(crate::flow::presence::live::work_focus(
+                    records,
+                    mooring_limit,
+                ));
+            }
             let disclosure = crate::flow::presence::disclosure(records)?;
             let mut statement = crate::flow::station_crossing::SignedStatement::verified(
                 base,
@@ -1183,6 +1217,12 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
     let chain_root = device.lineage.chain_root.clone();
     let peer_dir = device.peer_dir.clone();
     runtime.block_on(async move {
+        #[cfg(unix)]
+        let mut daemon = match live {
+            Some(options) => PeerDaemon::start_live(config, options).await?,
+            None => PeerDaemon::start(config).await?,
+        };
+        #[cfg(not(unix))]
         let mut daemon = PeerDaemon::start(config).await?;
         let stop = termination();
         tokio::pin!(stop);
@@ -2156,6 +2196,14 @@ fn leases(options: &Options) -> PeerResult<ExitCode> {
         policy.as_ref(),
     )?;
     if let Some(policy) = policy {
+        let incomplete: Vec<_> = table
+            .devices
+            .iter()
+            .filter_map(|(other, head)| {
+                (admission.admits_device(other) && head.nack.lease_incomplete()).then_some(other)
+            })
+            .collect();
+        out.insert("laneIncomplete".into(), serde_json::to_value(incomplete)?);
         out.insert("lanePresence".into(), serde_json::to_value(policy)?);
     }
     // The other devices as this one has folded them (berth status lists their moorings beside

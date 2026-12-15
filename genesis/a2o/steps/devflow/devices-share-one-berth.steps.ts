@@ -1229,3 +1229,125 @@ Then(
     });
   }
 );
+
+// The fixture assigns A by key order, so discover the lineage root from the
+// verified read. The two peers exchange real signatures through their daemons.
+function laneStatus(d: Device): Record<string, unknown> {
+  return eprJson(d, ['peer', 'lane-status', '--json']);
+}
+
+function laneParticipants(f: Fixture): [Device, Device] {
+  const { A, B } = f.devices;
+  const first = laneStatus(A).firstAcknowledgement;
+  assert.ok(first === A.did || first === B.did);
+  return first === A.did ? [A, B] : [B, A];
+}
+
+When('both devices propose A as the only direct integrator', function () {
+  const { A, B } = state(this).devices;
+  for (const d of [A, B]) {
+    must(epr(d, ['peer', 'lane-stage', '--peer', A.did]), 'stage lane');
+  }
+});
+
+Then('both devices still use the old policy and can withdraw readiness', function () {
+  const { A, B } = state(this).devices;
+  for (const d of [A, B]) {
+    assert.equal(leases(d).lanePresence, undefined);
+    assert.equal(laneStatus(d).phase, 'legacy');
+    must(epr(d, ['peer', 'lane-unstage']), 'withdraw readiness');
+    assert.equal(laneStatus(d).proposed, null);
+    must(epr(d, ['peer', 'lane-stage', '--peer', A.did]), 'restage lane');
+  }
+});
+
+async function acknowledgeAndRestart(f: Fixture, d: Device): Promise<void> {
+  await waitFor(
+    'signed stages and a quiet lane',
+    60000,
+    () => laneStatus(d).readyToAcknowledge === true
+  );
+  must(epr(d, ['peer', 'lane-freeze', '--peer', f.devices.A.did]), 'acknowledge lane');
+  await stopDaemon(d);
+  startDaemon(f, d);
+  await waitFor('peer restarted with its durable vote', 30000, () => leases(d).serving === true);
+}
+
+When(
+  'the first device acknowledges the revision and restarts its peer',
+  { timeout: 120000 },
+  async function () {
+    const f = state(this);
+    const [first, second] = laneParticipants(f);
+    await Promise.all([stopDaemon(first), stopDaemon(second)]);
+    startDaemon(f, first);
+    startDaemon(f, second);
+    await acknowledgeAndRestart(f, first);
+  }
+);
+
+Then(
+  'it cannot take the landing lane even with an offline override',
+  { timeout: 30000 },
+  async function () {
+    const [first, second] = laneParticipants(state(this));
+    assert.equal(laneStatus(first).phase, 'awaiting-agreement');
+    await waitFor(
+      'the second device sees the first vote',
+      20000,
+      () => laneStatus(second).phase === 'awaiting-local-acknowledgement'
+    );
+    const observed = laneStatus(second);
+    assert.deepEqual(observed.missingAgreements, [second.did]);
+    const evidence = observed.memberEvidence as Record<string, { termsMatch: boolean | null }>;
+    assert.equal(evidence[first.did].termsMatch, true);
+    assert.equal(evidence[second.did].termsMatch, null);
+    const pending = leases(second).lanePresence as { active_from_ms: number | null };
+    assert.equal(pending.active_from_ms, null);
+    const session = first.label === 'A' ? 'claude-1' : 'codex-1';
+    const result = await berth(first, [
+      'claim',
+      DEV,
+      '--session',
+      session,
+      '--offline-ok',
+      '--ttl',
+      '60',
+    ]);
+    assert.equal(result.status, 3, result.stderr);
+    assert.match(result.stderr + result.stdout, /frozen/);
+    assert.equal(holds(first, DEV, session), false);
+  }
+);
+
+When(
+  'the other device acknowledges that same revision and restarts its peer',
+  { timeout: 120000 },
+  async function () {
+    const f = state(this);
+    const [, second] = laneParticipants(f);
+    await acknowledgeAndRestart(f, second);
+  }
+);
+
+Then(
+  'both devices report the same drain deadline and no direct landing yet',
+  { timeout: 90000 },
+  async function () {
+    const { A, B } = state(this).devices;
+    await waitFor('both signed acknowledgements', 60000, () =>
+      [A, B].every(d => laneStatus(d).phase === 'draining')
+    );
+    const first = laneStatus(A);
+    const second = laneStatus(B);
+    assert.equal(typeof first.activeFromMs, 'number');
+    assert.equal(first.activeFromMs, second.activeFromMs);
+    assert.deepEqual(first.missingAgreements, []);
+    assert.deepEqual(second.missingAgreements, []);
+    for (const d of [A, B]) {
+      const policy = leases(d).lanePresence as { active_from_ms: number | null; revision: string };
+      assert.equal(policy.active_from_ms, null);
+      assert.match(policy.revision, /^[0-9a-f]{64}$/);
+    }
+  }
+);

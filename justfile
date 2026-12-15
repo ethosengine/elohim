@@ -388,6 +388,9 @@ dev action="status" profile="isolated" seed="false" build="false" *extra="":
         exec "{{ app_dir }}/scripts/hc-start.sh" --stop
         ;;
       status) just --justfile "{{ root }}/justfile" status runtime ;;
+      queue)
+        exec node "{{ root }}/genesis/orchestrator/landing-coordination.mjs" "{{ profile }}"
+        ;;
       land)
         [[ "{{ profile }}" == isolated && "{{ seed }}" == false && "{{ build }}" == false && -z "{{ extra }}" ]] || { echo "just dev land takes no arguments" >&2; exit 2; }
         cd "{{ root }}"

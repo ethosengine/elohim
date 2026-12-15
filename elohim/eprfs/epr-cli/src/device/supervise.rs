@@ -1067,6 +1067,49 @@ fn channel_tool(artifact: &ArtifactRef) -> Option<&str> {
     }
 }
 
+/// A live host may draw on the declared peer envelope only while Ark
+/// witnesses this exact process, ready and actually bounded.
+pub(crate) fn bounded_peer(root: &Path, pid: Option<u32>) -> bool {
+    let data = default_data_root(root);
+    let Ok(Some(started)) = running(&data) else {
+        return false;
+    };
+    let Ok(Some(passport)) = load_passport(&data) else {
+        return false;
+    };
+    if passport.manifest != started.manifest_cid {
+        return false;
+    }
+    let Some(manifest) = fs::read(data.join("manifest.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<RuntimeManifest>(&b).ok())
+    else {
+        return false;
+    };
+    if manifest.cid().ok().as_ref() != Some(&started.manifest_cid) {
+        return false;
+    }
+    let Some(peer) = declared_peer_serve(&manifest) else {
+        return false;
+    };
+    peer.quota
+        .as_ref()
+        .and_then(|q| q.memory_max_bytes)
+        .is_some_and(|n| n > 0)
+        && passport.processes.iter().any(|p| {
+            p.ready
+                && p.name == peer.name
+                && p.pid.is_some()
+                && pid.is_none_or(|id| p.pid == Some(id))
+                && matches!(
+                    p.effective_tier,
+                    ark_core::EffectiveTier::Enforced
+                        | ark_core::EffectiveTier::Bounded
+                        | ark_core::EffectiveTier::Intrinsic
+                )
+        })
+}
+
 /// The declared process whose argv after `{artifact}` begins `peer serve`, if any.
 pub(crate) fn declared_peer_serve(head: &RuntimeManifest) -> Option<&ark_core::ChildSpec> {
     head.processes

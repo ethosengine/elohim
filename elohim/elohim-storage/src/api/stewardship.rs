@@ -71,7 +71,10 @@ fn default_30u32() -> u32 {
 /// Request to delegate a grant to another steward (acknowledged-only)
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "the acknowledgement reads the parent grant and steward IDs; deserializing the optional limits checks their types without applying a delegation here"
+)]
 struct DelegateGrantRequest {
     pub parent_grant_id: String,
     pub new_steward_id: String,

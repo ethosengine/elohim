@@ -137,23 +137,26 @@ fn siblings(
         let Some(head) = table.devices.get(&did) else {
             continue;
         };
-        let Some(d) = s.awareness_v1 else {
-            continue;
-        };
         let age = now.checked_sub(head.folded_at / 1000);
         let live = cached.seq <= head.seq
             && cached.root == head.root.to_string()
             && table.channel.advertised.get(&did) == Some(&head.seq)
-            && fold.freshness_s.is_some_and(|ttl| {
-                age.is_some_and(|a| a <= ttl)
-                    && now
-                        .checked_sub(head.folded_at / 1000)
-                        .is_some_and(|a| a <= ttl)
-            });
-        heads.insert(did.clone(),json!({"seq":cached.seq,"root":cached.root,"ageS":age,"fresh":live,"incomplete":d.incomplete}));
-        if !live || d.incomplete {
+            && fold
+                .freshness_s
+                .is_some_and(|ttl| age.is_some_and(|a| a <= ttl));
+        // A legacy peer and a sender whose last offer has gone both omit this
+        // field. Report the verified binding, never infer why the offer went.
+        let incomplete = s.awareness_v1.as_ref().is_some_and(|d| d.incomplete);
+        heads.insert(
+            did.clone(),
+            json!({"seq":cached.seq,"root":cached.root,
+            "foldedSeq":head.seq,"advertisedSeq":table.channel.advertised.get(&did),
+            "ageS":age,"fresh":live,"incomplete":incomplete,"disclosure":s.awareness_v1.is_some()}),
+        );
+        if !live || incomplete {
             issues.push(format!("stale or incomplete disclosure from {did}"));
         }
+        let Some(d) = s.awareness_v1 else { continue };
         facts(rows, &did, d.offers, Vec::new(), live);
     }
 }
@@ -266,6 +269,147 @@ fn lanes(records: &[(Cid, FlowRecord)], rows: &mut Vec<Value>) {
     rows.extend(latest.into_values());
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Query<'a> {
+    pub root: &'a Path,
+    pub on: Option<&'a str>,
+    pub who: Option<&'a str>,
+    pub path: Option<&'a str>,
+    pub brief: bool,
+}
+
+// Keep the expensive checkout fold separate from peer freshness and passing
+// state. A stream holds at most one such fold, private to this reader.
+pub(super) struct Prepared {
+    rows: Vec<Value>,
+    envelopes: Vec<(Cid, FlowRecord)>,
+    pub declared: stations::Declared,
+    end: u64,
+}
+
+impl Query<'_> {
+    pub fn prepare(self) -> FlowResult<Prepared> {
+        let Self { root, brief, .. } = self;
+        let (input, end) = raw(root, brief)?;
+        let declared = if brief {
+            stations::Declared::default()
+        } else {
+            stations::declared(root)
+        };
+        let mut rows = vec![];
+        let (envelopes, raw): (Vec<_>, Vec<_>) = input
+            .into_iter()
+            .partition(|(_, record)| crossing::is_envelope_record(record));
+        facts(
+            &mut rows,
+            "local",
+            work::open(&raw).into_values().collect(),
+            vec![],
+            true,
+        );
+        #[cfg(feature = "peer")]
+        lanes(&raw, &mut rows);
+        if brief {
+            brief_claims(&raw, &mut rows);
+        } else {
+            station_rows(root, &raw, &declared, &mut rows);
+        }
+        Ok(Prepared {
+            rows,
+            envelopes,
+            declared,
+            end,
+        })
+    }
+
+    pub fn select(self, rows: &mut Vec<Value>) {
+        let Self { on, who, path, .. } = self;
+        rows.retain(|r| {
+            on.is_none_or(|s| r["subject"] == s || r["subject"] == format!("station:{s}"))
+                && who.is_none_or(|w| {
+                    r["session"] == w
+                        || r["device"] == w
+                        || r["contributions"].as_array().is_some_and(|a| {
+                            a.iter().any(|c| c["session"] == w || c["provider"] == w)
+                        })
+                })
+                && path.is_none_or(|p| {
+                    r["path"].as_str().is_some_and(|x| overlap(x, p))
+                        || r["writes"].as_array().is_some_and(|a| {
+                            a.iter().filter_map(Value::as_str).any(|x| overlap(x, p))
+                        })
+                        || r["subject"] == format!("artifact:{p}")
+                })
+        });
+        rows.sort_by_key(|r| match r["relation"].as_str() {
+            Some("focus") => 0,
+            Some("intends" | "peerEvidence") => 1,
+            Some("claimed") => 2,
+            Some("moored") => 3,
+            Some("observed") if r["subject"] == "lane:dev-integration" => 4,
+            _ => 5,
+        });
+    }
+
+    pub fn report(
+        self,
+        ready: Option<&Prepared>,
+        since: Option<&str>,
+        remember: Option<Reader<'_>>,
+    ) -> FlowResult<Value> {
+        let Self {
+            root,
+            on,
+            who,
+            path,
+            brief,
+        } = self;
+        let mut rows = vec![];
+        let mut issues = Vec::new();
+        let mut heads = BTreeMap::<String, Value>::new();
+        let (input, local) = std::thread::scope(|scope| {
+            #[cfg(feature = "peer")]
+            scope.spawn(|| {
+                let include_contacts =
+                    path.is_none() && on.is_none_or(|s| s.starts_with("session:"));
+                siblings(root, &mut rows, &mut heads, &mut issues, include_contacts);
+            });
+            let local = scope.spawn(contacts);
+            let input = ready.is_none().then(|| self.prepare()).transpose();
+            (input, local.join().ok().flatten())
+        });
+        let built = input?;
+        let base = ready
+            .or(built.as_ref())
+            .ok_or_else(|| invalid("missing local presence fold"))?;
+        let end = base.end;
+        let peers = crossing::readings(root, &base.envelopes, &base.declared);
+        let omit = (!brief).then(|| crossing::fresh_claims(root, &peers, end, arrival::now()));
+        if let Some(issue) = &base.declared.read_issue {
+            issues.push(issue.clone());
+        }
+        if local.is_none() {
+            issues.push("local session activity unavailable".into());
+        }
+        rows.extend_from_slice(&base.rows);
+        facts(&mut rows, "local", vec![], local.unwrap_or_default(), true);
+        for p in peers {
+            rows.push(json!({"subject":format!("station:{}",p.address),"relation":"peerEvidence","device":p.device,"evidence":p}));
+        }
+        live_rows(root, &mut rows, &mut issues);
+        self.select(&mut rows);
+        let mut view = json!({"version":"work-presence@1","advisoryBrief":brief,"rows":rows,"issues":issues,"localRevision":end,"heads":heads,"omitFromSuggestions":omit});
+        let scope = serde_json::to_vec(&("work-presence@1", brief, on, who, path))?;
+        changes(root, &mut view, since, remember, &scope)?;
+        Ok(view)
+    }
+}
+
+#[cfg(all(feature = "peer", unix))]
+pub(super) use super::live::rows as live_rows;
+#[cfg(not(all(feature = "peer", unix)))]
+pub(super) fn live_rows(_root: &Path, _rows: &mut Vec<Value>, _issues: &mut Vec<String>) {}
+
 pub(crate) fn snapshot(
     root: &Path,
     on: Option<&str>,
@@ -275,101 +419,46 @@ pub(crate) fn snapshot(
     remember: Option<&str>,
     brief: bool,
 ) -> FlowResult<Value> {
-    // A path or work subject cannot match a redacted peer address. Avoid a full
-    // channel replay in path context and overlap checks. In an arrival brief the
-    // channel and local projections use independent snapshots and can overlap.
-    let mut rows = vec![];
-    let mut issues = Vec::new();
-    let mut heads = BTreeMap::<String, Value>::new();
-    let (input, local) = std::thread::scope(|scope| {
-        #[cfg(feature = "peer")]
-        scope.spawn(|| {
-            let include_contacts = path.is_none() && on.is_none_or(|s| s.starts_with("session:"));
-            siblings(root, &mut rows, &mut heads, &mut issues, include_contacts);
-        });
-        let local = scope.spawn(contacts);
-        let input = raw(root, brief);
-        (input, local.join().ok().flatten())
-    });
-    let (raw, end) = input?;
-    let declared = if brief {
-        stations::Declared::default()
-    } else {
-        stations::declared(root)
-    };
-    let peers = crossing::readings(root, &raw, &declared);
-    let omit = (!brief).then(|| crossing::fresh_claims(root, &peers, end, arrival::now()));
-    let records = crossing::local_records(raw);
-    if let Some(issue) = &declared.read_issue {
-        issues.push(issue.clone());
+    Query {
+        root,
+        on,
+        who,
+        path,
+        brief,
     }
-    if local.is_none() {
-        issues.push("local session activity unavailable".into());
-    }
-    facts(
-        &mut rows,
-        "local",
-        work::open(&records).into_values().collect(),
-        local.unwrap_or_default(),
-        true,
-    );
-    #[cfg(feature = "peer")]
-    lanes(&records, &mut rows);
-    if brief {
-        brief_claims(&records, &mut rows);
-    } else {
-        station_rows(root, &records, &declared, &mut rows);
-    }
-    for p in peers {
-        rows.push(json!({"subject":format!("station:{}",p.address),"relation":"peerEvidence","device":p.device,"evidence":p}));
-    }
-    rows.retain(|r| {
-        on.is_none_or(|s| r["subject"] == s || r["subject"] == format!("station:{s}"))
-            && who.is_none_or(|w| {
-                r["session"] == w
-                    || r["device"] == w
-                    || r["contributions"]
-                        .as_array()
-                        .is_some_and(|a| a.iter().any(|c| c["session"] == w || c["provider"] == w))
-            })
-            && path.is_none_or(|p| {
-                r["path"].as_str().is_some_and(|x| overlap(x, p))
-                    || r["writes"]
-                        .as_array()
-                        .is_some_and(|a| a.iter().filter_map(Value::as_str).any(|x| overlap(x, p)))
-                    || r["subject"] == format!("artifact:{p}")
-            })
-    });
-    rows.sort_by_key(|r| match r["relation"].as_str() {
-        Some("intends" | "peerEvidence") => 0,
-        Some("claimed") => 1,
-        Some("moored") => 2,
-        Some("observed") if r["subject"] == "lane:dev-integration" => 3,
-        _ => 4,
-    });
-    let mut view = json!({"version":"work-presence@1","advisoryBrief":brief,"rows":rows,"issues":issues,"localRevision":end,"heads":heads,"omitFromSuggestions":omit});
-    let scope = serde_json::to_vec(&("work-presence@1", brief, on, who, path))?;
-    changes(root, &mut view, since, remember, &scope)?;
-    Ok(view)
+    .report(
+        None,
+        since,
+        remember.map(|id| Reader { id, rolling: false }),
+    )
 }
 
-fn hash(bytes: &[u8]) -> String {
+pub(super) fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
+#[derive(Clone, Copy)]
+pub(super) struct Reader<'a> {
+    pub id: &'a str,
+    pub rolling: bool,
+}
+
 fn changes(
     root: &Path,
     v: &mut Value,
     since: Option<&str>,
-    remember: Option<&str>,
+    remember: Option<Reader<'_>>,
     scope: &[u8],
 ) -> FlowResult<()> {
     let dir = root.join(".eprfs/status/presence");
-    let key = remember.map(|s| dir.join(format!("session-{}", hash(s.as_bytes()))));
+    let key = remember.map(|s| dir.join(format!("session-{}", hash(s.id.as_bytes()))));
     let previous = key.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
     let prior = since.or(previous.as_deref());
     let mut index = BTreeMap::<String, Vec<String>>::new();
     for row in v["rows"].as_array().into_iter().flatten() {
         // Never checkpoint passing activity. Compare declared writes separately.
+        if row["relation"] == "focus" {
+            continue;
+        }
         let mut fact = row.clone();
         if row["relation"] == "moored" {
             if row["writes"].as_array().is_none_or(Vec::is_empty) {
@@ -411,7 +500,11 @@ fn changes(
             if since.is_some() && s == cursor {
                 return Some(index.clone());
             }
-            let data = std::fs::read(dir.join(s)).ok()?;
+            let data = key
+                .as_ref()
+                .and_then(|key| std::fs::read(key.with_extension("latest")).ok())
+                .filter(|data| digest(data) == s)
+                .or_else(|| std::fs::read(dir.join(s)).ok())?;
             if digest(&data) != s {
                 return None;
             }
@@ -435,24 +528,63 @@ fn changes(
         v["changes"] = json!(delta);
     }
     if let Some(key) = key {
+        // Keep one opaque change detector per reader. Neither passing focus
+        // values nor activity, ages or tool details enter a checkpoint.
+        let signal = key.with_extension("signals");
+        let stamp = signal_digest(v)?;
+        let changed = std::fs::read_to_string(&signal).ok().as_deref() != Some(&stamp);
+        v["signalsChanged"] = json!(changed);
         std::fs::create_dir_all(&dir)?;
-        for (p, data) in [
-            (dir.join(&cursor), bytes.as_slice()),
-            (key, cursor.as_bytes()),
-        ] {
-            let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
-            std::io::Write::write_all(&mut tmp, data)?;
-            tmp.persist(p).map_err(|e| e.error)?;
+        if previous.as_deref() != Some(&cursor) || v["baseline"] == true {
+            // Continuous hooks only need the most recent comparison.
+            // Explicit startup checkpoints remain addressable by --since.
+            let path = if remember.is_some_and(|reader| reader.rolling) {
+                key.with_extension("latest")
+            } else {
+                dir.join(&cursor)
+            };
+            replace(&dir, &path, &bytes)?;
+            replace(&dir, &key, cursor.as_bytes())?;
+        }
+        if changed {
+            replace(&dir, &signal, stamp.as_bytes())?;
         }
     }
+    Ok(())
+}
+
+fn signal_digest(view: &Value) -> FlowResult<String> {
+    let mut addresses: Vec<_> = view["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["relation"] == "moored" && r["currentView"] == true)
+        .map(|r| (r["device"].as_str(), r["session"].as_str()))
+        .collect();
+    addresses.sort_unstable();
+    Ok(hash(&serde_json::to_vec(&(
+        addresses,
+        &view["issues"],
+        super::follow::live_marker(),
+    ))?))
+}
+
+fn replace(dir: &Path, path: &Path, bytes: &[u8]) -> FlowResult<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    std::io::Write::write_all(&mut tmp, bytes)?;
+    tmp.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
 
 pub(crate) fn render(view: &Value) -> String {
     let mut out =
         String::from("Coordination (peer reports are advisory, verify before integrating)\n");
-    if view["baseline"] == true {
+    if view["historyGap"] == true {
+        out.push_str("History gap. Check the current view before integrating.\n");
+    } else if view["baseline"] == true {
         out.push_str("Current baseline. No comparable prior brief.\n");
+    } else if view["signalsChanged"] == true {
+        out.push_str("Contacts, live session or peer coverage changed.\n");
     }
     for d in view["changes"].as_array().into_iter().flatten().take(5) {
         out.push_str(&format!("  {d}\n"));
@@ -524,6 +656,32 @@ pub(crate) fn render(view: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rolling_reader_keeps_one_index_without_passing_focus() {
+        let dir = tempfile::tempdir().unwrap();
+        let reader = Some(Reader {
+            id: "alice",
+            rolling: true,
+        });
+        for i in 0..8 {
+            let mut view = json!({"rows":[
+                {"relation":"focus","subject":"private","device":"B","session":"secret"},
+                {"relation":"claimed","subject":format!("station:b/{i}"),"device":"A"}]});
+            changes(dir.path(), &mut view, None, reader, b"scope").unwrap();
+            assert_eq!(view["baseline"], i == 0);
+            if i > 0 {
+                assert_eq!(view["changes"].as_array().unwrap().len(), 2);
+            }
+        }
+        let files = std::fs::read_dir(dir.path().join(".eprfs/status/presence")).unwrap();
+        let paths: Vec<_> = files.map(|p| p.unwrap().path()).collect();
+        assert_eq!(paths.len(), 3);
+        for path in paths {
+            let data = std::fs::read_to_string(path).unwrap();
+            assert!(!data.contains("private") && !data.contains("secret"));
+        }
+    }
 
     #[test]
     fn busy_brief_keeps_peer_addresses_and_work_visible_once() {

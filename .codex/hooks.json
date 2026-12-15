@@ -86,6 +86,15 @@
         "hooks": [
           {
             "type": "command",
+            "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.codex/hooks/work-presence.py\"; command -v python3 >/dev/null 2>&1 && [ -f \"$f\" ] && python3 \"$f\" codex || exit 0",
+            "timeout": 9
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
             "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.codex/hooks/dialogue-stasis-sense.py\"; [ -f \"$f\" ] && python3 \"$f\" --runtime=codex || exit 0",
             "timeout": 3
           }

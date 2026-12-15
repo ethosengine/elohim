@@ -105,6 +105,7 @@ enum Slot {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
+    generation: u64,
     last_count: u64,
     last_seen: u64,
     slot: Slot,
@@ -145,6 +146,17 @@ impl Register {
     /// Apply a received frame. `wire_len` is the encoded length as received. Every check runs
     /// before any mutation, so an `Err` leaves the register exactly as it was.
     pub fn apply(&mut self, frame: &Frame, wire_len: usize, now: u64) -> Result<Applied, Dropped> {
+        self.apply_generation(frame, wire_len, now, 0)
+    }
+
+    /// A signed generation permits counter reset but never resets the rate window.
+    pub(crate) fn apply_generation(
+        &mut self,
+        frame: &Frame,
+        wire_len: usize,
+        now: u64,
+        generation: u64,
+    ) -> Result<Applied, Dropped> {
         let l = self.limits;
         frame
             .check_version()
@@ -172,7 +184,7 @@ impl Register {
         }
         let existing = self.peers.get(&frame.sender);
         if let Some(e) = existing {
-            if frame.count <= e.last_count {
+            if (generation, frame.count) <= (e.generation, e.last_count) {
                 return Err(Dropped::Stale);
             }
         } else if self.peers.len() >= l.max_senders {
@@ -220,6 +232,7 @@ impl Register {
         self.peers.insert(
             frame.sender.clone(),
             Entry {
+                generation,
                 last_count: frame.count,
                 last_seen: now,
                 slot,
