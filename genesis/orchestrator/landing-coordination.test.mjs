@@ -102,3 +102,42 @@ test("only current always-on peers can be proposed, paused or incomplete transit
   );
   assert.deepEqual(suggestIntegrators({}, rows, 90), []);
 });
+
+test("@landing-coordination inspection agrees across devices and reserves no turn", () => {
+  const a = candidate("b");
+  const b = candidate("c", a.tree);
+  b.tree = a.tree; // Empty commit with a distinct Change-Id and the same whole-tree check.
+  a.closures = b.closures = { app: closure };
+  const before = structuredClone([a, b]);
+  const fromA = plan([{ ...a, own: true }, b]);
+  const fromB = plan([{ ...b, own: true }, a]);
+  assert.deepEqual(fromA, fromB);
+  assert.deepEqual(
+    fromA.proposed.map((row) => [row.device, row.session, row.shared]),
+    [a, b].map((row) => [
+      row.device,
+      row.session,
+      [{ project: "app", closure }],
+    ]),
+  );
+  assert.deepEqual([a, b], before);
+  const moved = plan([a, b], {}, { ...dev, tree: oid("f") });
+  assert.deepEqual(moved.proposed, []);
+  assert.deepEqual(
+    moved.other.map((row) => row.reason),
+    Array(2).fill("reconcile base with author"),
+  );
+  const stale = plan(
+    [
+      { ...b, own: true },
+      { ...a, deviceFoldedAt: now - 91000 },
+    ],
+    {},
+    moved.dev,
+  );
+  assert.deepEqual(stale.proposed, []);
+  assert.equal(
+    stale.other.find((row) => row.intent === a.intent).reason,
+    "refresh evidence",
+  );
+});

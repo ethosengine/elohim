@@ -62,6 +62,8 @@ just dev start                # isolated conductor + storage + doorway
 just dev shift start <contract.json> --runtime codex  # bounded Claude/Codex task; resume|status|stop <id>, recover; genesis/agentic/SHIFT.md
 just dev package app/elohim-app # build, check and package an Angular EPR app locally; no upload
 # EPR_APP_ADAPTER=./my-adapter.mjs just dev package ./my-client selects a local adapter
+just dev queue                 # inspect proposed order, contacts and shared checks after fetching dev
+just dev queue json            # read the same advice as JSON without taking a lease or pushing
 just dev land                  # prepare one local commit and push to dev through the worktree hook
 just dev notes [publish]       # this device's build notes -> refs/notes/brit/devices/<did>/build/* on origin, fast-forward only; bare = dry run, no forge contact
 just dev conductor alpha      # T3 hybrid rung: a workspace conductor joined to alpha (fork iroh pair, CONDUCTOR_ARC_FACTOR / CONDUCTOR_APP_PORT=4485; stock 0.7 lacks the fork cross-relay preflight fix); auto-offsets to STORAGE_PORT=8095/DOORWAY_PORT=8898 and a sandbox named t3-<profile> beside an already-running household mesh

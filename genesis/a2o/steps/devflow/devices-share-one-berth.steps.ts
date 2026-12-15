@@ -1243,10 +1243,13 @@ function laneParticipants(f: Fixture): [Device, Device] {
   return first === A.did ? [A, B] : [B, A];
 }
 
-When('both devices propose A as the only direct integrator', function () {
+When('both devices propose the roster root as the only direct integrator', function () {
   const { A, B } = state(this).devices;
   for (const d of [A, B]) {
-    must(epr(d, ['peer', 'lane-stage', '--peer', A.did]), 'stage lane');
+    must(
+      epr(d, ['peer', 'lane-stage', '--peer', laneParticipants(state(this))[0].did]),
+      'stage lane'
+    );
   }
 });
 
@@ -1257,7 +1260,10 @@ Then('both devices still use the old policy and can withdraw readiness', functio
     assert.equal(laneStatus(d).phase, 'legacy');
     must(epr(d, ['peer', 'lane-unstage']), 'withdraw readiness');
     assert.equal(laneStatus(d).proposed, null);
-    must(epr(d, ['peer', 'lane-stage', '--peer', A.did]), 'restage lane');
+    must(
+      epr(d, ['peer', 'lane-stage', '--peer', laneParticipants(state(this))[0].did]),
+      'restage lane'
+    );
   }
 });
 
@@ -1267,14 +1273,14 @@ async function acknowledgeAndRestart(f: Fixture, d: Device): Promise<void> {
     60000,
     () => laneStatus(d).readyToAcknowledge === true
   );
-  must(epr(d, ['peer', 'lane-freeze', '--peer', f.devices.A.did]), 'acknowledge lane');
+  must(epr(d, ['peer', 'lane-freeze', '--peer', laneParticipants(f)[0].did]), 'acknowledge lane');
   await stopDaemon(d);
   startDaemon(f, d);
   await waitFor('peer restarted with its durable vote', 30000, () => leases(d).serving === true);
 }
 
 When(
-  'the first device acknowledges the revision and restarts its peer',
+  'the designated integrator acknowledges first and restarts its peer',
   { timeout: 120000 },
   async function () {
     const f = state(this);
