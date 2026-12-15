@@ -1339,6 +1339,8 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
     if (closure.programs.bindings.includes(BERTH_TEST)) {
       // runpy, SourceFileLoader, the copied guest CLI and explicit --justfile.
       for (const path of [BERTH_TEST, 'genesis/agentic/bin/berth', '.claude/hooks/berth-session.py', 'justfile',
+        // berth loads these via runpy for room and carry checks.
+        '.claude/hooks/cargo-disk-guard.py', 'genesis/agentic/bin/held-tool-watch',
         ...['__init__', 'session', 'deadline', 'epr_client'].map(name => PY_LIB + '/' + name + '.py')]) paths.add(path);
       unresolved.add('test-berth: nested Just dispatch and Python imports remain unaudited');
     }
@@ -1350,6 +1352,8 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       if (!suites.length) missing('test-harvest: no readable committed suites');
       for (const name of suites) paths.add(dir + '/' + name);
       paths.add(HARVEST_SCRIPT);
+      // ci-harvest loads the parser by filename when harvesting quiesce evidence.
+      paths.add('genesis/scripts/quiesce-timeline.py');
       paths.add(PY_LIB + '/__init__.py');
       paths.add(PY_LIB + '/concern_routes.py');
       unresolved.add('test-harvest: working-tree glob and Python imports remain unaudited');

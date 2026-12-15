@@ -907,9 +907,12 @@ test('F3b tracks tree Python dispatch at the requested commit without admitting 
   const more = lib + '__tests__/ci_harvest_two_test.py';
   const hook = '.claude/hooks/berth-session.py';
   const shared = lib + '__init__.py';
-  const berthPaths = ['genesis/agentic/berth_test.py', 'genesis/agentic/bin/berth', hook, 'justfile',
+  const guard = '.claude/hooks/cargo-disk-guard.py';
+  const watcher = 'genesis/agentic/bin/held-tool-watch';
+  const parser = 'genesis/scripts/quiesce-timeline.py';
+  const berthPaths = [guard, watcher, 'genesis/agentic/berth_test.py', 'genesis/agentic/bin/berth', hook, 'justfile',
     shared, lib + 'session.py', lib + 'deadline.py', lib + 'epr_client.py'];
-  const harvestPaths = [suite, '.claude/scripts/ci-harvest.py', lib + 'concern_routes.py', shared];
+  const harvestPaths = [parser, suite, '.claude/scripts/ci-harvest.py', lib + 'concern_routes.py', shared];
   const paths = [...new Set([...berthPaths, ...harvestPaths])].sort();
   const { repo, base } = fixtureRepo(t, BASE, { extra: {
     '.gitignore': '', [file]: fixture, [lib + '__tests__/other_test.py']: 'pass\n',
@@ -925,10 +928,22 @@ test('F3b tracks tree Python dispatch at the requested commit without admitting 
   const changed = commitFiles(repo, { [hook]: '# heartbeat\n', [more]: 'pass\n' }, 'hook and new suite');
   assert.deepEqual(read(changed).paths, [...paths, more].sort());
   assert.deepEqual(read(base).inputs, before.inputs, 'ignore later checkout additions');
-  const governance = siblingGovernanceChange({ root: repo, project: { dir, run: { kind: 'just', recipe: 'gate-tree' } } });
+  const project = { dir, run: { kind: 'just', recipe: 'gate-tree' } };
+  const governance = siblingGovernanceChange({ root: repo, project });
   assert.deepEqual(governance.paths.sort(), [hook, more].sort());
   const unrelated = commitFiles(repo, { 'guide.md': 'no commands\n' }, 'docs');
   assert.deepEqual(read(unrelated).inputs, read(changed).inputs);
+  let prior = unrelated;
+  for (const [loader, recipe, other] of [[guard, 'test-berth', 'test-harvest'],
+    [watcher, 'test-berth', 'test-harvest'], [parser, 'test-harvest', 'test-berth']]) {
+    const drift = commitFiles(repo, { [loader]: '# changed loader\n' }, loader);
+    assert.notDeepEqual(read(drift, recipe).inputs, read(prior, recipe).inputs);
+    assert.deepEqual(read(drift, other).inputs, read(prior, other).inputs);
+    assert.equal(read(drift).digest, null);
+    const delta = governanceChangeAt({ root: repo, base: prior, head: drift, env, project, spawn: spawnSync });
+    assert.deepEqual(delta.paths, [loader]);
+    prior = drift;
+  }
   const altered = commitFiles(repo, { [file]: fixture.replace('cd ../..', 'cd ..').replace('python3 "$suite"', 'echo "$suite"') }, 'different launches');
   assert.deepEqual(read(altered).paths, []);
   assert.equal(read(altered).digest, null);
