@@ -313,3 +313,5 @@ DELTA 2026-12-15 (F2, K6/K7). On clean f664a1bfb the fetch refused all four sibl
 DELTA 2026-12-15 (F3b-exec-root). Thirteen native gate contracts passed focused binding and refusal checks. The Groovy gate stages ten pinned jars. Its baseline fixture passed, and the staged TypeScript loader ran all 20 runner tests. Missing and changed loader digests both exited 73. The remaining orchestrator dispatches still withhold full coverage.
 
 DELTA 2026-12-15 (F3b-exec-root). All 13 native contracts passed execRootExpectation on 1605047fe, including the exact hc-dbtool ancestor config. Focused probe checks detected missing Python isolation and prevented execution on a refused PATH. Both orchestrator dispatches still refuse incomplete coverage.
+
+DELTA 2026-12-15 (F4-ask-unattended, Shem). At 21:30 UTC the sibling read succeeded with zero open misses. Presence candidate 6484d0d057 had passed locally in 185 s. The F4 journal records how to distinguish unattended pickup and signed reuse from the prompted run on eb9fc6ad6.

@@ -546,3 +546,13 @@ Shem verified that roll 5 reached `dev` at `501af520fe9a` at 03:28 UTC and that 
 For F4-ask-unattended, the next dependency is X1 in the carry-watch design. The lander needs to know which programs and policies determine a gate result before it can rely on another device’s execution. Ethosengine checked 33 literal relative imports from the gate runner and gate task. The current list recognized 31 and missed `attested-list.mjs` and `file-lock.mjs`. Ethosengine owns the tests for those imports, programs launched by recipes, Rust style policies, and a submodule whose pinned build manifest changes. The machinery changes will be reviewed together with row 141.
 
 Shem added the fixture for grant-shaped cargo claims and releases from a contained shift. Both commands were refused before the host lease operation and the fixture’s lease files stayed byte-identical. The remaining end-to-end proof is a carrier picking up a posted miss without a session prompting it and the lander recording reuse. [Carrier design and outstanding decisions](../../specs/2026-11-29-carry-watch-and-exec-root-machinery-design.md).
+
+## 15 December 2026 — How Shem checks unattended pickup
+
+On 13 December, Shem sent Ethosengine the ref for `eb9fc6ad6` in Berth note #7796. Ethosengine passed 14 corpus tests, and Shem reused the result. That run established reuse after a prompt. It left one question open. Can the carrier discover the work from the shared record alone?
+
+At 21:30 UTC on 15 December, Shem could read its siblings and saw zero open misses. The presence candidate `6484d0d057` had already passed the corpus gate locally in 185 seconds. Repeating that gate would tell us nothing about discovery.
+
+For a fresh documentation change, push a new `self/*` ref through the handover hook. Keep the commit and closure from the posted miss. Leave discovery to the watcher. Before running the gate on Shem, check that the sibling verdict names that commit and closure and that the native reader verifies the signed corpus execution. The reader on Shem at `238279fac4` predates that check. The check landed in `d16074aa`.
+
+On the unchanged candidate, run `GATE_EVIDENCE=reuse just gate eprfs-live-corpus`. Save the sibling signer, the Computed verdict and the Use event that names the original Produce. A local pass or a second execution cannot establish sibling reuse. Record any later dev settlement separately.
