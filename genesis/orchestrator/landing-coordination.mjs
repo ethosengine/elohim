@@ -142,6 +142,7 @@ export function coordinate(queue, dev, policy, git) {
 export function suggestIntegrators(lane, rows, freshness) {
   const roles = lane?.lanePresence;
   if (
+    !/^[a-f0-9]{64}$/.test(roles?.revision ?? "") ||
     !Number.isSafeInteger(roles?.active_from_ms) ||
     !Number.isSafeInteger(lane.now) ||
     roles.active_from_ms > lane.now ||

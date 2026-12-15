@@ -2403,10 +2403,10 @@ habits:
       - "a2o @concern:devices-share-one-berth (genesis/a2o/features/devflow/devices-share-one-berth.feature, two devices in one container: a held claim refused naming the holder; a push stopped at its landing while the other device holds dev-integration, alpha-fleet or jenkins-dispatch; a silent device read as unconfirmed; an override in effect at once after a long silence that binds the returning device; concurrent claims settled once; a retired device's lease dropped without restart; @act:host; cd genesis/a2o && EPR_BIN=<the pinned epr, not the launcher> pnpm exec cucumber-js --profile devices-share-one-berth --tags '@concern:devices-share-one-berth and not @requires:shem and not @wip'. it selects all ten in-container scenarios)"
       - "a2o @concern:devices-share-one-berth and @requires:shem (the same feature's cross-workspace scenario: the held-claim refusal between the ethosengine and shem workspaces over their own link, no coordination record carried by git, a shared server or the operator; holder/contender halves selected by A2O_T8_ROLE, held when unset; green requires the joined real-workspace receipt)"
     evidence: >
-      DELTA 2026-12-15 (status unchanged, isolated evidence) — Lane-revision passed the ten-step drain scenario, two successive signed fixture changes and 88 Berth claim tests. Landing-coordination passed four queue tests. No device has voted on the live change in this pass.
-    evidence-fingerprint: sha256:7efa63b5d8c1aa03
-    evidence-bytes: 38622
-    evidence-entries: 48
+      DELTA 2026-12-15 (status unchanged) — Refuse active roles from an unversioned lease reader or one omitting the refusal list. All 89 Berth claim tests and five queue tests pass. Legacy all-peer confirmation still applies before a vote.
+    evidence-fingerprint: sha256:db83355081c2bdbf
+    evidence-bytes: 38860
+    evidence-entries: 49
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-23-workspaces-cooperate-as-devices-design.md §3.4 (steward-scoped resources, effectiveness, tie-break, refusal wording), §3.5 (pre-push claims dev-integration), §6 (this habit)"
       - "plan: genesis/docs/superpowers/plans/2026-10-23-workspaces-cooperate-as-devices-plan.md (T0 story and habit; T6 lease view; T7 pre-push and status; T8 the cross-workspace receipt that flips this green)"

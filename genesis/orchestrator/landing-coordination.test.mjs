@@ -87,7 +87,7 @@ test("only current always-on peers can be proposed, paused or incomplete transit
     device: c,
     others: { [a]: { last_seen: now }, [b]: { last_seen: now } },
     laneIncomplete: [],
-    lanePresence: { active_from_ms: now, always_on: [b, a] },
+    lanePresence: { active_from_ms: now, always_on: [b, a], revision: closure },
   };
   const rows = [{ device: c }, { device: b }, { device: b }, { device: b }];
   assert.deepEqual(suggestIntegrators(lane, rows, 90), [a, b, b, a]);
@@ -101,6 +101,8 @@ test("only current always-on peers can be proposed, paused or incomplete transit
     [],
   );
   assert.deepEqual(suggestIntegrators({}, rows, 90), []);
+  delete lane.lanePresence.revision;
+  assert.deepEqual(suggestIntegrators(lane, rows, 90), []);
 });
 
 test("@landing-coordination inspection agrees across devices and reserves no turn", () => {

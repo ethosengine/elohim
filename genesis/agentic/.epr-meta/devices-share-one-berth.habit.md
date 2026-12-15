@@ -99,3 +99,5 @@ DELTA 2026-12-15 (status unchanged) — A populated sibling cache reproduced pat
 DELTA 2026-12-15 (status unchanged) — ThinkPad matched 13 Shem and 51 Ethosengine historical refusals to locally held sender CIDs, then reproduced the stale refusal and reported 26 daemon tests passing after a policy-aware recheck. The revised two-daemon leave scenario passed all 9 steps on Shem. Live reverse verification remains open.
 
 DELTA 2026-12-15 (status unchanged, isolated evidence) — Lane-revision passed the ten-step drain scenario, two successive signed fixture changes and 88 Berth claim tests. Landing-coordination passed four queue tests. No device has voted on the live change in this pass.
+
+DELTA 2026-12-15 (status unchanged) — Refuse active roles from an unversioned lease reader or one omitting the refusal list. All 89 Berth claim tests and five queue tests pass. Legacy all-peer confirmation still applies before a vote.

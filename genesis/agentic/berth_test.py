@@ -4562,8 +4562,9 @@ class StewardClaimTest(unittest.TestCase):
 
     def test_lane_presence_waits_for_agreement_then_skips_advisory_silence(self):
         reading = view_with_a()
+        reading["laneIncomplete"] = []
         reading["device"] = "here"
-        policy = {"always_on": ["here"], "active_from_ms": None}
+        policy = {"always_on": ["here"], "active_from_ms": None, "revision": "a" * 64}
         reading["lanePresence"] = policy
         self.views(reading)
         self.assertEqual(self.ready()[0], "cannot")
@@ -4578,6 +4579,7 @@ class StewardClaimTest(unittest.TestCase):
     def test_lane_revision_binds_claim_and_renew_and_fences_a_retired_holder(self):
         revision = "a" * 64
         reading = view_with_a()
+        reading["laneIncomplete"] = []
         policy = {"always_on": [DEVICE_B], "active_from_ms": NOW_MS - 1, "revision": revision}
         reading["lanePresence"] = policy
         active = {**reading, "dev-integration": effective()}
@@ -4597,6 +4599,7 @@ class StewardClaimTest(unittest.TestCase):
 
     def test_lane_revision_preflight_refuses_future_and_incomplete_optional_evidence(self):
         reading = view_with_a()
+        reading["laneIncomplete"] = []
         policy = {"always_on": [DEVICE_B], "active_from_ms": NOW_MS + 1, "revision": "a" * 64}
         reading["lanePresence"] = policy
         self.views(reading)
@@ -4611,6 +4614,7 @@ class StewardClaimTest(unittest.TestCase):
 
     def test_lane_revision_changed_between_preflight_and_settlement(self):
         reading = view_with_a()
+        reading["laneIncomplete"] = []
         reading["lanePresence"] = {"always_on": [DEVICE_B], "active_from_ms": NOW_MS - 1, "revision": "a" * 64}
         self.views(reading, view(dev_integration=effective()))
         ok, _, why, _ = self.claim()
@@ -4619,14 +4623,30 @@ class StewardClaimTest(unittest.TestCase):
 
     def test_required_silence_cannot_be_overridden_even_with_an_old_ack(self):
         reading = view_with_a()
+        reading["laneIncomplete"] = []
         reading["device"] = "here"
-        reading["lanePresence"] = {"always_on": ["here", DEVICE_A], "active_from_ms": NOW_MS - 1}
+        reading["lanePresence"] = {"always_on": ["here", DEVICE_A], "active_from_ms": NOW_MS - 1, "revision": "a" * 64}
         self.views(reading)
         self.status(peer_status(acked=50, age=9900))
         verdict, lines = self.ready()
         self.assertEqual(verdict, "cannot")
         self.assertIn("required always-on", " ".join(lines))
         self.assertNotIn("override", " ".join(lines))
+
+
+    def test_legacy_reader_cannot_authorize_a_revision_or_skip_refusal_evidence(self):
+        reading = view_with_a()
+        policy = {"always_on": [DEVICE_B], "active_from_ms": NOW_MS - 1}
+        reading["lanePresence"] = policy
+        for incomplete in ([], None, False, ""):
+            reading["laneIncomplete"] = incomplete
+            self.views(reading)
+            self.assertEqual(self.ready()[0], "cannot")
+            policy["revision"] = "a" * 64
+        reading.pop("laneIncomplete")
+        self.views(reading)
+        self.assertFalse(self.claim(offline_ok=True)[0])
+        self.assertEqual(self.rows("claim"), [])
 
     def test_lane_probe_is_ready_when_every_sibling_acknowledges(self):
         self.views(view_with_a())

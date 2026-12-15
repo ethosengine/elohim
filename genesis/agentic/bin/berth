@@ -2850,10 +2850,10 @@ class Berth:
         if (not isinstance(policy, dict) or type(policy.get("active_from_ms")) is not int
                 or type(view.get("now")) is not int or policy["active_from_ms"] > view["now"]):
             return None, "dev-integration frozen pending signed peer agreement and lease drain"
-        if "revision" in policy and (not isinstance(policy["revision"], str)
-                                     or not re.fullmatch(r"[0-9a-f]{64}", policy["revision"])):
+        if (not isinstance(policy.get("revision"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", policy["revision"])):
             return None, "dev-integration revision unreadable"
-        if view.get("laneIncomplete"):
+        if view.get("laneIncomplete") != []:
             return None, "dev-integration: incomplete lease refusal coverage"
         required = policy.get("always_on")
         if not isinstance(required, list) or not required or not all(isinstance(d, str) for d in required):
