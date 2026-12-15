@@ -329,7 +329,19 @@ test('a tool the list names that is not on the view PATH is refused with its cur
     .map(row => JSON.stringify(row)).join('\n');
   assert.deepEqual(unexpectedSkips(lines, [{ file: 'a.test.mjs', test: 'x', reason: 'allowed' }], { dir: '/v/genesis/orchestrator' }).map(r => r.file), ['b.test.mjs']);
   assert.ok(Array.isArray(suite.allowedSkips) && suite.allowedSkips.every(a => a.file && a.test && a.reason), 'every allowed skip names its file, test and reason');
-  assert.ok(suite.tools.some(argv => argv.join(' ') === 'python3 -c '), 'prepush-self needs a python3 that runs: the run refuses without it rather than skipping');
+  assert.ok(suite.tools.some(argv => argv.join(' ') === 'python3 -I -S -c '), 'prepush-self needs a python3 that runs: the run refuses without it rather than skipping');
+});
+
+test('a refused tree envelope never runs a probe from the caller PATH', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'refused-tools-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const marker = join(dir, 'ran');
+  writeFileSync(join(dir, 'awk'), '#!/bin/sh\n: > "$MARKER"\n', { mode: 0o755 });
+  const run = spawnSync(process.execPath, [join(HERE, 'suite-run.mjs'), 'tree'], {
+    cwd: HERE, env: { PATH: dir, MARKER: marker }, encoding: 'utf8',
+  });
+  assert.equal(run.status, 73);
+  assert.equal(existsSync(marker), false);
 });
 
 test('the tree runner reports missing fixture tools before starting scenarios', () => {

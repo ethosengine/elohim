@@ -816,6 +816,13 @@ test('F3b follows tool probes and package roots without executing candidate comm
   const inventory = read(base);
   assert.equal(inventory.unavailable, null);
   assert.equal(inventory.digest, null);
+  const changed = 'named suite probe list differs from the reviewed argv';
+  assert.ok(inventory.unresolved.includes(changed));
+  const { tools } = JSON.parse(readFileSync(join(import.meta.dirname, 'suite-reads.json')));
+  const probes = rows => read(commitFiles(repo, { [list]: JSON.stringify({ groups: [], tools: rows }) }, 'probe argv'));
+  assert.ok(!probes(tools).unresolved.includes(changed));
+  assert.ok(probes(tools.filter(([name]) => name !== 'python3')).unresolved.includes(changed));
+  assert.ok(probes(tools.map(row => row.filter(arg => arg !== '-I'))).unresolved.includes(changed));
   assert.ok(inventory.unresolved.includes('named suite probe outside checkout'));
   assert.ok(inventory.unresolved.includes('named suite probe argv unreadable'));
   assert.ok(inventory.unresolved.includes('unsupported suite package directory: "../foreign"'));

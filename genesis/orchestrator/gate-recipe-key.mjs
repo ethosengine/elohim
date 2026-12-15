@@ -541,6 +541,14 @@ const NESTED_SHELLS = new Map([
   ['genesis/orchestrator/lint-jenkinsfiles-fast.test.mjs', [JENKINS_LINT, CPS_HOOK]],
 ]);
 
+// Only these ordered argv lists have been reviewed. Bind the complete vectors,
+// including shell bodies and Python isolation flags. Tool identity and test
+// dispatch are separate checks. A changed list still contributes file operands.
+const PROBE_DIGEST = {
+  named: 'c2d632d7569defb094497caa8fd3f8d65a3917460455f87df76a51bc41b885c5',
+  tree: '5876c35c782b4658176b84fa3a979db731149f58421213f4cca93162023ff7b7',
+};
+
 // Feed suite-run's file operands to the ordinary import walk. A declared data
 // read alone does not establish execution. Keep known inputs even on a bad row.
 function suitePrograms(text, paths, suiteEntries, unresolved, side) {
@@ -555,7 +563,10 @@ function suitePrograms(text, paths, suiteEntries, unresolved, side) {
   // their program. Never execute a probe while inspecting another commit.
   const tools = side === 'tree' ? suite.treeTools : suite.tools;
   if (!Array.isArray(tools)) unresolved.add(`${side} suite tool probes unreadable`);
-  else for (const argv of tools) {
+  else if (sha(json(tools)) !== PROBE_DIGEST[side]) {
+    unresolved.add(side + ' suite probe list differs from the reviewed argv');
+  }
+  for (const argv of Array.isArray(tools) ? tools : []) {
     if (!Array.isArray(argv) || !argv[0] || !argv.every(word => typeof word === 'string')) {
       unresolved.add(`${side} suite probe argv unreadable`);
       continue;
@@ -569,7 +580,6 @@ function suitePrograms(text, paths, suiteEntries, unresolved, side) {
       if (leavesTree(path) || traversesParentAfterDirectory(program)) unresolved.add(`${side} suite probe outside checkout`);
       else paths.add(path);
     }
-    unresolved.add(`${side} suite probe requires interpreter review: ${JSON.stringify(command)}`);
   }
   if (side === 'tree') {
     for (const why of declarationProblems(suite.treeEnv)) unresolved.add('tree suite environment: ' + why);

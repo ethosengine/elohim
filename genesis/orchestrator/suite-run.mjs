@@ -76,7 +76,7 @@ import {
   SUITE_DIR, SUITE_EXPECT_ENV, SUITE_LIST, SUITE_RESULT_ENV, blobAt, decodeExpectation, expectationDiffers, verifyViewPackages, copyClosure, copyWorkingTree,
   dirtyInView, git, gitEnv, linksOutside, materializedPaths, writeResult, materialise, packageClosure, suiteInventory, viewMatcher,
 } from './suite-inventory.mjs';
-import { TREE_ENV_MARKER, namedEnv, treeEnvelope } from './suite-env.mjs';
+import { TREE_ENV_MARKER, namedEnv, resolveTool, treeEnvelope } from './suite-env.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -350,9 +350,11 @@ export const TREE_NOT_RUN_EXIT = 73;
 
 function runTree(suite, { spawn = spawnSync } = {}) {
   const { env, refused } = treeEnvelope(process.env, suite.treeEnv, { stage: 'tests' });
-  // The fixture tools are checked even when the envelope refuses, against the caller's environment then,
-  // so one NOT RUN line names everything this device lacks.
-  const missing = missingTools(suite.treeTools, refused ? process.env : env);
+  // A refused envelope must never dispatch probes through the caller's PATH.
+  const missing = refused
+    ? suite.treeTools.filter(([tool]) => !tool.includes('/') && !resolveTool(tool, process.env.PATH))
+      .map(argv => '`' + argv.join(' ') + '` does not resolve on PATH')
+    : missingTools(suite.treeTools, env);
   if (refused || missing.length) {
     process.stdout.write(`[suite] tree: NOT RUN: ${[refused, ...missing].filter(Boolean).join('; ')}\n`);
     return TREE_NOT_RUN_EXIT;
