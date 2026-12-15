@@ -2843,10 +2843,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-15 (F3, Ethosengine lease holds). Through `7cbdca29e`, the latest twelve completed local dev pre-push holds had a nearest-rank p90 of 15.050 s against the 120 s target. Matching Berth claims to releases by session and original claim time included every outcome and kept the 215.677 s hold across renewal (#8567–8570). The forge still decides real landings. F3 remains open. Evidence in f4-join at `genesis/a2o/reports/recovery/lane-f-integration/f3-holds-7cbdca29.json`.
-    evidence-fingerprint: sha256:b98e3b3c0fe54bc7
-    evidence-bytes: 116276
-    evidence-entries: 130
+      DELTA 2026-12-15 (F3b-exec-root, tree dispatch). The Berth, harvest and pnpm fixtures first reported no programs. The tree inventory now follows the committed Python launches, harvest glob and suite operands across Node, tsx and Bash. All 82 recipe and bootstrap checks passed, including changed launch, hook, new suite and TypeScript resolution controls. Nested execution, working-tree lookups and Java classpath remain unresolved. Neither orchestrator gate is admitted. Seven supervised follow barrier checks also passed against the staged recovery path. No live pickup measured.
+    evidence-fingerprint: sha256:5b2590e75b80a749
+    evidence-bytes: 116859
+    evidence-entries: 131
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

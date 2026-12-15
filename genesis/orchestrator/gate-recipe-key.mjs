@@ -487,6 +487,24 @@ const NAMED_SUITE = {
   },
 };
 
+const TREE_PACKAGE = 'genesis/orchestrator/package.json';
+const TREE_SCRIPT = `#!/usr/bin/env bash
+set -euo pipefail
+if [[ -z "\${EPR_BIN:-}" ]]; then
+  : "\${CARGO_TARGET_DIR:?EPR_BIN absent: run just gate orchestrator-tree to resolve its native cargo slot}"
+  cargo build --manifest-path ../../elohim/eprfs/Cargo.toml --locked -p elohim-epr-cli --bin epr
+  export EPR_BIN="$CARGO_TARGET_DIR/debug/epr"
+fi
+pnpm run test:tree`;
+const BERTH_TEST = 'genesis/agentic/berth_test.py';
+const PY_LIB = '.claude/scripts/_lib';
+const HARVEST_SCRIPT = '.claude/scripts/ci-harvest.py';
+const HARVEST_LOOP = `#!/usr/bin/env bash
+set -euo pipefail
+for suite in ../../.claude/scripts/_lib/__tests__/ci_harvest_*_test.py; do
+  python3 "$suite"
+done`;
+
 // Both the named fixture and the tree lint recipe invoke this script. Its
 // optional local CPS check runs before any network probe, via python3 "$HOOK".
 const JENKINS_LINT = 'genesis/orchestrator/scripts/lint-jenkinsfiles-fast.sh';
@@ -496,37 +514,39 @@ const NESTED_SHELLS = new Map([
   ['genesis/orchestrator/lint-jenkinsfiles-fast.test.mjs', [JENKINS_LINT, CPS_HOOK]],
 ]);
 
-// Feed namedPlan's file operands to the ordinary import walk. A declared data
+// Feed suite-run's file operands to the ordinary import walk. A declared data
 // read alone does not establish execution. Keep known inputs even on a bad row.
-function namedSuitePrograms(text, paths, unresolved) {
+function suitePrograms(text, paths, unresolved, side) {
   let groups;
   try { groups = JSON.parse(text)?.groups; } catch { /* keep walking the other programs */ }
   if (!Array.isArray(groups)) {
-    unresolved.add('named suite list unreadable');
+    unresolved.add(`${side} suite list unreadable`);
     return;
   }
   for (const group of groups) {
     if (!Array.isArray(group?.files)) {
-      unresolved.add('named suite group unreadable');
+      unresolved.add(`${side} suite group unreadable`);
       continue;
     }
     for (const entry of group.files) {
-      if (entry?.tree) continue;
+      const tree = side === 'tree';
+      if (Boolean(entry?.tree) !== tree) continue;
       const file = entry?.file;
-      if (group.runner !== 'node') unresolved.add('unsupported named suite runner: ' + JSON.stringify(group.runner));
-      const path = typeof file === 'string' && /^[\w.][\w./-]*\.test\.mjs$/.test(file)
+      if (group.runner !== 'node' && !(tree && ['bash', 'node-tsx'].includes(group.runner))) unresolved.add(`unsupported ${side} suite runner: ` + JSON.stringify(group.runner));
+      const suffix = group.runner === 'bash' && tree ? '.test.sh' : '.test.mjs';
+      const path = typeof file === 'string' && /^[\w.][\w./-]+$/.test(file) && file.endsWith(suffix)
         ? posix.join(NAMED_SUITE.binding.dir, file) : null;
       if (!path || leavesTree(path)) {
-        unresolved.add('unsupported named suite operand: ' + JSON.stringify(file));
+        unresolved.add(`unsupported ${side} suite operand: ` + JSON.stringify(file));
         continue;
       }
       paths.add(path);
-      if (!Array.isArray(entry.reads)) unresolved.add(`${file}: missing named suite reads`);
+      if (!tree && !Array.isArray(entry.reads)) unresolved.add(`${file}: missing named suite reads`);
       const programs = NESTED_SHELLS.get(path);
       if (!programs) continue;
       for (const program of programs) {
         paths.add(program);
-        if (!Array.isArray(entry.reads) || !entry.reads.includes(program)) {
+        if (!tree && (!Array.isArray(entry.reads) || !entry.reads.includes(program))) {
           unresolved.add(`${file}: missing declared read of ${program}`);
         }
       }
@@ -733,6 +753,21 @@ function memberPrograms(dump, reached, file) {
     if (member.shebang || member.attributes?.length) unresolved.add(name);
     // In a script body or heredoc a command-shaped line can be data for another program.
     const plainShell = !member.shebang && !member.attributes?.length && !dump.settings?.shell && !text.includes('<<');
+    // Only these exact launches establish the cwd and argv. Keep the ordinary
+    // unresolved-command diagnostics until Python and child lookups are audited.
+    if (file === NAMED_SUITE.binding.file && !customSetting && !member.attributes?.length &&
+        !member.parameters?.length && !member.dependencies?.length &&
+        member.body.every(line => line.length === 1 && typeof line[0] === 'string')) {
+      if (name === 'test-berth' && plainShell && text === 'cd ../.. && python3 -m unittest genesis/agentic/berth_test.py') {
+        bindings.add(BERTH_TEST);
+      }
+      if (name === 'test-suite-tree' && member.shebang && text === TREE_SCRIPT) {
+        bindings.add(TREE_PACKAGE);
+        packages.push([TREE_PACKAGE, 'test:tree']);
+        unresolved.add('test-suite-tree: Cargo, EPR_BIN and package environment remain unaudited');
+      }
+      if (name === 'test-harvest' && member.shebang && text === HARVEST_LOOP) bindings.add(HARVEST_SCRIPT);
+    }
     if (file === NAMED_SUITE.binding.file && name === NAMED_SUITE.binding.recipe && reached.size === 1 &&
         plainShell && !customSetting && !member.parameters?.length && !member.dependencies?.length &&
         member.body.length === 1 && member.body[0].length === 1 && member.body[0][0] === NAMED_SUITE.binding.line) {
@@ -1301,6 +1336,24 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       if (!packages.has(manifest)) packages.set(manifest, new Set());
       packages.get(manifest).add(name);
     }
+    if (closure.programs.bindings.includes(BERTH_TEST)) {
+      // runpy, SourceFileLoader, the copied guest CLI and explicit --justfile.
+      for (const path of [BERTH_TEST, 'genesis/agentic/bin/berth', '.claude/hooks/berth-session.py', 'justfile',
+        ...['__init__', 'session', 'deadline', 'epr_client'].map(name => PY_LIB + '/' + name + '.py')]) paths.add(path);
+      unresolved.add('test-berth: nested Just dispatch and Python imports remain unaudited');
+    }
+    if (closure.programs.bindings.includes(HARVEST_SCRIPT)) {
+      const dir = PY_LIB + '/__tests__';
+      const listing = read(root, ['ls-tree', '-z', commit + ':' + dir], run);
+      const suites = (listing || '').split('\0').map(row => row.slice(row.indexOf('\t') + 1))
+        .filter(name => /^ci_harvest_[\s\S]*_test\.py$/.test(name));
+      if (!suites.length) missing('test-harvest: no readable committed suites');
+      for (const name of suites) paths.add(dir + '/' + name);
+      paths.add(HARVEST_SCRIPT);
+      paths.add(PY_LIB + '/__init__.py');
+      paths.add(PY_LIB + '/concern_routes.py');
+      unresolved.add('test-harvest: working-tree glob and Python imports remain unaudited');
+    }
     const reach = closure.programs.bindings.includes(REACH_PROGRAM);
     const dna = closure.programs.bindings.includes(DNA_PROGRAM);
     // H3: each bound contract script, and recursively every program it runs, each either another
@@ -1361,9 +1414,15 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
           paths.add('genesis/orchestrator/Jenkinsfile');
         }
         if (path === NAMED_SUITE.list && closure.programs.bindings.includes(NAMED_SUITE.path)) {
-          namedSuitePrograms(text, paths, unresolved);
+          suitePrograms(text, paths, unresolved, 'named');
+        } else if (path === NAMED_SUITE.list && closure.programs.bindings.includes(TREE_PACKAGE)) {
+          suitePrograms(text, paths, unresolved, 'tree');
         } else if (packages.has(path)) {
           const scripts = JSON.parse(text).scripts || {};
+          if (path === TREE_PACKAGE && closure.programs.bindings.includes(TREE_PACKAGE)) {
+            if (scripts['test:tree'] === 'node suite-run.mjs tree') paths.add(NAMED_SUITE.list);
+            else unresolved.add('test-suite-tree: unrecognized package dispatch');
+          }
           for (const name of packages.get(path)) {
             if (typeof scripts[name] !== 'string') unresolved.add('package script unavailable: ' + path + '#' + name);
             for (const key of ['pre' + name, name, 'post' + name]) {
@@ -1380,6 +1439,16 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
             const target = posix.join(dirname(from), specifier);
             if (leavesTree(target) || !/^[\w./-]+$/.test(target)) {
               unresolved.add('unsupported relative import: ' + from + ' ' + specifier);
+              return null;
+            }
+            // Under tsx, a .js specifier in TypeScript can load the .ts source.
+            // Retain every committed alternative and leave resolution open.
+            if (closure.programs.bindings.includes(TREE_PACKAGE) && /\.tsx?$/.test(from) && target.endsWith('.js')) {
+              unresolved.add('tsx import resolution: ' + from + ' ' + specifier);
+              const candidates = [target, target.slice(0, -3) + '.ts', target.slice(0, -3) + '.tsx'];
+              const list = read(root, ['ls-tree', '-z', '--full-tree', commit, '--', ...candidates], run);
+              if (!list) return target;
+              for (const row of list.split('\0').filter(Boolean)) paths.add(row.slice(row.indexOf('\t') + 1));
               return null;
             }
             if (posix.extname(target)) return target;
