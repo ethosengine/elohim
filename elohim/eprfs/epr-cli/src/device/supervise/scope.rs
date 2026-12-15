@@ -1191,7 +1191,7 @@ mod tests {
         assert!(!runs_binary(pid, &ark));
     }
 
-    /// N: at the bound, a scoped pid that is neither `systemd-run` nor ark (here `sleep`,
+    /// N: at the bound, a scoped pid that is neither `systemd-run` nor ark (here a shell,
     /// ignoring SIGTERM) is stopped with its group after STOP_MARGIN, and the start is refused,
     /// naming what it ran, never failed over to a plain start.
     #[test]
@@ -1206,14 +1206,19 @@ mod tests {
         fs::copy("/bin/sh", &systemd_run).unwrap();
         crate::fork_test::settle_exec(&systemd_run, &["-c", ":"]);
         let mut child = Command::new(&systemd_run)
-            .args(["-c", "trap '' TERM; exec /bin/sleep 60"])
+            .args(["-c", "trap '' TERM; exec /bin/sh -c 'read -r line'"])
+            .stdin(Stdio::piped())
             .process_group(0)
             .spawn()
             .unwrap();
         let began = Instant::now();
         let refused = watch_start(&mut child, Some(&systemd_run), &ark, &log, 0).unwrap_err();
         assert!(refused.contains("neither systemd-run nor ark"), "{refused}");
-        assert!(refused.contains("sleep"), "{refused}");
+        let shell = fs::canonicalize("/bin/sh").unwrap();
+        assert!(
+            refused.contains(&format!("runs {},", shell.display())),
+            "{refused}"
+        );
         assert!(refused.contains("ark was not started plainly"), "{refused}");
         assert!(
             child.try_wait().unwrap().is_some(),
@@ -1271,9 +1276,14 @@ mod tests {
     fn a_deleted_ark_binary_is_still_ark() {
         let dir = tempfile::tempdir().unwrap();
         let ark = dir.path().join("ark");
-        fs::copy("/bin/sleep", &ark).unwrap();
-        crate::fork_test::settle_exec(&ark, &["0"]);
-        let mut child = Command::new(&ark).arg("30").spawn().unwrap();
+        // A coreutils wrapper would run its interpreter rather than the copied executable.
+        fs::copy("/bin/sh", &ark).unwrap();
+        crate::fork_test::settle_exec(&ark, &["-c", ":"]);
+        let mut child = Command::new(&ark)
+            .args(["-c", "read -r line"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while !runs_binary(child.id(), &ark) {
             assert!(Instant::now() < deadline, "the copy never ran");

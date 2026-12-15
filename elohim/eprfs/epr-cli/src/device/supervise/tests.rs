@@ -1458,7 +1458,7 @@ fn a_non_elf_ark_bin_is_refused_before_any_spawn() {
         )
     );
     let elf = dir.path().join("elf-ark");
-    fs::copy("/bin/true", &elf).unwrap();
+    fs::copy("/bin/sh", &elf).unwrap();
     assert_eq!(explicit_ark(elf.clone()).unwrap(), elf);
     let missing = dir.path().join("missing");
     assert!(explicit_ark(missing)
@@ -2239,9 +2239,9 @@ fn a_relative_data_root_is_made_absolute_at_parse() {
 fn a_landing_restart_from_under_ark_ignores_ark_bin_and_says_so() {
     let data_root = tempfile::tempdir().unwrap();
     let recorded = data_root.path().join("recorded-ark");
-    fs::copy("/bin/true", &recorded).unwrap();
+    fs::copy("/bin/sh", &recorded).unwrap();
     let named = data_root.path().join("named-ark");
-    fs::copy("/bin/true", &named).unwrap();
+    fs::copy("/bin/sh", &named).unwrap();
     let ark = Started {
         pid: 100,
         ark: recorded.clone(),

@@ -2702,7 +2702,10 @@ fn a_failure_after_the_old_ark_stopped_is_reported_and_the_follow_still_lands() 
     let lane = lane(None, None);
     let fx = &lane.fx;
     let (_, y) = lane.next("y");
-    let followed = lane.follow_with(&[("ARK_BIN", OsStr::new("/bin/false"))]);
+    // The test runner is an ELF executable that rejects Ark's --manifest at startup.
+    // /bin/false may be a script, which would be refused before stopping the old Ark.
+    let failing = std::env::current_exe().unwrap();
+    let followed = lane.follow_with(&[("ARK_BIN", failing.as_os_str())]);
     let said = text(&followed);
     assert_eq!(followed.status.code(), Some(0), "{said}");
     assert_eq!(fx.current().0, y);
@@ -2966,7 +2969,8 @@ fn arrival_honours_the_switch_and_says_a_failed_restart() {
     )
     .unwrap();
     git_in(&fx.repo, &["commit", "-q", "-am", "turn restarts on"]);
-    let arrived = arrive(&[("ARK_BIN", OsStr::new("/bin/false"))]);
+    let failing = std::env::current_exe().unwrap();
+    let arrived = arrive(&[("ARK_BIN", failing.as_os_str())]);
     let said = text(&arrived);
     assert!(
         said.contains("; the device is degraded; cure: epr device supervise"),
@@ -4237,7 +4241,7 @@ fn a_landing_from_a_declared_child_with_ark_bin_is_carried_and_a_new_ark_comes_u
     let carried_unit = CarriedUnit::new(fx.data_root());
     brit_is_bash(fx);
     let not_ark = fx.base.join("not-ark");
-    fs::copy("/bin/true", &not_ark).unwrap();
+    fs::copy("/bin/sh", &not_ark).unwrap();
     let (go, done, out) = (
         fx.base.join("go"),
         fx.base.join("done"),

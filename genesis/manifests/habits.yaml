@@ -1870,10 +1870,10 @@ habits:
         ARK_BIN must name a built ark: without it this test returns successfully
         without asserting the live story)
     evidence: >
-      DELTA 2026-12-13 (C3 readiness). On Ethosengine the installed just status device showed only a waiting carry-watch. The candidate identified its expired grant bafyreicqrwxo3kug5kntnl3s4vudfsyhjsjgd7ydhpcfyoaaip64wjv4qq from the served checkout and named renewal and redeclaration. The focused Rust test kept a healthy grant, unreadable evidence, a second failure and unrelated commands out of that diagnosis. No grant or supervisor state was changed.
-    evidence-fingerprint: sha256:d4df246b33673a03
-    evidence-bytes: 6711
-    evidence-entries: 5
+      DELTA 2026-12-15 (S4 supervision fixtures). Six tests failed on Ethosengine where true, false and sleep are coreutils scripts. All six passed with native executable fixtures and unchanged production checks. The declared-child carry test still needs a systemd user manager. The household delivery run passed 7 scenarios and 135 steps on 36be0aeb92ab.
+    evidence-fingerprint: sha256:a138047fa6054071
+    evidence-bytes: 7062
+    evidence-entries: 6
     guard: >-
       Fixture evidence is not evidence of adoption on this workspace's real chain.
       The fixture disables berth leasing with EPR_BERTH_BIN empty, so it cannot prove
