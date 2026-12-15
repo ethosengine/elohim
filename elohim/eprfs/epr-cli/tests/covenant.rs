@@ -1415,7 +1415,11 @@ fn grants_carry_rechecks_signed_content_at_record_repair_and_verify() {
     f.affirm();
     let until = grant_until(TimeDelta::hours(1));
     for (branch, reason) in [
-        ("refs/heads/*", "refs must omit the refs/ prefix"),
+        ("refs/heads/*", "branch name after refs/heads/"),
+        (
+            "refs/heads/self/*",
+            "Use --ref 'self/*' for refs/heads/self/*",
+        ),
         ("de?", "refs may use only '*'"),
     ] {
         let why = f.refusal(

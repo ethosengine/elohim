@@ -550,7 +550,11 @@ fn validate_brit_payload(clause: &GrantClause) -> CovResult<String> {
     }
     for pattern in &payload.refs {
         if pattern.starts_with("refs/") {
-            return Err("invalid grantsCarry payload: refs must omit the refs/ prefix".into());
+            return Err(
+                "invalid grantsCarry payload: --ref matches the branch name after refs/heads/. \
+                 Use --ref 'self/*' for refs/heads/self/* ('heads/self/*' matches refs/heads/heads/self/*)."
+                    .into(),
+            );
         }
         if pattern.contains(['?', '[', ']', '{', '}', '\\']) {
             return Err(
