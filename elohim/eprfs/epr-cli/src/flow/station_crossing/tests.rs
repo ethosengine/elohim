@@ -489,6 +489,7 @@ fn statement(key: &DeviceKey, repository: &str, stores: Vec<String>) -> SignedSt
         chain_root: "did:key:root".into(),
         repository: repository.into(),
         stores,
+        lane_v1: None,
     }
     .sign(|message| key.sign(message))
 }
@@ -543,7 +544,22 @@ fn read(records: &[(Cid, FlowRecord)], cache: &BindingCache, admitted: bool) -> 
 
 /// B's store with `build` run on it, repaired; A's view of it with B's statement cached.
 fn crossed(build: impl FnOnce(&Path)) -> (Vec<(Cid, FlowRecord)>, BindingCache, String) {
-    let b = incarnated();
+    crossed_with_nonce([7; 16], build)
+}
+
+fn crossed_with_nonce(
+    nonce: [u8; 16],
+    build: impl FnOnce(&Path),
+) -> (Vec<(Cid, FlowRecord)>, BindingCache, String) {
+    let b = checkout();
+    ensure_crossings(
+        b.path(),
+        "did:key:z6MkDeviceB",
+        Mode::Write,
+        &mut |_| Ok(BTreeSet::new()),
+        || nonce,
+    )
+    .unwrap();
     build(b.path());
     let done = repair(b.path(), Mode::Write, &[]);
     let key = device_key(b.path(), "b");
@@ -898,6 +914,11 @@ fn the_bound_is_on_origin_bytes_and_other_wording_does_not_take_the_station() {
         [("h/a".to_string(), "current-here".to_string())].into();
     let readings = readings_with(&records, &declared, &cache, &|_| true, Some(REPO));
     assert!(readings[0].bound);
+    assert!(!readings[0].complete_claim);
+    let matching = [("h/a".to_string(), "sealed-elsewhere".to_string())].into();
+    let current = readings_with(&records, &matching, &cache, &|_| true, Some(REPO));
+    assert!(current[0].complete_claim);
+    assert!(current[0].provider.is_some());
     assert!(!readings[0].claimed, "{:?}", readings[0].lines);
     assert!(readings[0]
         .lines
@@ -925,4 +946,33 @@ fn a_retry_after_a_failed_directory_sync_syncs_again_before_signing() {
         record_served_store(dir.path(), REPO, "chain", "bafy-store").unwrap(),
         vec!["bafy-store".to_string()]
     );
+}
+
+#[test]
+fn expiry_reconnect_and_two_simultaneous_contacts_do_not_change_local_evidence() {
+    let mut all = Vec::new();
+    let mut bindings = BindingCache::default();
+    for n in 1..=2 {
+        let (records, cache, _) = crossed_with_nonce([n; 16], |b| {
+            let mut record = claim("h/a", "2026-12-13T10:00:00Z", None);
+            if let FlowRecord::Commitment(c) = &mut record {
+                c.resource_spec
+                    .classified_as
+                    .push(format!("{}same", stations::WORDING_SLOT));
+            }
+            append(b, record);
+        });
+        all.extend(records);
+        bindings.devices.extend(cache.devices);
+    }
+    let declared = [("h/a".into(), "same".into())].into();
+    let rows = readings_with(&all, &declared, &bindings, &|_| true, Some(REPO));
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.bound && row.complete_claim));
+    assert_eq!(claimed_elsewhere(&rows)["h/a"].split(", ").count(), 2);
+    assert!(observed_recently(109, 100_000, 10));
+    assert!(!observed_recently(110, 100_000, 10));
+    assert!(!observed_recently(99, 100_000, 10));
+    assert!(observed_recently(111, 111_000, 10));
+    assert!(local_records(all).is_empty());
 }

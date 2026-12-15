@@ -3612,7 +3612,7 @@ fn usage() -> String {
      | station check <base>..<tip> [--json] [--root DIR] \
      (the ten refusals of a stations file's history, over the range's first-parent revisions; \
      exit 3 when something is refused)\n  \
-     | stations --arrival [--session <id>] [--root DIR] \
+     | stations --presence [--on habit/station] [--json] | stations --arrival [--session <id>] [--root DIR] \
      (an arriving session's stations, its predecessor's, and the next unclaimed station under an \
      active habit, from the rows the SessionStart headline pass wrote on this device)\n  \
      | ledger <path|cid> [--json] [--root DIR] \

@@ -135,9 +135,13 @@ impl FlowStore for LocalFlowTransaction {
 ///
 /// When the bytes do not decode as a flow log.
 pub fn decode(contents: &str) -> Result<Vec<(Cid, FlowRecord)>> {
-    Ok(local_records(elohim_epr_rea::decode_flow_records(
-        contents,
-    )?))
+    Ok(local_records(decode_for_crossing(contents)?))
+}
+
+/// Decode an in-memory snapshot without opening a store or creating a missing ledger.
+/// Only crossing projections may inspect this view. Local evidence must use `decode`.
+pub(super) fn decode_for_crossing(contents: &str) -> Result<Vec<(Cid, FlowRecord)>> {
+    elohim_epr_rea::decode_flow_records(contents)
 }
 
 /// The local ledger's own lines, and how many bytes of transport sit beside them.

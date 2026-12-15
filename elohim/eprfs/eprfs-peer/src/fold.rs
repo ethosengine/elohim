@@ -249,6 +249,8 @@ impl FoldOutcome {
 /// One event refused by the receiving device's crossing allow-list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefusedCrossing {
+    /// An unknown shape, a malformed event or a mere measure label cannot prove this.
+    pub validated_station: bool,
     pub cid: Cid,
     pub measure: String,
     pub kind: String,
@@ -600,6 +602,10 @@ async fn read_nack(
                 .map_err(|e| integrity(format!("nack leaf is not valid: {e}")))?;
             let listed = nack.refused.len().saturating_add(nack.quarantined.len());
             if listed > MAX_NACK_CIDS
+                || nack
+                    .lease_v1
+                    .as_ref()
+                    .is_some_and(|scope| scope.cids.len() > MAX_NACK_CIDS)
                 || nack.refused_total < u64::try_from(listed).unwrap_or(u64::MAX)
             {
                 return Err(integrity("nack leaf exceeds its declared bounds".into()));
@@ -798,6 +804,11 @@ fn fold_events_admitted(
             outcome.refused_cids.push(*cid);
             if let Some((measure, kind)) = crossing_kind(event) {
                 outcome.refused_crossings.push(RefusedCrossing {
+                    validated_station: measure == "station-record@1"
+                        && allow
+                            .registry()
+                            .get(measure)
+                            .is_some_and(|validate| validate(event).is_ok()),
                     cid: *cid,
                     measure: measure.to_owned(),
                     kind: kind.to_owned(),

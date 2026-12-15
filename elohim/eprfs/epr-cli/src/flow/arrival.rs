@@ -14,7 +14,7 @@
 //! - the time of the pass.
 //!
 //! It reads this checkout's own flow ledger, its declarations and its habit register: no other
-//! store, and nothing that crosses devices. Its work is one declaration walk and one state
+//! store. Peer claims are projected from the locally folded records. Its work is one declaration walk and one state
 //! computation per declared station, the same lookups `context` makes for one document.
 //!
 //! [`arrival`] is the reader an arriving session runs (`epr flow stations --arrival --session
@@ -36,8 +36,7 @@ use std::process::ExitCode;
 /// Where the pass leaves its rows, under the checkout root.
 pub const ARRIVAL_REL: &str = ".eprfs/status/stations-arrival.json";
 /// The file's schema tag.
-/// `@2` (review of 592cddbc25): crossed claims annotate only. A file of an earlier version is
-/// recomputed by [`arrival`], never trusted.
+/// `@2` stores local counts. Optional alternatives let new readers apply fresh claims.
 pub const VERSION: &str = "stations-arrival@2";
 /// The slot a claim names its session in (`claim.rs`).
 const SESSION_SLOT: &str = "session:";
@@ -96,6 +95,9 @@ pub struct CrossedClaim {
     pub device: String,
     /// The sending store's incarnation.
     pub store: String,
+    /// A complete, matching claim at this pass. Missing for old or ambiguous claims.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declaration: Option<String>,
 }
 
 /// The pass's file.
@@ -112,16 +114,13 @@ pub struct Pass {
     /// partial reading is never presented as the whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
-    /// The candidates a bound crossed standing claim stood on when the pass ran (design §8). A
-    /// crossed claim annotates and never suppresses: the station stays counted and can be `next`
-    /// whatever the claim says. The reader shows the annotation only while the claim still holds
-    /// (the device admitted, its statement binding, the chain still claimed). Suppression is a
-    /// later station that waits on repair inside each verb, historical declarations and binding
-    /// persistence (review of 592cddbc25, items 6, 7 and 9).
+    /// Local candidates with known contacts. Eligibility is rechecked at display time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub crossed_claims: Vec<CrossedClaim>,
-    /// The flow log's length in bytes when the pass ran: a reader that finds it longer re-reads
-    /// the crossed chains before applying a claim.
+    /// Ordered local alternatives for a peer-aware read. Older files retain local suggestions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternatives: Vec<Next>,
+    /// Byte offset for checking changes since the headline.
     #[serde(default)]
     pub ledger_end: u64,
     /// The devices station records have folded from, as their short did:key.
@@ -130,6 +129,15 @@ pub struct Pass {
 }
 
 impl Pass {
+    fn apply_fresh(&mut self, fresh: &BTreeSet<String>) {
+        let mut available = self
+            .alternatives
+            .iter()
+            .filter(|s| !fresh.contains(&s.address));
+        self.unclaimed.next = available.next().cloned();
+        self.unclaimed.count = usize::from(self.unclaimed.next.is_some()) + available.count();
+    }
+
     fn empty(at: u64) -> Self {
         Self {
             version: VERSION.to_string(),
@@ -138,6 +146,7 @@ impl Pass {
             unclaimed: Unclaimed::default(),
             unavailable: None,
             crossed_claims: Vec::new(),
+            alternatives: Vec::new(),
             ledger_end: 0,
             folded_from: Vec::new(),
         }
@@ -171,8 +180,8 @@ pub fn pass(root: &Path, at: u64) -> Pass {
 pub type CrossedReader<'a> = dyn Fn(&[(Cid, FlowRecord)], &stations::Declared) -> Vec<super::station_crossing::CrossedReading>
     + 'a;
 
-/// [`pass`], with the crossed readings named. They only annotate: the count and `next` are the
-/// local candidates' whatever they say.
+/// [`pass`] with an injected crossing reader. Cache the local count and order.
+/// Fresh claims are applied when the session reads the pass.
 pub fn pass_with(root: &Path, at: u64, crossed: &CrossedReader<'_>) -> Pass {
     let declared = stations::declared(root);
     if let Some(issue) = &declared.read_issue {
@@ -188,14 +197,13 @@ pub fn pass_with(root: &Path, at: u64, crossed: &CrossedReader<'_>) -> Pass {
             Ok(records) => records,
             Err(error) => return Pass::unavailable(at, format!("flow ledger unreadable: {error}")),
         };
-    // Crossed records only inform: a bound crossed standing claim is recorded beside its
-    // candidate as an annotation, and never leaves it out of the count or `next` (design §8).
+    // Cache local alternatives. The reader checks freshness at display time so expiry
+    // restores a candidate without another headline pass.
     let crossed = crossed(&all_records, &declared);
-    let claimed_elsewhere: BTreeMap<&str, (&str, &str)> = crossed
-        .iter()
-        .filter(|r| r.bound && r.claimed)
-        .map(|r| (r.address.as_str(), (r.device.as_str(), r.store.as_str())))
-        .collect();
+    let mut claimed_elsewhere = BTreeMap::<&str, Vec<_>>::new();
+    for row in crossed.iter().filter(|r| r.bound && r.claimed) {
+        claimed_elsewhere.entry(&row.address).or_default().push(row);
+    }
     let records = super::station_crossing::local_records(all_records.clone());
     let mut out = Pass::empty(at);
     out.ledger_end = ledger_end;
@@ -253,12 +261,19 @@ pub fn pass_with(root: &Path, at: u64, crossed: &CrossedReader<'_>) -> Pass {
                 if plate.excludes(&station.path, &station.requires_env, doc) {
                     out.unclaimed.excluded += 1;
                 } else {
-                    if let Some((device, store)) = claimed_elsewhere.get(station.address.as_str()) {
-                        out.crossed_claims.push(CrossedClaim {
-                            address: station.address.clone(),
-                            device: (*device).to_string(),
-                            store: (*store).to_string(),
-                        });
+                    if let Some(contacts) = claimed_elsewhere.get(station.address.as_str()) {
+                        for row in contacts {
+                            out.crossed_claims.push(CrossedClaim {
+                                address: station.address.clone(),
+                                device: row.device.clone(),
+                                store: row.store.clone(),
+                                declaration: row
+                                    .complete_claim
+                                    .then(|| super::body_cid_of_file(&root.join(&station.path)))
+                                    .flatten()
+                                    .map(|cid| cid.to_string()),
+                            });
+                        }
                     }
                     candidates.push(station);
                 }
@@ -297,13 +312,19 @@ pub fn pass_with(root: &Path, at: u64, crossed: &CrossedReader<'_>) -> Pass {
                 &b.address,
             ))
     });
-    out.unclaimed.next = ranked.into_iter().next().map(|(s, waiting_on)| Next {
+    let mut choices = ranked.into_iter().map(|(s, waiting_on)| Next {
         address: s.address.clone(),
         path: s.path.clone(),
         line: s.line,
         title: s.title.clone(),
         waiting_on,
     });
+    if !out.crossed_claims.is_empty() {
+        out.alternatives = choices.collect();
+        out.unclaimed.next = out.alternatives.first().cloned();
+    } else {
+        out.unclaimed.next = choices.next();
+    }
     out
 }
 
@@ -589,7 +610,7 @@ pub fn render_with(
     lines.push(unclaimed_line(&pass.unclaimed));
     for (device, addresses) in &elsewhere {
         lines.push(format!(
-            "  also claimed on {}: {} (crossed records; information only, still counted here)",
+            "  also claimed on {}: {} (coordinate integration with this peer, local work remains available)",
             super::station_crossing::short_device(device),
             addresses.iter().copied().collect::<Vec<_>>().join(", ")
         ));
@@ -647,6 +668,34 @@ fn first_words(text: &str, n: usize) -> String {
     }
 }
 
+/// A mooring or a note can arrive between the headline and its reader. Check only
+/// a small append-only suffix. A station change, a torn write or an oversized suffix
+/// leaves the local suggestions intact until the next headline.
+fn unchanged_claims(root: &Path, before: u64, end: u64) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    if before == 0 || end < before || end - before > 64 * 1024 {
+        return false;
+    }
+    if before == end {
+        return true;
+    }
+    let mut suffix = String::new();
+    let read =
+        std::fs::File::open(root.join(super::participate::FLOW_LOG_REL)).and_then(|mut file| {
+            file.seek(SeekFrom::Start(before))?;
+            file.take(end - before).read_to_string(&mut suffix)
+        });
+    read.is_ok()
+        && suffix.len() as u64 == end - before
+        && suffix.ends_with('\n')
+        && super::ledger_view::decode_for_crossing(&suffix).is_ok_and(|records| {
+            records.iter().all(|(_, r)| {
+                matches!(r, FlowRecord::Event(e)
+                if !super::station_crossing::is_envelope_record(r) && e.fulfills.is_empty())
+            })
+        })
+}
+
 /// `epr flow stations --arrival --session <id>`: read the pass file once and print this
 /// session's lines.
 pub fn arrival(root: &Path, session: &str) -> Vec<String> {
@@ -671,40 +720,138 @@ pub fn arrival(root: &Path, session: &str) -> Vec<String> {
         Some(label) => Generation::Live(label),
         None => Generation::SuccessorPending,
     };
-    let at_pass = file
-        .as_ref()
-        .and_then(|file| file.as_ref().ok())
-        .and_then(|bytes| serde_json::from_slice::<Pass>(bytes).ok())
-        .map_or(0, |pass| pass.ledger_end);
-    // The crossed chains as they read now, re-read only when the log has grown since the pass.
-    let current: std::cell::OnceCell<Vec<super::station_crossing::CrossedReading>> =
-        std::cell::OnceCell::new();
-    let holds = |claim: &CrossedClaim| {
-        if !super::station_crossing::bound_now(root, &claim.device, &claim.store) {
-            return false;
-        }
-        if super::station_crossing::ledger_len(root) == at_pass {
-            return true;
-        }
-        current
-            .get_or_init(|| {
-                super::ledger_view::open_raw_for_crossing(root)
-                    .and_then(|store| store.records())
-                    .map(|records| {
-                        super::station_crossing::readings(root, &records, &stations::declared(root))
+    let mut file = file;
+    let at = now();
+    let mut contacts = BTreeSet::new();
+    if let Some(Ok(bytes)) = &mut file {
+        if let Ok(mut pass) = serde_json::from_slice::<Pass>(bytes) {
+            if !pass.crossed_claims.is_empty() {
+                let end = super::station_crossing::ledger_len(root);
+                // Never walk all declarations or decode a long ledger on the two-second path.
+                let unchanged = unchanged_claims(root, pass.ledger_end, end);
+                let rows: Vec<_> = pass
+                    .crossed_claims
+                    .iter()
+                    .filter(|claim| {
+                        unchanged
+                            && super::station_crossing::bound_now(root, &claim.device, &claim.store)
                     })
-                    .unwrap_or_default()
-            })
-            .iter()
-            .any(|r| {
-                r.bound
-                    && r.claimed
-                    && r.address == claim.address
-                    && r.device == claim.device
-                    && r.store == claim.store
-            })
+                    .map(|claim| {
+                        let current = pass
+                            .alternatives
+                            .iter()
+                            .find(|s| s.address == claim.address)
+                            .filter(|s| {
+                                Path::new(&s.path)
+                                    .components()
+                                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+                            })
+                            .and_then(|s| super::body_cid_of_file(&root.join(&s.path)));
+                        super::station_crossing::CrossedReading {
+                            address: claim.address.clone(),
+                            device: claim.device.clone(),
+                            store: claim.store.clone(),
+                            claimed: true,
+                            bound: true,
+                            provider: None,
+                            lines: Vec::new(),
+                            complete_claim: current
+                                .is_some_and(|cid| Some(cid.to_string()) == claim.declaration),
+                        }
+                    })
+                    .collect();
+                contacts.extend(
+                    rows.iter()
+                        .filter(|r| r.bound && r.claimed)
+                        .map(|r| (r.address.clone(), r.device.clone(), r.store.clone())),
+                );
+                if !pass.alternatives.is_empty() {
+                    pass.apply_fresh(&super::station_crossing::fresh_claims(root, &rows, end, at));
+                    if let Ok(updated) = serde_json::to_vec(&pass) {
+                        *bytes = updated;
+                    }
+                }
+            }
+        }
+    }
+    render_with(file, session, &generation, at, &|claim| {
+        contacts.contains(&(
+            claim.address.clone(),
+            claim.device.clone(),
+            claim.store.clone(),
+        ))
+    })
+}
+
+/// A read-only snapshot. Session labels only come from our own ledger. A peer provider
+/// is a contact hint, never authority to claim or to represent the named person.
+fn presence(root: &Path, on: Option<&str>, json: bool) -> FlowResult<ExitCode> {
+    use super::station_crossing as crossing;
+    let declared = stations::declared(root);
+    if let Some(issue) = &declared.read_issue {
+        return Err(super::FlowError::Unavailable(issue.clone()));
+    }
+    let log = match std::fs::read_to_string(root.join(super::participate::FLOW_LOG_REL)) {
+        Ok(log) => log,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
     };
-    render_with(file, session, &generation, now(), &holds)
+    let raw = super::ledger_view::decode_for_crossing(&log)?;
+    let mut peers = crossing::readings(root, &raw, &declared);
+    peers.retain(|r| on.is_none_or(|address| address == r.address));
+    let fresh = crossing::fresh_claims(root, &peers, log.len() as u64, now());
+    let records = crossing::local_records(raw);
+    let mut local = Vec::new();
+    for station in &declared.stations {
+        if on.is_some_and(|address| address != station.address)
+            || reconciliation::station_state_folded(root, &records, station) != "claimed"
+        {
+            continue;
+        }
+        let intents = stations::folded_intents(station);
+        let session = standing_session(&records, &intents).map(|(_, id)| id);
+        let commitment =
+            reconciliation::newest_commitment_among(&records, &intents).map(|cid| cid.to_string());
+        local.push((&station.address, session, commitment));
+    }
+    if json {
+        let claims: Vec<_> = local.iter().map(|(address, session, commitment)| {
+            serde_json::json!({"address": address, "session": session, "commitment": commitment})
+        }).collect();
+        println!(
+            "{}",
+            serde_json::json!({
+                "version": "station-presence@1", "localClaims": claims, "peers": peers,
+                "omitFromSuggestions": fresh
+            })
+        );
+    } else {
+        for (address, session, _) in &local {
+            println!(
+                "{address} claimed here by session {}",
+                session.as_deref().unwrap_or("unknown")
+            );
+        }
+        for peer in &peers {
+            println!(
+                "{} on {} — {}",
+                peer.address,
+                peer.device,
+                peer.lines.join(", ")
+            );
+            if let Some(provider) = &peer.provider {
+                println!("  reported provider {provider:?}, session unknown");
+            }
+        }
+        for address in fresh {
+            println!("{address} omitted from suggestions while fresh");
+        }
+        if local.is_empty() && peers.is_empty() {
+            println!("No station activity observed here.");
+        }
+        println!("Coordinate integration via berth status and berth say. Claims never prevent local work.");
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `epr flow stations --arrival [--session <id>] [--root DIR]`: the arriving session's stations,
@@ -712,9 +859,20 @@ pub fn arrival(root: &Path, session: &str) -> Vec<String> {
 /// 0 once a session is named: an absent or unreadable pass is said in one line, never an error.
 pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, rest) = super::parse_global(args)?;
+    if !super::wants_help(&rest) && rest.iter().any(|a| a == "--presence") {
+        let on = super::take_opt(&rest, "--on")?;
+        if rest.len() != if on.is_some() { 3 } else { 1 }
+            || rest.first().is_none_or(|s| s != "--presence")
+        {
+            return Err(super::FlowError::InvalidArguments(
+                "expected --presence [--on habit/station]".into(),
+            ));
+        }
+        return presence(&opts.root, on.as_deref(), opts.json);
+    }
     if super::wants_help(&rest) || !rest.iter().any(|a| a == "--arrival") {
         println!(
-            "usage: epr flow stations --arrival [--session <id>] [--root DIR]\n  \
+            "usage: epr flow stations --presence [--on habit/station] [--json] [--root DIR]\n  epr flow stations --arrival [--session <id>] [--root DIR]\n  \
              The stations this session holds, its predecessor's (not inherited), and the next \
              unclaimed station under an active habit, as of the last SessionStart headline pass \
              on this device."
@@ -790,7 +948,7 @@ mod tests {
     /// annotates and never suppresses. Whether it holds or not when the file is read, the count
     /// and `next` are the local candidates'; only the annotation follows it.
     #[test]
-    fn a_crossed_claim_annotates_and_never_moves_the_count_or_next() {
+    fn only_fresh_claims_change_suggestions_and_expiry_restores_them() {
         let root = tempfile::tempdir().unwrap();
         let next = |address: &str, line: usize| Next {
             address: address.into(),
@@ -806,7 +964,15 @@ mod tests {
             address: "h/A".into(),
             device: "did:key:z6MkSibling".into(),
             store: "bafy-store".into(),
+            declaration: None,
         }];
+        let mut current = pass.clone();
+        current.alternatives = vec![next("h/A", 3), next("h/B", 4)];
+        current.apply_fresh(&BTreeSet::from(["h/A".into()]));
+        assert_eq!(current.unclaimed.count, 1);
+        assert_eq!(current.unclaimed.next, Some(next("h/B", 4)));
+        current.apply_fresh(&BTreeSet::new());
+        assert_eq!(current.unclaimed, pass.unclaimed);
         write(root.path(), &pass).unwrap();
         let read = || Some(Ok(std::fs::read(root.path().join(ARRIVAL_REL)).unwrap()));
         let live = Generation::Live("s1".into());

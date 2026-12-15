@@ -92,12 +92,46 @@ pub struct NackLeaf {
     pub quarantined: Vec<String>,
     #[serde(default)]
     pub refused_total: u64,
+    /// Authenticated with this leaf. None for older senders and untruncated leaves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_v1: Option<LeaseRefusals>,
+}
+
+/// Refusals not positively identified as unrelated to leases, including quarantine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeaseRefusals {
+    pub total: u64,
+    pub cids: Vec<String>,
 }
 
 impl NackLeaf {
     pub fn contains(&self, cid: &str) -> bool {
         self.refused.iter().any(|listed| listed == cid)
             || self.quarantined.iter().any(|listed| listed == cid)
+    }
+
+    pub fn refuses_lease(&self, cid: &str) -> bool {
+        self.contains(cid)
+            || self
+                .lease_v1
+                .as_ref()
+                .is_some_and(|s| s.cids.iter().any(|c| c == cid))
+    }
+
+    pub fn lease_incomplete(&self) -> bool {
+        self.overflowed()
+            && !self.lease_v1.as_ref().is_some_and(|s| {
+                s.total <= self.refused_total
+                    && s.cids.len() <= MAX_NACK_CIDS
+                    && usize::try_from(s.total) == Ok(s.cids.len())
+                    && s.cids.windows(2).all(|pair| pair[0] < pair[1])
+                    && s.cids.iter().all(|value| {
+                        value
+                            .parse::<cid::Cid>()
+                            .is_ok_and(|cid| cid.to_string() == *value)
+                    })
+                    && self.quarantined.iter().all(|cid| s.cids.contains(cid))
+            })
     }
 
     pub fn overflowed(&self) -> bool {
@@ -112,6 +146,9 @@ impl NackLeaf {
 pub struct NackState {
     #[serde(default)]
     pub refused: BTreeSet<String>,
+    /// Only known non-lease events. Missing legacy classifications remain relevant.
+    #[serde(default)]
+    pub unrelated: BTreeSet<String>,
     #[serde(default)]
     pub quarantined: BTreeSet<String>,
 }
@@ -122,7 +159,20 @@ impl NackState {
         let refused: Vec<String> = self.refused.iter().take(left).cloned().collect();
         left = left.saturating_sub(refused.len());
         let quarantined = self.quarantined.iter().take(left).cloned().collect();
+        let lease_v1 = (self.refused.len().saturating_add(self.quarantined.len()) > MAX_NACK_CIDS)
+            .then(|| {
+                let relevant: BTreeSet<_> = self
+                    .refused
+                    .difference(&self.unrelated)
+                    .chain(&self.quarantined)
+                    .collect();
+                LeaseRefusals {
+                    total: u64::try_from(relevant.len()).unwrap_or(u64::MAX),
+                    cids: relevant.into_iter().take(MAX_NACK_CIDS).cloned().collect(),
+                }
+            });
         NackLeaf {
+            lease_v1,
             refused,
             quarantined,
             refused_total: u64::try_from(self.refused.len().saturating_add(self.quarantined.len()))
@@ -175,6 +225,9 @@ pub struct HeadTable {
 /// than only the daemon's log.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelCounters {
+    /// Highest verified announcement per admitted peer. An older fold may still be in flight.
+    #[serde(default)]
+    pub advertised: BTreeMap<String, u64>,
     /// Projections of the channel tree that failed. While failing, the last good root is still
     /// announced and nothing new crosses.
     pub projection_failures: u64,

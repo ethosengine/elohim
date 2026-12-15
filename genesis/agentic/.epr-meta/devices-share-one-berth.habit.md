@@ -7,7 +7,10 @@ invariant: >
   `unconfirmed` naming the silent device. A push to `dev` from one device is refused at its landing,
   after its checks, while another device holds `dev-integration`; a landing holds it only for its CAS
   window (ttl 600 s, through the hook's own landing agent), and `--offline-ok` by rule covers exactly
-  one silent sibling — a second silent sibling refuses.
+  one silent sibling — a second silent sibling refuses. Only after every admitted device signs the
+  same immutable landing roles and old leases drain does dev-integration require acknowledgements
+  from the other always-on devices alone. Then sometimes-on devices hand off and offline overrides
+  are disabled for that lane. A known refusal or incomplete lease evidence still prevents settlement.
 status: green
 active: false
 checks:
@@ -84,3 +87,5 @@ DELTA 2026-12-05 (F2 policy recovery): policy errors suspend reaping. Mooring re
 DELTA 2026-12-06 (local note delivery). The sender sees a warning above the inbox renderer’s 600-character limit. A busy channel lookup gets one more read and a busy observation write shares the three-attempt timeout budget with the same device record number. Text and addresses exhausting the 64 KiB peer event limit are refused before the local append. On the af0363ba14 base all 383 berth tests and 32 observation tests passed, including busy recovery, exhaustion, permanent refusal and normalized Unicode preview boundaries.
 
 DELTA 2026-12-11 (the settle floor follows the view's cost). On Shem on 2026-12-10, with a 29.6 MB flow store and gates running, the lease view took 1.7 to 2.2 s (1.2 to 1.3 s idle), the last settle read was given the fixed 2.0 s, and a `dev-integration` claim nothing contested was refused (backlog `steward-device-arrival-open-items` row 245). At `b0e1e4fa0b` a settle read is given no less than twice the slowest lease-view read the process has timed, 2.0 s at least and `PEER_TIMEOUT_S` at most, so a settle may overrun its deadline by one read's allowance. The new slow-view test fails under the fixed floor; all 405 berth tests pass and the `agentic-shift` gate is green on its second run (its first was red on one shift-process test that waits 10 s of wall clock and passed three of three alone). Evidence is one device's test run: no claim has been made with this berth on either device, because each device runs berth from its main checkout. The cost the floor follows is still open: the view reads the whole flow store on every call.
+
+DELTA 2026-12-15 (no status change) — The agentic-shift gate passed. Focused Rust tests verified one winner with two integrators and a silent laptop, durable freeze across CLI restarts, rejection of signature tampering and conservative lease decisions on missing, malformed or overflowing refusal evidence. First activation remains pending upgrade, unanimous signed readings and drain on Shem, ethosengine and ThinkPad. No live policy change.

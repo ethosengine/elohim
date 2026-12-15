@@ -2357,10 +2357,10 @@ habits:
       - "epr flow report --bound session-open-context-bytes-ceiling (soft 95000, hard 100000 over session-open-context-bytes@1, the declared sum load-project-context.py folds once per session; first ratchet step, to be moved DOWN as root instructions are cut)"
       - "root-instruction size check — pre-push refuses a projected root CLAUDE.md/AGENTS.md that grows past its declared bound. OWED: no such check exists yet"
     evidence: >
-      DELTA 2026-12-14 (RED preserved; station-records crossing, branch stations-cross 7cf84872ed and its doc alignment, not landed at writing): an arriving session on one of the steward's devices can see a station another of the steward's devices has claimed. A bound crossed claim, fulfilment, verdict or acceptance reads in `epr flow context` and on the arrival line as "also claimed on <device>", and it is information only: it changes no count, no `next`, no ranking or blocker, no placement and no acceptance (the integrator's annotate-only decision; suppression is a later station). Every ordinary reader goes through one local-ledger view (`flow/ledger_view.rs`), and the transport's raw read is crate-private. Evidence: three Codex review rounds, then a narrow check whose one HOLD (concurrent arrival passes) is fixed with a regression test; gates on 7cf84872ed: eprfs, orchestrator, rust-style, fmt, clippy, eprfs-peer 20 binaries and epr-cli 100 binaries (lib 1016 passed) all exit 0. Not measured: the live shem↔ethosengine crossing with a restarted `epr peer serve`, which is this design's graduation trigger; the three choices in design §13 await the steward's word.
-    evidence-fingerprint: sha256:dca007dc4ecbd7b5
-    evidence-bytes: 9513
-    evidence-entries: 9
+      DELTA 2026-12-15 (status unchanged) — The two-device CLI fixture verified a signed store binding and the arrival count and next choice through expiry, missing coverage, a pending head and reconnect. It accepted a concurrent local claim and preserved a local edit. The scoped snapshot test preserved ledger bytes. Live Shem reported three local claims and no crossed rows, so cross-workspace proof remains open.
+    evidence-fingerprint: sha256:9485fca58cfde3d5
+    evidence-bytes: 9927
+    evidence-entries: 10
     guard: >
       Regression risks: (1) greening by handing every agent everything — a brief that inlines the
       whole corpus answers the five questions and defeats the habit; the context meter's ceiling is
@@ -2391,17 +2391,20 @@ habits:
       `unconfirmed` naming the silent device. A push to `dev` from one device is refused at its landing,
       after its checks, while another device holds `dev-integration`; a landing holds it only for its CAS
       window (ttl 600 s, through the hook's own landing agent), and `--offline-ok` by rule covers exactly
-      one silent sibling — a second silent sibling refuses.
+      one silent sibling — a second silent sibling refuses. Only after every admitted device signs the
+      same immutable landing roles and old leases drain does dev-integration require acknowledgements
+      from the other always-on devices alone. Then sometimes-on devices hand off and offline overrides
+      are disabled for that lane. A known refusal or incomplete lease evidence still prevents settlement.
     status: green
     active: false
     checks:
       - "a2o @concern:devices-share-one-berth (genesis/a2o/features/devflow/devices-share-one-berth.feature, two devices in one container: a held claim refused naming the holder; a push stopped at its landing while the other device holds dev-integration, alpha-fleet or jenkins-dispatch; a silent device read as unconfirmed; an override in effect at once after a long silence that binds the returning device; concurrent claims settled once; a retired device's lease dropped without restart; @act:host; cd genesis/a2o && EPR_BIN=<the pinned epr, not the launcher> pnpm exec cucumber-js --profile devices-share-one-berth --tags '@concern:devices-share-one-berth and not @requires:shem and not @wip'. it selects all ten in-container scenarios)"
       - "a2o @concern:devices-share-one-berth and @requires:shem (the same feature's cross-workspace scenario: the held-claim refusal between the ethosengine and shem workspaces over their own link, no coordination record carried by git, a shared server or the operator; holder/contender halves selected by A2O_T8_ROLE, held when unset; green requires the joined real-workspace receipt)"
     evidence: >
-      DELTA 2026-12-11 (the settle floor follows the view's cost). On Shem on 2026-12-10, with a 29.6 MB flow store and gates running, the lease view took 1.7 to 2.2 s (1.2 to 1.3 s idle), the last settle read was given the fixed 2.0 s, and a `dev-integration` claim nothing contested was refused (backlog `steward-device-arrival-open-items` row 245). At `b0e1e4fa0b` a settle read is given no less than twice the slowest lease-view read the process has timed, 2.0 s at least and `PEER_TIMEOUT_S` at most, so a settle may overrun its deadline by one read's allowance. The new slow-view test fails under the fixed floor; all 405 berth tests pass and the `agentic-shift` gate is green on its second run (its first was red on one shift-process test that waits 10 s of wall clock and passed three of three alone). Evidence is one device's test run: no claim has been made with this berth on either device, because each device runs berth from its main checkout. The cost the floor follows is still open: the view reads the whole flow store on every call.
-    evidence-fingerprint: sha256:dbc185914d793e25
-    evidence-bytes: 37005
-    evidence-entries: 43
+      DELTA 2026-12-15 (no status change) — The agentic-shift gate passed. Focused Rust tests verified one winner with two integrators and a silent laptop, durable freeze across CLI restarts, rejection of signature tampering and conservative lease decisions on missing, malformed or overflowing refusal evidence. First activation remains pending upgrade, unanimous signed readings and drain on Shem, ethosengine and ThinkPad. No live policy change.
+    evidence-fingerprint: sha256:e64da07fd0f3599a
+    evidence-bytes: 37451
+    evidence-entries: 44
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-23-workspaces-cooperate-as-devices-design.md §3.4 (steward-scoped resources, effectiveness, tie-break, refusal wording), §3.5 (pre-push claims dev-integration), §6 (this habit)"
       - "plan: genesis/docs/superpowers/plans/2026-10-23-workspaces-cooperate-as-devices-plan.md (T0 story and habit; T6 lease view; T7 pre-push and status; T8 the cross-workspace receipt that flips this green)"

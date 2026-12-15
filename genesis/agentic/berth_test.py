@@ -4553,6 +4553,21 @@ class StewardClaimTest(unittest.TestCase):
         self.status(peer_status(acked=1, age=5), "FAIL", peer_status(acked=50, age=1))
         self.assertEqual(self.ready(), ("ready", []))
 
+    def test_lane_presence_waits_for_agreement_then_skips_advisory_silence(self):
+        reading = view_with_a()
+        reading["device"] = "here"
+        policy = {"always_on": ["here"], "active_from_ms": None}
+        reading["lanePresence"] = policy
+        self.views(reading)
+        self.assertEqual(self.ready()[0], "cannot")
+        policy["active_from_ms"] = NOW_MS - 1
+        self.views(reading)
+        self.assertEqual(self.ready(), ("ready", []))
+        policy["always_on"] = [DEVICE_A]
+        self.views(reading)
+        self.assertIn("berth say", self.ready()[1][0])
+        self.assertEqual(self.berth._lane_presence("alpha-fleet", reading), (None, None))
+
     def test_lane_probe_is_ready_when_every_sibling_acknowledges(self):
         self.views(view_with_a())
         self.status(peer_status())
