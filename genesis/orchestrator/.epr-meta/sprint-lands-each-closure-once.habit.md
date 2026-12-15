@@ -305,3 +305,5 @@ DELTA 2026-12-15 (F3b-exec-root). At a26bedf9 the inventory follows both CI harv
 DELTA 2026-12-15 (presence pilot) — Refreshed the two session hook registrations and Berth program in the bootstrap inventory after inspecting the new comparison hook and revision checks. All 14 bootstrap inventory tests passed.
 
 DELTA 2026-12-15 (station focus build inputs) — The orchestrator found eight paths through EPRFS missing live-session coverage, and the binary input test found five uncovered Rust sources. Added the crate to four manifests and the binary view. All 57 closure tests, both binary view tests and all 50 peer CLI tests passed on the merged checkout.
+
+DELTA 2026-12-15 (placement reader) — The purity test now reads live.rs. Subtracting that path alone reproduced all five prior gate read-set fingerprints. The updated byte-for-byte comparison passed.

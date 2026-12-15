@@ -658,12 +658,14 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // (the purity scan covers every module); with that one path removed each set hashes to its
   // previous pin, so nothing else moved. The envelope shed topic added one more the same way,
   // elohim/ark/core/src/shed.rs; with it removed each set hashes to the drift pin.
+  // 2026-12-15: placement's module boundary test embeds elohim/placement/core/src/live.rs.
+  // Removing just that path reproduced the previous digest for each of the five sets.
   const expected = new Map([
-    ['elohim-storage', 'a7fb1e35fe0b1c94d6da74525392be894e06b75e59f6f716b8bc2ba0aaeb4509'],
-    ['steward-node', 'f2efe846352cb5f535325df0c8950a78ac838882cb51d321f946581c6d92a9f0'],
-    ['elohim-ark', '3db3e21ae0df7663876d0bf5d371d2ba6d4eebdd3558eab5aeac6f8d58ab680b'],
-    ['cargo-bridge', '6bef70f959ada4f1281be146fc2e20e9cca226c1debcf2bb0e8d43ba89dc702f'],
-    ['jenkins-bridge', '148cfab1ba892c0843776571b86e142bf08f1cf74bf1c86dc5b42979763a3484'],
+    ['elohim-storage', '421012254a3c81a5c081c5922a6db8aa19841c35dbc0dbaae7b5540d1c0afd81'],
+    ['steward-node', '7e4c870facb242e53c75183384baa0649aa6ffc952af12eb0f070ff2386af571'],
+    ['elohim-ark', '9391ec9f8eebaacca2cfad5c23e7e0e3af6a0d3d3fc6ae60d6763dc1b7b5d9fd'],
+    ['cargo-bridge', 'fc0a0c31294d9e5b99f277802c16f3a055bc2c91bf7521d01384d251c02bac2b'],
+    ['jenkins-bridge', '627d655a69caea13fff13410e26549a60a03cc7e07b43d566a07a41e0d4be8f7'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
