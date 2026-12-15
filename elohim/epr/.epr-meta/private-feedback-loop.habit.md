@@ -79,3 +79,5 @@ DELTA 2026-12-15 (FB-4a, status unchanged) — Two isolated peer daemons exchang
 DELTA 2026-12-15 (capture recovery, status unchanged) — ThinkPad drained 256 gap notes and 15 delayed results with zero skips and zero on repeat. All 1,720 earlier observations survived. Three @feedback-recovery scenarios passed. Sibling recovery remains unverified.
 
 DELTA 2026-12-15 (Brit reliability candidates, status unchanged) — Three recovery scenarios passed. A mixed queue retained its foreign and unreadable entries after local drain and replay. Brit 3b1d9b369b separated two missing commands with zero gaps in an isolated checkout and matched Git on the combined merge listing. Installed and candidate pairs passed fixture qualification. Live two-device acceptance remains open.
+
+DELTA 2026-12-15 (status unchanged) — All 28 attestation tests passed with the release helper resolved before isolating HOME. Live sibling feedback remains unverified.

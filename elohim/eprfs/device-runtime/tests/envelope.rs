@@ -33,6 +33,40 @@ fn binding(home: &Path, id: &str) -> Envelope {
     }
 }
 #[test]
+fn same_namespace_owner_liveness_requires_process_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for name in ["self/ns", "sys/kernel/random", "7"] {
+        std::fs::create_dir_all(root.join(name)).unwrap();
+    }
+    std::fs::write(root.join("self/ns/pid"), "namespace").unwrap();
+    std::fs::write(root.join("sys/kernel/random/boot_id"), "boot").unwrap();
+    let record = binding(root, "resume");
+    let check = |dead, alive| {
+        assert_eq!(record.owner_dead(root), dead);
+        assert_eq!(record.owner_observably_alive(root), alive);
+    };
+    let stat = root.join("7/stat");
+    check(false, false);
+    std::fs::write(&stat, "7 (codex) Z").unwrap();
+    check(false, false);
+    for (state, start, dead) in [
+        ("S", "42", false),
+        ("T", "42", false),
+        ("Z", "42", true),
+        ("S", "43", true),
+    ] {
+        let mut fields = ["0"; 20];
+        fields[0] = state;
+        fields[19] = start;
+        std::fs::write(&stat, format!("7 (codex) {}", fields.join(" "))).unwrap();
+        check(dead, !dead);
+    }
+    std::fs::remove_dir_all(root.join("7")).unwrap();
+    check(true, false);
+}
+
+#[test]
 fn binding_is_idempotent_private_and_cannot_be_reused_or_traverse() {
     if !in_succession_fixture("binding_is_idempotent_private_and_cannot_be_reused_or_traverse") {
         return;
