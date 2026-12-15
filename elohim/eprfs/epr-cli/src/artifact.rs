@@ -186,6 +186,12 @@ pub fn run(args: &[String]) -> ArtifactResult<ExitCode> {
         args.get(if verb == Some("sysroot") { 2 } else { 1 }..)
             .unwrap_or_default(),
     )?;
+    let raw_lines = verb == Some("key") && options.print.as_deref() == Some("lines");
+    if raw_lines && options.json {
+        return Err(ArtifactError::InvalidArguments(
+            "--print lines cannot be combined with --json".into(),
+        ));
+    }
     let outcome = match verb {
         Some("sysroot") => sysroot_cli::run(sysroot_verb, &options),
         Some("describe") => describe::describe(&options),
@@ -214,7 +220,9 @@ pub fn run(args: &[String]) -> ArtifactResult<ExitCode> {
             | ArtifactError::SysrootScript { .. }),
         ) => {
             let reason = error.to_string();
-            if options.json {
+            if raw_lines {
+                eprintln!("{reason}");
+            } else if options.json {
                 println!("{}", serde_json::json!({ "gap": reason }));
             } else {
                 println!("{reason}");
