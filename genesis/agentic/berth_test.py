@@ -4568,6 +4568,17 @@ class StewardClaimTest(unittest.TestCase):
         self.assertIn("berth say", self.ready()[1][0])
         self.assertEqual(self.berth._lane_presence("alpha-fleet", reading), (None, None))
 
+    def test_required_silence_cannot_be_overridden_even_with_an_old_ack(self):
+        reading = view_with_a()
+        reading["device"] = "here"
+        reading["lanePresence"] = {"always_on": ["here", DEVICE_A], "active_from_ms": NOW_MS - 1}
+        self.views(reading)
+        self.status(peer_status(acked=50, age=9900))
+        verdict, lines = self.ready()
+        self.assertEqual(verdict, "cannot")
+        self.assertIn("required always-on", " ".join(lines))
+        self.assertNotIn("override", " ".join(lines))
+
     def test_lane_probe_is_ready_when_every_sibling_acknowledges(self):
         self.views(view_with_a())
         self.status(peer_status())

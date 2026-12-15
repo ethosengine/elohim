@@ -1908,10 +1908,9 @@ mod device {
             let head = table.devices.get(device)?;
             // A refused station record might be a withdrawal. Quarantine cannot
             // establish its class. Neither is a complete view of that origin.
-            let incomplete = table
-                .nacks
-                .get(device)
-                .is_some_and(|n| !n.unrelated.is_empty() || !n.quarantined.is_empty());
+            let incomplete = table.nacks.get(device).is_some_and(|n| {
+                !n.refused.is_empty() || !n.unrelated.is_empty() || !n.quarantined.is_empty()
+            });
             (!incomplete && table.channel.advertised.get(device) == Some(&head.seq)).then_some(head)
         }
 

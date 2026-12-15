@@ -3402,6 +3402,14 @@ fn fresh_station_suggestions_require_complete_current_heads_and_survive_reconnec
     };
     check(&table, false);
     table.channel.advertised.insert(did.clone(), 1);
+    table
+        .nacks
+        .entry(did.clone())
+        .or_default()
+        .refused
+        .insert("legacy-unclassified".to_string());
+    check(&table, false);
+    table.nacks.remove(&did);
     check(&table, true);
     table.channel.advertised.insert(did.clone(), 2);
     check(&table, false);

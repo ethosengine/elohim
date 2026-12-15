@@ -2954,7 +2954,7 @@ class Berth:
         delay_s = None  # ttl + max_skew_s + fence_margin_s: when an offline override takes effect
         if ttl_s is None:
             ttl_s = (self.class_spec(resource, DEFAULT_CLASS) or {}).get("default_ttl_s")
-        if isinstance(ttl_s, int):
+        if required is None and isinstance(ttl_s, int):
             delay_s = ttl_s + self.max_skew_s + self.fence_margin_s
 
         def rows(st):
@@ -2990,7 +2990,8 @@ class Berth:
 
         def pending():
             return [did for did in sorted(others)
-                    if not (type(acked[did]) is int and acked[did] >= own)]
+                    if not (type(acked[did]) is int and acked[did] >= own
+                            and (required is None or ages[did] <= self.freshness_s))]
 
         window_end = min(deadline, started + self.confirm_wait_s + 2)
         while pending() and self.now() + POLL_S <= window_end:
@@ -3026,9 +3027,13 @@ class Berth:
                 effective = (f"; a claim's offline override is effective {delay_s}s after it was last seen, "
                              f"in {max(0, delay_s - age)}s, unless it is seen again first")
             lines.append(f"{name}: {did} is silent ({when}, past freshness_s {self.freshness_s}s){effective}")
-        if len(silent) > 1:
+        if required is None and len(silent) > 1:
             lines.append(f"{name}: {len(silent)} siblings are silent; an override covers one, so the landing "
                          "is refused unless all but one return")
+        electorate = "every sibling" if required is None else "every required always-on peer"
+        if required is not None and silent:
+            lines.append(f"{name}: waiting for required always-on peers: " +
+                         ", ".join(did for did, _ in silent))
         for did, age in slow:
             got = acked[did]
             ack = f"it acknowledges {got}" if type(got) is int else "it has acknowledged none"
@@ -3037,11 +3042,11 @@ class Berth:
                         if delay_s is not None else "")
             lines.append(f"{name}: would not be confirmed now — {did} is exchanging (its last head was folded "
                          f"{age}s ago) but has not acknowledged this device's seq {own} ({ack}) within the "
-                         f"{probed_s}s probe{bound}. A claim needs every sibling's acknowledgement within "
+                         f"{probed_s}s probe{bound}. A claim needs {electorate}'s acknowledgement within "
                          f"confirm_wait_s {self.confirm_wait_s}s{override}.")
             lines.append(f"  cure: restart the peer daemon on {did} (`epr peer serve` there), or wait until "
                          "it acknowledges again")
-        if slow:
+        if slow or (required is not None and silent):
             return "cannot", lines
         return ("continue" if lines else "ready"), lines
 
