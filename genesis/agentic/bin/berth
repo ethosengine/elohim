@@ -2807,6 +2807,22 @@ class Berth:
         return next((lease for lease in self.live_leases(self.leases(), resource)
                      if self._same_holder(lease, session)), None)
 
+    @staticmethod
+    def _lane_presence(resource, view):
+        """The native lease reader verifies the policy against the admitted roster."""
+        if resource != "dev-integration" or "lanePresence" not in view:
+            return None, None
+        policy = view["lanePresence"]
+        if not isinstance(policy, dict) or type(policy.get("active_from_ms")) is not int:
+            return None, "dev-integration frozen pending signed peer agreement and lease drain"
+        required = policy.get("always_on")
+        if not isinstance(required, list) or not required or not all(isinstance(d, str) for d in required):
+            return None, "dev-integration role policy unreadable"
+        if view.get("device") not in required:
+            return None, ("sometimes-on device: ask an always-on peer via berth say to land the candidate "
+                          "through normal gates: " + ", ".join(required))
+        return set(required), None
+
     def _steward_precheck(self, resource, session, klass):
         """Before any steward lease is written: (steward, seen, renewing, refusal). A lease this session
         already holds is still read and settled after its renew; an unreadable view preserves the old
@@ -2832,6 +2848,9 @@ class Berth:
             return True, None, False, reason
         if standing != "device":
             return True, None, False, f"the steward lease view names no standing (`{standing}`)"
+        _, refusal = self._lane_presence(resource, view)
+        if refusal:
+            return True, None, False, refusal
         verdict = view.get(resource)
         if isinstance(verdict, dict) and verdict.get("verdict") == "held_by":
             reason = steward_reason(verdict, self._view_now(view))
@@ -2911,6 +2930,9 @@ class Berth:
         if standing != "device":
             why = view.get("why") or f"standing `{standing}`"
             return "continue", [f"{name}: lane not judged — {why}"]
+        required, refusal = self._lane_presence(resource, view)
+        if refusal:
+            return "cannot", [f"{name}: {refusal}"]
         lines = []
         verdict = view.get(resource)
         if isinstance(verdict, dict) and verdict.get("verdict") in ("held_by", "refused_by"):
@@ -2920,6 +2942,8 @@ class Berth:
             lines.append(f"{name}: this device's peer daemon is down — run: epr peer serve (no sibling can "
                          "acknowledge a claim this device never announces)")
         others = view.get("others") if isinstance(view.get("others"), dict) else {}
+        if required is not None:
+            others = {did: others.get(did) for did in required if did != view.get("device")}
         if not others:
             return ("continue" if lines else "ready"), lines
         status = self._read_peer_status(timeout=left())
@@ -2930,7 +2954,7 @@ class Berth:
         delay_s = None  # ttl + max_skew_s + fence_margin_s: when an offline override takes effect
         if ttl_s is None:
             ttl_s = (self.class_spec(resource, DEFAULT_CLASS) or {}).get("default_ttl_s")
-        if isinstance(ttl_s, int):
+        if required is None and isinstance(ttl_s, int):
             delay_s = ttl_s + self.max_skew_s + self.fence_margin_s
 
         def rows(st):
@@ -2966,7 +2990,8 @@ class Berth:
 
         def pending():
             return [did for did in sorted(others)
-                    if not (type(acked[did]) is int and acked[did] >= own)]
+                    if not (type(acked[did]) is int and acked[did] >= own
+                            and (required is None or ages[did] <= self.freshness_s))]
 
         window_end = min(deadline, started + self.confirm_wait_s + 2)
         while pending() and self.now() + POLL_S <= window_end:
@@ -3002,9 +3027,13 @@ class Berth:
                 effective = (f"; a claim's offline override is effective {delay_s}s after it was last seen, "
                              f"in {max(0, delay_s - age)}s, unless it is seen again first")
             lines.append(f"{name}: {did} is silent ({when}, past freshness_s {self.freshness_s}s){effective}")
-        if len(silent) > 1:
+        if required is None and len(silent) > 1:
             lines.append(f"{name}: {len(silent)} siblings are silent; an override covers one, so the landing "
                          "is refused unless all but one return")
+        electorate = "every sibling" if required is None else "every required always-on peer"
+        if required is not None and silent:
+            lines.append(f"{name}: waiting for required always-on peers: " +
+                         ", ".join(did for did, _ in silent))
         for did, age in slow:
             got = acked[did]
             ack = f"it acknowledges {got}" if type(got) is int else "it has acknowledged none"
@@ -3013,11 +3042,11 @@ class Berth:
                         if delay_s is not None else "")
             lines.append(f"{name}: would not be confirmed now — {did} is exchanging (its last head was folded "
                          f"{age}s ago) but has not acknowledged this device's seq {own} ({ack}) within the "
-                         f"{probed_s}s probe{bound}. A claim needs every sibling's acknowledgement within "
+                         f"{probed_s}s probe{bound}. A claim needs {electorate}'s acknowledgement within "
                          f"confirm_wait_s {self.confirm_wait_s}s{override}.")
             lines.append(f"  cure: restart the peer daemon on {did} (`epr peer serve` there), or wait until "
                          "it acknowledges again")
-        if slow:
+        if slow or (required is not None and silent):
             return "cannot", lines
         return ("continue" if lines else "ready"), lines
 
@@ -3102,7 +3131,8 @@ class Berth:
                 self._mark_effective(resource, session, False)
             reason = steward_reason(verdict, self._view_now(view), fence_after_s)
             override_row = self._override_row(resource, session, lease.get("claimed_at"))
-            if offline_ok and not verdict.get("fenced") and not override_row:
+            if (offline_ok and not verdict.get("fenced") and not override_row
+                    and not (resource == "dev-integration" and "lanePresence" in view)):
                 override_written = self.record(
                     "override", resource=resource, session=session, holder=session,
                     claimed_at=lease.get("claimed_at"), overrode=verdict.get("device"),

@@ -5,6 +5,15 @@
         "hooks": [
           {
             "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/work-presence.py\"; command -v python3 >/dev/null 2>&1 && [ -f \"$f\" ] && python3 \"$f\" claude || exit 0",
+            "timeout": 9
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/load-project-context.py\"",
             "timeout": 8
           },

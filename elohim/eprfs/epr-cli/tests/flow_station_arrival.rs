@@ -383,6 +383,8 @@ fn reading(
         device: SIBLING.into(),
         lines: vec![line.into()],
         claimed,
+        complete_claim: false,
+        provider: None,
         bound: true,
         store: "bafy-sibling-store".into(),
     }
@@ -478,4 +480,27 @@ fn a_stale_crossed_claim_after_a_local_fulfilment_leaves_the_count_and_next() {
         "{text}"
     );
     assert!(text.contains("also claimed on "), "{text}");
+}
+
+#[test]
+fn presence_is_local_read_only_and_scoped_to_the_requested_station() {
+    let fx = Fixture::new();
+    fx.claim("in-flight/A");
+    let log = fx.root.join(".eprfs/status/flows.jsonl");
+    let before = std::fs::read(&log).unwrap();
+    let snapshot = fx.ok(&["flow", "stations", "--presence", "--json"]);
+    assert_eq!(snapshot["version"], "station-presence@1");
+    assert_eq!(snapshot["localClaims"][0]["address"], "in-flight/A");
+    assert_eq!(snapshot["localClaims"][0]["session"], SESSION);
+    assert_eq!(snapshot["peers"], serde_json::json!([]));
+    let other = fx.ok(&[
+        "flow",
+        "stations",
+        "--presence",
+        "--on",
+        "in-flight/B",
+        "--json",
+    ]);
+    assert_eq!(other["localClaims"], serde_json::json!([]));
+    assert_eq!(std::fs::read(log).unwrap(), before);
 }

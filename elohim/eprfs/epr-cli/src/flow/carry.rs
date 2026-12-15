@@ -1866,7 +1866,7 @@ mod device {
         pub(crate) root: PathBuf,
         pub(crate) me: Option<String>,
         admission: Option<Admission>,
-        heads: Option<HeadTable>,
+        pub(crate) heads: Option<HeadTable>,
         pub(crate) freshness_s: Option<u64>,
         pub(crate) max_skew_s: Option<u64>,
     }
@@ -1900,6 +1900,18 @@ mod device {
             self.admission
                 .as_ref()
                 .is_some_and(|admission| admission.admits_device(device))
+        }
+
+        /// Latest authenticated announcement and its local fold, from one table snapshot.
+        pub(crate) fn station_head(&self, device: &str) -> Option<&eprfs_peer::DeviceHead> {
+            let table = self.heads.as_ref()?;
+            let head = table.devices.get(device)?;
+            // A refused station record might be a withdrawal. Quarantine cannot
+            // establish its class. Neither is a complete view of that origin.
+            let incomplete = table.nacks.get(device).is_some_and(|n| {
+                !n.refused.is_empty() || !n.unrelated.is_empty() || !n.quarantined.is_empty()
+            });
+            (!incomplete && table.channel.advertised.get(device) == Some(&head.seq)).then_some(head)
         }
 
         /// When this device last folded a head from `device`, unix ms on this clock.

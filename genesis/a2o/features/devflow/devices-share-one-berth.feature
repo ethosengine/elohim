@@ -37,6 +37,8 @@ Feature: Devices share one berth — a shared resource is held once across all o
 
   The berth and its resources
 
+  - A STATION is a shared work item. A fresh station claim removes it from suggestions.
+    Other agents can still claim it and edit the same files. Only a resource lease is exclusive.
   - The BERTH is the per-workspace tool that decides which session may use a resource. A session
     MOORS (registers itself) with the berth, then CLAIMS a resource. A granted claim is a LEASE: a
     record of who holds the resource, from which device and session, and since when. Each lease
@@ -67,7 +69,7 @@ Feature: Devices share one berth — a shared resource is held once across all o
   How the two devices stay in step
 
   - Each device keeps a CHANNEL: the subset of its berth's records that it may share (moorings,
-    claims, releases, overrides, notes), and nothing else.
+    claims, releases, overrides, notes) and other permitted records, including station records.
   - Each device runs a PEER DAEMON. It announces the device's channel as a signed HEAD, with a
     sequence number that only ever grows, after every change and at least every 30 seconds. It serves
     the records a head covers to admitted devices of the same person and to no one else. And it FOLDS
@@ -92,14 +94,21 @@ Feature: Devices share one berth — a shared resource is held once across all o
   Claims on a shared resource
 
   - A claim on a steward-scoped resource first writes a PENDING lease, which the device's next head
-    carries to the other device. The claim then waits up to 10 seconds for every other admitted
-    device to acknowledge that head. It becomes EFFECTIVE, and the command exits 0, when both of
-    these hold:
-      (a) every other admitted device has acknowledged it, and
-      (b) no live lease of another holder overlaps it (a pending lease counts as live), or the
+    carries to the other device. By default every other admitted device is required. The signed
+    policy under "Device roles constrain landing, never editing" changes the required set only
+    for dev-integration. An acknowledgement proves the peer processed a head. A peer can still
+    refuse individual records. A CID is the content identifier of one such record. For a claim
+    the peer view reports refused_by on an explicit refusal of that CID, or unconfirmed when
+    incomplete coverage could hide one. It checks the public list, then a separate authenticated
+    summary of all lease-related and unclassified refusals if the full list exceeded 64 entries.
+    A missing summary on overflow leaves coverage incomplete.
+    A claim becomes EFFECTIVE, and the command exits 0, when all three conditions hold:
+      (a) every required device has acknowledged it within 10 seconds,
+      (b) no responding peer has refused the claim or supplied incomplete lease coverage, and
+      (c) no live lease of another holder overlaps it (a pending lease counts as live), or the
           tie-break below gives this claim precedence.
     Otherwise the berth REFUSES: it exits with code 3,
-    releases the pending lease, and prints one reason line in one of two forms:
+    releases the pending lease, and prints a reason. Common examples include
       held by <device>/<session> since <time>
       unconfirmed: <device> last seen <age> ago
     A claim that already sees a folded lease of another holder that OVERLAPS it (same resource, both
@@ -114,8 +123,10 @@ Feature: Devices share one berth — a shared resource is held once across all o
     TIE-BREAK settles them the same way on both devices: the earlier claim time wins; on equal times,
     the device whose signing key sorts lower wins. Each claim carries the claim time its own device
     stamped on it, and both devices compare those same recorded values, never their own clocks.
-  - A session may override a refusal that reads "unconfirmed" with "--offline-ok"; it never overrides
-    a "held by" refusal. The claim still waits its 10 seconds first, then writes the OVERRIDE record:
+  - Under the original policy "--offline-ok" can override an unconfirmed claim caused by silence.
+    It cannot override a holder, an explicit refusal or incomplete refusal coverage. Even if a
+    hook records an override attempt, incomplete coverage keeps the claim unconfirmed and the push
+    cannot land. For silence the claim waits its 10 seconds first, then writes the OVERRIDE record:
     the named record that the silent device's absence was deliberately overridden, shown in "berth
     status" with the overriding device and session. The override takes effect once the silent
     device's last head is older than the lease time plus two margins: the CLOCK MARGIN (30 seconds,
@@ -150,7 +161,7 @@ Feature: Devices share one berth — a shared resource is held once across all o
     reuses them. A session that watches a build or a deploy through to the end takes its own explicit
     claim on that resource for as long as it watches. A landing with no build tag may go ahead while
     a deploy is being watched, because it starts no build and reaches no fleet; a build or deploy that
-    no session watches is not protected at all. The hook always claims with "--offline-ok": when
+    no session watches is not protected at all. Under the original policy the hook claims with "--offline-ok": when
     the other device is silent it writes the override, waits until the override takes effect (at most
     the lease time plus the clock and fence margins, 660 seconds) and then lands. That covers exactly
     one silent device; with two, the push is refused.
@@ -158,8 +169,9 @@ Feature: Devices share one berth — a shared resource is held once across all o
   Tags
 
   - The tag "act:host" means the scenario runs on a workspace host, not on a household mesh or the
-    fleet. All scenarios but the last run both devices inside one container, each with its own berth,
-    own key and own peer daemon. The last, tagged "requires:shem", runs them in two real workspaces,
+    fleet. The implemented scenarios under "Two devices inside one container" give each device
+    its own berth, key and peer daemon. The rule "Two real workspaces", tagged "requires:shem",
+    runs them in two real workspaces,
     which needs both machines, the first ("ethosengine") and the second ("shem"); without the
     second that scenario is held, not failed.
     Each workspace runs its own half, holder on A and contender on B, with the same run name.
@@ -179,6 +191,21 @@ Feature: Devices share one berth — a shared resource is held once across all o
       And session "claude-1" is moored on device A and session "codex-1" is moored on device B
       And the link between the two devices is up, and each device has folded the other's current head
 
+    @work-presence @concern:agents-arrive-briefed
+    Scenario: A contribution offer reaches a peer without claiming the landing lane
+      When the agent on A offers to help with dev-integration
+      Then B sees the offer from A and the lane remains free
+      When the same agent withdraws that offer on A
+      Then B sees the offer disappear without a release
+
+    @work-presence @station-roundtrip @concern:agents-arrive-briefed
+    Scenario: Agents see each other's station claims and can still contribute independently
+      Given both devices declare the same station "work/A"
+      When "claude-1" on A claims the station "work/A"
+      Then B leaves "work/A" out of suggestions because A has claimed it
+      When "codex-1" on B also claims "work/A" and edits its own checkout
+      Then A sees both contributors to "work/A" without adopting the edit
+
     Scenario: A claim on a shared resource held by the other device is refused naming who holds it
       Given session "claude-1" on device A holds the steward-scoped resource "dev-integration"
       And device B has folded the head from device A that carries that lease
@@ -192,6 +219,7 @@ Feature: Devices share one berth — a shared resource is held once across all o
       And session "codex-1" on device B claims "dev-integration" again
       Then the claim waits until device A's head acknowledges it, within 10 seconds, and exits 0
 
+    @berth-push
     Scenario Outline: A push that would land, build or deploy is stopped while the other device holds what it needs
       Given session "claude-1" on device A holds the steward-scoped resource <resource> because <held_because>
       And device B has folded the head from device A that carries that lease
@@ -245,6 +273,7 @@ Feature: Devices share one berth — a shared resource is held once across all o
         | "12:00:00.700" | "12:00:00.200" | "device B" |
         | "12:00:00.200" | "12:00:00.200" | "device A" |
 
+    @berth-push
     Scenario: A retired device stops counting without restarting the device that stays
       Given device B is an old workspace whose work matthew has moved to device A, and it is still running
       And session "codex-1" on device B still holds "alpha-fleet", left over from a deploy it was watching
@@ -274,3 +303,52 @@ Feature: Devices share one berth — a shared resource is held once across all o
       And the berth status each half captured while the other's lease was held lists the other's moorings and leases, read from its own fold
       And any relay on the path between the two peer daemons saw only encrypted traffic, inferred from the daemon's iroh QUIC guarantee and recorded with the declared relay URL in the receipt
       And this workspace's receipt records that every head and acknowledgement from the other device arrived through the peer daemon's link, and lists only the peer link as a coordination channel
+
+  Rule: An incomplete list cannot hide a refusal of a landing
+    # Shem saw 372 refusals, with only 64 CIDs listed, after 355 station records crossed.
+    @wip
+    Scenario Outline: A station backfill exceeds the public refusal list
+      Given only devices A and B are admitted and no other lease overlaps my dev-integration claim on A
+      And A has folded a fresh head from B acknowledging the head that carried my claim within 10 seconds
+      And B refused 355 unrelated station records, filling its public list of 64 identifiers
+      When B's signed head supplies the following separate coverage of additional lease or unknown refusals: <coverage>
+      Then A reports my claim as <result>
+
+      Examples:
+        | coverage                              | result      |
+        | complete with no lease refusals       | effective   |
+        | complete with my claim refused        | refused_by  |
+        | missing on an older peer              | unconfirmed |
+        | incomplete with 65 unclassified CIDs  | unconfirmed |
+
+  Rule: Device roles constrain landing, never editing
+    The first role policy changes only dev-integration. Every admitted device must first
+    sign the same list of members and always-on devices. Each freezes new claims and renewals
+    before signing. Activation waits for old leases and the clock and fence margins to expire.
+    After activation only always-on devices may land. Each needs acknowledgements from all
+    other always-on devices. A sometimes-on laptop owes no acknowledgement. If it responds,
+    an explicit refusal or incomplete refusal coverage still blocks settlement. No offline
+    override is available under this policy.
+
+    @wip
+    Scenario: A laptop asks an always-on peer to land its candidate
+      Given the only members are always-on devices A and B and sometimes-on laptop C
+      And all three have activated the same signed policy and the lane is free
+      When C publishes its candidate to a self/ branch on the shared forge
+      And C sends its candidate ref and base to A through the berth inbox and disconnects
+      And A fetches the candidate, reconciles it with dev and passes the normal gates
+      And A claims dev-integration and folds B's fresh acknowledgement within 10 seconds
+      And neither peer has reported a refusal and the lease evidence is complete
+      Then A's lease is effective without C's acknowledgement
+      And B sees A holding the lane and cannot obtain an overlapping lease
+      When A completes its fast-forward push and releases the lane
+      Then the forge's dev branch contains the reconciled candidate
+
+    @wip
+    Scenario: Restart does not erase a pending role change
+      Given the roster requires signatures from A, B and C
+      And A and B have frozen dev-integration and A holds both signatures naming A and B as always-on
+      When A restarts before receiving C's agreement
+      Then A refuses a direct landing and a renewal even with an offline override
+      When A receives C's verified signature naming only A as always-on and the drain interval has elapsed
+      Then A still reports the lane frozen and cannot start a new lease

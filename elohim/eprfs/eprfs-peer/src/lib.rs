@@ -133,8 +133,9 @@ pub use head_table::{
 pub use iroh::{NodeAddr, NodeId};
 pub use key::PeerKey;
 pub use lease_view::{
-    lease_events, other_devices, steward_lease_view, FoldCoverageState, LeaseEvent, LeaseKind,
-    LeaseStore, LeaseVerdict, LeaseWait, OtherDevice, Resource, BERTH_EVENTS_MEASURE,
+    lease_events, lease_view_with_presence, other_devices, steward_lease_view, FoldCoverageState,
+    LanePresence, LeaseEvent, LeaseKind, LeaseStore, LeaseVerdict, LeaseWait, OtherDevice,
+    Resource, BERTH_EVENTS_MEASURE,
 };
 pub use local_blob::{
     put_local_blob, put_local_blob_with, read_local_blob, stream_local_blob,

@@ -337,6 +337,154 @@ fn a_renew_in_flight_rides_on_the_last_acknowledged_one() {
 }
 
 #[test]
+fn two_integrators_racing_while_the_laptop_is_offline_have_one_winner() {
+    let mut h = household();
+    let laptop = device("ThinkPad", 3);
+    let (_dir, key) = peer_key();
+    h.rows
+        .extend([binding(&h.a, &laptop), endpoint_row(&h.a, &laptop, &key)]);
+    h.verify = verifier(&[&h.a, &h.b, &laptop]);
+    let admission = h.admission();
+    assert_eq!(admission.devices().len(), 3);
+    let roles = eprfs_peer::LanePresence {
+        always_on: [h.a.did.clone(), h.b.did.clone()].into_iter().collect(),
+        active_from_ms: Some(ms(T0) - 1),
+    };
+    let side = |me: &str, other: &str, mine: &str, theirs: &str, ack| {
+        let s = store(vec![
+            own(claim_ttl(mine, T0, 600)),
+            from(other, claim_ttl(theirs, T0, 600)),
+        ]);
+        let heads = table(me, &[(4, 1)], &s, &[(other, ack, ms(T0) + 11_000)]);
+        eprfs_peer::lease_view_with_presence(
+            me,
+            &s,
+            &heads,
+            &admission,
+            ms(T0) + 12_000,
+            SETTLEMENT,
+            Some(&roles),
+        )
+        .unwrap()
+        .remove(RESOURCE)
+    };
+    assert!(matches!(
+        side(&h.a.did, &h.b.did, "a", "b", 0),
+        Some(LeaseVerdict::Unconfirmed { .. })
+    ));
+    assert_eq!(side(&h.a.did, &h.b.did, "a", "b", 4), Some(effective("a")));
+    assert_eq!(
+        side(&h.b.did, &h.a.did, "b", "a", 4),
+        Some(held(&h.a.did, "a", T0, false))
+    );
+}
+
+#[test]
+fn only_required_peers_must_acknowledge_the_lane() {
+    let h = household();
+    let s = store(vec![own(claim_ttl("a", T0, 600))]);
+    let mut heads = table(&h.a.did, &[(3, 1)], &s, &[]);
+    let judge = |heads: &HeadTable, roles| {
+        eprfs_peer::lease_view_with_presence(
+            &h.a.did,
+            &s,
+            heads,
+            &h.admission(),
+            ms(T0) + 11_000,
+            SETTLEMENT,
+            Some(&roles),
+        )
+        .unwrap()
+        .remove(RESOURCE)
+    };
+    let mut roles = eprfs_peer::LanePresence {
+        always_on: [h.a.did.clone()].into_iter().collect(),
+        active_from_ms: None,
+    };
+    assert!(matches!(
+        judge(&heads, roles.clone()),
+        Some(LeaseVerdict::Unconfirmed { .. })
+    ));
+    roles.active_from_ms = Some(ms(T0) - 1);
+    assert_eq!(judge(&heads, roles.clone()), Some(effective("a")));
+    roles.always_on.insert(h.b.did.clone());
+    assert!(matches!(
+        judge(&heads, roles.clone()),
+        Some(LeaseVerdict::Unconfirmed { .. })
+    ));
+    roles.always_on.remove(&h.a.did);
+    assert!(matches!(
+        judge(&heads, roles.clone()),
+        Some(LeaseVerdict::Unconfirmed { fenced: true, .. })
+    ));
+    heads = table(&h.a.did, &[(3, 1)], &s, &[(&h.b.did, 3, ms(T0) + 500)]);
+    roles.always_on = [h.a.did.clone()].into_iter().collect();
+    let nack = &mut heads.devices.get_mut(&h.b.did).expect("head").nack;
+    nack.refused_total = 1;
+    nack.refused.push(s.events[0].to_string());
+    assert!(matches!(
+        judge(&heads, roles),
+        Some(LeaseVerdict::RefusedBy { .. })
+    ));
+}
+
+#[test]
+fn unrelated_overflow_never_masks_a_lease_refusal() {
+    let h = household();
+    let s = store(vec![own(claim("claude-1", T0))]);
+    let mut heads = table(&h.a.did, &[(3, 1)], &s, &[(&h.b.did, 3, ms(T0) + 500)]);
+    let mut channel = Channel::new(h.b.did.clone(), HeadTable::default());
+    let station_cids: Vec<_> = (0..355)
+        .map(|i| atom_cid(&claim(&format!("station-{i}"), T0)).expect("valid cid"))
+        .collect();
+    let refused: Vec<_> = station_cids
+        .iter()
+        .map(|cid| eprfs_peer::RefusedCrossing {
+            validated_station: true,
+            cid: *cid,
+            measure: "station-record@1".into(),
+            kind: "claim".into(),
+        })
+        .collect();
+    assert!(channel.nack("rules", &h.a.did, &station_cids, &refused, [], ms(T0)));
+    let mut state = channel.table().nacks[&h.a.did].clone();
+    assert_eq!(state.leaf().refused_total, 355);
+    assert_eq!(state.leaf().lease_v1.as_ref().expect("scoped").total, 0);
+    let mut judge = |leaf| {
+        heads.devices.get_mut(&h.b.did).expect("B head").nack = leaf;
+        verdict(&h.a.did, &s, &heads, &h.admission(), ms(T0) + 1000)
+    };
+    let mut legacy = serde_json::to_value(state.leaf()).unwrap();
+    legacy.as_object_mut().unwrap().remove("lease_v1");
+    assert!(matches!(
+        judge(serde_json::from_value(legacy).unwrap()),
+        Some(LeaseVerdict::Unconfirmed { .. })
+    ));
+    assert!(matches!(
+        judge(state.leaf()),
+        Some(LeaseVerdict::Effective { .. })
+    ));
+    let mut malformed = state.leaf();
+    malformed.lease_v1.as_mut().expect("scoped").total = 1;
+    assert!(matches!(
+        judge(malformed),
+        Some(LeaseVerdict::Unconfirmed { .. })
+    ));
+    state.refused.insert(s.events[0].to_string());
+    assert!(matches!(
+        judge(state.leaf()),
+        Some(LeaseVerdict::RefusedBy { .. })
+    ));
+    for i in 0..65 {
+        state.refused.insert(format!("a-unknown-{i}"));
+    }
+    assert!(matches!(
+        judge(state.leaf()),
+        Some(LeaseVerdict::Unconfirmed { .. })
+    ));
+}
+
+#[test]
 fn a_nacked_claim_is_refused_and_an_overflowed_nack_is_unconfirmed() {
     let h = household();
     let s = store(vec![own(claim("claude-1", T0))]);
@@ -345,6 +493,7 @@ fn a_nacked_claim_is_refused_and_an_overflowed_nack_is_unconfirmed() {
     heads.devices.get_mut(&h.b.did).expect("B head").nack = NackLeaf {
         refused: vec![],
         quarantined: vec![claim_cid],
+        lease_v1: None,
         refused_total: 1,
     };
     assert_eq!(
@@ -358,6 +507,7 @@ fn a_nacked_claim_is_refused_and_an_overflowed_nack_is_unconfirmed() {
     heads.devices.get_mut(&h.b.did).expect("B head").nack = NackLeaf {
         refused: vec![],
         quarantined: vec![],
+        lease_v1: None,
         refused_total: 65,
     };
     assert!(matches!(
@@ -494,6 +644,7 @@ fn a_nack_inside_a_heard_but_unfolded_head_applies_only_after_the_fold() {
         NackLeaf {
             refused: vec![claim_cid],
             quarantined: vec![],
+            lease_v1: None,
             refused_total: 1,
         },
         ms(T0) + 1100,

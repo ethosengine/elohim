@@ -617,7 +617,12 @@ if [ -n "$BERTH_TARGETS" ]; then
       fi
     fi
   fi
-  [ -n "$PUSH_IS_HANDOVER" ] || berth_lane_probe
+  if [ -z "$PUSH_IS_HANDOVER" ]; then
+    # This brief is advisory. Only the existing lane claim decides settlement.
+    timeout 8 "$BERTH_EPR" flow presence --brief --root "${CHANNEL_ROOT:-$HOOK_WORK_TREE}" 2>/dev/null ||
+      echo "[pre-push] work brief unavailable. Continue with the lane probe."
+    berth_lane_probe
+  fi
   # The orchestrator's own tag grammar (genesis/orchestrator/commit-tag-parser.mjs): [build:a,b-c].
   if grep -qiE '\[build:([a-z,-]*,)?(edge|all)(,[a-z,-]*)?\]' <<<"$BERTH_MESSAGES"; then
     BERTH_WATCHED="$BERTH_WATCHED alpha-fleet"

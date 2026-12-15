@@ -4593,3 +4593,9 @@ Cause, read in the code: `classifyFencePath` in `genesis/orchestrator/gate-fence
 What this blocks: station `sprint-lands-each-closure-once/F4-ask-unattended`. If the fence were enforced with today's default, a carry of almost any documentation change would be refused. Failing closed on an unknown path may be the intended floor for code; whether an unread, undeclared document belongs in that class is the open question, and it is a design decision for whoever takes the row, not a ruling made here.
 
 No enforcement change is made by this row.
+
+## Row 264 — unrelated station refusals can prevent every steward lease from confirming (OPEN, devices-share-one-berth, 2026-12-14)
+
+After shem backfilled 355 station records, the Thinkpad reported 372 refusals and listed only 64. Of those, 63 were station records. The lease reader could not exclude a hidden refusal of the claim and returned unconfirmed in 3 to 5 seconds, before the 10-second timeout. The leaf later fell to 13 and d6b2091d landed. The 27-second observation was an idle reannouncement. Row 254 addresses absent acknowledgements and cannot establish what a truncated list omitted.
+
+Evidence from session 29e6dc65 in the device-local lane-claim-trace-29e6dc65.md, checked against eprfs-peer/src/head_table.rs and lease_view.rs. Reproduce with more than 64 unrelated refusals, then add a hidden lease refusal. The first case should permit confirmation given complete lease evidence, the second must refuse. See the December 14 peer presence draft for mixed versions and unclassified events.

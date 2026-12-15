@@ -195,6 +195,7 @@ async fn nack_leaves_are_additive_and_move_only_with_the_set() {
     let nack = NackLeaf {
         refused: vec!["bafy-refused".into()],
         quarantined: vec!["bafy-quarantined".into()],
+        lease_v1: None,
         refused_total: 2,
     };
     let nacks = BTreeMap::from([(device.to_string(), nack.clone())]);

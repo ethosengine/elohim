@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: devices-share-one-berth
-version: 1
+version: 3
 ---
 
 - **T0** — the devices-share-one-berth story and habit, born red
@@ -174,3 +174,11 @@ version: 1
 - **GS-7** — a test runs peer daemons under two different chain roots in one container, each admitting only its own devices
 
   Verify: two daemons under two chain roots run in one container, each folds its own siblings' heads and neither admits a device of the other root.
+
+- **Refusal-coverage** — A complete lease refusal summary distinguishes unrelated overflow from a hidden lease refusal
+
+  Verify: New and legacy peers, unknown events, explicit refusals and overflow under @concern:devices-share-one-berth
+
+- **Lane-presence** — Only always-on devices land directly and sometimes-on silence leaves dev-integration available
+
+  Verify: Show stable role activation, late replies, two claimants, a restart and a normal gated handoff under @concern:devices-share-one-berth

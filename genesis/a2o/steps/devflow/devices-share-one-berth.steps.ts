@@ -23,7 +23,7 @@
  * command (a stale binary once passed a smoke by luck).
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -38,6 +38,7 @@ import {
   type Device,
   env,
   epr,
+  eprJson,
   type Fixture,
   foldedCurrentHead,
   git,
@@ -66,6 +67,15 @@ import {
   waitFor,
 } from './devices-share-one-berth.fixture.js';
 import { holdWithoutEpr } from './epr-binary.js';
+import { seedGateClosure } from './gate-closure.seed.js';
+
+const seeds = new WeakMap<object, (root: string) => void>();
+Before({ tags: '@berth-push' }, function () {
+  seeds.set(this, root => {
+    seedGateClosure(root, { reuse: [] });
+    symlinkSync(join(repository, 'node_modules'), join(root, '../node_modules'));
+  });
+});
 
 const LOCAL_TAG = `${TAG} and not @requires:shem`;
 
@@ -106,6 +116,11 @@ Before({ tags: LOCAL_TAG }, function (scenario) {
 After({ tags: LOCAL_TAG }, async function () {
   const f = fixtures.get(this);
   if (!f) return;
+  const push = retiredPushes.get(this);
+  if (push?.child.pid && push.child.exitCode === null && push.child.signalCode === null) {
+    process.kill(-push.child.pid, 'SIGTERM');
+    await push.outcome;
+  }
   await Promise.all(Object.values(f.pending).map(p => p?.outcome));
   await Promise.all(Object.values(f.devices).map(d => stopDaemon(d)));
   // DEVICES_SHARE_ONE_BERTH_KEEP=1 keeps the fixture (logs, stores; keys stay 0600 and unprinted).
@@ -118,7 +133,7 @@ Given(
   { timeout: 120_000 },
   async function (person: string, first: string, second: string) {
     assert.deepEqual([person, first, second], [HANDLE, 'A', 'B']);
-    fixtures.set(this, await household());
+    fixtures.set(this, await household({ seed: seeds.get(this) }));
   }
 );
 
@@ -927,10 +942,18 @@ Then(
     child.stderr?.on('data', chunk => (text += String(chunk)));
     retiredPushes.set(this, { child, outcome, out: () => text, before, overridesBefore });
     const refusal = new RegExp(
-      String.raw`^${DEV}: REFUSED — unconfirmed: ${A.did}\b.* — override on the record$`,
+      String.raw`^${DEV}: REFUSED — unconfirmed: ${A.did}\b.*(?:\n  waiting: .*)? — override on the record$`,
       'm'
     );
-    await waitFor("the landing's refusal line", 90_000, () => refusal.test(text));
+    await waitFor(
+      "the landing's refusal line",
+      90_000,
+      () =>
+        refusal.test(text) ||
+        text.includes('Phase L: override on the record') ||
+        child.exitCode !== null
+    );
+    assert.match(text, refusal);
     // The refusal came at the landing: every check before it had already passed.
     assert.ok(text.indexOf("[pre-push] All changes are .ci-ignore'd") < text.search(refusal), text);
   }
@@ -997,7 +1020,7 @@ Then(
     // Held only for the landing: the agent releases once the transfer is read back.
     // The agent releases, unmoors, then writes its one settle line: wait for the line itself.
     const landed = new RegExp(
-      String.raw`settle ${sha} landed dev=${sha.slice(0, 12)} held=\d+s released=ok$`,
+      String.raw`settle ${sha} landed dev=${sha.slice(0, 12)} tool=git held=\d+s released=ok$`,
       'm'
     );
     const settleLog = join(A.repo, '.git/landing/settle.log');
@@ -1013,5 +1036,143 @@ Then(
     assert.equal(A.daemonStarts, 1);
     assert.ok(A.daemon?.exitCode === null);
     assert.ok(holds(A, 'alpha-fleet', 'claude-1'));
+  }
+);
+
+const offers = new WeakMap<object, string>();
+
+function receivesOffer(f: Fixture, cid: string): boolean {
+  const rows = eprJson(f.devices.B, ['flow', 'presence', '--on', 'lane:dev-integration', '--json'])
+    .rows as { device: string; relation: string; evidence: string }[];
+  return rows.some(
+    row => row.device === f.devices.A.did && row.relation === 'intends' && row.evidence === cid
+  );
+}
+
+When('the agent on A offers to help with dev-integration', function () {
+  const { A } = state(this).devices;
+  A.extraEnv = {
+    ...A.extraEnv,
+    ELOHIM_SESSION_ID: 'claude-1',
+    ELOHIM_SESSION_OWNER_PID: String(process.pid),
+  };
+  const offer = eprJson(A, [
+    'flow',
+    'presence',
+    '--intend',
+    'lane:dev-integration',
+    '--session',
+    'claude-1',
+    '--json',
+  ]);
+  assert.equal(typeof offer.cid, 'string');
+  offers.set(this, String(offer.cid));
+});
+
+Then('B sees the offer from A and the lane remains free', { timeout: 120_000 }, async function () {
+  const f = state(this);
+  const cid = offers.get(this);
+  assert.ok(cid);
+  await waitFor('signed offer from A', 90_000, () => receivesOffer(f, cid));
+  assert.equal(holds(f.devices.A, DEV, 'claude-1'), false);
+  assert.equal(verdict(f.devices.B, DEV), undefined);
+});
+
+When('the same agent withdraws that offer on A', function () {
+  const cid = offers.get(this);
+  assert.ok(cid);
+  must(
+    epr(state(this).devices.A, ['flow', 'presence', '--withdraw', cid, '--session', 'claude-1']),
+    'withdraw offer'
+  );
+});
+
+Then('B sees the offer disappear without a release', { timeout: 120_000 }, async function () {
+  const f = state(this);
+  const cid = offers.get(this);
+  assert.ok(cid);
+  await waitFor('withdrawal from A', 90_000, () => !receivesOffer(f, cid));
+  assert.equal(verdict(f.devices.B, DEV), undefined);
+});
+
+Before({ tags: '@station-roundtrip' }, function () {
+  seeds.set(this, seedStation);
+});
+
+function seedStation(root: string): void {
+  writeFileSync(
+    join(root, '.epr-meta/work.habit.md'),
+    '---\nepr-habit-version: 1\nid: work\nstatus: red\nactive: true\ninvariant: Work together\nretire-when: Done\nchecks: [echo fixture]\n---\n'
+  );
+  writeFileSync(
+    join(root, '.epr-meta/work.stations.md'),
+    '---\nepr-stations-version: 1\nhabit: work\nversion: 1\n---\n\n- **A** — work together\n\n  Verify: it holds.\n'
+  );
+}
+Given('both devices declare the same station {string}', function (address: string) {
+  assert.equal(address, 'work/A');
+  for (const d of Object.values(state(this).devices)) {
+    assert.match(readFileSync(join(d.repo, '.epr-meta/work.stations.md'), 'utf8'), /work together/);
+  }
+});
+
+function takeStation(d: Device, session: string, address: string): void {
+  d.extraEnv = {
+    ...d.extraEnv,
+    ELOHIM_SESSION_ID: session,
+    ELOHIM_SESSION_OWNER_PID: String(process.pid),
+  };
+  must(epr(d, ['flow', 'claim', '--session', session, '--on', address]), 'claim ' + address);
+}
+
+When(
+  '{string} on A claims the station {string}',
+  { timeout: 30_000 },
+  function (session: string, address: string) {
+    takeStation(state(this).devices.A, session, address);
+  }
+);
+
+Then(
+  'B leaves {string} out of suggestions because A has claimed it',
+  { timeout: 100_000 },
+  async function (address: string) {
+    const { A, B } = state(this).devices;
+    await waitFor('A claim changes B suggestions', 90_000, () => {
+      const v = eprJson(B, ['flow', 'stations', '--presence', '--on', address, '--json']);
+      return (
+        (v.omitFromSuggestions as string[]).includes(address) &&
+        (v.peers as { device: string }[]).some(p => p.device === A.did)
+      );
+    });
+  }
+);
+
+When(
+  '{string} on B also claims {string} and edits its own checkout',
+  { timeout: 30_000 },
+  function (session: string, address: string) {
+    const { B } = state(this).devices;
+    takeStation(B, session, address);
+    writeFileSync(join(B.repo, 'README.md'), 'B independent edit');
+  }
+);
+
+Then(
+  'A sees both contributors to {string} without adopting the edit',
+  { timeout: 100_000 },
+  async function (address: string) {
+    const { A, B } = state(this).devices;
+    await waitFor('B claim returns to A', 90_000, () => {
+      const v = eprJson(A, ['flow', 'stations', '--presence', '--on', address, '--json']);
+      return (
+        (v.localClaims as { session: string }[]).some(c => c.session === 'claude-1') &&
+        (v.peers as { device: string; bound: boolean; claimed: boolean }[]).some(
+          p => p.device === B.did && p.bound && p.claimed
+        )
+      );
+    });
+    assert.equal(readFileSync(join(B.repo, 'README.md'), 'utf8'), 'B independent edit');
+    assert.notEqual(readFileSync(join(A.repo, 'README.md'), 'utf8'), 'B independent edit');
   }
 );

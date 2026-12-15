@@ -20,7 +20,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use cid::Cid;
 use elohim_epr_rea::model::canonical_bytes;
-use elohim_epr_rea::FlowStore;
+use elohim_epr_rea::{FlowRecord, FlowStore};
 use eprfs_core::{
     encode_tree, AttestationDraft, BlobCid, BlobHandle, BlobPresence, EprRecord, EprRef,
     EprfsError, EprfsStorage, FetchPolicy, TierId, TreeEntry, TreeEntryKind, TreeLimits, TreeNode,
@@ -47,13 +47,40 @@ pub const MAX_BINDING_BYTES: usize = 16 * 1024;
 /// The serve statement a daemon places in its channel tree, set after the daemon starts (the
 /// statement names the store incarnation `epr peer serve` writes once the daemon has recorded
 /// the store it serves). Setting it marks the tree for projection.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct BindingSlot {
+    decorate: std::sync::OnceLock<Box<BindingProjection>>,
     bytes: RwLock<Option<Vec<u8>>>,
     dirty: std::sync::atomic::AtomicBool,
 }
 
+type BindingProjection = dyn Fn(&[u8], &[(Cid, FlowRecord)]) -> Option<Vec<u8>> + Send + Sync;
+impl std::fmt::Debug for BindingSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BindingSlot").finish_non_exhaustive()
+    }
+}
+
 impl BindingSlot {
+    /// Project explicit, durable work from the very same log prefix as the channel.
+    /// Never called by a timer. The first projector registered owns this slot.
+    pub fn with_projection(
+        f: impl Fn(&[u8], &[(Cid, FlowRecord)]) -> Option<Vec<u8>> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            decorate: std::sync::OnceLock::from(Box::new(f) as Box<BindingProjection>),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn project(&self, records: &[(Cid, FlowRecord)]) -> Option<Vec<u8>> {
+        let base = self.get()?;
+        self.decorate
+            .get()
+            .and_then(|f| f(&base, records))
+            .or(Some(base))
+    }
+
     /// Place `bytes` (at most [`MAX_BINDING_BYTES`]; larger bytes are refused and nothing
     /// changes) as the statement the next projection carries.
     ///
@@ -182,11 +209,38 @@ pub fn project_channel_with<S>(
 where
     S: FlowStore + ?Sized,
 {
+    let events = store.events().map_err(PeerError::FlowStore)?;
+    project_events(events, allow, nacks, binding)
+}
+
+pub(crate) fn project_bound(
+    store: &impl FlowStore,
+    allow: &CrossingAllowList,
+    nacks: &BTreeMap<String, NackLeaf>,
+    slot: Option<&BindingSlot>,
+) -> Result<ChannelTree, PeerError> {
+    let records = store.records().map_err(PeerError::FlowStore)?;
+    let binding = slot.and_then(|s| s.project(&records));
+    let events = records
+        .into_iter()
+        .filter_map(|(cid, r)| match r {
+            FlowRecord::Event(event) => Some((cid, event)),
+            _ => None,
+        })
+        .collect();
+    project_events(events, allow, nacks, binding.as_deref())
+}
+
+fn project_events(
+    events: Vec<(Cid, elohim_epr_rea::FlowEvent)>,
+    allow: &CrossingAllowList,
+    nacks: &BTreeMap<String, NackLeaf>,
+    binding: Option<&[u8]>,
+) -> Result<ChannelTree, PeerError> {
     let tree_error = |reason: String| PeerError::ChannelTree { reason };
     let mut leaves = Vec::new();
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
-    let events = store.events().map_err(PeerError::FlowStore)?;
     let read = u64::try_from(events.len()).unwrap_or(u64::MAX);
     let last = events.last().map(|(cid, _)| *cid);
     for (cid, event) in events {

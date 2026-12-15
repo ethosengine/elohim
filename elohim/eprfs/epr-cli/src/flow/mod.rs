@@ -37,6 +37,7 @@ pub mod note;
 pub mod parity;
 pub mod participate;
 pub mod placement;
+pub mod presence;
 pub mod project;
 pub mod read;
 pub mod reading;
@@ -177,6 +178,7 @@ const SUBCOMMANDS: &[&str] = &[
     "reading",
     "carry",
     "stations",
+    "presence",
     "reconcile",
 ];
 
@@ -352,6 +354,7 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "sense" => run_sense(&args[1..]),
         "fold" => run_fold(&args[1..]),
         "habit" => run_habit(&args[1..]),
+        "presence" => presence::run(&args[1..]),
         "stations" => arrival::run(&args[1..]),
         "reconcile" => run_reconcile(&args[1..]),
         "station" => run_station(&args[1..]),
@@ -694,6 +697,15 @@ fn run_context(args: &[String]) -> FlowResult<ExitCode> {
         println!("{}", serde_json::to_string_pretty(&result)?);
     } else {
         result.render();
+        if opts.root.join(participate::FLOW_LOG_REL).exists() {
+            if let Ok(view) =
+                presence::read::snapshot(&opts.root, None, None, Some(&target), None, None, true)
+            {
+                if view["rows"].as_array().is_some_and(|rows| !rows.is_empty()) {
+                    print!("{}", presence::read::render(&view));
+                }
+            }
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -3612,7 +3624,7 @@ fn usage() -> String {
      | station check <base>..<tip> [--json] [--root DIR] \
      (the ten refusals of a stations file's history, over the range's first-parent revisions; \
      exit 3 when something is refused)\n  \
-     | stations --arrival [--session <id>] [--root DIR] \
+     | stations --presence [--on habit/station] [--json] | stations --arrival [--session <id>] [--root DIR] \
      (an arriving session's stations, its predecessor's, and the next unclaimed station under an \
      active habit, from the rows the SessionStart headline pass wrote on this device)\n  \
      | ledger <path|cid> [--json] [--root DIR] \
