@@ -912,11 +912,16 @@ test('F3b tracks tree Python dispatch at the requested commit without admitting 
   const parser = 'genesis/scripts/quiesce-timeline.py';
   const berthPaths = [guard, watcher, 'genesis/agentic/berth_test.py', 'genesis/agentic/bin/berth', hook, 'justfile',
     shared, lib + 'session.py', lib + 'deadline.py', lib + 'epr_client.py'];
-  const harvestPaths = [parser, suite, '.claude/scripts/ci-harvest.py', lib + 'concern_routes.py', shared];
+  const delivery = dir + '/delivery-series.mjs';
+  const attest = dir + '/scripts/brit-attest.mjs';
+  const registry = dir + '/pipeline-registry.mjs';
+  const harvestPaths = [delivery, attest, registry, parser, suite, '.claude/scripts/ci-harvest.py', lib + 'concern_routes.py', shared];
   const paths = [...new Set([...berthPaths, ...harvestPaths])].sort();
   const { repo, base } = fixtureRepo(t, BASE, { extra: {
     '.gitignore': '', [file]: fixture, [lib + '__tests__/other_test.py']: 'pass\n',
     ...Object.fromEntries(paths.filter(p => p !== 'justfile').map(p => [p, 'pass\n'])),
+    [delivery]: "import './scripts/brit-attest.mjs';",
+    [attest]: "import '../pipeline-registry.mjs';",
   } });
   const read = (rev, name = 'gate-tree') => recipeProgramInventoryAt(repo, rev, name, { env, file });
   const before = read(base);
@@ -935,8 +940,12 @@ test('F3b tracks tree Python dispatch at the requested commit without admitting 
   assert.deepEqual(read(unrelated).inputs, read(changed).inputs);
   let prior = unrelated;
   for (const [loader, recipe, other] of [[guard, 'test-berth', 'test-harvest'],
-    [watcher, 'test-berth', 'test-harvest'], [parser, 'test-harvest', 'test-berth']]) {
-    const drift = commitFiles(repo, { [loader]: '# changed loader\n' }, loader);
+    [watcher, 'test-berth', 'test-harvest'], [parser, 'test-harvest', 'test-berth'],
+    [registry, 'test-harvest', 'test-berth'], [delivery, 'test-harvest', 'test-berth'],
+    [attest, 'test-harvest', 'test-berth']]) {
+    const original = readFileSync(join(repo, loader), 'utf8');
+    const comment = loader.endsWith('.mjs') ? '//' : '#';
+    const drift = commitFiles(repo, { [loader]: original + '\n' + comment + ' changed loader\n' }, loader);
     assert.notDeepEqual(read(drift, recipe).inputs, read(prior, recipe).inputs);
     assert.deepEqual(read(drift, other).inputs, read(prior, other).inputs);
     assert.equal(read(drift).digest, null);

@@ -1352,6 +1352,10 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       if (!suites.length) missing('test-harvest: no readable committed suites');
       for (const name of suites) paths.add(dir + '/' + name);
       paths.add(HARVEST_SCRIPT);
+      // ci-harvest launches both Node entry points directly. Follow their
+      // relative imports in the same commit as the Python suites.
+      paths.add('genesis/orchestrator/delivery-series.mjs');
+      paths.add('genesis/orchestrator/scripts/brit-attest.mjs');
       // ci-harvest loads the parser by filename when harvesting quiesce evidence.
       paths.add('genesis/scripts/quiesce-timeline.py');
       paths.add(PY_LIB + '/__init__.py');
