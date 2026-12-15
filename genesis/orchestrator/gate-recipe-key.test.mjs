@@ -2101,3 +2101,124 @@ test('the version is read again for another environment or another file at the s
   assert.equal(replaced.digest, null);
   assert.ok(replaced.unresolved.includes(justPinMismatch('just 0.0.1-never-admitted')), JSON.stringify(replaced.unresolved));
 });
+
+test('F3b binds the staged JVM launcher and both Groovy inputs to gate-tree', { skip }, t => {
+  const dir = 'genesis/orchestrator';
+  const file = dir + '/justfile';
+  const recipe = 'gate-tree: test-baseline-recovery\n\ntest-baseline-recovery:\n    node gate-groovy.mjs\n';
+  const names = ['gate-groovy.mjs', 'baseline-recovery-test.groovy', 'Jenkinsfile', 'build-manifest.json'];
+  const files = Object.fromEntries(names.map(name => [dir + '/' + name, readFileSync(join(import.meta.dirname, name), 'utf8')]));
+  const { repo, base } = fixtureRepo(t, BASE, { extra: { ...files, [file]: recipe } });
+  const read = commit => recipeProgramInventoryAt(repo, commit, 'gate-tree', { file, env });
+  const before = read(base);
+  assert.deepEqual(before.unresolved, []);
+  assert.ok(before.digest);
+  assert.deepEqual(before.paths, Object.keys(files).sort());
+  for (const name of names.slice(0, 3)) {
+    const path = dir + '/' + name;
+    const changed = read(commitFiles(repo, { [path]: files[path] + '\n' }, 'changed fixture input'));
+    assert.equal(changed.digest, null);
+    assert.ok(changed.unresolved.includes('unreviewed program lookups: ' + path));
+    git(repo, ['switch', '-q', '--detach', base]);
+  }
+  const wrapped = read(commitFiles(repo, { [file]: recipe.replace('node ', 'node --import ./other.mjs ') }, 'wrapper'));
+  assert.equal(wrapped.digest, null);
+  assert.ok(!wrapped.paths.includes(dir + '/Jenkinsfile'));
+});
+
+test('F3b stages only pinned jars, refuses altered bytes before java and removes the stage', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'groovy-launch-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const jars = 'node_modules/npm-groovy-lint/lib/java/groovy/lib';
+  const lib = join(dir, jars);
+  mkdirSync(lib, { recursive: true });
+  for (const name of ['gate-groovy.mjs', 'baseline-recovery-test.groovy', 'Jenkinsfile']) {
+    writeFileSync(join(dir, name), readFileSync(join(import.meta.dirname, name)));
+  }
+  const source = join(import.meta.dirname, jars);
+  const names = readdirSync(source).filter(name => name.endsWith('.jar')).sort();
+  for (const name of names) writeFileSync(join(lib, name), readFileSync(join(source, name)));
+  writeFileSync(join(lib, 'extra.jar'), 'decoy');
+  writeFileSync(join(dir, 'java'), '#!/bin/sh\npwd\nprintf "%s\\n" "$@" "$JAVA_TOOL_OPTIONS"\nexit 19\n', { mode: 0o755 });
+  const run = () => spawnSync(process.execPath, ['gate-groovy.mjs'], {
+    cwd: dir, env: { PATH: dir, TMPDIR: dir, JAVA_TOOL_OPTIONS: 'discard' }, encoding: 'utf8',
+  });
+  const first = run();
+  assert.equal(first.status, 19, first.stderr);
+  const lines = first.stdout.trim().split('\n');
+  assert.equal(lines[lines.indexOf('-cp') + 1], names.join(':'));
+  assert.ok(!lines.includes('discard'));
+  assert.ok(!readdirSync(dir).some(name => name.startsWith('gate-groovy-')));
+  writeFileSync(join(lib, names[0]), 'changed');
+  const refused = run();
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /unexpected jar bytes/);
+  assert.equal(refused.stdout, '');
+  assert.ok(!readdirSync(dir).some(name => name.startsWith('gate-groovy-')));
+});
+
+test('F3b binds each bridge gate to its own workspace, steps, launcher and cargo configuration', { skip }, t => {
+  const { root, base } = execRootFixture(t);
+  const names = ['browser', 'cargo', 'jenkins', 'k8s', 'workspace'];
+  const source = name => readFileSync(join(import.meta.dirname, '../../bridges', name, 'justfile'), 'utf8');
+  const fixture = commitFiles(root, Object.fromEntries(names.map(name => ['bridges/' + name + '/justfile', source(name)])), 'bridge gates');
+  const read = (name, commit, overrides = {}) => {
+    const dir = 'bridges/' + name;
+    const manifestPath = dir + '/build-manifest.json';
+    const manifest = JSON.parse(git(root, ['show', base + ':' + manifestPath]));
+    const key = name + '-bridge';
+    const project = { name: key, manifestPath, ...manifest.gate.projects[key], ...overrides };
+    return gateMachineryInventoryAt(root, commit, 'gate', { env, file: dir + '/justfile', project });
+  };
+  for (const name of names) {
+    const gate = read(name, fixture);
+    assert.match(gate.digest || '', /^[0-9a-f]{64}$/, name + ': ' + gate.unresolved.join('; '));
+    assert.deepEqual(gate.cargoCwds, ['bridges/' + name]);
+    for (const path of ['gate-steps.sh', 'cargo-lint.mjs']) assert.ok(gate.programs.paths.includes('genesis/orchestrator/' + path));
+  }
+  assert.equal(read('cargo', fixture, { name: 'jenkins-bridge' }).digest, null);
+  const adjusted = commitFiles(root, { 'bridges/jenkins/justfile': source('jenkins').replace('JOBS=2', 'JOBS=3') }, 'changed job cap');
+  assert.equal(read('jenkins', adjusted).digest, null);
+  const swapped = commitFiles(root, { 'bridges/browser/justfile': source('cargo') }, 'wrong contract');
+  assert.equal(read('browser', swapped).digest, null);
+  const shadow = commitFiles(root, { 'bridges/k8s/.cargo/config.toml': '[build]\n' }, 'cargo override');
+  assert.equal(read('k8s', shadow).digest, null);
+  const candidate = commitFiles(root, { 'bridges/jenkins/src/lib.rs': '// source\n' }, 'candidate source');
+  const answer = execRootExpectation({ root, execRoot: shadow, commit: candidate, project: 'workspace-bridge', env });
+  assert.equal(answer.ok, true, answer.why);
+});
+
+test('F3b native steps require the reviewed cwd, helper argv, profile and manifest', { skip }, t => {
+  const { root } = execRootFixture(t);
+  const readFile = path => readFileSync(join(import.meta.dirname, '../..', path), 'utf8');
+  const fixture = commitFiles(root, {
+    'crates/elohim-blob-store/justfile': readFile('crates/elohim-blob-store/justfile'),
+    'elohim/Cargo.toml': '[workspace]\n',
+  }, 'local native gates');
+  const read = (name, commit = fixture, overrides = {}) => {
+    const manifestPath = ({
+      'elohim-compute': 'elohim/elohim-compute', 'elohim-live-session': 'elohim/elohim-live-session',
+      'elohim-ark': 'elohim/ark', 'hc-dbtool': 'elohim/holochain/tools/hc-dbtool',
+    }[name] || 'elohim/epr') + '/build-manifest.json';
+    const project = { name, manifestPath, ...JSON.parse(readFile(manifestPath)).gate.projects[name] };
+    const file = project.run.kind === 'just' ? project.dir + '/justfile' : 'justfile';
+    return gateMachineryInventoryAt(root, commit, project.run.recipe, { env, file, project, ...overrides });
+  };
+  for (const name of ['elohim-blob-store', 'elohim-compute', 'elohim-epr', 'elohim-live-session',
+    'elohim-ark', 'elohim-storage-client', 'consent-grant', 'hc-dbtool']) {
+    const gate = read(name);
+    assert.match(gate.digest || '', /^[0-9a-f]{64}$/, name + ': ' + gate.unresolved.join('; '));
+  }
+  const epr = read('elohim-epr');
+  assert.deepEqual(epr.cargoCwds, ['elohim']);
+  assert.equal(read('elohim-epr', fixture, { env: { ...env, CDPATH: '/other' } }).digest, null);
+  const file = readFile('justfile');
+  const edited = commitFiles(root, { justfile: file.replace('_gate-elohim-epr:\n    cd elohim ', '_gate-elohim-epr:\n    cd crates ') }, 'another cwd');
+  assert.equal(read('elohim-epr', edited).digest, null);
+  assert.equal(read('elohim-ark', edited).digest, read('elohim-ark').digest);
+  const manifest = 'elohim/ark/build-manifest.json';
+  const config = JSON.parse(readFile(manifest));
+  config.gate.projects['elohim-ark'].run.cargo.profile = 'release';
+  const swapped = commitFiles(root, { [manifest]: JSON.stringify(config) }, 'wrong profile');
+  assert.equal(read('elohim-ark', swapped).digest, null);
+});

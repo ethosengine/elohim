@@ -72,10 +72,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  TREE_TSX_ENV, stageTreeLoader, treeLoaderDigest, usesTreeTsx,
   SUITE_DIR, SUITE_EXPECT_ENV, SUITE_LIST, SUITE_RESULT_ENV, blobAt, decodeExpectation, expectationDiffers, verifyViewPackages, copyClosure, copyWorkingTree,
   dirtyInView, git, gitEnv, linksOutside, materializedPaths, writeResult, materialise, packageClosure, suiteInventory, viewMatcher,
 } from './suite-inventory.mjs';
-import { namedEnv, treeEnvelope } from './suite-env.mjs';
+import { TREE_ENV_MARKER, namedEnv, treeEnvelope } from './suite-env.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -89,7 +90,7 @@ export function loadSuite(text = readFileSync(join(HERE, 'suite-reads.json'), 'u
 }
 
 /** The commands one side runs: [{ runner, cmd, args }] in group order. */
-export function plan(suite, side, { skipsDir = null, reporter = './suite-skips.mjs', only = null } = {}) {
+export function plan(suite, side, { skipsDir = null, reporter = './suite-skips.mjs', only = null, loader = 'tsx' } = {}) {
   const steps = [];
   for (const [index, group] of suite.groups.entries()) {
     const files = group.files
@@ -100,7 +101,7 @@ export function plan(suite, side, { skipsDir = null, reporter = './suite-skips.m
     if (group.runner === 'bash') {
       for (const file of files) steps.push({ runner: 'bash', cmd: 'bash', args: [file] });
     } else {
-      const tsx = group.runner === 'node-tsx' ? ['--import', 'tsx'] : [];
+      const tsx = group.runner === 'node-tsx' ? ['--import', loader] : [];
       // The named half also writes each group's skipped tests to its own report, beside the spec
       // output: node truncates a destination it opens, so groups never share one.
       const skips = skipsDir ? join(skipsDir, `group-${index}.jsonl`) : null;
@@ -357,7 +358,26 @@ function runTree(suite, { spawn = spawnSync } = {}) {
     return TREE_NOT_RUN_EXIT;
   }
   const started = process.hrtime.bigint();
-  const { status, notRun } = runSteps(plan(suite, 'tree'), 'tree', { cwd: HERE, env, spawn, hcTools: suite.treeTools });
+  let stage;
+  let result;
+  try {
+    let loader;
+    if (usesTreeTsx(suite)) {
+      try {
+        const expected = process.env[TREE_TSX_ENV];
+        if (process.env[TREE_ENV_MARKER] && !expected) throw new Error('gate supplied no tsx digest');
+        stage = mkdtempSync(join(scratchBase(), 'orchestrator-tsx-'));
+        loader = stageTreeLoader(ROOT, stage, expected ?? treeLoaderDigest(ROOT));
+      } catch (error) {
+        process.stdout.write(`[suite] tree: NOT RUN: ${error.message}\n`);
+        return TREE_NOT_RUN_EXIT;
+      }
+    }
+    result = runSteps(plan(suite, 'tree', { loader }), 'tree', { cwd: HERE, env, spawn, hcTools: suite.treeTools });
+  } finally {
+    if (stage) rmSync(stage, { recursive: true, force: true });
+  }
+  const { status, notRun } = result;
   if (notRun) {
     process.stdout.write(`[suite] tree: NOT RUN: ${notRun}\n`);
     return TREE_NOT_RUN_EXIT;

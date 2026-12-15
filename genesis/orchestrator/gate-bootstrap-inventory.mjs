@@ -141,6 +141,9 @@ function inspectPythonTree(entries, prefix, observed, unresolved) {
 export function recipeContracts() {
   return structuredClone(declaration.recipes || {});
 }
+export function cargoStepContracts() {
+  return structuredClone(declaration.cargoSteps);
+}
 export function auditedPrograms() {
   return structuredClone(declaration.programs);
 }

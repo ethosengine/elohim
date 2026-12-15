@@ -34,7 +34,7 @@ import { createHash, createPrivateKey, createPublicKey } from 'crypto';
 import { accessSync, constants, readFileSync, statSync } from 'fs';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'path';
 import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, declaresDeviceEpr, deviceEprReaders, globCovers, isReadPattern, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
-import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory } from './suite-inventory.mjs';
+import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory, TREE_TSX_ENV, treeLoaderDigest } from './suite-inventory.mjs';
 import {
   britWriterEnv, buildNotesRef, expectedRefusal, heldNotes, misplacedLine, misplacedNotes, newerNoteThan, noteEpoch,
   readBuildNote, signedFor, unverifiableNotes,
@@ -1451,6 +1451,10 @@ export function gateKeyMaterials(project, {
   if (declaredEnvelope) {
     try {
       envelope = timed('fingerprintingMs', () => envelopeRow(declaredEnvelope.decl, env, { deviceEprHead: common.deviceEpr?.head?.cid ?? null }));
+      if (declaredEnvelope.tsx) {
+        envelope.tsx = treeLoaderDigest(root);
+        if (env[TREE_TSX_ENV] !== envelope.tsx) throw new Error('tsx package closure changed since the envelope was built');
+      }
     } catch (error) {
       return unavailable(`unavailable (a tool or the epr the envelope runs cannot be identified: ${String(error?.message || error).split('\n')[0]}; nothing is reused or recorded)`);
     }

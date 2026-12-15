@@ -175,7 +175,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "c8a41036be6e216cca02d958d358333f13c1b40da8524ae9db1314630001f021",
+      "sha256": "0798c93d81fdad91877f945cb39e0dc15545bbcbb28eeae8fb4f9b4725ee6855",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -235,7 +235,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "f47eb9b4e1a08db7328afd4be21cddffa571b4e30efe64826069913545c4b589",
+      "sha256": "6b66015e3773a5c2fc259856f273c04deaab51028d4fce0762d6e70a41702eb7",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -380,12 +380,12 @@
     },
     "genesis/orchestrator/suite-env.mjs": {
       "mode": "100644",
-      "sha256": "f0ae3ee1598bece66c7c685bb04b135600a59d9dfedc4dceabb0f96f309d138d",
+      "sha256": "b8411bff85a97e8fcb127cb77044e80b13a04baaa51a5d4224f8761557406590",
       "site": "orchestrator-tree envelope: declared tools (keyed by identity), values, the epr identity and the run directory, read from suite-reads.json"
     },
     "genesis/orchestrator/suite-inventory.mjs": {
       "mode": "100644",
-      "sha256": "36ad7fc58cd7073e0199f8ecbac959dd1e1a2069bf9df491144bedbfc364555e",
+      "sha256": "5b4d78920e83c9adf780ec7752c6d942f45b14ff920008074c57f5e8029b4635",
       "site": "bounded suite input policy, pinned submodules and declared package inputs"
     },
     "package.json": {
@@ -572,6 +572,21 @@
       ],
       "scope": "Committed launcher registrations and program bytes are governance inputs. Process ownership, activation, supervision and handoff require C1/C3 evidence."
     }
+  },
+  "cargoSteps": {
+    "browser-bridge": {"manifest": "bridges/browser/build-manifest.json", "dir": "bridges/browser", "workspace": "bridges/browser", "cwd": "bridges/browser", "fileSha256": "0fb68696aa737df975472b0a5a6c94702ee547bd13433e22f4e0d30e163e76e8"},
+    "cargo-bridge": {"manifest": "bridges/cargo/build-manifest.json", "dir": "bridges/cargo", "workspace": "cargo-bridge", "cwd": "bridges/cargo", "fileSha256": "9df91a9c18457c6fe27ecb40b95e9adebedeb049adb2b3d1b208f48f7114093a"},
+    "consent-grant": {"manifest": "elohim/epr/build-manifest.json", "dir": "crates/consent-grant", "workspace": "crates/consent-grant", "cwd": "crates/consent-grant", "bodySha256": "a0faf09192689d0b3df3d4dfca48d92292ac9b76b811f06aaa56a83d604cc1ee"},
+    "elohim-ark": {"manifest": "elohim/ark/build-manifest.json", "dir": "elohim/ark", "workspace": "elohim", "cwd": "elohim", "bodySha256": "c7610edb5022db045e03b0b3e0fff443b8062b6f8381cf718a1dd8e82e34f88c"},
+    "elohim-blob-store": {"manifest": "elohim/epr/build-manifest.json", "dir": "crates/elohim-blob-store", "workspace": "crates/elohim-blob-store", "cwd": "crates/elohim-blob-store", "fileSha256": "2adeb75f4dc84642c22344bb4334d1f810d853fd1cbd070f264710fb2af8d9d1"},
+    "elohim-compute": {"manifest": "elohim/elohim-compute/build-manifest.json", "dir": "elohim/elohim-compute", "workspace": "elohim", "cwd": "elohim/elohim-compute", "bodySha256": "08f504489eaa4b9dc6b7ef3fd900a98a914c59a47b1198e5b5ed86d54ae7db5c"},
+    "elohim-epr": {"manifest": "elohim/epr/build-manifest.json", "dir": "elohim/epr", "workspace": "elohim", "cwd": "elohim", "bodySha256": "8256daac186e852c4f33a140752b898c6d4d014f2024f2acfc518bfcf9fad01d"},
+    "elohim-live-session": {"manifest": "elohim/elohim-live-session/build-manifest.json", "dir": "elohim/elohim-live-session", "workspace": "elohim", "cwd": "elohim", "bodySha256": "c41f023d146f18b1b2ba903dc868dcff1739861d1b1d08b196d47d3f924871df"},
+    "elohim-storage-client": {"manifest": "elohim/epr/build-manifest.json", "dir": "crates/elohim-storage-client", "workspace": "crates/elohim-storage-client", "cwd": "crates/elohim-storage-client", "bodySha256": "192167161ea97ae8d9669e84ceeb8703be2481858b41cb9f74cc540664b5bde4"},
+    "hc-dbtool": {"manifest": "elohim/holochain/tools/hc-dbtool/build-manifest.json", "dir": "elohim/holochain/tools/hc-dbtool", "workspace": "elohim/holochain/tools/hc-dbtool", "cwd": "elohim/holochain/tools/hc-dbtool", "bodySha256": "9f25188f784a7d61d21b026b4a31a6a0f86e1e936fd19d4a685e2121c1203cd6"},
+    "jenkins-bridge": {"manifest": "bridges/jenkins/build-manifest.json", "dir": "bridges/jenkins", "workspace": "jenkins-bridge", "cwd": "bridges/jenkins", "fileSha256": "9df91a9c18457c6fe27ecb40b95e9adebedeb049adb2b3d1b208f48f7114093a"},
+    "k8s-bridge": {"manifest": "bridges/k8s/build-manifest.json", "dir": "bridges/k8s", "workspace": "k8s-bridge", "cwd": "bridges/k8s", "fileSha256": "9df91a9c18457c6fe27ecb40b95e9adebedeb049adb2b3d1b208f48f7114093a"},
+    "workspace-bridge": {"manifest": "bridges/workspace/build-manifest.json", "dir": "bridges/workspace", "workspace": "bridges/workspace", "cwd": "bridges/workspace", "fileSha256": "0fb68696aa737df975472b0a5a6c94702ee547bd13433e22f4e0d30e163e76e8"}
   },
   "recipes": {
     "genesis/orchestrator/gate-doorway.sh": {
@@ -818,6 +833,40 @@
         "lint: node cargo-lint.mjs (pinned; imports only node: modules), which spawns cargo metadata and cargo clippy in its inherited cwd",
         "RUSTFLAGS is the manifest's declared empty value, exported by run-local-gate.sh; the script reads no environment variable of its own"
       ]
+    },
+    "genesis/orchestrator/gate-groovy.mjs": {
+      "mode": "100644",
+      "sha256": "d2085e6d845e3f39bc570afbefcdf507598e64b238a782a128a2e2cb0e38d12c",
+      "binding": {
+        "file": "genesis/orchestrator/justfile",
+        "recipe": "gate-tree",
+        "member": "test-baseline-recovery",
+        "line": "node gate-groovy.mjs",
+        "manifest": "genesis/orchestrator/build-manifest.json",
+        "project": "orchestrator-tree",
+        "kind": "just",
+        "dir": "genesis/orchestrator",
+        "workspace": "elohim/eprfs"
+      },
+      "interpreter": "Node and Java from the trusted device PATH. The JVM sees only PATH and LANG. The launcher copies the ten pinned jars without manifest Class-Path entries into a private directory in the declared order.",
+      "cwd": "The launcher reads its adjacent fixture and Jenkinsfile. The JVM opens their staged copies in a fresh private directory.",
+      "cwds": [],
+      "cargoCwds": [],
+      "executes": [],
+      "envRefused": [
+        "NODE_OPTIONS",
+        "NODE_PATH"
+      ],
+      "fixtureInputs": {
+        "genesis/orchestrator/baseline-recovery-test.groovy": {
+          "mode": "100644",
+          "sha256": "f3d800bb5f1546aa26ed5f248a76be5325ccb895fe03f7d718d9bd558611574e"
+        },
+        "genesis/orchestrator/Jenkinsfile": {
+          "mode": "100644",
+          "sha256": "a6c36bcad6680010f473007b006331b1faaccb8f1113a67fac39613b3aee7a7b"
+        }
+      }
     }
   }
 }

@@ -9,7 +9,7 @@ import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isReadPattern } from './gate-input-audit.mjs';
 import { dirtyInView, loadSuite, missingTools, namedEnv, plan, runSteps, skipFindings, treeEnv, unexpectedSkips, verifyViewPackages, viewMatcher } from './suite-run.mjs';
-import { checkLockVersions, closureDigest, copyClosure, decodeExpectation, encodeExpectation, linksOutside, materialise, packageClosure, readResult, suiteDecision, suiteInventory, writeBlobs, writeResult } from './suite-inventory.mjs';
+import { TREE_TSX_ENV, stageTreeLoader, treeLoaderDigest, checkLockVersions, closureDigest, copyClosure, decodeExpectation, encodeExpectation, linksOutside, materialise, packageClosure, readResult, suiteDecision, suiteInventory, writeBlobs, writeResult } from './suite-inventory.mjs';
 import { gateChildEnv } from './gate-runner.mjs';
 import { createHash } from 'node:crypto';
 
@@ -453,4 +453,40 @@ test('a red followed by a fixture whose tool vanished stays red; the vanished to
   const alone = runSteps([fixture], 'tree', options);
   assert.equal(alone.status, 73);
   assert.match(alone.notRun, /vanished-tool does not resolve/);
+});
+
+test('F3b keys and stages the tree loader and transitive compiler from the root install', t => {
+  const top = realpathSync(mkdtempSync(join(tmpdir(), 'tsx-closure-')));
+  t.after(() => rmSync(top, { recursive: true, force: true }));
+  const root = join(top, 'root');
+  const store = join(root, 'node_modules/.pnpm');
+  const suite = {
+    groups: [{ runner: 'node-tsx', files: [{ file: 'stage.test.mjs', tree: true }] }],
+    treeEnv: { tools: [], versions: {}, toolDirs: {}, runner: {}, launcher: {}, fixed: {}, pass: {} },
+  };
+  const dir = join(root, 'genesis/orchestrator');
+  mkdirSync(join(dir, 'node_modules/tsx'), { recursive: true });
+  writeFileSync(join(dir, 'suite-reads.json'), JSON.stringify(suite));
+  writeFileSync(join(root, 'pnpm-lock.yaml'), 'packages:\n  tsx@1:\n  esbuild@1:\n');
+  for (const name of ['tsx', 'esbuild']) {
+    const pkg = join(store, name + '@1/node_modules', name);
+    mkdirSync(join(pkg, 'dist'), { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name, version: '1' }));
+  }
+  symlinkSync('.pnpm/tsx@1/node_modules/tsx', join(root, 'node_modules/tsx'));
+  symlinkSync('../../esbuild@1/node_modules/esbuild', join(store, 'tsx@1/node_modules/esbuild'));
+  writeFileSync(join(root, 'node_modules/tsx/dist/loader.mjs'), '// installed');
+  const compiler = join(store, 'esbuild@1/node_modules/esbuild/compiler');
+  writeFileSync(compiler, 'original');
+  const project = { name: 'orchestrator-tree', dir: 'genesis/orchestrator', run: { kind: 'just', recipe: 'gate-tree' } };
+  const expected = gateChildEnv(project, { PATH: '/bin', [TREE_TSX_ENV]: 'forged' }, root)[TREE_TSX_ENV];
+  assert.equal(expected, treeLoaderDigest(root));
+  const loader = stageTreeLoader(root, join(top, 'private'), expected);
+  assert.equal(readFileSync(new URL(loader), 'utf8'), '// installed');
+  assert.ok(plan(suite, 'tree', { loader })[0].args.includes(loader));
+  writeFileSync(compiler, 'changed');
+  assert.notEqual(treeLoaderDigest(root), expected);
+  assert.throws(() => stageTreeLoader(root, join(top, 'after'), expected), /differs from the gate key/);
+  symlinkSync(compiler, join(store, 'esbuild@1/node_modules/esbuild/outside'));
+  assert.throws(() => stageTreeLoader(root, join(top, 'escape'), treeLoaderDigest(root)), /leaves the staged view/);
 });

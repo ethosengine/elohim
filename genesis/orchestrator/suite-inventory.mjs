@@ -13,6 +13,7 @@ import {
   chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
   readlinkSync, realpathSync, renameSync, symlinkSync, writeFileSync,
 } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isReadPattern, suiteReadSet } from './gate-input-audit.mjs';
 
@@ -448,6 +449,30 @@ export function verifyViewPackages(view, modules, lockText) {
   const installed = packageClosure(view, modules);
   checkLockVersions(installed, lockText, { root: view });
   return { packages: closureDigest(installed, view), packageCount: installed.packages.length };
+}
+
+// The tree suite's TypeScript hooks load an installed compiler and its native
+// dependencies. Hash the same pnpm closure we copy, including dependency links.
+export const TREE_TSX_ENV = 'GATE_TREE_TSX';
+export const usesTreeTsx = suite => suite.groups?.some(group =>
+  group.runner === 'node-tsx' && group.files.some(entry => entry.tree)) ?? false;
+const loaderModules = { '.': ['tsx'] };
+
+export function treeLoaderDigest(root) {
+  const lock = readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8');
+  return verifyViewPackages(root, loaderModules, lock).packages;
+}
+
+export function stageTreeLoader(root, dest, expected) {
+  const closure = packageClosure(root, loaderModules);
+  copyClosure(closure, dest, { root });
+  if (linksOutside(dest).length) throw new Error('tsx dependency leaves the staged view');
+  const lock = readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8');
+  const { packages } = verifyViewPackages(dest, loaderModules, lock);
+  if (packages !== expected) throw new Error('tsx package closure differs from the gate key');
+  const loader = join(dest, 'node_modules/tsx/dist/loader.mjs');
+  if (!lstatSync(loader).isFile()) throw new Error('tsx loader is not a regular file');
+  return pathToFileURL(loader).href;
 }
 
 /** Every symlink under `root` that resolves outside it, as `link -> target`. */
