@@ -21,6 +21,9 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     the tests of the build orchestrator). A gate's RECIPE is the commands the gate runs, taken from the commit
     being checked. The recipe is the first code from that commit that runs, so a carry declined before its
     recipe ran none of that commit's code.
+  - The DRIVER runs five test programs against the repository. The CLOSURE is the fingerprint of
+    everything the gate reads. A PRODUCE records the signed result of one run. A USE records which
+    Produce another device relied on when it skipped that run.
   - The LANDER is the hand-over step that moves work onto the shared integration branch. Before running a
     gate itself it looks for a verdict a sibling carried, and reuses it only if it can vouch for it.
   - A HAND-OVER BRANCH is a branch one of Matthew's devices pushes so another device can pick the work up;
@@ -159,3 +162,21 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     Then the lander does not reuse it
     And the reason it gives is that the grant was not valid when the verdict was recorded
     And the lander runs the gate itself
+
+  Scenario: A sibling draws on the exact signed live corpus run
+    Given the workstation holds a valid grant for "eprfs-live-corpus" on "self/*"
+    When the laptop hands over a matching miss and the workstation discovers it by reading the ledger without a coordinating note
+    And the answering session acknowledges the proposed carry
+    And each of the five live corpus binaries passes at least one live test
+    Then the workstation publishes a signed Produce after its final grant and checkout checks
+    And the laptop verifies the five counts, driver, closure, commit, carry and grant
+    And the landing reports "independence: sibling"
+    And the laptop records a Use naming that Produce and its output
+
+  Scenario: A missing corpus publication cannot be counted as a carried success
+    Given the workstation passed all five live corpus binaries for a granted miss
+    When publication of the signed Produce is interrupted before confirmation
+    Then the carrier records the publication failure
+    And it emits no fallback verdict for that run
+    And a laptop enforcing grant admission refuses that run even if a late verdict arrives
+    And it runs the gate locally and records no Use for that verdict

@@ -1583,6 +1583,57 @@ pub fn own_declines(
     declines.into_iter().map(|(_, decline)| decline).collect()
 }
 
+/// Recheck a local grant and the exact live claim before signing a carried result.
+#[cfg(feature = "peer")]
+pub(crate) fn check_publication(
+    root: &Path,
+    device: &str,
+    grant: &str,
+    carry: &str,
+    project: &str,
+    closure: &str,
+    commit: &str,
+) -> FlowResult<()> {
+    let bound = grant::acting_bound(root, grant, device)?;
+    let records = grant::read_records(root)?;
+    let now = chrono::Utc::now().timestamp() as u64;
+    let fold = DeviceFold::read(root);
+    let live = live_carries(&records, &|did| fold.admits(did), fold.me.as_deref(), now);
+    bound.require_project(project)?;
+    for claim in live {
+        if claim.carrier.is_some()
+            || claim.commitment != carry
+            || claim.project != project
+            || claim.closure != closure
+            || !matches!(granted_terms(&records,&claim.event), Some((g,runner,_)) if g == grant && runner == device)
+        {
+            continue;
+        }
+        let Some(open) = matching_open_miss(
+            &records,
+            &|did| fold.admits(did),
+            fold.me.as_deref(),
+            &claim.intent,
+            project,
+            closure,
+        ) else {
+            continue;
+        };
+        if open.event != claim.miss || open.commit != commit || open.announcer.is_none() {
+            continue;
+        }
+        bound.require_ref(&open.git_ref)?;
+        bound.require_until(claim.valid_until)?;
+        let (offered, _) = misses::offerable_misses(vec![open], &misses::landing_probe(root), now);
+        if !offered.is_empty() {
+            return Ok(());
+        }
+    }
+    Err(FlowError::InvalidArguments(
+        "no matching live granted carry".into(),
+    ))
+}
+
 /// The one commit named by the miss event `miss`, or `None` when the event is absent or its commit
 /// slot is absent or ambiguous. Carry readers and carrier writers share this resolution so a claim
 /// cannot bind to one interpretation of its miss while admission reads another.

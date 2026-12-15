@@ -317,6 +317,13 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
     // fill any of these resolver locations, including by replacing a parent.
     const nodeLookup = declaration.lookup.node;
     const installed = [nodeLookup.store, ...nodeLookup.packages.flatMap(pkg => [pkg.link, ...pkg.shadowPaths])];
+    // The tree suite asks Node to import tsx from the recipe cwd. The JVM
+    // expands the Groovy wildcard directly under that directory's package link.
+    // A committed parent, including a symlink, can redirect either lookup.
+    if (project?.name === 'orchestrator-tree') {
+      installed.push('genesis/orchestrator/node_modules/npm-groovy-lint');
+      for (const prefix of ['genesis/orchestrator/', 'genesis/', '']) installed.push(prefix + 'node_modules/tsx');
+    }
     for (const lookup of installed) {
       for (const path of tree.keys()) {
         if (!(path === lookup || path.startsWith(`${lookup}/`) || lookup.startsWith(`${path}/`))) continue;

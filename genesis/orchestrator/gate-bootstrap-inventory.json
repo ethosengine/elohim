@@ -175,7 +175,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "4d13d441346d9a769c1d34595802a721520820b0af2057c724ade8013434489f",
+      "sha256": "c8a41036be6e216cca02d958d358333f13c1b40da8524ae9db1314630001f021",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -235,7 +235,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "5cca2fca89522b5082b6d5814453166f9ac2d9ba388fa51e68d6050fbf0180ed",
+      "sha256": "f47eb9b4e1a08db7328afd4be21cddffa571b4e30efe64826069913545c4b589",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -245,7 +245,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "360e00177c6a8957aa4566d92a0d084111126ce32d7c635266ba90e991a46e5a",
+      "sha256": "c626c343276dfbfadb1a185a8beb81d2186f7cbabca3d68fda5d1d4243252bd0",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
@@ -380,7 +380,7 @@
     },
     "genesis/orchestrator/suite-env.mjs": {
       "mode": "100644",
-      "sha256": "9841d1fa914d698988cf2d9e554d8969bbdd469054c05393c03c760c6732d391",
+      "sha256": "f0ae3ee1598bece66c7c685bb04b135600a59d9dfedc4dceabb0f96f309d138d",
       "site": "orchestrator-tree envelope: declared tools (keyed by identity), values, the epr identity and the run directory, read from suite-reads.json"
     },
     "genesis/orchestrator/suite-inventory.mjs": {
@@ -601,7 +601,7 @@
     },
     "genesis/orchestrator/gate-eprfs-live-corpus.sh": {
       "mode": "100644",
-      "sha256": "310c97ff328be9427280cd2d8be976bce65819a9169ea69e257801a1c8c27740",
+      "sha256": "7cecbaaeb183eb912cdcd63bbf91f67096cfb501ea79956bb00ed0d3627350c5",
       "binding": {
         "file": "justfile",
         "recipe": "_gate-eprfs-live-corpus",
@@ -620,7 +620,7 @@
       "envRefused": ["CDPATH", "GREP_OPTIONS", "GATE_CARGO_PACKAGES"],
       "resolutions": [
         "Cargo uses the rustup proxy on PATH under the pinned toolchain. Its config comes from the audited workspace ancestry and external CARGO_HOME. The five literal test targets run candidate code with the workspace build scripts and proc macros.",
-        "mktemp creates the private log in the device temporary directory. tee captures each test run and grep checks the live_corpus_ pass count. The EXIT trap removes the log with rm. All four tools resolve on the trusted device PATH."
+        "mktemp creates the private log in the device temporary directory. tee captures each test run and grep checks the live_corpus_ pass count. For a carry, the runner provides a private GATE_CORPUS_RESULT directory. The driver unsets the variable before Cargo and writes one positive count per literal target with Bash printf. The EXIT trap removes the log with rm. All four tools resolve on the trusted device PATH."
       ]
     },
     "genesis/orchestrator/gate-eprfs.sh": {

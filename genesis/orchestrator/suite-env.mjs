@@ -95,6 +95,7 @@ export function declarationProblems(decl) {
   if (!decl || typeof decl !== 'object' || Array.isArray(decl)) return ['treeEnv is not an object'];
   const problems = [];
   const names = value => Array.isArray(value) && value.every(name => typeof name === 'string' && name);
+  const tools = Array.isArray(decl.tools) ? decl.tools : [];
   if (!names(decl.tools)) problems.push('tools is not a list of names');
   // runner and launcher: each name with its one-line reason; a name is exact (no pattern).
   for (const field of ['runner', 'launcher']) {
@@ -119,11 +120,11 @@ export function declarationProblems(decl) {
   const versions = decl.versions;
   if (!versions || typeof versions !== 'object' || Array.isArray(versions)) problems.push('versions is not an object');
   for (const [name, pattern] of Object.entries(versions || {})) {
-    if (!(decl.tools || []).includes(name)) problems.push(`versions.${name} names no declared tool`);
+    if (!tools.includes(name)) problems.push(`versions.${name} names no declared tool`);
     try { if (typeof pattern !== 'string') throw new Error(); new RegExp(pattern, 'm'); } catch { problems.push(`versions.${name} is not a pattern`); }
   }
   for (const name of Object.keys(decl.toolDirs || {})) {
-    if (!(decl.tools || []).includes(name)) problems.push(`toolDirs.${name} names no declared tool`);
+    if (!tools.includes(name)) problems.push(`toolDirs.${name} names no declared tool`);
   }
   return problems;
 }

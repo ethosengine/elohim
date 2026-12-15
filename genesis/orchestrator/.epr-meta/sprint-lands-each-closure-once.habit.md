@@ -307,3 +307,11 @@ DELTA 2026-12-15 (presence pilot) — Refreshed the two session hook registratio
 DELTA 2026-12-15 (station focus build inputs) — The orchestrator found eight paths through EPRFS missing live-session coverage, and the binary input test found five uncovered Rust sources. Added the crate to four manifests and the binary view. All 57 closure tests, both binary view tests and all 50 peer CLI tests passed on the merged checkout.
 
 DELTA 2026-12-15 (placement reader) — The purity test now reads live.rs. Subtracting that path alone reproduced all five prior gate read-set fingerprints. The updated byte-for-byte comparison passed.
+
+DELTA 2026-12-15 (F4-ask-unattended). The signed corpus fixture binds all five counts, the execution and grant to one Produce. All 22 focused Produce, peer verification and Use tests passed. The carrier verified the existing grant and found no open sibling miss. Live reuse and acceptance remain open.
+
+DELTA 2026-12-15 (F3b-exec-root). Suite probes, package roots, literal test children, tsx shadows and the exact Groovy launch now enter the inventory. All 112 focused checks passed after independent review, including malformed environment declarations. On d16074aa the revised reader observed 198 named and 161 tree paths. Neither digest is available while dynamic children, installed packages and classpath resolution remain open.
+
+DELTA 2026-12-15 (F4-ask-unattended). At d16074aa the watcher suite passed 408 tests and skipped one. All three real-intent shape tests passed with EPR_BIN supplied separately. The folded sibling view was readable with no miss at 18:19 UTC. Independent technical review passed for the signed corpus changes. Live Produce, sibling use and steward acceptance remain open.
+
+DELTA 2026-12-15 (F2, K6/K7). On clean f664a1bfb the fetch refused all four sibling keys for different inputs. The local build recorded 542,212,992 bytes at self reach. Ark under Nehalem emulation on the verified Shem v2 sysroot admitted both storage outputs and refused the recorded EPR binary on ISA. The build used local GCC. Shared compiler inputs and reciprocal selection remain open. Receipt in the artifact-store sprint at evidence/f2r-ethosengine-storage-1215.json.

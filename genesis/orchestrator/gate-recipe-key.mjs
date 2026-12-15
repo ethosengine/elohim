@@ -98,6 +98,7 @@ import { globCovers, readCovers } from './gate-input-audit.mjs';
 import { literalImportClosure } from './gate-fence-scope.mjs';
 import { auditedPrograms, bootstrapInventoryAt, recipeContracts } from './gate-bootstrap-inventory.mjs';
 import { catBlobs } from './fleet-roll-guard.mjs';
+import { declarationProblems } from './suite-env.mjs';
 import { gitEnv, moduleStore } from './suite-inventory.mjs';
 
 /** `GATE_RECIPE_KEY=shadow|off`, default shadow. There is deliberately no `on` yet. */
@@ -526,12 +527,42 @@ const NESTED_SHELLS = new Map([
 
 // Feed suite-run's file operands to the ordinary import walk. A declared data
 // read alone does not establish execution. Keep known inputs even on a bad row.
-function suitePrograms(text, paths, unresolved, side) {
-  let groups;
-  try { groups = JSON.parse(text)?.groups; } catch { /* keep walking the other programs */ }
+function suitePrograms(text, paths, suiteEntries, unresolved, side) {
+  let suite;
+  try { suite = JSON.parse(text); } catch { /* keep walking the other programs */ }
+  const groups = suite?.groups;
   if (!Array.isArray(groups)) {
     unresolved.add(`${side} suite list unreadable`);
     return;
+  }
+  // The runner executes these probes before dispatch, even if no test file names
+  // their program. Never execute a probe while inspecting another commit.
+  const tools = side === 'tree' ? suite.treeTools : suite.tools;
+  if (!Array.isArray(tools)) unresolved.add(`${side} suite tool probes unreadable`);
+  else for (const argv of tools) {
+    if (!Array.isArray(argv) || !argv[0] || !argv.every(word => typeof word === 'string')) {
+      unresolved.add(`${side} suite probe argv unreadable`);
+      continue;
+    }
+    const [command, operand] = argv;
+    const interpreter = ['node', 'python3', 'bash', 'sh'].includes(posix.basename(command));
+    const operands = [command.includes('/') && command, interpreter && operand && !operand.startsWith('-') && operand];
+    for (const program of operands) {
+      if (!program || posix.isAbsolute(program) || !/^[\w./-]+$/.test(program)) continue;
+      const path = posix.join(NAMED_SUITE.binding.dir, program);
+      if (leavesTree(path) || traversesParentAfterDirectory(program)) unresolved.add(`${side} suite probe outside checkout`);
+      else paths.add(path);
+    }
+    unresolved.add(`${side} suite probe requires interpreter review: ${JSON.stringify(command)}`);
+  }
+  if (side === 'tree') {
+    for (const why of declarationProblems(suite.treeEnv)) unresolved.add('tree suite environment: ' + why);
+  } else if (suite.modules && typeof suite.modules === 'object' && !Array.isArray(suite.modules)) {
+    for (const dir of Object.keys(suite.modules)) {
+      if (dir === '.' || /^[\w-]+(?:\/[\w.-]+)*$/.test(dir) && !dir.split('/').some(part => part === '..' || part === '.')) {
+        paths.add(posix.join(dir, 'package.json'));
+      } else unresolved.add('unsupported suite package directory: ' + JSON.stringify(dir));
+    }
   }
   for (const group of groups) {
     if (!Array.isArray(group?.files)) {
@@ -543,14 +574,16 @@ function suitePrograms(text, paths, unresolved, side) {
       if (Boolean(entry?.tree) !== tree) continue;
       const file = entry?.file;
       if (group.runner !== 'node' && !(tree && ['bash', 'node-tsx'].includes(group.runner))) unresolved.add(`unsupported ${side} suite runner: ` + JSON.stringify(group.runner));
-      const suffix = group.runner === 'bash' && tree ? '.test.sh' : '.test.mjs';
-      const path = typeof file === 'string' && /^[\w.][\w./-]+$/.test(file) && file.endsWith(suffix)
+      const suffix = group.runner === 'bash' && tree ? /\.test\.sh$/ :
+        group.runner === 'node-tsx' && tree ? /\.test\.(?:mjs|ts)$/ : /\.test\.mjs$/;
+      const path = typeof file === 'string' && /^[\w.][\w./-]+$/.test(file) && suffix.test(file)
         ? posix.join(NAMED_SUITE.binding.dir, file) : null;
       if (!path || leavesTree(path)) {
         unresolved.add(`unsupported ${side} suite operand: ` + JSON.stringify(file));
         continue;
       }
       paths.add(path);
+      suiteEntries.add(path);
       if (!tree && !Array.isArray(entry.reads)) unresolved.add(`${file}: missing named suite reads`);
       const programs = NESTED_SHELLS.get(path);
       if (!programs) continue;
@@ -775,6 +808,10 @@ function memberPrograms(dump, reached, file) {
         bindings.add(TREE_PACKAGE);
         packages.push([TREE_PACKAGE, 'test:tree']);
         unresolved.add('test-suite-tree: Cargo, EPR_BIN and package environment remain unaudited');
+      }
+      if (name === 'test-baseline-recovery' && plainShell &&
+          text === "java -cp 'node_modules/npm-groovy-lint/lib/java/groovy/lib/*' groovy.ui.GroovyMain baseline-recovery-test.groovy") {
+        bindings.add('genesis/orchestrator/baseline-recovery-test.groovy');
       }
       if (name === 'test-harvest' && member.shebang && text === HARVEST_LOOP) bindings.add(HARVEST_SCRIPT);
     }
@@ -1340,6 +1377,14 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
         for (const candidate of found) if (candidate !== file) paths.add(candidate);
       }
     }
+    if (closure.programs.bindings.includes('genesis/orchestrator/baseline-recovery-test.groovy')) {
+      // The bootstrap holds the pnpm layout, manifests and lock. A locked package
+      // is not proof of the JVM's wildcard expansion on this device.
+      unresolved.add('test-baseline-recovery: JVM and installed npm-groovy-lint classpath require verification');
+      for (const key of ['JDK_JAVA_OPTIONS', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'GROOVY_OPTS']) {
+        if ((options.env || process.env)[key]) unresolved.add('test-baseline-recovery: JVM startup override ' + key);
+      }
+    }
     const packages = new Map();
     for (const [manifest, name] of closure.programs.packages) {
       paths.add(manifest);
@@ -1412,6 +1457,9 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       paths.add('genesis/build-manifest.json');
       paths.add(REACH_SCHEMA);
     }
+    // Suite steps inherit the runner's cwd even for files outside its directory.
+    const suiteEntries = new Set();
+    const directEntry = path => suiteEntries.has(path) || closure.programs.paths.includes(posix.relative(dirname(file), path));
     const visited = new Set();
     while (true) {
       const next = [...paths].filter(path => !visited.has(path));
@@ -1432,9 +1480,9 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
           paths.add('genesis/orchestrator/Jenkinsfile');
         }
         if (path === NAMED_SUITE.list && closure.programs.bindings.includes(NAMED_SUITE.path)) {
-          suitePrograms(text, paths, unresolved, 'named');
+          suitePrograms(text, paths, suiteEntries, unresolved, 'named');
         } else if (path === NAMED_SUITE.list && closure.programs.bindings.includes(TREE_PACKAGE)) {
-          suitePrograms(text, paths, unresolved, 'tree');
+          suitePrograms(text, paths, suiteEntries, unresolved, 'tree');
         } else if (packages.has(path)) {
           const scripts = JSON.parse(text).scripts || {};
           if (path === TREE_PACKAGE && closure.programs.bindings.includes(TREE_PACKAGE)) {
@@ -1485,8 +1533,8 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
             // An import of a reviewed program is reviewed only as an audited program itself.
             if (reviewed.has(path) && Object.hasOwn(PROGRAMS, imported)) reviewed.set(imported, 'program');
           }
-          if (closure.programs.paths.includes(posix.relative(dirname(file), path))) addLiteralChildPrograms(text, dirname(file), paths);
-        } else if (/\.(?:ba)?sh$/.test(path) && closure.programs.paths.includes(posix.relative(dirname(file), path))) {
+          if (directEntry(path)) addLiteralChildPrograms(text, dirname(file), paths);
+        } else if (/\.(?:ba)?sh$/.test(path) && directEntry(path)) {
           addLiteralShellPrograms(text, dirname(file), paths);
         }
       }

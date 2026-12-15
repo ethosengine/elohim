@@ -62,6 +62,9 @@ pub(crate) const SIGNER_IS_CHANNEL_CLAIM: &str = "channel-claim";
 pub(crate) struct VerifiedDerivation {
     /// CID of the Produce record as its device wrote it: the folded record without its `via:`.
     pub produce: String,
+    /// Absent on generic readers. Only set after reconstructing the corpus key and links.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corpus_verified: Option<u8>,
     /// The signed output: the one-entry tree holding `result.json`.
     pub output: String,
     pub method: String,
@@ -351,10 +354,37 @@ fn verify(event: &FlowEvent, via: &str) -> Result<VerifiedDerivation, String> {
             record.output
         ));
     }
-    let result = serde_json::from_slice(&result_bytes)
+    let result: serde_json::Value = serde_json::from_slice(&result_bytes)
         .map_err(|error| format!("result-not-json: {error}"))?;
+    let corpus = result["project"] == "eprfs-live-corpus"
+        || event
+            .classified_as
+            .iter()
+            .any(|s| s == "env:project=eprfs-live-corpus");
+    if corpus {
+        crate::artifact::gate_produce::check_corpus(&result)?;
+        if crate::artifact::gate_produce::corpus_key(&result)? != record.key {
+            return Err("signed corpus method or projected execution differs".into());
+        }
+        for field in [
+            "project",
+            "commit",
+            "closure",
+            "carry",
+            "grant",
+            "attestationId",
+            "observedAt",
+        ] {
+            let slot = super::one_slot(event, &format!("env:{field}="))
+                .ok_or_else(|| format!("absent or ambiguous corpus {field}"))?;
+            if result[field].as_str() != Some(slot) {
+                return Err(format!("signed corpus {field} differs from verdict"));
+            }
+        }
+    }
     Ok(VerifiedDerivation {
         produce,
+        corpus_verified: corpus.then_some(1),
         output: record.output.to_string(),
         method: signed_method,
         input: signed_input,

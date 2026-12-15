@@ -13,6 +13,8 @@ set -uo pipefail
 cd elohim/eprfs || exit 1
 log="$(mktemp)" || exit 1
 trap 'rm -f "$log"' EXIT
+result_dir=${GATE_CORPUS_RESULT:-}
+unset GATE_CORPUS_RESULT
 for target in flow_cites flow_scope live_manifest_integrity feedback_judge feedback_readings; do
   cargo test --workspace --features elohim-epr-cli/blob-store --test "$target" -- live_corpus_ 2>&1 | tee "$log"
   status=$?
@@ -21,6 +23,9 @@ for target in flow_cites flow_scope live_manifest_integrity feedback_judge feedb
   if [ "${ran:-0}" -lt 1 ]; then
     echo "[gate] eprfs-live-corpus: --test $target passed no live_corpus_ test; a rename or a filter drift would skip the live legs" >&2
     exit 1
+  fi
+  if [[ -n "$result_dir" ]]; then
+    printf '%s\n' "$ran" > "$result_dir/$target" || exit 1
   fi
   echo "[gate] eprfs-live-corpus: --test $target passed $ran live leg(s)"
 done
