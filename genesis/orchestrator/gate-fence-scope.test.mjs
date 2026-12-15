@@ -106,9 +106,12 @@ test('reads the table and transitive import closure only from the destination re
     substrate: { prefixes: ['peer/'], exact: [] },
   });
   const asked = [];
+  // Keep the simulated module's imports out of this test module's literal imports.
+  const typeOnly = './types.js';
+  const child = './child.mjs';
   const blobs = new Map([
     [`origin/dev:${FENCE_SCOPE_TABLE}`, table],
-    ['origin/dev:genesis/orchestrator/judge.mjs', "/** @type {import('./types.js').Model} */\nimport './child.mjs';\n"],
+    ['origin/dev:genesis/orchestrator/judge.mjs', `/** @type {import('${typeOnly}').Model} */\nimport '${child}';\n`],
     ['origin/dev:genesis/orchestrator/child.mjs', 'export const child = true;\n'],
   ]);
   const spawn = (_command, args) => {

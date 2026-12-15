@@ -754,6 +754,47 @@ test('F3b binds only the named orchestrator launch and keeps its dynamic suite u
   }
 });
 
+test('F3b follows named suite programs across directories and retains gaps without promoting reads', { skip }, t => {
+  const dir = 'genesis/orchestrator';
+  const file = dir + '/justfile';
+  const list = dir + '/suite-reads.json';
+  const project = { name: 'orchestrator', dir, run: { kind: 'just', recipe: 'gate' } };
+  const testFile = 'genesis/agentic/example.test.mjs';
+  const helper = 'genesis/agentic/helper.mjs';
+  const data = 'genesis/agentic/data.mjs';
+  const tree = dir + '/tree.test.mjs';
+  const entry = { file: '../agentic/example.test.mjs', reads: [data] };
+  const suite = files => JSON.stringify({ groups: [{ runner: 'node', files }] });
+  const { repo, base } = fixtureRepo(t, BASE, { extra: {
+    [file]: 'gate:\n    node suite-run.mjs named\n',
+    [dir + '/build-manifest.json']: JSON.stringify({ gate: { projects: { orchestrator: project } } }),
+    [dir + '/suite-run.mjs']: '// runner\n', [dir + '/suite-skips.mjs']: '// reporter\n',
+    [list]: suite([entry, { file: 'tree.test.mjs', tree: 'full checkout' }]),
+    [testFile]: "import './helper.mjs';\n", [helper]: 'export default 1;\n', [data]: '// data\n', [tree]: '// tree\n',
+  } });
+  const read = commit => recipeProgramInventoryAt(repo, commit, 'gate', { env, project, file });
+  const before = read(base);
+  assert.equal(before.digest, null);
+  assert.equal(before.unavailable, null);
+  for (const path of [testFile, helper]) assert.ok(before.inputs.some(([name]) => name === path), path);
+  for (const path of [data, tree]) assert.ok(!before.paths.includes(path), path);
+  const changed = commitFiles(repo, { [helper]: 'export default 2;\n' }, 'import drift');
+  assert.notDeepEqual(read(changed).inputs, before.inputs);
+  assert.deepEqual(governanceChangeAt({ root: repo, base, head: changed, env, project, spawn: spawnSync }).paths, [helper]);
+  const invalid = commitFiles(repo, { [list]: suite([null, { file: '../../../escape.test.mjs' },
+    { file: '--option.test.mjs' }, entry, { file: 'missing.test.mjs', reads: [] }]) }, 'bad operands');
+  const partial = read(invalid);
+  assert.equal(partial.digest, null);
+  assert.ok(partial.paths.includes(helper));
+  assert.equal(partial.unresolved.filter(row => row.startsWith('unsupported named suite operand')).length, 3);
+  assert.match(partial.unavailable, /missing\.test\.mjs/);
+  const runner = commitFiles(repo, { [list]: suite([entry]).replace('"node"', '"node-tsx"') }, 'runner drift');
+  const unsupported = read(runner);
+  assert.ok(unsupported.paths.includes(helper));
+  assert.ok(unsupported.unresolved.includes('unsupported named suite runner: "node-tsx"'));
+  assert.equal(unsupported.digest, null);
+});
+
 test('F3b tracks the named Berth test and the hook it slices without admitting shell execution', { skip }, t => {
   const dir = 'genesis/orchestrator';
   const file = dir + '/justfile';

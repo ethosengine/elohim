@@ -2840,10 +2840,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-15 (carry grants, RED preserved). The Codex issuance check requires a matching device envelope, mooring and live thread plus a direct steward response declaration. The audit accepts either supported recording runtime. Focused tests reproduced the former refusal and passed after the change. TUI task metadata cannot prove direct consent. No live grant issued. F3b review clarification: prepush-berth.test.mjs line 16 reaches MARKERS through literalImportClosure.
-    evidence-fingerprint: sha256:1083a462a0081a33
-    evidence-bytes: 113798
-    evidence-entries: 124
+      DELTA 2026-12-15 (F3b-exec-root, named programs). Comparing actual dispatch with recorded program inputs exposed 91 missing tests out of 92. All 92 now enter the import walk. The fixture caught an external helper edit, excluded tree tests and data-only reads, and retained refusal for missing files, unsafe paths and unsupported runners. All 89 recipe, bootstrap and fence tests passed. Nested command review remains open.
+    evidence-fingerprint: sha256:7195b070197fe81e
+    evidence-bytes: 114222
+    evidence-entries: 125
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

@@ -45,6 +45,14 @@ test('F3b named dispatch binds each test and the reporter to the keyed view', t 
   assert.equal(index, steps.length);
   assert.ok(index > 0);
   assert.equal(new Set(inputs).size, inputs.length, 'no duplicate resolved inputs');
+  const project = loadGateRegistry(root).get('orchestrator');
+  const programs = recipeProgramInventoryAt(root, commit, project.run.recipe, {
+    project, file: join(SUITE_DIR, 'justfile'), env: gitEnv(),
+  });
+  const recorded = new Set(programs.inputs.map(([path]) => path));
+  assert.deepEqual(inputs.filter(path => !recorded.has(path)), [], 'missing named programs');
+  assert.equal(programs.unavailable, null, 'all named programs and literal imports must be readable');
+  assert.equal(programs.digest, null, 'nested commands still require review');
 
   // Replay the committed superproject blobs in memory, changing just one object ID per
   // probe. Submodule pins stay out of this fixture; the real inventory above resolves them.

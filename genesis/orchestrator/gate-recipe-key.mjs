@@ -487,13 +487,9 @@ const NAMED_SUITE = {
   },
 };
 
-// prepush-berth.test.mjs splices the integration claim and Phase L blocks into
-// bash -c. Its scratch tree supplies Git, Berth and pool-policy stubs. Track the
-// whole hook conservatively, without treating every suite read as a program or
-// claiming to have resolved commands executed inside that scratch environment.
-function berthFixturePrograms(text, paths, unresolved) {
-  const file = 'prepush-berth.test.mjs';
-  const hook = '.husky/pre-push.bash';
+// Feed namedPlan's file operands to the ordinary import walk. A declared data
+// read alone does not establish execution. Keep known inputs even on a bad row.
+function namedSuitePrograms(text, paths, unresolved) {
   let groups;
   try { groups = JSON.parse(text)?.groups; } catch { /* keep walking the other programs */ }
   if (!Array.isArray(groups)) {
@@ -506,8 +502,20 @@ function berthFixturePrograms(text, paths, unresolved) {
       continue;
     }
     for (const entry of group.files) {
-      if (entry?.file !== file || entry.tree) continue;
-      paths.add(posix.join(NAMED_SUITE.binding.dir, file));
+      if (entry?.tree) continue;
+      const file = entry?.file;
+      if (group.runner !== 'node') unresolved.add('unsupported named suite runner: ' + JSON.stringify(group.runner));
+      const path = typeof file === 'string' && /^[\w.][\w./-]*\.test\.mjs$/.test(file)
+        ? posix.join(NAMED_SUITE.binding.dir, file) : null;
+      if (!path || leavesTree(path)) {
+        unresolved.add('unsupported named suite operand: ' + JSON.stringify(file));
+        continue;
+      }
+      paths.add(path);
+      if (!Array.isArray(entry.reads)) unresolved.add(`${file}: missing named suite reads`);
+      // The Berth fixture executes two hook slices in a scratch shell with stubs.
+      if (path !== posix.join(NAMED_SUITE.binding.dir, 'prepush-berth.test.mjs')) continue;
+      const hook = '.husky/pre-push.bash';
       paths.add(hook);
       if (!Array.isArray(entry.reads) || !entry.reads.includes(hook)) {
         unresolved.add(`${file}: missing declared read of ${hook}`);
@@ -1337,7 +1345,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
           unresolved.add('unreviewed program lookups: ' + path);
         }
         if (path === NAMED_SUITE.list && closure.programs.bindings.includes(NAMED_SUITE.path)) {
-          berthFixturePrograms(text, paths, unresolved);
+          namedSuitePrograms(text, paths, unresolved);
         } else if (packages.has(path)) {
           const scripts = JSON.parse(text).scripts || {};
           for (const name of packages.get(path)) {
