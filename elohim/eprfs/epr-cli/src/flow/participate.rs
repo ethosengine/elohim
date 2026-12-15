@@ -1431,10 +1431,10 @@ fn capacity(root: &Path, probes: &Probes) -> Known<Capacity> {
 }
 
 /// What a bounded child printed: its exit code, stdout and stderr.
-struct Ran(Option<i32>, Vec<u8>, Vec<u8>);
+pub(super) struct Ran(pub(super) Option<i32>, pub(super) Vec<u8>, Vec<u8>);
 
 /// Run `program args…` with no stdin, capped at `timeout`.
-fn run_bounded(program: &Path, args: &[&str], timeout: Duration) -> Result<Ran, String> {
+pub(super) fn run_bounded(program: &Path, args: &[&str], timeout: Duration) -> Result<Ran, String> {
     let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())

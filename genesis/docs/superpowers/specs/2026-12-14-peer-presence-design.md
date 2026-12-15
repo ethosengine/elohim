@@ -54,7 +54,8 @@ Readers recheck admission and repository binding. No public directory or cross-s
 | Entity and class | Authority and lifetime |
 |---|---|
 | Session presence, C | Derive locally from berth observations. Share only a coarse permitted effect keyed by device, session and generation. No prompts, tool names, private reasons or capacity in a human row. |
-| Artifact intent, C | The author alone revises or withdraws a subject on their session. A hook may announce preparing a push with ref and candidate until exit or expiry (row 260). It holds no lane. |
+| Work offer, B | An explicit `--intend` offer survives session expiry, including an offer on an artifact. It stays open until withdrawal or satisfaction. |
+| Transient activity, C | Only this live signal expires with the session. A hook may announce preparing a push with ref and candidate until exit or expiry (row 260). It holds no lane. |
 | Availability, B | A private device declaration keyed by DID proposes always-on or sometimes-on. Only a steward-approved, versioned roster policy makes that role effective for leases. Preserve its signed revisions across restarts. |
 | Station claim, B | The origin store keeps the durable flow record. Reuse station-record@1 and the signed serve binding with store incarnation, station identity and record CID. No duplicate claim stream. |
 
@@ -68,7 +69,15 @@ with 10 sessions each and 5 intents per session need 30 current session rows, 15
 3 device roles. At 20 claims per day the existing history grows by 7,300 claims plus transitions.
 Do not append a heartbeat to that history.
 
-Send replaceable, bounded snapshots of disclosed presence and intent per device, ordered by signed
+The October [live-session design](2026-10-14-live-session-plane-design.md) governs passing
+state. The live session register already implements deduplication and expiry. Join only a
+shared session. Coalesce updates at the source and at each independent relay. A host serves
+a bounded compute commitment within its envelope. A landing role conveys no host authority.
+With no session open, incur no presence traffic. At larger scale measure fanout, expiry and
+failover at 100 or more participants before enabling hosted delivery. Never decide a claim,
+lease, completion or admission from this signal.
+
+For a future live adapter, send replaceable, bounded frames of disclosed activity, ordered by signed
 generation and sequence. Reject replay, conflicting equal versions and excessive size. A newer full
 snapshot removes absent entries. Retain the high-water mark through restart. Bound freshness by
 signed expiry with the existing skew limit and local elapsed time since first receipt, never extend
@@ -184,11 +193,50 @@ integration. Listen with `berth inbox --session <id> --reader main --wait`. Mess
 station records travel over the existing device link. The first slice provides a snapshot,
 not a continuous subscription to every artifact.
 
-On each upgraded device, after checking its admitted roster and draining longer holds,
+## Durable work and advisory briefings
+
+Run `epr flow presence --brief` for the short read. Both agent startup hooks add
+`--session ID` to compare with the prior local briefing. The pre-push read is stateless.
+Only an explicit session brief saves a comparison index under the checkout's private
+status directory. A missing or corrupt index gives a new baseline. A disappearance means
+“no longer observed”. It need not mean withdrawal or completion. The brief reports berth
+moorings and declared writes. A mooring by itself leaves remote activity unknown.
+
+Use `epr flow presence --json` for the full reconciliation. Filter with `--on station:habit/name`,
+`--participant SESSION_OR_DID` or `--path RELATIVE_PATH`. The full read checks station
+declarations and calls the existing evidence judge. Each contribution carries its commitment,
+fulfilments, review and acceptance reading. The faster brief can report that a verdict
+exists but never grants acceptance. Neither read changes a station or acquires a lease.
+
+Declare an offer with `epr flow presence --intend station:habit/name --session ID --path 'src/**'`
+(quote the glob in a shell). Other subjects are `task:CID`, `backlog:ledger#row`,
+`artifact:path` and `lane:name`. Withdraw with `epr flow presence --withdraw OFFER_CID --session ID`.
+The offer is an EPR-REA Work intent. A station claim by its author satisfies both the
+station intent and the open matching offers. A withdrawal is a Cite event by that author.
+A disconnect never withdraws a plan.
+
+The authenticated serve statement carries a projection of open offers, capped at 40 offers
+and 10 KiB with an incomplete flag. The full statement stays under the existing 16 KiB limit.
+This projection uses the channel's own log prefix. No timer, mooring, heartbeat or private
+tool details enter the statement. Current offers can disappear on withdrawal or satisfaction.
+Only the originating ledger retains the full history. The receiving device treats the offer
+as a coordination hint and checks the sender, repository, admission and accepted head.
+
+## Activating the first epoch
+
+On every upgraded device check the full admitted roster and device key, verify the running
+peer matches the upgraded CLI, and drain outstanding holds. Run
+`epr peer lane-stage --peer <Shem-DID> --peer <ethosengine-DID>` on all three, including
+ThinkPad. Restart each upgraded peer to announce its signed stage. This reversible step
+leaves legacy rules active. Keep all three exchanging and perform the transition within
+one hour. If readiness expires, stage again. Never substitute a partial roster.
+After matching stages have crossed and the integration lane is quiet,
 use `epr peer lane-freeze --peer <Shem-DID> --peer <ethosengine-DID>` with verified full
-DIDs. This irreversibly freezes the first epoch on that device. Restart its upgraded peer,
-then inspect `epr peer leases --json` on every member. An absent lanePresence means legacy
-rules. A null active_from_ms means frozen. An active timestamp follows agreement and drain.
+DIDs on all three devices, including ThinkPad. Each freeze is irreversible. Restart all
+three upgraded peers to exchange their freezes. The drain is measured from the last freeze.
+Then inspect `epr peer leases --json` on every member. An absent lanePresence means legacy
+rules. A null or future active_from_ms means frozen. Wait for agreement and the full drain
+before landing, even when the activation time is known.
 A missing acknowledgement, incompatible membership or a different set cannot activate it.
 Keep old clients out of the landing path after freezing. A sometimes-on peer sends the
 candidate ref, base and evidence to an always-on integrator who fetches the current dev,

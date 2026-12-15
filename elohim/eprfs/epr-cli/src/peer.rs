@@ -207,7 +207,8 @@ pub type PeerResult<T> = Result<T, PeerCliError>;
 
 pub fn usage() -> String {
     "usage: epr peer <\n  \
-     lane-freeze --peer ALWAYS_ON_DID [--peer ALWAYS_ON_DID ...] [--root DIR] (one-time local freeze for dev-integration)\n  \
+     lane-stage --peer ALWAYS_ON_DID [--peer ALWAYS_ON_DID ...] [--root DIR] (publish reversible readiness)\n  \
+     | lane-freeze --peer ALWAYS_ON_DID [--peer ALWAYS_ON_DID ...] [--root DIR] (one-time local freeze for dev-integration)\n  \
      | id [--json]\n  \
      | serve [--check] [--root DIR] [--handle H] [--listen IP:PORT] \
      [--peer NODE_ID@IP:PORT]... [--policy PATH] [--payload-store DIR] [--install-root DIR]... \
@@ -246,7 +247,8 @@ pub fn run(args: &[String]) -> PeerResult<ExitCode> {
         Some("id") => id(&Options::parse(&args[1..])?),
         Some("serve") => serve(Options::parse(&args[1..])?),
         Some("status") => status(&Options::parse(&args[1..])?),
-        Some("lane-freeze") => lane::freeze(&args[1..]),
+        Some("lane-stage") => lane::prepare(&args[1..], false),
+        Some("lane-freeze") => lane::prepare(&args[1..], true),
         Some("leases") => leases(&Options::parse(&args[1..])?),
         Some("verdicts") => verdicts(&Options::parse(&args[1..])?),
         Some("artifacts") => artifacts(&Options::parse(&args[1..])?),
@@ -261,6 +263,7 @@ pub fn run(args: &[String]) -> PeerResult<ExitCode> {
                     "serve",
                     "status",
                     "leases",
+                    "lane-stage",
                     "lane-freeze",
                     "verdicts",
                     "artifacts",
@@ -1117,7 +1120,22 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
     let did = device.key.did_key();
     let signer_key = Arc::new(device.key);
     let statement_key = Arc::clone(&signer_key);
-    let binding_slot = Arc::new(eprfs_peer::BindingSlot::default());
+    let projection_key = Arc::clone(&signer_key);
+    let binding_slot = Arc::new(eprfs_peer::BindingSlot::with_projection(
+        move |base, records| {
+            // Only durable, explicitly shared offers. The live-session plane owns passing state.
+            let disclosure = crate::flow::presence::disclosure(records)?;
+            let mut statement = crate::flow::station_crossing::SignedStatement::verified(
+                base,
+                &projection_key.did_key(),
+            )
+            .ok()?
+            .statement;
+            statement.awareness_v1 = Some(disclosure);
+            let bytes = statement.sign(|m| projection_key.sign(m)).to_bytes();
+            (bytes.len() <= eprfs_peer::MAX_BINDING_BYTES).then_some(bytes)
+        },
+    ));
     let sink_root = options.root.clone();
     let sink_roster = device.lineage.roster.clone();
     let sink_chain_root = device.lineage.chain_root.clone();
@@ -1185,7 +1203,7 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
         // serving line and off the runtime's threads: a long ledger never delays readiness, and
         // the statement reaches the channel at the next reprojection.
         let crossings = {
-            let (root, did) = (options.root.clone(), did.clone());
+            let (root, did, peer_dir) = (options.root.clone(), did.clone(), peer_dir.clone());
             let (key, slot) = (Arc::clone(&statement_key), Arc::clone(&binding_slot));
             tokio::task::spawn_blocking(move || {
                 serve_crossings(&root, &peer_dir, &did, &chain_root, &key, &slot)
@@ -1305,6 +1323,8 @@ fn serve_crossings(
         chain_root: chain_root.to_string(),
         repository: repository.clone(),
         stores: stores.clone(),
+        lane_ready_v1: lane::ready(peer_dir, did, chain_root, &repository).unwrap_or_default(),
+        awareness_v1: None,
         lane_v1: match lane::local(peer_dir, did, chain_root, &repository) {
             Ok(agreement) => agreement,
             Err(error) => {

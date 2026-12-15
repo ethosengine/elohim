@@ -490,6 +490,8 @@ fn statement(key: &DeviceKey, repository: &str, stores: Vec<String>) -> SignedSt
         repository: repository.into(),
         stores,
         lane_v1: None,
+        lane_ready_v1: None,
+        awareness_v1: None,
     }
     .sign(|message| key.sign(message))
 }

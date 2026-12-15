@@ -1155,6 +1155,19 @@ pub struct Statement {
     /// Absent until the steward explicitly freezes this device for the first lane epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane_v1: Option<LaneFreeze>,
+    /// Readiness is reversible and cannot substitute for a durable freeze.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_ready_v1: Option<LaneStage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awareness_v1: Option<super::presence::Disclosure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaneStage {
+    pub members: BTreeSet<String>,
+    pub always_on: BTreeSet<String>,
+    pub staged_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

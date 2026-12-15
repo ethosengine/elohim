@@ -1208,7 +1208,7 @@ fn assertion(
     }
 }
 
-fn commitment_evidence(
+pub(super) fn commitment_evidence(
     root: &(impl acceptance::EvidenceResources + ?Sized),
     id: &Cid,
     commitment: &Commitment,

@@ -3335,6 +3335,8 @@ fn fresh_station_suggestions_require_complete_current_heads_and_survive_reconnec
         repository: "repo:ethosengine/elohim".into(),
         stores: vec![store.to_string()],
         lane_v1: None,
+        lane_ready_v1: None,
+        awareness_v1: None,
     }
     .sign(|bytes| b.key.sign(bytes));
     crossing::cache_statement(
@@ -3449,6 +3451,74 @@ fn fresh_station_suggestions_require_complete_current_heads_and_survive_reconnec
         "fixture",
         "--json",
     ]);
+    let offer_args = [
+        "flow",
+        "presence",
+        "--intend",
+        "station:work/A",
+        "--session",
+        "fixture",
+        "--path",
+        "src/**",
+        "--json",
+    ];
+    let offer = run(&offer_args);
+    assert_eq!(offer, run(&offer_args));
+    let brief = [
+        "flow",
+        "presence",
+        "--brief",
+        "--session",
+        "fixture",
+        "--json",
+    ];
+    let before = run(&brief);
+    assert_eq!(before["baseline"], true);
+    let paths = run(&[
+        "flow",
+        "presence",
+        "--path",
+        "src/a.rs",
+        "--participant",
+        "fixture",
+        "--json",
+    ]);
+    assert_eq!(paths["rows"][0]["evidence"], offer["cid"], "{paths}");
+    let lane = run(&[
+        "flow",
+        "presence",
+        "--intend",
+        "lane:dev-integration",
+        "--session",
+        "fixture",
+        "--json",
+    ]);
+    let withdrawal = [
+        "flow",
+        "presence",
+        "--withdraw",
+        lane["cid"].as_str().unwrap(),
+        "--session",
+        "other",
+        "--json",
+    ];
+    assert!(!a
+        .command()
+        .current_dir(root)
+        .args(withdrawal)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let mut own = withdrawal;
+    own[5] = "fixture";
+    run(&own);
+    let gone = run(&["flow", "presence", "--on", "lane:dev-integration", "--json"]);
+    assert!(!gone["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["relation"] == "intends"));
     run(&[
         "flow",
         "claim",
@@ -3458,6 +3528,26 @@ fn fresh_station_suggestions_require_complete_current_heads_and_survive_reconnec
         "fixture",
         "--json",
     ]);
+    let after = run(&brief);
+    assert_eq!(after["baseline"], false);
+    assert!(after["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c.as_str().unwrap().contains("work/A")));
+    let station = run(&["flow", "presence", "--on", "station:work/A", "--json"]);
+    let contributions = &station["rows"][0]["contributions"];
+    assert_eq!(contributions[0]["satisfies"][1], offer["cid"], "{station}");
+    assert_eq!(contributions[0]["state"], "claimed");
+    assert!(station["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["device"] == did));
+    assert_eq!(
+        run(&["flow", "presence", "--since", "bad", "--json"])["historyGap"],
+        true
+    );
     std::fs::write(root.join("README.md"), "local edit").unwrap();
     let view = run(&["flow", "stations", "--presence", "--json"]);
     assert_eq!(view["localClaims"][0]["address"], "work/A", "{view}");
@@ -3483,6 +3573,47 @@ fn lane_freeze_survives_restart_and_never_activates_on_legacy_or_tampered_eviden
     assert!(!run(&["peer", "lane-freeze", "--check", "--peer", &did])
         .status
         .success());
+    assert!(!run(&["peer", "lane-freeze", "--peer", &did])
+        .status
+        .success());
+    assert!(run(&["peer", "lane-stage", "--peer", &did])
+        .status
+        .success());
+    assert!(!run(&["peer", "lane-freeze", "--peer", &did])
+        .status
+        .success());
+    assert!(leases_json(&a, a.root(), &policy)
+        .get("lanePresence")
+        .is_none());
+    use elohim_epr_cli::flow::station_crossing as crossing;
+    let policy_path = root.join("genesis/agentic/pool-policy.json");
+    std::fs::create_dir_all(policy_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        policy_path,
+        r#"{"berth":{"channel":{"freshness_s":120,"max_skew_s":30}}}"#,
+    )
+    .unwrap();
+    let stage: crossing::SignedStatement =
+        serde_json::from_slice(&std::fs::read(a.peer_dir().join("lane-stage-v1.json")).unwrap())
+            .unwrap();
+    let other = b.key.did_key();
+    save_served_table(&a, root, Some((&other, now_unix_s() * 1000)));
+    let mut heads = HeadTable::load(&a.peer_dir()).unwrap();
+    heads.channel.advertised.insert(other.clone(), 1);
+    heads.save(&a.peer_dir()).unwrap();
+    let mut s = stage.statement;
+    s.device = other.clone();
+    s.stores = vec![s.chain_root.clone()];
+    let signed = s.sign(|bytes| b.key.sign(bytes));
+    crossing::cache_statement(
+        root,
+        &other,
+        1,
+        &heads.devices[&other].root.to_string(),
+        &signed.to_bytes(),
+        None,
+    )
+    .unwrap();
     let out = run(&["peer", "lane-freeze", "--peer", &did]);
     assert!(
         out.status.success(),

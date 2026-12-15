@@ -49,7 +49,7 @@ use crate::announce::{topic_for, Channel, HeadVerdict, REANNOUNCE_EVERY};
 use crate::blob_mount::{
     rfc3339_utc, BlobMount, DeviceScope, ServedDraw, SharedServePolicy, INDEX_RETRY_FIRST,
 };
-use crate::channel::{channel_tier_id, project_channel_with, BindingSlot, ChannelStore};
+use crate::channel::{channel_tier_id, project_bound, BindingSlot, ChannelStore};
 use crate::connections::{ConnectionBook, RECOVERY_RESET};
 use crate::endpoint::bind_on;
 use crate::error::PeerError;
@@ -2507,12 +2507,11 @@ impl Run {
             .iter()
             .map(|(device, state)| (device.clone(), state.leaf()))
             .collect();
-        let binding = self.config.binding.own.as_ref().and_then(|slot| slot.get());
-        match project_channel_with(
+        match project_bound(
             &self.flow,
             self.config.rules.allow(),
             &nacks,
-            binding.as_deref(),
+            self.config.binding.own.as_deref(),
         ) {
             Ok(tree) => {
                 // Only a projection that succeeded settles this state of the log; a failed one

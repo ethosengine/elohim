@@ -306,9 +306,19 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
     }
     attribution.append_slots(&mut classified_as);
 
+    let provider = AgentRef(attribution.provider(&author));
+    let mut satisfies = vec![intent_cid];
+    if let (Some(station), Some((session, _))) = (&station, &scope) {
+        satisfies.extend(super::presence::work::answers(
+            &records,
+            &station.address,
+            session,
+            &provider,
+        ));
+    }
     let commitment = Commitment {
         action: ReaVerb::Produce,
-        provider: AgentRef(attribution.provider(&author)),
+        provider,
         receiver: super::repository_agent(root)?,
         resource_spec: ResourceSpec {
             classified_as,
@@ -321,7 +331,7 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
         valid_from: Some(occurred_at.clone()),
         valid_until: None,
         state: CommitmentState::Active,
-        satisfies: vec![intent_cid],
+        satisfies,
         bound: None,
     };
 

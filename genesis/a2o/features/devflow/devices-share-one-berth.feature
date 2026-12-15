@@ -37,6 +37,8 @@ Feature: Devices share one berth — a shared resource is held once across all o
 
   The berth and its resources
 
+  - A STATION is a shared work item. A fresh station claim removes it from suggestions.
+    Other agents can still claim it and edit the same files. Only a resource lease is exclusive.
   - The BERTH is the per-workspace tool that decides which session may use a resource. A session
     MOORS (registers itself) with the berth, then CLAIMS a resource. A granted claim is a LEASE: a
     record of who holds the resource, from which device and session, and since when. Each lease
@@ -188,6 +190,21 @@ Feature: Devices share one berth — a shared resource is held once across all o
       And matthew's roster admits both devices
       And session "claude-1" is moored on device A and session "codex-1" is moored on device B
       And the link between the two devices is up, and each device has folded the other's current head
+
+    @work-presence @concern:agents-arrive-briefed
+    Scenario: A contribution offer reaches a peer without claiming the landing lane
+      When the agent on A offers to help with dev-integration
+      Then B sees the offer from A and the lane remains free
+      When the same agent withdraws that offer on A
+      Then B sees the offer disappear without a release
+
+    @work-presence @station-roundtrip @concern:agents-arrive-briefed
+    Scenario: Agents see each other's station claims and can still contribute independently
+      Given both devices declare the same station "work/A"
+      When "claude-1" on A claims the station "work/A"
+      Then B leaves "work/A" out of suggestions because A has claimed it
+      When "codex-1" on B also claims "work/A" and edits its own checkout
+      Then A sees both contributors to "work/A" without adopting the edit
 
     Scenario: A claim on a shared resource held by the other device is refused naming who holds it
       Given session "claude-1" on device A holds the steward-scoped resource "dev-integration"

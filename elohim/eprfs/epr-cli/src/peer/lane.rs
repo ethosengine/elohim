@@ -1,6 +1,6 @@
 //! One-time dev-integration transition. No automatic enrollment, rollback or role changes.
 use super::{Device, Options, PeerCliError, PeerResult};
-use crate::flow::station_crossing::{BindingCache, LaneFreeze, SignedStatement};
+use crate::flow::station_crossing::{BindingCache, LaneFreeze, LaneStage, SignedStatement};
 use eprfs_peer::{Admission, LanePresence, Settlement};
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -39,7 +39,103 @@ fn members(admission: &Admission) -> BTreeSet<String> {
     admission.devices().into_iter().map(str::to_owned).collect()
 }
 
-pub(super) fn freeze(args: &[String]) -> PeerResult<ExitCode> {
+const READY: &str = "lane-stage-v1.json";
+const STAGE_LIFETIME_MS: u64 = 3_600_000;
+
+pub(super) fn ready(
+    dir: &Path,
+    did: &str,
+    chain: &str,
+    repo: &str,
+) -> PeerResult<Option<LaneStage>> {
+    let bytes = match std::fs::read(dir.join(READY)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let s = SignedStatement::verified(&bytes, did)
+        .map_err(PeerCliError::InvalidArguments)?
+        .statement;
+    if s.chain_root != chain || s.repository != repo || s.lane_v1.is_some() {
+        return Err(PeerCliError::InvalidArguments(
+            "readiness belongs to another epoch or repository".into(),
+        ));
+    }
+    Ok(s.lane_ready_v1)
+}
+
+fn unanimous(
+    root: &Path,
+    device: &Device,
+    chain: &str,
+    repo: &str,
+    want: &LaneStage,
+) -> PeerResult<()> {
+    let me = device.key.did_key();
+    let cache = BindingCache::load(root);
+    let heads = eprfs_peer::HeadTable::load(&device.peer_dir)
+        .map_err(|e| PeerCliError::InvalidArguments(e.to_string()))?;
+    let ttl = crate::flow::carry::DeviceFold::read(root)
+        .freshness_s
+        .unwrap_or_default()
+        .saturating_mul(1000);
+    let current = |r: &LaneStage| {
+        r.members == want.members
+            && r.always_on == want.always_on
+            && want
+                .staged_ms
+                .checked_sub(r.staged_ms)
+                .is_some_and(|age| age < STAGE_LIFETIME_MS)
+    };
+    for did in &want.members {
+        let matches = if did == &me {
+            ready(&device.peer_dir, &me, chain, repo)?
+                .as_ref()
+                .is_some_and(current)
+        } else {
+            cache
+                .devices
+                .get(did)
+                .zip(heads.devices.get(did))
+                .is_some_and(|(cached, head)| {
+                    if cached.seq > head.seq
+                        || cached.root != head.root.to_string()
+                        || heads.channel.advertised.get(did) != Some(&head.seq)
+                        || !want
+                            .staged_ms
+                            .checked_sub(head.folded_at)
+                            .is_some_and(|age| age < ttl)
+                    {
+                        return false;
+                    }
+                    let Ok(signed) = SignedStatement::verified(&cached.statement.to_bytes(), did)
+                    else {
+                        return false;
+                    };
+                    let s = signed.statement;
+                    s.chain_root == chain
+                        && s.repository == repo
+                        && !s.stores.is_empty()
+                        && match s.lane_v1 {
+                            Some(f) => {
+                                f.members == want.members
+                                    && f.always_on == want.always_on
+                                    && s.lane_ready_v1.is_some()
+                            }
+                            None => s.lane_ready_v1.as_ref().is_some_and(current),
+                        }
+                })
+        };
+        if !matches {
+            return Err(PeerCliError::InvalidArguments(format!(
+                "no current matching signed lane readiness from {did}. No freeze written"
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn prepare(args: &[String], freeze_now: bool) -> PeerResult<ExitCode> {
     use crate::flow::station_crossing as crossing;
     if args
         .chunks(2)
@@ -68,7 +164,29 @@ pub(super) fn freeze(args: &[String]) -> PeerResult<ExitCode> {
             "name the admitted always-on device DIDs with --peer".into(),
         ));
     }
-    let path = device.peer_dir.join(FILE);
+    if device.peer_dir.join(FILE).try_exists()? {
+        return Err(PeerCliError::InvalidArguments(
+            "first epoch already frozen".into(),
+        ));
+    }
+    let path = device.peer_dir.join(if freeze_now { FILE } else { READY });
+    let repo = crate::flow::repository_agent(&options.root)
+        .map_err(|e| PeerCliError::InvalidArguments(e.to_string()))?
+        .0;
+    let stage = LaneStage {
+        members: roster.clone(),
+        always_on: always_on.clone(),
+        staged_ms: super::unix_ms(),
+    };
+    if freeze_now {
+        unanimous(
+            &options.root,
+            &device,
+            admission.chain_root(),
+            &repo,
+            &stage,
+        )?;
+    }
     let freeze = LaneFreeze {
         members: roster,
         always_on,
@@ -83,13 +201,23 @@ pub(super) fn freeze(args: &[String]) -> PeerResult<ExitCode> {
             .map_err(|e| PeerCliError::InvalidArguments(e.to_string()))?
             .0,
         stores: Vec::new(),
-        lane_v1: Some(freeze),
+        lane_v1: freeze_now.then_some(freeze),
+        lane_ready_v1: (!freeze_now).then_some(stage),
+        awareness_v1: None,
     }
     .sign(|message| device.key.sign(message));
     file.write_all(&signed.to_bytes())?;
     file.as_file().sync_all()?;
-    file.persist_noclobber(path).map_err(|e| e.error)?;
+    if freeze_now {
+        file.persist_noclobber(path).map_err(|e| e.error)?;
+    } else {
+        file.persist(path).map_err(|e| e.error)?;
+    }
     std::fs::File::open(&device.peer_dir)?.sync_all()?;
+    if !freeze_now {
+        println!("readiness staged for one hour. Legacy confirmation remains in force.");
+        return Ok(ExitCode::SUCCESS);
+    }
     println!("dev-integration frozen locally. Restart the upgraded peer to publish its signed agreement.");
     Ok(ExitCode::SUCCESS)
 }
@@ -123,6 +251,10 @@ pub(super) fn policy(
         {
             return None;
         }
+        statement
+            .lane_ready_v1
+            .as_ref()
+            .filter(|r| r.members == local.members && r.always_on == local.always_on)?;
         statement.lane_v1
     });
     Ok(Some(LanePresence {
