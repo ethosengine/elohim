@@ -3867,22 +3867,32 @@ fn unattended_feedback_round_trip() {
         cmd
     };
     for device in [&a, &b] {
-        // gate-reads: .epr-meta/feedback-policy.json .epr-meta/feedback-capacity.json .claude/epr-meta/policies.yaml
-        for rel in [
-            ".epr-meta/feedback-policy.json",
-            ".epr-meta/feedback-capacity.json",
-            ".claude/epr-meta/policies.yaml",
-        ] {
-            let target = device.checkout.path().join(rel);
-            fs::create_dir_all(target.parent().unwrap()).unwrap();
-            fs::copy(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../..")
-                    .join(rel),
-                target,
-            )
-            .unwrap();
-        }
+        let root = device.checkout.path();
+        fs::create_dir_all(root.join(".epr-meta")).unwrap();
+        fs::write(
+            root.join(".epr-meta/feedback-policy.json"),
+            json!({
+                "id":"fixture@1","authority":"human:fixture","participant":null,
+                "producers":["brit","epr"],"automaticCapture":true,"deliberateEvidence":true,
+                "response":"repair","sharing":"separately-authorized"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            root.join(".epr-meta/feedback-capacity.json"),
+            json!({"policy":"feedback-local-retention@1","params":{}}).to_string(),
+        )
+        .unwrap();
+        // gate-reads: .claude/epr-meta/policies.yaml
+        fs::create_dir_all(root.join(".claude/epr-meta")).unwrap();
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../..")
+                .join(".claude/epr-meta/policies.yaml"),
+            root.join(".claude/epr-meta/policies.yaml"),
+        )
+        .unwrap();
         let out = command(device)
             .args(["feedback", "migrate", "--legacy-writers-quiesced"])
             .output()
