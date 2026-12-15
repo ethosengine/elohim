@@ -497,3 +497,25 @@ test('node in the tool directory leaves the key unchanged: the row has the same 
   assert.equal(row.node, process.version);
   assert.deepEqual(Object.keys(row.tools).sort(), [...f.decl.tools].sort(), 'node is not a declared tool');
 });
+
+test('fixture tools keep feedback queues and notice markers outside the device state', t => {
+  const f = fixture(t);
+  const caller = { ...f.base, XDG_STATE_HOME: f.root, XDG_CACHE_HOME: f.root };
+  const gate = treeEnvelope(caller, f.decl);
+  const tests = treeEnvelope(gate.env, f.decl, { stage: 'tests' });
+  for (const [key, name] of [['XDG_STATE_HOME', 'state'], ['XDG_CACHE_HOME', 'cache']]) {
+    const path = join(dirname(gate.env.TMPDIR), name);
+    assert.equal(gate.env[key], path);
+    assert.equal(tests.env[key], path);
+    assert.equal(lstatSync(path).mode & 0o777, 0o700);
+    assert.notEqual(path, caller[key]);
+  }
+  const child = spawnSync(process.execPath, ['-e', `
+    const fs = require('node:fs');
+    const queue = process.env.XDG_STATE_HOME + '/brit/feedback-spool';
+    fs.mkdirSync(queue, {recursive:true});
+    fs.writeFileSync(queue + '/fixture.json', '{}');
+  `], { env: tests.env });
+  assert.equal(child.status, 0);
+  assert.throws(() => lstatSync(join(f.root, 'brit/feedback-spool/fixture.json')), { code: 'ENOENT' });
+});

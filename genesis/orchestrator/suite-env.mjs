@@ -14,6 +14,8 @@
 //     key already covers.
 //   - TMPDIR is <run directory>/tmp under /var/tmp (runTop), never /tmp and never inside a
 //     repository; the tests get the gate's, checked again. It is a per-run path and is not keyed.
+//   - XDG_STATE_HOME and XDG_CACHE_HOME belong to this run. A test recorder
+//     cannot fill the developer's gap queue or suppress their first observation.
 //   - The runner's names (`runner`) reach the launcher only; the tests get the `launcher` names. Each
 //     is an exact name with its reason: no pattern passes a family of variables.
 //   - Every other variable is absent, every mode switch included (EPR_FOLLOW_SIBLING among them). A
@@ -269,6 +271,10 @@ export function validRunTop(top, realBase) {
     if (!top.slice(realBase.length + 1).startsWith(RUN_TOP_PREFIX)) return false;
     const st = lstatSync(top);
     if (!st.isDirectory() || st.uid !== uidNow() || (st.mode & 0o7777) !== 0o755) return false;
+    for (const name of ['state', 'cache']) {
+      const dir = lstatSync(join(top, name));
+      if (!dir.isDirectory() || dir.uid !== uidNow() || (dir.mode & 0o7777) !== 0o700) return false;
+    }
     const tmp = lstatSync(join(top, 'tmp'));
     if (!tmp.isDirectory() || tmp.uid !== uidNow() || (tmp.mode & 0o7777) !== 0o1777) return false;
     // From tmp/ itself up: a .git planted in tmp/ (1777) counts as much as one above the base.
@@ -291,6 +297,7 @@ export function runTop(base = RUN_TEMP_BASE) {
   chmodSync(top, 0o755);
   const fd = openSync(join(top, OWNER_FILE), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
   try { writeSync(fd, JSON.stringify({ pid: process.pid, start: processStart(process.pid) })); } finally { closeSync(fd); }
+  for (const name of ['state', 'cache']) mkdirSync(join(top, name), { mode: 0o700 });
   mkdirSync(join(top, 'tmp'));
   chmodSync(join(top, 'tmp'), 0o1777);
   runTops.set(real, top);
@@ -395,6 +402,8 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
     copyNamed(base, Object.keys(decl.launcher), carry);
   }
   carry.TMPDIR = join(top, 'tmp');
+  carry.XDG_STATE_HOME = join(top, 'state');
+  carry.XDG_CACHE_HOME = join(top, 'cache');
   // A refusal line inherited from a caller is never carried on.
   delete carry[ENVELOPE_REFUSED_ENV];
   if (stage !== 'gate') delete carry[TREE_ENV_MARKER];

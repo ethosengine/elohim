@@ -1083,3 +1083,117 @@ fn trailing_option_requires_value_and_names_the_option() {
             .contains(&format!("option requires value: {option}")));
     }
 }
+
+#[test]
+fn init_is_repeatable_and_never_converts_legacy_evidence() {
+    let dir = fixture();
+    let root = dir.path();
+    capacity_fixture(root);
+    assert_eq!(value(run(root, &["init"], None))["retainedBytes"], 0);
+    let args = [
+        "capture",
+        "--producer",
+        "brit",
+        "--operation",
+        "status",
+        "--outcome",
+        "passed",
+        "--invocation",
+        "probe",
+    ];
+    let original = value(run(root, &args, None));
+    assert!(
+        value(run(root, &["init"], None))["retainedBytes"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(value(run(root, &args, None)), original);
+    assert_eq!(
+        value(run(root, &["list"], None))["experiences"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let legacy = fixture();
+    let root = legacy.path();
+    value(run(root, &args, None));
+    let log = root.join(".eprfs/status/feedback.jsonl");
+    let bytes = std::fs::read(&log).unwrap();
+    capacity_fixture(root);
+    assert!(!run(root, &["init"], None).status.success());
+    assert!(!run(root, &["init", "--legacy-writers-quiesced"], None)
+        .status
+        .success());
+    assert_eq!(bytes, std::fs::read(log).unwrap());
+    assert!(!root.join(".eprfs/status/feedback/state.json").exists());
+}
+
+#[test]
+fn deferred_is_root_bound_private_and_retry_safe() {
+    let checkout = fixture();
+    let root = checkout.path();
+    let other = fixture();
+    let state = tempfile::tempdir().unwrap();
+    let queue = state.path().join("brit/feedback-deferred");
+    std::fs::create_dir_all(&queue).unwrap();
+    let note = queue.join("00000000000000000000000000000000.json");
+    let mut row = json!({"v":1,"at":"2026-12-06T22:03:43Z","producer":"brit","operation":"build",
+        "outcome":"refused","elapsed_ms":17,"invocation":"private-probe-587","root":root,
+        "claim":"brit/command:build","emitter":"unrecorded:0.3.20+exe.abcdef012345"});
+    let bytes = row.to_string();
+    std::fs::write(&note, &bytes).unwrap();
+    let drain = |path: &std::path::Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_epr"))
+            .args(["feedback", "drain-deferred", "--json", "--root"])
+            .arg(path)
+            .args(args)
+            .env("XDG_STATE_HOME", state.path())
+            .env("EPR_SESSION_LAZY", "1")
+            .output()
+            .unwrap()
+    };
+    assert_eq!(value(drain(other.path(), &[]))["foreign"], 1);
+    assert!(note.exists());
+    capacity_fixture(root);
+    assert!(!drain(root, &[]).status.success());
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), bytes);
+    value(run(root, &["init"], None));
+    let dry = value(drain(root, &["--dry-run"]));
+    assert_eq!(dry["eligible"], 1);
+    assert_eq!(dry["drained"], 0);
+    assert!(note.exists());
+    let bad = queue.join("11111111111111111111111111111111.json");
+    std::fs::write(&bad, "{}").unwrap();
+    let link = queue.join("22222222222222222222222222222222.json");
+    std::os::unix::fs::symlink(&note, &link).unwrap();
+    let first = value(drain(root, &[]));
+    assert_eq!(first["drained"], 1);
+    assert_eq!(first["skipped"], 2);
+    assert!(!note.exists());
+    assert!(bad.exists() && link.is_symlink());
+    let records = value(run(root, &["list"], None));
+    let o = &records["experiences"][0]["occurrence"];
+    assert_eq!(o["observedAt"], row["at"]);
+    assert_eq!(o["subject"], row["claim"]);
+    assert_eq!(o["detail"]["emitter"], row["emitter"]);
+    assert_eq!(o["durationMs"], 17);
+    assert!(o["participant"].is_null());
+    assert!(!records.to_string().contains("private-probe"));
+    std::fs::write(&note, bytes).unwrap();
+    assert_eq!(value(drain(root, &[]))["duplicate"], 1);
+    assert_eq!(value(drain(root, &[]))["drained"], 0);
+    row["elapsed_ms"] = 99.into();
+    std::fs::write(&note, row.to_string()).unwrap();
+    assert_eq!(value(drain(root, &[]))["skipped"], 3);
+    assert!(note.exists());
+    assert_eq!(records, value(run(root, &["list"], None)));
+    #[cfg(feature = "feedback-readings")]
+    {
+        let triage = value(run(root, &["triage", "--readings"], None));
+        assert_eq!(triage["tally"]["notJudged"], 1);
+        assert_eq!(triage["tally"]["inUnits"], 0);
+    }
+}

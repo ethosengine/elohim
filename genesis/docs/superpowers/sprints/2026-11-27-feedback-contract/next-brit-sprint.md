@@ -48,3 +48,20 @@ Check capacity against the intended private store and preserve the baseline. Use
 The installed Brit 0.3.20 declaration gives every claim device-only reach. EPR’s recorder failures are separate. Keep command outcomes private. For a subsequent Brit release, explicitly review which actionable claims may reach the steward. Bind its validated declaration to the verified release under [FB-2d in the device reading plan](../../plans/2026-11-28-feedback-fb2-device-reading-plan.md). Reject unknown emitters and claims outside that declaration. Never infer permission from a claim’s severity.
 
 **Selection rule.** Reproduce one eligible capability gap reported by the most distinct devices on the affected release. Break ties by affected sessions, then by recency. Record expected refusals separately. Verify the fix by rerunning the failing operation on an affected device and checking the feedback reading after the new release. If peer evidence remains absent, finish capture recovery and leave the command choice open.
+
+## Sprint execution on 15 December 2026
+
+ThinkPad recovered 256 gap notes into 18 distinct records across 16 sessions. The first drain kept all 1,720 prior observations. No file was skipped or left behind. The second drain found zero. Of the original notes, 246 reported a missing cutover. Fifty named temporary test tools. The two groups overlap.
+
+A separate queue held 15 delayed results for the main checkout. Replaying a private copy twice yielded 15 new observations and then 15 recognized duplicates. The live pass recovered all 15 and a second pass found zero. The store now holds 1,753 observations. All earlier records kept their identifiers. The importer hashes the invocation token and retains the original time, claim, outcome, duration and emitter. It leaves the missing session and participant unknown. The judge lists these results separately from the records it counts toward a session bound.
+
+### Recovery on a device running this revision
+
+1. Run `just dev prep` in the intended checkout. Preparation calls `epr feedback init --root <checkout>` where both policies exist. A warning leaves other preparation work available. Inspect the warning before relying on capture. If there is legacy evidence, stop the old writers, preserve the store and use the explicit offline migration command. Never assert quiescence on behalf of another process.
+2. Check `epr feedback capacity --root <checkout> --json` and save private copies of the store and both queues. Follow section 3 for gap notes. The device shares one gap queue across checkouts. Select one receiving store deliberately.
+3. Use `epr feedback drain-deferred --root <checkout> --dry-run --json`. Compare eligible, duplicate, foreign and skipped counts. Review overlaps against retained evidence before applying. The preview checks identities and input shape. It cannot reserve space. Run the same command without `--dry-run`, then repeat. A foreign item stays for its original checkout. Preserve any unreadable or conflicting item for review. A bounded scan needs another inspection.
+4. Verify the retained records and check both queues again. The three scenarios tagged `@feedback-recovery` exercise first capture, preservation of legacy bytes and replay in two checkouts. The orchestrator tree tests now use per-run state and cache directories.
+
+The verified ThinkPad Brit 0.3.20 declaration passed the local readings schema. All 72 claims remain device-only. Shem's direct report is the baseline for a future comparison. Household activation and the other devices' drain receipts are outstanding. The selection rule in section 4 leaves the next command change open.
+
+On the live ThinkPad FB-4a checkout, after first initialization, two successful status commands with a fresh notice cache produced one passed observation and no new gap. The isolated preparation scenario also preserved the identifier on repeat. Confirmation from a subsequent independent worktree session remains pending.

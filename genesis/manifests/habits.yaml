@@ -1770,10 +1770,10 @@ habits:
       - "cargo test -p elohim-epr-cli --test feedback (owning eprfs gate/pool environment)"
       - "cargo test -p elohim-epr-cli --test feedback_store_lives (owning eprfs gate/pool environment)"
     evidence: >
-      DELTA 2026-12-15 (FB-4a, status unchanged) — Two isolated peer daemons exchanged a closed EPR recorder-refusal summary. The receiver counted two sessions on one device, the sender retained its four notes, and no private occurrence was imported. The CLI peer, feedback, readings and store suites passed 97 tests, with two summary unit tests and eight shape tests also green. Household rollout and a steward-eligible Brit declaration remain open.
-    evidence-fingerprint: sha256:71c47f4cfdd1e842
-    evidence-bytes: 31803
-    evidence-entries: 26
+      DELTA 2026-12-15 (capture recovery, status unchanged) — ThinkPad drained 256 gap notes and 15 delayed results with zero skips and zero on repeat. All 1,720 earlier observations survived. Three @feedback-recovery scenarios passed. Sibling recovery remains unverified.
+    evidence-fingerprint: sha256:c0320fa2736be2db
+    evidence-bytes: 32073
+    evidence-entries: 27
     guard: >
       An aggregate count is not a set of individually witnessed occurrences. A proposal,
       validation attestation, available release and experienced recovery are distinct acts.

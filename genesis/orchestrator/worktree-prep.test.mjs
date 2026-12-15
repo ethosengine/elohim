@@ -707,3 +707,26 @@ test('a settled brit with no source change still lets epr follow', () => {
   };
   assert.equal(peerArrival('/linked', spawn, () => {}), 0);
 });
+
+test('preparation checks feedback before checkout operations and cannot assert quiescence', t => {
+  for (const state of ['empty', 'ready', 'legacy', 'full', 'unreadable']) {
+    const f = fixture(t);
+    put(f.root, '.epr-meta/feedback-policy.json', '{}');
+    put(f.root, '.epr-meta/feedback-capacity.json', '{}');
+    const calls = [];
+    const spawn = (tool, args, options) => {
+      if (args[0] !== 'feedback') return f.options.spawn(tool, args, options);
+      assert.equal(f.calls.length, 0);
+      assert.equal(options.cwd, f.root);
+      calls.push(args);
+      if (state === 'legacy') return { status: 2, stderr: 'existing legacy evidence' };
+      if (state === 'unreadable') return ok('not JSON');
+      return ok(JSON.stringify({ atCapacity: state === 'full', retainedBytes: state === 'empty' ? 0 : 52 }));
+    };
+    assert.equal(prep({ ...f.options, spawn }), 0);
+    assert.deepEqual(calls, [['feedback', 'init', '--root', f.root, '--json']]);
+    assert.match(f.logs.join('\n'), ['empty', 'ready'].includes(state)
+      ? /feedback store ready/ : /WARN feedback/);
+    if (state === 'legacy') assert.match(f.logs.join('\n'), /Stop legacy writers/);
+  }
+});

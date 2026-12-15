@@ -340,17 +340,42 @@ impl FeedbackStore {
         if !legacy_writers_quiesced {
             return invalid("migration requires --legacy-writers-quiesced");
         }
+        self.prepare_generation(true)
+    }
+
+    /// Worktree preparation may establish a new store or inspect an existing
+    /// checkpoint. Only explicit offline migration can consume a legacy log.
+    pub fn initialize(&self) -> Result<CapacityReport> {
+        self.prepare_generation(false)
+    }
+
+    fn prepare_generation(&self, offline: bool) -> Result<CapacityReport> {
         let _guard = self.coordinate(true)?;
         let c = capacity(self)?;
-        if dir(self).join("state.json").exists() {
-            recover(self)?;
+        if dir(self).join("state.json").try_exists()? {
+            if offline {
+                recover(self)?;
+            }
             return report(self);
+        }
+        if !offline
+            && (self
+                .root
+                .join(".eprfs/status/feedback.jsonl")
+                .try_exists()?
+                || dir(self).try_exists()?)
+        {
+            return invalid("existing feedback needs inspection and explicit offline migration");
         }
         fs::create_dir_all(dir(self))?;
         recover(self)?;
         let legacy = crate::sidecar::open_log(&self.root, "feedback.jsonl")?;
         let log = LockedLog::exclusive(&legacy)?;
         let text = log.contents_bounded(c.parameters.active_bytes)?;
+        // Also check under the writer lock if a legacy writer raced first use.
+        if !offline && !text.is_empty() {
+            return invalid("legacy writer raced feedback initialization");
+        }
         decode(&text)?;
         accounting(self)?;
         let references = self.root.join(".eprfs/status/flows.jsonl");

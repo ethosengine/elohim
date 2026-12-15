@@ -37,9 +37,12 @@ Feature: A felt problem is named, answered, drained and remembered
     "adam" is a fixture person outside the household who looks after "ferry": its STEWARD.
   - "matthew" has two DEVICES, A and B. "jessica" has one, device J. A SESSION is one sitting of a
     person or their agent at a device; a session knows whose it is.
-  - Each device keeps a private FEEDBACK STORE. A RECORD in it says that a claim was observed in a
+  - Each checkout on a device keeps its own private FEEDBACK STORE. A RECORD in it says that a claim was observed in a
     session, by whom, from which release, and whether the command was refused or PASSED (it
-    worked).
+    worked). When the recorder is busy, a separate queue can keep a delayed command result.
+    Its record identifies the invocation. If the original session and person are unknown,
+    they stay unknown. The judge excludes it from session counts. A gap note only describes
+    a recording failure.
     The store is on the device only. Nothing in this story copies a record to another device.
   - The device's JUDGE reads the store against the declarations and the release the device now
     runs, and gives each claim a READING: "open", "behind", "cure available", "on watch",
@@ -231,3 +234,28 @@ Feature: A felt problem is named, answered, drained and remembered
     Then device A's feedback store holds one record for each of the two sessions, under the claim "epr/recorder-unavailable:timeout" and from the release its note names
     And the two gap notes are gone
     And the status line for the feedback recorder says the recorder is well
+
+  @feedback-recovery
+  Scenario: Preparing a new checkout makes the first observation possible
+    Given device A has a new checkout with a local feedback policy and no feedback store
+    When I prepare the checkout and run "brit status --no-write" successfully twice in one session
+    Then its store holds one passed record for "brit/command:status" and no gap note
+    And preparing the checkout again keeps the same content identifier for that record
+
+  @feedback-recovery
+  Scenario: An older recorder keeps its evidence until I arrange a cutover
+    Given an older recorder wrote feedback in a checkout on device A
+    When I prepare that checkout while the older recorder may still write
+    Then preparation reports that recording needs an explicit cutover after the older writers stop
+    And every byte of the older feedback remains unchanged
+
+  @feedback-recovery
+  Scenario: A delayed result belongs to the checkout that observed it
+    Given a busy recorder on device A left a delayed result naming its checkout, invocation, time, claim and tool release
+    And the result carries no session identifier
+    When I collect delayed results twice in a different checkout
+    Then the result remains waiting and neither checkout gains a record
+    When I collect delayed results twice in the original checkout
+    Then one private record identifies that invocation, time, claim and release
+    And the delayed result leaves the queue only after the record is stored
+    And the result adds no session to the count that tells me a fix is needed

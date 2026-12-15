@@ -420,12 +420,20 @@ pub(super) fn gather(root: &Path, store: &FeedbackStore, view_path: Option<&str>
         let claim = claim.as_str();
         let mut unobserved = BTreeMap::<String, u64>::new();
         let mut rows = vec![];
+        let mut delayed = 0u64;
         for row in all {
-            if met(row.2.outcome) == Met::NotObserved {
+            if row.2.source.run.starts_with("deferred-") {
+                delayed += 1;
+            } else if met(row.2.outcome) == Met::NotObserved {
                 *unobserved.entry(word(row.2.outcome)?).or_default() += 1;
             } else {
                 rows.push(*row);
             }
+        }
+        if delayed > 0 {
+            unjudged += delayed;
+            not_judged.push(json!({"claim":claim,"records":delayed,
+                "reason":"deferred capture has no original session"}));
         }
         for (outcome, count) in &unobserved {
             unjudged += count;
