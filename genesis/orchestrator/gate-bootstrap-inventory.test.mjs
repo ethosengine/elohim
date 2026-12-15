@@ -446,3 +446,21 @@ test('committed package shadows, symlink parents and store replacements withhold
     assert.ok(inventory.unresolved.every(reason => !reason.includes(SIGNAL)));
   }
 });
+
+test('F3b holds the tree launcher to all tsx search paths and the Groovy package link', t => {
+  const { root } = fixture(t);
+  const project = { name: 'orchestrator-tree', dir: 'genesis/orchestrator', run: { kind: 'just', recipe: 'gate-tree' } };
+  for (const target of ['node_modules/tsx', 'genesis/node_modules/tsx', 'genesis/orchestrator/node_modules/tsx',
+    'genesis/orchestrator/node_modules/npm-groovy-lint']) {
+    const path = target + '/package.json';
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), '{}');
+    git(root, 'add', '-f', '--', path);
+    const commit = record(root, 'shadow ' + target);
+    const inventory = bootstrapInventoryAt(root, commit, { project });
+    assert.equal(inventory.digest, null);
+    assert.ok(inventory.paths.includes(path));
+    assert.ok(inventory.unresolved.includes('committed bootstrap package lookup: ' + target));
+    assert.ok(!bootstrapInventoryAt(root, commit, { project: PROJECT }).paths.includes(path));
+  }
+});

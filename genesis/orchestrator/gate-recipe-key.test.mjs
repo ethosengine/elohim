@@ -799,6 +799,33 @@ test('F3b follows named suite programs across directories and retains gaps witho
   assert.equal(unsupported.digest, null);
 });
 
+test('F3b follows tool probes and package roots without executing candidate commands', { skip }, t => {
+  const dir = 'genesis/orchestrator';
+  const file = dir + '/justfile';
+  const list = dir + '/suite-reads.json';
+  const project = { name: 'orchestrator', dir, run: { kind: 'just', recipe: 'gate' } };
+  const { repo, base } = fixtureRepo(t, BASE, { extra: {
+    [file]: 'gate:\n    node suite-run.mjs named\n',
+    [dir + '/build-manifest.json']: JSON.stringify({ gate: { projects: { orchestrator: project } } }),
+    [dir + '/suite-run.mjs']: '// runner', [dir + '/suite-skips.mjs']: '// reporter',
+    [list]: JSON.stringify({ groups: [], tools: [['./bin/bash', '../probe.sh'], ['bash', '-c', 'untracked.sh'],
+      ['python3', '../../../escape.py'], ['node', false]], modules: { sdk: ['package'], '../foreign': [] } }),
+    [dir + '/bin/bash']: 'exit 99', 'genesis/probe.sh': 'exit 99', 'sdk/package.json': '{}',
+  } });
+  const read = commit => recipeProgramInventoryAt(repo, commit, 'gate', { env, project, file });
+  const inventory = read(base);
+  assert.equal(inventory.unavailable, null);
+  assert.equal(inventory.digest, null);
+  assert.ok(inventory.unresolved.includes('named suite probe outside checkout'));
+  assert.ok(inventory.unresolved.includes('named suite probe argv unreadable'));
+  assert.ok(inventory.unresolved.includes('unsupported suite package directory: "../foreign"'));
+  for (const path of [dir + '/bin/bash', 'genesis/probe.sh', 'sdk/package.json']) {
+    assert.ok(inventory.paths.includes(path), path);
+    const head = commitFiles(repo, { [path]: 'changed' }, path);
+    assert.notDeepEqual(inventory.inputs, read(head).inputs);
+  }
+});
+
 test('F3b tracks Jenkins lint and its CPS hook in both suites without admitting shell execution', { skip }, t => {
   const dir = 'genesis/orchestrator';
   const file = dir + '/justfile';
@@ -1029,6 +1056,21 @@ test('F3b follows tree suite package dispatch, imports, tsx and shell operands o
     'genesis/scripts/util.ts', 'scripts/run.test.sh'].sort());
   assert.equal(before.digest, null);
   assert.equal(before.unavailable, null);
+  const nested = read(commitFiles(repo, {
+    [list]: JSON.stringify({ groups: [group('node-tsx', '../scripts/check.test.ts'), group('bash', '../../scripts/run.test.sh')] }),
+    'genesis/scripts/check.test.ts': "import { spawnSync } from 'node:child_process';\nspawnSync(process.execPath, ['inner.mjs']);\n",
+    'scripts/run.test.sh': 'bash inner.sh\n',
+    [dir + '/inner.sh']: 'true', [dir + '/inner.mjs']: '// child',
+  }, 'suite-relative child programs'));
+  assert.ok(nested.paths.includes(dir + '/inner.sh'));
+  assert.ok(nested.paths.includes(dir + '/inner.mjs'));
+  assert.equal(nested.digest, null);
+  git(repo, ['switch', '-q', '--detach', base]);
+  const treeEnv = { tools: {}, versions: { node: 'v' }, toolDirs: { node: '.' } };
+  const malformed = read(commitFiles(repo, { [list]: JSON.stringify({ groups, treeEnv }) }, 'bad tools'));
+  assert.ok(malformed.unresolved.includes('tree suite environment: tools is not a list of names'));
+  assert.deepEqual(malformed.paths, before.paths);
+  assert.equal(malformed.digest, null);
   const live = 'prepush-gate-live.test.mjs';
   const hook = '.husky/pre-push.bash';
   const sliced = commitFiles(repo, {
@@ -1085,6 +1127,16 @@ test('X1 binds the GroovyMain script operand to the gate that runs it', { skip }
     [path, '100644', git(repo, ['rev-parse', `${base}:${path}`])]));
   assert.equal(before.digest, null, 'classpath and script internals are unexamined');
   assert.ok(before.unresolved.some(reason => reason.startsWith('test-baseline-recovery:')));
+  const exact = commitFiles(repo, {
+    [file]: `gate-tree: test-baseline-recovery\n\ntest-baseline-recovery:\n    ${launch} baseline-recovery-test.groovy\n`,
+  }, 'literal launcher');
+  const startup = recipeProgramInventoryAt(repo, exact, 'gate-tree', {
+    file, env: { ...env, JAVA_TOOL_OPTIONS: '-Dprobe=1' },
+  });
+  assert.deepEqual(startup.paths, before.paths);
+  assert.equal(startup.digest, null);
+  assert.ok(startup.unresolved.includes('test-baseline-recovery: JVM startup override JAVA_TOOL_OPTIONS'));
+  git(repo, ['switch', '-q', '--detach', base]);
   const governance = recipe => siblingGovernanceChange({ root: repo, project: { dir, run: { kind: 'just', recipe } } });
   const drift = source(pipeline).replace(/^(?:boolean|def) commitPresent\(.*$/m, '$& return false');
   assert.notEqual(drift, source(pipeline));
