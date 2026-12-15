@@ -297,3 +297,5 @@ DELTA 2026-12-15 (F3-transport, private fixture). Two hooked device-local bare r
 DELTA 2026-12-15 (F2, input document output). The first CLI returned 329 JSON bytes for conflicting output flags and 150 diagnostic bytes on a compiler mismatch. After review the same calls returned exits 2 and 3 with empty stdout, the clean document matched all 5,564 original bytes, and all 92 artifact tests passed.
 
 DELTA 2026-12-15 (F3b-exec-root, Python loaders). The tree fixture initially missed the cargo guard, held-tool watcher and quiesce parser. Each separate edit now changes only the corresponding Berth or harvest inventory and triggers governance. All 82 recipe and bootstrap tests passed. The execution digest remains unavailable pending the other lookup checks.
+
+DELTA 2026-12-15 (presence pilot) — Refreshed the two session hook registrations and Berth program in the bootstrap inventory after inspecting the new comparison hook and revision checks. All 14 bootstrap inventory tests passed.
