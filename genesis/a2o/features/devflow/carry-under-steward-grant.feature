@@ -159,3 +159,18 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     Then the lander does not reuse it
     And the reason it gives is that the grant was not valid when the verdict was recorded
     And the lander runs the gate itself
+
+  Scenario: A sibling draws on the exact signed live corpus run
+    Given the workstation holds a valid grant for "eprfs-live-corpus" on "self/*"
+    When the laptop hands over a matching miss and the workstation discovers it without a note
+    And each of the five live corpus binaries passes at least one live test
+    Then the workstation publishes a signed Produce after its final grant and checkout checks
+    And the laptop verifies the five counts, driver, closure, commit, carry and grant
+    And the landing reports "independence: sibling"
+    And the laptop records a Use naming that Produce and its output
+
+  Scenario: A missing corpus publication cannot be counted as a carried success
+    Given the workstation passed all five live corpus binaries for a granted miss
+    When publication of the signed Produce is interrupted before confirmation
+    Then the carrier records the publication failure
+    And it emits no fallback verdict for that run

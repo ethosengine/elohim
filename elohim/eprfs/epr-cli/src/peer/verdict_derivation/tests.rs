@@ -435,3 +435,73 @@ fn an_unknown_note_field_or_bad_base64_is_refused() {
     set_slot(&mut result, RESULT_SLOT, "not base64!");
     assert_cause(&result, VIA, "result-not-base64");
 }
+
+#[test]
+fn corpus_binds_the_five_runs_to_the_verified_claim_and_exact_produce() {
+    let kp = keypair(71);
+    let via = did_key(&kp);
+    let event = resigned_with(&kp, &via, |body, event| {
+        set_slot(event, "env:project=", "eprfs-live-corpus");
+        for link in [format!("env:carry={ORIGINAL}"), format!("env:grant={NOTE}")] {
+            event.classified_as.insert(7, link);
+        }
+        let mut result = serde_json::json!({
+            "v":1,"bytes":"key","full":true,"verdict":"pass","driver":"ab".repeat(32),
+            "targets":{"flow_cites":1,"flow_scope":2,"live_manifest_integrity":1,"feedback_judge":1,"feedback_readings":2}
+        });
+        for field in [
+            "project",
+            "closure",
+            "commit",
+            "observedAt",
+            "attestationId",
+            "carry",
+            "grant",
+        ] {
+            result[field] = slot(event, &format!("env:{field}=")).into();
+        }
+        let key = crate::artifact::gate_produce::corpus_key(&result).unwrap();
+        let bytes = serde_json::to_vec(&result).unwrap();
+        let output = result_tree(&bytes).unwrap();
+        event.resource = *output.as_cid();
+        set_slot(event, RESULT_SLOT, &b64().encode(bytes));
+        set_slot(event, METHOD_SLOT, &key.method.to_string());
+        set_slot(event, INPUT_SLOT, &key.input.cid().to_string());
+        let record = DerivationRecord {
+            key,
+            output,
+            computed_by: hex(&kp.public_key_bytes()),
+            basis: DerivationBasis::Computed,
+            deterministic: true,
+            witness: Witness::Attestation {
+                epr: EprRef::new("fixture"),
+            },
+        };
+        *body = record.canonical_body().unwrap().to_vec();
+    });
+    let got = verified(&event, &via);
+    assert_eq!(got.result["targets"]["flow_scope"], 2);
+    assert_ne!(got.produce, ORIGINAL);
+    for name in [
+        "project",
+        "commit",
+        "closure",
+        "grant",
+        "carry",
+        "attestationId",
+        "observedAt",
+    ] {
+        let mut changed = event.clone();
+        set_slot(&mut changed, &format!("env:{name}="), "different");
+        assert_cause(&changed, &via, "signed corpus");
+    }
+    let mut changed = event;
+    let mut result = got.result;
+    result["targets"]["flow_scope"] = 3.into();
+    set_slot(
+        &mut changed,
+        RESULT_SLOT,
+        &b64().encode(serde_json::to_vec(&result).unwrap()),
+    );
+    assert_cause(&changed, &via, "output-not-result");
+}

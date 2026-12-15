@@ -351,8 +351,34 @@ fn verify(event: &FlowEvent, via: &str) -> Result<VerifiedDerivation, String> {
             record.output
         ));
     }
-    let result = serde_json::from_slice(&result_bytes)
+    let result: serde_json::Value = serde_json::from_slice(&result_bytes)
         .map_err(|error| format!("result-not-json: {error}"))?;
+    if result["project"] == "eprfs-live-corpus"
+        || event
+            .classified_as
+            .iter()
+            .any(|s| s == "env:project=eprfs-live-corpus")
+    {
+        crate::artifact::gate_produce::check_corpus(&result)?;
+        if crate::artifact::gate_produce::corpus_key(&result)? != record.key {
+            return Err("signed corpus method or projected execution differs".into());
+        }
+        for field in [
+            "project",
+            "commit",
+            "closure",
+            "carry",
+            "grant",
+            "attestationId",
+            "observedAt",
+        ] {
+            let slot = super::one_slot(event, &format!("env:{field}="))
+                .ok_or_else(|| format!("absent or ambiguous corpus {field}"))?;
+            if result[field].as_str() != Some(slot) {
+                return Err(format!("signed corpus {field} differs from verdict"));
+            }
+        }
+    }
     Ok(VerifiedDerivation {
         produce,
         output: record.output.to_string(),

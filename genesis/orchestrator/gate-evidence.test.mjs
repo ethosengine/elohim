@@ -23,7 +23,7 @@ import { FENCE_SCOPE_TABLE, readDestinationFenceScope } from './gate-fence-scope
 import { closureOfDump } from './gate-recipe-key.mjs';
 import { nativeGateState } from './gate-source-state.mjs';
 import { COST_FIELDS, recordCycle } from './gate-cycle.mjs';
-import { architectureLedgerPath } from './gate-runner.mjs';
+import { architectureLedgerPath, corpusCounts } from './gate-runner.mjs';
 import {
   COMPILER_GATE_INPUTS,
   attestationStep,
@@ -1655,6 +1655,56 @@ test('typedCandidate tells a typed row, verified or refused, from a legacy row',
   assert.equal(typedCandidate(siblingGreen), false);
   assert.equal(typedCandidate(typedGreen), true);
   assert.equal(typedCandidate({ ...siblingGreen, derivationRefused: 'signature-invalid' }), true);
+});
+
+test('corpus evidence requires the five successful targets and this checkout’s driver and closure', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'corpus-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const target of ['flow_cites', 'flow_scope', 'live_manifest_integrity', 'feedback_judge', 'feedback_readings']) {
+    assert.throws(() => corpusCounts(dir));
+    writeFileSync(join(dir, target), '2\n');
+  }
+  const targets = corpusCounts(dir);
+  assert.equal(Object.keys(targets).length, 5);
+  for (const bad of ['0\n', '-1\n', '1\n2\n', '2']) {
+    writeFileSync(join(dir, 'flow_cites'), bad);
+    assert.throws(() => corpusCounts(dir));
+  }
+  const expected = { driver: 'a'.repeat(64), closure: 'b'.repeat(64) };
+  const row = withResult({ ...expected, project: 'eprfs-live-corpus', targets });
+  assert.equal(computedBinding(row, expected).ok, true);
+  for (const other of [expectedPair, { ...expected, driver: 'other' }, { ...expected, closure: 'other' }]) {
+    assert.equal(computedBinding(row, other).ok, false);
+  }
+  assert.equal(computedBinding(typedGreen, expected).ok, false);
+});
+
+test('a granted corpus Produce requires a confirmed append and never falls back to a plain verdict', t => {
+  const root = mkdtempSync(join(tmpdir(), 'corpus-produce-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { BIN_STORE: fixtureBinStore(root) };
+  const carried = { carry: 'claim', grant: 'grant' };
+  const sha = 'a'.repeat(40);
+  const native = { corpus: { ...carried, targets: { flow_scope: 2 } } };
+  for (const [reply, ok] of [
+    [{ status: 0, stdout: 'bafy' + 'a'.repeat(55) }, true],
+    [{ status: 0, stdout: '' }, false],
+    [{ status: null, error: new Error('interrupted') }, false],
+    [{ status: 2, stderr: 'invalid' }, false],
+  ]) {
+    const fake = fakeSpawn([
+      [(_, args) => args[0] === 'peer', { status: 0, stdout: '{"standing":"device"}' }],
+      [(bin, args) => bin === 'git' && args.includes('rev-parse'), { status: 0, stdout: sha }],
+      [(_, args) => args[1] === 'gate-produce', reply],
+    ]);
+    assert.equal(emitGateVerdict({ name: 'eprfs-live-corpus' }, 'closure', {
+      success: true, seconds: 1, commit: sha, put: { stdout: 'attestation' },
+      root, env, spawn: fake.spawn, warn() {}, native, carried, required: true,
+    }), ok);
+    const receipt = fake.calls.find(c => c.args[1] === 'gate-produce');
+    assert.deepEqual(JSON.parse(receipt.opts.input).verdict, native);
+    assert.ok(!fake.calls.some(c => c.args[1] === 'note'));
+  }
 });
 
 test('computedBinding binds a verified row to this gate only on the same method, input and a full keyed pass', () => {

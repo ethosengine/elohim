@@ -895,6 +895,24 @@ export function carriedNotRunFact(tapped, slotWait) {
   if (slotWait?.blockedBeforeStart) return `environment: ${slotWait.blocked}`;
   return null;
 }
+const CORPUS = 'eprfs-live-corpus';
+const corpusDriver = root => createHash('sha256').update(readFileSync(join(root, 'genesis/orchestrator/gate-eprfs-live-corpus.sh'))).digest('hex');
+const CORPUS_TARGETS = ['flow_cites', 'flow_scope', 'live_manifest_integrity', 'feedback_judge', 'feedback_readings'];
+
+// Only the pinned driver writes these counts, after the corresponding Cargo pipeline succeeds.
+export function corpusCounts(dir) {
+  const targets = {};
+  for (const target of CORPUS_TARGETS) {
+    const file = join(dir, target);
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > 16) throw new Error('invalid corpus result for ' + target);
+    const count = readFileSync(file, 'utf8');
+    if (!/^[1-9][0-9]*\n$/.test(count)) throw new Error('invalid corpus count for ' + target);
+    targets[target] = Number(count);
+  }
+  return targets;
+}
+
 const CARRY_STAGE_MAX_BYTES = 64 * 1024;
 
 export function writeCarryStage(path, entry) {
@@ -964,12 +982,17 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
     return refuse('the stage names another project, commit or closure than the carrier computed');
   }
   if (entry.success !== (exit === 0)) return refuse(`the stage says ${entry.success ? 'green' : 'red'} and the gate exited ${exit}`);
+  const corpus = project.name === CORPUS && entry.success && grant;
+  if (corpus && (entry.dirty !== false || entry.corpus?.driver !== corpusDriver(root) || !entry.corpus.targets)) {
+    return refuse('missing clean corpus execution or projected inputs');
+  }
   const buildRefBin = buildRefBinOf(env);
   if (!buildRefBin) return refuse('brit-build-ref is not on BRIT_BUILD_REF_BIN or PATH');
   // The program, its imports and the evidence store are E's (`root`); the tested source the native
   // recheck reads is the candidate checkout's (`candidate`), whose HEAD is the carried commit.
   const put = recordEvidence(project, closure, {
     success: entry.success, seconds: entry.seconds, cost: entry.cost, commit, buildRefBin, root, sourceRoot: candidate,
+    corpus: corpus ? { ...entry.corpus, carry, grant, commit, closure } : null,
     jobs: entry.jobs, dirty: entry.dirty, nativeKey: entry.nativeKey, env, cargoEnv: entry.cargoEnv || {}, spawn, warn,
   });
   const line = `[gate] ${project.name} evidence (carried, published after the end check)`;
@@ -989,7 +1012,9 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
     : `not recorded (${String(put.stderr || '').trim().split('\n').pop() || `exit ${put.status}`})`;
   write(`${line}: ${note}\n`);
   if (put.status === 0) {
-    emitGateVerdict(project, closure, { success: entry.success, seconds: entry.seconds, commit, put, root, env, spawn, warn, carried });
+    const crossed = emitGateVerdict(project, closure, { success: entry.success, seconds: entry.seconds, commit, put, root, env, spawn, warn, carried,
+      required: Boolean(grant), native: corpus ? put.verdict : null });
+    if (grant && !crossed) return 1;
   }
   return put.status === 0 ? 0 : 1;
 }
@@ -2246,6 +2271,10 @@ export function runProject(project, printOnly, namesOnly, {
   let expectedDerivation;
   const expectDerivation = () => {
     if (expectedDerivation !== undefined) return expectedDerivation;
+    if (project.name === CORPUS) {
+      try { return expectedDerivation = { driver: corpusDriver(root), closure: evidence.key }; }
+      catch (error) { return expectedDerivation = { why: error.message }; }
+    }
     if (!taskOn || sourceViewMode(env) !== 'on') {
       expectedDerivation = { why: 'this gate does not run as a native source-view Task here' };
       return expectedDerivation;
@@ -2491,8 +2520,17 @@ export function runProject(project, printOnly, namesOnly, {
   // A suite's named half writes one result per attempt into a fresh directory outside every
   // checkout (the OS temporary directory, which a Task child writes to as well), removed after.
   const suiteNamed = Boolean(SUITE_READ_LISTS[project.name]);
+  const corpusRun = carried && project.name === CORPUS;
+  let corpus = null;
+
+  delete childEnv.GATE_CORPUS_RESULT;
   let suiteResult = null;
   const newResultDir = () => {
+    if (corpusRun) {
+      const dir = mkdtempSync(join(realpathSync(tmpdir()), 'corpus-result-'));
+      childEnv.GATE_CORPUS_RESULT = dir;
+      return dir;
+    }
     if (!suiteNamed) return null;
     const dir = mkdtempSync(join(realpathSync(tmpdir()), 'orchestrator-result-'));
     childEnv[SUITE_RESULT_ENV] = dir;
@@ -2500,6 +2538,13 @@ export function runProject(project, printOnly, namesOnly, {
   };
   const collect = dir => {
     if (!dir) return;
+    if (corpusRun) {
+      if (ran.result.status === 0 && !ran.tapped?.stopped) {
+        try { corpus = { driver: corpusDriver(root), targets: corpusCounts(dir) }; }
+        catch (error) { write('corpus receipt unavailable: ' + error.message + '\n'); }
+      }
+      return;
+    }
     suiteResult = readResult(dir);
     rmSync(dir, { recursive: true, force: true });
   };
@@ -2532,7 +2577,7 @@ export function runProject(project, printOnly, namesOnly, {
     // A declared envelope is the run's whole environment; a Task child declares only TASK_ENV (gate-task.mjs)
     // and would lose its TMPDIR, TZ, tool directory and slot token, so it never runs as a Task.
     write(`gate-task: ${project.name} runs in its declared envelope (suite-env.mjs), which a Task child would not receive whole (TMPDIR, TZ, its tool directory, the slot token) — ran direct\n`);
-  } else if (taskOn) {
+  } else if (taskOn && !corpusRun) {
     let recordFor;
     if (recording && !carried && evidence.key && evidence.buildRefBin && selfId && suiteNamed && sourceViewMode(env) === 'on') {
       const main = deviceRoot(root, spawn);
@@ -2723,6 +2768,7 @@ export function runProject(project, printOnly, namesOnly, {
     // F3: what an uncarried run records below, staged for the carrier instead.
     stageCarried({
       outcome: 'verdict', project: project.name, commit: gateCommit, closure: evidence.key,
+      ...(corpus ? { corpus } : {}),
       success: status === 0, seconds: executionSeconds, cost: cost ?? null,
       jobs: cargoEnvOf(childEnv).CARGO_BUILD_JOBS ?? null, dirty: evidence.dirty,
       nativeKey: evidence.nativeKey ?? null, cargoEnv: cargoEnvOf(childEnv), endedAt: rfc3339(wallClock()),

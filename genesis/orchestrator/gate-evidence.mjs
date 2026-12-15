@@ -1178,6 +1178,15 @@ export function computedBinding(candidate, expected) {
     || result.full !== true || result.bytes !== 'key' || result.commit !== candidate.commit) {
     return { ok: false, why: 'the signed result is not a full keyed pass on the row\'s commit' };
   }
+  // The native peer reader reconstructs the corpus key from the signed execution
+  // context. Compare its method driver and closure to the local checkout independently.
+  if (result.project === 'eprfs-live-corpus' || expected?.driver) {
+    if (result.project !== 'eprfs-live-corpus' || !expected?.driver || result.driver !== expected.driver
+      || !expected.closure || result.closure !== expected.closure) {
+      return { ok: false, why: 'corpus driver or closure differs' };
+    }
+    return { ok: true };
+  }
   if (!expected || typeof expected.method !== 'string' || typeof expected.input !== 'string') {
     return { ok: false, why: `no local derivation to compare (${expected?.why || 'this gate has no native Task here'})` };
   }
@@ -1627,7 +1636,7 @@ export function gateEvidence(project, { env = process.env, root, commit, cargoEn
  * crossing observation; an unavailable read-back leaves `builtAt` absent rather than inventing
  * a second clock.
  */
-export function recordEvidence(project, key, { success, seconds, cost, commit, buildRefBin, root, sourceRoot = root, jobs, dirty, nativeKey, env = process.env, cargoEnv, spawn = spawnSync, warn = stderrWarn }) {
+export function recordEvidence(project, key, { corpus = null, success, seconds, cost, commit, buildRefBin, root, sourceRoot = root, jobs, dirty, nativeKey, env = process.env, cargoEnv, spawn = spawnSync, warn = stderrWarn }) {
   if (dirty !== false) {
     return { status: 1, stdout: '', stderr: dirty === null ? 'working tree state unknown' : `working tree dirty under ${project.dir}` };
   }
@@ -1681,7 +1690,7 @@ export function recordEvidence(project, key, { success, seconds, cost, commit, b
     const held = `${existing.node.success === true ? 'green' : 'red'}, signer ${String(existing.node.agentId || 'unsigned').slice(0, 12)}`;
     warn(`[gate] ${project.name} evidence: ${ref} at ${sha} holds closure ${String(existing.node.inputsHash).slice(0, 12)} (${held}); replacing it with closure ${key.slice(0, 12)}\n`);
   }
-  const verdict = { exit: success ? 0 : 1, seconds: Math.round(seconds), ...(jobs ? { jobs } : {}), ...(cost ? { cost } : {}) };
+  const verdict = { ...(corpus ? { corpus } : {}), exit: success ? 0 : 1, seconds: Math.round(seconds), ...(jobs ? { jobs } : {}), ...(cost ? { cost } : {}) };
   const args = [
     '--repo', root,
     'build', 'put',
@@ -1708,6 +1717,7 @@ export function recordEvidence(project, key, { success, seconds, cost, commit, b
       && typeof recorded.node.builtAt === 'string'
       && Number.isFinite(Date.parse(recorded.node.builtAt))
       ? recorded.node.builtAt : null;
+    if (corpus) return { ...r, builtAt, verdict };
     return builtAt ? { ...r, builtAt } : r;
   }
   const refusal = expectedRefusal(r.stderr, r.status);
@@ -1801,6 +1811,24 @@ export function emitGateVerdict(project, key, {
   const sha = gitRead(root, ['rev-parse', '--verify', `${commit}^{commit}`], spawn)?.trim();
   if (!sha) return failed(`commit ${commit} does not resolve`);
   const identity = buildPutIdentity(put?.stdout);
+  if (success && carried?.grant && project.name === 'eprfs-live-corpus') {
+    if (!native?.corpus?.targets || !carried.carry) return failed('missing corpus receipt');
+    const receipt = {
+      project: project.name, commit: sha, closure: key, attestationId: identity.attestationId,
+      verdict: native,
+    };
+    try {
+      const produced = spawn(epr, ['flow', 'gate-produce', '--root', device], {
+        cwd: device, encoding: 'utf8', timeout: 30_000, input: JSON.stringify(receipt),
+      });
+      const cid = produced.stdout?.trim();
+      if (produced.status !== 0 || !/^baf[a-z2-7]{20,}$/.test(cid)) {
+        return failed(produced.error?.message || produced.stderr?.trim().split('\n')[0] || 'missing corpus Produce CID');
+      }
+      warn(`[gate] ${project.name} Produce ${cid}\n`);
+      return true;
+    } catch (error) { return failed(error.message); }
+  }
   if (native && success && !carried && project.name === 'orchestrator') {
     try {
       const resultFile = join(native.run, 'output', 'result.json');

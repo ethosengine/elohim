@@ -2,14 +2,17 @@
 //! Brit verifies both local notes. The signed result tree contains the exact result.json
 //! bytes that cross with the record, so the consumer can check the output independently.
 use crate::flow::ledger_view::LocalFlowStore;
-use std::{io::Read, path::Path};
+use std::{
+    io::{Read, Write},
+    path::Path,
+};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use cid::Cid;
 use elohim_epr_rea::{AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb};
 use eprfs_core::{
-    encode_tree, BlobCid, DerivationBasis, DerivationRecord, KeyInput, TreeEntry, TreeEntryKind,
-    TreeLimits, TreeNode, Witness,
+    encode_tree, BlobCid, DerivationBasis, DerivationKey, DerivationRecord, EprRef, KeyInput,
+    TreeEntry, TreeEntryKind, TreeLimits, TreeNode, Witness,
 };
 use serde::Deserialize;
 
@@ -30,11 +33,195 @@ struct Request {
 struct Build {
     cid: BlobCid,
     step_name: String,
+    #[serde(default)]
+    output_cid: Vec<u8>,
     success: bool,
     inputs_hash: String,
     agent_id: String,
     built_at: String,
     build_duration_ms: u64,
+}
+
+const CORPUS: &str = "eprfs-live-corpus";
+const TARGETS: [&str; 5] = [
+    "flow_cites",
+    "flow_scope",
+    "live_manifest_integrity",
+    "feedback_judge",
+    "feedback_readings",
+];
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CorpusReceipt {
+    project: String,
+    commit: String,
+    closure: String,
+    attestation_id: BlobCid,
+    verdict: serde_json::Value,
+}
+
+pub(crate) fn check_corpus(result: &serde_json::Value) -> Result<(), String> {
+    if result["project"] != CORPUS
+        || result["targets"].as_object().map(|m| m.len()) != Some(TARGETS.len())
+        || TARGETS
+            .iter()
+            .any(|name| result["targets"][*name].as_u64().unwrap_or(0) == 0)
+        || ["carry", "grant"].iter().any(|field| {
+            result[*field]
+                .as_str()
+                .and_then(|v| v.parse::<Cid>().ok())
+                .is_none()
+        })
+    {
+        return Err("invalid live corpus targets or carry identifiers".into());
+    }
+    Ok(())
+}
+
+// A flat whole-tree projection. material.json is the exact canonical gate material:
+// Brit's inputsHash already is its raw SHA-256 digest. The second leaf identifies
+// the particular execution, so different grants and build notes cannot alias.
+pub(crate) fn corpus_key(value: &serde_json::Value) -> Result<DerivationKey, String> {
+    use eprfs_core::{
+        project_view, MethodDescriptor, SpineWalk, TreePath, View, WalkStats, WalkedNode,
+    };
+    let digest = |field: &str| -> Result<BlobCid, String> {
+        let hex = value[field].as_str().ok_or("missing digest")?;
+        if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("invalid corpus {field}"));
+        }
+        let mut bytes = [0; 32];
+        for (i, b) in bytes.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).map_err(|e| e.to_string())?;
+        }
+        let hash = cid::multihash::Multihash::wrap(0x12, &bytes).map_err(|e| e.to_string())?;
+        BlobCid::parse(&Cid::new_v1(0x55, hash).to_string()).map_err(|e| e.to_string())
+    };
+    let execution = serde_json::json!({
+        "commit":value["commit"], "attestationId":value["attestationId"],
+        "observedAt":value["observedAt"], "grant":value["grant"], "carry":value["carry"],
+    });
+    let leaf = |name: &[u8], blob: BlobCid| TreeEntry {
+        name: name.to_vec(),
+        kind: TreeEntryKind::File {
+            blob: blob.into(),
+            executable: false,
+        },
+    };
+    let node = TreeNode::new(vec![
+        leaf(
+            b"execution.json",
+            BlobCid::compute_raw(execution.to_string().as_bytes()),
+        ),
+        leaf(b"material.json", digest("closure")?),
+    ])
+    .map_err(|e| e.to_string())?;
+    let limits = TreeLimits::default();
+    let (root, _) = encode_tree(&node, &limits).map_err(|e| e.to_string())?;
+    let path = TreePath::root();
+    let paths: Vec<_> = node.entries.iter().map(|e| path.join(&e.name)).collect();
+    let view = View::from_tree_paths(paths.clone());
+    let walked = WalkedNode::new(
+        path.clone(),
+        root.clone(),
+        node,
+        view.coverage(&path),
+        paths.iter().map(|p| view.coverage(p)).collect(),
+    );
+    let spine = SpineWalk::new(root, vec![walked], vec![], WalkStats::default())
+        .map_err(|e| e.to_string())?;
+    let (input, _) = project_view(&spine, &limits).map_err(|e| e.to_string())?;
+    let descriptor = MethodDescriptor {
+        name: "brit-gate:eprfs-live-corpus@1".into(),
+        step: Some("gate:eprfs-live-corpus".into()),
+        tools: Default::default(),
+        flags: TARGETS.iter().map(|s| s.to_string()).collect(),
+        params: Some(digest("driver")?),
+        exec: None,
+        embedder: None,
+        view: paths,
+        non_path_inputs: Default::default(),
+        deterministic: true,
+    };
+    Ok(DerivationKey {
+        method: descriptor.cid().map_err(|e| e.to_string())?,
+        input: KeyInput::Projected(input),
+    })
+}
+
+impl CorpusReceipt {
+    fn prepare(self, root: &Path, device: &str, gate: &Build) -> FlowResult<Request> {
+        let node = serde_json::json!({"stepName":gate.step_name,"verdict":self.verdict});
+        let (output, _) = BlobCid::encode_manifest(&node).map_err(invalid)?;
+        let corpus = &self.verdict["corpus"];
+        if output.as_cid().to_bytes() != gate.output_cid
+            || self.verdict["exit"] != 0
+            || corpus["commit"] != self.commit
+            || corpus["closure"] != self.closure
+        {
+            return Err(invalid("corpus execution differs from signed Brit output"));
+        }
+        let value = serde_json::json!({
+            "v":1, "full":true, "verdict":"pass", "bytes":"key",
+            "project":self.project, "commit":self.commit, "closure":self.closure,
+            "carry":corpus["carry"], "grant":corpus["grant"], "targets":corpus["targets"],
+            "driver":corpus["driver"], "attestationId":self.attestation_id, "observedAt":gate.built_at,
+        });
+        check_corpus(&value).map_err(invalid)?;
+        let key = corpus_key(&value).map_err(invalid)?;
+        crate::flow::carry::check_publication(
+            root,
+            device,
+            corpus["grant"].as_str().unwrap_or_default(),
+            corpus["carry"].as_str().unwrap_or_default(),
+            CORPUS,
+            &self.closure,
+            &self.commit,
+        )?;
+        let bytes = serde_json::to_vec(&value)?;
+        let mut record = DerivationRecord {
+            key,
+            output: result_tree(&bytes)?,
+            computed_by: gate.agent_id.clone(),
+            basis: DerivationBasis::Computed,
+            deterministic: true,
+            witness: Witness::Attestation {
+                epr: EprRef::new(format!("brit-build-ref:{}", gate.cid)),
+            },
+        };
+        let locator = BlobCid::compute(&serde_json::to_vec(&record.key)?).to_string();
+        let mut file = tempfile::NamedTempFile::new()?;
+        file.write_all(&record.canonical_body().map_err(invalid)?)?;
+        let path = file
+            .path()
+            .to_str()
+            .ok_or_else(|| invalid("non-UTF8 body path"))?;
+        let note = super::brit(
+            root,
+            &[
+                "derivation",
+                "put",
+                "--device",
+                device,
+                "--key",
+                &locator,
+                "--body-file",
+                path,
+            ],
+        )
+        .map_err(invalid)?;
+        record.witness = Witness::Attestation {
+            epr: EprRef::new(format!("brit-derivation:{}", note.trim())),
+        };
+        Ok(Request {
+            commit: self.commit,
+            closure: self.closure,
+            attestation_id: self.attestation_id,
+            record,
+            result_bytes: STANDARD.encode(bytes),
+        })
+    }
 }
 
 fn invalid(message: impl ToString) -> FlowError {
@@ -53,6 +240,16 @@ fn result_matches(bytes: &[u8], commit: &str, expected: &BlobCid) -> FlowResult<
             "result.json is not a full keyed pass on the gated commit",
         ));
     }
+    let actual = result_tree(bytes)?;
+    if &actual != expected {
+        return Err(invalid(
+            "result.json does not reproduce the signed output tree",
+        ));
+    }
+    Ok(())
+}
+
+fn result_tree(bytes: &[u8]) -> FlowResult<BlobCid> {
     // capture_tree addresses a file leaf under the raw SHA-256 profile.
     let tree = TreeNode::new(vec![TreeEntry {
         name: b"result.json".to_vec(),
@@ -63,12 +260,7 @@ fn result_matches(bytes: &[u8], commit: &str, expected: &BlobCid) -> FlowResult<
     }])
     .map_err(invalid)?;
     let (actual, _) = encode_tree(&tree, &TreeLimits::default()).map_err(invalid)?;
-    if &actual != expected {
-        return Err(invalid(
-            "result.json does not reproduce the signed output tree",
-        ));
-    }
-    Ok(())
+    Ok(actual)
 }
 
 pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
@@ -78,17 +270,35 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
     if bytes.len() > limit {
         return Err(invalid("gate receipt exceeds the peer event limit"));
     }
-    let request: Request = serde_json::from_slice(&bytes)?;
-    if !matches!(request.commit.len(), 40 | 64)
-        || !request.commit.bytes().all(|b| b.is_ascii_hexdigit())
-        || request.closure.len() != 64
-        || !request.closure.bytes().all(|b| b.is_ascii_hexdigit())
+    let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let project = match value.get("project") {
+        None => "orchestrator",
+        Some(p) if p == CORPUS => CORPUS,
+        _ => return Err(invalid("unsupported gate project")),
+    };
+    let commit = value["commit"].as_str().unwrap_or_default();
+    let closure = value["closure"].as_str().unwrap_or_default();
+    if !matches!(commit.len(), 40 | 64)
+        || !commit.bytes().all(|b| b.is_ascii_hexdigit())
+        || closure.len() != 64
+        || !closure.bytes().all(|b| b.is_ascii_hexdigit())
     {
         return Err(invalid("expected a full commit and gate closure"));
     }
     crate::flow::intend::served_store_guard(root)?;
     let standing =
         crate::actor::standing_here(root).ok_or_else(|| invalid("device has no standing"))?;
+    let step = format!("gate:{project}");
+    let attestation: BlobCid = serde_json::from_value(value["attestationId"].clone())?;
+    let gate = verified_build(root, &step, commit, closure, &attestation)?;
+    let request = if project == CORPUS {
+        serde_json::from_slice::<CorpusReceipt>(&bytes)?.prepare(root, &standing.device, &gate)?
+    } else {
+        serde_json::from_slice::<Request>(&bytes)?
+    };
+    if gate.cid != request.attestation_id || gate.agent_id != request.record.computed_by {
+        return Err(invalid("different gate and derivation signers"));
+    }
     let record = &request.record;
     let Witness::Attestation { epr } = &record.witness else {
         return Err(invalid("missing Brit witness"));
@@ -109,7 +319,7 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
     }
     let result = STANDARD.decode(&request.result_bytes).map_err(invalid)?;
     result_matches(&result, &request.commit, &record.output)?;
-    let gate = verified_build(root, &request)?;
+
     let signed = signed_note(root, &standing.device, &gate.agent_id, record, &note)?;
     let occurred_at = crate::flow::commit_author_date(root, &request.commit)
         .ok_or_else(|| invalid("cannot date the verdict from the judged commit"))?;
@@ -123,7 +333,7 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
         "unit:verdicts".into(),
     ];
     for (name, value) in [
-        ("project", "orchestrator".into()),
+        ("project", project.into()),
         ("commit", request.commit),
         ("closure", request.closure),
         ("success", "true".into()),
@@ -138,6 +348,16 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
         ("resultBytes", request.result_bytes),
     ] {
         slots.push(format!("env:{name}={value}"));
+    }
+    if project == CORPUS {
+        for field in ["carry", "grant"] {
+            slots.push(format!(
+                "env:{field}={}",
+                value["verdict"]["corpus"][field]
+                    .as_str()
+                    .unwrap_or_default()
+            ));
+        }
     }
     let party = AgentRef(standing.subject);
     let event = FlowRecord::Event(FlowEvent {
@@ -170,28 +390,23 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
     Ok(cid)
 }
 
-fn verified_build(root: &Path, request: &Request) -> FlowResult<Build> {
+fn verified_build(
+    root: &Path,
+    step: &str,
+    commit: &str,
+    closure: &str,
+    attestation: &BlobCid,
+) -> FlowResult<Build> {
     let gate: Build = serde_json::from_str(
-        &super::brit(
-            root,
-            &[
-                "build",
-                "get",
-                "--step",
-                "gate:orchestrator",
-                "--commit",
-                &request.commit,
-            ],
-        )
-        .map_err(invalid)?,
+        &super::brit(root, &["build", "get", "--step", step, "--commit", commit])
+            .map_err(invalid)?,
     )?;
     let signer: serde_json::Value =
         serde_json::from_str(&super::brit(root, &["signer", "--json"]).map_err(invalid)?)?;
-    if gate.cid != request.attestation_id
+    if &gate.cid != attestation
         || !gate.success
-        || gate.step_name != "gate:orchestrator"
-        || gate.inputs_hash != request.closure
-        || gate.agent_id != request.record.computed_by
+        || gate.step_name != step
+        || gate.inputs_hash != closure
         || signer["agentId"] != gate.agent_id
     {
         return Err(invalid(
@@ -262,6 +477,28 @@ mod tests {
     const COMMIT: &str = "fbac5e8a8a0f47e61abee09f35d0693c9621cc80";
     const RESULT: &str = r#"{"v":1,"commit":"fbac5e8a8a0f47e61abee09f35d0693c9621cc80","inventory":"7fcbbb7f4cdc094fcadfea871c91beeff8ed002a9124cc9fa49b87021ec79f9d","packages":"d091cb80604e294fefb8dc47c7fd0f5add71372d4df2d613568c580e05f810ea","node":"v24.18.1","bytes":"key","why":[],"full":true,"groups":[{"runner":"node","files":67,"status":0,"signal":null},{"runner":"node","files":24,"status":0,"signal":null}],"findings":[],"verdict":"pass"}
 "#;
+
+    #[test]
+    fn corpus_requires_all_five_positive_counts_and_both_links() {
+        let cid = "bafyreiepmk3ibsexkx5fwmbtw5usa2y76olpeddovcdzs742qghc4spy4y";
+        let mut result =
+            serde_json::json!({"project":super::CORPUS, "targets":{}, "carry":cid, "grant":cid});
+        for name in super::TARGETS {
+            assert!(super::check_corpus(&result).is_err());
+            result["targets"][name] = 1.into();
+        }
+        assert!(super::check_corpus(&result).is_ok());
+        for name in super::TARGETS {
+            result["targets"][name] = 0.into();
+            assert!(super::check_corpus(&result).is_err());
+            result["targets"][name] = 1.into();
+        }
+        for field in ["carry", "grant"] {
+            result[field] = "bad".into();
+            assert!(super::check_corpus(&result).is_err());
+            result[field] = cid.into();
+        }
+    }
 
     #[test]
     fn signed_tree_binds_the_bytes_and_the_judged_commit() {
