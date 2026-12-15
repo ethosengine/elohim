@@ -2840,10 +2840,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-15 (Jenkins verdict receipts). The optional real Brit test failed on a signed envelope because it expected raw top-level fields. It now reads the verified build, uses the installed reader by default and checks the repeat harvest retains the build time. All 28 attestation tests ran and passed locally, including the real binary. A separate override probe also passed.
-    evidence-fingerprint: sha256:c89a15e3e4f8e338
-    evidence-bytes: 114605
-    evidence-entries: 126
+      DELTA 2026-12-15 (F3b-exec-root, Jenkins lint). Both orchestrator inventories now track the shell script and its Python CPS hook. Editing either changed both inventories, unrelated documentation changed neither, and the named fixture flagged a missing hook declaration. All 70 recipe and validator tests passed. Shell dispatch and lookup gaps still prevent admission.
+    evidence-fingerprint: sha256:110277b145076769
+    evidence-bytes: 114974
+    evidence-entries: 127
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

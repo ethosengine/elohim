@@ -795,6 +795,49 @@ test('F3b follows named suite programs across directories and retains gaps witho
   assert.equal(unsupported.digest, null);
 });
 
+test('F3b tracks Jenkins lint and its CPS hook in both suites without admitting shell execution', { skip }, t => {
+  const dir = 'genesis/orchestrator';
+  const file = dir + '/justfile';
+  const script = dir + '/scripts/lint-jenkinsfiles-fast.sh';
+  const hook = '.claude/hooks/jenkinsfile-method-size.py';
+  const fixture = 'lint-jenkinsfiles-fast.test.mjs';
+  const list = dir + '/suite-reads.json';
+  const suite = reads => JSON.stringify({ groups: [{ runner: 'node', files: [{ file: fixture, reads }] }] });
+  const source = path => readFileSync(join(import.meta.dirname, '../..', path), 'utf8');
+  const projects = {
+    orchestrator: { dir, run: { kind: 'just', recipe: 'gate' } },
+    'orchestrator-tree': { dir, run: { kind: 'just', recipe: 'gate-tree' } },
+  };
+  const { repo, base } = fixtureRepo(t, BASE, { extra: {
+    '.gitignore': '', // Include the tracked CPS hook under .claude in this fixture.
+    [file]: 'gate:\n    node suite-run.mjs named\ngate-tree: lint\nlint:\n    bash scripts/lint-jenkinsfiles-fast.sh\n',
+    [dir + '/build-manifest.json']: JSON.stringify({ gate: { projects } }),
+    [dir + '/suite-run.mjs']: '// runner\n', [dir + '/suite-skips.mjs']: '// reporter\n',
+    [list]: suite([script, hook]), [dir + '/' + fixture]: source(dir + '/' + fixture),
+    [script]: source(script), [hook]: source(hook),
+  } });
+  const read = (commit, name) => {
+    const project = { name, ...projects[name] };
+    const result = recipeProgramInventoryAt(repo, commit, project.run.recipe, { env, project, file });
+    assert.equal(result.digest, null);
+    return result;
+  };
+  for (const name of Object.keys(projects)) {
+    const before = read(base, name);
+    for (const path of [script, hook]) {
+      assert.ok(before.inputs.some(([p]) => p === path), name + ' missing ' + path + ' ' + before.unresolved.join(', '));
+      const changed = commitFiles(repo, { [path]: source(path) + '\n# drift\n' }, 'program drift');
+      assert.notDeepEqual(read(changed, name).inputs, before.inputs);
+      git(repo, ['switch', '-q', '--detach', base]);
+    }
+    const docs = commitFiles(repo, { 'docs/unrelated.md': 'note\n' }, 'docs');
+    assert.deepEqual(read(docs, name).inputs, before.inputs);
+    git(repo, ['switch', '-q', '--detach', base]);
+  }
+  const gap = commitFiles(repo, { [list]: suite([script]) }, 'undeclared CPS hook');
+  assert.ok(read(gap, 'orchestrator').unresolved.includes(fixture + ': missing declared read of ' + hook));
+});
+
 test('F3b tracks the named Berth test and the hook it slices without admitting shell execution', { skip }, t => {
   const dir = 'genesis/orchestrator';
   const file = dir + '/justfile';

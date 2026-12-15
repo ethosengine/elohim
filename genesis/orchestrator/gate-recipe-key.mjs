@@ -487,6 +487,15 @@ const NAMED_SUITE = {
   },
 };
 
+// Both the named fixture and the tree lint recipe invoke this script. Its
+// optional local CPS check runs before any network probe, via python3 "$HOOK".
+const JENKINS_LINT = 'genesis/orchestrator/scripts/lint-jenkinsfiles-fast.sh';
+const CPS_HOOK = '.claude/hooks/jenkinsfile-method-size.py';
+const NESTED_SHELLS = new Map([
+  ['genesis/orchestrator/prepush-berth.test.mjs', ['.husky/pre-push.bash']],
+  ['genesis/orchestrator/lint-jenkinsfiles-fast.test.mjs', [JENKINS_LINT, CPS_HOOK]],
+]);
+
 // Feed namedPlan's file operands to the ordinary import walk. A declared data
 // read alone does not establish execution. Keep known inputs even on a bad row.
 function namedSuitePrograms(text, paths, unresolved) {
@@ -513,12 +522,13 @@ function namedSuitePrograms(text, paths, unresolved) {
       }
       paths.add(path);
       if (!Array.isArray(entry.reads)) unresolved.add(`${file}: missing named suite reads`);
-      // The Berth fixture executes two hook slices in a scratch shell with stubs.
-      if (path !== posix.join(NAMED_SUITE.binding.dir, 'prepush-berth.test.mjs')) continue;
-      const hook = '.husky/pre-push.bash';
-      paths.add(hook);
-      if (!Array.isArray(entry.reads) || !entry.reads.includes(hook)) {
-        unresolved.add(`${file}: missing declared read of ${hook}`);
+      const programs = NESTED_SHELLS.get(path);
+      if (!programs) continue;
+      for (const program of programs) {
+        paths.add(program);
+        if (!Array.isArray(entry.reads) || !entry.reads.includes(program)) {
+          unresolved.add(`${file}: missing declared read of ${program}`);
+        }
       }
       unresolved.add(`${file}: nested shell execution remains unaudited`);
     }
@@ -1344,6 +1354,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
             !(reach && [REACH_PROGRAM, REACH_SCHEMA, 'genesis/build-manifest.json'].includes(path))) {
           unresolved.add('unreviewed program lookups: ' + path);
         }
+        if (path === JENKINS_LINT) paths.add(CPS_HOOK);
         if (path === NAMED_SUITE.list && closure.programs.bindings.includes(NAMED_SUITE.path)) {
           namedSuitePrograms(text, paths, unresolved);
         } else if (packages.has(path)) {
