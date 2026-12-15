@@ -150,11 +150,12 @@ pub(crate) fn disclosure(records: &[(Cid, FlowRecord)]) -> Option<Disclosure> {
     Some(d)
 }
 
-const USAGE:&str="usage: epr flow presence [--on SUBJECT] [--participant SESSION_OR_DID] [--path PATH] [--since CURSOR] [--json]
+const USAGE:&str="usage: epr flow presence [--on SUBJECT] [--participant SESSION_OR_DID] [--path PATH] [--brief] [--since CURSOR] [--json]
        epr flow presence --intend SUBJECT [--path PATH] --session ID
        epr flow presence --withdraw OFFER_CID --session ID
        subjects: station:habit/name, task:CID, backlog:ledger#row, lane:name, artifact:path
-       --brief --session ID compares and remembers the local briefing. All other reads are stateless.";
+       --brief --session ID compares and remembers the local briefing. All other reads are stateless.
+       --since keeps the requested view. Changed stateless views return a new baseline with historyGap.";
 
 pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, rest) = super::parse_global(args)?;
@@ -211,7 +212,7 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
             path,
             get("--since"),
             get("--session"),
-            remember || get("--since").is_some(),
+            remember,
         )?;
         if opts.json {
             println!("{result}");

@@ -3474,6 +3474,7 @@ fn fresh_station_suggestions_require_complete_current_heads_and_survive_reconnec
     ];
     let before = run(&brief);
     assert_eq!(before["baseline"], true);
+    let unclaimed = run(&["flow", "presence", "--on", "station:work/A", "--json"]);
     let paths = run(&[
         "flow",
         "presence",
@@ -3536,6 +3537,49 @@ fn fresh_station_suggestions_require_complete_current_heads_and_survive_reconnec
         .iter()
         .any(|c| c.as_str().unwrap().contains("work/A")));
     let station = run(&["flow", "presence", "--on", "station:work/A", "--json"]);
+    for (cursor, gap) in [
+        (station["cursor"].as_str().unwrap(), false),
+        (after["cursor"].as_str().unwrap(), true),
+        (unclaimed["cursor"].as_str().unwrap(), true),
+        ("bad", true),
+    ] {
+        let resumed = run(&[
+            "flow",
+            "presence",
+            "--on",
+            "station:work/A",
+            "--since",
+            cursor,
+            "--json",
+        ]);
+        assert_eq!(resumed["advisoryBrief"], false);
+        assert_eq!(resumed["rows"], station["rows"]);
+        assert_eq!(resumed["historyGap"], gap);
+        if !gap {
+            assert_eq!(resumed["changes"], serde_json::json!([]));
+        }
+    }
+    let filtered = run(&[
+        "flow",
+        "presence",
+        "--brief",
+        "--on",
+        "station:work/A",
+        "--since",
+        after["cursor"].as_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(filtered["historyGap"], true);
+    assert!(filtered.get("changes").is_none());
+    let delta = run(&[
+        "flow",
+        "presence",
+        "--brief",
+        "--since",
+        before["cursor"].as_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(delta["changes"], after["changes"]);
     let contribution = station["rows"]
         .as_array()
         .unwrap()

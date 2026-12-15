@@ -63,3 +63,5 @@ DELTA 2026-12-14 (RED preserved; station-records crossing, branch stations-cross
 DELTA 2026-12-15 (status unchanged) — The two-device CLI fixture verified a signed store binding and the arrival count and next choice through expiry, missing coverage, a pending head and reconnect. It accepted a concurrent local claim and preserved a local edit. The scoped snapshot test preserved ledger bytes. Live Shem reported three local claims and no crossed rows, so cross-workspace proof remains open.
 
 DELTA 2026-12-15 (status unchanged) — Two loopback peer daemons exchanged an explicit Work offer and withdrawal, then fresh station claims in both directions. The second author could claim and edit locally (work-presence, 2 scenarios, 17 steps passed).
+
+DELTA 2026-12-15 (status unchanged) — All 12 local berth scenarios passed (146 steps). The station reconnect test reproduced and fixed a cursor dropping contribution evidence. Unchanged full reads retain evidence, changed stateless or differently filtered reads report a baseline gap, and saved session briefs compare like scopes.

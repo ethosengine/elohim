@@ -275,7 +275,8 @@ pub(crate) fn snapshot(
         _ => 4,
     });
     let mut view = json!({"version":"work-presence@1","advisoryBrief":brief,"rows":rows,"issues":issues,"localRevision":end,"heads":heads,"omitFromSuggestions":omit});
-    changes(root, &mut view, since, remember)?;
+    let scope = serde_json::to_vec(&("work-presence@1", brief, on, who, path))?;
+    changes(root, &mut view, since, remember, &scope)?;
     Ok(view)
 }
 
@@ -287,6 +288,7 @@ fn changes(
     v: &mut Value,
     since: Option<&str>,
     remember: Option<&str>,
+    scope: &[u8],
 ) -> FlowResult<()> {
     let dir = root.join(".eprfs/status/presence");
     let key = remember.map(|s| dir.join(format!("session-{}", hash(s.as_bytes()))));
@@ -316,12 +318,28 @@ fn changes(
         values.sort();
     }
     let bytes = serde_json::to_vec(&index)?;
-    let cursor = hash(&bytes);
+    // Changing filters or switching between a brief and reconciliation must
+    // never manufacture removals. The digest binds the index to its scope.
+    let digest = |data: &[u8]| {
+        format!(
+            "{:x}",
+            Sha256::new()
+                .chain_update(scope)
+                .chain_update(data)
+                .finalize()
+        )
+    };
+    let cursor = digest(&bytes);
     let old = prior
         .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
         .and_then(|s| {
+            // An unchanged stateless snapshot is its own comparison point.
+            // Session checkpoints still need a readable, intact prior index.
+            if since.is_some() && s == cursor {
+                return Some(index.clone());
+            }
             let data = std::fs::read(dir.join(s)).ok()?;
-            if hash(&data) != s {
+            if digest(&data) != s {
                 return None;
             }
             serde_json::from_slice::<BTreeMap<String, Vec<String>>>(&data).ok()
