@@ -45,12 +45,12 @@
     },
     ".claude/settings.json": {
       "mode": "100644",
-      "sha256": "ed0556ce07e4b110a7b108438ebfa28783606adf65afbd8977a224f9ee3c7a38",
+      "sha256": "907ead9fa869f38082f66129f8e1e9ae2c63c7802b1ae2e9e308dd81e9ecca7e",
       "site": "Claude held-tool hook registration"
     },
     ".codex/hooks.json": {
       "mode": "100644",
-      "sha256": "b06f3157d7008de0fbb1ae5753f25b39dc0ea5c4ef8e3b93db4ec81e59dead15",
+      "sha256": "e7a107db33046dbfc9fa318a8413fdf67a06d6c623eb4e7ab26015d2eb307eb3",
       "site": "Codex held-tool hook registration"
     },
     ".codex/hooks/held-tool-ensure.py": {
@@ -70,7 +70,7 @@
     },
     "genesis/agentic/bin/berth": {
       "mode": "100755",
-      "sha256": "98986c3617163dd38070f38986d1628edcd0cf3d0d24d572ba2ccc518471c8a1",
+      "sha256": "9470a966e4c5336a4ff717e8f59a43d13b46290014a7eaae6fafc27174729580",
       "site": "ordinary local session and observation adapters; shift proxy out of scope"
     },
     "genesis/agentic/bin/held-tool-watch": {

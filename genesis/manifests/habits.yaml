@@ -2843,10 +2843,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-15 (F3b-exec-root, baseline recovery). The tree inventory now includes the Jenkinsfile whose six methods GroovyShell compiles. Editing commitPresent changed the inventory and triggered governance, while lookalike launches stayed excluded. All 66 recipe tests and the Groovy recovery scenario passed. The Java classpath remains unresolved and the digest stays null.
-    evidence-fingerprint: sha256:aabdbc4c6999a605
-    evidence-bytes: 115354
-    evidence-entries: 128
+      DELTA 2026-12-15 (station integration). The merged session-start registrations and Berth lane reader invalidated three bootstrap pins. The watcher refused both real expectations. Reviewing all 79 program and nine recipe hashes found only those three changes. Refreshing those pins restored all 14 bootstrap tests. The two isolated peer daemons passed 12 scenarios and 146 steps on the merge. Live role activation remains unverified.
+    evidence-fingerprint: sha256:2534ac73de1b2b53
+    evidence-bytes: 115788
+    evidence-entries: 129
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
