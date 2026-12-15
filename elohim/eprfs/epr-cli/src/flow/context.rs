@@ -172,6 +172,7 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
     let store = super::ledger_view::open_raw_for_crossing(root)?;
     // Envelopes are read only by the crossing readings; every other section reads the local
     // ledger (station-records-cross design §3).
+    let ledger_end = super::station_crossing::ledger_len(root);
     let all_records = store.records()?;
     let records = super::station_crossing::local_records(all_records.clone());
     let (cid, path) = resolve_target(root, target, &records)?;
@@ -390,8 +391,7 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
     if let Some(scope) = &habit_scope {
         actionable = actionable::for_habit(root, scope, &records, &habits, &register);
     }
-    // A station a bound crossed claim stands on is not actionable here (design §8); every other
-    // crossed reading only informs.
+    // Only suggestions change. The declaration, local work and reconciliation remain available.
     let shown: std::collections::BTreeSet<String> = declared_here
         .iter()
         .map(|s| s.address.clone())
@@ -409,10 +409,14 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
             .collect(),
         None => Vec::new(),
     };
-    // A crossed claim annotates and never suppresses: the item stays where the local records put
-    // it, with one more reason (integrator decision A on the review of 592cddbc25).
+    // Keep contact information even for stale claims.
     let elsewhere = super::station_crossing::claimed_elsewhere(&crossed);
     actionable::annotate_crossed(&mut actionable, &elsewhere);
+    let fresh =
+        super::station_crossing::fresh_claims(root, &crossed, ledger_end, super::arrival::now());
+    actionable
+        .ranked
+        .retain(|item| !item.gap_id.as_ref().is_some_and(|id| fresh.contains(id)));
     // Said once for the whole output, whenever any station is shown (P2c item 10).
     // A station assertion read through a habit scope CID carries no location, so a station is
     // also recognised by its intent (P2d ruling 4).
@@ -820,6 +824,9 @@ impl ContextResult {
             println!("    {scope}");
         }
         for reading in &self.crossed {
+            if let Some(provider) = &reading.provider {
+                println!("    {}: coordinate integration with {:?} on {} via berth (session unverified, local edits and claims remain open)", reading.address, provider, super::station_crossing::short_device(&reading.device));
+            }
             for line in &reading.lines {
                 println!("    {}: {line}", reading.address);
             }

@@ -211,3 +211,40 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
     Then on "device-a" the correction note shows as closed, citing the garden governance package, and no longer appears in briefs there
     And the next agent on "device-b" sees that rule, with its reason, as a new directory-level guide-star line, with the garden governance package's address
     And its two "unknown — local to device-a" lines remain, as notes do not travel
+
+  Rule: A station claim tells me whom to contact when integrating changes
+    A station is a named piece of work under a habit. Claiming it records a commitment.
+    An open claim lasts until fulfilled or superseded. Landing code alone does neither.
+    A device folds a record when it verifies the sender and incorporates the record locally.
+    A head is a signed summary of the records a device has announced.
+
+    Background:
+      Given Matthew adds "device-b" to the roster and my colleague works there
+      And the host fixture gives both devices separate keys and checkouts of the same repository
+      And the fixture passes signed records between their local stores without a network
+      And the active garden habit has only two open stations "plant" then "water"
+
+    Scenario: My colleague claims the first station
+      Given "device-b" signs a statement identifying the store serving its claim on "plant"
+      And "device-a" has folded its latest head with the complete claim against the same wording
+      And the fold is younger than the configured freshness interval
+      When I read unclaimed and next on "device-a"
+      Then the unclaimed count is 1 and next is "water"
+      And the station view names "device-b" as a contact for "plant"
+      When "device-a" receives a newer signed head from "device-b" before folding the records it covers
+      Then the unclaimed count is 2 and next is "plant"
+      When the unchanged claim is folded again and I claim "plant" locally and edit the same file
+      Then the edit succeeds and the station view shows both open claims
+
+    Scenario: My colleague returns after we worked on the same station offline
+      Given "device-a" has folded my colleague's open claim on "plant"
+      When the fixture pauses exchange until that observation expires on "device-a"
+      Then the unclaimed count is 2 and next is "plant"
+      Given both checkouts start at the same commit with one line "seed" in the garden file
+      When I claim "plant", replace "seed" with "mint", commit and push to the fixture's local repository
+      And my colleague replaces "seed" with "sage" and commits that edit on "device-b"
+      And the fixture resumes exchange while both commitments remain open
+      Then each station view shows both open claims and names the other device
+      And exchange leaves the files in both checkouts unchanged
+      When my colleague fetches my commit and merges it on "device-b"
+      Then the overlapping line needs resolution before the merged commit can be pushed

@@ -677,6 +677,29 @@ pub fn steward_lease_view(
     now: u64,
     settlement: Settlement,
 ) -> Result<BTreeMap<Resource, LeaseVerdict>, PeerError> {
+    lease_view_with_presence(me, store, heads, admitted, now, settlement, None)
+}
+
+/// The first lane epoch is immutable. A pending transition permits no direct landing.
+#[derive(Clone, Debug, Serialize)]
+pub struct LanePresence {
+    pub always_on: BTreeSet<String>,
+    pub active_from_ms: Option<u64>,
+}
+
+/// Apply the signed role agreement to dev-integration alone. Missing policy retains legacy rules.
+///
+/// # Errors
+/// Returns NotAdmitted for a caller outside the roster.
+pub fn lease_view_with_presence(
+    me: &str,
+    store: &LeaseStore,
+    heads: &HeadTable,
+    admitted: &Admission,
+    now: u64,
+    settlement: Settlement,
+    policy: Option<&LanePresence>,
+) -> Result<BTreeMap<Resource, LeaseVerdict>, PeerError> {
     if !admitted.admits_device(me) {
         return Err(PeerError::NotAdmitted {
             device: me.to_string(),
@@ -766,6 +789,38 @@ pub fn steward_lease_view(
                         (seq, extension.since)
                     })
                     .collect();
+                let lane = policy.filter(|_| resource == "dev-integration");
+                let mut required = others.clone();
+                if let Some(roles) = lane {
+                    if !roles.always_on.contains(me)
+                        || !roles
+                            .active_from_ms
+                            .is_some_and(|start| start <= now && start <= lease.claim_at)
+                        || lease.overrode.is_some()
+                        || !matches!(lease.ttl_s, Some(1..=600))
+                    {
+                        view.insert(
+                            resource,
+                            LeaseVerdict::Unconfirmed {
+                                session: lease.session,
+                                device: me.to_string(),
+                                last_seen: None,
+                                fenced: true,
+                                override_at: None,
+                                waiting: None,
+                            },
+                        );
+                        continue;
+                    }
+                    // Advisory silence never excuses a known refusal or incomplete refusal evidence.
+                    required.retain(|device| {
+                        roles.always_on.contains(*device)
+                            || heads.devices.get(*device).is_some_and(|head| {
+                                head.nack.refuses_lease(&lease.claim_cid.to_string())
+                                    || head.nack.lease_incomplete()
+                            })
+                    });
+                }
                 let preceding = theirs
                     .into_iter()
                     .filter(|other| precedes(other, &lease, carried, me))
@@ -779,7 +834,7 @@ pub fn steward_lease_view(
                             extensions,
                         },
                         me,
-                        &others,
+                        &required,
                         heads,
                         now,
                         settlement,
@@ -940,7 +995,7 @@ fn own_verdict(
         heads
             .devices
             .get(**device)
-            .is_some_and(|head| head.nack.contains(&claim_cid))
+            .is_some_and(|head| head.nack.refuses_lease(&claim_cid))
     }) {
         return LeaseVerdict::RefusedBy {
             session: lease.session,
@@ -956,7 +1011,7 @@ fn own_verdict(
         heads
             .devices
             .get(**device)
-            .is_some_and(|head| head.nack.overflowed())
+            .is_some_and(|head| head.nack.lease_incomplete())
     }) {
         let wait = wait_for(device);
         return LeaseVerdict::Unconfirmed {

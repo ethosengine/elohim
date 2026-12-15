@@ -9,11 +9,8 @@
 //!
 //! A crossed record binds when its sending device is admitted now, that device's signed serve
 //! statement names this checkout's repository agent and lists the record's store, and the record's
-//! station is declared here (§6). A bound record only informs (§13): it is counted nowhere, and it
-//! never leaves a station out of the unclaimed count, out of "next" or out of actionable work. It
-//! adds the "claimed on <device>" annotation and its crossed line. Suppression is a later station:
-//! it waits on emission inside each verb's transaction, historical declarations and persisted
-//! binding work (review of 592cddbc25, items 6, 7 and 9).
+//! station is declared here (§6).
+//! Fresh complete claims affect suggestions only. A local claim and edits remain available.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1155,6 +1152,17 @@ pub struct Statement {
     pub chain_root: String,
     pub repository: String,
     pub stores: Vec<String>,
+    /// Absent until the steward explicitly freezes this device for the first lane epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_v1: Option<LaneFreeze>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaneFreeze {
+    pub members: BTreeSet<String>,
+    pub always_on: BTreeSet<String>,
+    pub frozen_ms: u64,
 }
 
 /// A statement and its device-key signature: the bytes at `channel/binding`.
@@ -1340,6 +1348,7 @@ pub fn admission_now(_cache: &BindingCache) -> Box<dyn Fn(&str) -> bool> {
 /// One crossed envelope as a receiver reads it.
 #[derive(Debug, Clone)]
 struct Crossed {
+    provider: String,
     cid: Cid,
     device: String,
     store: Cid,
@@ -1364,6 +1373,7 @@ impl Crossed {
         let cid = FlowRecord::Event(origin).cid().ok()?;
         let s = &e.classified_as;
         Some(Crossed {
+            provider: e.provider.0.clone(),
             cid,
             device,
             store: cid_slot(s, "store:")?,
@@ -1388,9 +1398,12 @@ pub struct CrossedReading {
     pub device: String,
     /// The lines this station reads, in the order §8 lists them.
     pub lines: Vec<String>,
-    /// Bound, current and with a standing claim: the station is annotated "claimed on" here. It
-    /// stays actionable (crossed records only inform).
+    /// Bound standing claim. A local claim always remains possible.
     pub claimed: bool,
+    /// Exact wording and no pending suffix. Freshness is rechecked separately.
+    pub complete_claim: bool,
+    /// The provider named on the claim, never a verified session identity.
+    pub provider: Option<String>,
     /// Whether the chain is bound (§6); an unbound chain only informs.
     pub bound: bool,
     /// The sending store's incarnation.
@@ -1509,6 +1522,8 @@ pub fn readings_with(
             device: shown.clone(),
             lines: Vec::new(),
             claimed: false,
+            complete_claim: false,
+            provider: None,
             bound: false,
             store: store.to_string(),
         };
@@ -1553,6 +1568,15 @@ pub fn readings_with(
                 reading.bound = true;
                 let state = replay(&prefix);
                 reading.claimed = state.claimed;
+                if state.claimed {
+                    reading.provider.clone_from(&state.provider);
+                }
+                reading.complete_claim = state.claimed
+                    && pending == 0
+                    && state.unjoined == 0
+                    && !wording.is_empty()
+                    && state.wording.as_deref() == Some(wording.as_str())
+                    && bound_devices.len() == 1;
                 reading.lines.extend(state.lines(&label));
                 // Review of 592cddbc25, finding 10: a claim made against other wording of the
                 // station does not take it off this device's work.
@@ -1655,6 +1679,7 @@ fn prefix(chain: &[Crossed]) -> Result<(Vec<Crossed>, usize), ()> {
 /// The origin's current state over a prefix, replayed by the first slice's §6 rules.
 #[derive(Debug, Default)]
 struct State {
+    provider: Option<String>,
     claimed: bool,
     fulfilled: bool,
     verdicts: Vec<String>,
@@ -1716,6 +1741,7 @@ fn replay(prefix: &[Crossed]) -> State {
         .find(|c| c.kind == "claim" && !superseded.contains(&c.record));
     let current = current_claim.map(|c| c.commitment);
     let mut state = State {
+        provider: current_claim.map(|c| c.provider.clone()),
         wording: current_claim.and_then(|c| c.wording.clone()),
         ..State::default()
     };
@@ -1762,12 +1788,74 @@ pub fn short_device(device: &str) -> String {
     }
 }
 
+/// Presence is a read of the already authenticated fold, never a lease or network lookup.
+pub fn fresh_claims(
+    root: &Path,
+    rows: &[CrossedReading],
+    ledger_end: u64,
+    now: u64,
+) -> BTreeSet<String> {
+    #[cfg(not(feature = "peer"))]
+    {
+        let _ = (root, rows, ledger_end, now);
+        BTreeSet::new()
+    }
+    #[cfg(feature = "peer")]
+    {
+        if !rows.iter().any(|r| r.complete_claim) || ledger_end == 0 {
+            return BTreeSet::new();
+        }
+        let fold = super::carry::DeviceFold::read(root);
+        let cache = BindingCache::load(root);
+        if !matches!((fold.root.canonicalize(), root.canonicalize()), (Ok(a), Ok(b)) if a == b)
+            || ledger_len(root) != ledger_end
+        {
+            return BTreeSet::new();
+        }
+        rows.iter()
+            .filter(|r| {
+                if !(r.claimed && r.bound && r.complete_claim && fold.admits(&r.device)) {
+                    return false;
+                }
+                let (Some(head), Some(binding), Some(ttl)) = (
+                    fold.station_head(&r.device),
+                    cache.devices.get(&r.device),
+                    fold.freshness_s,
+                ) else {
+                    return false;
+                };
+                binding.seq <= head.seq
+                    && binding.root == head.root.to_string()
+                    && head.coverage.is_some_and(|c| {
+                        c.events > 0 && c.log_offset > 0 && c.log_offset <= ledger_end
+                    })
+                    && observed_recently(now, head.folded_at, ttl)
+            })
+            .map(|r| r.address.clone())
+            .collect()
+    }
+}
+
+#[cfg(any(feature = "peer", test))]
+fn observed_recently(now_s: u64, folded_ms: u64, ttl_s: u64) -> bool {
+    let Some(observed) = now_s.checked_sub(folded_ms / 1000) else {
+        return false;
+    };
+    folded_ms > 0 && observed < ttl_s
+}
+
 /// The station addresses a bound crossed standing claim covers, with the device that holds each.
 pub fn claimed_elsewhere(readings: &[CrossedReading]) -> BTreeMap<String, String> {
-    readings
-        .iter()
-        .filter(|r| r.bound && r.claimed)
-        .map(|r| (r.address.clone(), short_device(&r.device)))
+    let mut contacts = BTreeMap::<String, BTreeSet<String>>::new();
+    for r in readings.iter().filter(|r| r.bound && r.claimed) {
+        contacts
+            .entry(r.address.clone())
+            .or_default()
+            .insert(short_device(&r.device));
+    }
+    contacts
+        .into_iter()
+        .map(|(station, devices)| (station, devices.into_iter().collect::<Vec<_>>().join(", ")))
         .collect()
 }
 

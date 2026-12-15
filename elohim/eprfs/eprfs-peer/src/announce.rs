@@ -112,6 +112,7 @@ impl Channel {
         };
         let mut changed = false;
         for cid in held {
+            state.unrelated.remove(&cid.to_string());
             changed |= state.refused.remove(&cid.to_string());
         }
         changed
@@ -131,6 +132,16 @@ impl Channel {
             let state = self.table.nacks.entry(author.to_string()).or_default();
             let mut changed = false;
             for cid in refused_cids {
+                // Only the designated closed-schema validator can exclude a refusal.
+                // A relabelled or malformed event remains relevant, even on reclassification.
+                if refused_crossings
+                    .iter()
+                    .any(|row| row.cid == *cid && row.validated_station)
+                {
+                    changed |= state.unrelated.insert(cid.to_string());
+                } else {
+                    changed |= state.unrelated.remove(&cid.to_string());
+                }
                 if state.refused.insert(cid.to_string()) {
                     if let Some(crossing) = refused_crossings.iter().find(|row| row.cid == *cid) {
                         fresh.push(crossing);
@@ -200,6 +211,13 @@ impl Channel {
             HeadVerdict::Fold | HeadVerdict::Rollback | HeadVerdict::Replayed
         ) {
             self.acknowledged(head);
+            let advertised = self
+                .table
+                .channel
+                .advertised
+                .entry(head.device.clone())
+                .or_default();
+            *advertised = (*advertised).max(head.seq);
         }
         let dropped = &mut self.table.dropped;
         match verdict {
@@ -286,6 +304,10 @@ impl Channel {
             .filter(|device| !admitted(device))
             .cloned()
             .collect();
+        self.table
+            .channel
+            .advertised
+            .retain(|device, _| admitted(device));
         for device in &forgotten {
             self.table.devices.remove(device);
         }

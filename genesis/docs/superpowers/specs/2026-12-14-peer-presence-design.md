@@ -153,4 +153,43 @@ diagnostic. This applies even to a responding optional peer. Silence supplies no
 3. Refusal-coverage in devices-share-one-berth requires mixed-version and overflow tests.
 
 Test a restart during the freeze and fresh presence with a delayed withdrawal. No device roles
-are assigned here. Existing rules stay in force until activation.
+are assigned by inference. Matthew named Shem and ethosengine always-on, ThinkPad
+sometimes-on. Keep the existing policy until every member has upgraded. For the first epoch,
+each device explicitly freezes with the same complete set of always-on DIDs. The peer publishes
+that durable choice in its signed serve statement. The latest freeze plus the 600-second landing TTL,
+skew and margin bounds the drain. Never start that transition with an outstanding longer lease.
+This initial epoch is immutable. Changing membership or recovering from a conflicting declaration
+requires a separate coordinated migration.
+
+## Reconnecting after independent work
+
+When a peer leaves, its stale claim remains visible. Another person can claim the same station,
+work on the same files and integrate changes. When both return, show both providers and devices.
+Exchange integration notes through berth, fetch the current branch, merge and resolve conflicts
+in the returning checkout, then run the normal review and gates before a fast-forward landing.
+A project using pull requests can submit the reconciled branch for review. Presence never rewrites
+a branch, assigns blame or silently adopts either side’s edits.
+
+## Reading the first slice
+
+Run `epr flow stations --presence` in the checkout the device serves. Add
+`--on habit/station` to focus the read and `--json` for the station-presence@1 snapshot.
+Local claims carry a commitment and a session when recorded. Crossed readings name their
+origin store, device and reported provider. A remote session remains unknown. The
+`omitFromSuggestions` set is computed again on each read. The stored arrival pass keeps
+the local order so loss of evidence restores the suggestion.
+
+Use `berth status` for moorings and `berth say --to <session> <message>` to arrange
+integration. Listen with `berth inbox --session <id> --reader main --wait`. Messages and
+station records travel over the existing device link. The first slice provides a snapshot,
+not a continuous subscription to every artifact.
+
+On each upgraded device, after checking its admitted roster and draining longer holds,
+use `epr peer lane-freeze --peer <Shem-DID> --peer <ethosengine-DID>` with verified full
+DIDs. This irreversibly freezes the first epoch on that device. Restart its upgraded peer,
+then inspect `epr peer leases --json` on every member. An absent lanePresence means legacy
+rules. A null active_from_ms means frozen. An active timestamp follows agreement and drain.
+A missing acknowledgement, incompatible membership or a different set cannot activate it.
+Keep old clients out of the landing path after freezing. A sometimes-on peer sends the
+candidate ref, base and evidence to an always-on integrator who fetches the current dev,
+resolves conflicts with the authors and runs the normal hooked landing.

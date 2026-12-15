@@ -519,6 +519,29 @@ fn allow() -> CrossingAllowList {
 }
 
 #[test]
+fn a_station_label_alone_never_exempts_a_refusal() {
+    let checkout = Checkout::new();
+    let mut event = berth_event("claim", "dev-integration", "s1", "1.0");
+    event
+        .classified_as
+        .retain(|slot| !slot.starts_with("measure:"));
+    event.classified_as.push("measure:station-record@1".into());
+    let cid = atom_cid(&event).expect("event cid");
+    let shapes =
+        eprfs_peer::ShapeRegistry::none().with("station-record@1", |_| Err("invalid".into()));
+    let rules = CrossingAllowList::from_policy(&policy(), &shapes).expect("policy");
+    let result = fold_events(
+        &checkout.store(),
+        "did:key:zSender",
+        &[ChannelEvent { cid, event }],
+        &rules,
+    )
+    .expect("fold");
+    assert_eq!(result.refused_cids, [cid]);
+    assert!(!result.refused_crossings[0].validated_station);
+}
+
+#[test]
 fn receiver_crossing_drops_count_distinct_unadmitted_events_only() {
     let checkout = Checkout::new();
     let allowed = berth_event("claim", "cargo", "s1", "1.0");
@@ -2393,11 +2416,13 @@ async fn a_nack_leaf_not_under_the_root_is_refused() {
     let under_root = NackLeaf {
         refused: vec!["under-root".into()],
         quarantined: vec![],
+        lease_v1: None,
         refused_total: 1,
     };
     let foreign = NackLeaf {
         refused: vec!["foreign".into()],
         quarantined: vec![],
+        lease_v1: None,
         refused_total: 1,
     };
     let tree = test_channel(vec![], vec![(h.a.did.clone(), under_root)]);

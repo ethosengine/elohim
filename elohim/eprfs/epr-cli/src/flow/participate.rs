@@ -338,7 +338,6 @@ pub fn participate_with(
         }
     }
 
-    let flows = read_flows(&canonical_root);
     let labels = read_labels(&canonical_root);
     let repo_scope = super::repository_scope(&canonical_root).ok();
 
@@ -346,6 +345,8 @@ pub fn participate_with(
     // declarations can show it (station-identity design §5). Each declaration carries its own
     // path, so it needs neither the flow log nor the label map to be listed.
     let declared = super::stations::declared(&canonical_root);
+    let mut contacts = BTreeMap::new();
+    let flows = read_flows(&canonical_root, &declared, &mut contacts);
 
     // Flow-backed sources.
     match &flows {
@@ -360,6 +361,7 @@ pub fn participate_with(
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound
             );
             let ctx = FlowCtx {
+                contacts: &contacts,
                 records: &[],
                 resolver: &resolver,
                 scope: &scope,
@@ -408,6 +410,7 @@ pub fn participate_with(
                 .collect();
             let legacy = super::stations::legacy_records(records, &declared);
             let ctx = FlowCtx {
+                contacts: &contacts,
                 records,
                 resolver: &resolver,
                 scope: &scope,
@@ -644,7 +647,11 @@ impl Scoper {
 /// tail line (an append in progress) was left unread; `Err` names why the log is unavailable.
 type FlowSnapshot = Result<(Vec<(Cid, FlowRecord)>, Option<String>), String>;
 
-fn read_flows(root: &Path) -> FlowSnapshot {
+fn read_flows(
+    root: &Path,
+    declared: &super::stations::Declared,
+    contacts: &mut BTreeMap<String, String>,
+) -> FlowSnapshot {
     let text = match std::fs::read_to_string(root.join(FLOW_LOG_REL)) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -661,10 +668,28 @@ fn read_flows(root: &Path) -> FlowSnapshot {
             Some("an unterminated last line (an append in progress) was not read".to_string()),
         )
     };
-    crate::flow::ledger_view::decode(complete)
-        .map(super::station_crossing::local_records)
-        .map(|records| (records, partial))
-        .map_err(|error| format!("{FLOW_LOG_REL} could not be decoded: {error}"))
+    let raw = super::ledger_view::decode_for_crossing(complete)
+        .map_err(|error| format!("{FLOW_LOG_REL} could not be decoded: {error}"))?;
+    // Resolve only contact hints from transport, then discard it before any local replay.
+    let rows = super::station_crossing::readings(root, &raw, declared);
+    let fresh = super::station_crossing::fresh_claims(
+        root,
+        &rows,
+        complete.len() as u64,
+        super::arrival::now(),
+    );
+    for (address, devices) in super::station_crossing::claimed_elsewhere(&rows) {
+        let effect = if fresh.contains(&address) {
+            "omitted from suggestions while fresh"
+        } else {
+            "advisory only"
+        };
+        contacts.insert(
+            address,
+            format!(" — also claimed on {devices} ({effect}), coordinate integration"),
+        );
+    }
+    Ok((super::station_crossing::local_records(raw), partial))
 }
 
 fn read_labels(root: &Path) -> Result<super::Labels, String> {
@@ -781,6 +806,7 @@ impl<'a> Resolver<'a> {
 }
 
 struct FlowCtx<'a> {
+    contacts: &'a BTreeMap<String, String>,
     records: &'a [(Cid, FlowRecord)],
     resolver: &'a Resolver<'a>,
     scope: &'a Scoper,
@@ -995,6 +1021,9 @@ fn stations(ctx: &FlowCtx<'_>, positional: bool) -> (Vec<Item>, Vec<Excluded>) {
             "{state} — station {} declared at {}:{}",
             station.address, station.path, station.line
         );
+        if let Some(contact) = ctx.contacts.get(&station.address) {
+            state_text.push_str(contact);
+        }
         if state == "discharged, unattributed" {
             state_text.push_str("; an unattributed discharge stands, so it may be claimed afresh");
         }
@@ -1091,10 +1120,13 @@ fn commitments(ctx: &FlowCtx<'_>) -> (Vec<Item>, Vec<Excluded>) {
                 .map(|intent| format!("intent {}", short_cid(intent))),
         );
         let provider = &commitment.provider.0;
+        let contact = super::station_crossing::claim_station(commitment)
+            .and_then(|(address, _)| ctx.contacts.get(&address))
+            .map_or("", String::as_str);
         items.push(ctx.base.item(Parts(
             cid.to_string(),
             format!(
-                "undischarged ({}); owned by {provider}",
+                "undischarged ({}); owned by {provider}{contact}",
                 match commitment.state {
                     CommitmentState::Proposed => "proposed",
                     _ => "active",
