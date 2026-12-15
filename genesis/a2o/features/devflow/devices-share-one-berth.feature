@@ -219,6 +219,7 @@ Feature: Devices share one berth — a shared resource is held once across all o
       And session "codex-1" on device B claims "dev-integration" again
       Then the claim waits until device A's head acknowledges it, within 10 seconds, and exits 0
 
+    @berth-push
     Scenario Outline: A push that would land, build or deploy is stopped while the other device holds what it needs
       Given session "claude-1" on device A holds the steward-scoped resource <resource> because <held_because>
       And device B has folded the head from device A that carries that lease
@@ -272,6 +273,7 @@ Feature: Devices share one berth — a shared resource is held once across all o
         | "12:00:00.700" | "12:00:00.200" | "device B" |
         | "12:00:00.200" | "12:00:00.200" | "device A" |
 
+    @berth-push
     Scenario: A retired device stops counting without restarting the device that stays
       Given device B is an old workspace whose work matthew has moved to device A, and it is still running
       And session "codex-1" on device B still holds "alpha-fleet", left over from a deploy it was watching

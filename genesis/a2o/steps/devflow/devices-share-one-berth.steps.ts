@@ -23,7 +23,7 @@
  * command (a stale binary once passed a smoke by luck).
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -67,6 +67,15 @@ import {
   waitFor,
 } from './devices-share-one-berth.fixture.js';
 import { holdWithoutEpr } from './epr-binary.js';
+import { seedGateClosure } from './gate-closure.seed.js';
+
+const seeds = new WeakMap<object, (root: string) => void>();
+Before({ tags: '@berth-push' }, function () {
+  seeds.set(this, root => {
+    seedGateClosure(root, { reuse: [] });
+    symlinkSync(join(repository, 'node_modules'), join(root, '../node_modules'));
+  });
+});
 
 const LOCAL_TAG = `${TAG} and not @requires:shem`;
 
@@ -107,6 +116,11 @@ Before({ tags: LOCAL_TAG }, function (scenario) {
 After({ tags: LOCAL_TAG }, async function () {
   const f = fixtures.get(this);
   if (!f) return;
+  const push = retiredPushes.get(this);
+  if (push?.child.pid && push.child.exitCode === null && push.child.signalCode === null) {
+    process.kill(-push.child.pid, 'SIGTERM');
+    await push.outcome;
+  }
   await Promise.all(Object.values(f.pending).map(p => p?.outcome));
   await Promise.all(Object.values(f.devices).map(d => stopDaemon(d)));
   // DEVICES_SHARE_ONE_BERTH_KEEP=1 keeps the fixture (logs, stores; keys stay 0600 and unprinted).
@@ -119,7 +133,7 @@ Given(
   { timeout: 120_000 },
   async function (person: string, first: string, second: string) {
     assert.deepEqual([person, first, second], [HANDLE, 'A', 'B']);
-    fixtures.set(this, await household(stationCases.has(this) ? { seed: seedStation } : {}));
+    fixtures.set(this, await household({ seed: seeds.get(this) }));
   }
 );
 
@@ -928,10 +942,18 @@ Then(
     child.stderr?.on('data', chunk => (text += String(chunk)));
     retiredPushes.set(this, { child, outcome, out: () => text, before, overridesBefore });
     const refusal = new RegExp(
-      String.raw`^${DEV}: REFUSED — unconfirmed: ${A.did}\b.* — override on the record$`,
+      String.raw`^${DEV}: REFUSED — unconfirmed: ${A.did}\b.*(?:\n  waiting: .*)? — override on the record$`,
       'm'
     );
-    await waitFor("the landing's refusal line", 90_000, () => refusal.test(text));
+    await waitFor(
+      "the landing's refusal line",
+      90_000,
+      () =>
+        refusal.test(text) ||
+        text.includes('Phase L: override on the record') ||
+        child.exitCode !== null
+    );
+    assert.match(text, refusal);
     // The refusal came at the landing: every check before it had already passed.
     assert.ok(text.indexOf("[pre-push] All changes are .ci-ignore'd") < text.search(refusal), text);
   }
@@ -998,7 +1020,7 @@ Then(
     // Held only for the landing: the agent releases once the transfer is read back.
     // The agent releases, unmoors, then writes its one settle line: wait for the line itself.
     const landed = new RegExp(
-      String.raw`settle ${sha} landed dev=${sha.slice(0, 12)} held=\d+s released=ok$`,
+      String.raw`settle ${sha} landed dev=${sha.slice(0, 12)} tool=git held=\d+s released=ok$`,
       'm'
     );
     const settleLog = join(A.repo, '.git/landing/settle.log');
@@ -1073,9 +1095,8 @@ Then('B sees the offer disappear without a release', { timeout: 120_000 }, async
   assert.equal(verdict(f.devices.B, DEV), undefined);
 });
 
-const stationCases = new WeakSet<object>();
 Before({ tags: '@station-roundtrip' }, function () {
-  stationCases.add(this);
+  seeds.set(this, seedStation);
 });
 
 function seedStation(root: string): void {
