@@ -36,6 +36,7 @@ import {
   unverifiableNotes,
 } from './scripts/brit-attest.mjs';
 import { attestationRuns, readBuildAttestations } from './delivery-series.mjs';
+import { buildRefBinOf } from './gate-evidence.mjs';
 
 const CLI = join(import.meta.dirname, 'scripts/brit-attest.mjs');
 const HELPER = join(import.meta.dirname, 'scripts/brit-helper.sh');
@@ -250,28 +251,39 @@ test('brit-helper has no attest arm', () => {
   assert.doesNotMatch(readFileSync(HELPER, 'utf8'), /attest\)|brit-helper.sh attest/);
 });
 
+const realBuildRef = process.env.BRIT_BUILD_REF_TEST_BIN || buildRefBinOf();
 test('real brit notes stay on the device and a second run preserves builtAt',
-  { skip: !process.env.BRIT_BUILD_REF_TEST_BIN }, t => {
+  { skip: !realBuildRef && 'brit-build-ref unavailable' }, t => {
     const w = workspace();
-    const first = invoke(w, process.env.BRIT_BUILD_REF_TEST_BIN);
+    const env = fixtureGitEnv(w.dir);
+    // As in the writer, the selected executable has already consumed the override.
+    delete env.BRIT_BUILD_REF_BIN;
+    const options = { buildRefBin: realBuildRef, root: w.dir, env };
+    const first = invoke(w, realBuildRef);
     assert.equal(first.status, 0, first.stderr);
     assert.equal(JSON.parse(first.stdout).written.length, 2, first.stderr);
-    const note = () => JSON.parse(w.git('notes', '--ref', 'refs/notes/brit/build/ci%3Aelohim', 'show', w.sha));
+    const note = () => {
+      const result = readBuildNote('ci:elohim', w.sha, options);
+      assert.equal(result.state, 'verified', result.reason);
+      return result.node;
+    };
     const before = note();
     assert.equal(before.stepName, 'ci:elohim');
     assert.equal(before.hardwareProfile.performer, 'service:jenkins');
     assert.equal(before.hardwareProfile.inputsHashKind, 'tree');
     assert.match(before.agentId, /^[0-9a-f]{64}$/);
-    const second = invoke(w, process.env.BRIT_BUILD_REF_TEST_BIN);
+    assert.ok(before.builtAt);
+    const second = invoke(w, realBuildRef);
+    assert.equal(second.status, 0, second.stderr);
     assert.equal(JSON.parse(second.stdout).present.length, 2, second.stderr);
     assert.equal(note().builtAt, before.builtAt);
-    const runs = attestationRuns(readBuildAttestations(w.dir));
+    const runs = attestationRuns(readBuildAttestations(w.dir, options));
     assert.equal(runs.length, 1);
     assert.equal(runs[0].number, 2179);
     assert.deepEqual(runs[0].outcome, { 'elohim-edge': 'SUCCESS', elohim: 'FAILURE' });
     const args = planAttestations(graph, { ...ctx, commit: w.sha }).planned[0].args;
     const started = performance.now();
-    execFileSync(process.env.BRIT_BUILD_REF_TEST_BIN, ['--repo', w.dir, ...args], { env: fixtureGitEnv(w.dir) });
+    execFileSync(realBuildRef, ['--repo', w.dir, ...args], { env });
     t.diagnostic(`real build put: ${(performance.now() - started).toFixed(3)} ms (one fixture call, including launcher)`);
   });
 
