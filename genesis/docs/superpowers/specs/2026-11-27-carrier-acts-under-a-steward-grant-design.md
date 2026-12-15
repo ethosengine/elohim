@@ -193,13 +193,21 @@ itself stays on the device (his ruling "Both, quote stays home"): no record that
   checkout; the `covenant-subagent-stamp` hook refuses `covenant record` or `covenant put` from a tool call that
   carries an `agent_id`, so a subagent's attempt is refused. The hook records nothing (nothing in the clause says
   "main conversation"), and it is a string match (its own docstring: it guards against honest drift, not a
-  determined forger). Nothing tells a Codex session or a terminal command from a main conversation: each can
-  name a live session. Slice 1 adds the one check the device holds: a `grantsCarry` clause is refused unless its
-  session is moored on this device with the runtime `claude-code`, saying why. That runtime is a declaration:
-  the Claude Code start hook moors each session with it (ram-guard.py:502), and any process can declare it, so
-  the check stops an honest Codex session or terminal and not one that lies. A shell that names a borrowed
-  live session still passes, and so does any main-conversation session on the runner: that is the accepted
-  residual below. What of
+  determined forger). The steward extended recording to Codex on 2026-12-14 for NextGen CI/CD.
+  Only the main conversation that received the steward's fresh words directly may record. Never
+  relay approval through a peer note, helper or delegated task. The runner checks its local berth
+  mooring against the session envelope. Codex requires both, the exact live runtime-ancestor
+  session, and the issuer's explicit `--direct-steward-response` declaration. The Claude Code
+  standalone recording path is unchanged. Verification requires the exact envelope generation for both.
+  A Codex envelope must predate the signing second. A later binding or a tie cannot establish
+  that the session existed when the steward clause was signed.
+
+  Codex checks its own indexed state-v5 metadata. Missing metadata, agent roles, attachment or
+  spawn links and unknown sources refuse issuance. A TUI-created task can look identical to a
+  user thread. The flag is the issuer's declaration at issuance only. Neither the flag nor this
+  metadata proves who spoke. The durable evidence remains the private signed clause, its named
+  session and its matching Commitment. No conversation content is read. The residual below
+  applies equally to both runtimes. What of
   the trace survives a workspace restart: the clause (a brit note at `refs/notes/brit/covenant/<session>/<cid>`
   in the repository's git store), the Commitment (the flow sidecar `.eprfs/status/flows.jsonl`) and the
   recording session's own transcript (under the harness's config directory) all live on the persistent
@@ -275,8 +283,8 @@ answering session before it acknowledges the first claim under a grant (the carr
 grant's CID, so a grant the session has not verified is how it learns of a new one) and (2) by the lander before
 it reuses a carried verdict.
 On the recording device it checks that the clause exists in the covenant notes, is signed, names the steward,
-names a session that has an envelope on this device and was moored here as `claude-code` (the most the
-device records, and a declaration; nothing records "main conversation"), and matches the Commitment (runner, coverage, expiry); a
+names a session whose device envelope records `claude-code` or `codex`, and matches the Commitment
+(runner, coverage, expiry). A
 lander elsewhere checks that the Cite was folded via a device admitted on its roster now, the recording device's
 standing for the steward, the expiry and the coverage (slice 2b, not built). Corrected (found while planning slice 2b, the integrator, 2026-11-28): a crossed event
 has no signature of its own to check. It is authenticated once, at fold time (the signed channel head, the

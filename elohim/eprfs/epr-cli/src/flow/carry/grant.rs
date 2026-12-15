@@ -17,7 +17,9 @@ use elohim_epr_rea::{
 };
 use serde::Serialize;
 
-use crate::covenant::grant::{grant_clause_status_with, grant_is_revoked_with, GrantSources};
+use crate::covenant::grant::{
+    grant_clause_status_with, grant_is_revoked_with, grant_runtime, GrantSources,
+};
 use crate::covenant::{grant_clause_status, grant_is_revoked, GrantClause, GrantClauseStatus};
 use crate::{actor, device_key, session_envelope};
 
@@ -953,10 +955,11 @@ fn verify_one(
         |clause| {
             let envelope_runtime = match read {
                 GrantRead::Proposal { device } => {
-                    session_envelope::inspect_envelope_runtime(&clause.session, device)
+                    session_envelope::inspect_grant_envelope(&clause.session, device)
                 }
-                _ => session_envelope::envelope_runtime_on_this_device(&clause.session),
-            };
+                _ => session_envelope::grant_envelope_on_this_device(&clause.session),
+            }
+            .and_then(|binding| grant_runtime(clause, binding));
             (
                 envelope_runtime
                     .as_ref()
@@ -1012,8 +1015,8 @@ fn verify_missing_clause_commitment(
             )
         },
         |clause| {
-            let envelope_runtime =
-                session_envelope::envelope_runtime_on_this_device(&clause.session);
+            let envelope_runtime = session_envelope::grant_envelope_on_this_device(&clause.session)
+                .and_then(|binding| grant_runtime(clause, binding));
             (
                 envelope_runtime
                     .as_ref()

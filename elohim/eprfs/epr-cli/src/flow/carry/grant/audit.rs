@@ -189,13 +189,14 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         result_basis(&input.envelope),
         result_detail(&input.envelope, "envelope exists", "envelope is absent"),
     );
-    let moored = input
-        .runtime
-        .as_ref()
-        .is_ok_and(|runtime| runtime.as_deref() == Some("claude-code"));
+    let moored = input.runtime.as_ref().is_ok_and(|runtime| {
+        runtime
+            .as_deref()
+            .is_some_and(crate::covenant::grant::supported_runtime)
+    });
     push(
         &mut checks,
-        "clause session was moored here as claude-code",
+        "clause session has a supported grant runtime",
         moored,
         result_basis(&input.runtime),
         match &input.runtime {

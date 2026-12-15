@@ -1,4 +1,4 @@
-//! Read-only runtime metadata adapters for passive commit presentation.
+//! Read-only runtime metadata adapters for commit presentation and thread placement checks.
 //! Model metadata is a claim about execution, not actor identity or permission.
 
 use std::path::Path;
@@ -6,8 +6,7 @@ use std::path::Path;
 use elohim_device_runtime::{envelope::Envelope, session::Registry};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
-/// Read one exact thread's model from the locally observed Codex state-v5 schema.
-pub fn codex_model(root: &Path, session: &str) -> Result<String, String> {
+fn codex_state(root: &Path) -> Result<Connection, String> {
     if !root.is_absolute() {
         return Err("Codex model metadata root must be absolute".into());
     }
@@ -29,6 +28,29 @@ pub fn codex_model(root: &Path, session: &str) -> Result<String, String> {
     if keys != ["id"] {
         return Err("Codex model schema unsupported: expected threads.id primary key".into());
     }
+    Ok(db)
+}
+
+/// Exclude known agents and attachments without reading conversation content.
+/// Some TUI delegations look like user threads, so this cannot establish direct consent.
+/// Thread placement is an accident guard. Only the signed covenant carries authority.
+pub(crate) fn codex_user_thread(root: &Path, session: &str) -> Result<bool, String> {
+    codex_state(root)?
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM threads WHERE id = ?1
+             AND source IN ('cli', 'vscode') AND thread_source = 'user'
+             AND agent_role IS NULL AND agent_nickname IS NULL AND agent_path IS NULL
+             AND attached_thread_parent_id IS NULL AND archived = 0
+             AND NOT EXISTS (SELECT 1 FROM thread_spawn_edges WHERE child_thread_id = ?1))",
+            [session],
+            |row| row.get(0),
+        )
+        .map_err(|_| "Codex main thread metadata unavailable (state-v5)".into())
+}
+
+/// Read one exact thread's model from the locally observed Codex state-v5 schema.
+pub fn codex_model(root: &Path, session: &str) -> Result<String, String> {
+    let db = codex_state(root)?;
     let model: Option<String> = db
         .query_row(
             "SELECT model FROM threads WHERE id = ?1",
@@ -89,5 +111,43 @@ mod tests {
         let missing = tempfile::tempdir().unwrap();
         assert!(codex_model(missing.path(), "ours").is_err());
         assert!(!missing.path().join("state_5.sqlite").exists());
+    }
+
+    #[test]
+    fn codex_user_thread_requires_positive_evidence_for_the_exact_thread() {
+        let home = tempfile::tempdir().unwrap();
+        let db = Connection::open(home.path().join("state_5.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE thread_spawn_edges(child_thread_id TEXT PRIMARY KEY); CREATE TABLE threads(id TEXT PRIMARY KEY, source TEXT, thread_source TEXT,
+            agent_role TEXT, agent_nickname TEXT, agent_path TEXT, attached_thread_parent_id TEXT, archived INTEGER);
+            INSERT INTO threads (id, source, thread_source, archived) VALUES ('ours','vscode','user',0);").unwrap();
+        assert!(codex_user_thread(home.path(), "ours").unwrap());
+        assert!(!codex_user_thread(home.path(), "other").unwrap());
+        db.execute("INSERT INTO thread_spawn_edges VALUES ('ours')", [])
+            .unwrap();
+        assert!(!codex_user_thread(home.path(), "ours").unwrap());
+        db.execute("DELETE FROM thread_spawn_edges", []).unwrap();
+        for change in [
+            "agent_role='worker'",
+            "agent_nickname='child'",
+            "agent_path='/root/child'",
+            "attached_thread_parent_id='parent'",
+            "source='subagent'",
+            "thread_source=NULL",
+            "thread_source='agent'",
+            "archived=1",
+        ] {
+            db.execute_batch(&format!("BEGIN; UPDATE threads SET {change}; COMMIT;"))
+                .unwrap();
+            assert!(!codex_user_thread(home.path(), "ours").unwrap(), "{change}");
+            db.execute_batch(
+                "UPDATE threads SET agent_role=NULL, agent_nickname=NULL, agent_path=NULL,
+                attached_thread_parent_id=NULL, source='cli', thread_source='user', archived=0;",
+            )
+            .unwrap();
+            assert!(codex_user_thread(home.path(), "ours").unwrap());
+        }
+        db.execute_batch("ALTER TABLE threads DROP COLUMN thread_source")
+            .unwrap();
+        assert!(codex_user_thread(home.path(), "ours").is_err());
     }
 }

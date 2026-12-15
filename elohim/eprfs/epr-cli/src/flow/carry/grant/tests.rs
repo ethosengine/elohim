@@ -233,7 +233,7 @@ fn verify_grant_accepts_a_fully_consistent_grant() {
             ("clause is grantsCarry", false),
             ("provider matches clause party", true),
             ("clause session has an envelope on this device", false),
-            ("clause session was moored here as claude-code", false),
+            ("clause session has a supported grant runtime", false),
             ("clause runner matches commitment runner", true),
             ("clause runner is this device", false),
             ("projects match as sets", true),
@@ -351,10 +351,16 @@ fn verify_grant_checks_session_envelope() {
 }
 
 #[test]
-fn verify_grant_checks_claude_code_mooring() {
+fn verify_grant_checks_recording_runtime() {
     let mut case = Case::verified();
-    case.runtime = Ok(Some("codex".into()));
-    assert_first_failure(&case, "clause session was moored here as claude-code");
+    for runtime in ["claude-code", "codex"] {
+        case.runtime = Ok(Some(runtime.into()));
+        assert_verified(&case);
+    }
+    for runtime in [None, Some("terminal"), Some("codex-agent")] {
+        case.runtime = Ok(runtime.map(str::to_owned));
+        assert_first_failure(&case, "clause session has a supported grant runtime");
+    }
 }
 
 #[test]

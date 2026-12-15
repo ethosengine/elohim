@@ -423,12 +423,12 @@ pub(crate) fn envelope_model(id: &str) -> Option<String> {
         .filter(|model| !model.trim().is_empty())
 }
 
-/// The declared runtime of `id` in this device's persistent envelope store, live or closed.
+/// The current binding of `id` in this device's persistent envelope store, live or closed.
 ///
 /// Carry grants deliberately outlive the recording session. This read therefore checks durable
 /// existence and device identity without applying [`Store::require_live`], and preserves the
 /// recording runtime after berth no longer lists the ended session.
-pub(crate) fn envelope_runtime_on_this_device(id: &str) -> Result<Option<String>> {
+pub(crate) fn grant_envelope_on_this_device(id: &str) -> Result<Option<Envelope>> {
     let Some(id) = covenant_envelope_id(id) else {
         return Ok(None);
     };
@@ -446,11 +446,11 @@ pub(crate) fn envelope_runtime_on_this_device(id: &str) -> Result<Option<String>
     Ok(store
         .read(id)
         .map_err(err)?
-        .and_then(|record| (record.device == device).then_some(record.identity.runtime)))
+        .filter(|record| record.device == device))
 }
 
 /// Read the single durable session binding as published, without acquiring a lifecycle guard.
-pub(crate) fn inspect_envelope_runtime(id: &str, device: &str) -> Result<Option<String>> {
+pub(crate) fn inspect_grant_envelope(id: &str, device: &str) -> Result<Option<Envelope>> {
     use std::os::unix::fs::OpenOptionsExt;
 
     let Some(id) = covenant_envelope_id(id) else {
@@ -476,7 +476,7 @@ pub(crate) fn inspect_envelope_runtime(id: &str, device: &str) -> Result<Option<
     if record.id() != id {
         return Err("session-invalid: record key differs".into());
     }
-    Ok((record.device == device).then_some(record.identity.runtime))
+    Ok((record.device == device).then_some(record))
 }
 
 /// Require an explicit live envelope on this device without creating or taking over any state.

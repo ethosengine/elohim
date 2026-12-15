@@ -3242,7 +3242,7 @@ decisionPoints:
 - name: carry_grant_audit
   kind: pure-decision-predicate
   sourceLocation: { file: src/flow/carry/grant/audit.rs, modulePath: elohim_epr_cli::flow::carry::grant::audit }
-  summary: "Slice 1a's read-only carrier-grant decision: every REA Commitment naming the Brit-verified grantsCarry clause is considered; one must agree with the recording-session envelope and its durable claude-code runtime, current device, repository Brit signer, signed payload rules, coverage sets, standing, validity and absence of revocation. It reports every candidate and every named check; slice 1b may consume this result but does not replace these checks."
+  summary: "Slice 1a's read-only carrier-grant decision: every REA Commitment naming the Brit-verified grantsCarry clause is considered; one must agree with the recording-session envelope and its durable claude-code or codex runtime, current device, repository Brit signer, signed payload rules, coverage sets, standing, validity and absence of revocation. It reports every candidate and every named check; slice 1b may consume this result but does not replace these checks."
   concernIds:
   - { id: C0, status: answered, justification: "Reads the existing local flow log, signed covenant notes and durable session envelope; it creates no second authority record or head." }
   - { id: C1, status: answered, justification: "Authority is admitted only when at least one carry-grant@1 Commitment (its state is not read in 1a) and its words clause agree on provider, runner, projects, refs and validity; a planted earlier candidate cannot mask a later valid one." }
@@ -3264,7 +3264,7 @@ decisionPoints:
   - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: verify_grant_accepts_a_fully_consistent_grant, kind: unit }
   - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: verify_grant_checks_commitment_exists, kind: unit }
   - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: verify_grant_checks_clause_verifies, kind: unit }
-  - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: verify_grant_checks_claude_code_mooring, kind: unit }
+  - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: verify_grant_checks_recording_runtime, kind: unit }
   - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: verify_grant_checks_twenty_four_hour_window, kind: unit }
   - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: verify_grant_checks_revocation, kind: unit }
   - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: clause_selection_uses_any_verified_commitment_and_reports_every_candidate, kind: unit }

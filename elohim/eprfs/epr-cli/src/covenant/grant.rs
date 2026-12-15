@@ -158,6 +158,85 @@ pub(crate) enum GrantClauseStatus {
     Unavailable(String),
 }
 
+/// The same closed set applies at issuance and after the recording session has ended.
+pub(crate) fn supported_runtime(runtime: &str) -> bool {
+    matches!(runtime, "claude-code" | "codex")
+}
+
+/// A new generation cannot lend its runtime to an earlier clause. The legacy Claude
+/// standalone path predates the envelope requirement. Never extend it to Codex.
+/// Open times have second precision, so even a fractional signature in that second
+/// cannot establish that the envelope already existed.
+pub(crate) fn grant_runtime(
+    clause: &GrantClause,
+    binding: Option<elohim_device_runtime::envelope::Envelope>,
+) -> CovResult<Option<String>> {
+    let Some(record) = binding else {
+        return Ok(None);
+    };
+    if record.covenant_session() != clause.session {
+        return Err("grantsCarry session generation differs from the signed clause".into());
+    }
+    if record.identity.runtime == "codex" {
+        let opened = DateTime::parse_from_rfc3339(&record.opened_at)
+            .map_err(|_| "grantsCarry cannot read Codex opening time")?;
+        if opened.timestamp() >= clause.valid_from.timestamp() {
+            return Err(
+                "grantsCarry needs a Codex envelope opened before the clause signing second".into(),
+            );
+        }
+    }
+    Ok(Some(record.identity.runtime))
+}
+
+fn check_recording_runtime(
+    session: &str,
+    candidate: &GrantClause,
+    runtime: &str,
+    direct: bool,
+) -> CovResult<()> {
+    let binding = crate::session_envelope::grant_envelope_on_this_device(&candidate.session)?;
+    let recorded = grant_runtime(candidate, binding)?;
+    let live = crate::session::resolve();
+    require_issuer(session, runtime, recorded.as_deref(), &live, direct, || {
+        let home = std::env::var_os("CODEX_HOME").ok_or("Codex metadata unavailable")?;
+        crate::session_attribution::codex_user_thread(Path::new(&home), session)
+    })
+}
+
+// live_guard already checks checkout, liveness and process ownership. A shared runtime
+// process may own many threads, so its PID alone cannot establish the issuing thread.
+fn require_issuer(
+    session: &str,
+    runtime: &str,
+    recorded: Option<&str>,
+    live: &crate::session::SessionIdentity,
+    direct: bool,
+    user_thread: impl FnOnce() -> CovResult<bool>,
+) -> CovResult<()> {
+    if !supported_runtime(runtime) || recorded.is_some_and(|r| r != runtime) {
+        return Err("grantsCarry requires a supported mooring matching its envelope".into());
+    }
+    if runtime == "codex" {
+        if recorded.is_none()
+            || live.runtime != runtime
+            || live.source != crate::session::Source::RuntimeAncestor
+            || live.session.as_deref() != Some(session)
+        {
+            return Err(
+                "grantsCarry requires this live Codex session and its device envelope".into(),
+            );
+        }
+        if !direct {
+            return Err("grantsCarry needs --direct-steward-response only when the steward spoke directly in this main conversation. Never relay a grant through a task.".into());
+        }
+        if !user_thread()? {
+            return Err("grantsCarry requires a main Codex user thread".into());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn payload(
     root: &Path,
     session: &str,
@@ -207,15 +286,10 @@ pub(super) fn payload(
                 .into(),
         );
     }
-    let runtime = flow::participate::local_session_runtime(root, session).map_err(|reason| {
-        format!("not moored here as claude-code: berth status --json could not be read: {reason}")
-    })?;
-    if runtime.as_deref() != Some("claude-code") {
-        return Err(format!(
-            "not moored here as claude-code: session `{session}` has runtime {} in berth status --json",
-            runtime.as_deref().unwrap_or("none")
-        ));
-    }
+    let runtime = flow::participate::local_session_runtime(root, session)
+        .map_err(|reason| format!("grantsCarry mooring could not be read: {reason}"))?
+        .ok_or("grantsCarry requires a local session mooring")?;
+    check_recording_runtime(session, &candidate, &runtime, args.direct_steward_response)?;
     Ok(json!({
         "runner": runner,
         "projects": args.projects,
@@ -554,7 +628,35 @@ pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::glob_matches;
+    use super::{glob_matches, require_issuer};
+    use crate::session::{SessionIdentity, Source};
+
+    #[test]
+    fn grants_carry_checks_live_thread_and_mooring_against_device_envelope() {
+        let mut live = SessionIdentity {
+            runtime: "codex".into(),
+            session: Some("ours".into()),
+            owner_pid: Some(1),
+            owner_start_time: Some(2),
+            source: Source::RuntimeAncestor,
+        };
+        let check = |session, runtime, envelope, live: &SessionIdentity, main| {
+            require_issuer(session, runtime, envelope, live, true, || Ok(main))
+        };
+        let codex = Some("codex");
+        assert!(require_issuer("ours", "codex", codex, &live, false, || Ok(true)).is_err());
+        assert!(check("ours", "codex", codex, &live, true).is_ok());
+        assert!(check("ours", "codex", codex, &live, false).is_err());
+        assert!(check("borrowed", "codex", codex, &live, true).is_err());
+        assert!(check("ours", "codex", None, &live, true).is_err());
+        assert!(check("ours", "claude-code", codex, &live, true).is_err());
+        assert!(check("ours", "codex", Some("claude-code"), &live, true).is_err());
+        live.runtime = "terminal".into();
+        assert!(check("ours", "codex", codex, &live, true).is_err());
+        live.runtime = "codex".into();
+        live.source = Source::Declared;
+        assert!(check("ours", "codex", codex, &live, true).is_err());
+    }
 
     #[test]
     fn carry_ref_glob_has_the_agreed_star_semantics() {

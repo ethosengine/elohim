@@ -2149,7 +2149,7 @@ pub(crate) fn check(checkout: &Path, diagnose: bool) -> (bool, String, Option<St
             });
         if let Some(cid) = expired {
             let cure = "Check for a replacement Commitment on this device. If needed, have the \
-                        steward renew grantsCarry in a local Claude Code session. Redeclare \
+                        steward renew grantsCarry directly in a local Claude Code or Codex main conversation. Redeclare \
                         carry-watch with the verified Commitment and run epr device supervise.";
             return (
                 false,

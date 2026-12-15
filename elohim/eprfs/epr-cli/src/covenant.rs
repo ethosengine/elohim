@@ -40,7 +40,7 @@ pub fn usage() -> String {
     "usage: epr covenant <offer|show|check --rule ID --path P|record --kind K --party human:<h> \
      --quote Q [--purpose T --write-set GLOB…] [--rule ID --paths GLOB…] [--revokes CID] \
      [--valid-until RFC3339] [--project NAME]… [--ref GLOB]… \
-     [--commitment-for CLAUSE-CID]> --repo R --session S [--json]"
+     [--direct-steward-response | --commitment-for CLAUSE-CID]> --repo R --session S [--json]"
         .into()
 }
 
@@ -63,6 +63,7 @@ struct Args {
     valid_until: Option<String>,
     projects: Vec<String>,
     refs: Vec<String>,
+    direct_steward_response: bool,
     commitment_for: Option<String>,
     path: Option<String>,
 }
@@ -74,6 +75,10 @@ fn parse_args(args: &[String]) -> CovResult<Args> {
         let flag = args[index].as_str();
         index += 1;
         let multi = matches!(flag, "--write-set" | "--paths" | "--project" | "--ref");
+        if flag == "--direct-steward-response" {
+            out.direct_steward_response = true;
+            continue;
+        }
         if flag == "--json" {
             continue;
         }
@@ -118,6 +123,13 @@ pub fn run(args: &[String]) -> CovResult<ExitCode> {
         return Err(format!("unknown covenant command `{verb}`\n{}", usage()));
     }
     let args = parse_args(&args[1..])?;
+    if args.direct_steward_response
+        && (verb != "record"
+            || args.kind.as_deref() != Some(GRANTS)
+            || args.commitment_for.is_some())
+    {
+        return Err("--direct-steward-response applies only to a new grantsCarry clause".into());
+    }
     let start = match &args.repo {
         Some(repo) => repo.clone(),
         None => std::env::current_dir()

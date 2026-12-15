@@ -120,6 +120,11 @@ and the section "What the first run must show" lists those expectations as thing
    --quote "<the steward's words>" --valid-until <RFC3339 time, at most 24 hours ahead, for
    example 2026-12-05T06:00:00Z> --project <gate project> [--project …] --ref <ref glob>
    [--ref …] --repo <S> --session <this session's id, from epr session id>`.
+   In Codex, add `--direct-steward-response` only when the steward gave the fresh words in this
+   main conversation. A delegated task must never make that declaration. Run from the session's
+   bound served checkout. Allow the session opening second to pass before recording because
+   a signature in that second cannot establish the order. A missing or mismatched binding
+   refuses Codex recording. The flag declares who received the words and proves no identity.
    The command prints JSON with two identifiers: `cid`, the clause's, and `commitment`, the
    grant commitment's. G is the value of `commitment`; the watcher does not accept the clause's.
    Then check that the device reads the grant as the steward's and unexpired:

@@ -547,6 +547,66 @@ fn grant_verification_fixture(quote: &str) -> (Fixture, String) {
     (f, commitment)
 }
 
+#[test]
+fn verify_grant_cannot_borrow_a_later_codex_envelope_or_successor() {
+    let (f, commitment) = grant_verification_fixture("fixture grant before binding");
+    let path = f
+        .tools
+        .path()
+        .join(format!("config/elohim/device/sessions/{SESSION}.json"));
+    let mut binding: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let store = f.tools.path().join("store").join(format!("{SESSION}.json"));
+    let clauses: Vec<Value> = serde_json::from_slice(&std::fs::read(store).unwrap()).unwrap();
+    let signed = chrono::DateTime::parse_from_rfc3339(
+        clauses.last().unwrap()["clause"]["validFrom"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let verify = |record: &Value| {
+        std::fs::write(&path, serde_json::to_vec(record).unwrap()).unwrap();
+        let out = f.flow(&[
+            "carry",
+            "verify-grant",
+            &commitment,
+            "--root",
+            f.root().to_str().unwrap(),
+            "--json",
+        ]);
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            out.status.success(),
+            report["status"] == "verified",
+            "{report}"
+        );
+        report
+    };
+    assert_eq!(verify(&binding)["status"], "verified");
+    binding["identity"]["runtime"] = json!("codex");
+    for delta in [0, 1] {
+        binding["openedAt"] =
+            json!((signed + TimeDelta::seconds(delta))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        let report = verify(&binding);
+        assert!(
+            report
+                .to_string()
+                .contains("before the clause signing second"),
+            "{report}"
+        );
+        assert!(report.get("verifiedBound").is_none());
+    }
+    binding["openedAt"] = json!((signed - TimeDelta::seconds(1)).to_rfc3339());
+    assert_eq!(verify(&binding)["status"], "verified");
+    binding["generation"] = json!(2);
+    let report = verify(&binding);
+    assert!(
+        report.to_string().contains("generation differs"),
+        "{report}"
+    );
+    assert!(report.get("verifiedBound").is_none());
+}
+
 fn void_grant_command(f: &Fixture, commitment: &str) -> Command {
     f.flow_cmd(&[
         "carry",
@@ -1069,7 +1129,7 @@ fn grants_carry_refuses_too_long_past_and_shared_branch_bounds() {
 }
 
 #[test]
-fn grants_carry_refuses_without_a_readable_claude_code_mooring() {
+fn grants_carry_refuses_missing_unknown_or_unbound_moorings() {
     let f = Fixture::new();
     f.stand(MATTHEW);
     f.affirm();
@@ -1088,14 +1148,20 @@ fn grants_carry_refuses_without_a_readable_claude_code_mooring() {
         "--ref",
         "self/*",
     ];
-    for (name, value) in [
-        ("BERTH_STUB_RUNTIME", "codex"),
-        ("BERTH_STUB_RUNTIME", "absent"),
+    for (runtime, reason) in [
+        ("codex", "this live Codex session"),
+        ("terminal", "supported mooring"),
+        ("absent", "local session mooring"),
     ] {
-        let out = f.cmd("record", &args).env(name, value).output().unwrap();
+        let out = f
+            .cmd("record", &args)
+            .arg("--direct-steward-response")
+            .env("BERTH_STUB_RUNTIME", runtime)
+            .output()
+            .unwrap();
         assert!(!out.status.success());
         let why = String::from_utf8_lossy(&out.stderr);
-        assert!(why.contains("not moored here as claude-code"), "{why}");
+        assert!(why.contains(reason), "{why}");
     }
     let out = f
         .cmd("record", &args)
@@ -1104,7 +1170,7 @@ fn grants_carry_refuses_without_a_readable_claude_code_mooring() {
         .unwrap();
     assert!(!out.status.success());
     let why = String::from_utf8_lossy(&out.stderr);
-    assert!(why.contains("not moored here as claude-code"), "{why}");
+    assert!(why.contains("grantsCarry"), "{why}");
     assert!(why.contains("could not be read"), "{why}");
     assert_eq!(f.stored(), 1);
 }
