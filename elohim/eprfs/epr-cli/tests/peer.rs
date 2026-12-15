@@ -3536,9 +3536,20 @@ fn fresh_station_suggestions_require_complete_current_heads_and_survive_reconnec
         .iter()
         .any(|c| c.as_str().unwrap().contains("work/A")));
     let station = run(&["flow", "presence", "--on", "station:work/A", "--json"]);
-    let contributions = &station["rows"][0]["contributions"];
-    assert_eq!(contributions[0]["satisfies"][1], offer["cid"], "{station}");
-    assert_eq!(contributions[0]["state"], "claimed");
+    let contribution = station["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["device"] == "local")
+        .filter_map(|row| row["contributions"].as_array())
+        .flatten()
+        .find(|entry| entry["session"] == "fixture")
+        .expect("the local fixture contributed to work/A");
+    assert!(contribution["satisfies"]
+        .as_array()
+        .unwrap()
+        .contains(&offer["cid"]));
+    assert_eq!(contribution["state"], "claimed");
     assert!(station["rows"]
         .as_array()
         .unwrap()
