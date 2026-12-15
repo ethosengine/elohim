@@ -2217,6 +2217,12 @@ test('F3b native steps require the reviewed cwd, helper argv, profile and manife
     const gate = read(name);
     assert.match(gate.digest || '', /^[0-9a-f]{64}$/, name + ': ' + gate.unresolved.join('; '));
   }
+  const manifestPath = 'elohim/ark/build-manifest.json';
+  const project = { name: 'elohim-ark', ...JSON.parse(readFile(manifestPath)).gate.projects['elohim-ark'] };
+  const alias = path => read('elohim-ark', fixture, { project: { ...project, manifestPath: path } });
+  assert.equal(alias('./' + manifestPath).digest, read('elohim-ark').digest);
+  assert.equal(alias('other/../' + manifestPath).digest, null);
+  assert.equal(alias('other/build-manifest.json').digest, null);
   const inherited = 'elohim/holochain/.cargo/config.toml';
   assert.deepEqual(read('hc-dbtool').bootstrap.lookup.cargo.audited, ['.cargo/config.toml', inherited]);
   const drift = commitFiles(root, { [inherited]: '[build]\ntarget-dir = "other"\n' }, 'ancestor override');

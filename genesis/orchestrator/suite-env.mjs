@@ -51,6 +51,19 @@ import { TREE_TSX_ENV, treeLoaderDigest, usesTreeTsx } from './suite-inventory.m
 
 export { toolWrapper };
 
+// Only these ordered argv lists have been reviewed. Bind the complete vectors,
+// including shell bodies and Python isolation flags. Tool identity and test
+// dispatch are separate checks. A changed list still contributes file operands.
+const PROBE_DIGEST = {
+  named: 'c2d632d7569defb094497caa8fd3f8d65a3917460455f87df76a51bc41b885c5',
+  tree: '5876c35c782b4658176b84fa3a979db731149f58421213f4cca93162023ff7b7',
+};
+
+export function reviewedProbes(side, tools) {
+  return Array.isArray(tools) && Object.hasOwn(PROBE_DIGEST, side) &&
+    createHash('sha256').update(JSON.stringify(tools)).digest('hex') === PROBE_DIGEST[side];
+}
+
 /** The device directories every constructed PATH ends with. */
 export const SYSTEM_PATH = Object.freeze(['/usr/local/bin', '/usr/bin', '/bin']);
 /** Gate projects whose environment is a declared envelope, by the repo-relative path of the declaration. */

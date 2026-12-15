@@ -76,7 +76,7 @@ import {
   SUITE_DIR, SUITE_EXPECT_ENV, SUITE_LIST, SUITE_RESULT_ENV, blobAt, decodeExpectation, expectationDiffers, verifyViewPackages, copyClosure, copyWorkingTree,
   dirtyInView, git, gitEnv, linksOutside, materializedPaths, writeResult, materialise, packageClosure, suiteInventory, viewMatcher,
 } from './suite-inventory.mjs';
-import { TREE_ENV_MARKER, namedEnv, resolveTool, treeEnvelope } from './suite-env.mjs';
+import { TREE_ENV_MARKER, namedEnv, resolveTool, reviewedProbes, treeEnvelope } from './suite-env.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -307,6 +307,7 @@ function runNamed({ spawn = spawnSync, keep = false, only = null, expected = rea
       throw new Error('suite-run: native output requires the full keyed suite');
     }
     if (result.bytes === 'other') process.stdout.write(`[suite] named: these are not the key's bytes (${result.why.join('; ')}): the tests run, and nothing is recorded for them\n`);
+    if (!reviewedProbes('named', built.suite.tools)) throw new Error('missing or unreviewed named tool probes');
     const missing = missingTools(built.suite.tools, testEnv);
     if (missing.length) {
       process.stdout.write(`[suite] named: REFUSED: ${missing.join('; ')}\n`);
@@ -348,7 +349,11 @@ export function treeEnv(base = process.env, { decl = loadSuite().treeEnv, execPa
 /** A tree half that cannot build its envelope does not run: no test starts, and the exit is 73 (not run). */
 export const TREE_NOT_RUN_EXIT = 73;
 
-function runTree(suite, { spawn = spawnSync } = {}) {
+export function runTree(suite, { spawn = spawnSync } = {}) {
+  if (!reviewedProbes('tree', suite.treeTools)) {
+    process.stdout.write('[suite] tree: NOT RUN: missing or unreviewed tree tool probes\n');
+    return TREE_NOT_RUN_EXIT;
+  }
   const { env, refused } = treeEnvelope(process.env, suite.treeEnv, { stage: 'tests' });
   // A refused envelope must never dispatch probes through the caller's PATH.
   const missing = refused

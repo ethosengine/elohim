@@ -235,7 +235,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "6776ee0a08e86cce25d5c0bce6a78939ec076229cdf49fbe36a7050cbddbfde6",
+      "sha256": "e384599e8d3419b78a91daa755f950ed27fd49ea0283e3b1df01d8c9cafe7eef",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -380,7 +380,7 @@
     },
     "genesis/orchestrator/suite-env.mjs": {
       "mode": "100644",
-      "sha256": "b8411bff85a97e8fcb127cb77044e80b13a04baaa51a5d4224f8761557406590",
+      "sha256": "a0cbde57c64c60dbd4fa078dcaffc6d80b9214e2f83c817dc476640cfd3052e0",
       "site": "orchestrator-tree envelope: declared tools (keyed by identity), values, the epr identity and the run directory, read from suite-reads.json"
     },
     "genesis/orchestrator/suite-inventory.mjs": {

@@ -98,7 +98,7 @@ import { globCovers, readCovers } from './gate-input-audit.mjs';
 import { literalImportClosure } from './gate-fence-scope.mjs';
 import { auditedPrograms, bootstrapInventoryAt, cargoStepContracts, recipeContracts } from './gate-bootstrap-inventory.mjs';
 import { catBlobs } from './fleet-roll-guard.mjs';
-import { declarationProblems } from './suite-env.mjs';
+import { declarationProblems, reviewedProbes } from './suite-env.mjs';
 import { gitEnv, moduleStore } from './suite-inventory.mjs';
 
 /** `GATE_RECIPE_KEY=shadow|off`, default shadow. There is deliberately no `on` yet. */
@@ -541,14 +541,6 @@ const NESTED_SHELLS = new Map([
   ['genesis/orchestrator/lint-jenkinsfiles-fast.test.mjs', [JENKINS_LINT, CPS_HOOK]],
 ]);
 
-// Only these ordered argv lists have been reviewed. Bind the complete vectors,
-// including shell bodies and Python isolation flags. Tool identity and test
-// dispatch are separate checks. A changed list still contributes file operands.
-const PROBE_DIGEST = {
-  named: 'c2d632d7569defb094497caa8fd3f8d65a3917460455f87df76a51bc41b885c5',
-  tree: '5876c35c782b4658176b84fa3a979db731149f58421213f4cca93162023ff7b7',
-};
-
 // Feed suite-run's file operands to the ordinary import walk. A declared data
 // read alone does not establish execution. Keep known inputs even on a bad row.
 function suitePrograms(text, paths, suiteEntries, unresolved, side) {
@@ -563,7 +555,7 @@ function suitePrograms(text, paths, suiteEntries, unresolved, side) {
   // their program. Never execute a probe while inspecting another commit.
   const tools = side === 'tree' ? suite.treeTools : suite.tools;
   if (!Array.isArray(tools)) unresolved.add(`${side} suite tool probes unreadable`);
-  else if (sha(json(tools)) !== PROBE_DIGEST[side]) {
+  else if (!reviewedProbes(side, tools)) {
     unresolved.add(side + ' suite probe list differs from the reviewed argv');
   }
   for (const argv of Array.isArray(tools) ? tools : []) {
@@ -1291,9 +1283,11 @@ export function contractTextRows(path, contract, text) {
 function contractBindingRow(contract, { sources, recipe, file, project }) {
   const binding = contract.binding;
   const config = JSON.parse(sources.get(binding.manifest) || 'null')?.gate?.projects?.[binding.project];
+  // The live registry prefixes relative paths with ./ and the commit reader does not.
+  const manifest = project?.manifestPath;
   if (contract.cwd && (config?.run?.cargo?.profile !== 'dev' ||
       (project && (project.run?.cargo?.profile !== 'dev' || project.run?.recipe !== recipe ||
-        (project.manifestPath && project.manifestPath !== binding.manifest))))) {
+        (manifest && manifest !== binding.manifest && manifest !== './' + binding.manifest))))) {
     return 'step recipe dispatched outside its native profile: ' + recipe;
   }
   if (file !== binding.file || recipe !== binding.recipe || config?.run?.recipe !== recipe ||

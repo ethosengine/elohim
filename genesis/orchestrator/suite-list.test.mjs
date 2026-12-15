@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isReadPattern } from './gate-input-audit.mjs';
-import { dirtyInView, loadSuite, missingTools, namedEnv, plan, runSteps, skipFindings, treeEnv, unexpectedSkips, verifyViewPackages, viewMatcher } from './suite-run.mjs';
+import { dirtyInView, loadSuite, missingTools, namedEnv, plan, runSteps, runTree, skipFindings, treeEnv, unexpectedSkips, verifyViewPackages, viewMatcher } from './suite-run.mjs';
 import { TREE_TSX_ENV, stageTreeLoader, treeLoaderDigest, checkLockVersions, closureDigest, copyClosure, decodeExpectation, encodeExpectation, linksOutside, materialise, packageClosure, readResult, suiteDecision, suiteInventory, writeBlobs, writeResult } from './suite-inventory.mjs';
 import { gateChildEnv } from './gate-runner.mjs';
 import { createHash } from 'node:crypto';
@@ -330,6 +330,12 @@ test('a tool the list names that is not on the view PATH is refused with its cur
   assert.deepEqual(unexpectedSkips(lines, [{ file: 'a.test.mjs', test: 'x', reason: 'allowed' }], { dir: '/v/genesis/orchestrator' }).map(r => r.file), ['b.test.mjs']);
   assert.ok(Array.isArray(suite.allowedSkips) && suite.allowedSkips.every(a => a.file && a.test && a.reason), 'every allowed skip names its file, test and reason');
   assert.ok(suite.tools.some(argv => argv.join(' ') === 'python3 -I -S -c '), 'prepush-self needs a python3 that runs: the run refuses without it rather than skipping');
+});
+
+test('missing, malformed and changed probe lists refuse before environment construction', () => {
+  for (const treeTools of [undefined, {}, [null], [], [...suite.treeTools, ['sh', '-c', 'exit 0']]]) {
+    assert.equal(runTree({ treeTools, get treeEnv() { assert.fail('constructed the envelope'); } }), 73);
+  }
 });
 
 test('a refused tree envelope never runs a probe from the caller PATH', t => {
