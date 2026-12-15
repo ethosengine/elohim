@@ -1552,6 +1552,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "elohim-live-session"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "elohim-placement-core"
 version = "0.1.0"
 dependencies = [
@@ -1736,6 +1745,8 @@ dependencies = [
  "cid",
  "elohim-epr",
  "elohim-epr-rea",
+ "elohim-live-session",
+ "elohim-placement-core",
  "elohim-seam-contracts",
  "eprfs-core",
  "eprfs-peer",

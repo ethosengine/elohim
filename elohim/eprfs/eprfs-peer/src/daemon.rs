@@ -487,6 +487,8 @@ impl std::fmt::Debug for BindingHooks {
 /// A running device daemon.
 pub struct PeerDaemon {
     router: Router,
+    #[cfg(unix)]
+    live: Option<JoinHandle<()>>,
     stop: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<Result<(), PeerError>>>,
     stats: Arc<RunStats>,
@@ -501,7 +503,13 @@ impl PeerDaemon {
     /// The roster, head table, flow store and bind errors, and [`PeerError::Gossip`] when the
     /// topic cannot be joined.
     pub async fn start(config: PeerConfig) -> Result<PeerDaemon, PeerError> {
-        Self::start_with_now(config, Arc::new(Instant::now)).await
+        Self::start_with_now(
+            config,
+            Arc::new(Instant::now),
+            #[cfg(unix)]
+            None,
+        )
+        .await
     }
 
     /// Start the daemon with the clock used by artifact-index retry decisions.
@@ -512,12 +520,31 @@ impl PeerDaemon {
         config: PeerConfig,
         now: Arc<dyn Fn() -> Instant + Send + Sync>,
     ) -> Result<PeerDaemon, PeerError> {
-        Self::start_with_now(config, now).await
+        Self::start_with_now(
+            config,
+            now,
+            #[cfg(unix)]
+            None,
+        )
+        .await
+    }
+
+    /// Share explicitly declared station focus on this daemon's admitted endpoint.
+    ///
+    /// # Errors
+    /// Propagates the same startup failures as [Self::start].
+    #[cfg(unix)]
+    pub async fn start_live(
+        config: PeerConfig,
+        live: crate::live::Options,
+    ) -> Result<Self, PeerError> {
+        Self::start_with_now(config, Arc::new(Instant::now), Some(live)).await
     }
 
     async fn start_with_now(
         config: PeerConfig,
         now: Arc<dyn Fn() -> Instant + Send + Sync>,
+        #[cfg(unix)] live_options: Option<crate::live::Options>,
     ) -> Result<PeerDaemon, PeerError> {
         let rows = roster_rows_from_file(&config.roster)?;
         let admission: SharedAdmission = Arc::new(RwLock::new(Admission::from_roster(
@@ -583,15 +610,30 @@ impl PeerDaemon {
         .with_book(book.clone())
         .with_head(served_head.clone());
 
-        let endpoint = bind_on(
-            &config.key,
-            config.relay.clone(),
-            vec![TIER_ALPN.to_vec(), iroh_gossip::ALPN.to_vec()],
-            config.listen,
-        )
-        .await?;
+        let alpns = vec![TIER_ALPN.to_vec(), iroh_gossip::ALPN.to_vec()];
+        #[cfg(unix)]
+        let alpns = if live_options.is_some() {
+            let mut protocols = alpns;
+            protocols.push(crate::live::ALPN.to_vec());
+            protocols
+        } else {
+            alpns
+        };
+        let endpoint = bind_on(&config.key, config.relay.clone(), alpns, config.listen).await?;
         let gossip = Gossip::builder().spawn(endpoint.clone());
-        let router = Router::builder(endpoint.clone())
+        let router = Router::builder(endpoint.clone());
+        #[cfg(unix)]
+        let (router, live) = match live_options
+            .map(|opts| crate::live::start(&config, admission.clone(), endpoint.clone(), opts))
+        {
+            Some(Ok((handler, task))) => (router.accept(crate::live::ALPN, handler), Some(task)),
+            Some(Err(e)) => {
+                (config.log)(&format!("live station service unavailable: {e}"));
+                (router, None)
+            }
+            None => (router, None),
+        };
+        let router = router
             .accept(TIER_ALPN, tier)
             .accept(
                 iroh_gossip::ALPN,
@@ -710,6 +752,8 @@ impl PeerDaemon {
         let task = tokio::spawn(run.run(receiver, folds_rx, stopped));
         Ok(PeerDaemon {
             router,
+            #[cfg(unix)]
+            live,
             stop: Some(stop),
             task: Some(task),
             stats,
@@ -816,6 +860,11 @@ impl PeerDaemon {
 
     /// Stop the loop, then the router (which closes the endpoint and both protocols).
     pub async fn shutdown(mut self) {
+        #[cfg(unix)]
+        if let Some(task) = self.live.take() {
+            task.abort();
+            let _ = task.await;
+        }
         if let Some(stop) = self.stop.take() {
             // The loop may already have ended; either way it is stopping.
             let _ = stop.send(());
@@ -975,7 +1024,7 @@ fn store_place(root: &std::path::Path, log: &std::path::Path) -> StorePlace {
     }
 }
 
-fn unix_ms() -> u64 {
+pub(crate) fn unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| {

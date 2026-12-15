@@ -167,8 +167,10 @@ sometimes-on. Keep the existing policy until every member has upgraded. For the 
 each device explicitly freezes with the same complete set of always-on DIDs. The peer publishes
 that durable choice in its signed serve statement. The latest freeze plus the 600-second landing TTL,
 skew and margin bounds the drain. Never start that transition with an outstanding longer lease.
-This initial epoch is immutable. Changing membership or recovering from a conflicting declaration
-requires a separate coordinated migration.
+On 2026-12-15 the successor procedure below superseded the single immutable epoch.
+Each revision binds the previous revision, full roster, always-on set, repository, lineage
+and settlement terms. Returning to earlier roles therefore creates a new revision.
+A membership change or a previously frozen unversioned policy needs a separate migration.
 
 ## Reconnecting after independent work
 
@@ -221,10 +223,47 @@ after a complete fold under those same rules. Keep unknown, still-refused, dupli
 and quarantined evidence unresolved. Never clear a device by matching aggregate counts.
 This repair changes no claim, grant, role or lease rule.
 
-For richer passing activity, the next step is the October direct session with explicit
-admission and disclosure. Measure direct delivery before electing hosts. Under load choose
-only enough independently admitted hosts with available envelope quota to meet the measured
-fanout and failover bounds. An idle station must never start a heartbeat or a host.
+## Station focus pilot and continuous reconciliation
+
+A moored session with several declared stations shares its newest open station offer
+or active claim. Withdrawing the last one or unmooring clears that focus. A device
+signs the room, session, generation, sequence, issue time and station, and sends no
+tool activity. Each receiver checks the roster and original signature even through a
+relay. The room binds the steward lineage and repository. Renew every 15 seconds while
+work qualifies. After 30 seconds without renewal the observation expires. Device
+restarts retain only replay protection. A quiet station sends no heartbeat.
+
+Run `epr flow presence --brief --follow` for a terminal view. Add `--json` for one
+complete observation per line and `--on station:habit/name` to narrow it. A reader
+resuming with `--since CURSOR` can rebuild from the current view. Treat disappearance
+as loss of observation. Confirm completion from the full contribution evidence.
+The Claude and Codex hooks check for changes after supported calls at most once per
+15 seconds. The equivalent one-shot read is
+`epr flow presence --brief --session ID --updates`. Each reader keeps its own local
+comparison state. Idle readers can use the terminal stream.
+
+On the roster root, `epr peer live-host issue SHEM_DID ETHOSENGINE_DID` records
+bounded Use commitments and prints signed terms. Transfer the resulting JSON privately
+to each participating device. With its peer stopped, run `epr peer live-host install FILE`,
+then start the peer through Ark. Check `epr peer live-host status` on each device.
+An authorized host also needs a ready, bounded peer process under the matching Ark
+manifest. An empty newer host set retires the delegation on installation. Terms expire
+after 24 hours. Landing roles grant no hosting rights.
+
+This small-room pilot selects up to two authorized readers. A sender tries the elected
+readers first and falls back to direct delivery if neither queues the update. A host
+sends its own work directly. Relays coalesce updates and cap the register at
+16 concurrent senders. A relay forwards original frames only one hop. A signed grant
+alone cannot establish reachability. Test host loss and measure fanout before
+expanding to large rooms or changing replica counts.
+
+For integration, fetch the current dev tip and run `just dev queue` or
+`just dev queue json`. The proposal follows compatible base trees, preferring
+verified work, shared gate inputs and then older intents. It lists stale evidence,
+missing bases and conflicting changes separately. Ask the author to reconcile a
+divergent branch. A returning contributor can fetch, merge and resolve conflicts
+locally. A suggested integrator still needs the normal gates and confirmed lease.
+The queue never acquires the lane or pushes a change.
 
 ## Durable work and advisory briefings
 
@@ -255,22 +294,42 @@ tool details enter the statement. Current offers can disappear on withdrawal or 
 Only the originating ledger retains the full history. The receiving device treats the offer
 as a coordination hint and checks the sender, repository, admission and accepted head.
 
-## Activating the first epoch
+## Activating or revising the landing policy
 
-On every upgraded device check the full admitted roster and device key, verify the running
-peer matches the upgraded CLI, and drain outstanding holds. Run
-`epr peer lane-stage --peer <Shem-DID> --peer <ethosengine-DID>` on all three, including
-ThinkPad. Restart each upgraded peer to announce its signed stage. This reversible step
-leaves legacy rules active. Keep all three exchanging and perform the transition within
-one hour. If readiness expires, stage again. Never substitute a partial roster.
-After matching stages have crossed and the integration lane is quiet,
-use `epr peer lane-freeze --peer <Shem-DID> --peer <ethosengine-DID>` with verified full
-DIDs on all three devices, including ThinkPad. Each freeze is irreversible. Restart all
-three upgraded peers to exchange their freezes. The drain is measured from the last freeze.
-Then inspect `epr peer leases --json` on every member. An absent lanePresence means legacy
-rules. A null or future active_from_ms means frozen. Wait for agreement and the full drain
-before landing, even when the activation time is known.
-A missing acknowledgement, incompatible membership or a different set cannot activate it.
-Keep old clients out of the landing path after freezing. A sometimes-on peer sends the
-candidate ref, base and evidence to an always-on integrator who fetches the current dev,
-resolves conflicts with the authors and runs the normal hooked landing.
+1. Coordinate a quiet landing window over the berth inbox. On **each** served checkout
+   run `just status device` and `epr peer lane-status --json`. Verify all three device keys,
+   the identical full admitted roster and settlement terms, and the same starting revision
+   (or legacy on all three). Check the running peer, CLI, Berth and landing hooks all use
+   the upgraded code. Drain outstanding holds. Leave old clients out of the landing path.
+2. On each device, including ThinkPad, run
+   `epr peer lane-stage --peer <Shem-DID> --peer <ethosengine-DID>` using verified full
+   DIDs. Restart each peer under its device supervisor to publish the signed stage.
+   Staging leaves the current rules in force for ordinary work. Before voting starts,
+   `epr peer lane-unstage` followed by a peer restart withdraws the local stage. A stage
+   expires after one hour. Restage and restart if necessary.
+3. Compare `proposed.revision.id` and predecessor on all three devices. Keep them
+   exchanging until the device named by `firstAcknowledgement` (the lineage root,
+   ethosengine) reports `readyToAcknowledge`. Check `stageBlockers`, `proposalError`
+   and `outstanding` for missing evidence or a hold. On that device first, run
+   `epr peer lane-freeze --peer <Shem-DID> --peer <ethosengine-DID>` and restart its
+   peer. A durable acknowledgement pauses new claims and renewals as soon as it is
+   written or observed. Each remaining device repeats this command and restart once
+   its own status reports readiness. A stage alone never counts as a vote.
+4. Check `epr peer lane-status --json` on every member. Compare `agreement.revision.id`
+   and `activeFromMs`. Wait for unanimous agreement and the drain from the last vote,
+   600 seconds plus `maxSkewS` and `fenceMarginS` (660 seconds with the defaults).
+   Require `phase` to be `active` everywhere. In `epr peer leases --json` a missing
+   `lanePresence` means legacy rules. A null activation time means the lane is paused.
+   Verify the same revision and roles on every device before resuming landings.
+
+If a member disappears after the first vote, keep the lane quiet. Inspect
+`missingAgreements` and the signed revisions on each device. Bring the missing peers
+back, restore matching terms and restage the same revision where needed. Complete the
+vote and drain before proposing another change, even to restore previous roles. Never
+delete votes or downgrade to recover. Conflicting binding votes, lost signing keys or
+a changed roster require a separately coordinated migration. For an approved role change
+repeat the sequence with the new always-on DIDs and the same full roster.
+
+A sometimes-on peer sends its candidate ref, base and evidence to an always-on
+integrator who fetches current dev, resolves conflicts with the authors and runs the
+normal hooked landing. Station coordination and local work continue through the pause.

@@ -236,3 +236,5 @@ The seed verb accepts an optional final logical ID: `just seed apply mesh conten
 It can prepare a local commit above a verified predecessor once the forge confirms
 that predecessor, then runs the normal hooked Brit push. The two-device acceptance
 scenario is in `genesis/a2o/features/devflow/landing-queue.feature`.
+
+2026-12-15 — `just dev queue [json]` reads landing intents, author contacts and shared check inputs under the existing dev verb. No package script added. Inspect after fetching dev. Landing remains a separate action.

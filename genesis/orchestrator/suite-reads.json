@@ -128,6 +128,7 @@
       {"file":"release-order-model.test.mjs","reads":["genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fb2d","genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md","elohim/eprfs/device-runtime/src/bin_store/ingest.rs","elohim/eprfs/device-runtime/src/bin_store/landing.rs","elohim/eprfs/device-runtime/src/bin_store/lifecycle.rs","elohim/eprfs/device-runtime/src/bin_store/files.rs","elohim/eprfs/epr-cli/src/feedback/judge.rs"]},
       {"file": "device-epr.test.mjs", "reads": []},
       {"file": "landing-intent.test.mjs", "reads": []},
+      {"file": "landing-coordination.test.mjs", "reads": []},
       {"file": "jenkinsfile-sh-syntax.test.mjs", "tree": "the hand-over trace saw repository object store read: <git-dir>/worktrees/nt-e11/HEAD; not yet retried in the view"},
       {"file": "build-inputs-closure.test.mjs", "reads": ["**/Cargo.lock", "**/Cargo.toml", "**/build-manifest.json", ".gitmodules", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
       {"file": "gate-oracle.test.mjs", "reads": []},

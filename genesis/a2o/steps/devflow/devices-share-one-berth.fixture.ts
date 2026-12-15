@@ -264,7 +264,7 @@ export function freePort(): Promise<number> {
   });
 }
 
-export function startDaemon(f: Fixture, d: Device): void {
+export function startDaemon(f: Fixture, d: Device, extraAddresses: Device[] = []): void {
   const peer = f.devices[other(d.label)];
   const log = openSync(d.log, 'a');
   d.daemon = spawn(
@@ -276,8 +276,7 @@ export function startDaemon(f: Fixture, d: Device): void {
       d.repo,
       '--listen',
       `127.0.0.1:${d.port}`,
-      '--peer',
-      `${peer.node}@127.0.0.1:${peer.port}`,
+      ...[peer, ...extraAddresses].flatMap(p => ['--peer', `${p.node}@127.0.0.1:${p.port}`]),
       '--policy',
       d.policy ?? POLICY,
     ],

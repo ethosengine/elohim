@@ -13,6 +13,14 @@ Feature: The landing queue — each change is checked once, against the dev it w
       and reports why it could not read the queue;
     - a change is recorded as landed only when the server has it.
 
+  Before a push, a participant can inspect the queue against the locally fetched dev tree.
+  Peers with the same evidence see the same proposed order, the contacts for each change and
+  matching gate work. A contact names the device and author session on the intent. Gate work
+  matches only for the same project and closure digest. A remote head older than the freshness
+  window or an expired verification calls for refreshed evidence. A moved base calls for
+  integration with the author. Stale participants
+  remain visible without reserving a turn. No recommendation starts a push or takes a lease.
+
   The words this story uses, so it can be read cold.
 
   The repository and its checks
@@ -418,6 +426,19 @@ Feature: The landing queue — each change is checked once, against the dev it w
       And matthew's roster admits both devices
       And session "codex-1" is moored on device B
       And the link between the two devices is up, and each device has folded the other's current head
+
+    @landing-coordination
+    Scenario: Inspection agrees across devices and reserves no turn
+      Given both devices see the same fresh intents and fetched dev tree
+      And A proposes a change on dev and B proposes an empty commit on A's resulting tree
+      And both changes have the same app check key
+      When each device inspects the queue before pushing
+      Then both suggest A followed by B with both author contacts and the shared app check
+      And neither device claims a lease or pushes
+      When both fetch a different dev tree that neither change uses as its base and inspect again
+      Then both changes need reconciliation with their authors
+      When A's head ages past the freshness window on B
+      Then B lists A for refreshed evidence before reconsidering its base, outside the proposed order
 
     Scenario: A sibling can match a confirmed fast-forward to the intent that passed its checks
       When session "claude-1" on device A pushes a change to "app/a.txt" to dev

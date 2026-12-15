@@ -76,6 +76,7 @@ pub enum GrantScope {
     SweettestFeedback,
     HostedCell,
     MeasureStage,
+    LiveSession,
     /// A task the device runs in its own envelope for itself (a local gate). Consent is
     /// `NotNeeded` there and nowhere else: the floor refuses it on every other carrier, granted or
     /// not, so it is never spent on another person's capacity.
@@ -89,6 +90,7 @@ impl GrantScope {
         GrantScope::SweettestFeedback,
         GrantScope::HostedCell,
         GrantScope::MeasureStage,
+        GrantScope::LiveSession,
     ];
 
     /// The wire label, as serde writes it and `GRANT_SCOPES` spells it.
@@ -97,6 +99,7 @@ impl GrantScope {
             GrantScope::SweettestFeedback => "sweettest-feedback",
             GrantScope::HostedCell => "hosted-cell",
             GrantScope::MeasureStage => "measure-stage",
+            GrantScope::LiveSession => "live-session",
             GrantScope::OwnEnvelope => "own-envelope",
         }
     }
@@ -105,9 +108,10 @@ impl GrantScope {
     /// [`GrantScope::OwnEnvelope`]. An exhaustive match, so a new variant decides here.
     pub fn grantable(self) -> bool {
         match self {
-            GrantScope::SweettestFeedback | GrantScope::HostedCell | GrantScope::MeasureStage => {
-                true
-            }
+            GrantScope::SweettestFeedback
+            | GrantScope::HostedCell
+            | GrantScope::MeasureStage
+            | GrantScope::LiveSession => true,
             GrantScope::OwnEnvelope => false,
         }
     }

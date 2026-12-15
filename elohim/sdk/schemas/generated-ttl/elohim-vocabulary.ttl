@@ -1394,7 +1394,7 @@
   skos:prefLabel "GrantScope" ;
   dct:description "The compute-grant scopes: what a delegates-compute grant lets its recipient spend on the grantor's behalf, and so what a task-shaped placement kind consumes when it touches another person (R3: a grant is consent and eligibility). This is a CLOSED SUBSET of delegates-compute's own `scope`, which stays an open string by design (its schema and tests use `republish-epr`, `serve-url-projection`); the two are not one vocabulary (interfaces spec finding 12, G10). Today the list is a private const, `GRANT_SCOPES` in elohim/elohim-storage/src/api/compute_grants.rs, duplicated as `hosted-cell` constants in doorway-service/src/routes/hosted_cell.rs and elohim-storage/src/api/hosted_custody.rs; an elohim-storage test holds those equal to this list (named follow-on). Source of truth: this schema; Rust mirror `placement_core::GrantScope` (kind.rs, `#[non_exhaustive]`). Adding a scope is a coordinator-side change and moves no DNA hash. TypeScript constants only: `_codegen` (no `rust` key, so codegen-rs writes nothing) and never `_dna`, so no constant reaches content_store_integrity and no DNA hash moves (interfaces spec §2.G, G11). placement-core's schema_contract test reads this file with include_str! and compares it, in order, with `GrantScope::ALL`, a list kept by hand in kind.rs. It catches a value changed here, but a variant added to `GrantScope` without extending `ALL` still passes: no exhaustive match ties `ALL` to the enum, and the enum is `#[non_exhaustive]` (follow-on: a guard in kind.rs that matches every variant against its index in `ALL`)." ;
   <epr:vocab#ordered> false ;
-  skos:hasTopConcept <epr:schema:enum:grant-scope#sweettest-feedback>, <epr:schema:enum:grant-scope#hosted-cell>, <epr:schema:enum:grant-scope#measure-stage> .
+  skos:hasTopConcept <epr:schema:enum:grant-scope#sweettest-feedback>, <epr:schema:enum:grant-scope#hosted-cell>, <epr:schema:enum:grant-scope#measure-stage>, <epr:schema:enum:grant-scope#live-session> .
 
 <epr:schema:enum:grant-scope#sweettest-feedback> a skos:Concept ;
   skos:inScheme <epr:schema:enum:grant-scope> ;
@@ -1410,6 +1410,11 @@
   skos:inScheme <epr:schema:enum:grant-scope> ;
   skos:prefLabel "measure-stage" ;
   skos:notation "measure-stage" .
+
+<epr:schema:enum:grant-scope#live-session> a skos:Concept ;
+  skos:inScheme <epr:schema:enum:grant-scope> ;
+  skos:prefLabel "live-session" ;
+  skos:notation "live-session" .
 
 <epr:schema:enum:inference-source> a skos:ConceptScheme ;
   skos:prefLabel "InferenceSource" ;
@@ -2703,4 +2708,4 @@
   <epr:vocab#orthogonalTo> "retention (the temporal half of the same disclosure gradient — not yet carded)" ;
   <epr:vocab#verdictClosure> "closed" .
 
-# 65 vocabularies · 450 concepts · 2 axes
+# 65 vocabularies · 451 concepts · 2 axes

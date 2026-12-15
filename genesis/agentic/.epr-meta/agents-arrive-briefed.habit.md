@@ -67,3 +67,5 @@ DELTA 2026-12-15 (status unchanged) — Two loopback peer daemons exchanged an e
 DELTA 2026-12-15 (status unchanged) — All 12 local berth scenarios passed (146 steps). The station reconnect test reproduced and fixed a cursor dropping contribution evidence. Unchanged full reads retain evidence, changed stateless or differently filtered reads report a baseline gap, and saved session briefs compare like scopes.
 
 DELTA 2026-12-15 (status unchanged) — ThinkPad reproduced missing peer contacts on 7cbdca29 and passed the candidate regression for multiple contacts, exact filtering, expiry and reconnect. Shem’s candidate SessionStart hook displayed ThinkPad’s address in 2.31 s without its task or paths. Three two-daemon scenarios passed (26 steps), including unmoor with a surviving offer. Reverse live visibility awaits reconciliation of historical refusals.
+
+DELTA 2026-12-15 (RED preserved, isolated evidence) — Work-follow and Live-relays passed 47 Cucumber steps on isolated peers and three iroh tests covering direct, elected and budget-refused delivery. Focus expires independently of intent. Deployment and observations on the three real devices remain open.

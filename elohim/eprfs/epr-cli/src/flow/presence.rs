@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path, process::ExitCode};
 
+mod follow;
+#[cfg(all(feature = "peer", unix))]
+pub(crate) mod live;
 pub(super) mod read;
 pub(crate) mod work;
 
@@ -145,11 +148,13 @@ pub(crate) fn disclosure(records: &[(Cid, FlowRecord)]) -> Option<Disclosure> {
     Some(d)
 }
 
-const USAGE:&str="usage: epr flow presence [--on SUBJECT] [--participant SESSION_OR_DID] [--path PATH] [--brief] [--since CURSOR] [--json]
+const USAGE:&str="usage: epr flow presence [--on SUBJECT] [--participant SESSION_OR_DID] [--path PATH] [--brief] [--follow] [--since CURSOR] [--json]
        epr flow presence --intend SUBJECT [--path PATH] --session ID
        epr flow presence --withdraw OFFER_CID --session ID
        subjects: station:habit/name, task:CID, backlog:ledger#row, lane:name, artifact:path
        --brief --session ID compares and remembers the local briefing. All other reads are stateless.
+       --brief --session ID --updates prints only after a change or gap (use one ID per reader).
+       --follow emits complete replacement views on change (one JSON object per line with --json).
        --since keeps the requested view. Changed stateless views return a new baseline with historyGap.";
 
 pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
@@ -162,7 +167,7 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let mut words = rest.iter().map(String::as_str);
     while let Some(k) = words.next() {
         let v = match k {
-            "--brief" => "yes",
+            "--brief" | "--follow" | "--updates" => "yes",
             "--on" | "--participant" | "--path" | "--since" | "--session" | "--intend"
             | "--withdraw" => words
                 .next()
@@ -197,18 +202,35 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
         }
     } else {
         let remember = get("--brief").is_some();
-        if get("--session").is_some() && (!remember || flags.len() != 2) {
+        let updates = get("--updates").is_some();
+        if (updates && get("--session").is_none())
+            || (get("--session").is_some()
+                && (!remember || flags.len() != 2 + usize::from(updates)))
+        {
             return Err(invalid(USAGE));
         }
-        let result = read::snapshot(
+        let query = read::Query {
             root,
-            get("--on"),
-            get("--participant"),
+            on: get("--on"),
+            who: get("--participant"),
             path,
-            get("--since"),
-            get("--session"),
-            remember,
-        )?;
+            brief: remember,
+        };
+        if get("--follow").is_some() {
+            return follow::run(query, get("--since"), opts.json);
+        }
+        let reader = get("--session").map(|id| read::Reader {
+            id,
+            rolling: updates,
+        });
+        let result = query.report(None, get("--since"), reader)?;
+        if updates
+            && result["baseline"] == false
+            && result["signalsChanged"] == false
+            && result["changes"].as_array().is_some_and(Vec::is_empty)
+        {
+            return Ok(ExitCode::SUCCESS);
+        }
         if opts.json {
             println!("{result}");
         } else {

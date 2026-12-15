@@ -3789,7 +3789,8 @@ class StewardClaimTest(unittest.TestCase):
         self.key = root / "device" / "ed25519.seed"
         self.key.parent.mkdir()
         self.key.write_bytes(b"\0" * 32)
-        patcher = mock.patch.dict(os.environ, {"ELOHIM_DEVICE_KEY_FILE": str(self.key)})
+        patcher = mock.patch.dict(os.environ, {"ELOHIM_DEVICE_KEY_FILE": str(self.key),
+                                               "XDG_CONFIG_HOME": str(root)})
         patcher.start()
         self.addCleanup(patcher.stop)
         # Peer/actor authority is stubbed here, without a real envelope owner.
@@ -4561,8 +4562,9 @@ class StewardClaimTest(unittest.TestCase):
 
     def test_lane_presence_waits_for_agreement_then_skips_advisory_silence(self):
         reading = view_with_a()
+        reading["laneIncomplete"] = []
         reading["device"] = "here"
-        policy = {"always_on": ["here"], "active_from_ms": None}
+        policy = {"always_on": ["here"], "active_from_ms": None, "revision": "a" * 64}
         reading["lanePresence"] = policy
         self.views(reading)
         self.assertEqual(self.ready()[0], "cannot")
@@ -4574,16 +4576,77 @@ class StewardClaimTest(unittest.TestCase):
         self.assertIn("berth say", self.ready()[1][0])
         self.assertEqual(self.berth._lane_presence("alpha-fleet", reading), (None, None))
 
+    def test_lane_revision_binds_claim_and_renew_and_fences_a_retired_holder(self):
+        revision = "a" * 64
+        reading = view_with_a()
+        reading["laneIncomplete"] = []
+        policy = {"always_on": [DEVICE_B], "active_from_ms": NOW_MS - 1, "revision": revision}
+        reading["lanePresence"] = policy
+        active = {**reading, "dev-integration": effective()}
+        self.views(reading, active)
+        ok, lease, why, _ = self.claim()
+        self.assertTrue(ok, why)
+        self.assertEqual(lease["lane_revision"], revision)
+        self.assertEqual(lease["ttl_s"], 600)
+        self.assertEqual(self.rows("claim")[-1]["lane_revision"], revision)
+        self.views(active, active)
+        self.assertTrue(self.claim(ttl_s=300)[0])
+        self.assertEqual(self.rows("renew")[-1]["lane_revision"], revision)
+        policy["revision"] = "b" * 64
+        self.views(reading)
+        self.assertFalse(self.claim(offline_ok=True)[0])
+        self.assertEqual(len(self.rows("renew")), 1)
+
+    def test_lane_revision_preflight_refuses_future_and_incomplete_optional_evidence(self):
+        reading = view_with_a()
+        reading["laneIncomplete"] = []
+        policy = {"always_on": [DEVICE_B], "active_from_ms": NOW_MS + 1, "revision": "a" * 64}
+        reading["lanePresence"] = policy
+        self.views(reading)
+        self.assertEqual(self.ready()[0], "cannot")
+        policy["active_from_ms"] = NOW_MS - 1
+        reading["laneIncomplete"] = [DEVICE_A]
+        self.views(reading)
+        self.assertEqual(self.ready()[0], "cannot")
+        self.views(reading)
+        self.assertFalse(self.claim(offline_ok=True)[0])
+        self.assertEqual(self.rows("claim"), [])
+
+    def test_lane_revision_changed_between_preflight_and_settlement(self):
+        reading = view_with_a()
+        reading["laneIncomplete"] = []
+        reading["lanePresence"] = {"always_on": [DEVICE_B], "active_from_ms": NOW_MS - 1, "revision": "a" * 64}
+        self.views(reading, view(dev_integration=effective()))
+        ok, _, why, _ = self.claim()
+        self.assertFalse(ok)
+        self.assertIn("revision", why)
+
     def test_required_silence_cannot_be_overridden_even_with_an_old_ack(self):
         reading = view_with_a()
+        reading["laneIncomplete"] = []
         reading["device"] = "here"
-        reading["lanePresence"] = {"always_on": ["here", DEVICE_A], "active_from_ms": NOW_MS - 1}
+        reading["lanePresence"] = {"always_on": ["here", DEVICE_A], "active_from_ms": NOW_MS - 1, "revision": "a" * 64}
         self.views(reading)
         self.status(peer_status(acked=50, age=9900))
         verdict, lines = self.ready()
         self.assertEqual(verdict, "cannot")
         self.assertIn("required always-on", " ".join(lines))
         self.assertNotIn("override", " ".join(lines))
+
+
+    def test_legacy_reader_cannot_authorize_a_revision_or_skip_refusal_evidence(self):
+        reading = view_with_a()
+        policy = {"always_on": [DEVICE_B], "active_from_ms": NOW_MS - 1}
+        reading["lanePresence"] = policy
+        for incomplete in ([], None, False, ""):
+            reading["laneIncomplete"] = incomplete
+            self.views(reading)
+            self.assertEqual(self.ready()[0], "cannot")
+            policy["revision"] = "a" * 64
+        reading.pop("laneIncomplete")
+        self.views(reading)
+        self.assertFalse(self.claim(offline_ok=True)[0])
+        self.assertEqual(self.rows("claim"), [])
 
     def test_lane_probe_is_ready_when_every_sibling_acknowledges(self):
         self.views(view_with_a())
@@ -4837,6 +4900,25 @@ class StewardClaimTest(unittest.TestCase):
         self.assertEqual(reason, f"unconfirmed: {DEVICE_A} last seen 3m ago")
         self.assertEqual(self.berth.who("dev-integration")["holder"], "codex-1", "never released on renew")
         self.assertEqual([r for r in self.rows("release") if r["resource"] == "dev-integration"], [])
+
+    def test_a_local_vote_prevents_fallback_even_when_the_device_key_disappears(self):
+        marker = self.policy.parent / "epr/peer/lane-freeze-v1.json"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("unverified bytes can deny but cannot grant")
+        for reading in (not_a_device(), view()):
+            self.views(reading)
+            ok, _, reason, _ = self.claim()
+            self.assertFalse(ok)
+            self.assertIn("local acknowledgement", reason)
+        self.assertEqual(self.rows("claim"), [])
+
+    def test_unreadable_policy_does_not_extend_a_legacy_landing_lease(self):
+        self.views(view(), view(dev_integration=effective()))
+        self.assertTrue(self.claim(ttl_s=120)[0])
+        self.views("EXIT 2 unreadable policy")
+        self.assertFalse(self.claim(ttl_s=600)[0])
+        self.assertEqual(self.berth.who("dev-integration")["ttl_s"], 120)
+        self.assertEqual(self.rows("renew"), [])
 
     def test_not_a_device_claims_locally_with_one_line(self):
         self.views(not_a_device())

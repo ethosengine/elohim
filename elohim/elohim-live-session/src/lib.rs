@@ -23,6 +23,7 @@
 //!   a new one's, so a late frame from the old connection would be heard as the new sender's.
 //! - Capacity is reclaimed only by `connection_closed`; a full register refuses new senders.
 
+pub mod focus;
 pub mod frame;
 pub mod register;
 pub mod session_id;

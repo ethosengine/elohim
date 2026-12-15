@@ -1152,7 +1152,7 @@ pub struct Statement {
     pub chain_root: String,
     pub repository: String,
     pub stores: Vec<String>,
-    /// Absent until the steward explicitly freezes this device for the first lane epoch.
+    /// The latest durable role acknowledgement. Unversioned v1 records remain detectable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane_v1: Option<LaneFreeze>,
     /// Readiness is reversible and cannot substitute for a durable freeze.
@@ -1164,10 +1164,21 @@ pub struct Statement {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct LaneRevision {
+    /// The preceding agreement hash, or "legacy" at the first transition.
+    pub predecessor: String,
+    /// Digest of the scope, role assignment, settlement bounds and predecessor.
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LaneStage {
     pub members: BTreeSet<String>,
     pub always_on: BTreeSet<String>,
     pub staged_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<LaneRevision>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1176,6 +1187,8 @@ pub struct LaneFreeze {
     pub members: BTreeSet<String>,
     pub always_on: BTreeSet<String>,
     pub frozen_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<LaneRevision>,
 }
 
 /// A statement and its device-key signature: the bytes at `channel/binding`.

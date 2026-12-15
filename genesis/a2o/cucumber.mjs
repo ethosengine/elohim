@@ -87,8 +87,13 @@ export default function () {
       require: [
         'steps/devflow/devices-share-one-berth.steps.ts',
         'steps/devflow/devices-share-one-berth-workspace.steps.ts',
+        'steps/devflow/work-follow.steps.ts',
+        'steps/devflow/station-live-session.steps.ts',
       ],
-      paths: ['features/devflow/devices-share-one-berth.feature'],
+      paths: [
+        'features/devflow/devices-share-one-berth.feature',
+        'features/devflow/station-live-session.feature',
+      ],
       format: ['progress'],
     },
     // Isolated native fixtures: no deployed environment or global E2E hooks.

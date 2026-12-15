@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: devices-share-one-berth
-version: 3
+version: 5
 ---
 
 - **T0** — the devices-share-one-berth story and habit, born red
@@ -182,3 +182,13 @@ version: 3
 - **Lane-presence** — Only always-on devices land directly and sometimes-on silence leaves dev-integration available
 
   Verify: Show stable role activation, late replies, two claimants, a restart and a normal gated handoff under @concern:devices-share-one-berth
+
+- **Lane-revision** — Peers can safely change landing roles repeatedly while ordinary work continues
+
+  After: Lane-presence
+
+  Verify: Reject partial transitions, stale epochs and racing renewals across restart, then activate twice on a fixture roster.
+
+- **Landing-coordination** — Agents agree on an advisory integration order and share gate work before a deliberate landing
+
+  Verify: Simulate concurrent candidates, a changing base and offline participants without granting permission to push.

@@ -9,3 +9,4 @@ description = "Live session logic for passing state between a person's machines:
 [dependencies]
 serde = { workspace = true }
 sha2 = { workspace = true }
+serde_json = { workspace = true }

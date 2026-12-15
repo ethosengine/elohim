@@ -183,6 +183,15 @@ Feature: Devices share one berth — a shared resource is held once across all o
     "concern:devices-share-one-berth" ties these scenarios to the habit they are the proof for. A
     HABIT is something this repository commits to doing reliably, each bound to a check that proves it.
 
+  The roster root is the device that created the roster. Either A or B can be that
+  device because the labels follow key order. For a lane revision its acknowledgement
+  is a signature on the proposed policy. Its signature comes first and pauses landing.
+
+  A cursor identifies the previous report. If B cannot recover it, B reports the gap
+  and starts with a full current view. A newer verified binding is a later signed
+  statement from A. When it lists no offer, B reports that the offer is no longer
+  observed. Silence alone supplies no such statement or evidence of completion.
+
   Rule: Two devices inside one container
 
     Background:
@@ -197,6 +206,14 @@ Feature: Devices share one berth — a shared resource is held once across all o
       Then B sees the offer from A and the lane remains free
       When the same agent withdraws that offer on A
       Then B sees the offer disappear without a release
+
+    @work-presence @work-follow @concern:agents-arrive-briefed
+    Scenario: A teammate resumes from a missing cursor and observes an explicit withdrawal
+      Given B is following dev-integration from a missing cursor
+      When the agent on A offers to help with dev-integration
+      Then B's running report shows the current offer from A
+      When the same agent withdraws that offer on A
+      Then B's report loses the offer on a newer verified binding without claiming completion
 
     @work-presence @live-contacts @concern:agents-arrive-briefed
     Scenario: An agent can leave while the offer to help remains open
@@ -213,6 +230,15 @@ Feature: Devices share one berth — a shared resource is held once across all o
       Then B leaves "work/A" out of suggestions because A has claimed it
       When "codex-1" on B also claims "work/A" and edits its own checkout
       Then A sees both contributors to "work/A" without adopting the edit
+
+    @lane-revision
+    Scenario: The designated integrator waits for the second signature and the drain
+      When both devices propose the roster root as the only direct integrator
+      Then both devices still use the old policy and can withdraw readiness
+      When the designated integrator acknowledges first and restarts its peer
+      Then it cannot take the landing lane even with an offline override
+      When the other device acknowledges that same revision and restarts its peer
+      Then both devices report the same drain deadline and no direct landing yet
 
     Scenario: A claim on a shared resource held by the other device is refused naming who holds it
       Given session "claude-1" on device A holds the steward-scoped resource "dev-integration"
@@ -360,3 +386,14 @@ Feature: Devices share one berth — a shared resource is held once across all o
       Then A refuses a direct landing and a renewal even with an offline override
       When A receives C's verified signature naming only A as always-on and the drain interval has elapsed
       Then A still reports the lane frozen and cannot start a new lease
+
+    @wip
+    Scenario: The steward changes landing roles a second time without interrupting station work
+      Given each admitted device has activated the same landing policy
+      When the devices stage a successor naming its predecessor and the full roster
+      Then the prior policy still governs until the transition begins
+      And a missing stage or a live landing prevents the first acknowledgement
+      When every device has signed the successor and the lease drain has elapsed
+      Then the successor governs even after a peer restart
+      And neither a retired claim nor a renewal under the retired revision can settle
+      And a participant on any device may still edit a station

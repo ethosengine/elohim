@@ -8,9 +8,11 @@ invariant: >
   after its checks, while another device holds `dev-integration`; a landing holds it only for its CAS
   window (ttl 600 s, through the hook's own landing agent), and `--offline-ok` by rule covers exactly
   one silent sibling — a second silent sibling refuses. Only after every admitted device signs the
-  same immutable landing roles and old leases drain does dev-integration require acknowledgements
+  same revision of landing roles and old leases drain does dev-integration require acknowledgements
   from the other always-on devices alone. Then sometimes-on devices hand off and offline overrides
-  are disabled for that lane. A known refusal or incomplete lease evidence still prevents settlement.
+  are disabled for that lane. Each role change binds its predecessor and the full admitted roster.
+  An observed binding vote pauses claims and renewals until agreement and drain. Retired revisions
+  cannot grant a lease. A known refusal or incomplete lease evidence still prevents settlement.
 status: green
 active: false
 checks:
@@ -95,3 +97,7 @@ DELTA 2026-12-15 (status unchanged) — The two-daemon work-presence scenarios k
 DELTA 2026-12-15 (status unchanged) — A populated sibling cache reproduced path disclosure through status --json --no-peer. All 20 StatusJson tests passed after the local-only read stopped before the sibling scan. Shem upgraded to the 7cbdca29 EPR build and both peers acknowledged its mature head. No lane transition.
 
 DELTA 2026-12-15 (status unchanged) — ThinkPad matched 13 Shem and 51 Ethosengine historical refusals to locally held sender CIDs, then reproduced the stale refusal and reported 26 daemon tests passing after a policy-aware recheck. The revised two-daemon leave scenario passed all 9 steps on Shem. Live reverse verification remains open.
+
+DELTA 2026-12-15 (status unchanged, isolated evidence) — Lane-revision passed the ten-step drain scenario, two successive signed fixture changes and 88 Berth claim tests. Landing-coordination passed four queue tests. No device has voted on the live change in this pass.
+
+DELTA 2026-12-15 (status unchanged) — Refuse active roles from an unversioned lease reader or one omitting the refusal list. All 89 Berth claim tests and five queue tests pass. Legacy all-peer confirmation still applies before a vote.

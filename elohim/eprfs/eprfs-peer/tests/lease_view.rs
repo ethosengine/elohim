@@ -347,6 +347,7 @@ fn two_integrators_racing_while_the_laptop_is_offline_have_one_winner() {
     let admission = h.admission();
     assert_eq!(admission.devices().len(), 3);
     let roles = eprfs_peer::LanePresence {
+        revision: None,
         always_on: [h.a.did.clone(), h.b.did.clone()].into_iter().collect(),
         active_from_ms: Some(ms(T0) - 1),
     };
@@ -398,6 +399,7 @@ fn only_required_peers_must_acknowledge_the_lane() {
         .remove(RESOURCE)
     };
     let mut roles = eprfs_peer::LanePresence {
+        revision: None,
         always_on: [h.a.did.clone()].into_iter().collect(),
         active_from_ms: None,
     };
@@ -2260,4 +2262,54 @@ fn other_devices_moorings_are_replayed_in_each_devices_order_from_the_fold() {
     assert!(other_devices(&h.a.did, &s, &heads, &admission)
         .expect("A is admitted")
         .is_empty());
+}
+
+#[test]
+fn revision_fences_retired_claims_and_orphan_renewals() {
+    let h = household();
+    let roles = eprfs_peer::LanePresence {
+        revision: Some("new".into()),
+        always_on: [h.a.did.clone()].into_iter().collect(),
+        active_from_ms: Some(ms(T0) - 1),
+    };
+    let tagged = |mut event: FlowEvent, revision: &str| {
+        event
+            .classified_as
+            .push(format!("env:lane_revision={revision}"));
+        event
+    };
+    let judge = |rows: Vec<FlowEvent>, seconds| {
+        let s = store(rows.into_iter().map(own).collect());
+        let heads = table(&h.a.did, &[(3, 1)], &s, &[]);
+        eprfs_peer::lease_view_with_presence(
+            &h.a.did,
+            &s,
+            &heads,
+            &h.admission(),
+            ms(T0) + seconds,
+            SETTLEMENT,
+            Some(&roles),
+        )
+        .unwrap()
+        .remove(RESOURCE)
+    };
+    let claim = || claim_ttl("a", T0, 60);
+    let extension = || renew("a", T0, T0 + 45.0, 60);
+    assert_eq!(judge(vec![claim()], 1), None);
+    assert_eq!(judge(vec![tagged(claim(), "retired")], 1), None);
+    assert_eq!(judge(vec![tagged(extension(), "new")], 61_000), None);
+    assert_eq!(
+        judge(
+            vec![tagged(claim(), "new"), tagged(extension(), "retired")],
+            61_000
+        ),
+        None
+    );
+    assert_eq!(
+        judge(
+            vec![tagged(claim(), "new"), tagged(extension(), "new")],
+            61_000
+        ),
+        Some(effective("a"))
+    );
 }

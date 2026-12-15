@@ -146,6 +146,8 @@ Runtime tool access must be checked, not inferred from package declarations.
 
 ## Build & Test Commands
 
+After fetching dev, `just dev queue` shows proposed landing order and contacts. It takes no lease and never pushes.
+
 For one local commit with a Change-Id in a clean, prepared worktree, `just dev land`
 prepares a verified predecessor before starting the normal hooked Brit push to dev.
 The command **pushes**. Coordinate the lane first. When preparation succeeds it leaves
