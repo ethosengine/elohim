@@ -403,8 +403,19 @@ class DialogueStasisSenseTest(unittest.TestCase):
         self.assertTrue(self.events('prompt-closed'))
 
     def test_concurrent_invocations_allocate_unique_sequences(self):
+        # Exercise concurrent sequence allocation independently of overlay
+        # fsync latency. A budgeted lock skip is tested in test_hook_budgets.
+        # Keep the production deadlines and check that all writes got through.
+        if os.access('/dev/shm', os.W_OK | os.X_OK):
+            journal = tempfile.TemporaryDirectory(dir='/dev/shm')
+            self.addCleanup(journal.cleanup)
+            self.journal = Path(journal.name)
+            self.directory = self.journal / 'session-1'
+            self.env['STASIS_JOURNAL_ROOT'] = journal.name
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(lambda _: self.invoke('Stop'), range(12)))
+        self.assertFalse((self.directory / 'early-stops.jsonl').exists())
+        self.validate_events()
         self.assertEqual(len(self.events('turn-ended')), 12)
         self.assertEqual(len(self.events('would-have')), 11)
         self.assertEqual([e['seq'] for e in self.events()], list(range(1, 24)))
