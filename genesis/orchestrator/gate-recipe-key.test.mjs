@@ -894,6 +894,52 @@ test('F3b tracks the named Berth test and the hook it slices without admitting s
   assert.ok(read(malformed).unresolved.includes('named suite list unreadable'));
 });
 
+test('F3b follows hook and worker shell launches even when their reads disappear', { skip }, t => {
+  const dir = 'genesis/orchestrator';
+  const file = dir + '/justfile';
+  const list = dir + '/suite-reads.json';
+  const project = { name: 'orchestrator', dir, run: { kind: 'just', recipe: 'gate' } };
+  const hook = '.husky/pre-push.bash';
+  const changed = dir + '/push-changed-files.sh';
+  const cases = [
+    ['prepush-carry', hook], ['prepush-head-landing', hook], ['prepush-landing', hook],
+    ['prepush-read-shadow', hook], ['prepush-ra-strays', hook], ['prepush-submodules', hook],
+    ['prepush-reading', hook], ['prepush-self', hook, changed], ['read-select-hook', hook, changed],
+    ['push-changed-files', changed],
+    ...['build-compute-worker', 'publish-compute-worker', 'capture-compute-worker-grant']
+      .map(name => ['../../scripts/ci/' + name, 'scripts/ci/' + name + '.sh']),
+  ];
+  const programs = [...new Set(cases.flatMap(([, ...scripts]) => scripts))];
+  const entries = cases.map(([name, ...reads]) => ({ file: name + '.test.mjs', reads }));
+  const suite = files => JSON.stringify({ groups: [{ runner: 'node', files }] });
+  const { repo, base } = fixtureRepo(t, BASE, { extra: {
+    [file]: 'gate:\n    node suite-run.mjs named\n',
+    [dir + '/build-manifest.json']: JSON.stringify({ gate: { projects: { orchestrator: project } } }),
+    [dir + '/suite-run.mjs']: '// runner', [dir + '/suite-skips.mjs']: '// reporter',
+    [list]: suite(entries),
+    ...Object.fromEntries(entries.map(entry => [join(dir, entry.file), '// fixture'])),
+    ...Object.fromEntries(programs.map(script => [script, 'true\n'])),
+  } });
+  const read = rev => recipeProgramInventoryAt(repo, rev, 'gate', { env, file, project });
+  const before = read(base);
+  assert.equal(before.unavailable, null);
+  assert.equal(before.digest, null);
+  assert.ok(!before.unresolved.some(row => row.includes('missing declared read')));
+  let prior = base;
+  for (const script of programs) {
+    assert.ok(before.paths.includes(script), script);
+    const head = commitFiles(repo, { [script]: 'false\n' }, script);
+    assert.deepEqual(governanceChangeAt({ root: repo, base: prior, head, env, project, spawn: spawnSync }).paths, [script]);
+    prior = head;
+  }
+  const drift = commitFiles(repo, { [list]: suite(entries.map(({ file }) => ({ file, reads: [] }))) }, 'lost reads');
+  const partial = read(drift);
+  for (const entry of entries) for (const script of entry.reads) {
+    assert.ok(partial.unresolved.includes(entry.file + ': missing declared read of ' + script));
+  }
+  assert.equal(partial.digest, null);
+});
+
 test('F3b tracks tree Python dispatch at the requested commit without admitting it', { skip }, t => {
   const dir = 'genesis/orchestrator';
   const file = dir + '/justfile';
@@ -920,7 +966,7 @@ test('F3b tracks tree Python dispatch at the requested commit without admitting 
   const { repo, base } = fixtureRepo(t, BASE, { extra: {
     '.gitignore': '', [file]: fixture, [lib + '__tests__/other_test.py']: 'pass\n',
     ...Object.fromEntries(paths.filter(p => p !== 'justfile').map(p => [p, 'pass\n'])),
-    [delivery]: "import './scripts/brit-attest.mjs';",
+    [delivery]: '// separate entry point',
     [attest]: "import '../pipeline-registry.mjs';",
   } });
   const read = (rev, name = 'gate-tree') => recipeProgramInventoryAt(repo, rev, name, { env, file });
@@ -983,6 +1029,14 @@ test('F3b follows tree suite package dispatch, imports, tsx and shell operands o
     'genesis/scripts/util.ts', 'scripts/run.test.sh'].sort());
   assert.equal(before.digest, null);
   assert.equal(before.unavailable, null);
+  const live = 'prepush-gate-live.test.mjs';
+  const hook = '.husky/pre-push.bash';
+  const sliced = commitFiles(repo, {
+    [list]: JSON.stringify({ groups: [group('node', live)] }),
+    [dir + '/' + live]: '// fixture', [hook]: 'true\n',
+  }, 'tree hook fixture');
+  assert.ok(read(sliced).paths.includes(hook));
+  assert.equal(read(sliced).digest, null);
   const invalid = commitFiles(repo, { [list]: JSON.stringify({ groups: [...groups, group('bash', '../../../escape.test.sh'),
     group('node', '--help.test.mjs'), group('other', 'unit.test.mjs')] }) }, 'bad dispatch');
   const partial = read(invalid);

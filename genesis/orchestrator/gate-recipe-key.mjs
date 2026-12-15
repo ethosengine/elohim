@@ -509,8 +509,18 @@ done`;
 // optional local CPS check runs before any network probe, via python3 "$HOOK".
 const JENKINS_LINT = 'genesis/orchestrator/scripts/lint-jenkinsfiles-fast.sh';
 const CPS_HOOK = '.claude/hooks/jenkinsfile-method-size.py';
+// These fixtures run extracted hook sections or the whole copied hook.
+// Only the full-hook fixtures also copy and invoke the range helper.
+const PRE_PUSH = '.husky/pre-push.bash';
+const PUSH_RANGE = 'genesis/orchestrator/push-changed-files.sh';
 const NESTED_SHELLS = new Map([
-  ['genesis/orchestrator/prepush-berth.test.mjs', ['.husky/pre-push.bash']],
+  ...['berth', 'carry', 'gate-live', 'head-landing', 'landing', 'ra-strays', 'read-shadow', 'reading', 'submodules']
+    .map(name => ['genesis/orchestrator/prepush-' + name + '.test.mjs', [PRE_PUSH]]),
+  ['genesis/orchestrator/prepush-self.test.mjs', [PRE_PUSH, PUSH_RANGE]],
+  ['genesis/orchestrator/read-select-hook.test.mjs', [PRE_PUSH, PUSH_RANGE]],
+  ['genesis/orchestrator/push-changed-files.test.mjs', [PUSH_RANGE]],
+  ...['build-compute-worker', 'publish-compute-worker', 'capture-compute-worker-grant']
+    .map(name => ['scripts/ci/' + name + '.test.mjs', ['scripts/ci/' + name + '.sh']]),
   ['genesis/orchestrator/lint-jenkinsfiles-fast.test.mjs', [JENKINS_LINT, CPS_HOOK]],
 ]);
 
