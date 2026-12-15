@@ -215,6 +215,51 @@ fn method_file_with(
     (path, descriptor)
 }
 
+#[test]
+fn key_prints_the_exact_unpublished_input_document_only_for_a_clean_view() {
+    let scratch = TempDir::new().unwrap();
+    let device = Device::new(&scratch, "local");
+    let (method, descriptor) = method_file(scratch.path(), &["crate"]);
+    let command = |what: &str| {
+        let mut command = device.command();
+        command
+            .envs(&descriptor.non_path_inputs)
+            .args(["artifact", "key", "--method"])
+            .arg(&method)
+            .args(["--print", what, "--repo"])
+            .arg(device.root());
+        command
+    };
+    let print = |what: &str| command(what).output().unwrap();
+    let conflict = command("lines").arg("--json").output().unwrap();
+    assert_eq!(conflict.status.code(), Some(2), "{}", text(&conflict));
+    assert!(conflict.stdout.is_empty());
+    assert!(text(&conflict).contains("cannot be combined"));
+    let gap = command("lines").env("CC", "undeclared").output().unwrap();
+    assert_eq!(gap.status.code(), Some(3), "{}", text(&gap));
+    assert!(gap.stdout.is_empty());
+    assert!(text(&gap).contains("CC"));
+    let input = print("input");
+    assert!(input.status.success(), "{}", text(&input));
+    let lines = print("lines");
+    assert!(lines.status.success(), "{}", text(&lines));
+    assert!(!lines.stdout.is_empty());
+    assert_eq!(
+        BlobCid::compute_bytes(&lines.stdout).to_string(),
+        String::from_utf8(input.stdout).unwrap().trim()
+    );
+    assert!(!device.payload().exists());
+    std::fs::write(
+        device.root().join("crate/src/main.rs"),
+        "fn main() { todo!() }\n",
+    )
+    .unwrap();
+    let dirty = print("lines");
+    assert_eq!(dirty.status.code(), Some(3), "{}", text(&dirty));
+    assert!(dirty.stdout.is_empty());
+    assert!(text(&dirty).contains("uncommitted changes"));
+}
+
 /// A stub `brit-build-ref`: `signer --json` names a signer, `build put` succeeds; each write is
 /// logged one line per invocation; read-only signer probes do not mutate this log.
 fn brit_stub(dir: &Path) -> (PathBuf, PathBuf) {

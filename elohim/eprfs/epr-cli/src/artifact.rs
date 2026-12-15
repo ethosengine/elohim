@@ -120,8 +120,8 @@ pub fn usage() -> String {
      describe --project P --bin B [--features F] --rustflags R [--sources MANIFEST#STEP] \
      [--crate DIR] [--env K=V]... [--target-isa LEVEL] [--target-<name> VALUE]... [--repo ROOT] [--out FILE] \
      (the mesh-build method descriptor; target names: arch, isa, os, libc, cflags, sysroot)\n  \
-     | key --method FILE [--repo ROOT] [--print input|key] [--json] \
-     (the derivation key at HEAD; exits 3 when the view has uncommitted changes)\n  \
+     | key --method FILE [--repo ROOT] [--print input|key|lines] [--json] \
+     (compute the derivation key at HEAD. Use --print lines for the exact input document before a build. A dirty view exits 3 and emits no lines)\n  \
      | put --method FILE --input CID --bytes PATH --project P [--commit SHA] [--duration-ms N] \
      [--build-messages FILE] \
      [--requires FILE.json] [--repository NAME] [--cross] [--release CID --release-bin NAME] \
@@ -186,6 +186,12 @@ pub fn run(args: &[String]) -> ArtifactResult<ExitCode> {
         args.get(if verb == Some("sysroot") { 2 } else { 1 }..)
             .unwrap_or_default(),
     )?;
+    let raw_lines = verb == Some("key") && options.print.as_deref() == Some("lines");
+    if raw_lines && options.json {
+        return Err(ArtifactError::InvalidArguments(
+            "--print lines cannot be combined with --json".into(),
+        ));
+    }
     let outcome = match verb {
         Some("sysroot") => sysroot_cli::run(sysroot_verb, &options),
         Some("describe") => describe::describe(&options),
@@ -214,7 +220,9 @@ pub fn run(args: &[String]) -> ArtifactResult<ExitCode> {
             | ArtifactError::SysrootScript { .. }),
         ) => {
             let reason = error.to_string();
-            if options.json {
+            if raw_lines {
+                eprintln!("{reason}");
+            } else if options.json {
                 println!("{}", serde_json::json!({ "gap": reason }));
             } else {
                 println!("{reason}");
@@ -1126,9 +1134,17 @@ fn key(options: &Options) -> ArtifactResult<ExitCode> {
         match options.print.as_deref() {
             Some("input") => println!("{}", key.input),
             Some("key") => println!("{}", key.key_cid),
+            Some("lines") if key.dirty.is_empty() => {
+                let lines = key
+                    .input_lines
+                    .as_deref()
+                    .ok_or_else(|| ArtifactError::Gap("this key has no input document".into()))?;
+                print!("{lines}");
+            }
+            Some("lines") => {} // Report the shared dirty-view gap below, without emitting bytes.
             Some(other) => {
                 return Err(ArtifactError::InvalidArguments(format!(
-                    "--print {other}: expected input or key"
+                    "--print {other}: expected input, key or lines"
                 )))
             }
             None => println!(

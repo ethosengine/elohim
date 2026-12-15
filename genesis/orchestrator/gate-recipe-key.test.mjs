@@ -258,6 +258,10 @@ function git(repo, args) {
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 }
+// Generate fixture modules in the temporary repository. Their specifiers
+// belong to that repository, not to this test module's own import graph.
+const fixtureImport = (file, clause = 'import') => `${clause} './${file}';\n`;
+
 function commitFiles(repo, files, message) {
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(repo, path)), { recursive: true });
@@ -317,7 +321,7 @@ test('the lander verifies the recorded E against its own dev history and the exa
     writeFileSync(join(root, path), '');
     runGit('add', path);
   }
-  writeFileSync(join(root, 'genesis/orchestrator/gate-runner.mjs'), "import './fixture-import.mjs';\n");
+  writeFileSync(join(root, 'genesis/orchestrator/gate-runner.mjs'), fixtureImport('fixture-import.mjs'));
   writeFileSync(join(root, '.epr-meta/rust-style-policy.json'), JSON.stringify({ discipline: { style: { path: 'genesis/docs/rust-style-guide.md' } } }));
   writeFileSync(join(root, 'genesis/orchestrator/run-local-gate.sh'), '#!/bin/sh\nexec just gate\n');
   runGit('add', 'genesis/orchestrator/gate-runner.mjs', '.epr-meta/rust-style-policy.json', 'genesis/orchestrator/run-local-gate.sh');
@@ -562,8 +566,8 @@ test('X1 follows the subdirectory package, literal imports and spawned scripts w
   const recipe = 'gate:\n    cd p && pnpm run check\n    bash tools/verify.sh\n    node tools/worker.mjs\n    echo tools/display.mjs\n';
   const { repo, head } = fixtureRepo(t, recipe, { extra: {
     'p/package.json': '{"scripts":{"check":"node scripts/entry.mjs"}}',
-    'p/scripts/entry.mjs': "import './next.mjs';\n",
-    'p/scripts/next.mjs': "export { value } from './missing.mjs';\n",
+    'p/scripts/entry.mjs': fixtureImport('next.mjs'),
+    'p/scripts/next.mjs': fixtureImport('missing.mjs', 'export { value } from'),
     'tools/verify.sh': '#!/bin/sh\nnode tools/check.mjs\n',
     'tools/check.mjs': 'export const value=1;\n',
     'tools/display.mjs': 'throw Error();\n',
@@ -770,7 +774,7 @@ test('F3b follows named suite programs across directories and retains gaps witho
     [dir + '/build-manifest.json']: JSON.stringify({ gate: { projects: { orchestrator: project } } }),
     [dir + '/suite-run.mjs']: '// runner\n', [dir + '/suite-skips.mjs']: '// reporter\n',
     [list]: suite([entry, { file: 'tree.test.mjs', tree: 'full checkout' }]),
-    [testFile]: "import './helper.mjs';\n", [helper]: 'export default 1;\n', [data]: '// data\n', [tree]: '// tree\n',
+    [testFile]: fixtureImport('helper.mjs'), [helper]: 'export default 1;\n', [data]: '// data\n', [tree]: '// tree\n',
   } });
   const read = commit => recipeProgramInventoryAt(repo, commit, 'gate', { env, project, file });
   const before = read(base);
@@ -888,6 +892,99 @@ test('F3b tracks the named Berth test and the hook it slices without admitting s
   assert.ok(read(drift).unresolved.some(row => row.includes('prepush-berth.test.mjs') && row.includes(hook)));
   const malformed = commitFiles(repo, { [list]: '{' }, 'malformed list');
   assert.ok(read(malformed).unresolved.includes('named suite list unreadable'));
+});
+
+test('F3b tracks tree Python dispatch at the requested commit without admitting it', { skip }, t => {
+  const dir = 'genesis/orchestrator';
+  const file = dir + '/justfile';
+  const source = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
+  const body = name => source.split(name + ':\n')[1].split('\n\n')[0].trimEnd();
+  const berth = body('test-berth');
+  const harvest = body('test-harvest');
+  const fixture = 'gate-tree: test-berth test-harvest\n\ntest-berth:\n' + berth + '\n\ntest-harvest:\n' + harvest + '\n';
+  const lib = '.claude/scripts/_lib/';
+  const suite = lib + '__tests__/ci_harvest_one_test.py';
+  const more = lib + '__tests__/ci_harvest_two_test.py';
+  const hook = '.claude/hooks/berth-session.py';
+  const shared = lib + '__init__.py';
+  const guard = '.claude/hooks/cargo-disk-guard.py';
+  const watcher = 'genesis/agentic/bin/held-tool-watch';
+  const parser = 'genesis/scripts/quiesce-timeline.py';
+  const berthPaths = [guard, watcher, 'genesis/agentic/berth_test.py', 'genesis/agentic/bin/berth', hook, 'justfile',
+    shared, lib + 'session.py', lib + 'deadline.py', lib + 'epr_client.py'];
+  const harvestPaths = [parser, suite, '.claude/scripts/ci-harvest.py', lib + 'concern_routes.py', shared];
+  const paths = [...new Set([...berthPaths, ...harvestPaths])].sort();
+  const { repo, base } = fixtureRepo(t, BASE, { extra: {
+    '.gitignore': '', [file]: fixture, [lib + '__tests__/other_test.py']: 'pass\n',
+    ...Object.fromEntries(paths.filter(p => p !== 'justfile').map(p => [p, 'pass\n'])),
+  } });
+  const read = (rev, name = 'gate-tree') => recipeProgramInventoryAt(repo, rev, name, { env, file });
+  const before = read(base);
+  assert.deepEqual(before.paths, paths);
+  assert.equal(before.unavailable, null);
+  assert.equal(before.digest, null);
+  assert.deepEqual(read(base, 'test-berth').paths, berthPaths.sort());
+  assert.deepEqual(read(base, 'test-harvest').paths, harvestPaths.sort());
+  const changed = commitFiles(repo, { [hook]: '# heartbeat\n', [more]: 'pass\n' }, 'hook and new suite');
+  assert.deepEqual(read(changed).paths, [...paths, more].sort());
+  assert.deepEqual(read(base).inputs, before.inputs, 'ignore later checkout additions');
+  const project = { dir, run: { kind: 'just', recipe: 'gate-tree' } };
+  const governance = siblingGovernanceChange({ root: repo, project });
+  assert.deepEqual(governance.paths.sort(), [hook, more].sort());
+  const unrelated = commitFiles(repo, { 'guide.md': 'no commands\n' }, 'docs');
+  assert.deepEqual(read(unrelated).inputs, read(changed).inputs);
+  let prior = unrelated;
+  for (const [loader, recipe, other] of [[guard, 'test-berth', 'test-harvest'],
+    [watcher, 'test-berth', 'test-harvest'], [parser, 'test-harvest', 'test-berth']]) {
+    const drift = commitFiles(repo, { [loader]: '# changed loader\n' }, loader);
+    assert.notDeepEqual(read(drift, recipe).inputs, read(prior, recipe).inputs);
+    assert.deepEqual(read(drift, other).inputs, read(prior, other).inputs);
+    assert.equal(read(drift).digest, null);
+    const delta = governanceChangeAt({ root: repo, base: prior, head: drift, env, project, spawn: spawnSync });
+    assert.deepEqual(delta.paths, [loader]);
+    prior = drift;
+  }
+  const altered = commitFiles(repo, { [file]: fixture.replace('cd ../..', 'cd ..').replace('python3 "$suite"', 'echo "$suite"') }, 'different launches');
+  assert.deepEqual(read(altered).paths, []);
+  assert.equal(read(altered).digest, null);
+});
+
+test('F3b follows tree suite package dispatch, imports, tsx and shell operands only', { skip }, t => {
+  const dir = 'genesis/orchestrator';
+  const file = dir + '/justfile';
+  const manifest = dir + '/package.json';
+  const list = dir + '/suite-reads.json';
+  const source = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
+  const recipe = 'gate-tree: test-suite-tree\n\ntest-suite-tree:\n' + source.split('test-suite-tree:\n')[1].split('\n\n')[0] + '\n';
+  const script = value => JSON.stringify({ scripts: { 'test:tree': value } });
+  const group = (runner, file) => ({ runner, files: [{ file, tree: 'checkout' }] });
+  const groups = [group('bash', '../../scripts/run.test.sh'), group('node-tsx', '../scripts/render.test.mjs'),
+    { runner: 'node', files: [{ file: 'unit.test.mjs', tree: true }, { file: 'named.test.mjs' }] }];
+  const { repo, base } = fixtureRepo(t, BASE, { extra: {
+    [file]: recipe, [manifest]: script('node suite-run.mjs tree'), [list]: JSON.stringify({ groups }),
+    [dir + '/suite-run.mjs']: '// runner\n', [dir + '/unit.test.mjs']: fixtureImport('child.mjs'),
+    [dir + '/child.mjs']: 'export default 1;\n', 'genesis/scripts/render.test.mjs': fixtureImport('render.ts'),
+    'genesis/scripts/render.ts': fixtureImport('util.js'), 'genesis/scripts/util.ts': 'export default 1;\n',
+    'scripts/run.test.sh': 'true\n',
+  } });
+  const read = rev => recipeProgramInventoryAt(repo, rev, 'gate-tree', { env, file });
+  const before = read(base);
+  assert.deepEqual(before.paths, [manifest, list, dir + '/suite-run.mjs', dir + '/unit.test.mjs',
+    dir + '/child.mjs', 'genesis/scripts/render.test.mjs', 'genesis/scripts/render.ts',
+    'genesis/scripts/util.ts', 'scripts/run.test.sh'].sort());
+  assert.equal(before.digest, null);
+  assert.equal(before.unavailable, null);
+  const invalid = commitFiles(repo, { [list]: JSON.stringify({ groups: [...groups, group('bash', '../../../escape.test.sh'),
+    group('node', '--help.test.mjs'), group('other', 'unit.test.mjs')] }) }, 'bad dispatch');
+  const partial = read(invalid);
+  assert.equal(partial.unresolved.filter(reason => reason.startsWith('unsupported tree suite operand')).length, 2);
+  assert.ok(partial.unresolved.includes('unsupported tree suite runner: "other"'));
+  assert.deepEqual(partial.paths, before.paths);
+  const changed = commitFiles(repo, { [manifest]: script('node suite-run.mjs named') }, 'change side');
+  assert.ok(!read(changed).paths.includes(list));
+  assert.equal(read(changed).digest, null);
+  const drift = commitFiles(repo, { [file]: recipe.replace('pnpm run', 'echo pnpm run') }, 'display only');
+  assert.ok(!read(drift).paths.includes(list));
 });
 
 test('X1 binds the GroovyMain script operand to the gate that runs it', { skip }, t => {
