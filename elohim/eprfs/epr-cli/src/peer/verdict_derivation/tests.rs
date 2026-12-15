@@ -182,6 +182,7 @@ fn assert_cause(event: &FlowEvent, via: &str, cause: &str) {
 fn the_real_record_verifies_as_a_channel_claim() {
     let event = fixture(TYPED);
     let got = verified(&event, VIA);
+    assert_eq!(got.corpus_verified, None);
     assert_eq!(got.produce, ORIGINAL);
     assert_eq!(got.output, OUTPUT);
     assert_eq!(got.note, NOTE);
@@ -481,6 +482,7 @@ fn corpus_binds_the_five_runs_to_the_verified_claim_and_exact_produce() {
     });
     let got = verified(&event, &via);
     assert_eq!(got.result["targets"]["flow_scope"], 2);
+    assert_eq!(got.corpus_verified, Some(1));
     assert_ne!(got.produce, ORIGINAL);
     for name in [
         "project",

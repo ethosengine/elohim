@@ -314,6 +314,7 @@ mod tests {
     fn verified(result: serde_json::Value) -> VerifiedDerivation {
         VerifiedDerivation {
             produce: PRODUCE.into(),
+            corpus_verified: None,
             output: "bafyreiepmk3ibsexkx5fwmbtw5usa2y76olpeddovcdzs742qghc4spy4y".into(),
             method: "bafyreig5h5zjdp7iy7yha6qqpw5y4v33p4mw42rmw5kmqx2b4y5nxgfham".into(),
             input: "bafyreieqm2oq3fkdejljrj2e3ksknwdy5tmjdn23dqyn7pdwcveskw6mrq".into(),

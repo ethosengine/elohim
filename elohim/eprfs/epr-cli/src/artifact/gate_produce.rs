@@ -150,6 +150,18 @@ pub(crate) fn corpus_key(value: &serde_json::Value) -> Result<DerivationKey, Str
     })
 }
 
+// The carrier admission rule compares the verdict against the build time
+// floored to UTC seconds. Historical orchestrator receipts retain full precision.
+fn observation_time(project: &str, built: &str) -> FlowResult<String> {
+    if project != CORPUS {
+        return Ok(built.into());
+    }
+    Ok(chrono::DateTime::parse_from_rfc3339(built)
+        .map_err(invalid)?
+        .with_timezone(&chrono::Utc)
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+}
+
 impl CorpusReceipt {
     fn prepare(self, root: &Path, device: &str, gate: &Build) -> FlowResult<Request> {
         let node = serde_json::json!({"stepName":gate.step_name,"verdict":self.verdict});
@@ -290,7 +302,8 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
         crate::actor::standing_here(root).ok_or_else(|| invalid("device has no standing"))?;
     let step = format!("gate:{project}");
     let attestation: BlobCid = serde_json::from_value(value["attestationId"].clone())?;
-    let gate = verified_build(root, &step, commit, closure, &attestation)?;
+    let mut gate = verified_build(root, &step, commit, closure, &attestation)?;
+    gate.built_at = observation_time(project, &gate.built_at)?;
     let request = if project == CORPUS {
         serde_json::from_slice::<CorpusReceipt>(&bytes)?.prepare(root, &standing.device, &gate)?
     } else {
@@ -477,6 +490,17 @@ mod tests {
     const COMMIT: &str = "fbac5e8a8a0f47e61abee09f35d0693c9621cc80";
     const RESULT: &str = r#"{"v":1,"commit":"fbac5e8a8a0f47e61abee09f35d0693c9621cc80","inventory":"7fcbbb7f4cdc094fcadfea871c91beeff8ed002a9124cc9fa49b87021ec79f9d","packages":"d091cb80604e294fefb8dc47c7fd0f5add71372d4df2d613568c580e05f810ea","node":"v24.18.1","bytes":"key","why":[],"full":true,"groups":[{"runner":"node","files":67,"status":0,"signal":null},{"runner":"node","files":24,"status":0,"signal":null}],"findings":[],"verdict":"pass"}
 "#;
+
+    #[test]
+    fn corpus_observation_matches_carrier_admission_precision() {
+        let built = "2026-12-15T18:20:10.454480670+01:00";
+        assert_eq!(
+            observation_time(CORPUS, built).unwrap(),
+            "2026-12-15T17:20:10Z"
+        );
+        assert_eq!(observation_time("orchestrator", built).unwrap(), built);
+        assert!(observation_time(CORPUS, "invalid").is_err());
+    }
 
     #[test]
     fn corpus_requires_all_five_positive_counts_and_both_links() {

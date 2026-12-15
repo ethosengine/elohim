@@ -1181,6 +1181,7 @@ export function computedBinding(candidate, expected) {
   // The native peer reader reconstructs the corpus key from the signed execution
   // context. Compare its method driver and closure to the local checkout independently.
   if (result.project === 'eprfs-live-corpus' || expected?.driver) {
+    if (derivation.corpusVerified !== 1) return { ok: false, why: 'native reader did not verify the corpus execution' };
     if (result.project !== 'eprfs-live-corpus' || !expected?.driver || result.driver !== expected.driver
       || !expected.closure || result.closure !== expected.closure) {
       return { ok: false, why: 'corpus driver or closure differs' };

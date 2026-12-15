@@ -1672,6 +1672,8 @@ test('corpus evidence requires the five successful targets and this checkout’s
   }
   const expected = { driver: 'a'.repeat(64), closure: 'b'.repeat(64) };
   const row = withResult({ ...expected, project: 'eprfs-live-corpus', targets });
+  assert.equal(computedBinding(row, expected).ok, false, 'a generic pre-upgrade reader cannot attest the corpus');
+  row.derivation.corpusVerified = 1;
   assert.equal(computedBinding(row, expected).ok, true);
   for (const other of [expectedPair, { ...expected, driver: 'other' }, { ...expected, closure: 'other' }]) {
     assert.equal(computedBinding(row, other).ok, false);
