@@ -994,6 +994,7 @@ struct FoldDone {
     head: ChannelHead,
     /// Whether this fold listed the whole tree because the rules changed (design §9).
     relisted: bool,
+    recheck: bool,
     /// The rules used inside this fold, which may no longer be current when it finishes.
     rules_digest: RulesDigest,
     result: Result<FoldReport, PeerError>,
@@ -2597,7 +2598,17 @@ impl Run {
             return;
         }
         let relisted = self.relist.contains(&head.device);
+        // Even an unchanged head needs one coverage check after restart if
+        // a refusal survived the append of the corresponding event.
+        let recheck = (relisted || !self.held.contains_key(&head.device))
+            && self
+                .channel
+                .table()
+                .nacks
+                .get(&head.device)
+                .is_some_and(|n| !n.refused.is_empty());
         let unchanged = !relisted
+            && !recheck
             && self
                 .channel
                 .last_folded(&head.device)
@@ -2646,6 +2657,7 @@ impl Run {
         let tree = self.tree;
         let done = self.folds_tx.clone();
         let known = self.held.get(&device).cloned();
+        let pending = recheck.then(|| self.channel.table().nacks[&device].clone());
         self.stats.tasks.fetch_add(1, Ordering::Relaxed);
         if relisted {
             self.stats.relists.fetch_add(1, Ordering::Relaxed);
@@ -2665,7 +2677,22 @@ impl Run {
                         state_dir: &state_dir,
                     },
                 };
-                fold_root_planned(
+                // The fetch deliberately skips known CIDs. Reconstruct the sender's
+                // original bytes and check today's policy instead of trusting the index.
+                let mut admitted = Vec::new();
+                let rebuilt = if let Some(nacks) = pending {
+                    let index = crate::fold::recheck_held(
+                        &store,
+                        &head.device,
+                        &nacks,
+                        &allow,
+                        &mut admitted,
+                    )?;
+                    Some(index)
+                } else {
+                    None
+                };
+                let mut report = fold_root_planned(
                     &endpoint,
                     peer,
                     target,
@@ -2674,17 +2701,29 @@ impl Run {
                     &tree,
                     FoldPlan {
                         limits: FoldLimits::default(),
-                        known: known.as_deref(),
+                        known: rebuilt.as_ref().or(known.as_deref()),
                         deadline: Some(tokio::time::Instant::now() + FOLD_DEADLINE),
                     },
                 )
-                .await
+                .await?;
+                report.store_parses += u64::from(rebuilt.is_some());
+                if report.complete && report.coverage_offset.is_some() {
+                    report
+                        .outcome
+                        .held_cids
+                        .extend(admitted.into_iter().filter(|cid| {
+                            !report.outcome.refused_cids.contains(cid)
+                                && !report.quarantined.iter().any(|q| q.cid == *cid)
+                        }));
+                }
+                Ok(report)
             };
             let result = folding.await;
             // The loop has stopped when nobody receives; nothing is left to record.
             let _ = done.send(FoldDone {
                 head,
                 relisted,
+                recheck,
                 rules_digest,
                 result,
             });
@@ -2698,6 +2737,7 @@ impl Run {
         FoldDone {
             head,
             relisted,
+            recheck,
             rules_digest,
             result,
         }: FoldDone,
@@ -2731,9 +2771,16 @@ impl Run {
                     folded_at,
                 );
                 self.reproject |= nack_changed;
-                self.reproject |= self.channel.unnack(&head.device, &report.outcome.held_cids);
-                self.held
-                    .insert(head.device.clone(), Arc::new(report.known.clone()));
+                if rules_digest == self.config.rules.digest() {
+                    self.reproject |= self.channel.unnack(&head.device, &report.outcome.held_cids);
+                }
+                if recheck && !report.complete {
+                    // Revisit prior refusals when the remaining batches are covered.
+                    self.held.remove(&head.device);
+                } else {
+                    self.held
+                        .insert(head.device.clone(), Arc::new(report.known.clone()));
+                }
                 let coverage = if report.complete {
                     Some(FoldCoverage {
                         events: u64::try_from(report.known.len()).unwrap_or(u64::MAX),

@@ -202,7 +202,7 @@ Feature: Devices share one berth — a shared resource is held once across all o
     Scenario: An agent can leave while the offer to help remains open
       When the agent on A offers to help with dev-integration
       Then B sees the offer from A and the lane remains free
-      And B can address "claude-1" on A without learning its activity
+      And B finds the note address for "claude-1" on A with activity unknown and no task, tool, process ID or file paths
       When "claude-1" leaves the berth on A
       Then B loses that contact and still sees the offer from A
 

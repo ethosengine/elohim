@@ -1190,7 +1190,7 @@ function contactsOnA(f: Fixture) {
 }
 
 Then(
-  'B can address {string} on A without learning its activity',
+  'B finds the note address for {string} on A with activity unknown and no task, tool, process ID or file paths',
   { timeout: 120_000 },
   async function (session: string) {
     const f = state(this);
@@ -1218,6 +1218,14 @@ Then(
     const f = state(this);
     const cid = offers.get(this);
     assert.ok(cid);
-    await waitFor('A leaves', 90_000, () => contactsOnA(f).length === 0 && receivesOffer(f, cid));
+    await waitFor('A leaves', 90_000, () => {
+      const view = eprJson(f.devices.B, ['flow', 'presence', '--brief', '--json']);
+      const rows = view.rows as Record<string, unknown>[];
+      return (
+        (view.issues as string[]).length === 0 &&
+        !rows.some(r => r.device === f.devices.A.did && r.relation === 'moored') &&
+        rows.some(r => r.relation === 'intends' && r.evidence === cid && r.currentView === true)
+      );
+    });
   }
 );

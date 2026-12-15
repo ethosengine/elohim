@@ -93,3 +93,5 @@ DELTA 2026-12-15 (no status change) — The agentic-shift gate passed. Focused R
 DELTA 2026-12-15 (status unchanged) — The two-daemon work-presence scenarios kept the landing lane free during offer exchange and allowed overlapping station claims. Signed readiness and freeze still require a three-device rollout.
 
 DELTA 2026-12-15 (status unchanged) — A populated sibling cache reproduced path disclosure through status --json --no-peer. All 20 StatusJson tests passed after the local-only read stopped before the sibling scan. Shem upgraded to the 7cbdca29 EPR build and both peers acknowledged its mature head. No lane transition.
+
+DELTA 2026-12-15 (status unchanged) — ThinkPad matched 13 Shem and 51 Ethosengine historical refusals to locally held sender CIDs, then reproduced the stale refusal and reported 26 daemon tests passing after a policy-aware recheck. The revised two-daemon leave scenario passed all 9 steps on Shem. Live reverse verification remains open.

@@ -840,10 +840,50 @@ pub fn folded_from<S>(store: &S, device: &str) -> Result<HashSet<Cid>, PeerError
 where
     S: FlowStore + ?Sized,
 {
+    scan_folded(store, device, |_, _| {})
+}
+
+/// Rebuild the sender index once on restart or relist. Only the original
+/// event under the current allow-list can retire a prior refusal.
+pub(crate) fn recheck_held(
+    store: &SidecarFlowStore,
+    device: &str,
+    nacks: &crate::NackState,
+    allow: &CrossingAllowList,
+    admitted: &mut Vec<Cid>,
+) -> Result<HashSet<Cid>, PeerError> {
+    let pending: HashSet<Cid> = nacks
+        .refused
+        .difference(&nacks.quarantined)
+        .filter_map(|id| id.parse().ok())
+        .collect();
+    let mut count = 0;
+    let index = scan_folded(store, device, |cid, event| {
+        count += 1;
+        if pending.contains(&cid) && allow.admits(event) {
+            admitted.push(cid);
+        }
+    })?;
+    // A duplicate original cannot certify coverage. The index counts distinct
+    // CIDs while the coverage reader counts rows.
+    if count != index.len() {
+        admitted.clear();
+    }
+    Ok(index)
+}
+
+fn scan_folded<S: FlowStore + ?Sized>(
+    store: &S,
+    device: &str,
+    mut inspect: impl FnMut(Cid, &FlowEvent),
+) -> Result<HashSet<Cid>, PeerError> {
     let mut known = HashSet::new();
     for (_, event) in store.events().map_err(PeerError::FlowStore)? {
         if via_device(&event) == Some(device) {
-            known.insert(atom_cid(&without_via(event)).map_err(PeerError::FlowStore)?);
+            let original = without_via(event);
+            let cid = atom_cid(&original).map_err(PeerError::FlowStore)?;
+            inspect(cid, &original);
+            known.insert(cid);
         }
     }
     Ok(known)

@@ -955,6 +955,78 @@ async fn healthy_exchange_never_recovers_and_writes_status_at_most_once_per_sile
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn restart_rechecks_only_the_authors_held_and_now_admissible_refusals() {
+    let mut s = skewed();
+    let (daemon_a, daemon_b, verdict) = refused_under_narrow_rules(&mut s).await;
+    let mut cfg = load_key_again(&s);
+    cfg.rules =
+        Rules::from_policy_file(s.policy_a.path(), &eprfs_peer::ShapeRegistry::none()).unwrap();
+    daemon_a.shutdown().await;
+
+    // Reproduce a legacy refusal surviving the append of the same sender's event.
+    // The first fold after restart skips fetching known CIDs, even on a full listing.
+    let did = &s.b.did;
+    let mut held = event_with("gate-verdict@1", "verdict", Vec::new());
+    held.classified_as.push(format!("via:{did}"));
+    s.side_a.checkout.append(held);
+    let mut table = s.side_a.table();
+    let nack = table.nacks.get_mut(did).unwrap();
+    // Also cover a restart on unchanged rules where the held event is already allowed.
+    let mut allowed = berth_event("claim", "cargo", "prior", "1.0");
+    let allowed_cid = elohim_epr_rea::atom_cid(&allowed).unwrap().to_string();
+    allowed.classified_as.push(format!("via:{did}"));
+    s.side_a.checkout.append(allowed);
+    nack.refused.insert(allowed_cid.clone());
+    let elsewhere = berth_event("claim", "cargo", "other", "1.0");
+    let other_cid = elohim_epr_rea::atom_cid(&elsewhere).unwrap().to_string();
+    s.side_a.checkout.append(elsewhere);
+    nack.refused.insert(other_cid.clone());
+    nack.refused.insert("unknown".into());
+    nack.quarantined.insert("quarantine".into());
+    table.save(s.side_a.state.path()).unwrap();
+
+    let daemon_a = PeerDaemon::start(cfg).await.expect("A restarts");
+    s.side_b
+        .checkout
+        .append(berth_event("claim", "dev-integration", "sb", "2.0"));
+    eventually("A folds a new event under narrow rules", || {
+        folded_via(&s.side_a, did).len() == 3
+            && !s.side_a.table().nacks[did].refused.contains(&allowed_cid)
+    })
+    .await;
+    assert!(s.side_a.table().nacks[did]
+        .refused
+        .contains(&verdict.to_string()));
+    write_atomically(
+        s.policy_a.path(),
+        &serde_json::to_vec(&broad_policy()).unwrap(),
+    );
+    eventually("A loads the broader policy", || {
+        s.side_a.table().rules.as_ref().map(|r| &r.digest)
+            != table.rules.as_ref().map(|r| &r.digest)
+    })
+    .await;
+    s.side_b
+        .checkout
+        .append(berth_event("release", "dev-integration", "sb", "3.0"));
+    eventually(
+        "A removes the exact held verdict from its refusal set",
+        || {
+            !s.side_a.table().nacks[did]
+                .refused
+                .contains(&verdict.to_string())
+        },
+    )
+    .await;
+    let after = &s.side_a.table().nacks[did];
+    assert!(after.refused.contains(&other_cid));
+    assert!(after.refused.contains("unknown"));
+    assert!(after.quarantined.contains("quarantine"));
+    daemon_a.shutdown().await;
+    daemon_b.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_policy_edit_reloads_the_rules_and_a_comment_only_edit_does_not_flap() {
     let a = device("DeviceA", 1);
     let key_dir = tempfile::tempdir().expect("key dir");

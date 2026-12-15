@@ -214,6 +214,13 @@ A contact means there is an address for a note. It says nothing about who is at 
    and multiple sessions. Check startup time on a populated device before activation.
    The disappearance of a contact leaves every work record and every permission intact.
 
+A peer may have admitted a previously refused event without dropping its refusal.
+After restart or a rules change, check the original event CID reconstructed from that
+sender's local copy against today's crossing rules. Retire the matching refusal only
+after a complete fold under those same rules. Keep unknown, still-refused, duplicate
+and quarantined evidence unresolved. Never clear a device by matching aggregate counts.
+This repair changes no claim, grant, role or lease rule.
+
 For richer passing activity, the next step is the October direct session with explicit
 admission and disclosure. Measure direct delivery before electing hosts. Under load choose
 only enough independently admitted hosts with available envelope quota to meet the measured
