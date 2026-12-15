@@ -657,3 +657,78 @@ pub(super) fn print(value: &Value) {
         }
     }
 }
+
+/// FB-4a reads the same stock and precedence as triage. An undrained note is
+/// projected in memory only. Its eventual retained occurrence has the same run.
+#[cfg(feature = "peer")]
+pub(super) fn summaries(
+    entries: &[Entry],
+    release_id: &str,
+    head: &str,
+    landed: &str,
+) -> Result<Vec<super::summary::Summary>> {
+    use super::summary::{declaration, Summary};
+    use std::collections::BTreeSet;
+    let view = ProducerView {
+        producer: "brit".into(),
+        declaration: Value::Null,
+        head: head.into(),
+        landed_at: landed.into(),
+        known_releases: BTreeMap::from([(release_id.to_string(), head.to_string())]),
+    };
+    let mut groups = BTreeMap::<&str, Vec<_>>::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let Feedback::Occurrence(o) = &entry.record else {
+            continue;
+        };
+        if o.source.producer == "brit"
+            && emitter(o) == Some(release_id)
+            && declaration(&o.subject).is_some()
+            && met(o.outcome) != Met::NotObserved
+        {
+            groups
+                .entry(&o.subject)
+                .or_default()
+                .push((index as u64 + 1, entry, o));
+        }
+    }
+    let mut out = vec![];
+    for (claim, rows) in groups {
+        let mut runs = BTreeSet::new();
+        let mut days = BTreeSet::new();
+        for (_, _, o) in &rows {
+            if met(o.outcome) == Met::NotPassed {
+                runs.insert(&o.source.run);
+                days.insert(time(&o.observed_at)?.to_utc().date_naive());
+            }
+        }
+        let (Some(first), Some(last)) = (days.first(), days.last()) else {
+            continue;
+        };
+        let d = declaration(claim).ok_or("missing declaration")?;
+        let decl = Declaration {
+            value: json!({"claims":[{"id":claim,"supersedes":[]}],"cures":[]}),
+            source: "recorder".into(),
+            refusal: None,
+        };
+        let stock = stock(entries, &rows, release_id, Some(&decl), Some(&view))?;
+        let facts = judge::facts(&stock);
+        if let Some(state) = judge::summary_state(judge::read(&facts), &facts) {
+            out.push(Summary {
+                claim: claim.to_owned(),
+                emitter: release_id.to_owned(),
+                state: state.into(),
+                polarity: d.0.into(),
+                severity: d.1.into(),
+                class: "real".into(),
+                sessions: runs.len() as u64,
+                // FB-5 owns retirement. Never invent a dropped count.
+                dropped: None,
+                bytes: None,
+                first_day: *first,
+                last_day: *last,
+            });
+        }
+    }
+    Ok(out)
+}

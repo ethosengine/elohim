@@ -117,7 +117,7 @@ State: not built. The measure plane, bounds and the session headline exist; no m
 
 - [ ] **FB-4a — a summary of a term is carried between the steward's own devices** (serves private-feedback-loop)
 
-State: not built; waits on the steward's word (lifecycle spec section 16, decision 2). The channel's list today says no other measure crosses.
+On 2026-12-15 Matthew asked for unattended feedback exchange among his devices. The first FB-4a implementation carries EPR recorder-gap summaries for the verified current Brit release. Two isolated daemons passed the round trip in the CLI peer test `unattended_feedback_round_trip`. See the [next Brit sprint](../sprints/2026-11-27-feedback-contract/next-brit-sprint.md) for the household rollout and the remaining producer declaration work. Brit 0.3.20's own claims stay device-only. FB-4b remains separate.
 
 - [ ] **FB-4b — a steward of a producer may ask who feels a term, and a household answers only what it chose to** (serves pain-is-answered)
 

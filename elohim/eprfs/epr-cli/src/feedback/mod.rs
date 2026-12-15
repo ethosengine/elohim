@@ -11,6 +11,8 @@ mod readings;
 mod repair;
 mod response;
 pub(crate) mod spool;
+#[cfg(all(feature = "peer", feature = "feedback-readings"))]
+pub(crate) mod summary;
 
 use cid::Cid;
 use elohim_epr_rea::{

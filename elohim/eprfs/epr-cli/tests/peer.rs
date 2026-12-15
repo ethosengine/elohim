@@ -3253,15 +3253,25 @@ fn the_station_record_measure_is_shaped_and_never_listed_under_crosses() {
         })
     );
     let allow = checked_in_allow_list();
-    assert!(allow.missing_shapes().is_empty());
+    assert_eq!(
+        allow.shape_enabled("feedback-claim@1"),
+        cfg!(feature = "feedback-readings")
+    );
+    assert!(!allow
+        .missing_shapes()
+        .iter()
+        .any(|(name, _)| name == "station-record@1"));
     let none = CrossingAllowList::from_policy_file(&path, &eprfs_peer::ShapeRegistry::none())
         .expect("policy");
     assert_eq!(
         none.missing_shapes(),
-        vec![(
-            "station-record@1".to_string(),
-            "station-record@1".to_string()
-        )]
+        vec![
+            ("feedback-claim@1".into(), "feedback-claim@1".into()),
+            (
+                "station-record@1".to_string(),
+                "station-record@1".to_string()
+            )
+        ]
     );
 }
 
@@ -3803,4 +3813,209 @@ fn lane_freeze_survives_restart_and_never_activates_on_legacy_or_tampered_eviden
     ])
     .status
     .success());
+}
+
+/// FB-4a: exercise real unattended daemons, including the release check and
+/// projection of spool notes. The sender and receiver own separate state homes.
+#[cfg(feature = "feedback-readings")]
+#[test]
+fn unattended_feedback_round_trip() {
+    use elohim_device_runtime::bin_store::{Registry, Store};
+    use serde_json::json;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    let (keys, a, b) = household();
+    let root = keys.path();
+    let policy = root.join("channel.json");
+    fs::write(&policy,json!({"berth":{"channel":{"freshness_s":90,"feedbackStewards":[HANDLE],"shaped":{"feedback-claim@1":{"shape":"feedback-claim@1","kinds":["open","reopened","retired","cured"]}}}}}).to_string()).unwrap();
+    let registry = root.join("tools.json");
+    fs::write(
+        &registry,
+        json!({"version":1,"tools":{"brit":{"bins":["brit"]},"epr":{"bins":["epr"]}}}).to_string(),
+    )
+    .unwrap();
+    let brit = root.join("brit-store");
+    let store = Store::new(&brit, "brit", &Registry::load(&registry).unwrap()).unwrap();
+    fs::create_dir_all(&brit).unwrap();
+    fs::write(brit.join("brit"), b"fixture").unwrap();
+    fs::set_permissions(brit.join("brit"), fs::Permissions::from_mode(0o755)).unwrap();
+    let cid = store.release_cid_of(&brit).unwrap();
+    let release = brit.join(&cid);
+    fs::create_dir_all(&release).unwrap();
+    fs::rename(brit.join("brit"), release.join("brit")).unwrap();
+    let at = "2026-12-01T00:00:00Z";
+    fs::write(release.join("record.json"),json!({"cid":cid,"rcid":cid,"tool":"brit","bins":{"brit":cid},"version":"brit 0.3.20","sourceCommit":"a".repeat(40),"treeClean":true,"ingestedAt":at,"landedAt":at,"ring":"landed"}).to_string()).unwrap();
+    fs::write(brit.join("current.json"), json!({"cid":cid}).to_string()).unwrap();
+    assert!(store.verified(&cid));
+    let spool = a.config.path().join("brit/feedback-spool");
+    fs::create_dir_all(&spool).unwrap();
+    for n in 0..4 {
+        let emitter = if n == 3 {
+            "unrecorded:1".into()
+        } else {
+            format!("release:{cid}")
+        };
+        fs::write(spool.join(format!("{n}.json")),json!({"v":1,"at":"2026-12-10T01:23:45Z","session":format!("{:064x}",n.min(1)),"cause":"refused","claim":"epr/recorder-unavailable:refused","emitter":emitter,"stderr":"PRIVATE TEXT"}).to_string()).unwrap();
+    }
+    let command = |device: &Device| {
+        let mut cmd = device.command();
+        cmd.current_dir(device.checkout.path())
+            .env("BRIT_STORE", &brit)
+            .env("EPR_PEER_RELAYS", "off")
+            .env("EPR_BIN_TOOLS", &registry)
+            .env("XDG_STATE_HOME", device.config.path());
+        cmd
+    };
+    for device in [&a, &b] {
+        // gate-reads: .epr-meta/feedback-policy.json .epr-meta/feedback-capacity.json .claude/epr-meta/policies.yaml
+        for rel in [
+            ".epr-meta/feedback-policy.json",
+            ".epr-meta/feedback-capacity.json",
+            ".claude/epr-meta/policies.yaml",
+        ] {
+            let target = device.checkout.path().join(rel);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::copy(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../..")
+                    .join(rel),
+                target,
+            )
+            .unwrap();
+        }
+        let out = command(device)
+            .args(["feedback", "migrate", "--legacy-writers-quiesced"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let device_only = command(&a)
+        .env("EPR_FEEDBACK_CLAIM", "brit/command:status")
+        .env("EPR_FEEDBACK_EMITTER", format!("release:{cid}"))
+        .env("ELOHIM_SESSION_ID", "private-session")
+        .args([
+            "feedback",
+            "capture",
+            "--producer",
+            "brit",
+            "--operation",
+            "status",
+            "--outcome",
+            "failed",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        device_only.status.success(),
+        "{}",
+        String::from_utf8_lossy(&device_only.stderr)
+    );
+    let launch = |device: &Device, port: u16, peer: &Device, other: u16| {
+        command(device)
+            .args([
+                "peer",
+                "serve",
+                "--root",
+                device.root(),
+                "--listen",
+                &format!("127.0.0.1:{port}"),
+                "--policy",
+                policy.to_str().unwrap(),
+                "--peer",
+                &format!("{}@127.0.0.1:{other}", peer.node_id()),
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let ap = free_port();
+    let bp = std::iter::repeat_with(free_port)
+        .find(|p| *p != ap)
+        .unwrap();
+    // The same sender without the steward opt-in must leave no local envelope.
+    let enabled = fs::read(&policy).unwrap();
+    let mut disabled: serde_json::Value = serde_json::from_slice(&enabled).unwrap();
+    disabled["berth"]["channel"]["feedbackStewards"] = json!([]);
+    fs::write(&policy, disabled.to_string()).unwrap();
+    let mut denied = launch(&a, ap, &b, bp);
+    std::thread::sleep(Duration::from_secs(1));
+    signal_and_wait(&mut denied, libc::SIGTERM);
+    let count = |device: &Device| {
+        SidecarFlowStore::open(device.checkout.path())
+            .unwrap()
+            .events()
+            .unwrap()
+            .into_iter()
+            .filter(|(_, e)| {
+                e.classified_as
+                    .first()
+                    .is_some_and(|tag| tag == "feedback:summary")
+            })
+            .count()
+    };
+    assert_eq!(count(&a), 0);
+    fs::write(&policy, enabled).unwrap();
+    let mut sender = launch(&a, ap, &b, bp);
+    let mut receiver = launch(&b, bp, &a, ap);
+    let mut report = json!(null);
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_millis(500));
+        let out = command(&b)
+            .args(["peer", "feedback", "--json"])
+            .output()
+            .unwrap();
+        if out.status.success() {
+            report = serde_json::from_slice(&out.stdout).unwrap();
+            if report["lastReportedOpen"][0]["sessions"] == 2 {
+                break;
+            }
+        }
+    }
+    signal_and_wait(&mut sender, libc::SIGTERM);
+    signal_and_wait(&mut receiver, libc::SIGTERM);
+    assert_eq!(
+        report["lastReportedOpen"],
+        json!([{"claim":"epr/recorder-unavailable:refused","devices":1,"sessions":2}]),
+        "{report}"
+    );
+    let mut restart = launch(&a, ap, &b, bp);
+    std::thread::sleep(Duration::from_secs(1));
+    signal_and_wait(&mut restart, libc::SIGTERM);
+    assert_eq!(count(&a), 1);
+    assert_eq!(count(&b), 1);
+    let retained = command(&b)
+        .args(["feedback", "list", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&retained.stdout).unwrap()["experiences"],
+        json!([])
+    );
+    assert_eq!(report["local"], json!([]));
+    assert_eq!(fs::read_dir(spool).unwrap().count(), 4);
+    let rows = SidecarFlowStore::open(b.checkout.path())
+        .unwrap()
+        .events()
+        .unwrap();
+    let wire = serde_json::to_string(
+        &rows
+            .iter()
+            .filter(|(_, e)| {
+                e.classified_as
+                    .first()
+                    .is_some_and(|s| s == "feedback:summary")
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    assert!(
+        wire.contains("feedback:summary")
+            && !wire.contains("PRIVATE")
+            && !wire.contains("matthew")
+            && !wire.contains(&"0".repeat(60))
+    );
 }
