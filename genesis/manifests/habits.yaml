@@ -1770,10 +1770,10 @@ habits:
       - "cargo test -p elohim-epr-cli --test feedback (owning eprfs gate/pool environment)"
       - "cargo test -p elohim-epr-cli --test feedback_store_lives (owning eprfs gate/pool environment)"
     evidence: >
-      DELTA 2026-12-15 (capture recovery, status unchanged) — ThinkPad drained 256 gap notes and 15 delayed results with zero skips and zero on repeat. All 1,720 earlier observations survived. Three @feedback-recovery scenarios passed. Sibling recovery remains unverified.
-    evidence-fingerprint: sha256:c0320fa2736be2db
-    evidence-bytes: 32073
-    evidence-entries: 27
+      DELTA 2026-12-15 (Brit reliability candidates, status unchanged) — Three recovery scenarios passed. A mixed queue retained its foreign and unreadable entries after local drain and replay. Brit 3b1d9b369b separated two missing commands with zero gaps in an isolated checkout and matched Git on the combined merge listing. Installed and candidate pairs passed fixture qualification. Live two-device acceptance remains open.
+    evidence-fingerprint: sha256:e61922301fa67f76
+    evidence-bytes: 32498
+    evidence-entries: 28
     guard: >
       An aggregate count is not a set of individually witnessed occurrences. A proposal,
       validation attestation, available release and experienced recovery are distinct acts.

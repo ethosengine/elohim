@@ -204,6 +204,7 @@ pub(crate) fn status_at(
         packs_check(root),
         layout_check(device_layout),
         Check::new("device capacity", State::Ok, capacity.line(), None).with_capacity(capacity),
+        deferred_check(root, &|name| std::env::var_os(name)),
         feedback_recorder_check(&feedback_recorder_fact(root, &|name: &str| {
             std::env::var_os(name)
         })),
@@ -937,6 +938,46 @@ fn gate_toolchain(root: &Path) -> Option<String> {
                 .as_str()
                 .map(str::to_owned)
         })
+}
+
+fn deferred_check(root: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Check {
+    let name = "deferred feedback";
+    let owner = root
+        .ancestors()
+        .find(|p| p.join(".epr-meta/feedback-policy.json").is_file())
+        .unwrap_or(root);
+    let Some(dir) = crate::feedback::spool::dir(env) else {
+        return Check::new(name, State::Unknown, "no state directory", None);
+    };
+    let Ok(scan) = crate::feedback::deferred::scan(owner, &dir.with_file_name("feedback-deferred"))
+    else {
+        return Check::new(name, State::Unknown, "cannot read deferred queue", None);
+    };
+    let local = scan.pending();
+    let state = if scan.skipped > 0 || scan.bounded {
+        State::Unknown
+    } else if local > 0 || scan.foreign > 0 {
+        State::Degraded
+    } else {
+        State::Ok
+    };
+    let mut detail = format!(
+        "{local} local, {} foreign, {} unreadable",
+        scan.foreign, scan.skipped
+    );
+    if scan.bounded {
+        detail.push_str(" (partial scan)");
+    }
+    if scan.foreign > 0 {
+        detail.push_str(" — recover foreign results in their original checkout");
+    }
+    let cure = (local > 0).then(|| {
+        shell_word(owner).map_or_else(
+            || "run epr feedback drain-deferred --dry-run --json from the repository root".into(),
+            |word| format!("epr feedback drain-deferred --root {word} --dry-run --json"),
+        )
+    });
+    Check::new(name, state, detail, cure)
 }
 
 const FEEDBACK_RECORDER_CHECK: &str = "feedback recorder";
@@ -4030,6 +4071,39 @@ mod tests {
             unreadable.cure.as_deref(),
             Some("check the directory's permissions")
         );
+    }
+
+    #[test]
+    fn deferred_health_reads_mixed_queue_without_consuming_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let env = |key: &str| (key == "XDG_STATE_HOME").then(|| root.as_os_str().to_owned());
+        let queue = root.join("brit/feedback-deferred");
+        fs::create_dir_all(&queue).unwrap();
+        let read = || deferred_check(root, &env);
+        assert_eq!(read().state, State::Ok);
+        let write = |n, owner: &Path| {
+            let path = queue.join(format!("{n:032x}.json"));
+            let row = serde_json::json!({"v":1,"at":"2026-12-06T22:03:43Z","producer":"brit","operation":"build",
+                "outcome":"refused","elapsed_ms":17,"invocation":"private-probe-587","root":owner,
+                "claim":"brit/command:build","emitter":"unrecorded:0.3.20+exe.abcdef012345"});
+            fs::write(&path, row.to_string()).unwrap();
+            path
+        };
+        let local = write(1, root);
+        assert_eq!(read().state, State::Degraded);
+        assert!(read().cure.unwrap().contains("--dry-run"));
+        let foreign = write(2, &queue);
+        fs::write(queue.join("broken.json"), "invalid").unwrap();
+        let mixed = read();
+        assert_eq!(mixed.state, State::Unknown);
+        assert!(mixed.detail.contains("1 local, 1 foreign, 1 unreadable"));
+        assert!(local.exists() && foreign.exists());
+        fs::remove_file(local).unwrap();
+        let after = read();
+        assert_eq!(after.state, State::Unknown);
+        assert!(after.detail.contains("0 local, 1 foreign, 1 unreadable"));
+        assert!(after.cure.is_none());
     }
 
     #[test]

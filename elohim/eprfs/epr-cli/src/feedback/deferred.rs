@@ -75,23 +75,27 @@ impl Pending {
     }
 }
 
-pub(super) fn drain(store: &FeedbackStore, root: &Path, dry: bool) -> Result<Value> {
-    let root = root.canonicalize()?;
-    let dir = spool::dir(&|k| std::env::var_os(k))
-        .ok_or("no deferred directory")?
-        .with_file_name("feedback-deferred");
-    let mut known = BTreeMap::new();
-    for entry in store.read()? {
-        if let Feedback::Occurrence(o) = entry.record {
-            if o.source.producer == "brit" {
-                known.insert((o.source.run.clone(), o.source.item.clone()), o);
-            }
-        }
+type Item = (Occurrence, PathBuf, Vec<u8>, (u64, u64));
+
+pub(crate) struct Scan {
+    batch: Vec<Item>,
+    pub(crate) skipped: usize,
+    pub(crate) foreign: usize,
+    pub(crate) bounded: bool,
+}
+
+impl Scan {
+    pub(crate) fn pending(&self) -> usize {
+        self.batch.len()
     }
-    let (mut skipped, mut foreign, mut drained, mut duplicate, mut eligible) = (0, 0, 0, 0, 0);
+}
+
+pub(crate) fn scan(root: &Path, dir: &Path) -> Result<Scan> {
+    let root = root.canonicalize()?;
+    let (mut skipped, mut foreign) = (0, 0);
     let mut bounded = false;
     let mut batch = Vec::new();
-    let entries = match fs::read_dir(&dir) {
+    let entries = match fs::read_dir(dir) {
         Ok(entries) => Some(entries),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
@@ -135,6 +139,33 @@ pub(super) fn drain(store: &FeedbackStore, root: &Path, dry: bool) -> Result<Val
         }
         batch.push((o, path, bytes, id));
     }
+    Ok(Scan {
+        batch,
+        skipped,
+        foreign,
+        bounded,
+    })
+}
+
+pub(super) fn drain(store: &FeedbackStore, root: &Path, dry: bool) -> Result<Value> {
+    let dir = spool::dir(&|k| std::env::var_os(k))
+        .ok_or("no deferred directory")?
+        .with_file_name("feedback-deferred");
+    let mut known = BTreeMap::new();
+    for entry in store.read()? {
+        if let Feedback::Occurrence(o) = entry.record {
+            if o.source.producer == "brit" {
+                known.insert((o.source.run.clone(), o.source.item.clone()), o);
+            }
+        }
+    }
+    let Scan {
+        mut batch,
+        mut skipped,
+        foreign,
+        bounded,
+    } = scan(root, &dir)?;
+    let (mut drained, mut duplicate, mut eligible) = (0, 0, 0);
     batch.sort_by(|a, b| (&a.0.observed_at, &a.1).cmp(&(&b.0.observed_at, &b.1)));
     for (o, path, bytes, id) in batch {
         let key = (o.source.run.clone(), o.source.item.clone());

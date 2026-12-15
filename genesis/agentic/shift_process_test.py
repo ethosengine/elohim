@@ -23,6 +23,18 @@ import shift_supervisor as supervisor
 
 
 class ProcessRecovery(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Diagnose host restrictions before dispatch timeouts obscure their cause.
+        # The real process tests below still run and decide the verdict.
+        probe = subprocess.run(supervisor.contained(['true']), capture_output=True,
+                               text=True, timeout=10, check=False)
+        if probe.returncode:
+            print(f'Agent containment probe failed ({probe.returncode}): {probe.stderr.strip()}\n'
+                  'Check user namespace mapping and PID/mount namespace support. '
+                  'Run the unchanged gate on a host that permits this containment.',
+                  file=sys.stderr)
+
     def setUp(self):
         self.fixture = shift_test.ContractFixture()
         self.fixture.setUp()

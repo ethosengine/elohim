@@ -3,7 +3,7 @@
 
 mod capacity;
 mod claim;
-mod deferred;
+pub(crate) mod deferred;
 mod genesis;
 pub mod judge;
 mod qualify;

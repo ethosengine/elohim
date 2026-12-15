@@ -3925,7 +3925,7 @@ fn unattended_feedback_round_trip() {
         String::from_utf8_lossy(&device_only.stderr)
     );
     let launch = |device: &Device, port: u16, peer: &Device, other: u16| {
-        command(device)
+        let mut child = command(device)
             .args([
                 "peer",
                 "serve",
@@ -3940,7 +3940,13 @@ fn unattended_feedback_round_trip() {
             ])
             .stdout(Stdio::piped())
             .spawn()
-            .unwrap()
+            .unwrap();
+        let line = wait_for_serving(&mut child);
+        assert!(
+            line.starts_with(elohim_epr_cli::peer::SERVING_LINE),
+            "{line:?}"
+        );
+        child
     };
     let ap = free_port();
     let bp = std::iter::repeat_with(free_port)
@@ -3952,8 +3958,10 @@ fn unattended_feedback_round_trip() {
     disabled["berth"]["channel"]["feedbackStewards"] = json!([]);
     fs::write(&policy, disabled.to_string()).unwrap();
     let mut denied = launch(&a, ap, &b, bp);
+    let mut fresh = launch(&b, bp, &a, ap);
     std::thread::sleep(Duration::from_secs(1));
     signal_and_wait(&mut denied, libc::SIGTERM);
+    signal_and_wait(&mut fresh, libc::SIGTERM);
     let count = |device: &Device| {
         SidecarFlowStore::open(device.checkout.path())
             .unwrap()
@@ -3968,6 +3976,16 @@ fn unattended_feedback_round_trip() {
             .count()
     };
     assert_eq!(count(&a), 0);
+    assert_eq!(count(&b), 0);
+    let empty = command(&b)
+        .args(["feedback", "list", "--json"])
+        .output()
+        .unwrap();
+    assert!(empty.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&empty.stdout).unwrap()["experiences"],
+        json!([])
+    );
     fs::write(&policy, enabled).unwrap();
     let mut sender = launch(&a, ap, &b, bp);
     let mut receiver = launch(&b, bp, &a, ap);
@@ -3993,8 +4011,19 @@ fn unattended_feedback_round_trip() {
         "{report}"
     );
     let mut restart = launch(&a, ap, &b, bp);
+    let mut reconnect = launch(&b, bp, &a, ap);
     std::thread::sleep(Duration::from_secs(1));
     signal_and_wait(&mut restart, libc::SIGTERM);
+    signal_and_wait(&mut reconnect, libc::SIGTERM);
+    let repeated = command(&b)
+        .args(["peer", "feedback", "--json"])
+        .output()
+        .unwrap();
+    assert!(repeated.status.success());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&repeated.stdout).unwrap()["lastReportedOpen"],
+        report["lastReportedOpen"]
+    );
     assert_eq!(count(&a), 1);
     assert_eq!(count(&b), 1);
     let retained = command(&b)
