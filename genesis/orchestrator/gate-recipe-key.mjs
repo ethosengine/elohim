@@ -1355,6 +1355,11 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
           unresolved.add('unreviewed program lookups: ' + path);
         }
         if (path === JENKINS_LINT) paths.add(CPS_HOOK);
+        // GroovyShell parses production methods extracted from this file.
+        // Track the whole source even if the method list changes.
+        if (path === 'genesis/orchestrator/baseline-recovery-test.groovy') {
+          paths.add('genesis/orchestrator/Jenkinsfile');
+        }
         if (path === NAMED_SUITE.list && closure.programs.bindings.includes(NAMED_SUITE.path)) {
           namedSuitePrograms(text, paths, unresolved);
         } else if (packages.has(path)) {

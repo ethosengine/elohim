@@ -894,6 +894,8 @@ test('X1 binds the GroovyMain script operand to the gate that runs it', { skip }
   const dir = 'genesis/orchestrator';
   const file = `${dir}/justfile`;
   const script = `${dir}/baseline-recovery-test.groovy`;
+  const pipeline = dir + '/Jenkinsfile';
+  const source = path => readFileSync(join(import.meta.dirname, '../..', path), 'utf8');
   const classpath = "'node_modules/npm-groovy-lint/lib/java/groovy/lib/*'";
   const launch = `java -cp ${classpath} groovy.ui.GroovyMain`;
   const operand = '{{justfile_directory()}}/baseline-recovery-test.groovy';
@@ -914,17 +916,26 @@ test('X1 binds the GroovyMain script operand to the gate that runs it', { skip }
     ...Object.entries(controls).map(([name, cmd]) => `${name}:\n    ${cmd}`),
   ].join('\n\n') + '\n';
   const { repo, base } = fixtureRepo(t, BASE, { extra: {
-    [file]: justfile, [script]: 'println 1\n', [`${dir}/argument.groovy`]: 'println 2\n',
+    [file]: justfile, [script]: source(script), [pipeline]: source(pipeline), [`${dir}/argument.groovy`]: 'println 2\n',
   } });
   const opts = { env, file };
   const before = recipeProgramInventoryAt(repo, base, 'gate-tree', opts);
-  assert.deepEqual(before.paths, [script]);
-  assert.deepEqual(before.inputs, [[script, '100644', git(repo, ['rev-parse', `${base}:${script}`])]]);
+  assert.deepEqual(before.paths, [pipeline, script]);
+  assert.deepEqual(before.inputs, [pipeline, script].map(path =>
+    [path, '100644', git(repo, ['rev-parse', `${base}:${path}`])]));
   assert.equal(before.digest, null, 'classpath and script internals are unexamined');
   assert.ok(before.unresolved.some(reason => reason.startsWith('test-baseline-recovery:')));
+  const governance = recipe => siblingGovernanceChange({ root: repo, project: { dir, run: { kind: 'just', recipe } } });
+  const drift = source(pipeline).replace(/^(?:boolean|def) commitPresent\(.*$/m, '$& return false');
+  assert.notEqual(drift, source(pipeline));
+  const edited = commitFiles(repo, { [pipeline]: drift }, 'change an executed Jenkinsfile method');
+  const after = recipeProgramInventoryAt(repo, edited, 'gate-tree', opts);
+  assert.notDeepEqual(after.inputs, before.inputs);
+  assert.equal(after.digest, null);
+  assert.deepEqual(governance('gate-tree').paths, [pipeline]);
+  git(repo, ['switch', '-q', '--detach', base]);
   const changed = commitFiles(repo, { [script]: 'println 3\n' }, 'change only the Groovy script');
   assert.notDeepEqual(recipeProgramInventoryAt(repo, changed, 'gate-tree', opts).inputs, before.inputs);
-  const governance = recipe => siblingGovernanceChange({ root: repo, project: { dir, run: { kind: 'just', recipe } } });
   assert.deepEqual(governance('gate-tree').paths, [script]);
   for (const name of Object.keys(controls)) {
     const inventory = recipeProgramInventoryAt(repo, changed, name, opts);
