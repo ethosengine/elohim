@@ -2843,10 +2843,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-15 (F4-ask-unattended). At d16074aa the watcher suite passed 408 tests and skipped one. All three real-intent shape tests passed with EPR_BIN supplied separately. The folded sibling view was readable with no miss at 18:19 UTC. Independent technical review passed for the signed corpus changes. Live Produce, sibling use and steward acceptance remain open.
-    evidence-fingerprint: sha256:3657f51a25c67e66
-    evidence-bytes: 120819
-    evidence-entries: 140
+      DELTA 2026-12-15 (F2, K6/K7). On clean f664a1bfb the fetch refused all four sibling keys for different inputs. The local build recorded 542,212,992 bytes at self reach. Ark under Nehalem emulation on the verified Shem v2 sysroot admitted both storage outputs and refused the recorded EPR binary on ISA. The build used local GCC. Shared compiler inputs and reciprocal selection remain open. Receipt in the artifact-store sprint at evidence/f2r-ethosengine-storage-1215.json.
+    evidence-fingerprint: sha256:0b7846d5643cf749
+    evidence-bytes: 121294
+    evidence-entries: 141
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
