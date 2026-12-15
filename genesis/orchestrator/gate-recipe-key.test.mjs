@@ -2192,6 +2192,7 @@ test('F3b native steps require the reviewed cwd, helper argv, profile and manife
   const { root } = execRootFixture(t);
   const readFile = path => readFileSync(join(import.meta.dirname, '../..', path), 'utf8');
   const fixture = commitFiles(root, {
+    'elohim/holochain/.cargo/config.toml': readFile('elohim/holochain/.cargo/config.toml'),
     'crates/elohim-blob-store/justfile': readFile('crates/elohim-blob-store/justfile'),
     'elohim/Cargo.toml': '[workspace]\n',
   }, 'local native gates');
@@ -2209,6 +2210,11 @@ test('F3b native steps require the reviewed cwd, helper argv, profile and manife
     const gate = read(name);
     assert.match(gate.digest || '', /^[0-9a-f]{64}$/, name + ': ' + gate.unresolved.join('; '));
   }
+  const inherited = 'elohim/holochain/.cargo/config.toml';
+  assert.deepEqual(read('hc-dbtool').bootstrap.lookup.cargo.audited, ['.cargo/config.toml', inherited]);
+  const drift = commitFiles(root, { [inherited]: '[build]\ntarget-dir = "other"\n' }, 'ancestor override');
+  assert.equal(read('hc-dbtool', drift).digest, null);
+  assert.equal(read('elohim-ark', drift).digest, read('elohim-ark').digest);
   const epr = read('elohim-epr');
   assert.deepEqual(epr.cargoCwds, ['elohim']);
   assert.equal(read('elohim-epr', fixture, { env: { ...env, CDPATH: '/other' } }).digest, null);

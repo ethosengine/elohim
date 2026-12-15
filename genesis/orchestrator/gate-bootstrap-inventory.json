@@ -532,6 +532,12 @@
         ".cargo/config.toml"
       ],
       "workspaceConfigs": {
+        "elohim/holochain/tools/hc-dbtool": {
+          "directory": "elohim/holochain",
+          "mode": "100644",
+          "sha256": "86114b845b74ad9d2562cfbd00ea5ac6bf15cfe07988ac5f77016f92da5b7ae6",
+          "site": "hc-dbtool inherits the Holochain target directory setting. The native runner supplies CARGO_TARGET_DIR."
+        },
         "elohim/elohim-storage": {
           "mode": "100644",
           "sha256": "3b71906f35188a753338f8770321c87af3b7ef1faacd8c9c1bc133d872a9cc37",
