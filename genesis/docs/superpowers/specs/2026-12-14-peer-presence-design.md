@@ -193,6 +193,32 @@ integration. Listen with `berth inbox --session <id> --reader main --wait`. Mess
 station records travel over the existing device link. The first slice provides a snapshot,
 not a continuous subscription to every artifact.
 
+## Live contacts for station work
+
+An agent deciding whom to ask reads the existing berth channel for the steward's admitted
+devices. The contact is an ephemeral projection (class C) of a mooring already disclosed
+to those devices. Its key is the device DID and berth session together. It adds zero chain
+entries, heads or renewals per year. It has no coordinator write, new grant or host role.
+A contact means there is an address for a note. It says nothing about who is at the keyboard.
+
+1. Replay the served store through the same ordered moor and unmoor fold as berth. Require
+   current admission, complete coverage of the advertised head, fresh local receipt and an
+   unexpired mooring under the device policy. An incomplete read gives unknown. Replaying
+   an old mooring cannot reset its timestamp.
+2. Return every eligible address in the full and brief reads as a `moored` row with
+   `currentView`, age in seconds, empty writes and unknown activity. Never copy another
+   device's task, tool or process details. Filter by exact participant or device. Read the
+   current rows even when the durable cursor is unchanged. Do not infer an association
+   with a station from a matching name, a lone contact or proximity to a file.
+3. Exercise unmoor with a surviving offer on two daemons, mixed peers, silence, rejoin
+   and multiple sessions. Check startup time on a populated device before activation.
+   The disappearance of a contact leaves every work record and every permission intact.
+
+For richer passing activity, the next step is the October direct session with explicit
+admission and disclosure. Measure direct delivery before electing hosts. Under load choose
+only enough independently admitted hosts with available envelope quota to meet the measured
+fanout and failover bounds. An idle station must never start a heartbeat or a host.
+
 ## Durable work and advisory briefings
 
 Run `epr flow presence --brief` for the short read. Both agent startup hooks add

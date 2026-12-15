@@ -210,7 +210,18 @@ impl LeaseEvent {
             at: unix_ms(env.get("at")?)?,
             dseq: env.get("dseq").and_then(|n| n.parse().ok()),
             claimed_at: env.get("claimed_at").and_then(|at| unix_ms(at)),
-            ttl_s: env.get("ttl_s").and_then(|ttl| ttl.parse().ok()),
+            ttl_s: if kind == LeaseKind::Moor {
+                // Berth puts a mooring's shorter lifetime in bounds. Never extend it
+                // on malformed input, or interpret these bounds as a lease renewal.
+                env.get("bounds").and_then(|text| {
+                    let Ok(bounds) = serde_json::from_str::<serde_json::Value>(text) else {
+                        return Some(0);
+                    };
+                    bounds.get("ttl_s").map(|v| v.as_u64().unwrap_or(0))
+                })
+            } else {
+                env.get("ttl_s").and_then(|ttl| ttl.parse().ok())
+            },
             written,
             took_over_from: env.get("took_over_from").map(|s| (*s).to_string()),
             forced_from: names("forced_from"),
@@ -878,6 +889,9 @@ pub struct OtherDevice {
     pub last_seen: Option<u64>,
     /// Its sessions moored and not unmoored, each with its latest moor (its clock, unix ms).
     pub moorings: BTreeMap<String, u64>,
+    /// Optional upper bound disclosed by the latest moor. Local projection only.
+    #[serde(skip)]
+    pub mooring_limits_s: BTreeMap<String, u64>,
 }
 
 /// Every other device `admitted` admits now, read from this device's fold (`store`, `heads`): its
@@ -908,6 +922,7 @@ pub fn other_devices(
                 seq: head.map(|head| head.seq),
                 last_seen: head.map(|head| head.folded_at),
                 moorings: BTreeMap::new(),
+                mooring_limits_s: BTreeMap::new(),
             };
             (device.to_string(), known)
         })
@@ -925,15 +940,20 @@ pub fn other_devices(
     }
     for (device, mut events) in by_device {
         events.sort_by_key(|event| device_order(event));
-        let moorings = &mut others.entry(device.to_string()).or_default().moorings;
+        let peer = others.entry(device.to_string()).or_default();
         for event in events {
             match event.kind {
                 LeaseKind::Moor => {
                     // The latest moor: a re-moor refreshes it, so its age says whether it is live.
-                    moorings.insert(event.session.clone(), event.at);
+                    peer.moorings.insert(event.session.clone(), event.at);
+                    peer.mooring_limits_s.remove(&event.session);
+                    if let Some(ttl) = event.ttl_s {
+                        peer.mooring_limits_s.insert(event.session.clone(), ttl);
+                    }
                 }
                 LeaseKind::Unmoor => {
-                    moorings.remove(&event.session);
+                    peer.moorings.remove(&event.session);
+                    peer.mooring_limits_s.remove(&event.session);
                 }
                 _ => {}
             }

@@ -3265,10 +3265,9 @@ fn the_station_record_measure_is_shaped_and_never_listed_under_crosses() {
     );
 }
 
-#[test]
-fn fresh_station_suggestions_require_complete_current_heads_and_survive_reconnect() {
+fn folded_station(extra: Vec<FlowEvent>) -> (TempDir, Device, String, HeadTable, u64) {
     use elohim_epr_cli::flow::{station_crossing as crossing, stations};
-    let (_keys, a, b) = household();
+    let (keys, a, b) = household();
     let root = a.checkout.path();
     let did = b.key.did_key();
     for (rel, text) in [
@@ -3308,24 +3307,31 @@ fn fresh_station_suggestions_require_complete_current_heads_and_survive_reconnec
         occurred_at: "2026-12-13T10:00:00Z".into(),
     };
     let event = crossing::crossing_event(&record, &store, None);
-    let list = CrossingAllowList::from_policy(&serde_json::json!({"berth":{"channel":{"shaped":{"station-record@1":{"shape":"station-record@1","kinds":["claim"]}}}}}), &crossing::shape_registry()).unwrap();
-    let outcome = fold_events(
-        &SidecarFlowStore::open(root).unwrap(),
-        &did,
-        &[ChannelEvent {
-            cid: atom_cid(&event).unwrap(),
-            event,
-        }],
-        &list,
+    let list = CrossingAllowList::from_policy(
+        &serde_json::json!({"berth":{"channel":{
+            "crosses":{"dev-berth-events@1":["moor","unmoor"]},
+            "shaped":{"station-record@1":{"shape":"station-record@1","kinds":["claim"]}}
+        }}}),
+        &crossing::shape_registry(),
     )
     .unwrap();
-    assert_eq!(outcome.appended, 1);
+    let events: Vec<_> = std::iter::once(event)
+        .chain(extra)
+        .map(|event| ChannelEvent {
+            cid: atom_cid(&event).unwrap(),
+            event,
+        })
+        .collect();
+    let outcome =
+        fold_events(&SidecarFlowStore::open(root).unwrap(), &did, &events, &list).unwrap();
+    assert_eq!(outcome.appended, events.len() as u64);
     let now = now_unix_s() * 1000;
     save_served_table(&a, root, Some((&did, now)));
     let mut table = HeadTable::load(&a.peer_dir()).unwrap();
     let head = table.devices.get_mut(&did).unwrap();
+    head.events_folded = outcome.appended;
     head.coverage = Some(FoldCoverage {
-        events: 1,
+        events: outcome.appended,
         log_offset: crossing::ledger_len(root),
     });
     let signed = crossing::Statement {
@@ -3351,6 +3357,108 @@ fn fresh_station_suggestions_require_complete_current_heads_and_survive_reconnec
         )),
     )
     .unwrap();
+    (keys, a, did, table, now)
+}
+
+#[test]
+fn live_contacts_expire_independently_of_station_evidence() {
+    let now = now_unix_s();
+    let events = [
+        ("moor", "first", 20),
+        ("moor", "second", 15),
+        ("moor", "expired", 11_000),
+        ("moor", "short", 30),
+        ("moor", "gone", 10),
+        ("unmoor", "gone", 5),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (kind, session, age))| {
+        let mut event = berth_record(kind, "", session, &format!("{}.000", now - age), None);
+        event
+            .classified_as
+            .retain(|s| !s.starts_with("env:resource=") && !s.starts_with("env:claimed_at="));
+        event.classified_as.extend([
+            format!("env:dseq={}", i + 1),
+            format!(r#"env:recipient={{"session":"{session}","runtime":"codex"}}"#),
+            if session == "short" {
+                r#"env:bounds={"ttl_s":10}"#.into()
+            } else {
+                r#"env:bounds={"ttl_s":10800,"write_set":["private-marker"]}"#.into()
+            },
+            "env:task=private-marker".into(),
+        ]);
+        event
+    })
+    .collect();
+    let (_keys, a, did, mut table, at) = folded_station(events);
+    let check = |table: &HeadTable, participant: &str, expected: &[&str]| {
+        table.save(&a.peer_dir()).unwrap();
+        let out = a.epr(&[
+            "flow",
+            "presence",
+            "--root",
+            a.root(),
+            "--brief",
+            "--json",
+            "--participant",
+            participant,
+        ]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let view: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(view["version"], "work-presence@1");
+        assert!(!view.to_string().contains("private-marker"));
+        let rows = view["rows"].as_array().unwrap();
+        if participant == did {
+            assert!(rows
+                .iter()
+                .any(|r| r["relation"] == "peerEvidence" && r["subject"] == "station:work/A"));
+        }
+        let mut found = Vec::new();
+        for row in rows.iter().filter(|r| r["relation"] == "moored") {
+            let session = row["session"].as_str().unwrap();
+            assert_eq!(row["device"], did);
+            assert_eq!(row["subject"], format!("session:{session}"));
+            assert_eq!(row["activity"], "unknown");
+            assert_eq!(row["currentView"], true);
+            assert!(row["seenS"].is_u64());
+            assert_eq!(row["writes"], serde_json::json!([]));
+            assert_eq!(row["evidence"], "berth peer fold");
+            found.push(session);
+        }
+        found.sort_unstable();
+        assert_eq!(found, expected, "{view}");
+    };
+    table.channel.advertised.insert(did.clone(), 1);
+    check(&table, &did, &["first", "second"]);
+    check(&table, "second", &["second"]);
+    check(&table, "sec", &[]);
+    let nacks = table.nacks.entry(did.clone()).or_default();
+    nacks.refused.insert("unclassified".into());
+    check(&table, &did, &[]);
+    let nacks = table.nacks.get_mut(&did).unwrap();
+    nacks.unrelated.clone_from(&nacks.refused);
+    check(&table, &did, &["first", "second"]);
+    table.nacks.remove(&did);
+    table.channel.advertised.insert(did.clone(), 2);
+    check(&table, &did, &[]);
+    table.channel.advertised.insert(did.clone(), 1);
+    table.devices.get_mut(&did).unwrap().folded_at = at - 121_000;
+    check(&table, &did, &[]);
+    table.devices.get_mut(&did).unwrap().folded_at = at;
+    check(&table, &did, &["first", "second"]);
+    table.devices.get_mut(&did).unwrap().coverage = None;
+    check(&table, &did, &[]);
+}
+
+#[test]
+fn fresh_station_suggestions_require_complete_current_heads_and_survive_reconnect() {
+    let (_keys, a, did, mut table, now) = folded_station(vec![]);
+    let root = a.checkout.path();
     use elohim_epr_cli::flow::arrival;
     let pass = arrival::pass(root, now / 1000);
     assert_eq!(pass.unclaimed.count, 1, "{pass:?}");

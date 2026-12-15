@@ -65,3 +65,5 @@ DELTA 2026-12-15 (status unchanged) — The two-device CLI fixture verified a si
 DELTA 2026-12-15 (status unchanged) — Two loopback peer daemons exchanged an explicit Work offer and withdrawal, then fresh station claims in both directions. The second author could claim and edit locally (work-presence, 2 scenarios, 17 steps passed).
 
 DELTA 2026-12-15 (status unchanged) — All 12 local berth scenarios passed (146 steps). The station reconnect test reproduced and fixed a cursor dropping contribution evidence. Unchanged full reads retain evidence, changed stateless or differently filtered reads report a baseline gap, and saved session briefs compare like scopes.
+
+DELTA 2026-12-15 (status unchanged) — ThinkPad reproduced missing peer contacts on 7cbdca29 and passed the candidate regression for multiple contacts, exact filtering, expiry and reconnect. Shem’s candidate SessionStart hook displayed ThinkPad’s address in 2.31 s without its task or paths. Three two-daemon scenarios passed (26 steps), including unmoor with a surviving offer. Reverse live visibility awaits reconciliation of historical refusals.

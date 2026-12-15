@@ -1176,3 +1176,48 @@ Then(
     assert.notEqual(readFileSync(join(A.repo, 'README.md'), 'utf8'), 'B independent edit');
   }
 );
+
+function contactsOnA(f: Fixture) {
+  const rows = eprJson(f.devices.B, [
+    'flow',
+    'presence',
+    '--brief',
+    '--participant',
+    f.devices.A.did,
+    '--json',
+  ]).rows as Record<string, unknown>[];
+  return rows.filter(r => r.relation === 'moored');
+}
+
+Then(
+  'B can address {string} on A without learning its activity',
+  { timeout: 120_000 },
+  async function (session: string) {
+    const f = state(this);
+    await waitFor('current A contact', 90_000, () =>
+      contactsOnA(f).some(r => r.session === session)
+    );
+    const row = contactsOnA(f).find(r => r.session === session);
+    assert.ok(row);
+    assert.equal(row.device, f.devices.A.did);
+    assert.equal(row.activity, 'unknown');
+    assert.equal(row.currentView, true);
+    assert.deepEqual(row.writes, []);
+    for (const key of ['pid', 'task', 'tool']) assert.ok(!(key in row));
+  }
+);
+
+When('{string} leaves the berth on A', { timeout: 30_000 }, async function (session: string) {
+  must(await berth(state(this).devices.A, ['unmoor', '--session', session]), 'unmoor A');
+});
+
+Then(
+  'B loses that contact and still sees the offer from A',
+  { timeout: 120_000 },
+  async function () {
+    const f = state(this);
+    const cid = offers.get(this);
+    assert.ok(cid);
+    await waitFor('A leaves', 90_000, () => contactsOnA(f).length === 0 && receivesOffer(f, cid));
+  }
+);

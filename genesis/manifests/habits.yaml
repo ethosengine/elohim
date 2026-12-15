@@ -2357,10 +2357,10 @@ habits:
       - "epr flow report --bound session-open-context-bytes-ceiling (soft 95000, hard 100000 over session-open-context-bytes@1, the declared sum load-project-context.py folds once per session; first ratchet step, to be moved DOWN as root instructions are cut)"
       - "root-instruction size check — pre-push refuses a projected root CLAUDE.md/AGENTS.md that grows past its declared bound. OWED: no such check exists yet"
     evidence: >
-      DELTA 2026-12-15 (status unchanged) — All 12 local berth scenarios passed (146 steps). The station reconnect test reproduced and fixed a cursor dropping contribution evidence. Unchanged full reads retain evidence, changed stateless or differently filtered reads report a baseline gap, and saved session briefs compare like scopes.
-    evidence-fingerprint: sha256:5579b3c4c233e05f
-    evidence-bytes: 10517
-    evidence-entries: 12
+      DELTA 2026-12-15 (status unchanged) — ThinkPad reproduced missing peer contacts on 7cbdca29 and passed the candidate regression for multiple contacts, exact filtering, expiry and reconnect. Shem’s candidate SessionStart hook displayed ThinkPad’s address in 2.31 s without its task or paths. Three two-daemon scenarios passed (26 steps), including unmoor with a surviving offer. Reverse live visibility awaits reconciliation of historical refusals.
+    evidence-fingerprint: sha256:fb177f7d12982238
+    evidence-bytes: 10972
+    evidence-entries: 13
     guard: >
       Regression risks: (1) greening by handing every agent everything — a brief that inlines the
       whole corpus answers the five questions and defeats the habit; the context meter's ceiling is
@@ -2401,10 +2401,10 @@ habits:
       - "a2o @concern:devices-share-one-berth (genesis/a2o/features/devflow/devices-share-one-berth.feature, two devices in one container: a held claim refused naming the holder; a push stopped at its landing while the other device holds dev-integration, alpha-fleet or jenkins-dispatch; a silent device read as unconfirmed; an override in effect at once after a long silence that binds the returning device; concurrent claims settled once; a retired device's lease dropped without restart; @act:host; cd genesis/a2o && EPR_BIN=<the pinned epr, not the launcher> pnpm exec cucumber-js --profile devices-share-one-berth --tags '@concern:devices-share-one-berth and not @requires:shem and not @wip'. it selects all ten in-container scenarios)"
       - "a2o @concern:devices-share-one-berth and @requires:shem (the same feature's cross-workspace scenario: the held-claim refusal between the ethosengine and shem workspaces over their own link, no coordination record carried by git, a shared server or the operator; holder/contender halves selected by A2O_T8_ROLE, held when unset; green requires the joined real-workspace receipt)"
     evidence: >
-      DELTA 2026-12-15 (status unchanged) — The two-daemon work-presence scenarios kept the landing lane free during offer exchange and allowed overlapping station claims. Signed readiness and freeze still require a three-device rollout.
-    evidence-fingerprint: sha256:350248a582330d4e
-    evidence-bytes: 37686
-    evidence-entries: 45
+      DELTA 2026-12-15 (status unchanged) — A populated sibling cache reproduced path disclosure through status --json --no-peer. All 20 StatusJson tests passed after the local-only read stopped before the sibling scan. Shem upgraded to the 7cbdca29 EPR build and both peers acknowledged its mature head. No lane transition.
+    evidence-fingerprint: sha256:e25a9b2f420b1013
+    evidence-bytes: 38008
+    evidence-entries: 46
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-23-workspaces-cooperate-as-devices-design.md §3.4 (steward-scoped resources, effectiveness, tie-break, refusal wording), §3.5 (pre-push claims dev-integration), §6 (this habit)"
       - "plan: genesis/docs/superpowers/plans/2026-10-23-workspaces-cooperate-as-devices-plan.md (T0 story and habit; T6 lease view; T7 pre-push and status; T8 the cross-workspace receipt that flips this green)"

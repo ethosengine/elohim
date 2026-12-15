@@ -35,9 +35,65 @@ fn facts(
         {
             continue;
         }
-        let local = c.device == "local";
-        rows.push(json!({"subject":format!("session:{}",c.session),"session":c.session,"relation":"moored","device":c.device,"writes":c.writes,"activity":if local{c.activity.as_str()}else{"unknown"},"seenS":c.seen_s,"evidence":"berth status --no-peer"}));
+        rows.push(json!({"subject":format!("session:{}",c.session),"session":c.session,"relation":"moored","device":"local","writes":c.writes,"activity":c.activity,"seenS":c.seen_s,"evidence":"berth status --no-peer"}));
     }
+}
+
+#[cfg(feature = "peer")]
+fn peer_contacts(
+    fold: &crate::flow::carry::DeviceFold,
+    rows: &mut Vec<Value>,
+    issues: &mut Vec<String>,
+) -> Option<()> {
+    use eprfs_peer::{lease_events, other_devices, FoldCoverageState};
+    let table = fold.heads.as_ref()?;
+    let me = fold.me.as_deref()?;
+    let admission = fold.admission.as_ref()?;
+    let freshness = fold.freshness_s?;
+    let place = table.store.as_ref().filter(|p| p.log.is_file())?;
+    let policy = table.rules.as_ref().map_or_else(
+        || place.root.join(crate::peer::POLICY_REL),
+        |r| r.policy.clone(),
+    );
+    let policy: Value = serde_json::from_slice(&std::fs::read(policy).ok()?).ok()?;
+    let ttl = match policy.get("berth")?.get("mooring_ttl_s") {
+        None => 3 * 3600,
+        Some(seconds) => seconds.as_u64()?,
+    };
+    let store = crate::flow::ledger_view::open_raw_for_crossing(&place.root).ok()?;
+    let events = lease_events(&store).ok()?;
+    let others = other_devices(me, &events, table, admission).ok()?;
+    let now = arrival::now();
+    for (did, peer) in others {
+        let current = table.devices.get(&did).is_some_and(|head| {
+            table.channel.advertised.get(&did) == Some(&head.seq)
+                && now
+                    .checked_sub(head.folded_at / 1000)
+                    .is_some_and(|age| age <= freshness)
+                && events.fold_coverage(&did, head) == FoldCoverageState::Complete
+                && !table.nacks.get(&did).is_some_and(|n| {
+                    !n.refused.is_subset(&n.unrelated) || !n.quarantined.is_empty()
+                })
+        });
+        if !current {
+            issues.push(format!("stale or incomplete contact view from {did}"));
+            continue;
+        }
+        for (session, at) in peer.moorings {
+            let ttl = ttl.min(peer.mooring_limits_s.get(&session).copied().unwrap_or(ttl));
+            let Some(age) = now.checked_sub(at / 1000).filter(|age| *age < ttl) else {
+                continue;
+            };
+            if safe(&session) {
+                rows.push(
+                    json!({"subject":format!("session:{session}"),"session":session,
+                    "relation":"moored","device":did,"writes":[],"activity":"unknown",
+                    "seenS":age,"currentView":true,"evidence":"berth peer fold"}),
+                );
+            }
+        }
+    }
+    Some(())
 }
 
 #[cfg(feature = "peer")]
@@ -46,6 +102,7 @@ fn siblings(
     rows: &mut Vec<Value>,
     heads: &mut BTreeMap<String, Value>,
     issues: &mut Vec<String>,
+    include_contacts: bool,
 ) {
     let fold = crate::flow::carry::DeviceFold::read(root);
     let cache = crossing::BindingCache::load(&fold.root);
@@ -55,6 +112,13 @@ fn siblings(
         issues.push("peer view unavailable".into());
         return;
     };
+    if include_contacts
+        && (repo.is_none()
+            || repo != crate::flow::repository_agent(&fold.root).ok().map(|r| r.0)
+            || peer_contacts(&fold, rows, issues).is_none())
+    {
+        issues.push("peer contacts unavailable".into());
+    }
     for (did, cached) in cache.devices {
         if !fold.admits(&did) {
             continue;
@@ -211,7 +275,23 @@ pub(crate) fn snapshot(
     remember: Option<&str>,
     brief: bool,
 ) -> FlowResult<Value> {
-    let (raw, end) = raw(root, brief)?;
+    // A path or work subject cannot match a redacted peer address. Avoid a full
+    // channel replay in path context and overlap checks. In an arrival brief the
+    // channel and local projections use independent snapshots and can overlap.
+    let mut rows = vec![];
+    let mut issues = Vec::new();
+    let mut heads = BTreeMap::<String, Value>::new();
+    let (input, local) = std::thread::scope(|scope| {
+        #[cfg(feature = "peer")]
+        scope.spawn(|| {
+            let include_contacts = path.is_none() && on.is_none_or(|s| s.starts_with("session:"));
+            siblings(root, &mut rows, &mut heads, &mut issues, include_contacts);
+        });
+        let local = scope.spawn(contacts);
+        let input = raw(root, brief);
+        (input, local.join().ok().flatten())
+    });
+    let (raw, end) = input?;
     let declared = if brief {
         stations::Declared::default()
     } else {
@@ -220,12 +300,9 @@ pub(crate) fn snapshot(
     let peers = crossing::readings(root, &raw, &declared);
     let omit = (!brief).then(|| crossing::fresh_claims(root, &peers, end, arrival::now()));
     let records = crossing::local_records(raw);
-    let mut rows = vec![];
-    let mut issues = Vec::new();
     if let Some(issue) = &declared.read_issue {
         issues.push(issue.clone());
     }
-    let local = contacts();
     if local.is_none() {
         issues.push("local session activity unavailable".into());
     }
@@ -236,12 +313,8 @@ pub(crate) fn snapshot(
         local.unwrap_or_default(),
         true,
     );
-    let mut heads = BTreeMap::<String, Value>::new();
     #[cfg(feature = "peer")]
-    {
-        siblings(root, &mut rows, &mut heads, &mut issues);
-        lanes(&records, &mut rows);
-    }
+    lanes(&records, &mut rows);
     if brief {
         brief_claims(&records, &mut rows);
     } else {
@@ -384,8 +457,22 @@ pub(crate) fn render(view: &Value) -> String {
     for d in view["changes"].as_array().into_iter().flatten().take(5) {
         out.push_str(&format!("  {d}\n"));
     }
+    // Reserve two of the ten lines for addresses even on a busy station board.
+    let rows = view["rows"].as_array().map_or(&[][..], Vec::as_slice);
+    let first: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r["relation"] == "moored" && r["currentView"] == true)
+        .take(2)
+        .map(|(i, _)| i)
+        .collect();
     let mut shown = 0;
-    for r in view["rows"].as_array().into_iter().flatten() {
+    for i in first
+        .iter()
+        .copied()
+        .chain((0..rows.len()).filter(|i| !first.contains(i)))
+    {
+        let r = &rows[i];
         if r["relation"] == "accepted" && r["missingFulfilment"] != true {
             continue;
         }
@@ -432,4 +519,23 @@ pub(crate) fn render(view: &Value) -> String {
         out.push_str(&format!("  {issue}\n"));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busy_brief_keeps_peer_addresses_and_work_visible_once() {
+        let mut rows = vec![json!({"relation":"peerEvidence","subject":"station:work/A"}); 72];
+        for id in ["first", "second"] {
+            rows.push(json!({"relation":"moored","session":id,"currentView":true}));
+        }
+        let text = render(&json!({"rows":rows}));
+        for id in ["first", "second"] {
+            assert_eq!(text.matches(&format!("berth say --to {id}")).count(), 1);
+        }
+        assert_eq!(text.matches("station:work/A").count(), 8);
+        assert!(text.contains("More available"));
+    }
 }

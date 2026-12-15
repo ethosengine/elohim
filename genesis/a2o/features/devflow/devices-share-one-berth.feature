@@ -198,6 +198,14 @@ Feature: Devices share one berth — a shared resource is held once across all o
       When the same agent withdraws that offer on A
       Then B sees the offer disappear without a release
 
+    @work-presence @live-contacts @concern:agents-arrive-briefed
+    Scenario: An agent can leave while the offer to help remains open
+      When the agent on A offers to help with dev-integration
+      Then B sees the offer from A and the lane remains free
+      And B can address "claude-1" on A without learning its activity
+      When "claude-1" leaves the berth on A
+      Then B loses that contact and still sees the offer from A
+
     @work-presence @station-roundtrip @concern:agents-arrive-briefed
     Scenario: Agents see each other's station claims and can still contribute independently
       Given both devices declare the same station "work/A"

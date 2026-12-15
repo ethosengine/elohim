@@ -4560,7 +4560,9 @@ def _status_json(b, no_peer, deadline, budget_s, reads):
         row["presence"] = readings[(None, row["session"])]
     view, sibling_gaps = None, []
     if no_peer:
+        # The sibling scanner can also read cached tasks and paths without a peer process.
         result["unavailable"].append(dict(source="devices", reason="skipped"))
+        return result
     else:
         # The public peer_leases wrapper persists a channel cache; use its read-only core.
         answer, leases_late = reads["leases"].answer(deadline)

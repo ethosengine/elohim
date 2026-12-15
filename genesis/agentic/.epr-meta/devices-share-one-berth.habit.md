@@ -91,3 +91,5 @@ DELTA 2026-12-11 (the settle floor follows the view's cost). On Shem on 2026-12-
 DELTA 2026-12-15 (no status change) — The agentic-shift gate passed. Focused Rust tests verified one winner with two integrators and a silent laptop, durable freeze across CLI restarts, rejection of signature tampering and conservative lease decisions on missing, malformed or overflowing refusal evidence. First activation remains pending upgrade, unanimous signed readings and drain on Shem, ethosengine and ThinkPad. No live policy change.
 
 DELTA 2026-12-15 (status unchanged) — The two-daemon work-presence scenarios kept the landing lane free during offer exchange and allowed overlapping station claims. Signed readiness and freeze still require a three-device rollout.
+
+DELTA 2026-12-15 (status unchanged) — A populated sibling cache reproduced path disclosure through status --json --no-peer. All 20 StatusJson tests passed after the local-only read stopped before the sibling scan. Shem upgraded to the 7cbdca29 EPR build and both peers acknowledged its mature head. No lane transition.

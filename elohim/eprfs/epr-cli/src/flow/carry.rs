@@ -1865,7 +1865,7 @@ mod device {
     pub(crate) struct DeviceFold {
         pub(crate) root: PathBuf,
         pub(crate) me: Option<String>,
-        admission: Option<Admission>,
+        pub(crate) admission: Option<Admission>,
         pub(crate) heads: Option<HeadTable>,
         pub(crate) freshness_s: Option<u64>,
         pub(crate) max_skew_s: Option<u64>,

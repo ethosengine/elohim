@@ -35,7 +35,6 @@ struct Offer {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Contact {
-    device: String,
     seen_s: Option<u64>,
     session: String,
     activity: String,
@@ -95,7 +94,8 @@ fn contacts() -> Option<Vec<Contact>> {
         status["moorings"]
             .as_array()?
             .iter()
-            .chain(status["siblings"].as_array().into_iter().flatten())
+            // --no-peer may still contain cached sibling reports.
+            .filter(|m| m.get("device").is_none())
             .filter_map(|m| {
                 if !matches!(m["runtime"].as_str(), Some("codex" | "claude-code")) {
                     return None;
@@ -117,13 +117,8 @@ fn contacts() -> Option<Vec<Contact>> {
                     .map(str::to_owned)
                     .collect();
                 Some(Contact {
-                    device: m["device"].as_str().unwrap_or("local").to_owned(),
                     seen_s: m["seenS"].as_u64(),
-                    session: if m["device"].is_string() {
-                        session.to_owned()
-                    } else {
-                        crate::session_envelope::arrival_generation(session)?
-                    },
+                    session: crate::session_envelope::arrival_generation(session)?,
                     activity: activity.into(),
                     writes,
                 })

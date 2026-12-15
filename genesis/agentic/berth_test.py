@@ -547,6 +547,12 @@ class StatusJson(unittest.TestCase):
             "unavailable": []})
         self.assertEqual(self.snapshot(), before)
 
+    def test_no_peer_does_not_disclose_cached_sibling_paths(self):
+        self.sibling()
+        result = json.loads(self.cli("--json", "--no-peer"))
+        self.assertEqual(result["siblings"], [])
+        self.assertNotIn("src/**", json.dumps(result))
+
     def test_absent_directory_creates_nothing_and_no_peer_skips_subprocesses(self):
         before = self.snapshot()
         with mock.patch("subprocess.run", side_effect=AssertionError("subprocess")):
