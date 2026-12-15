@@ -1843,6 +1843,24 @@ export const refusalInventory = [
       "Backlog row 170: brit-cli/tests/feedback.rs pins `status --no-write` and `log --unknown-secret-option` in a repository with a commit; an unborn one is pinned only from brit 0.3.19."
     ],
     "reason": "The refused write is git's, into the private temporary qualification fixture, before any feedback is captured; it never reaches the feedback store. The model has no qualification act and no git, and no life's outcome depends on a qualification fixture, as for C10."
+  },
+  {
+    "id": "C13",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/summary.rs collect",
+      "elohim/eprfs/epr-cli/src/feedback/summary.rs event",
+      "elohim/eprfs/epr-cli/src/feedback/summary.rs publish"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "A missing or mismatched release, unavailable spool, invalid summary or exhausted revision prevents publication to the peer flow ledger.",
+    "texts": [
+      "no release", "wrong Brit release", "unknown Brit version", "missing landing",
+      "no spool", "unknown emitter", "invalid feedback summary", "revision exhausted"
+    ],
+    "notes": [
+      "Read, encoding and append errors propagate. Consent and shape checks can skip publication. Invalid prior events are ignored by latest. The peer report only reads."
+    ],
+    "reason": "The private store model has no peer ledger. Publishing appends only flow events and leaves feedback and waiting notes intact. No modelled life depends on publication."
   }
 ];
 // Lexical refusal-site pattern, across the whole file (including helpers/tests).
@@ -1878,7 +1896,8 @@ const refusalSiteCounts = {
   "elohim/eprfs/epr-cli/src/feedback/qualify.rs": 30,
   "elohim/eprfs/epr-cli/src/feedback/repair.rs": 16,
   "elohim/eprfs/epr-cli/src/feedback/response.rs": 8,
-  "elohim/eprfs/epr-cli/src/feedback/spool.rs": 10
+  "elohim/eprfs/epr-cli/src/feedback/spool.rs": 10,
+  "elohim/eprfs/epr-cli/src/feedback/summary.rs": 21
 };
 const refusalTextCounts = {
   "G5": {
