@@ -22,7 +22,7 @@ use ark_core::{
 };
 use nix::{
     sys::signal::{kill, Signal},
-    unistd::{access, AccessFlags, Pid},
+    unistd::Pid,
 };
 use sha2::{Digest, Sha256};
 
@@ -45,8 +45,9 @@ const HASH_CHUNK_BYTES: usize = 1024 * 1024;
 /// because they are the entire exception.
 const SCRUB_SURVIVORS: [&str; 2] = ["PATH", "HOME"];
 
-/// The cgroup-v2 delegation file, probed read-only for writability.
-const CGROUP_SUBTREE_CONTROL: &str = "/sys/fs/cgroup/cgroup.subtree_control";
+/// The operator's one switch over enforcement (`ARK_ENFORCEMENT=off` declines it). It is ark's
+/// own: `ark run` reads it from its environment and no child ever receives it.
+pub const ENFORCEMENT_VAR: &str = "ARK_ENFORCEMENT";
 
 /// Starts children as native operating-system processes on this host.
 #[derive(Clone, Copy, Debug, Default)]
@@ -73,22 +74,66 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
 }
 
 impl Driver for NativeDriver {
+    fn memory_pressure(&self) -> ark_core::shed::Pressure {
+        crate::driver::sense_memory_pressure()
+    }
+
     fn provides(&self) -> host_contract::Provides {
         crate::host::observe_host()
     }
 
     fn fingerprint(&self) -> Fingerprint {
+        // One sensed chain, from this process's own cgroup leaf up to the root (the reader
+        // `epr device` capacity shares). Delegation is asked of that leaf, never of the
+        // filesystem root, which a process inside a slice or a container cannot write anyway.
+        let limits = elohim_device_runtime::limits::sense();
         Fingerprint {
             hostname: proc_line("/proc/sys/kernel/hostname"),
             kernel: proc_line("/proc/sys/kernel/osrelease"),
-            // `access` asks the kernel a question and writes nothing; false on every host
-            // that has not delegated a cgroup subtree to this process, which is all of S0.
-            cgroup_v2_delegated: access(CGROUP_SUBTREE_CONTROL, AccessFlags::W_OK).is_ok(),
+            // Writable leaf is necessary, not sufficient, for the enforcement slice: under cgroup
+            // v2's no-internal-process rule a level that holds processes cannot enable controllers
+            // for children, so the envelope must first move itself into a child cgroup of its leaf
+            // before it can delegate limits there.
+            cgroup_v2_delegated: limits.leaf_writable(),
             effective_tier: EffectiveTier::None,
+            limits,
         }
     }
 
     fn start(&self, spec: &ChildSpec, berth: &Berth) -> Result<Started, DriverError> {
+        // This driver bounds nothing, so it reaches tier None: a child requiring more is refused
+        // here, before its artifact is even read.
+        let bound = ark_core::enforce::child_bound(None, spec.quota.as_ref());
+        crate::driver::require_tier(
+            bound.require.as_ref(),
+            ark_core::enforce::unbounded(&bound, ark_core::enforce::NotApplied::NoBoundingDriver),
+        )?;
+        let prepared = self.prepare(spec, berth)?;
+        launch(prepared)
+    }
+
+    fn signal(&self, pid: u32, signal: i32) -> Result<(), DriverError> {
+        let signal = Signal::try_from(signal)
+            .map_err(|error| DriverError::Signal(format!("signal {signal}: {error}")))?;
+        kill(Pid::from_raw(pid as i32), signal)
+            .map_err(|error| DriverError::Signal(format!("kill({pid}): {error}")))
+    }
+
+    fn stats(&self, pid: u32) -> Option<ProcessSample> {
+        proc_status_sample(pid)
+    }
+
+    fn running_artifact_sha256(&self, pid: u32) -> Option<String> {
+        // Open the kernel's executable handle itself. Resolving its symlink and
+        // reopening the target pathname would measure a replacement file after
+        // an atomic artifact swap, while the process still runs the old inode.
+        sha256_file(Path::new(&format!("/proc/{pid}/exe"))).ok()
+    }
+}
+
+impl NativeDriver {
+    /// Verifies the artifact and builds its command, or refuses without spawning anything.
+    pub(crate) fn prepare(&self, spec: &ChildSpec, berth: &Berth) -> Result<Prepared, DriverError> {
         if spec.kind != ProcessKind::Native {
             return Err(DriverError::UnsupportedKind(spec.kind.clone()));
         }
@@ -159,52 +204,14 @@ impl Driver for NativeDriver {
                 None
             }
         };
-
-        let mut child = command
-            .spawn()
-            .map_err(|error| DriverError::Spawn(format!("{}: {error}", path.display())))?;
-        let started_at_epoch_ms = epoch_ms();
-        let pid = child.id();
-
-        match take_handles(&mut child, passphrase.as_deref()) {
-            Ok((stdout, stderr)) => Ok(Started {
-                pid,
-                stdout,
-                stderr,
-                artifact_sha256: actual,
-                artifact_path: path,
-                started_at_epoch_ms,
-            }),
-            Err(error) => {
-                // The child exists but the caller will never hold it: kill and reap it here
-                // rather than return an error that leaks a process nobody supervises.
-                let _ = child.kill();
-                let _ = child.wait();
-                Err(error)
-            }
-        }
+        Ok(Prepared {
+            command,
+            passphrase,
+            artifact_sha256: actual,
+            artifact_path: path,
+        })
     }
 
-    fn signal(&self, pid: u32, signal: i32) -> Result<(), DriverError> {
-        let signal = Signal::try_from(signal)
-            .map_err(|error| DriverError::Signal(format!("signal {signal}: {error}")))?;
-        kill(Pid::from_raw(pid as i32), signal)
-            .map_err(|error| DriverError::Signal(format!("kill({pid}): {error}")))
-    }
-
-    fn stats(&self, pid: u32) -> Option<ProcessSample> {
-        proc_status_sample(pid)
-    }
-
-    fn running_artifact_sha256(&self, pid: u32) -> Option<String> {
-        // Open the kernel's executable handle itself. Resolving its symlink and
-        // reopening the target pathname would measure a replacement file after
-        // an atomic artifact swap, while the process still runs the old inode.
-        sha256_file(Path::new(&format!("/proc/{pid}/exe"))).ok()
-    }
-}
-
-impl NativeDriver {
     /// Builds the command for a verified artifact, resolving every template against the berth.
     fn command(
         &self,
@@ -245,12 +252,60 @@ impl NativeDriver {
         for (key, value) in &spec.env {
             command.env(key, resolve(value)?);
         }
+        // The operator's switch over enforcement is ark's, never a child's: removed last, so
+        // neither ark's own environment nor a declared env can hand it on.
+        command.env_remove(ENFORCEMENT_VAR);
 
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         if !berth.data_root.as_os_str().is_empty() {
             command.current_dir(&berth.data_root);
         }
         Ok(command)
+    }
+}
+
+/// A verified artifact and the command that will execute it, not yet spawned.
+///
+/// A bounding driver adds its pre-exec steps to `command` between [`NativeDriver::prepare`] and
+/// [`launch`]; the native driver adds none, so its spawn is the historical one, byte for byte.
+pub(crate) struct Prepared {
+    pub(crate) command: Command,
+    passphrase: Option<String>,
+    artifact_sha256: String,
+    artifact_path: PathBuf,
+}
+
+/// Spawns a prepared command, hands over the passphrase and takes the output pipes.
+pub(crate) fn launch(prepared: Prepared) -> Result<Started, DriverError> {
+    let Prepared {
+        mut command,
+        passphrase,
+        artifact_sha256,
+        artifact_path,
+    } = prepared;
+    let mut child = command
+        .spawn()
+        .map_err(|error| DriverError::Spawn(format!("{}: {error}", artifact_path.display())))?;
+    let started_at_epoch_ms = epoch_ms();
+    let pid = child.id();
+
+    match take_handles(&mut child, passphrase.as_deref()) {
+        Ok((stdout, stderr)) => Ok(Started {
+            pid,
+            stdout,
+            stderr,
+            artifact_sha256,
+            artifact_path,
+            started_at_epoch_ms,
+            enforcement: None,
+        }),
+        Err(error) => {
+            // The child exists but the caller will never hold it: kill and reap it here
+            // rather than return an error that leaks a process nobody supervises.
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(error)
+        }
     }
 }
 
@@ -437,6 +492,38 @@ mod tests {
         }
     }
 
+    /// The operator's switch over enforcement is ark's own: no child receives it, whether it
+    /// came from ark's environment or the child's declared env, scrubbed or not.
+    #[test]
+    fn no_child_receives_the_enforcement_switch() {
+        let artifact = PathBuf::from("/bin/sh");
+        for env_scrub in [false, true] {
+            let spec = ChildSpec {
+                name: "child".into(),
+                argv: vec!["{artifact}".into()],
+                env: BTreeMap::from([(ENFORCEMENT_VAR.to_string(), "off".to_string())]),
+                env_scrub,
+                ..Default::default()
+            };
+            let command = NativeDriver
+                .command(&spec, &Berth::default(), &artifact)
+                .unwrap();
+            let seen: Vec<_> = command
+                .get_envs()
+                .filter(|(key, _)| *key == std::ffi::OsStr::new(ENFORCEMENT_VAR))
+                .collect();
+            // Unscrubbed, the removal is recorded explicitly; scrubbed, the cleared environment
+            // holds no entry for it at all. Either way it is never passed with a value.
+            assert!(
+                seen.iter().all(|(_, value)| value.is_none()),
+                "scrub {env_scrub}: the switch is passed: {seen:?}"
+            );
+            if !env_scrub {
+                assert_eq!(seen.len(), 1, "the removal is explicit: {seen:?}");
+            }
+        }
+    }
+
     #[test]
     fn an_unknown_template_is_reported_as_a_template_error() {
         let spec = ChildSpec {
@@ -494,5 +581,10 @@ mod tests {
         assert!(!fingerprint.hostname.is_empty());
         assert!(!fingerprint.kernel.is_empty());
         assert_eq!(fingerprint.effective_tier, EffectiveTier::None);
+        assert_eq!(
+            fingerprint.cgroup_v2_delegated,
+            fingerprint.limits.leaf_writable(),
+            "delegation is read from this process's own cgroup leaf"
+        );
     }
 }

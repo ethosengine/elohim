@@ -335,6 +335,28 @@ pub(super) fn refuse_launcher_env<'a>(
     registry: &elohim_device_runtime::bin_store::Registry,
     at_supervise: bool,
 ) -> Result<(), String> {
+    let env_keys: Vec<&String> = env_keys.into_iter().collect();
+    // The operator's switches over ark are arguments of one `epr device supervise`, never a
+    // declaration: a manifest that carried one would decline enforcement or the scope for every
+    // start, unseen.
+    if let Some(key) = env_keys
+        .iter()
+        .find(|key| super::supervise::SUPERVISE_SWITCHES.contains(&key.as_str()))
+    {
+        return Err(format!(
+            "REFUSED supervise-switch-declared: process {process} declares {key}, a switch of \
+             `epr device supervise`, not of a process; decline for one start with `epr device \
+             supervise --no-enforcement` or `--no-scope`{}",
+            if at_supervise {
+                format!(
+                    "; this manifest already declares it, so nothing starts — redeclare it with \
+                     `epr device run {tool} --name {process}` without --env {key}"
+                )
+            } else {
+                String::new()
+            }
+        ));
+    }
     let keys = launcher_env_keys(registry);
     let Some(key) = env_keys
         .into_iter()

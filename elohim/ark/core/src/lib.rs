@@ -4,17 +4,24 @@
 //! No I/O and no async runtime live here; `ark-supervisor` implements the traits in `sink` and
 //! is the only ARK construction site for sidecar stores.
 
+pub mod admission;
+pub mod admission_words;
 pub mod berth;
 pub mod candidate;
 pub mod declaration;
+pub mod drift;
+pub mod enforce;
 pub mod exit;
 pub mod intent;
 pub mod lifecycle;
+pub mod limits;
 pub mod manifest;
 pub mod passport;
 pub mod rea;
 pub mod ring;
 pub mod sample;
+pub mod share;
+pub mod shed;
 pub mod sink;
 pub mod tally;
 pub mod task;
@@ -55,18 +62,25 @@ mod boundary {
     ///
     /// `boundary_scan_covers_every_module` keeps this list honest as modules are added.
     const SOURCES: &[(&str, &str)] = &[
+        ("admission.rs", include_str!("admission.rs")),
+        ("admission_words.rs", include_str!("admission_words.rs")),
         ("berth.rs", include_str!("berth.rs")),
         ("candidate.rs", include_str!("candidate.rs")),
         ("declaration.rs", include_str!("declaration.rs")),
+        ("drift.rs", include_str!("drift.rs")),
+        ("enforce.rs", include_str!("enforce.rs")),
         ("exit.rs", include_str!("exit.rs")),
         ("intent.rs", include_str!("intent.rs")),
         ("lib.rs", include_str!("lib.rs")),
         ("lifecycle.rs", include_str!("lifecycle.rs")),
+        ("limits.rs", include_str!("limits.rs")),
         ("manifest.rs", include_str!("manifest.rs")),
         ("passport.rs", include_str!("passport.rs")),
         ("rea.rs", include_str!("rea.rs")),
         ("ring.rs", include_str!("ring.rs")),
         ("sample.rs", include_str!("sample.rs")),
+        ("share.rs", include_str!("share.rs")),
+        ("shed.rs", include_str!("shed.rs")),
         ("sink.rs", include_str!("sink.rs")),
         ("tally.rs", include_str!("tally.rs")),
         ("task.rs", include_str!("task.rs")),

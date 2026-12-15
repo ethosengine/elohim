@@ -49,6 +49,41 @@ export const TASK_ENV = [
   'GATE_DEVICE_EPR_READS', 'EPR_STORE', 'BIN_STORE',
 ];
 
+/** The settings GATE_ADMIT has; anything else is no setting yet and reaches ark as `off`. */
+const ADMIT_SETTINGS = ['shadow', 'off'];
+
+/**
+ * GATE_ADMIT, as ark reads it: `shadow` when the gate's own environment does not set it (the other
+ * gate knobs default to shadow too), `shadow` or `off` as given, and `off` for any other value,
+ * which the gate names itself (taskAdmitNote). It is ark's setting, never the Task child's: it is
+ * not in TASK_ENV, so it never enters the method CID, and ark scrubs it from the child.
+ */
+export function taskAdmitSetting(env = process.env) {
+  const declared = String(env?.GATE_ADMIT ?? '').trim();
+  if (declared === '') return 'shadow';
+  return ADMIT_SETTINGS.includes(declared) ? declared : 'off';
+}
+
+/**
+ * The one stderr line naming a GATE_ADMIT value that is no setting, or null. The value is shown as
+ * ark shows it: control characters dropped, at most 32 characters kept, so it is never a second
+ * line and never mistaken for another line the gate prints.
+ */
+export function taskAdmitNote(env = process.env) {
+  const declared = String(env?.GATE_ADMIT ?? '').trim();
+  if (declared === '' || ADMIT_SETTINGS.includes(declared)) return null;
+  const shown = [...String(env.GATE_ADMIT)].filter(c => !/\p{Cc}/u.test(c)).slice(0, 32).join('');
+  return `gate-task: GATE_ADMIT=${shown} is no such setting yet (shadow or off); treated as off\n`;
+}
+
+/** Whether this gate process has said its GATE_ADMIT note; it says it once. */
+let admitNoteSaid = false;
+
+/** A fresh gate run, for tests: the note may be said again. */
+export function clearAdmitNote() {
+  admitNoteSaid = false;
+}
+
 /** How many Task directories are kept under .eprfs/status/ark/tasks. */
 const KEEP = 20;
 
@@ -149,8 +184,15 @@ function prune(dir) {
  */
 export function prepareTask(project, {
   root, env, childEnv, args, evidence, reuse, device, recordFor, spawn = spawnSync, now = Date.now,
-  write = text => process.stdout.write(text),
+  write = text => process.stdout.write(text), warn = text => process.stderr.write(text),
 }) {
+  // Said before anything can stop the Task, so an unknown setting is named whether or not ark is
+  // reached; once per gate process, on stderr, which the gate's stdout parsers never read.
+  const note = admitNoteSaid ? null : taskAdmitNote(env);
+  if (note) {
+    admitNoteSaid = true;
+    warn(note);
+  }
   if (!evidence?.material) return { why: `no closure material (evidence ${evidence?.line || 'unavailable'})` };
   const ark = resolveArk({ root, env, spawn });
   if (ark.why) return { why: ark.why };
@@ -226,13 +268,18 @@ export function prepareTask(project, {
       write(`[gate-task] source-view shadow: unmeasured (${oneLine(error?.message || error)})\n`);
     }
   }
+  // The setting travels in the environment, not as an argument an older ark (ARK_BIN) would
+  // refuse, and only in the copy returned for the ark spawn: the shared `childEnv` (which
+  // gateChildEnv strips of any inherited GATE_ADMIT) is not mutated, so the recipe, the direct run
+  // and the exit-75 direct fallback never see it.
+  const arkEnv = { ...(childEnv || {}), GATE_ADMIT: taskAdmitSetting(env) };
   const argv = [
     'task', 'run', '--spec', files.spec, ...input,
     '--artifact', resolve(root, 'genesis/orchestrator/run-local-gate.sh'),
     ...runOptions,
     ...(device ? ['--device', device] : []),
   ];
-  return { bin: ark.bin, argv, status: files.status, derivation: spec.derivation, dropped,
+  return { bin: ark.bin, argv, env: arkEnv, status: files.status, derivation: spec.derivation, dropped,
     ...(native ? { nativeRun: join(dir, 'run') } : {}) };
 }
 
@@ -249,6 +296,11 @@ export function readTaskStatus(path) {
  * What a finished `ark task run` means to the gate: `{ answered }`, `{ unanswered }`
  * (interrupted: no verdict), or `{ fallback }` (ark answered nothing usable, or the floor did not
  * carry the Task here, so the gate runs directly).
+ *
+ * GATE_ADMIT=shadow only makes ark print, on stderr, what admission would answer; no status, exit
+ * or line read here changes with it. A later enforcing mode must meet this contract: a refused own
+ * run is its own answer that stops the gate and says why and when to come back; it is never
+ * EXIT_NOT_CARRIED and never falls back to a direct run; and it comes with a stated operator override.
  */
 export function taskAnswer(statuses, exit) {
   const last = statuses.at(-1);

@@ -1,5 +1,6 @@
 //! `ark` — run a RuntimeManifest in a Berth and inspect its local evidence.
 
+mod admit_shadow;
 mod brit_index;
 mod declared_trust;
 mod derivation_notes;
@@ -25,10 +26,12 @@ use std::{
 
 use ark_core::{Berth, LogLevel, RuntimeManifest, RuntimeScope, WitnessSink};
 use ark_supervisor::{
+    native::ENFORCEMENT_VAR,
     sha256_file,
     spool::{Spool, SpoolError, WitnessSummary},
     supervisor::{StateObserver, Supervisor, SupervisorError, SystemClock},
-    DriverError, NativeDriver,
+    unbounded::UnboundedDriver,
+    Driver, DriverError,
 };
 use cid::Cid;
 use clap::{error::ErrorKind, Parser, Subcommand};
@@ -405,10 +408,15 @@ fn run(
     }
     let scope = Supervisor::scope_for(&manifest, &berth).map_err(supervisor_validation)?;
     let spool = Spool::open(&berth.data_root, scope).map_err(spool_failure)?;
+    let driver = run_driver(
+        enforcement_setting(env::var_os(ENFORCEMENT_VAR).as_deref()),
+        &berth,
+        &manifest,
+    );
     let supervisor = Supervisor::new(
         manifest,
         berth,
-        Box::new(NativeDriver),
+        driver,
         Box::new(spool),
         Box::new(SystemClock),
     )
@@ -420,6 +428,75 @@ fn run(
     install_signal_handlers()?;
     let outcome = supervisor.run().map_err(supervisor_run_failure)?;
     Ok(outcome.exit_code as u8)
+}
+
+/// What the operator asked of enforcement for this `ark run`.
+#[derive(Debug, PartialEq, Eq)]
+enum EnforcementSetting {
+    /// Unset: the bounding driver.
+    On,
+    /// `off`: the operator declined enforcement.
+    Off,
+    /// Any other value: named once, then read as unset. Never read as off.
+    Unknown(String),
+}
+
+fn enforcement_setting(value: Option<&std::ffi::OsStr>) -> EnforcementSetting {
+    match value {
+        None => EnforcementSetting::On,
+        Some(value) if value == "off" => EnforcementSetting::Off,
+        Some(value) => EnforcementSetting::Unknown(value.to_string_lossy().into_owned()),
+    }
+}
+
+/// The driver `ark run` supervises with. Enforcement is on unless the operator set
+/// `ARK_ENFORCEMENT=off`; the code every gate builds is the code that runs (no cargo feature).
+fn run_driver(
+    setting: EnforcementSetting,
+    berth: &Berth,
+    manifest: &RuntimeManifest,
+) -> Box<dyn Driver> {
+    match setting {
+        EnforcementSetting::Off => {
+            eprintln!(
+                "ark: enforcement declined by the operator ({ENFORCEMENT_VAR}=off): every child runs as the native driver starts it, a declared bound is recorded at tier None, and a child that requires a tier is refused"
+            );
+            return Box::new(UnboundedDriver::declined_by_operator(
+                manifest.envelope.clone(),
+            ));
+        }
+        EnforcementSetting::Unknown(value) => eprintln!(
+            "ark: {ENFORCEMENT_VAR}={value:?} is not a setting (only \"off\" declines enforcement); enforcement stays on"
+        ),
+        EnforcementSetting::On => {}
+    }
+    bounding_driver(berth, manifest)
+}
+
+#[cfg(target_os = "linux")]
+fn bounding_driver(berth: &Berth, manifest: &RuntimeManifest) -> Box<dyn Driver> {
+    use ark_supervisor::enforce::{BerthLock, BoundingDriver};
+    // Another ark holding the lock (`take` names its pid), or a lock that errs, never stops
+    // supervision: ark supervises with no leaf, and the sensed enclosure says so.
+    let lock = match BerthLock::take(berth) {
+        Ok(lock) => lock,
+        Err(error) => {
+            eprintln!(
+                "ark: the berth's enclosure lock was refused ({error}); children get no leaf of their own"
+            );
+            None
+        }
+    };
+    Box::new(BoundingDriver::sense(
+        berth,
+        manifest.envelope.clone(),
+        lock,
+    ))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn bounding_driver(berth: &Berth, manifest: &RuntimeManifest) -> Box<dyn Driver> {
+    Box::new(UnboundedDriver::sense(berth, manifest.envelope.clone()))
 }
 
 fn effective_log_level(

@@ -19,6 +19,12 @@ pub const WORKSPACE_BASE: &str = include_str!(
 fn invalid(error: impl std::fmt::Display) -> Refusal {
     Refusal::new("manifest-invalid", error.to_string())
 }
+fn unknown_measure(manifest: &RuntimeManifest) -> bool {
+    manifest
+        .envelope
+        .as_ref()
+        .is_some_and(|e| e.measure == ark_core::manifest::Measure::Unknown)
+}
 /// Parse the committed base, without creating device state.
 pub fn workspace_base() -> Result<RuntimeManifest> {
     RuntimeManifest::from_json(WORKSPACE_BASE).map_err(invalid)
@@ -114,6 +120,29 @@ impl ManifestStore {
         validate_secrets(&base)?;
         Ok(base)
     }
+    // The one reading of what the device already declared, for the grace bound (AY, AZ): the
+    // stored head, else the saved base, which is what `read()` returns on a chain without an
+    // explicit base. An explicit base is never read here: until it is the head or the saved base
+    // its children are newly declared. Two calls judge against it: `commit`, for every manifest
+    // that becomes the head (an act, an adoption), and `reconcile`, for an explicit base on a
+    // chain with no head, before `project` saves it (an apply, the first act). The comparison is
+    // of whole child declarations: a child whose grace is above the bound is refused unless it
+    // equals, field for field, the prior's child of that name. So an adopted, a first-head or a
+    // headless-applied base is refused for a new child above the bound and for any change to
+    // such a child, including a grace lowered but still above the bound or a changed argv; one
+    // carrying a saved child unchanged is accepted.
+    // BA3: with no head, a saved base that cannot be read, parsed or validated is no prior, for
+    // both calls: every child of the judged manifest counts as newly declared and only a grace
+    // above the bound refuses, as before AY for an act, which never read that file. An absent
+    // file still falls back to the workspace base (`saved_base`). Only this reading tolerates
+    // the unreadable file: `base`, `read`, `project` and `preview` of a store without an
+    // explicit base still refuse it, because there it is that store's base.
+    fn grace_prior(&self) -> Result<Option<RuntimeManifest>> {
+        match self.head()? {
+            Some(head) => self.version(&head.cid).map(Some),
+            None => Ok(self.saved_base().ok()),
+        }
+    }
     fn chain(&self) -> PathBuf {
         self.root.join("manifest")
     }
@@ -176,6 +205,19 @@ impl ManifestStore {
         self.write_act(ManifestAct::Follow { channel, mode, pin }, None)
     }
     fn commit(&self, manifest: &RuntimeManifest) -> Result<()> {
+        // AV, AY: the one place a manifest becomes the head refuses a child it introduces or
+        // changes above the grace bound, judged against `grace_prior` (the stored head, else
+        // the saved base). A child carried forward unchanged stays, with or without a head, so
+        // it can still be stopped and declared again. A base saved without a head is checked
+        // in `reconcile` (AZ). An unreadable saved base with no head is no prior (BA3).
+        let prior = self.grace_prior()?;
+        manifest
+            .check_declared_shutdown_grace(prior.as_ref())
+            .map_err(invalid)?;
+        // BC6: the envelope by the same rule, against the same prior.
+        manifest
+            .check_declared_envelope(prior.as_ref())
+            .map_err(invalid)?;
         let base = self.base()?;
         let base_cid = base.cid().map_err(invalid)?;
         files::atomic_bytes(
@@ -211,7 +253,36 @@ impl ManifestStore {
     fn reconcile_base(&self) -> Result<RuntimeManifest> {
         self.reconcile().map(|(manifest, _)| manifest)
     }
+    // An explicit base will be serialized again, even when the chain has no head.
+    // The fallback cannot reproduce a newer writer's measure or its content address.
+    fn check_base_measure(&self) -> Result<()> {
+        if self.explicit_base && unknown_measure(&self.base) {
+            return Err(invalid(
+                "the base declares an unknown memory measure. Use an ark that knows that measure before applying it",
+            ));
+        }
+        Ok(())
+    }
     fn reconcile(&self) -> Result<(RuntimeManifest, Vec<String>)> {
+        self.check_base_measure()?;
+        // AZ: with no head, `project` saves an explicit base as runtime-manifest.json and no
+        // `commit` runs, so the base is checked here as the declaration it is, against the saved
+        // base it would replace, before the store writes any of its files (the chain directory
+        // and its lock file already exist: the caller's lock creates them, as before AZ).
+        // BA1, BA3: a saved base that cannot be read, parsed or validated is no prior (that
+        // rule lives in `grace_prior`), so every child of the applied base counts as newly
+        // declared and only a grace above the bound refuses; anything else is projected over
+        // the unreadable file, as before AZ.
+        if self.explicit_base && self.head()?.is_none() {
+            let prior = self.grace_prior()?;
+            self.base
+                .check_declared_shutdown_grace(prior.as_ref())
+                .map_err(invalid)?;
+            // BC6: the envelope by the same rule, against the same prior.
+            self.base
+                .check_declared_envelope(prior.as_ref())
+                .map_err(invalid)?;
+        }
         self.claim_projections()?;
         let manifest = self.read()?;
         let Some(adoption) = self.adoption(&manifest)? else {
@@ -266,6 +337,7 @@ impl ManifestStore {
     /// owner marker on a projection). The one gap: a projection parent that cannot be
     /// created fails apply but passes preview, because checking it would mean creating it.
     pub fn preview(&self) -> Result<ManifestPreview> {
+        self.check_base_measure()?;
         self.check_projections()?;
         if self.head()?.is_none() {
             return ManifestPreview::between(&self.saved_base()?, &self.base()?);
@@ -434,13 +506,18 @@ impl ManifestStore {
     }
     fn project(&self, manifest: &RuntimeManifest) -> Result<()> {
         self.claim_projections()?;
-        files::atomic_bytes(
-            &self.root.join("runtime-manifest.json"),
-            declaration::render_manifest(&self.base()?)
-                .map_err(invalid)?
-                .as_bytes(),
-            0o600,
-        )?;
+        // A headless replay reads this file as its own source. Keep its exact bytes
+        // when we cannot render the measure, but still repair the other projections.
+        let base = self.base()?;
+        if !unknown_measure(&base) {
+            files::atomic_bytes(
+                &self.root.join("runtime-manifest.json"),
+                declaration::render_manifest(&base)
+                    .map_err(invalid)?
+                    .as_bytes(),
+                0o600,
+            )?;
+        }
         if let Some(path) = &self.projections.runtime_config {
             let replay = self.chain().join(format!(
                 "{}.runtime-config",
@@ -948,6 +1025,47 @@ fn observe_with(
 mod tests {
     use super::*;
     use ark_core::declaration::FollowMode;
+
+    #[test]
+    fn replay_keeps_an_unknown_measure_in_the_saved_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = dir.path().join("runtime-manifest.json");
+        let mut base: serde_json::Value = serde_json::from_str(WORKSPACE_BASE).unwrap();
+        base["envelope"] = serde_json::json!({"measure": "working_set"});
+        let original = base.to_string();
+        fs::write(&saved, &original).unwrap();
+        let store = ManifestStore::from_source(
+            dir.path(),
+            None,
+            Projections {
+                runtime_config: None,
+                bin_tools: None,
+            },
+        )
+        .unwrap();
+        store.apply().unwrap();
+        assert_eq!(fs::read_to_string(saved).unwrap(), original);
+    }
+
+    #[test]
+    fn applying_an_unrecognized_measure_cannot_save_the_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut base = workspace_base().unwrap();
+        base.envelope = Some(serde_json::from_str(r#"{"measure":"working_set"}"#).unwrap());
+        let store = ManifestStore::new(
+            dir.path(),
+            base,
+            Projections {
+                runtime_config: None,
+                bin_tools: None,
+            },
+        )
+        .unwrap();
+        assert!(store.preview().is_err());
+        let error = store.apply().unwrap_err();
+        assert!(error.to_string().contains("unknown memory measure"));
+        assert!(!dir.path().join("runtime-manifest.json").exists());
+    }
 
     #[test]
     fn committed_base_survives_a_failed_projection_after_an_act() {

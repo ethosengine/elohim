@@ -13,9 +13,13 @@ use std::{
 
 use ark_core::{
     berth::Berth,
+    enforce::{meets, Breach, Enforcement, NoLeaf},
+    exit::ExitClass,
+    limits::LimitChain,
     manifest::{ChildSpec, ProcessKind},
     passport::EffectiveTier,
     sample::ProcessSample,
+    shed::{Pressure, PressureUnknown},
 };
 
 /// Host facts a driver reports about the machine it launches into.
@@ -28,16 +32,22 @@ pub struct Fingerprint {
     pub hostname: String,
     /// The running kernel release.
     pub kernel: String,
-    /// Whether this process could write the cgroup-v2 delegation file.
+    /// Whether this process may write its OWN cgroup-v2 level (the leaf `/proc/self/cgroup`
+    /// names) and that level's `cgroup.subtree_control`.
     ///
-    /// Probed read-only with `access(W_OK)`; false wherever the envelope has not been
-    /// delegated a cgroup subtree, which is every S0 host.
+    /// Probed read-only with `access(W_OK)`: a capability observed, not a limit applied.
     pub cgroup_v2_delegated: bool,
     /// The enforcement tier the host offers.
     ///
     /// [`EffectiveTier::None`] in S0: the envelope declares limits and witnesses deaths, and
     /// enforces nothing yet.
     pub effective_tier: EffectiveTier,
+    /// The limit chain this process answers to: hard, boundaries leaf to root, governing.
+    ///
+    /// Device-private and ephemeral: sensed on every fingerprint, never persisted, and never
+    /// carried into the passport (a cgroup path carries a uid and session names). It is
+    /// observation, not enforcement: `effective_tier` stays `None`.
+    pub limits: LimitChain,
 }
 
 /// A child that is running, together with what was verified before it started.
@@ -59,6 +69,54 @@ pub struct Started {
     pub artifact_path: PathBuf,
     /// Wall-clock spawn time in milliseconds since the Unix epoch.
     pub started_at_epoch_ms: u64,
+    /// What a bounding driver achieved for this child; `None` when no bound was declared or the
+    /// driver bounds nothing (the native driver).
+    pub enforcement: Option<Enforcement>,
+}
+
+/// What a driver learned about a death after it was reaped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settled {
+    /// The exit class, promoted to [`ExitClass::OomKilled`] when the child's own leaf counted an
+    /// out-of-memory kill at its death.
+    pub class: ExitClass,
+    /// What the child's leaf counted over its life, when anything was counted.
+    pub breach: Option<Breach>,
+    /// BC4: how the child's leaf ended.
+    pub leaf: LeafEnd,
+}
+
+/// Bound on each of helper reaping and cgroup removal.
+pub(crate) const LEAF_DRAIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// BC4: how a dead child's leaf ended, once the driver settled it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LeafEnd {
+    /// The child had no leaf: its stop reached its pid and its process group only, so a
+    /// descendant that left the group may outlive it.
+    #[default]
+    NoLeaf,
+    /// Whatever remained in the leaf was killed with the leaf's own `cgroup.kill` (never a walk of
+    /// pids), and the leaf was removed: nothing the child started runs on.
+    Emptied,
+    /// The leaf disappeared before removal. Its contents could not be verified.
+    Gone,
+    /// The leaf could not be removed: something may still run in it.
+    Left,
+}
+
+/// What one periodic look at a running child's bound changed: the enforcement is lower than it
+/// was, and why. A look that changed nothing (no drift, or a changed knob put back and read back
+/// as written) returns no `Recheck`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recheck {
+    /// The child's enforcement now, never above what it was ([`ark_core::drift::lower_for`]).
+    pub enforcement: Enforcement,
+    /// Why the bound stopped holding (a knob that could not be put back or was contested, the
+    /// leaf gone, the child seen outside it). Each lowered resource carries its own reason in
+    /// `enforcement`; this one is the reason of the loss that took the tier below the child's
+    /// required tier ([`ark_core::drift::deciding_cause`]), and so a withdrawal's `why`.
+    pub why: NoLeaf,
 }
 
 /// The seam between a declared child and a running one.
@@ -93,6 +151,52 @@ pub trait Driver: Send + Sync {
     fn running_artifact_sha256(&self, _pid: u32) -> Option<String> {
         None
     }
+
+    /// Look once at a running child's bound, as the supervisor's watch does on its tick: put back
+    /// a knob that changed in a leaf that still exists, and lower the enforcement where the bound
+    /// no longer holds. `Some` only when the enforcement was lowered by this look. The caller
+    /// must still own the unreaped child, so `pid` names no other process. The default bounds
+    /// nothing, so it has nothing to look at.
+    fn recheck(&self, _pid: u32) -> Option<Recheck> {
+        None
+    }
+
+    /// Consume a known death with the driver's record for that incarnation.
+    fn reap_and_settle(
+        &self,
+        pid: u32,
+    ) -> Result<(Settled, ProcessSample), crate::reaper::ReapError> {
+        let (class, sample) = crate::reaper::reap_with_rusage(pid)?;
+        Ok((self.settle(pid, class), sample))
+    }
+
+    /// Called once a child's death has been reaped: reads what the child's own leaf counted and
+    /// releases what the driver held for it (the leaf, when it can be removed). The default
+    /// bounds nothing, so it returns the class unchanged.
+    fn settle(&self, _pid: u32, class: ExitClass) -> Settled {
+        Settled {
+            class,
+            breach: None,
+            leaf: LeafEnd::NoLeaf,
+        }
+    }
+
+    /// One reading of memory pressure at the level that governs this device's memory, for the
+    /// supervisor's single pressure step. The default senses nothing: a stand-in driver never
+    /// reads the host it is not running on, so nothing is shed under it.
+    fn memory_pressure(&self) -> Pressure {
+        Pressure::Unknown(PressureUnknown::NotSensed)
+    }
+}
+
+/// Memory pressure on the running host, read through the one reader
+/// (`elohim_device_runtime::limits`): the committed measure at the governing level, against the
+/// governing memory limit. The drivers that run children on this host answer
+/// [`Driver::memory_pressure`] with it.
+pub fn sense_memory_pressure() -> Pressure {
+    let chain = elohim_device_runtime::limits::sense();
+    let committed = elohim_device_runtime::limits::sense_committed(&chain);
+    ark_core::shed::pressure(chain.governing.memory.as_ref(), committed)
 }
 
 /// A refusal or failure on the path from declaration to running process.
@@ -135,4 +239,107 @@ pub enum DriverError {
     /// A signal could not be delivered.
     #[error("signal: {0}")]
     Signal(String),
+    /// The child requires an enforcement tier this host did not achieve, so it was not started.
+    /// Never weaker in silence: the achieved tier and why are carried for the record.
+    #[error("not started: {}", .0.summary())]
+    TierRefused(Box<Enforcement>),
+    /// A declared figure the kernel cannot hold; the child is not started.
+    #[error("not started: {0}")]
+    Unexpressible(String),
+}
+
+/// The one requirement check every driver makes before it launches anything: `Ok` with the
+/// enforcement when the achieved tier meets `required` (or nothing is required), otherwise
+/// [`DriverError::TierRefused`] carrying the enforcement with the requirement it missed.
+///
+/// # Errors
+///
+/// [`DriverError::TierRefused`] when the achieved tier is below the requirement.
+pub fn require_tier(
+    required: Option<&EffectiveTier>,
+    mut enforcement: Enforcement,
+) -> Result<Enforcement, DriverError> {
+    match required {
+        Some(required) if !meets(&enforcement.tier, required) => {
+            enforcement.refused_below = Some(required.clone());
+            Err(DriverError::TierRefused(Box::new(enforcement)))
+        }
+        _ => Ok(enforcement),
+    }
+}
+
+/// Lines kept for a test that asserts what ark said; `None` (nothing kept) unless a test asked.
+static SAID: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+thread_local! {
+    /// What this thread said, for a unit test that runs the code on its own thread.
+    static SAID_HERE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Print one line of what ark says to its operator (standard error). A test may also keep it:
+/// see [`keep_said`]. Nothing is kept outside a test.
+pub fn say(line: &str) {
+    eprintln!("{line}");
+    #[cfg(test)]
+    SAID_HERE.with(|said| said.borrow_mut().push(line.to_string()));
+    if let Some(kept) = SAID
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .as_mut()
+    {
+        kept.push(line.to_string());
+    }
+}
+
+/// Start keeping every line [`say`] prints, in this process, for a test that asserts on them
+/// (an integration test, whose supervision threads are not its own). Never called by ark.
+pub fn keep_said() {
+    SAID.lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get_or_insert_with(Vec::new);
+}
+
+/// The lines kept since [`keep_said`]; empty when nothing asked to keep them.
+pub fn said() -> Vec<String> {
+    SAID.lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone()
+        .unwrap_or_default()
+}
+
+/// What this thread said (unit tests only).
+#[cfg(test)]
+pub(crate) fn said_here() -> Vec<String> {
+    SAID_HERE.with(|said| said.borrow().clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use ark_core::enforce::{unbounded, ChildBound, NotApplied};
+
+    use super::*;
+
+    /// A required tier this build does not know is never met, whatever the driver achieved, and
+    /// `require_tier` refuses it with no special case of its own (`meets` carries the rule).
+    #[test]
+    fn a_required_unknown_tier_is_refused_at_every_achieved_tier() {
+        for achieved in [
+            EffectiveTier::Enforced,
+            EffectiveTier::Bounded,
+            EffectiveTier::Delegated,
+            EffectiveTier::Intrinsic,
+            EffectiveTier::None,
+            EffectiveTier::Unknown,
+        ] {
+            let mut enforcement = unbounded(&ChildBound::default(), NotApplied::NoBoundingDriver);
+            enforcement.tier = achieved.clone();
+            match require_tier(Some(&EffectiveTier::Unknown), enforcement) {
+                Err(DriverError::TierRefused(refused)) => {
+                    assert_eq!(refused.refused_below, Some(EffectiveTier::Unknown));
+                }
+                other => panic!("achieved {achieved:?} met a required Unknown: {other:?}"),
+            }
+        }
+    }
 }

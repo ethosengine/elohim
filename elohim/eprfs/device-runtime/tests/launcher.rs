@@ -88,6 +88,18 @@ fn settle_exec(launcher: &Path, store_root: &Path, tool: &str) {
 }
 /// Linux `ETXTBSY` ("Text file busy").
 const ETXTBSY: i32 = 26;
+/// A purpose-built tool for the store to hold: a `/bin/sh` script the test writes itself.
+/// Ingesting a host binary such as `/bin/echo` and launching it under the tool's name assumes
+/// that binary tolerates a foreign argv[0]; a multicall coreutils (uutils, as Ubuntu 26.04
+/// installs it) dispatches on argv[0] and refuses `epr` or `brit`. The script calls the host
+/// program by its own name, so the launcher's argv[0] never reaches it.
+fn stand_in(dir: &Path, body: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("stand-in");
+    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
 #[test]
 fn inspect_current_ignores_overrides_and_does_not_publish_a_pin_or_usage_lease() {
     let (tmp, store, bin, cid) = setup("epr", Path::new("/bin/bash"));
@@ -231,7 +243,8 @@ fn alias_argv_zero_and_non_utf8_arguments_survive_exec() {
 }
 #[test]
 fn two_processes_publish_one_pin_using_bin_store_override() {
-    let (tmp, store, bin, cid) = setup("epr", Path::new("/bin/echo"));
+    let tool = tempfile::tempdir().unwrap();
+    let (tmp, store, bin, cid) = setup("epr", &stand_in(tool.path(), "echo \"$@\""));
     let mut children = Vec::new();
     for _ in 0..2 {
         children.push(
@@ -379,15 +392,72 @@ fn under_ignored_sigchld(command: &mut Command) -> &mut Command {
     }
 }
 
+/// Set on the stand-in run by [`the_launcher_execs_its_tool_with_sigchld_at_its_default`]: it
+/// makes [`sigchld_probe_stand_in`] write this process's `/proc/self/status` and exit.
+const SIGCHLD_PROBE: &str = "LAUNCHER_TEST_SIGCHLD_PROBE";
+
+/// The tool the SIGCHLD test launches: this test binary itself, run with only this test
+/// selected. Inert in an ordinary run. A host program cannot stand in here: a shell installs
+/// its own SIGCHLD disposition (so it would hide what the launcher passes on), and a multicall
+/// coreutils refuses to run under the tool's name.
+#[test]
+fn sigchld_probe_stand_in() {
+    use std::io::Write;
+    // Act only when both hold: the variable is set and this process was started with exactly
+    // the probe's arguments. Either alone (a variable left in the outer environment, or an
+    // ordinary run that selects this test) leaves the test a no-op that returns normally.
+    let exact = std::env::args().skip(1).eq(PROBE_ARGS.iter().copied());
+    if std::env::var_os(SIGCHLD_PROBE).is_none() || !exact {
+        return;
+    }
+    let status = fs::read("/proc/self/status").unwrap();
+    std::io::stdout().write_all(&status).unwrap();
+    std::io::stdout().flush().unwrap();
+    std::process::exit(0);
+}
+
+/// Arguments that make a copy of this test binary run only [`sigchld_probe_stand_in`].
+const PROBE_ARGS: [&str; 4] = [
+    "sigchld_probe_stand_in",
+    "--exact",
+    "--nocapture",
+    "--test-threads=1",
+];
+
+/// The probe acts only on its exact arguments: with the variable set in the outer environment,
+/// an ordinary run that merely includes the stand-in runs it as a no-op and reports normally,
+/// rather than ending the test binary early with exit 0.
+#[test]
+fn an_ordinary_run_with_the_probe_variable_set_runs_to_its_summary() {
+    let ordinary = Command::new(std::env::current_exe().unwrap())
+        .args(["sigchld_probe_stand_in", "--test-threads=1"])
+        .env(SIGCHLD_PROBE, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&ordinary.stdout);
+    assert!(ordinary.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("test result: ok. 1 passed"),
+        "the run reached libtest's summary: {stdout}"
+    );
+    assert!(
+        !stdout.contains("SigIgn:"),
+        "the probe stayed inert: {stdout}"
+    );
+}
+
 /// A launcher started with SIGCHLD ignored execs its tool with SIGCHLD at its default: the
-/// tool, here `cat` of its own `/proc/self/status`, reports no SIGCHLD in `SigIgn`. The same
-/// program started directly under the same parent reports it ignored, which is what an exec
-/// passes on when nothing resets it.
+/// tool, here the probe that writes its own `/proc/self/status`, reports no SIGCHLD in
+/// `SigIgn`. The same program started directly under the same parent reports it ignored,
+/// which is what an exec passes on when nothing resets it.
 #[test]
 fn the_launcher_execs_its_tool_with_sigchld_at_its_default() {
-    let (tmp, store, bin, _) = setup("brit", Path::new("/bin/cat"));
-    let direct = under_ignored_sigchld(&mut Command::new("/bin/cat"))
-        .arg("/proc/self/status")
+    let probe = std::env::current_exe().unwrap();
+    let (tmp, store, bin, _) = setup("brit", &probe);
+    let direct = under_ignored_sigchld(&mut Command::new(&probe))
+        .args(PROBE_ARGS)
+        .env_clear()
+        .env(SIGCHLD_PROBE, "1")
         .output()
         .unwrap();
     assert!(direct.status.success());
@@ -397,9 +467,10 @@ fn the_launcher_execs_its_tool_with_sigchld_at_its_default() {
     );
 
     let launched = under_ignored_sigchld(&mut Command::new(bin.join("brit")))
-        .arg("/proc/self/status")
+        .args(PROBE_ARGS)
         .env_clear()
         .env("BIN_STORE", store.root().parent().unwrap())
+        .env(SIGCHLD_PROBE, "1")
         .current_dir(tmp.path())
         .output()
         .unwrap();

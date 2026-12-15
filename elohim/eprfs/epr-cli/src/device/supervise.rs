@@ -11,9 +11,12 @@
 //! projections of the private chain: no DHT head, no route, no peer fact. Deleting the
 //! data root loses only the death history; the next `supervise` rebuilds the rest.
 //!
-//! Declaration is not enforcement: ark reports `EffectiveTier::None`. Supervision here
-//! means restart and witnessed deaths, never a bound. The workspace RAM guard and the
-//! berth lease remain the only enforcers.
+//! Declaration is not enforcement: ark bounds only a child whose manifest entry declares a
+//! bound, and the device manifest declares none, so its children run at `EffectiveTier::None`.
+//! Supervision here means restart and witnessed deaths. Where a systemd user manager is
+//! present, ark is started in a delegated scope of its own (`systemd-run --user --scope -p
+//! Delegate=yes`), so the cgroup it may enclose its children in is its own and nobody else's;
+//! anywhere else it starts as a plain detached process and says why in one line.
 use crate::flow::carry::grant::{verify_grant, GrantCheck, GrantCheckBasis, VerifyTarget};
 use ark_core::{declaration, ArtifactRef, Berth, Passport, RuntimeManifest};
 use elohim_device_runtime::{
@@ -49,8 +52,6 @@ fn ark_pool_slot() -> Option<PathBuf> {
 /// Margin past the longest declared shutdown grace before a stop is called failed: ark
 /// signals each child, waits its grace, then reaps and writes its passport.
 const STOP_MARGIN: Duration = Duration::from_secs(10);
-/// How long a fresh ark is watched for an immediate refusal (bad berth, bad manifest).
-const START_WATCH: Duration = Duration::from_millis(1500);
 /// Two clocks (the kernel's boot-relative start tick and ark's epoch stamp) disagree by
 /// rounding; a pid whose start is further than this from the passport's is someone else.
 const START_TOLERANCE_MS: u64 = 2_000;
@@ -60,6 +61,9 @@ const HANDOVER_WAIT: Duration = Duration::from_secs(20);
 type Outcome<T> = Result<T, String>;
 
 mod receipt;
+mod scope;
+
+use scope::{delegated_scope, watch_start, Host, Scope, Watched};
 
 /// Whether supervise speaks on stderr: a `bin` verb's stdout is its JSON, which a restart's lines
 /// must not precede.
@@ -70,18 +74,50 @@ pub(crate) fn say_on_stderr() {
     SAY_ON_STDERR.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// One supervise line, on stdout or (for a `bin` verb) stderr. AF: a line that cannot be written
+/// (its reader is gone, as when a watcher that ran supervise died) is dropped, never a panic: a
+/// panic between the old ark's stop and the new one's start would leave the device down.
 macro_rules! say {
-    ($($arg:tt)*) => {
-        if SAY_ON_STDERR.load(std::sync::atomic::Ordering::Relaxed) {
-            eprintln!($($arg)*)
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = if SAY_ON_STDERR.load(std::sync::atomic::Ordering::Relaxed) {
+            writeln!(std::io::stderr(), $($arg)*)
         } else {
-            println!($($arg)*)
+            writeln!(std::io::stdout(), $($arg)*)
+        };
+    }};
+}
+
+/// Where a start's operator lines go when a person runs it: stdout, or stderr for a `bin` verb
+/// (as [`say!`] chooses). A start takes its writer as an argument, so a test reads every line a
+/// fallback says instead of asserting nothing.
+struct Said;
+
+impl Write for Said {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if SAY_ON_STDERR.load(std::sync::atomic::Ordering::Relaxed) {
+            std::io::stderr().write(buf)
+        } else {
+            std::io::stdout().write(buf)
         }
-    };
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if SAY_ON_STDERR.load(std::sync::atomic::Ordering::Relaxed) {
+            std::io::stderr().flush()
+        } else {
+            std::io::stdout().flush()
+        }
+    }
+}
+
+/// One operator line to `out`. A line that cannot be written is not a reason to fail a start.
+fn tell(out: &mut dyn Write, line: impl std::fmt::Display) {
+    let _ = writeln!(out, "{line}");
 }
 
 /// What `supervise` recorded about the ark it started.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Started {
     pid: u32,
@@ -90,7 +126,61 @@ struct Started {
     manifest_cid: String,
     ark: PathBuf,
     started_at_epoch_ms: u64,
+    /// This start declined enforcement (`--no-enforcement`): ark ran with `ARK_ENFORCEMENT=off`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    declined_enforcement: bool,
+    /// This start declined the scope (`--no-scope`): ark started plainly.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    declined_scope: bool,
+    /// Ark runs in a delegated scope of its own. A record written before the field existed reads
+    /// as not scoped.
+    #[serde(default)]
+    scoped: bool,
+    /// What `/proc/<pid>/exe` read once the pid was proven ark at its start: later proof
+    /// accepts exactly this (or it ` (deleted)`), whatever the ark path names by then. A record
+    /// written before the field existed proves by the ark path as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exe: Option<PathBuf>,
 }
+
+impl Started {
+    fn declined(&self) -> Decline {
+        Decline {
+            enforcement: self.declined_enforcement,
+            scope: self.declined_scope,
+        }
+    }
+}
+
+/// What the operator declined for one start of ark. It is an argument of that one `epr device
+/// supervise` invocation, never an environment variable and never carried: a restart epr makes
+/// itself starts with enforcement on and the scope by detection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Decline {
+    /// `--no-enforcement`: ark is started with `ARK_ENFORCEMENT=off`.
+    enforcement: bool,
+    /// `--no-scope`: ark is started plainly, without a delegated scope.
+    scope: bool,
+}
+
+impl Decline {
+    /// The arguments that ask for this decline, for a line that says how to ask again.
+    fn flags(self) -> String {
+        let mut flags = Vec::new();
+        if self.enforcement {
+            flags.push("--no-enforcement");
+        }
+        if self.scope {
+            flags.push("--no-scope");
+        }
+        flags.join(" ")
+    }
+}
+
+/// The operator's switches over one ark. epr never hands them to ark from its own environment
+/// (it removes both, then sets `ARK_ENFORCEMENT=off` only for `--no-enforcement`), and a
+/// manifest process may not declare either.
+pub(super) const SUPERVISE_SWITCHES: [&str; 2] = ["ARK_ENFORCEMENT", "EPR_ARK_SCOPE"];
 
 /// One supervised child as the passport reports it.
 #[derive(Debug, Clone, Serialize)]
@@ -111,6 +201,8 @@ pub(crate) struct Status {
     pid: Option<u32>,
     /// The manifest the running ark was started with.
     manifest_cid: Option<String>,
+    /// The running ark runs in a delegated scope of its own (false when none runs).
+    scoped: bool,
     /// The chain's head now.
     head_cid: String,
     /// Whether the head declares any process at all.
@@ -119,6 +211,12 @@ pub(crate) struct Status {
     incarnation: Option<u64>,
     witnesses: usize,
     processes: Vec<ChildStatus>,
+    /// What a running ark was started declining (absent when none runs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    declined: Option<String>,
+    /// The passport is present and unreadable: what the record proves is still said, and this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    passport_error: Option<String>,
 }
 
 struct Options {
@@ -128,6 +226,15 @@ struct Options {
     root: Option<PathBuf>,
     data_root: Option<PathBuf>,
     handover: bool,
+    decline: Decline,
+    /// Y: the head CID a carried restart's asker judged (hidden `--expect-head`).
+    expect_head: Option<String>,
+    /// AC: the trigger a carried restart's asker had (hidden `--carried`).
+    carried: Option<String>,
+    /// AG: the asker a carried unit waits for and is named by (hidden `--wait-pid`).
+    wait_pid: Option<u32>,
+    /// AG: that asker's start tick (hidden `--wait-start`).
+    wait_start: Option<u64>,
 }
 
 pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
@@ -138,6 +245,11 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         root: None,
         data_root: None,
         handover: false,
+        decline: Decline::default(),
+        expect_head: None,
+        carried: None,
+        wait_pid: None,
+        wait_start: None,
     };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -146,15 +258,43 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
             "--stop" => opts.stop = true,
             "--json" => opts.json = true,
             "--handover" => opts.handover = true,
+            "--no-enforcement" => opts.decline.enforcement = true,
+            "--no-scope" => opts.decline.scope = true,
+            // Y, AC: hidden; only a carried unit's asker passes them (see `carry_args`).
+            "--expect-head" => {
+                opts.expect_head = Some(iter.next().ok_or("--expect-head needs a CID")?.clone());
+            }
+            "--carried" => {
+                let trigger = iter.next().ok_or("--carried needs the asker's trigger")?;
+                if !CARRIED_TRIGGERS.contains(&trigger.as_str()) {
+                    return Err(format!(
+                        "--carried takes {}, not {trigger}",
+                        CARRIED_TRIGGERS.join(" or ")
+                    ));
+                }
+                opts.carried = Some(trigger.clone());
+            }
+            "--wait-pid" => {
+                let pid = iter.next().ok_or("--wait-pid needs a pid")?;
+                opts.wait_pid = Some(
+                    pid.parse()
+                        .map_err(|_| format!("--wait-pid expects a pid, got {pid}"))?,
+                );
+            }
+            "--wait-start" => {
+                let ticks = iter.next().ok_or("--wait-start needs a start tick")?;
+                opts.wait_start = Some(
+                    ticks
+                        .parse()
+                        .map_err(|_| format!("--wait-start expects a start tick, got {ticks}"))?,
+                );
+            }
             "--root" | "--data-root" => {
-                let value = iter
-                    .next()
-                    .ok_or_else(|| format!("{arg} needs a path"))?
-                    .into();
+                let value: &String = iter.next().ok_or_else(|| format!("{arg} needs a path"))?;
                 if arg == "--root" {
-                    opts.root = Some(value);
+                    opts.root = Some(value.into());
                 } else {
-                    opts.data_root = Some(value);
+                    opts.data_root = Some(data_root_arg(value));
                 }
             }
             "--help" | "-h" => {
@@ -172,14 +312,51 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
             "--handover belongs to a supervise that starts ark, not --status or --stop".into(),
         );
     }
+    let carried = [
+        opts.expect_head.is_some(),
+        opts.carried.is_some(),
+        opts.wait_pid.is_some(),
+        opts.wait_start.is_some(),
+    ];
+    if carried.contains(&true) && (opts.status || opts.stop) {
+        return Err("--expect-head and --carried belong to a carried restart".into());
+    }
+    if carried.contains(&true) && carried.contains(&false) {
+        return Err(
+            "a carried restart takes --carried, --expect-head, --wait-pid and --wait-start \
+             together"
+                .into(),
+        );
+    }
+    // AJ 7: a carried restart keeps the declines its asker's ark was started with (AC), so one
+    // named beside it is refused here rather than dropped.
+    if carried.contains(&true) && opts.decline != Decline::default() {
+        return Err(format!(
+            "{} does not belong to a carried restart, which keeps the declines its asker's ark \
+             was started with",
+            opts.decline.flags()
+        ));
+    }
+    if opts.decline != Decline::default() && (opts.status || opts.stop) {
+        return Err(format!(
+            "{} belongs to a supervise that starts ark, not --status or --stop",
+            opts.decline.flags()
+        ));
+    }
     let checkout = here_checkout();
     let data_root = opts
         .data_root
         .clone()
         .unwrap_or_else(|| default_data_root(&checkout));
-    let head = super::declaration::store(opts.root.clone(), None, None)?
-        .read()
-        .map_err(|e| e.to_string())?;
+    if let (Some(trigger), Some(_), Some(_)) =
+        (opts.carried.as_deref(), opts.wait_pid, opts.wait_start)
+    {
+        // AK: named from its own arguments as its asker named it; the hand unit's asker is the
+        // pid it waits for.
+        let asker = unit_asker(|flag| arg_after(args, flag))?;
+        return carried_hand(&opts, &checkout, &data_root, trigger, asker);
+    }
+    let head = read_device_head(opts.root.clone())?;
     if opts.status {
         let status = read_status(&data_root, &head)?;
         if opts.json {
@@ -190,13 +367,21 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         } else {
             print_status(&status);
         }
-        return Ok(ExitCode::SUCCESS);
+        return Ok(if status.passport_error.is_some() {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        });
     }
     let berth = lease_tool(&checkout);
     if opts.stop {
+        if let Some((pid, runs)) = foreign_record(&data_root) {
+            release_lease(berth.as_deref());
+            return Err(refuse_foreign(&data_root, pid, &runs));
+        }
         match running(&data_root)? {
             Some(started) => {
-                stop_ark(&data_root, &started)?;
+                stop_ark(&data_root, &started, &mut StopRecord::default())?;
                 say!(
                     "device ark: stopped pid {} (manifest {})",
                     started.pid,
@@ -208,26 +393,373 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
         release_lease(berth.as_deref());
         return Ok(ExitCode::SUCCESS);
     }
-    supervise_recorded(&data_root, &head, berth.as_deref(), opts.handover, "hand")
+    supervise_recorded(
+        &data_root,
+        opts.root.as_deref(),
+        &head,
+        berth.as_deref(),
+        opts.handover,
+        Some(opts.decline),
+        "hand",
+        None,
+        &mut StopRecord::default(),
+    )
+}
+
+/// The device's runtime manifest as the chain holds it now.
+fn read_device_head(root: Option<PathBuf>) -> Outcome<RuntimeManifest> {
+    super::declaration::store(root, None, None)?
+        .read()
+        .map_err(|e| e.to_string())
+}
+
+/// AG, AJ 4, AK 1: the user unit that carries a restart asked by pid `pid` at start tick `ticks`.
+/// The one name on both sides: the asker starts the unit under it and its `carried` row names
+/// it ([`carry_unit`]); the unit derives it from its arguments ([`unit_asker`]) for its own rows
+/// and to find that `carried` row.
+pub(crate) fn restart_unit_name(pid: u32, ticks: u64) -> String {
+    format!("epr-device-restart-{pid}-{ticks}")
+}
+
+/// AK 2: the asker a carried unit is named after, read from the unit's own arguments through
+/// `flag` (the value after a flag): `--asker-pid` and `--asker-start` where given (a deferral's
+/// unit, which waits for another pid), else the pid it waits for (`--wait-pid`, `--wait-start`),
+/// which is its asker for a hand or landing unit.
+pub(crate) fn unit_asker<'a>(flag: impl Fn(&str) -> Option<&'a str>) -> Result<(u32, u64), String> {
+    let (pid, start) = match (flag("--asker-pid"), flag("--asker-start")) {
+        (None, None) => ("--wait-pid", "--wait-start"),
+        (Some(_), Some(_)) => ("--asker-pid", "--asker-start"),
+        _ => return Err("--asker-pid and --asker-start go together".into()),
+    };
+    let number = |name: &str| {
+        flag(name)
+            .ok_or_else(|| format!("a carried unit needs {name}"))?
+            .parse::<u64>()
+            .map_err(|_| format!("{name} expects a number"))
+    };
+    let asker = u32::try_from(number(pid)?).map_err(|_| format!("{pid} is out of range"))?;
+    Ok((asker, number(start)?))
+}
+
+/// The value after `flag` in `args`, as a carried unit's own argument parser reads it.
+fn arg_after<'a, S: AsRef<std::ffi::OsStr>>(args: &'a [S], flag: &str) -> Option<&'a str> {
+    args.windows(2)
+        .find(|pair| pair[0].as_ref() == flag)
+        .and_then(|pair| pair[1].as_ref().to_str())
+}
+
+/// AI 1: the refusal of a carried unit no `carried` row names: its asker did not hand over (its
+/// carry was refused at the deadline, or it never asked), so nothing is stopped. AN: when the
+/// receipt cannot be read (`unreadable`, as [`receipt::handed_over`] says it), nothing can name
+/// the unit, and the refusal says why.
+fn not_handed_over(unit: &str, unreadable: Option<&str>) -> String {
+    match unreadable {
+        None => format!(
+            "REFUSED: no carried row names {unit}.service, so its asker did not hand this \
+             restart over; nothing was stopped"
+        ),
+        Some(why) => format!(
+            "REFUSED: the restart receipt cannot be read ({why}), so no carried row hands \
+             {unit}.service this restart; nothing was stopped"
+        ),
+    }
+}
+
+/// The carried unit waits for its asker (`pid` at start tick `ticks`) to exit, up to `wait`.
+fn wait_for_asker(pid: u32, ticks: u64, wait: Duration) -> Outcome<()> {
+    let begun = Instant::now();
+    while is_same_process(pid, ticks) {
+        if begun.elapsed() >= wait {
+            return Err(format!(
+                "its asker pid {pid} still ran after {} s; nothing restarted under it",
+                wait.as_secs()
+            ));
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
+}
+
+/// AG: a carried `device supervise` unit, as its asker started it. It waits for its asker to
+/// exit, takes the restart turn, and only then reads the head and checks it is the head its
+/// asker judged (AG 4), so a head that moves while it waits is refused before anything stops.
+/// However it ends, it writes one final row naming the unit (AG 1); its asker wrote its
+/// `carried` row while it held the turn.
+fn carried_hand(
+    opts: &Options,
+    checkout: &Path,
+    data_root: &Path,
+    trigger: &str,
+    (asker, asker_ticks): (u32, u64),
+) -> Outcome<ExitCode> {
+    let unit = restart_unit_name(asker, asker_ticks);
+    receipt::as_unit(&unit);
+    let before = running(data_root).ok().flatten().map(|started| started.pid);
+    let mut stopped = StopRecord::default();
+    let mut judged: Option<RuntimeManifest> = None;
+    let result = (|| {
+        wait_for_asker(asker, asker_ticks, DEFERRED_WAIT)?;
+        let turn = RestartTurn::take(data_root)?;
+        // AI 1: the asker's `carried` row is the hand-over; without it nothing is stopped.
+        let handed = receipt::handed_over(data_root, &format!("{unit}.service"));
+        if handed != Ok(true) {
+            let line = not_handed_over(&unit, handed.err().as_deref());
+            receipt::Row::new(trigger, None, opts.expect_head.clone()).record(
+                data_root,
+                "refused",
+                Some(line.clone()),
+                0,
+            );
+            return Err(line);
+        }
+        let head = read_device_head(opts.root.clone())?;
+        let now = head.cid().map_err(|e| e.to_string())?;
+        let pid = running(data_root).ok().flatten().map(|started| started.pid);
+        let expect = opts.expect_head.as_deref().unwrap_or_default();
+        if let Some(line) = judged_head_refusal(expect, &now, pid) {
+            receipt::Row::new(trigger, None, None).record(
+                data_root,
+                "refused",
+                Some(line.clone()),
+                0,
+            );
+            return Err(line);
+        }
+        let berth = lease_tool(checkout);
+        let supervised = supervise_recorded(
+            data_root,
+            opts.root.as_deref(),
+            &head,
+            berth.as_deref(),
+            opts.handover,
+            // AC: a carried restart keeps its asker's decline, which is what the record says.
+            None,
+            trigger,
+            Some(turn),
+            &mut stopped,
+        );
+        judged = Some(head);
+        supervised
+    })();
+    if !receipt::unit_wrote(data_root, &unit) {
+        let now = running(data_root).ok().flatten();
+        let pid = now.as_ref().map(|started| started.pid);
+        let (mut outcome, mut reason) =
+            carried_outcome(&result, before, pid, &stopped, &is_same_process);
+        let mut seconds = 0;
+        // AS: `ready` means what a landing's does: every child the head declares that ark
+        // keeps running (permanent, AW) became ready under the landing's own budgets, with
+        // the seconds it took; else `not-ready`, why.
+        if let (true, Some(now), Some(head)) = (outcome == "ready", &now, &judged) {
+            match wait_children(data_root, head, now, None) {
+                Ok(took) => seconds = whole_seconds(took),
+                Err((took, why)) => {
+                    say!(
+                        "device ark: not ready after {} s ({why}); the device is degraded; \
+                         cure: epr device supervise --status",
+                        whole_seconds(took)
+                    );
+                    (outcome, reason, seconds) = ("not-ready", Some(why), whole_seconds(took));
+                }
+            }
+        }
+        receipt::Row::new(trigger, None, opts.expect_head.clone())
+            .record(data_root, outcome, reason, seconds);
+    }
+    result
+}
+
+/// AM: one signal a restart path sent, with the process it reached (pid and start tick).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Signalled {
+    /// SIGTERM to this data root's ark ([`stop_ark`]).
+    Ark { pid: u32, start_ticks: u64 },
+    /// SIGINT to an `epr peer serve` this ark did not start, in a handover ([`hand_over`]).
+    PeerServe { pid: u32, start_ticks: u64 },
+}
+
+/// AM: every signal a restart path sent. It travels with the call: the caller passes one down
+/// and reads it after, so nothing is kept in process-wide state and nothing outlives the call.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StopRecord(Vec<Signalled>);
+
+impl StopRecord {
+    fn sent(&mut self, signalled: Signalled) {
+        self.0.push(signalled);
+    }
+
+    /// Nothing was signalled: only then may a failure be written `refused`.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// One clause per signal, saying whether its process still runs (`runs` is given the pid
+    /// and start tick, so a recycled pid reads as gone).
+    fn said(&self, runs: &dyn Fn(u32, u64) -> bool) -> Vec<String> {
+        let state = |pid, ticks| {
+            if runs(pid, ticks) {
+                "still runs"
+            } else {
+                "is gone"
+            }
+        };
+        self.0
+            .iter()
+            .map(|signalled| match *signalled {
+                Signalled::Ark { pid, start_ticks } => {
+                    format!(
+                        "ark pid {pid} was signalled and {}",
+                        state(pid, start_ticks)
+                    )
+                }
+                Signalled::PeerServe { pid, start_ticks } => format!(
+                    "epr peer serve pid {pid} was interrupted (SIGINT) and {}",
+                    state(pid, start_ticks)
+                ),
+            })
+            .collect()
+    }
+}
+
+/// AA: what a carried `device supervise` that wrote no row of its own did, from its result,
+/// the ark pid before and after it, and every signal it sent (AM).
+fn carried_outcome(
+    supervised: &Outcome<ExitCode>,
+    before: Option<u32>,
+    now: Option<u32>,
+    stopped: &StopRecord,
+    runs: &dyn Fn(u32, u64) -> bool,
+) -> (&'static str, Option<String>) {
+    match (supervised, now) {
+        (Ok(_), Some(pid)) if before == Some(pid) => (
+            "skipped",
+            Some(format!(
+                "ark pid {pid} was current at the head; nothing restarted"
+            )),
+        ),
+        (Ok(_), Some(_)) => ("ready", None),
+        (Ok(_), None) => (
+            "skipped",
+            Some("the head declares no process; ark stopped".into()),
+        ),
+        (Err(error), now) => {
+            // AH, AM: refused means nothing was signalled and the ark this unit found still runs
+            // (or none ran); any signal sent, or a different ark running now, is failed and says
+            // what was signalled and whether each still runs.
+            let other = different_ark(before, now);
+            if stopped.is_empty() && other.is_none() {
+                return ("refused", Some(error.clone()));
+            }
+            (
+                "failed",
+                Some(signalled_reason(error, stopped, runs, other)),
+            )
+        }
+    }
+}
+
+/// AM, AX 1: the clause a failure's reason adds when the ark running now is not the one this
+/// call found (`before`): a landing started a different one in the meantime.
+fn different_ark(before: Option<u32>, now: Option<u32>) -> Option<String> {
+    now.filter(|now| Some(*now) != before)
+        .map(|other| format!("a different ark, pid {other}, runs now"))
+}
+
+/// AL 4, AM 2: a failure's reason after anything was signalled: the error, then each signal and
+/// whether its process still runs, then `more`. A clause the error already says (the stop's own
+/// bound line names its pid) is not said twice.
+fn signalled_reason(
+    error: &str,
+    stopped: &StopRecord,
+    runs: &dyn Fn(u32, u64) -> bool,
+    more: Option<String>,
+) -> String {
+    let mut said: Vec<String> = stopped
+        .said(runs)
+        .into_iter()
+        .filter(|clause| !error.contains(clause.as_str()))
+        .collect();
+    said.extend(more);
+    if said.is_empty() {
+        error.to_owned()
+    } else {
+        format!("{error}; {}", said.join("; "))
+    }
+}
+
+/// The triggers a carried `device supervise` may record: its asker's own.
+const CARRIED_TRIGGERS: [&str; 2] = ["hand", "arrival"];
+
+/// Y: the one line refusing a carried restart whose head moved after its asker judged it, or
+/// `None` when the head is the one judged. Nothing is stopped before it is asked.
+fn judged_head_refusal(expect: &str, now: &str, ark: Option<u32>) -> Option<String> {
+    (expect != now).then(|| {
+        let still = match ark {
+            Some(pid) => format!("ark pid {pid} still runs"),
+            None => "no ark runs".to_owned(),
+        };
+        format!(
+            "REFUSED: the device head is {now}, not {expect} that this restart's asker judged; \
+             nothing was stopped and {still}; run `epr device supervise` to judge it anew"
+        )
+    })
+}
+
+/// `--data-root`, made absolute once at parse: canonical where it exists, else joined to the
+/// working directory.
+fn data_root_arg(value: &str) -> PathBuf {
+    let path = PathBuf::from(value);
+    fs::canonicalize(&path).unwrap_or_else(|_| {
+        std::env::current_dir()
+            .map(|here| here.join(&path))
+            .unwrap_or(path)
+    })
 }
 
 pub(super) fn usage() -> &'static str {
-    "usage: epr device supervise [--handover] [--status [--json] | --stop] \
-     [--root <device root>] [--data-root <path>]\n  \
+    "usage: epr device supervise [--handover] [--no-enforcement] [--no-scope] \
+     [--status [--json] | --stop] [--root <device root>] [--data-root <path>]\n  \
      (ark runs this device's declared manifest from <main checkout>/.eprfs/status/ark/device; \
      a moved head or a child running other bytes than its channel's current reloads it by \
      restart; --handover interrupts an `epr peer serve` this ark did not start so the \
-     declared one can take its serve lock)"
+     declared one can take its serve lock; --no-enforcement starts ark with enforcement declined \
+     and --no-scope starts it without a delegated scope, for this start only: a restart epr makes \
+     itself does not carry either)"
 }
 
+/// `decline` is the hand invocation's explicit request (`Some`), which restarts a current ark
+/// started with a different decline; an automatic supervise passes `None` and never restarts an
+/// ark only to drop its decline. `stopped` receives every signal it sends (AM).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "AM: the stop record is written into a value the caller passes down, never kept in \
+              process-wide state; the other arguments are the supervise call's own"
+)]
 fn supervise(
     data_root: &Path,
+    root: Option<&Path>,
     head: &RuntimeManifest,
     berth: Option<&Path>,
     handover: bool,
+    decline: Option<Decline>,
+    trigger: &str,
+    stopped: &mut StopRecord,
 ) -> Outcome<ExitCode> {
     let head_cid = head.cid().map_err(|e| e.to_string())?;
     let started = running(data_root)?;
+    // AE 5: what this invocation asked, before a child of ark's ask is set aside.
+    let asked = decline;
+    let mut decline = decline;
+    if let Some(started) = &started {
+        refuse_from_under_ark(
+            Path::new("/proc"),
+            started,
+            decline.unwrap_or_default(),
+            ark_bin_named(),
+            root.is_some(),
+        )?;
+        decline = asked_decline(Path::new("/proc"), started, decline);
+    }
     let berth_path = data_root.join("berth.json");
     let foreign: Vec<u32> = arks_for(&berth_path)
         .into_iter()
@@ -248,8 +780,18 @@ fn supervise(
     // At the head, the manifest alone cannot say a child is current: ark resolves `bin:` at
     // each spawn, so a child started before a landing still runs the bytes it was started on.
     let mut stale_binary = false;
+    let redecline = started.as_ref().is_some_and(|started| {
+        started.manifest_cid == head_cid && decline.is_some_and(|d| d != started.declined())
+    });
     if let Some(started) = &started {
-        if started.manifest_cid == head_cid && holder.is_some() {
+        if started.manifest_cid == head_cid && redecline {
+            say!(
+                "device ark: running pid {} at current manifest {head_cid}, started with {}; \
+                 restarting it as asked",
+                started.pid,
+                describe(started.declined())
+            );
+        } else if started.manifest_cid == head_cid && holder.is_some() {
             say!(
                 "device ark: running pid {} at current manifest {head_cid}, but an epr peer \
                  serve it did not start holds the serve lock; handing over, then restarting",
@@ -284,9 +826,28 @@ fn supervise(
             }
         }
     }
+    // R, AE: a stop this process would not outlive is carried by a user unit of its own, or
+    // refused, before anything is claimed or stopped.
+    if let Some(started) = &started {
+        if let Some(line) = hand_carry(
+            Path::new("/proc"),
+            &Host::here(),
+            data_root,
+            started,
+            &head_cid,
+            trigger,
+            handover,
+        )? {
+            say!("{line}");
+            if let Some(line) = uncarried_decline(asked, started.declined()) {
+                say!("{line}");
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
     if head.processes.is_empty() {
         if let Some(started) = &started {
-            stop_ark(data_root, started)?;
+            stop_ark(data_root, started, stopped)?;
             release_lease(berth);
             say!(
                 "device ark: the head {head_cid} declares no process; stopped pid {}",
@@ -300,14 +861,19 @@ fn supervise(
         }
         return Ok(ExitCode::SUCCESS);
     }
+    // S: the passport is read and judged before anything is stopped; unreadable, the running
+    // ark is left alone.
+    load_passport(data_root)?;
     preflight(head)?;
     let (ark, ark_source) = ark_bin(data_root)?;
     let leased = claim_lease(berth, &head_cid)?;
+    // The scope, probe included, is decided before anything is stopped.
+    let plan = plan_start(&Host::here(), data_root, decline.unwrap_or_default());
     let result = (|| {
         // The holder goes first: a handover that times out leaves this device's own ark as
         // it was, never stopped for a daemon that would not stop.
         if let Some(holder) = &holder {
-            hand_over(holder)?;
+            hand_over(holder, stopped)?;
         }
         let interrupted = |error: String| match &holder {
             Some(holder) => format!(
@@ -318,7 +884,13 @@ fn supervise(
             None => error,
         };
         if let Some(started) = &started {
-            if stale_binary {
+            if redecline {
+                say!(
+                    "device ark: stopping pid {} to start it with {}",
+                    started.pid,
+                    describe(decline.unwrap_or_default())
+                );
+            } else if stale_binary {
                 say!(
                     "device ark: stopping pid {} (manifest {head_cid}) to start current bytes",
                     started.pid
@@ -330,9 +902,18 @@ fn supervise(
                     started.manifest_cid
                 );
             }
-            stop_ark(data_root, started).map_err(interrupted)?;
+            stop_ark(data_root, started, stopped).map_err(interrupted)?;
         }
-        start_ark(data_root, head, &head_cid, &ark).map_err(interrupted)
+        start_ark(
+            &mut Said,
+            data_root,
+            head,
+            &head_cid,
+            &ark,
+            plan,
+            started.as_ref(),
+        )
+        .map_err(interrupted)
     })();
     match result {
         Ok(started) => {
@@ -383,6 +964,13 @@ fn refuse_declared_launcher_env(head: &RuntimeManifest) -> Outcome<()> {
 /// Refuse before anything is stopped or started: every child must be a `bin:` channel the
 /// device bin store can resolve to a verified current, because that is all this berth places.
 fn preflight(head: &RuntimeManifest) -> Outcome<()> {
+    // AV: the head ark would start must hold its grace bound; refused here, before anything is
+    // stopped, rather than by the new ark after the old one has gone.
+    head.check_shutdown_grace()
+        .map_err(|e| format!("REFUSED: {e}"))?;
+    if let Err(error) = head.check_declared_envelope(None) {
+        eprintln!("warning: {error}. Ark will start with shedding disabled");
+    }
     let registry = manifest_store::registry(head).map_err(|e| e.to_string())?;
     for process in &head.processes {
         let tool = channel_tool(&process.artifact).ok_or_else(|| {
@@ -429,7 +1017,7 @@ fn child_identity_on(
     started: &Started,
     only: Option<&str>,
 ) -> Outcome<Identity> {
-    let Some(passport) = load_passport(data_root) else {
+    let Some(passport) = load_passport(data_root)? else {
         return Ok(Identity::NoLiveChild);
     };
     let registry = manifest_store::registry(head).map_err(|e| e.to_string())?;
@@ -627,17 +1215,33 @@ fn peer_serve_preflight(
         ark: started
             .filter(|s| is_same_process(s.pid, s.start_ticks))
             .map(|s| s.pid),
-        wait: if grace == 0 {
-            HANDOVER_WAIT
-        } else {
-            Duration::from_millis(grace) + STOP_MARGIN
-        },
+        wait: handover_wait(grace),
     }))
 }
 
+/// How long a handover waits for the interrupted holder to release its lock: the declared
+/// shutdown grace, clamped as a stop clamps it ([`stop_wait`]), or [`HANDOVER_WAIT`] when none
+/// is declared.
+fn handover_wait(grace_ms: u64) -> Duration {
+    if grace_ms == 0 {
+        HANDOVER_WAIT
+    } else {
+        stop_wait(grace_ms)
+    }
+}
+
 /// SIGINT to the one confirmed holder, then wait for the kernel to release its lock. Never
-/// escalates: a daemon that keeps the lock past its wait is reported, still draining.
-fn hand_over(holder: &Holder) -> Outcome<()> {
+/// escalates: a daemon that keeps the lock past its wait is reported, still draining. The
+/// SIGINT, once it reached the holder, is written into `stopped` (AM).
+fn hand_over(holder: &Holder, stopped: &mut StopRecord) -> Outcome<()> {
+    hand_over_by(holder, super::arrival::serve_lock_probe, stopped)
+}
+
+/// The serve-lock probe [`hand_over`] reads: the lock's path, and whether it is held.
+type LockProbe = fn() -> Result<(PathBuf, bool), String>;
+
+/// [`hand_over`] with the lock probe given, so a test never reads this device's own lock.
+fn hand_over_by(holder: &Holder, probe: LockProbe, stopped: &mut StopRecord) -> Outcome<()> {
     if is_same_process(holder.pid, holder.start_ticks) {
         let pid = libc::pid_t::try_from(holder.pid).map_err(|e| e.to_string())?;
         say!(
@@ -651,11 +1255,17 @@ fn hand_over(holder: &Holder) -> Outcome<()> {
             if error.raw_os_error() != Some(libc::ESRCH) {
                 return Err(format!("signalling pid {}: {error}", holder.pid));
             }
+        } else {
+            stopped.sent(Signalled::PeerServe {
+                pid: holder.pid,
+                start_ticks: holder.start_ticks,
+            });
         }
     }
-    let deadline = Instant::now() + holder.wait;
+    // A deadline no clock can hold must never panic the supervisor (as in `stop_ark`).
+    let deadline = Instant::now().checked_add(holder.wait);
     loop {
-        match super::arrival::serve_lock_probe() {
+        match probe() {
             Ok((_, false)) => return Ok(()),
             // Released, and already taken by the declared peer this ark was holding back.
             Ok((_, true))
@@ -670,7 +1280,7 @@ fn hand_over(holder: &Holder) -> Outcome<()> {
             Ok((_, true)) => {}
             Err(error) => return Err(format!("REFUSED peer-serve-unprobed: {error}")),
         }
-        if Instant::now() >= deadline {
+        if deadline.is_none_or(|deadline| Instant::now() >= deadline) {
             return Err(format!(
                 "REFUSED peer-serve-handover-timeout: {} is still held {}s after SIGINT to pid \
                  {}; it was interrupted and is probably still draining, and ark is not started \
@@ -811,10 +1421,14 @@ pub(crate) fn after_landing(checkout: &Path) -> Outcome<()> {
     }
     supervise_recorded(
         &data_root,
+        None,
         &head,
         lease_tool(checkout).as_deref(),
         false,
+        None,
         "arrival",
+        None,
+        &mut StopRecord::default(),
     )
     .map(|_| ())
 }
@@ -825,12 +1439,21 @@ pub(crate) fn after_landing(checkout: &Path) -> Outcome<()> {
 /// receipt holds every restart whoever caused it: what the child runs now is read from the
 /// child. A failure after the old ark stopped says the device is degraded with the cure and is
 /// written as `failed`. Returns what supervise returned.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "AG 4: a carried unit hands in the turn it took before reading the head; the other \
+              arguments are the supervise call's own"
+)]
 fn supervise_recorded(
     data_root: &Path,
+    root: Option<&Path>,
     head: &RuntimeManifest,
     berth: Option<&Path>,
     handover: bool,
+    decline: Option<Decline>,
     trigger: &str,
+    held: Option<RestartTurn>,
+    stopped: &mut StopRecord,
 ) -> Outcome<ExitCode> {
     let before = running(data_root)?;
     let stale = before
@@ -848,12 +1471,41 @@ fn supervise_recorded(
             _ => None,
         });
     // A data root with no ark yet may not exist; there is then nothing to serialise against.
-    let turn = match &before {
-        Some(_) => Some(RestartTurn::take(data_root)?),
-        None => None,
+    // AG 4: a carried unit took its turn before it read the head, and holds it here.
+    let carried = held.is_some();
+    let turn = match (held, &before) {
+        (Some(held), _) => Some(held),
+        (None, Some(_)) => Some(RestartTurn::take(data_root)?),
+        (None, None) => None,
     };
-    let supervised = supervise(data_root, head, berth, handover);
+    let supervised = supervise(
+        data_root, root, head, berth, handover, decline, trigger, stopped,
+    );
     drop(turn);
+    // AR: a call that errs after it signalled anything writes `failed` on every recorded trigger
+    // (a carried unit's, an arrival, a restart of a stale child), whatever `after` reads: the
+    // reason names what was signalled, whether it still runs, and the cure. A plain in-line hand
+    // supervise with no stale child writes no row.
+    if let Err(error) = &supervised {
+        let recorded = carried || trigger == "arrival" || stale.is_some();
+        if before.is_some() && recorded && !stopped.is_empty() {
+            // AX 1: a landing may have started a different ark meanwhile; say so, as a
+            // carried unit's outcome does.
+            let now = running(data_root).ok().flatten().map(|now| now.pid);
+            let other = different_ark(before.as_ref().map(|before| before.pid), now);
+            let reason = signalled_reason(error, stopped, &is_same_process, other);
+            // The ark that ran was signalled, so the device is degraded either way (gone, or
+            // still running past the bound); the line says so with its cure, as it did before.
+            say!("device ark: {reason}; the device is degraded; cure: epr device supervise");
+            receipt::Row::new(
+                trigger,
+                stale.as_ref().map(|stale| stale.running.clone()),
+                stale.as_ref().map(|stale| stale.current.clone()),
+            )
+            .record(data_root, "failed", Some(reason), 0);
+            return supervised;
+        }
+    }
     let (Some(before), Some(stale)) = (before, stale) else {
         return supervised;
     };
@@ -925,7 +1577,8 @@ const READY_SLACK: Duration = Duration::from_secs(2);
 
 /// What a restart after a landing did, as the landing's own record carries it (row 35, F1).
 pub(crate) struct Report {
-    /// `ready`, `not-ready`, `failed` or `skipped`; `deferred` in a landing's own record when a
+    /// `ready`, `not-ready`, `failed`, `skipped`, `refused` (before anything stopped) or
+    /// `carried` (by a user unit, whose own row follows); `deferred` in a landing's own record when a
     /// worker restarts after the caller exits ([`defer_after_landed`]), whose receipt says the rest.
     pub(crate) outcome: &'static str,
     /// What the child ran before.
@@ -954,7 +1607,8 @@ impl Report {
 /// How the restart after a landing ended.
 pub(crate) enum AfterLanding {
     /// Nothing was owed: no ark, no child on the landed channel behind current, no main checkout.
-    Untouched,
+    /// AO 4: why, where there is a data root to say it to (`None` when there is none).
+    Untouched(Option<String>),
     /// A restart was owed; this is what happened (written to the receipt too).
     Reported(Report),
 }
@@ -982,16 +1636,32 @@ pub(crate) fn after_landed(
     trigger: &str,
     tool: &str,
     landed: Option<&str>,
+    expect: Option<&str>,
+    caller: Caller,
 ) -> AfterLanding {
     let Some(device) = device_checkout(checkout) else {
+        // AG 1: no data root to write a row to (the stated exception).
         say!(
             "device ark: {} has no main checkout git can name; no automatic restart — run `epr \
              device supervise`",
             checkout.display()
         );
-        return AfterLanding::Untouched;
+        return AfterLanding::Untouched(None);
     };
     let data_root = device.join(DATA_REL);
+    // AG 1: a carried landing unit (one given a judged head) writes a row however it ends;
+    // nothing to restart is `skipped` with the reason.
+    let untouched = |reason: String| {
+        if expect.is_some() {
+            receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
+                &data_root,
+                "skipped",
+                Some(reason.clone()),
+                0,
+            );
+        }
+        AfterLanding::Untouched(Some(reason))
+    };
     let read_head = || {
         super::declaration::store(None, None, None)
             .and_then(|store| store.read().map_err(|e| e.to_string()))
@@ -1005,11 +1675,13 @@ pub(crate) fn after_landed(
         Ok(head) => head,
         Err(error) => {
             say!("device ark: device manifest unreadable ({error}); no automatic restart");
-            return AfterLanding::Untouched;
+            return untouched(format!("device manifest unreadable ({error})"));
         }
     };
     if !declares(&head) {
-        return AfterLanding::Untouched;
+        return untouched(format!(
+            "the head declares no process on {tool}'s channel; nothing to restart"
+        ));
     }
     let started = match running(&data_root) {
         Ok(Some(started)) => started,
@@ -1026,11 +1698,14 @@ pub(crate) fn after_landed(
                     "device ark: not running; the landed binary waits for `epr device supervise`"
                 ),
             }
-            return AfterLanding::Untouched;
+            return untouched(format!(
+                "no ark runs {}; nothing to restart",
+                data_root.display()
+            ));
         }
         Err(error) => {
             say!("device ark: {error}; no automatic restart");
-            return AfterLanding::Untouched;
+            return untouched(error);
         }
     };
     let report = |outcome: &'static str,
@@ -1063,6 +1738,18 @@ pub(crate) fn after_landed(
         Ok(cid) => cid,
         Err(error) => return skip(None, error.to_string()),
     };
+    // Y: a carried restart acts only on the head its asker judged.
+    if let Some(line) = expect.and_then(|e| judged_head_refusal(e, &head_cid, Some(started.pid))) {
+        say!("device ark: {line}");
+        return report(
+            "refused",
+            None,
+            None,
+            0,
+            Some(line),
+            Some("epr device supervise"),
+        );
+    }
     if started.manifest_cid != head_cid {
         return skip(
             None,
@@ -1084,7 +1771,11 @@ pub(crate) fn after_landed(
             current,
         },
         // Nothing on the landed channel runs older bytes: nothing to restart, nothing owed.
-        Ok(Identity::Current | Identity::NoLiveChild) => return AfterLanding::Untouched,
+        Ok(Identity::Current | Identity::NoLiveChild) => {
+            return untouched(format!(
+                "nothing on {tool}'s channel runs other bytes than current; nothing to restart"
+            ))
+        }
         Err(error) => return skip(None, error),
     };
     let stale = Some(&stale);
@@ -1101,7 +1792,8 @@ pub(crate) fn after_landed(
         return skip(stale, reason);
     }
     // The hand command's own refusals, before anything is claimed or stopped.
-    let refused = refuse_declared_launcher_env(&head)
+    let refused = load_passport(&data_root)
+        .and_then(|_| refuse_declared_launcher_env(&head))
         .and_then(|()| peer_serve_preflight(&head, &data_root, Some(&started), false).map(|_| ()))
         .and_then(|()| {
             let berth = data_root.join("berth.json");
@@ -1114,11 +1806,54 @@ pub(crate) fn after_landed(
             }
         })
         .and_then(|()| preflight(&head))
-        .and_then(|()| ark_bin(&data_root).map(|(ark, _)| ark));
+        .and_then(|()| {
+            landing_ark(
+                Path::new("/proc"),
+                &data_root,
+                &started,
+                std::env::var_os("ARK_BIN"),
+            )
+        });
     let ark = match refused {
-        Ok(ark) => ark,
+        Ok((ark, ignored)) => {
+            if let Some(line) = ignored {
+                say!("{line}");
+            }
+            ark
+        }
         Err(error) => return skip(stale, error),
     };
+    // R, AE: a restart this process would not outlive is carried by a user unit of its own,
+    // which waits for this process to exit and then runs this same restart; or it is refused
+    // before anything is claimed or stopped. The deferred worker restarts in place.
+    let own_ticks = proc_stat(std::process::id()).map(|(_, ticks)| ticks);
+    let carried = landing_unit_args(checkout, trigger, tool, landed, &head_cid, own_ticks);
+    match carry_from_under_ark(
+        Path::new("/proc"),
+        &Host::here(),
+        &started,
+        caller,
+        own_ticks,
+        &carried,
+    ) {
+        Ok(None) => {}
+        Ok(Some(Carried { line, unit })) => {
+            say!("{line}");
+            return report("carried", stale, None, 0, Some(unit), None);
+        }
+        // AA: refused before anything stopped; the ark that ran still runs.
+        Err(line) => {
+            say!("device ark: {line}");
+            return report(
+                "refused",
+                stale,
+                None,
+                0,
+                Some(line),
+                Some("epr device supervise"),
+            );
+        }
+    }
     let berth = lease_tool(&device);
     let authorised =
         |stale: Option<&StaleChild>| match claim_for_landing(berth.as_deref(), &head_cid) {
@@ -1217,10 +1952,22 @@ pub(crate) fn after_landed(
             Some("epr device supervise"),
         )
     };
-    if let Err(error) = stop_ark(&data_root, &started) {
+    // The scope, probe included, is decided before the stop.
+    let plan = plan_start(&Host::here(), &data_root, Decline::default());
+    // AL 4: a landing writes `failed` from the stop on; the stop's own error names the pid it
+    // signalled and that it still runs.
+    if let Err(error) = stop_ark(&data_root, &started, &mut StopRecord::default()) {
         return failed(error);
     }
-    let restarted = match start_ark(&data_root, &head, &head_cid, &ark) {
+    let restarted = match start_ark(
+        &mut Said,
+        &data_root,
+        &head,
+        &head_cid,
+        &ark,
+        plan,
+        Some(&started),
+    ) {
         Ok(restarted) => restarted,
         Err(error) => {
             return failed(format!(
@@ -1252,8 +1999,9 @@ pub(crate) const DEFERRED_WAIT: Duration = Duration::from_secs(600);
 
 /// [`after_landed`], deferred behind `parent`: a follow run by a process the device ark
 /// supervises (the carry watcher) must not stop that ark, and so its own caller, while the
-/// caller still reads the follow's answer. One worker, in its own session and with no stdio,
-/// waits for `parent` to exit and then runs [`after_landed`] unchanged: the same lease claim
+/// caller still reads the follow's answer. One worker, in its own session, with no stdin and
+/// its output in `restart-after.log` beside ark.log ([`worker_output`]), waits for `parent` to
+/// exit and then runs [`after_landed`] unchanged: the same lease claim
 /// (which this act's identity holds or not, as it would in the follow itself), the same checks
 /// and the same receipt. The landing stands whatever the worker does.
 ///
@@ -1266,7 +2014,7 @@ pub(crate) fn defer_after_landed(
     parent: u32,
 ) -> AfterLanding {
     let Some((_, ticks)) = proc_stat(parent) else {
-        return after_landed(checkout, trigger, tool, landed);
+        return after_landed(checkout, trigger, tool, landed, None, Caller::InLine);
     };
     let skipped = |reason: String| {
         say!("device ark: restart not deferred: {reason}; cure: epr device supervise");
@@ -1287,6 +2035,9 @@ pub(crate) fn defer_after_landed(
             cure: Some("epr device supervise".into()),
         })
     };
+    if let Some(reported) = defer_carried(checkout, trigger, tool, landed, (parent, ticks)) {
+        return reported;
+    }
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(error) => return skipped(format!("this epr cannot name itself: {error}")),
@@ -1298,10 +2049,11 @@ pub(crate) fn defer_after_landed(
         .args(["--wait-pid", &parent.to_string()])
         .args(["--wait-start", &ticks.to_string()])
         .args(landed.map(|cid| ["--cid", cid]).into_iter().flatten())
-        // No stdio: the caller reads the follow's pipes to their end, and the worker outlives it.
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        // Not the caller's pipes: the caller reads the follow's to their end, and the worker
+        // outlives it. Its output goes to a file beside ark.log.
+        .stdin(Stdio::null());
+    let (stdout, stderr) = worker_output(device_checkout(checkout).map(|d| d.join(DATA_REL)));
+    command.stdout(stdout).stderr(stderr);
     // SAFETY: `setsid` is async-signal-safe and touches no memory of the parent; it only takes
     // the worker out of the caller's process group, which the caller may stop whole.
     unsafe {
@@ -1334,24 +2086,131 @@ pub(crate) fn defer_after_landed(
     }
 }
 
+/// AD 7: where the deferred worker's stdout and stderr go: `restart-after.log` in the data root,
+/// beside ark.log, opened once for append; nowhere when there is no data root or it cannot be
+/// opened (the worker's receipt row still says how the restart ended). AJ 6: never through a
+/// symlink (`O_NOFOLLOW`); one there is a refusal to open, which sends the output nowhere and
+/// never stops the restart.
+fn worker_output(data_root: Option<PathBuf>) -> (Stdio, Stdio) {
+    // AN: never blocks on a planted FIFO, never follows a symlink, only a regular file; anything
+    // else sends the output nowhere and the worker still runs.
+    let file = data_root.and_then(|root| {
+        receipt::open_regular(
+            &root.join(WORKER_LOG),
+            fs::OpenOptions::new().create(true).append(true),
+        )
+        .ok()
+    });
+    match file
+        .as_ref()
+        .map(|file| (file.try_clone(), file.try_clone()))
+    {
+        Some((Ok(out), Ok(err))) => (out.into(), err.into()),
+        _ => (Stdio::null(), Stdio::null()),
+    }
+}
+
+/// The deferred worker's output file, beside ark.log in the data root.
+pub(crate) const WORKER_LOG: &str = "restart-after.log";
+
+/// AE 4: a deferral asked from a leaf of the running ark, carried now by a user unit that waits
+/// for `parent` (its `carried` row written), or refused now (its `refused` row written); `None`
+/// when no ark runs here or this process sits in no leaf of it, and the worker waits as before.
+fn defer_carried(
+    checkout: &Path,
+    trigger: &str,
+    tool: &str,
+    landed: Option<&str>,
+    (parent, ticks): (u32, u64),
+) -> Option<AfterLanding> {
+    let data_root = device_checkout(checkout)?.join(DATA_REL);
+    let started = running(&data_root).ok().flatten()?;
+    let own_ticks = proc_stat(std::process::id()).map(|(_, ticks)| ticks);
+    let args = deferral_unit_args(checkout, trigger, tool, landed, (parent, ticks), own_ticks);
+    let (outcome, reason, cure) = match defer_from_leaf(
+        Path::new("/proc"),
+        &Host::here(),
+        &started,
+        own_ticks,
+        &args,
+    ) {
+        Ok(None) => return None,
+        Ok(Some(Carried { line, unit })) => {
+            say!("{line}");
+            ("carried", unit, None)
+        }
+        Err(line) => {
+            say!("device ark: {line}");
+            ("refused", line, Some("epr device supervise".to_owned()))
+        }
+    };
+    receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
+        &data_root,
+        outcome,
+        Some(reason.clone()),
+        0,
+    );
+    Some(AfterLanding::Reported(Report {
+        outcome,
+        from: None,
+        to: landed.map(str::to_owned),
+        seconds: 0,
+        reason: Some(reason),
+        cure,
+    }))
+}
+
+/// AE 5: the one line saying a carried caller's own decline flags are not given: the unit keeps
+/// what the record declines. `None` when it asked for none.
+fn uncarried_decline(asked: Option<Decline>, record: Decline) -> Option<String> {
+    let asked = asked.filter(|asked| *asked != Decline::default())?;
+    Some(format!(
+        "device ark: {} not carried: the carried restart keeps what the record declines ({})",
+        asked.flags(),
+        describe(record)
+    ))
+}
+
 /// The deferred worker (`epr bin restart-after`): wait for `parent` (that very process, by its
-/// start tick) to exit, then [`after_landed`]. A parent still running after `wait` (the
+/// start tick `parent_ticks`) to exit, then [`after_landed`]. A parent still running after `wait` (the
 /// worker's is [`DEFERRED_WAIT`]) is not restarted under: the receipt says so and names the
 /// hand command.
+///
+/// `carried` is the asker of a user unit (a landing's, given `expect`, or a deferral asked from
+/// ark's leaf, `--carried`), `None` for the plain worker. The unit is named after that asker
+/// (AK 1, [`unit_asker`]) on every row (AG 2), waits for it as well as for `parent` (a deferral's
+/// asker is not the pid it waits for), acts only when the asker's `carried` row names it (AI 1),
+/// and always ends with a row of its own (AG 1).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "AI 1: whether this is a carried unit joins the worker's own arguments, as `epr bin \
+              restart-after` parses them"
+)]
 pub(crate) fn after_parent_exit(
     checkout: &Path,
     trigger: &str,
     tool: &str,
     landed: Option<&str>,
-    parent: u32,
-    parent_ticks: u64,
+    (parent, parent_ticks): (u32, u64),
     wait: Duration,
+    expect: Option<&str>,
+    carried: Option<(u32, u64)>,
 ) -> AfterLanding {
+    let unit = carried.map(|(asker, ticks)| restart_unit_name(asker, ticks));
+    // AG 2: a carried unit names itself on every row it writes.
+    if let Some(unit) = unit.as_deref() {
+        receipt::as_unit(unit);
+    }
+    let asker_runs = || carried.is_some_and(|(asker, ticks)| is_same_process(asker, ticks));
     let begun = Instant::now();
-    while is_same_process(parent, parent_ticks) {
+    while is_same_process(parent, parent_ticks) || asker_runs() {
         if begun.elapsed() >= wait {
+            let who = match carried.filter(|_| !is_same_process(parent, parent_ticks)) {
+                Some((asker, _)) => format!("its asker pid {asker}"),
+                None => format!("pid {parent}"),
+            };
             let reason = format!(
-                "pid {parent} still ran after {} s; nothing restarted under it",
+                "{who} still ran after {} s; nothing restarted under it",
                 wait.as_secs()
             );
             if let Some(device) = device_checkout(checkout) {
@@ -1373,7 +2232,47 @@ pub(crate) fn after_parent_exit(
         }
         thread::sleep(Duration::from_millis(200));
     }
-    after_landed(checkout, trigger, tool, landed)
+    let data_root = device_checkout(checkout).map(|device| device.join(DATA_REL));
+    // AI 1: a carried unit acts only when its asker's `carried` row names it.
+    if let (Some(data_root), Some(unit)) = (data_root.as_deref(), unit.as_deref()) {
+        let handed = receipt::handed_over(data_root, &format!("{unit}.service"));
+        if handed != Ok(true) {
+            let line = not_handed_over(unit, handed.err().as_deref());
+            say!("device ark: {line}");
+            receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
+                data_root,
+                "refused",
+                Some(line.clone()),
+                0,
+            );
+            return AfterLanding::Reported(Report {
+                outcome: "refused",
+                from: None,
+                to: landed.map(str::to_owned),
+                seconds: 0,
+                reason: Some(line),
+                cure: Some("epr device supervise".into()),
+            });
+        }
+    }
+    let ended = after_landed(checkout, trigger, tool, landed, expect, Caller::Worker);
+    // AG 1: a carried unit with nothing to restart still ends with a row of its own. AO 4: the
+    // row says why nothing was restarted, as after_landed found it.
+    if let (Some(data_root), Some(unit)) = (data_root.as_deref(), unit.as_deref()) {
+        if !receipt::unit_wrote(data_root, unit) {
+            let reason = match &ended {
+                AfterLanding::Untouched(Some(reason)) => reason.clone(),
+                _ => format!("nothing on {tool}'s channel to restart"),
+            };
+            receipt::Row::new(trigger, None, landed.map(str::to_owned)).record(
+                data_root,
+                "skipped",
+                Some(reason),
+                0,
+            );
+        }
+    }
+    ended
 }
 
 /// Record one outcome: `(outcome, stale, observed release, seconds, reason, cure)`.
@@ -1418,21 +2317,24 @@ fn settle(
         .iter()
         .filter(|p| channel_tool(&p.artifact) != Some(tool))
     {
-        let row = load_passport(data_root)
-            .and_then(|p| p.processes.into_iter().find(|row| row.name == other.name));
-        let state = match row {
-            Some(row)
-                if row
-                    .pid
-                    .is_some_and(|pid| proc_ppid(pid) == Some(started.pid)) =>
+        let state = match load_passport(data_root) {
+            Err(error) => format!("unknown ({error})"),
+            Ok(passport) => match passport
+                .and_then(|p| p.processes.into_iter().find(|row| row.name == other.name))
             {
-                if other.readiness.is_empty() || row.ready {
-                    "ready"
-                } else {
-                    "not ready"
+                Some(row)
+                    if row
+                        .pid
+                        .is_some_and(|pid| proc_ppid(pid) == Some(started.pid)) =>
+                {
+                    if other.readiness.is_empty() || row.ready {
+                        "ready".to_owned()
+                    } else {
+                        "not ready".to_owned()
+                    }
                 }
-            }
-            _ => "not running",
+                _ => "not running".to_owned(),
+            },
         };
         say!(
             "device ark: {} ({}) restarted with the ark: {state}; not judged for this landing",
@@ -1479,7 +2381,9 @@ fn child_release(
 ) -> Option<String> {
     let registry = manifest_store::registry(head).ok()?;
     let store = Store::from_environment(tool, &registry).ok()?;
-    load_passport(data_root)?
+    // An unreadable passport names itself through `wait_landed`, which `settle` reads first.
+    load_passport(data_root)
+        .ok()??
         .processes
         .iter()
         .filter(|row| {
@@ -1676,10 +2580,26 @@ fn wait_landed(
     started: &Started,
     tool: &str,
 ) -> Result<Duration, (Duration, String)> {
+    wait_children(data_root, head, started, Some(tool))
+}
+
+/// [`wait_landed`] for the children on `only`'s channel when given, else (AS, a carried hand
+/// restart, which lands no tool) for every child `head` declares that ark is expected to keep
+/// running, under the same budgets. AW: that is a permanent child; a transient or temporary one
+/// may have exited cleanly and is then never running, so it is not waited for.
+fn wait_children(
+    data_root: &Path,
+    head: &RuntimeManifest,
+    started: &Started,
+    only: Option<&str>,
+) -> Result<Duration, (Duration, String)> {
     let children: Vec<&ark_core::ChildSpec> = head
         .processes
         .iter()
-        .filter(|p| channel_tool(&p.artifact) == Some(tool))
+        .filter(|p| match only {
+            Some(tool) => channel_tool(&p.artifact) == Some(tool),
+            None => p.policy.restart == ark_core::manifest::Restart::Permanent,
+        })
         .collect();
     let millis = |duration: Duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
     let budget = |child: &ark_core::ChildSpec| {
@@ -1701,7 +2621,7 @@ fn wait_landed(
         if !is_same_process(started.pid, started.start_ticks) {
             return Err((begun.elapsed(), "ark exited".into()));
         }
-        let passport = load_passport(data_root);
+        let passport = load_passport(data_root).map_err(|error| (begun.elapsed(), error))?;
         let now = epoch_ms();
         let mut waiting = Vec::new();
         let mut overdue = Vec::new();
@@ -1770,9 +2690,32 @@ pub(crate) fn restart_note(checkout: &Path) -> Option<RestartNote> {
         .map(|device| device.join(DATA_REL))
         .unwrap_or_else(|| default_data_root(checkout));
     let row = receipt::newest(&data_root)?;
+    let ark = running(&data_root)
+        .ok()
+        .flatten()
+        .map(|started| started.pid);
+    Some(note_for(&row, ark))
+}
+
+/// AA: how one restart row reads on the peer daemon line, `ark` being the pid that runs now.
+fn note_for(row: &receipt::Row, ark: Option<u32>) -> RestartNote {
     let to = row.to.as_deref().unwrap_or("-");
     let reason = row.reason.clone().unwrap_or_default();
-    Some(match row.outcome.as_str() {
+    let runs = match ark {
+        Some(pid) => format!("ark pid {pid} still runs"),
+        None => "no ark runs".to_owned(),
+    };
+    match row.outcome.as_str() {
+        // A refusal came before anything stopped: never a degraded device, never "after the
+        // old ark stopped".
+        "refused" => RestartNote::Note(format!(
+            " (the {} at {} was refused before anything stopped: {reason}; {runs})",
+            row.trigger, row.at
+        )),
+        "carried" => RestartNote::Note(format!(
+            " (the {} at {} was carried by user unit {reason})",
+            row.trigger, row.at
+        )),
         "ready" => RestartNote::Ready(format!(
             " (restarted by {} at {} in {} s)",
             row.trigger, row.at, row.seconds
@@ -1795,7 +2738,7 @@ pub(crate) fn restart_note(checkout: &Path) -> Option<RestartNote> {
             " (the {} at {} did not restart: {reason})",
             row.trigger, row.at
         )),
-    })
+    }
 }
 
 /// Whether this device's running ark, at the head manifest, holds a child on other bytes than
@@ -1821,13 +2764,112 @@ pub(crate) fn child_behind(checkout: &Path) -> bool {
         )
 }
 
+/// Start ark with `decline` (this start's own; never read from the environment). When
+/// `previous` declined something this start does not, one line says the decline is not carried
+/// and how to decline again.
 fn start_ark(
+    out: &mut dyn Write,
     data_root: &Path,
     head: &RuntimeManifest,
     head_cid: &str,
     ark: &Path,
+    plan: StartPlan,
+    previous: Option<&Started>,
 ) -> Outcome<Started> {
-    if let Some((name, pid)) = live_orphan(data_root) {
+    if let Some(line) =
+        previous.and_then(|previous| dropped_decline(previous.declined(), plan.decline))
+    {
+        tell(out, line);
+    }
+    let replaces_scoped = previous.is_some_and(|previous| previous.scoped);
+    start_ark_in(out, data_root, head, head_cid, ark, plan, replaces_scoped)
+}
+
+/// One start's scope, decided before the running ark is stopped, and what the operator
+/// declined.
+struct StartPlan {
+    /// The scope ark starts under, or why it starts plainly (one line).
+    scope: Result<Scope, String>,
+    decline: Decline,
+}
+
+/// Decide a start's scope on `host`. The probe runs here, before the caller stops anything, so
+/// a restart never stops ark and then waits on `systemd-run`. `--no-scope` runs no probe.
+fn plan_start(host: &Host, data_root: &Path, decline: Decline) -> StartPlan {
+    let scope = if decline.scope {
+        Err("the operator declined it with --no-scope".to_owned())
+    } else {
+        delegated_scope(host, &format!("ark for {}", data_root.display()))
+    };
+    StartPlan { scope, decline }
+}
+
+/// What a start declines, for a person.
+fn describe(decline: Decline) -> String {
+    match (decline.enforcement, decline.scope) {
+        (false, false) => "enforcement on and the scope by detection".into(),
+        (true, false) => "enforcement declined".into(),
+        (false, true) => "the scope declined".into(),
+        (true, true) => "enforcement and the scope declined".into(),
+    }
+}
+
+/// The one line a start says when the previous start declined something it does not.
+fn dropped_decline(previous: Decline, now: Decline) -> Option<String> {
+    let dropped = Decline {
+        enforcement: previous.enforcement && !now.enforcement,
+        scope: previous.scope && !now.scope,
+    };
+    (dropped != Decline::default()).then(|| {
+        format!(
+            "device ark: the earlier start declined {} ({}); this start does not carry it — \
+             decline again with `epr device supervise {}`",
+            match (dropped.enforcement, dropped.scope) {
+                (true, true) => "enforcement and the scope",
+                (true, false) => "enforcement",
+                _ => "the scope",
+            },
+            dropped.flags(),
+            dropped.flags()
+        )
+    })
+}
+
+/// [`start_ark`] with the scope already decided: `Ok` starts ark under it, `Err` says in one line
+/// why ark starts plainly. When `replaces_scoped` (the ark this start replaces ran in a scope of
+/// its own) and this one comes up without one, a second line says so and why.
+fn start_ark_in(
+    out: &mut dyn Write,
+    data_root: &Path,
+    head: &RuntimeManifest,
+    head_cid: &str,
+    ark: &Path,
+    plan: StartPlan,
+    replaces_scoped: bool,
+) -> Outcome<Started> {
+    start_ark_by(
+        out,
+        data_root,
+        (head, head_cid),
+        ark,
+        plan,
+        replaces_scoped,
+        recordable_ticks,
+    )
+}
+
+/// [`start_ark_in`] with the start tick read by `ticks` (so a test can see a refusal reap).
+fn start_ark_by(
+    out: &mut dyn Write,
+    data_root: &Path,
+    (head, head_cid): (&RuntimeManifest, &str),
+    ark: &Path,
+    plan: StartPlan,
+    replaces_scoped: bool,
+    ticks: fn(u32) -> Outcome<u64>,
+) -> Outcome<Started> {
+    let StartPlan { scope, decline } = plan;
+    if let Some((name, pid)) = live_orphan(data_root)? {
         return Err(format!(
             "REFUSED: {name} (pid {pid}) from an earlier ark still runs without it; a second \
              ark would start a second {name} — stop pid {pid}, then supervise again"
@@ -1859,28 +2901,168 @@ fn start_ark(
         &serde_json::to_vec_pretty(&berth).map_err(|e| e.to_string())?,
     )?;
     let log_path = data_root.join("ark.log");
+    // Why this start has no scope, once it has none.
+    let mut unscoped: Option<String> = None;
+    let mut scope = match scope {
+        Ok(scope) => Some(scope),
+        Err(why) => {
+            tell(
+                out,
+                format!("device ark: ark runs without a cgroup of its own ({why})"),
+            );
+            unscoped = Some(why);
+            None
+        }
+    };
+    let mut retry = false;
+    loop {
+        // A plain retry after a failed scope asks for an orphan again: the failed attempt took
+        // time, and a second ark must never start beside a child an earlier one left running.
+        if std::mem::replace(&mut retry, true) {
+            if let Some((name, pid)) = live_orphan(data_root)? {
+                return Err(format!(
+                    "REFUSED: {name} (pid {pid}) from an earlier ark still runs without it; a \
+                     second ark would start a second {name} — stop pid {pid}, then supervise \
+                     again"
+                ));
+            }
+        }
+        let mut command = ark_command(
+            ark,
+            scope.as_ref(),
+            decline.enforcement,
+            &manifest_path,
+            &berth_path,
+            data_root,
+            &log_path,
+        )?;
+        let systemd_run = scope.as_ref().map(|scope| scope.systemd_run.as_path());
+        // What is written to ark.log from here on is this spawn's.
+        let log_from = fs::metadata(&log_path).map_or(0, |meta| meta.len());
+        let mut child = match (command.spawn(), systemd_run) {
+            (Ok(child), _) => child,
+            (Err(e), Some(systemd_run)) => {
+                let why = format!(
+                    "systemd-run could not be started: {}: {e}",
+                    systemd_run.display()
+                );
+                tell(
+                    out,
+                    format!("device ark: ark runs without a cgroup of its own ({why})"),
+                );
+                unscoped = Some(why);
+                scope = None;
+                continue;
+            }
+            (Err(e), None) => return Err(format!("{}: {e}", ark.display())),
+        };
+        let pid = child.id();
+        match watch_start(&mut child, systemd_run, ark, &log_path, log_from)? {
+            Watched::Running => {
+                let start_ticks = match ticks(pid) {
+                    Ok(ticks) => ticks,
+                    Err(error) => {
+                        // An exited ark is this process's child: reap it, never leave a zombie.
+                        let _ = child.try_wait();
+                        return Err(error);
+                    }
+                };
+                let started = Started {
+                    pid,
+                    start_ticks,
+                    manifest_cid: head_cid.to_owned(),
+                    ark: ark.to_owned(),
+                    started_at_epoch_ms: epoch_ms(),
+                    declined_enforcement: decline.enforcement,
+                    declined_scope: decline.scope,
+                    scoped: scope.is_some(),
+                    exe: proven_exe(pid),
+                };
+                write_atomic(
+                    &data_root.join("supervise.json"),
+                    &serde_json::to_vec_pretty(&started).map_err(|e| e.to_string())?,
+                )?;
+                if replaces_scoped && !started.scoped {
+                    tell(
+                        out,
+                        format!(
+                            "device ark: the ark this start replaces ran in a scope of its own; \
+                             this one runs without one ({})",
+                            unscoped.as_deref().unwrap_or("no scope was taken")
+                        ),
+                    );
+                }
+                return Ok(started);
+            }
+            Watched::ScopeFailed(why) => {
+                tell(
+                    out,
+                    format!("device ark: ark runs without a cgroup of its own ({why})"),
+                );
+                unscoped = Some(why);
+                scope = None;
+            }
+        }
+    }
+}
+
+/// The command that starts ark: `<ark> run …`, or the same behind the scope's `systemd-run`
+/// and its arguments ([`scope::SCOPE_ARGS`], the description, `--`) when a scope is taken.
+/// `systemd-run --scope` keeps its own environment and execs ark in place, so `EPR_BIN_TOOLS`,
+/// the removed `EPR_BIN`, the null stdin, the log and the working directory reach ark as set
+/// here, and `setsid` (run before `systemd-run` execs) is ark's session too.
+fn ark_command(
+    ark: &Path,
+    scope: Option<&Scope>,
+    decline_enforcement: bool,
+    manifest_path: &Path,
+    berth_path: &Path,
+    data_root: &Path,
+    log_path: &Path,
+) -> Outcome<Command> {
     let log = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&log_path)
+        .open(log_path)
         .map_err(|e| format!("{}: {e}", log_path.display()))?;
-    let mut command = Command::new(ark);
+    let mut command = match scope {
+        Some(scope) => {
+            let mut command = Command::new(&scope.systemd_run);
+            command.args(&scope.args).arg(ark);
+            // The manager is reached by the derived runtime directory alone; ark, exec'd in
+            // place, keeps this environment too.
+            scope::reach_manager(&mut command, &scope.runtime_dir);
+            command
+        }
+        None => Command::new(ark),
+    };
     command
         .arg("run")
         .arg("--manifest")
-        .arg(&manifest_path)
+        .arg(manifest_path)
         .arg("--berth")
-        .arg(&berth_path)
+        .arg(berth_path)
         .current_dir(data_root)
         // The registry ark resolves `bin:` channels against is the declaration it runs, never
         // a committed base found by walking up from its working directory.
-        .env("EPR_BIN_TOOLS", &manifest_path)
+        .env("EPR_BIN_TOOLS", manifest_path)
         // Ark (and the bin: children it resolves) choose epr from the verified current, never
         // from a candidate whoever ran supervise happened to carry.
         .env_remove("EPR_BIN")
+        // Ark chooses nothing by ARK_BIN, and a child that carried it would be refused a
+        // restart (refuse_from_under_ark); so none of ark's children inherits it.
+        .env_remove("ARK_BIN")
         .stdin(Stdio::null())
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
         .stderr(log);
+    // The operator's switches never travel by environment: neither reaches ark from whoever ran
+    // supervise, and enforcement is declined only for this start's own --no-enforcement.
+    for switch in SUPERVISE_SWITCHES {
+        command.env_remove(switch);
+    }
+    if decline_enforcement {
+        command.env("ARK_ENFORCEMENT", "off");
+    }
     // SAFETY: `setsid` is async-signal-safe and touches no memory of the parent; it only
     // detaches the child from this terminal's session so the ark outlives the shell.
     unsafe {
@@ -1891,69 +3073,766 @@ fn start_ark(
             Ok(())
         });
     }
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("{}: {e}", ark.display()))?;
-    let pid = child.id();
-    let deadline = Instant::now() + START_WATCH;
-    while Instant::now() < deadline {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            return Err(format!(
-                "REFUSED: ark exited at once ({status}); its last words:\n{}",
-                tail(&log_path, 8)
-            ));
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    let start_ticks = proc_stat(pid)
-        .map(|(_, ticks)| ticks)
-        .ok_or_else(|| format!("ark pid {pid} vanished before it could be recorded"))?;
-    let started = Started {
-        pid,
-        start_ticks,
-        manifest_cid: head_cid.to_owned(),
-        ark: ark.to_owned(),
-        started_at_epoch_ms: epoch_ms(),
-    };
-    write_atomic(
-        &data_root.join("supervise.json"),
-        &serde_json::to_vec_pretty(&started).map_err(|e| e.to_string())?,
-    )?;
-    Ok(started)
+    Ok(command)
 }
 
-/// SIGTERM, then wait out the longest declared grace. Never escalates: an ark that will not
-/// stop is reported, because killing it would orphan the children it is still stopping.
-fn stop_ark(data_root: &Path, started: &Started) -> Outcome<()> {
+/// AQ, AV: the longest grace a child may declare, ark core's own bound. A manifest declaring more
+/// is refused where a declaration is accepted, at ark's start and by [`preflight`] before anything
+/// is stopped, so [`STOP_BOUND`] holds every stop this device starts; reading one never fails on
+/// it. Where [`stop_ark_by`] reads such a grace (a head stored before the bound, or a file a
+/// child rewrote), its estimate is this bound.
+const MAX_STOP_GRACE: Duration = Duration::from_millis(ark_core::manifest::MAX_SHUTDOWN_GRACE_MS);
+
+/// Refuse, in one line naming the ark pid, an invocation from under the running ark (`started`)
+/// that asks for what only someone outside ark may ask: `--no-enforcement`, `--no-scope`, or a
+/// start or restart with `ARK_BIN` set. A bare supervise and `--status` from a child stay
+/// allowed. Descent is read under `proc_root` (`/proc`, or a fixture tree in tests): this
+/// process's cgroup at or under the ark's own scope cgroup (only when that ark is scoped), or
+/// the ark pid among its `PPid` ancestors.
+///
+/// A guard against a child's mistake, not a security boundary: a child that wants out of ark can
+/// leave its process tree and cgroup by other means, and this check does not pretend otherwise.
+fn refuse_from_under_ark(
+    proc_root: &Path,
+    started: &Started,
+    decline: Decline,
+    ark_bin: bool,
+    root: bool,
+) -> Outcome<()> {
+    let mut asked = Vec::new();
+    if decline.enforcement {
+        asked.push("--no-enforcement");
+    }
+    if decline.scope {
+        asked.push("--no-scope");
+    }
+    if ark_bin {
+        asked.push("ARK_BIN");
+    }
+    if root {
+        asked.push("--root");
+    }
+    if asked.is_empty() {
+        return Ok(());
+    }
+    match ark_above(proc_root, started) {
+        Some(pid) => Err(refuse_child_line(pid, &asked)),
+        None => Ok(()),
+    }
+}
+
+/// AC: the decline a supervise from under the running ark asks for is `None`: what the record
+/// says stands, and a child of ark neither adds nor drops `--no-scope` or `--no-enforcement`
+/// (asking for either is refused before this, by [`refuse_from_under_ark`]).
+fn asked_decline(proc_root: &Path, started: &Started, decline: Option<Decline>) -> Option<Decline> {
+    ark_above(proc_root, started).map_or(decline, |_| None)
+}
+
+/// U: the ark a landing restart starts, and the one line to say when `ARK_BIN` was ignored.
+/// From under the running ark (`started`, read under `proc_root`) an `ARK_BIN` is ignored and ark
+/// is resolved as if it were unset: a child of ark does not choose the ark that replaces its own,
+/// and a landing restart is not refused for an environment it inherited. A hand supervise from
+/// a child with `ARK_BIN` set is still refused ([`refuse_from_under_ark`]). A guard against a
+/// child's mistake, not a security boundary.
+fn landing_ark(
+    proc_root: &Path,
+    data_root: &Path,
+    started: &Started,
+    explicit: Option<std::ffi::OsString>,
+) -> Outcome<(PathBuf, Option<String>)> {
+    let named = explicit.filter(|v| !v.is_empty());
+    match (named, ark_above(proc_root, started)) {
+        (Some(named), Some(pid)) => {
+            let (ark, source) = ark_bin_from(data_root, None)?;
+            let said = format!(
+                "device ark: ARK_BIN={} ignored: this landing restart runs under ark pid {pid}, \
+                 and a child of ark does not choose the ark that replaces its own; ark is {} \
+                 ({source})",
+                Path::new(&named).display(),
+                ark.display()
+            );
+            Ok((ark, Some(said)))
+        }
+        (named, _) => ark_bin_from(data_root, named).map(|(ark, _)| (ark, None)),
+    }
+}
+
+/// Whether this invocation names its ark by `ARK_BIN`.
+fn ark_bin_named() -> bool {
+    std::env::var_os("ARK_BIN").is_some_and(|value| !value.is_empty())
+}
+
+/// The one line that refuses a child of ark what only someone outside ark may ask.
+fn refuse_child_line(pid: u32, asked: &[&str]) -> String {
+    format!(
+        "REFUSED: this runs under ark pid {pid}, and a child of ark may not ask for {}; run it \
+         from outside ark",
+        asked.join(" or ")
+    )
+}
+
+/// The running ark's pid when this process descends from it, read under `proc_root`. See
+/// [`refuse_from_under_ark`]; a guard, not a security boundary.
+fn ark_above(proc_root: &Path, started: &Started) -> Option<u32> {
+    let cgroup_of = |who: &str| {
+        fs::read_to_string(proc_root.join(who).join("cgroup"))
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .map(str::to_owned)
+    };
+    if started.scoped {
+        if let (Some(own), Some(arks)) = (cgroup_of("self"), cgroup_of(&started.pid.to_string())) {
+            // The ark's own scope: the innermost `.scope` ancestor of its cgroup (ark may sit
+            // in a leaf of it, and the whole may sit inside a container's outer `.scope`), else
+            // its cgroup itself.
+            let scope = arks
+                .match_indices('/')
+                .map(|(at, _)| &arks[..at])
+                .chain(std::iter::once(arks.as_str()))
+                .rfind(|prefix| prefix.ends_with(".scope"))
+                .unwrap_or(&arks);
+            if own == scope || own.starts_with(&format!("{scope}/")) {
+                return Some(started.pid);
+            }
+        }
+    }
+    let ppid_of = |who: &str| {
+        fs::read_to_string(proc_root.join(who).join("status"))
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("PPid:"))?
+            .trim()
+            .parse::<u32>()
+            .ok()
+    };
+    let mut who = "self".to_owned();
+    for _ in 0..64 {
+        let parent = ppid_of(&who)?;
+        if parent == started.pid {
+            return Some(started.pid);
+        }
+        if parent <= 1 {
+            return None;
+        }
+        who = parent.to_string();
+    }
+    None
+}
+
+/// Who asks for a restart that stops ark, as the code path knows it (AE): the person's own
+/// supervise or a landing that restarts in line, or the deferred worker deciding after the process
+/// it waited for has exited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Caller {
+    /// `epr device supervise` by hand, or a landing that restarts in line.
+    InLine,
+    /// The deferred worker (`epr bin restart-after`): a child of ark only by adoption, which ark's
+    /// stop sends nothing; its output already goes to `restart-after.log`. It restarts in place.
+    Worker,
+}
+
+/// `(pid, parent, process group)` from `<proc_root>/<who>/stat`, every id read in the one pid
+/// namespace that procfs shows (AE 3: never `NSpgid`). The command name may hold `) `, so the
+/// fields are read after its last `) `.
+fn stat_ids(proc_root: &Path, who: &str) -> Option<(u32, u32, u32)> {
+    let text = fs::read_to_string(proc_root.join(who).join("stat")).ok()?;
+    let pid = text.split_whitespace().next()?.parse().ok()?;
+    let mut rest = text.rsplit_once(") ")?.1.split_whitespace().skip(1);
+    let parent = rest.next()?.parse().ok()?;
+    let group = rest.next()?.parse().ok()?;
+    Some((pid, parent, group))
+}
+
+/// Whether this process sits in a leaf of the running ark other than ark's own supervisor leaf:
+/// a cgroup beside `ark-<berth>-supervisor` whose name carries the same `ark-<berth>-` prefix, or
+/// under one. Ark kills such a leaf when its child exits (s9 run.log, AE step 4) and on every
+/// stop (s8 zb.log). False for an ark with no supervisor leaf of its own.
+fn in_arks_leaf(proc_root: &Path, started: &Started) -> bool {
+    let cgroup_of = |who: &str| {
+        fs::read_to_string(proc_root.join(who).join("cgroup"))
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .map(str::to_owned)
+    };
+    let leaf = || {
+        let arks = cgroup_of(&started.pid.to_string())?;
+        let (holder, supervisor) = arks.rsplit_once('/')?;
+        let prefix = supervisor.strip_suffix("supervisor")?;
+        if holder.is_empty() || !prefix.starts_with("ark-") || !prefix.ends_with('-') {
+            return None;
+        }
+        let own_cgroup = cgroup_of("self")?;
+        let below = own_cgroup.strip_prefix(holder)?.strip_prefix('/')?;
+        let leaf = below.split('/').next()?;
+        Some(leaf.starts_with(prefix) && leaf != supervisor)
+    };
+    leaf().unwrap_or(false)
+}
+
+/// AE: the ark pid whose stop this process, asking in line, may not outlive, read under
+/// `proc_root`; `None` when it stays in place. Not "what ark's stop signals" (round four's
+/// question): a declared child told to stop commonly takes its own descendants with it (it
+/// forwards the signal, a parent-death signal fires, or the pipe a descendant writes to closes),
+/// and epr cannot know which. So, needing no passport, this process is carried when:
+///
+/// - its parent chain reaches ark (any descendant, a direct child included);
+/// - it sits in a leaf of this ark other than the supervisor leaf ([`in_arks_leaf`]);
+/// - its process group is not ark's and that group's leader is a child of ark.
+///
+/// Otherwise in place: a shell in the holder cgroup of an unscoped ark is no descendant and is
+/// neither carried nor refused (Z5(c)). Every id comes from `/proc/<pid>/stat` ([`stat_ids`]).
+/// Not a security boundary.
+fn under_arks_stop(proc_root: &Path, started: &Started) -> Option<u32> {
+    let ark = started.pid;
+    let (_, parent, group) = stat_ids(proc_root, "self")?;
+    let descends = || {
+        let mut who = parent;
+        for _ in 0..64 {
+            if who == ark {
+                return true;
+            }
+            if who <= 1 {
+                return false;
+            }
+            match stat_ids(proc_root, &who.to_string()) {
+                Some((_, next, _)) => who = next,
+                None => return false,
+            }
+        }
+        false
+    };
+    let led_by_a_child = || {
+        let arks_group = stat_ids(proc_root, &ark.to_string()).map(|(_, _, group)| group);
+        arks_group != Some(group)
+            && stat_ids(proc_root, &group.to_string())
+                .is_some_and(|(_, leader_parent, _)| leader_parent == ark)
+    };
+    (descends() || in_arks_leaf(proc_root, started) || led_by_a_child()).then_some(ark)
+}
+
+/// R: the one line a restart that would die with ark is refused with, before anything stops.
+fn refuse_dying_line(pid: u32, why: &str) -> String {
+    format!(
+        "REFUSED: this runs under ark pid {pid}, which would stop it with itself, and no user \
+         manager can carry the restart ({why}); the ark keeps running and the landed binary \
+         waits; run `epr device supervise` from outside ark"
+    )
+}
+
+/// R, AE: when `caller` asks in line from under the ark a restart stops ([`under_arks_stop`]),
+/// carry the restart in a user unit of its own (`Ok(Some(carried))`, the line and the unit) or
+/// refuse before anything stops (`Err(line)`); `Ok(None)` when it restarts in place: the deferred
+/// worker always does (AE), and so does a caller ark's stop does not take.
+fn carry_from_under_ark(
+    proc_root: &Path,
+    host: &Host,
+    started: &Started,
+    caller: Caller,
+    own_ticks: Option<u64>,
+    args: &[std::ffi::OsString],
+) -> Result<Option<Carried>, String> {
+    if caller == Caller::Worker {
+        return Ok(None);
+    }
+    let Some(pid) = under_arks_stop(proc_root, started) else {
+        return Ok(None);
+    };
+    carry_unit(host, own_ticks, args, |unit| {
+        format!(
+            "device ark: this runs under ark pid {pid}, which would stop it with itself; the \
+             restart continues in user unit {unit}.service (journalctl --user -u {unit})"
+        )
+    })
+    .map(Some)
+    .map_err(|why| refuse_dying_line(pid, &why))
+}
+
+/// Hand `args` to a user unit of its own named for this process and its start tick `own_ticks`,
+/// running this very epr ([`carry_exe`]): the carried restart and the line `said` says of it, or
+/// why it could not be carried (one line).
+fn carry_unit(
+    host: &Host,
+    own_ticks: Option<u64>,
+    args: &[std::ffi::OsString],
+    said: impl Fn(&str) -> String,
+) -> Result<Carried, String> {
+    let unit = carry_unit_name(own_ticks)?;
+    let env = |key: &str| std::env::var(key).ok();
+    own_exe()
+        .map_err(|error| format!("this epr cannot name itself: {error}"))
+        .and_then(carry_exe)
+        .and_then(|exe| {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+            scope::restart_unit(host, &unit, &cwd, &exe, args, &env)
+        })
+        .and_then(|command| {
+            let name = format!("{unit}.service");
+            let stop = scope::stop_unit(host, &name);
+            scope::run_carry(command, stop, &name, scope::CARRY_WAIT)
+        })
+        .map(|()| Carried {
+            line: said(&unit),
+            unit: format!("{unit}.service"),
+        })
+        .map_err(|why| why.replace('\n', " "))
+}
+
+/// AK 1, 2: the name the asker starts its unit under and writes in its `carried` row: this
+/// process and its start tick `own_ticks`. AB 6: never tick 0; an unreadable tick refuses.
+fn carry_unit_name(own_ticks: Option<u64>) -> Result<String, String> {
+    let Some(ticks) = own_ticks else {
+        return Err(
+            "this process's own start tick is unreadable, so the unit could not tell it from a \
+             reused pid"
+                .into(),
+        );
+    };
+    Ok(restart_unit_name(std::process::id(), ticks))
+}
+
+/// Y, AC, AG: a hand unit's arguments (`epr device supervise`): the head judged here, under this
+/// trigger, keeping the record's declines; it waits for this process, its asker, by its start
+/// tick `own_ticks` (an unreadable tick refuses the carry, never `--wait-start 0`). No `--root`:
+/// a child of ark naming one is refused before.
+fn hand_unit_args(
+    data_root: &Path,
+    head_cid: &str,
+    trigger: &str,
+    handover: bool,
+    own_ticks: Option<u64>,
+) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> =
+        vec!["device".into(), "supervise".into(), "--data-root".into()];
+    args.push(data_root.as_os_str().to_owned());
+    args.extend([
+        "--expect-head".into(),
+        head_cid.into(),
+        "--carried".into(),
+        trigger.into(),
+        "--wait-pid".into(),
+        std::process::id().to_string().into(),
+        "--wait-start".into(),
+        own_ticks.unwrap_or_default().to_string().into(),
+    ]);
+    if handover {
+        args.push("--handover".into());
+    }
+    args
+}
+
+/// The `epr bin restart-after` arguments a carried landing or deferral unit shares: it waits
+/// for `waited` (a pid and its start tick).
+fn restart_after_args(
+    checkout: &Path,
+    trigger: &str,
+    tool: &str,
+    landed: Option<&str>,
+    (waited, waited_ticks): (u32, u64),
+) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = ["bin", "restart-after", "--tool", tool, "--repo"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    args.push(checkout.as_os_str().to_owned());
+    for (flag, value) in [
+        ("--trigger", trigger.to_owned()),
+        ("--wait-pid", waited.to_string()),
+        ("--wait-start", waited_ticks.to_string()),
+    ] {
+        args.extend([flag.into(), value.into()]);
+    }
+    if let Some(cid) = landed {
+        args.extend(["--cid".into(), cid.into()]);
+    }
+    args
+}
+
+/// R, AE: a landing unit's arguments: it waits for this process, its asker, by its start tick
+/// (AB 6: an unreadable tick refuses the carry, never `--wait-start 0`), and acts only on the
+/// head judged here (`--expect-head`).
+fn landing_unit_args(
+    checkout: &Path,
+    trigger: &str,
+    tool: &str,
+    landed: Option<&str>,
+    head_cid: &str,
+    own_ticks: Option<u64>,
+) -> Vec<std::ffi::OsString> {
+    let own = (std::process::id(), own_ticks.unwrap_or_default());
+    let mut args = restart_after_args(checkout, trigger, tool, landed, own);
+    args.extend(["--expect-head".into(), head_cid.into()]);
+    args
+}
+
+/// AE 4: a deferral unit's arguments: it waits for `waited` (the pid the follow was told to
+/// restart after), and acts only on this deferral's `carried` row (AI 1). AK 2: it is named after
+/// its asker, this process, told apart from the pid it waits for (`--asker-pid`,
+/// `--asker-start`), so two deferrals waiting for one parent never share a name.
+fn deferral_unit_args(
+    checkout: &Path,
+    trigger: &str,
+    tool: &str,
+    landed: Option<&str>,
+    waited: (u32, u64),
+    own_ticks: Option<u64>,
+) -> Vec<std::ffi::OsString> {
+    let mut args = restart_after_args(checkout, trigger, tool, landed, waited);
+    for (flag, value) in [
+        ("--asker-pid", std::process::id().to_string()),
+        ("--asker-start", own_ticks.unwrap_or_default().to_string()),
+    ] {
+        args.extend([flag.into(), value.into()]);
+    }
+    args.push("--carried".into());
+    args
+}
+
+/// AE 4: a deferral asked from a leaf of the running ark (a bounded child or below it) cannot
+/// wait in a worker there: ark kills the leaf when its child exits, and on every stop (s9 run.log,
+/// AE step 4). It is carried at the moment it is asked, by a user unit that waits for the pid as
+/// a landing's does (`Ok(Some)`), or refused there when no user manager can carry it (`Err`).
+/// `Ok(None)` outside such a leaf: the worker waits as before.
+fn defer_from_leaf(
+    proc_root: &Path,
+    host: &Host,
+    started: &Started,
+    own_ticks: Option<u64>,
+    args: &[std::ffi::OsString],
+) -> Result<Option<Carried>, String> {
+    if !in_arks_leaf(proc_root, started) {
+        return Ok(None);
+    }
+    let pid = started.pid;
+    carry_unit(host, own_ticks, args, |unit| {
+        format!(
+            "device ark: this runs in a leaf of ark pid {pid}, which ark kills when its child \
+             exits; the deferred restart waits in user unit {unit}.service (journalctl --user -u \
+             {unit})"
+        )
+    })
+    .map(Some)
+    .map_err(|why| {
+        format!(
+            "REFUSED: this runs in a leaf of ark pid {pid}, which ark kills when its child exits, \
+             and no user manager can carry the deferred restart ({why}); the ark keeps running \
+             and the landed binary waits; run `epr device supervise` from outside ark"
+        )
+    })
+}
+
+/// This epr, as a carried unit is handed it. A test stands another path in on its own thread
+/// ([`with_own_exe`]), so the check of what the unit runs can be reached without replacing the
+/// test binary.
+fn own_exe() -> std::io::Result<PathBuf> {
+    #[cfg(test)]
+    if let Some(exe) = OWN_EXE.with(|exe| exe.borrow().clone()) {
+        return Ok(exe);
+    }
+    std::env::current_exe()
+}
+
+#[cfg(test)]
+thread_local! {
+    static OWN_EXE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` with [`own_exe`] answering `exe` on this thread.
+#[cfg(test)]
+fn with_own_exe<T>(exe: PathBuf, f: impl FnOnce() -> T) -> T {
+    OWN_EXE.with(|own| *own.borrow_mut() = Some(exe));
+    let out = f();
+    OWN_EXE.with(|own| *own.borrow_mut() = None);
+    out
+}
+
+/// AB 3: the binary a carried unit runs, refused when it was replaced since this process
+/// started (`/proc/self/exe` then ends in ` (deleted)`) or is no executable file.
+fn carry_exe(exe: PathBuf) -> Result<PathBuf, String> {
+    use std::os::unix::ffi::OsStrExt;
+    if exe.as_os_str().as_bytes().ends_with(b" (deleted)") {
+        return Err(format!(
+            "this epr ({}) was replaced on disk since it started, so a unit cannot run it",
+            exe.display()
+        ));
+    }
+    if !executable(&exe) {
+        return Err(format!("{} is not an executable file", exe.display()));
+    }
+    Ok(exe)
+}
+
+/// A restart handed to a user unit: the line said, and the unit that carries it.
+#[derive(Debug, PartialEq)]
+struct Carried {
+    line: String,
+    unit: String,
+}
+
+/// R, AE, AA: the hand path's carry from under `started`, written down before anything is
+/// claimed or stopped: the line to say when a unit carries the restart (`Ok(Some)`), the
+/// refusal (`Err`), or `Ok(None)` when it restarts in place.
+fn hand_carry(
+    proc_root: &Path,
+    host: &Host,
+    data_root: &Path,
+    started: &Started,
+    head_cid: &str,
+    trigger: &str,
+    handover: bool,
+) -> Result<Option<String>, String> {
+    let canonical = fs::canonicalize(data_root).unwrap_or_else(|_| data_root.to_owned());
+    let own_ticks = proc_stat(std::process::id()).map(|(_, ticks)| ticks);
+    let args = hand_unit_args(&canonical, head_cid, trigger, handover, own_ticks);
+    let carried = carry_from_under_ark(proc_root, host, started, Caller::InLine, own_ticks, &args);
+    record_hand_carry(&canonical, trigger, carried)
+}
+
+/// AA: the hand path's carry, written down: `carried` naming the unit, or `refused` with the
+/// line, before anything stopped. Returns the line to say on success, the refusal on error.
+fn record_hand_carry(
+    data_root: &Path,
+    trigger: &str,
+    carried: Result<Option<Carried>, String>,
+) -> Result<Option<String>, String> {
+    match carried {
+        Ok(None) => Ok(None),
+        Ok(Some(Carried { line, unit })) => {
+            receipt::Row::new(trigger, None, None).record(data_root, "carried", Some(unit), 0);
+            Ok(Some(line))
+        }
+        Err(line) => {
+            receipt::Row::new(trigger, None, None).record(
+                data_root,
+                "refused",
+                Some(line.clone()),
+                0,
+            );
+            Err(line)
+        }
+    }
+}
+
+/// `ARK_BIN`, checked before anything is spawned: an executable ELF file. A wrapper script is
+/// refused, because the pid that runs it has its interpreter as `/proc/<pid>/exe` and so can
+/// never be proven to be ark.
+fn explicit_ark(path: PathBuf) -> Outcome<PathBuf> {
+    if !executable(&path) {
+        return Err(format!(
+            "REFUSED: ARK_BIN={} is not an executable file",
+            path.display()
+        ));
+    }
+    let mut magic = [0_u8; 4];
+    let elf = fs::File::open(&path)
+        .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut magic))
+        .is_ok()
+        && magic == *b"\x7fELF";
+    if elf {
+        Ok(path)
+    } else {
+        Err(format!(
+            "REFUSED: ARK_BIN={} is not an ELF binary; a wrapper script cannot be proven to be \
+             ark (its pid runs the interpreter), so name the ark binary itself",
+            path.display()
+        ))
+    }
+}
+
+/// The longest shutdown grace `manifest` declares, in milliseconds.
+fn longest_grace(manifest: &RuntimeManifest) -> u64 {
+    manifest
+        .processes
+        .iter()
+        .map(|p| p.policy.shutdown.grace_ms)
+        .max()
+        .unwrap_or(0)
+}
+
+/// AL 3: how long a stop that reached ark is waited out, at most: a constant, never a value read
+/// from a file a child can write. Once ark is signalled, finishing is the only way the device has
+/// an ark again, so the restarter waits for it to be gone up to here, and starts the new one then.
+const STOP_BOUND: Duration = Duration::from_secs(MAX_STOP_GRACE.as_secs() + STOP_MARGIN.as_secs());
+
+/// The estimate of a stop: the longest declared grace (clamped to [`MAX_STOP_GRACE`]), plus
+/// [`STOP_MARGIN`]. Past it a stop says it is still waiting; it never ends the wait
+/// ([`STOP_BOUND`] does).
+fn stop_wait(grace_ms: u64) -> Duration {
+    Duration::from_millis(grace_ms).min(MAX_STOP_GRACE) + STOP_MARGIN
+}
+
+/// When a stop of the ark at `data_root` is past its estimate: [`stop_wait`] of the longest grace
+/// `manifest.json` declares, a grace above [`MAX_STOP_GRACE`] read as the bound (AV). It only
+/// says when a still-waiting line is due; a child of the same uid can rewrite that file, so it
+/// never shortens the wait.
+fn stop_estimate(data_root: &Path) -> Duration {
     let grace = fs::read_to_string(data_root.join("manifest.json"))
         .ok()
         .and_then(|text| RuntimeManifest::from_json(&text).ok())
-        .map(|m| {
-            m.processes
-                .iter()
-                .map(|p| p.policy.shutdown.grace_ms)
-                .max()
-                .unwrap_or(0)
-        })
-        .unwrap_or(20_000);
+        .map_or(20_000, |m| longest_grace(&m));
+    stop_wait(grace)
+}
+
+/// Stop the ark `started` records: SIGTERM, then wait for it to be gone, up to [`STOP_BOUND`],
+/// saying past the declared estimate ([`stop_wait`]) that it is still waiting. It never
+/// escalates: an ark that will not stop is reported, because killing it would orphan the
+/// children it is still stopping. The SIGTERM, once sent, is written into `stopped` (AM). (`scope::stop_started`, which stops a fresh
+/// spawn that is not yet an ark, does escalate to its process group.)
+///
+/// The signal goes only to a pid proven to be this data root's ark, through a pidfd opened
+/// before the proof, so the process proven is the process signalled; where no pidfd can be had
+/// (ENOSYS, EPERM) the same proofs run and the signal goes by pid, said once. Anything else at
+/// that pid is refused in one line and nothing is signalled. This guards against a corrupted or
+/// stale record and a child's mistake; it is not a security boundary (whoever can write
+/// `supervise.json` can already stop ark).
+fn stop_ark(data_root: &Path, started: &Started, stopped: &mut StopRecord) -> Outcome<()> {
+    stop_ark_by(
+        data_root,
+        started,
+        open_pidfd,
+        &mut |line| say!("{line}"),
+        stop_bound(),
+        stopped,
+    )
+}
+
+/// [`STOP_BOUND`]; a test build alone may shorten it on its own thread ([`with_stop_bound`]),
+/// so a restart path that reaches the bound can be driven whole in seconds. Never read from a
+/// file or the environment.
+fn stop_bound() -> Duration {
+    #[cfg(test)]
+    if let Some(bound) = TEST_STOP_BOUND.with(std::cell::Cell::get) {
+        return bound;
+    }
+    STOP_BOUND
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_STOP_BOUND: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with [`stop_bound`] answering `bound` on this thread.
+#[cfg(test)]
+fn with_stop_bound<T>(bound: Duration, f: impl FnOnce() -> T) -> T {
+    TEST_STOP_BOUND.with(|own| own.set(Some(bound)));
+    let out = f();
+    TEST_STOP_BOUND.with(|own| own.set(None));
+    out
+}
+
+/// `pidfd_open(pid, 0)`, owned.
+fn open_pidfd(pid: libc::pid_t) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    // SAFETY: plain integers; a pidfd names one process for as long as it is held.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let fd = i32::try_from(fd).map_err(std::io::Error::other)?;
+    // SAFETY: `fd` was just returned by pidfd_open and is owned here alone.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+}
+
+/// [`stop_ark`] with the pidfd open given (`open`, so a test can make it fail), each line it
+/// says handed to `note`, and the bound given (so a test takes seconds; [`stop_ark`] passes
+/// [`STOP_BOUND`]).
+fn stop_ark_by(
+    data_root: &Path,
+    started: &Started,
+    open: fn(libc::pid_t) -> std::io::Result<std::os::fd::OwnedFd>,
+    note: &mut dyn FnMut(&str),
+    bound: Duration,
+    stopped: &mut StopRecord,
+) -> Outcome<()> {
+    let estimate = stop_estimate(data_root);
     let pid = libc::pid_t::try_from(started.pid).map_err(|e| e.to_string())?;
-    // SAFETY: `kill` takes plain integers; the pid was just confirmed to be this ark by its
-    // recorded start tick, so the signal cannot reach a recycled pid.
-    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+    use std::os::fd::AsRawFd;
+    // A pidfd names one process for as long as it is held, so the checks below are about the
+    // process the signal reaches.
+    // V: where no pidfd can be had (ENOSYS: an older kernel; EPERM: a seccomp or LSM policy),
+    // the same proofs run and the signal goes by pid, said once. Between the proofs and a kill
+    // by pid the pid could in principle be recycled; the start tick is read again right before
+    // the kill to keep that window as small as a pid allows.
+    let fd = match open(pid) {
+        Ok(fd) => Ok(fd),
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(()),
+        Err(error) if matches!(error.raw_os_error(), Some(libc::ENOSYS | libc::EPERM)) => {
+            Err(error)
+        }
+        Err(error) => return Err(format!("opening ark pid {}: {error}", started.pid)),
+    };
+    if !is_same_process(started.pid, started.start_ticks) {
+        // Gone (or recycled) since the record was read: nothing of ours to stop.
+        return Ok(());
+    }
+    if !is_this_ark(data_root, started) {
+        return Err(refuse_foreign(
+            data_root,
+            started.pid,
+            &what_runs(started.pid),
+        ));
+    }
+    let sent = match &fd {
+        // SAFETY: a valid pidfd, a signal number, and no siginfo.
+        Ok(fd) => unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                fd.as_raw_fd(),
+                libc::SIGTERM,
+                std::ptr::null::<libc::siginfo_t>(),
+                0,
+            )
+        },
+        Err(_) if !is_same_process(started.pid, started.start_ticks) => return Ok(()),
+        Err(error) => {
+            note(&format!(
+                "device ark: no pidfd could be had for ark pid {} ({error}); the stop signal \
+                 went by pid, after the same proofs (start tick, executable, arguments)",
+                started.pid
+            ));
+            // SAFETY: a pid just proven to be this ark at its recorded start tick, and a signal.
+            libc::c_long::from(unsafe { libc::kill(pid, libc::SIGTERM) })
+        }
+    };
+    if sent != 0 {
         let error = std::io::Error::last_os_error();
         if error.raw_os_error() != Some(libc::ESRCH) {
             return Err(format!("signalling ark pid {}: {error}", started.pid));
         }
+    } else {
+        // AM: the stop reached ark; the caller's record says so.
+        stopped.sent(Signalled::Ark {
+            pid: started.pid,
+            start_ticks: started.start_ticks,
+        });
     }
-    let deadline = Instant::now() + Duration::from_millis(grace) + STOP_MARGIN;
+    let begun = Instant::now();
+    let mut due = estimate;
     while is_same_process(started.pid, started.start_ticks) {
-        if Instant::now() >= deadline {
+        let waited = begun.elapsed();
+        if waited >= bound {
+            // AL 4: something was stopped, so this is no refusal; the cure stays.
             return Err(format!(
-                "REFUSED: ark pid {} did not stop within {}s; not starting a second ark \
-                 beside it",
+                "ark pid {} was signalled and still runs {}s after its stop; not starting a \
+                 second ark beside it — wait for pid {} to exit (never kill it), then rerun \
+                 `epr device supervise`",
                 started.pid,
-                (Duration::from_millis(grace) + STOP_MARGIN).as_secs()
+                waited.as_secs(),
+                started.pid
             ));
+        }
+        if waited >= due {
+            note(&format!(
+                "device ark: still waiting for ark pid {} to stop, {}s so far (its declared \
+                 grace says {}s; this waits up to {}s)",
+                started.pid,
+                waited.as_secs(),
+                estimate.as_secs(),
+                bound.as_secs()
+            ));
+            due = due.saturating_add(estimate);
         }
         thread::sleep(Duration::from_millis(100));
     }
@@ -1964,21 +3843,134 @@ fn stop_ark(data_root: &Path, started: &Started) -> Outcome<()> {
 
 /// The ark `supervise` started for this data root, when it is still that process.
 fn running(data_root: &Path) -> Outcome<Option<Started>> {
+    Ok(read_record(data_root)?.filter(|started| {
+        is_same_process(started.pid, started.start_ticks) && is_this_ark(data_root, started)
+    }))
+}
+
+/// The record in `supervise.json`, as written, whatever runs at its pid now.
+fn read_record(data_root: &Path) -> Outcome<Option<Started>> {
     let path = data_root.join("supervise.json");
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    let started: Started =
-        serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(is_same_process(started.pid, started.start_ticks).then_some(started))
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Whether the recorded pid runs this data root's ark: `/proc/<pid>/exe` is the recorded ark
+/// (or that file since replaced, `<ark> (deleted)`), and its arguments are
+/// `run --manifest <data_root>/manifest.json --berth <data_root>/berth.json`. A guard against a
+/// corrupted or stale record and a child's mistake, not a security boundary.
+fn is_this_ark(data_root: &Path, started: &Started) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    if !runs_recorded_ark(started) {
+        return false;
+    }
+    let Ok(cmdline) = fs::read(format!("/proc/{}/cmdline", started.pid)) else {
+        return false;
+    };
+    let args: Vec<&[u8]> = cmdline
+        .strip_suffix(b"\0")
+        .unwrap_or(&cmdline)
+        .split(|b| *b == 0)
+        .skip(1)
+        .collect();
+    let same = |arg: &[u8], path: PathBuf| {
+        let arg = Path::new(std::ffi::OsStr::from_bytes(arg));
+        arg == path
+            || matches!(
+                (fs::canonicalize(arg), fs::canonicalize(&path)),
+                (Ok(a), Ok(b)) if a == b
+            )
+    };
+    matches!(
+        args.as_slice(),
+        [run, manifest_flag, manifest, berth_flag, berth]
+            if *run == b"run"
+                && *manifest_flag == b"--manifest"
+                && *berth_flag == b"--berth"
+                && same(manifest, data_root.join("manifest.json"))
+                && same(berth, data_root.join("berth.json"))
+    )
+}
+
+/// T: what `/proc/<pid>/exe` reads for a pid just proven ark, without a ` (deleted)` suffix.
+fn proven_exe(pid: u32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let exe = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    let bytes = exe.as_os_str().as_bytes();
+    Some(match bytes.strip_suffix(b" (deleted)") {
+        Some(stripped) => PathBuf::from(std::ffi::OsStr::from_bytes(stripped)),
+        None => exe,
+    })
+}
+
+/// T: the recorded pid runs the ark its start proved: exactly the exe read then (or it
+/// ` (deleted)`). An older record, with no exe, proves by the ark path as before, or by the
+/// raw recorded path.
+fn runs_recorded_ark(started: &Started) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(exe) = fs::read_link(format!("/proc/{}/exe", started.pid)) else {
+        return false;
+    };
+    let exe = exe.as_os_str().as_bytes();
+    let same = |want: &Path| {
+        let want = want.as_os_str().as_bytes();
+        exe == want || exe.strip_suffix(b" (deleted)") == Some(want)
+    };
+    match &started.exe {
+        Some(recorded) => same(recorded),
+        None => scope::runs_binary(started.pid, &started.ark) || same(&started.ark),
+    }
+}
+
+/// What `pid` runs, for a person: its exe and its arguments.
+fn what_runs(pid: u32) -> String {
+    let exe = fs::read_link(format!("/proc/{pid}/exe")).map_or_else(
+        |_| "an unreadable executable".to_owned(),
+        |exe| exe.display().to_string(),
+    );
+    let args = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let args: Vec<String> = args
+        .split(|b| *b == 0)
+        .skip(1)
+        .filter(|arg| !arg.is_empty())
+        .map(|arg| String::from_utf8_lossy(arg).into_owned())
+        .collect();
+    if args.is_empty() {
+        exe
+    } else {
+        format!("{exe} {}", args.join(" "))
+    }
+}
+
+/// A recorded pid alive at its recorded start tick that is not this data root's ark.
+fn foreign_record(data_root: &Path) -> Option<(u32, String)> {
+    let started = read_record(data_root).ok()??;
+    (is_same_process(started.pid, started.start_ticks) && !is_this_ark(data_root, &started))
+        .then(|| (started.pid, what_runs(started.pid)))
+}
+
+/// The one line that refuses to signal a recorded pid that is not ark.
+fn refuse_foreign(data_root: &Path, pid: u32, runs: &str) -> String {
+    format!(
+        "REFUSED: pid {pid} recorded in {} runs {runs}, not the ark for this data root; nothing \
+         was signalled",
+        data_root.join("supervise.json").display()
+    )
 }
 
 pub(crate) fn read_status(data_root: &Path, head: &RuntimeManifest) -> Outcome<Status> {
     let head_cid = head.cid().map_err(|e| e.to_string())?;
     let started = running(data_root)?;
-    let passport = load_passport(data_root);
+    let (passport, passport_error) = match load_passport(data_root) {
+        Ok(passport) => (passport, None),
+        Err(error) => (None, Some(error)),
+    };
     let processes = match (&started, &passport) {
         (Some(_), Some(passport)) => passport
             .processes
@@ -2004,16 +3996,47 @@ pub(crate) fn read_status(data_root: &Path, head: &RuntimeManifest) -> Outcome<S
         running: started.is_some(),
         pid: started.as_ref().map(|s| s.pid),
         current: started.as_ref().is_some_and(|s| s.manifest_cid == head_cid),
+        scoped: started.as_ref().is_some_and(|s| s.scoped),
+        declined: started.as_ref().map(|s| describe(s.declined())),
         manifest_cid: started.map(|s| s.manifest_cid),
         declares_processes: !head.processes.is_empty(),
         head_cid,
         incarnation: passport.map(|p| p.incarnation),
         witnesses,
         processes,
+        passport_error,
     })
 }
 
 fn print_status(status: &Status) {
+    print!("{}", status_text(status));
+}
+
+/// What `--status` prints, one line per fact.
+fn status_text(status: &Status) -> String {
+    let mut out = String::new();
+    macro_rules! println {
+        ($($arg:tt)*) => {{
+            out.push_str(&format!($($arg)*));
+            out.push('\n');
+        }};
+    }
+    if let Some(error) = &status.passport_error {
+        match status.pid {
+            Some(pid) if status.running => println!(
+                "device ark: running pid {pid} (proven ark), {}, started with {}",
+                if status.scoped {
+                    "scoped"
+                } else {
+                    "not scoped"
+                },
+                status.declined.as_deref().unwrap_or("-")
+            ),
+            _ => println!("device ark: no ark runs for this data root"),
+        }
+        println!("device ark: {error}");
+        return out;
+    }
     if !status.running {
         println!(
             "device ark: stopped (head {}{})",
@@ -2024,7 +4047,7 @@ fn print_status(status: &Status) {
                 ", which declares no process"
             }
         );
-        return;
+        return out;
     }
     println!(
         "device ark: running pid {} incarnation {} — manifest {} {} (head {})",
@@ -2035,6 +4058,14 @@ fn print_status(status: &Status) {
         status.manifest_cid.as_deref().unwrap_or("-"),
         if status.current { "current" } else { "STALE" },
         status.head_cid
+    );
+    println!(
+        "  scoped: {}",
+        if status.scoped {
+            "yes (a delegated scope of its own)"
+        } else {
+            "no (where supervise ran)"
+        }
     );
     for child in &status.processes {
         println!(
@@ -2050,6 +4081,7 @@ fn print_status(status: &Status) {
         status.witnesses,
         status.data_root.join("berth.json").display()
     );
+    out
 }
 
 /// Use the same sole-failure rule as the watcher. Missing evidence, revocation
@@ -2089,6 +4121,10 @@ pub(crate) fn check(checkout: &Path, diagnose: bool) -> (bool, String, Option<St
         Ok(status) => status,
         Err(error) => return (false, error, cure),
     };
+    // The way out is in the line itself; no cure names a command that refuses on this passport.
+    if let Some(error) = status.passport_error {
+        return (false, error, None);
+    }
     if !status.declares_processes && !status.running {
         return (
             true,
@@ -2178,8 +4214,37 @@ pub(crate) fn check(checkout: &Path, diagnose: bool) -> (bool, String, Option<St
     )
 }
 
-fn load_passport(data_root: &Path) -> Option<Passport> {
-    serde_json::from_slice(&fs::read(data_root.join("ark/passport.json")).ok()?).ok()
+/// Ark's passport, `None` only when there is none. A passport that is present but cannot be read
+/// or parsed is an error, never an absent passport: reading it as absent would hide a child ark
+/// still runs (an orphan, a stale binary) behind "no live child".
+fn load_passport(data_root: &Path) -> Outcome<Option<Passport>> {
+    let path = data_root.join("ark/passport.json");
+    let ark = || running(data_root).ok().flatten().map(|started| started.pid);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(unreadable_passport(&path, &e.to_string(), ark())),
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|e| unreadable_passport(&path, &e.to_string(), ark()))
+}
+
+/// The one line for a passport that is present and unreadable.
+fn unreadable_passport(path: &Path, error: &str, ark: Option<u32>) -> String {
+    let path = path.display();
+    match ark {
+        Some(pid) => format!(
+            "REFUSED: {path} is present but unreadable ({error}); ark pid {pid} runs for this data \
+             root and rewrites its passport itself, so it was left alone and nothing was stopped"
+        ),
+        None => format!(
+            "REFUSED: {path} is present but unreadable ({error}); no ark runs for this data root. \
+             Way out: check that no ark and none of its children run for this data root, move \
+             the file aside and keep it (mv {path} {path}.unreadable), then run `epr device \
+             supervise` again; the incarnation count starts again"
+        ),
+    }
 }
 
 /// Incarnation is monotone across restarts. A passport that exists but cannot say its count
@@ -2189,27 +4254,23 @@ fn carried_incarnation(data_root: &Path) -> Outcome<u64> {
     match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice::<Passport>(&bytes)
             .map(|p| p.incarnation)
-            .map_err(|e| {
-                format!(
-                    "REFUSED: {} carries no readable incarnation ({e}); remove it only if this \
-                     data root is deliberately re-seeded",
-                    path.display()
-                )
-            }),
+            .map_err(|e| unreadable_passport(&path, &e.to_string(), None)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }
 
 /// A child named in the passport that is still the process the passport started.
-fn live_orphan(data_root: &Path) -> Option<(String, u32)> {
-    let passport = load_passport(data_root)?;
-    passport.processes.into_iter().find_map(|p| {
+fn live_orphan(data_root: &Path) -> Outcome<Option<(String, u32)>> {
+    let Some(passport) = load_passport(data_root)? else {
+        return Ok(None);
+    };
+    Ok(passport.processes.into_iter().find_map(|p| {
         let pid = p.pid?;
         let started = p.started_at_epoch_ms?;
         let actual = proc_started_epoch_ms(pid)?;
         (actual.abs_diff(started) <= START_TOLERANCE_MS).then_some((p.name, pid))
-    })
+    }))
 }
 
 /// Every live `ark run … --berth <berth>` on this host, whoever started it.
@@ -2242,6 +4303,18 @@ fn proc_stat(pid: u32) -> Option<(char, u64)> {
         fields.first()?.chars().next()?,
         fields.get(19)?.parse().ok()?,
     ))
+}
+
+/// The start tick of a started ark that may be recorded: a pid that is gone, or that has exited
+/// and only waits to be reaped (state `Z`), is no running ark.
+fn recordable_ticks(pid: u32) -> Outcome<u64> {
+    match proc_stat(pid) {
+        Some(('Z', _)) => Err(format!("ark pid {pid} exited before it could be recorded")),
+        Some((_, ticks)) => Ok(ticks),
+        None => Err(format!(
+            "ark pid {pid} vanished before it could be recorded"
+        )),
+    }
 }
 
 /// The parent pid from `/proc/<pid>/stat`, for a process that is not a zombie.
@@ -2309,16 +4382,16 @@ fn recorded_ark(data_root: &Path) -> Option<PathBuf> {
 /// `ARK_BIN`, else the ark this data root last started (see [`recorded_ark`]), else the pool
 /// slot `hc-mesh.sh` prefers, else `ark` on PATH — with the name of the rule that chose it.
 fn ark_bin(data_root: &Path) -> Outcome<(PathBuf, &'static str)> {
-    if let Some(explicit) = std::env::var_os("ARK_BIN").filter(|v| !v.is_empty()) {
-        let path = PathBuf::from(explicit);
-        return if executable(&path) {
-            Ok((path, "ARK_BIN"))
-        } else {
-            Err(format!(
-                "REFUSED: ARK_BIN={} is not an executable file",
-                path.display()
-            ))
-        };
+    ark_bin_from(data_root, std::env::var_os("ARK_BIN"))
+}
+
+/// [`ark_bin`] with `ARK_BIN`'s value given (`None` or empty: as if unset).
+fn ark_bin_from(
+    data_root: &Path,
+    explicit: Option<std::ffi::OsString>,
+) -> Outcome<(PathBuf, &'static str)> {
+    if let Some(explicit) = explicit.filter(|v| !v.is_empty()) {
+        return explicit_ark(PathBuf::from(explicit)).map(|path| (path, "ARK_BIN"));
     }
     if let Some(recorded) = recorded_ark(data_root) {
         return Ok((recorded, "recorded in supervise.json"));
@@ -2442,162 +4515,4 @@ fn tail(path: &Path, lines: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[cfg(unix)]
-    use crate::fork_test::park_child_before_exec;
-
-    /// Dropping a restart turn unlocks it even while a child forked by another thread is paused
-    /// before exec with its inherited descriptor copy.
-    #[cfg(unix)]
-    #[test]
-    fn a_restart_turn_ends_despite_a_forked_child() {
-        let dir = tempfile::tempdir().unwrap();
-        let turn = RestartTurn::take(dir.path()).unwrap();
-        let (mut release, child) = park_child_before_exec();
-        drop(turn);
-        let reacquired = RestartTurn::take_within(dir.path(), Duration::ZERO);
-        if let Err(error) = reacquired {
-            panic!("{error}");
-        }
-        release.release();
-        child.join();
-    }
-
-    #[test]
-    fn carry_watch_expiry_needs_one_conclusive_failure_on_the_bound_grant() {
-        let args = ["{artifact}", "flow", "carry", "watch", "--grant", "bound"].map(String::from);
-        let expired = GrantCheck {
-            check: "grant has not expired",
-            passed: false,
-            basis: GrantCheckBasis::Content,
-            voids: false,
-            detail: String::new(),
-        };
-        assert_eq!(
-            expired_watch_grant(&args, |cid| {
-                assert_eq!(cid, "bound");
-                Some(vec![expired.clone()])
-            }),
-            Some("bound")
-        );
-        let healthy = GrantCheck {
-            passed: true,
-            ..expired.clone()
-        };
-        let unreadable = GrantCheck {
-            basis: GrantCheckBasis::Unreadable,
-            ..expired.clone()
-        };
-        let revoked = GrantCheck {
-            check: "no void names the Commitment",
-            ..expired.clone()
-        };
-        for result in [
-            None,
-            Some(vec![healthy]),
-            Some(vec![unreadable]),
-            Some(vec![expired, revoked]),
-        ] {
-            assert_eq!(expired_watch_grant(&args, |_| result), None);
-        }
-        assert_eq!(expired_watch_grant(&args[..5], |_| unreachable!()), None);
-        assert_eq!(expired_watch_grant(&args[1..], |_| unreachable!()), None);
-    }
-
-    #[test]
-    fn proc_stat_reads_this_process_and_survives_a_spaced_name() {
-        let (state, ticks) = proc_stat(std::process::id()).unwrap();
-        assert_ne!(state, 'Z');
-        assert!(is_same_process(std::process::id(), ticks));
-        assert!(!is_same_process(std::process::id(), ticks + 1));
-        assert!(proc_started_epoch_ms(std::process::id()).unwrap() <= epoch_ms());
-    }
-
-    #[test]
-    fn a_worktree_resolves_to_its_main_checkout_and_a_plain_root_to_itself() {
-        let dir = tempfile::tempdir().unwrap();
-        let main = dir.path().join("main");
-        let wt_git = main.join(".git/worktrees/wt");
-        fs::create_dir_all(&wt_git).unwrap();
-        fs::write(wt_git.join("commondir"), "../..\n").unwrap();
-        let wt = dir.path().join("wt");
-        fs::create_dir_all(&wt).unwrap();
-        fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display())).unwrap();
-        let main = fs::canonicalize(&main).unwrap();
-        assert_eq!(main_checkout(&wt), main);
-        assert_eq!(default_data_root(&wt), main.join(DATA_REL));
-        assert_eq!(main_checkout(&main), main);
-    }
-
-    #[test]
-    fn an_unreadable_passport_refuses_to_reset_the_incarnation() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(carried_incarnation(dir.path()).unwrap(), 0);
-        fs::create_dir_all(dir.path().join("ark")).unwrap();
-        fs::write(dir.path().join("ark/passport.json"), "{").unwrap();
-        assert!(carried_incarnation(dir.path())
-            .unwrap_err()
-            .contains("incarnation"));
-    }
-
-    #[test]
-    fn the_recorded_ark_is_reused_only_while_it_is_executable() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        assert!(recorded_ark(dir.path()).is_none(), "no record");
-        let ark = dir.path().join("ark-bin");
-        fs::write(&ark, "#!/bin/sh\n").unwrap();
-        let record = Started {
-            pid: 1,
-            start_ticks: 0,
-            manifest_cid: "bafy".into(),
-            ark: ark.clone(),
-            started_at_epoch_ms: 0,
-        };
-        write_atomic(
-            &dir.path().join("supervise.json"),
-            &serde_json::to_vec(&record).unwrap(),
-        )
-        .unwrap();
-        fs::set_permissions(&ark, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(recorded_ark(dir.path()).is_none(), "not executable");
-        fs::set_permissions(&ark, fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(
-            recorded_ark(dir.path()),
-            Some(ark.clone()),
-            "read although that ark no longer runs"
-        );
-        fs::remove_file(&ark).unwrap();
-        assert!(recorded_ark(dir.path()).is_none(), "gone");
-    }
-
-    #[test]
-    fn a_stale_record_is_not_a_running_ark() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(running(dir.path()).unwrap().is_none());
-        let (_, ticks) = proc_stat(std::process::id()).unwrap();
-        let record = |ticks| Started {
-            pid: std::process::id(),
-            start_ticks: ticks,
-            manifest_cid: "bafy".into(),
-            ark: "/bin/true".into(),
-            started_at_epoch_ms: 0,
-        };
-        write_atomic(
-            &dir.path().join("supervise.json"),
-            &serde_json::to_vec(&record(ticks + 7)).unwrap(),
-        )
-        .unwrap();
-        assert!(running(dir.path()).unwrap().is_none(), "a recycled pid");
-        write_atomic(
-            &dir.path().join("supervise.json"),
-            &serde_json::to_vec(&record(ticks)).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            running(dir.path()).unwrap().unwrap().pid,
-            std::process::id()
-        );
-    }
-}
+mod tests;

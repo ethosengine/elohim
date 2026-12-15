@@ -323,3 +323,871 @@ decisionPoints:
   - path: elohim/ark/cli/tests/cli_smoke.rs
     testName: task_run_refuses_a_task_that_is_not_the_devices_own
     kind: integration
+# Slice S1 of the envelope sprint: the limit chain, sensed once. A pure fold over what one reader
+# (elohim-device-runtime::limits) collected; it answers which limit governs and enforces nothing.
+- name: limits::fold
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/limits.rs
+    modulePath: ark_core::limits
+  summary: Folds the machine's reported limits and every cgroup-v2 level from the process's own leaf to the
+    root into one chain; per resource the tightest known limit governs, and anything that may hide a tighter limit
+    (an unknown machine number, an unreadable level, a virtual machine, hidden ancestors, a v1-held controller)
+    marks the answer incomplete, with its reason, rather than guessing.
+  concernIds:
+  - id: C0
+    status: answered
+    justification: Device-private ephemeral C state rebuilt by sensing; no type is Serialize and nothing is
+      persisted, published or carried into the passport.
+  - id: C1
+    status: n-a
+    justification: The fold selects no head and crowns no authority.
+  - id: C4
+    status: answered
+    justification: A missing, unreadable or malformed file is Unknown and contributes no number, never zero; an
+      answer chosen while any level, the machine's own number, or the levels above a namespace root went unseen
+      is marked incomplete with the reason, so the tightest known limit is never presented as the tightest; a
+      cgroup2 mount whose root is a subtree hides the levels above it whatever the leaf and markers say, and an
+      unreadable mountinfo is unknown, never read as nothing hidden; cgroup v1 is reported as V1Only, never parsed
+      or guessed.
+  - id: C7
+    status: answered
+    justification: Sensing is not enforcement; EffectiveTier stays None and the fold advertises no quota service.
+  contractTests:
+  - path: elohim/ark/core/src/limits.rs
+    testName: a_cluster_workload_leaf_governs_memory_under_a_larger_host
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: malformed_or_unreadable_files_are_unknown_never_zero
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: the_chain_has_no_path_off_the_device
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: hard_unknown_boundary_known_is_incomplete
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: a_namespace_root_without_limit_files_under_container_markers_hides_its_ancestors
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: a_cpu_list_whose_span_overflows_is_unknown_never_zero
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: a_subtree_mount_hides_ancestors_whatever_the_leaf_and_the_markers_say
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: the_cgroup2_mount_root_is_read_at_the_mount_point_the_reader_used
+    kind: unit
+  - path: elohim/ark/core/src/limits.rs
+    testName: stacked_cgroup2_mounts_at_one_point_read_the_last_the_visible_one
+    kind: unit
+# Slice S2 of the envelope sprint: the offer. A pure share of the governing limit; the declaration it
+# reads stays device-private and only its effect may cross, through the placement posture.
+- name: share::offer
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/share.rs
+    modulePath: ark_core::share
+  summary: Scales each governing limit by the steward's declared share (parts per thousand, one number for every
+    resource), rounding down; an undeclared or zero share offers a certain zero for every resource and the offer
+    keeps the share to tell them apart, a non-zero share of an unknown governing limit is offered as unknown, and
+    of an incomplete one is offered and marked incomplete.
+  concernIds:
+  - id: C0
+    status: answered
+    justification: The share is device-private B state in the device's own record, written only by its own epr
+      device verb; the offer is not Serialize and nothing here crosses to a peer, is persisted or notarized.
+  - id: C1
+    status: n-a
+    justification: The offer selects no head and crowns no authority.
+  - id: C4
+    status: answered
+    justification: A non-zero share of an unknown governing limit yields an unknown offer, never zero and never the
+      machine's number; zero of anything is zero, so an undeclared or zero share offers a certain 0 for every
+      resource, known limit or not, never marked incomplete; a non-zero share of an incomplete limit carries
+      incomplete so a reader can refuse carried work on it; the offer carries the declared share itself, so
+      undeclared stays apart from a declared zero although both offer nothing.
+  - id: C7
+    status: answered
+    justification: An offer is a declaration, not enforcement or admission; no run is admitted or refused by it
+      in this slice and EffectiveTier stays None.
+  contractTests:
+  - path: elohim/ark/core/src/share.rs
+    testName: an_undeclared_share_offers_nothing_and_stays_undeclared
+    kind: unit
+  - path: elohim/ark/core/src/share.rs
+    testName: a_share_of_zero_offers_nothing_and_says_it_was_declared
+    kind: unit
+  - path: elohim/ark/core/src/share.rs
+    testName: half_of_odd_numbers_rounds_down
+    kind: unit
+  - path: elohim/ark/core/src/share.rs
+    testName: an_unknown_governing_limit_is_offered_as_unknown_never_zero
+    kind: unit
+  - path: elohim/ark/core/src/share.rs
+    testName: zero_of_an_unknown_limit_is_a_certain_zero
+    kind: unit
+  - path: elohim/ark/core/src/share.rs
+    testName: an_incomplete_governing_limit_gives_a_computed_offer_marked_incomplete
+    kind: unit
+  - path: elohim/ark/core/src/share.rs
+    testName: large_byte_counts_do_not_overflow
+    kind: unit
+# Slice S3 of the envelope sprint: admission sized by requests. A pure answer to one run's request
+# against the governing limit, the offer and what is in use; it reserves nothing and enforces nothing.
+- name: admission::admit
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/admission.rs
+    modulePath: ark_core::admission
+  summary: Answers whether one run's request (memory bytes, cpu millis, pids, each optional) fits now. Own work
+    is measured against the governing limit and admitted unsized, naming what was unknown, when the limit or the
+    use is unknown; carried work is measured against the offer and must also fit the device's headroom under the
+    governing limit, and any unknown the decision needs refuses it. Memory and pids are checked against what is
+    free; cpu only against the limit or offer, never against load. Every refusal names its resource, kind, owner,
+    limit, use and request. The owner maps to the compute vocabulary only where this code can say whose
+    line it is; the declared share is the steward's own, a cluster agent's or container runtime's limit is an
+    operator's, and the machine's own size, a service manager's limit or an unknown one is nobody's veto.
+  notes: 'Precondition on any caller that starts a run on this answer: the origin is derived from the run''s
+    provenance (a carry grant it holds, a sibling-drawn gate) and never from a flag, an environment variable or the
+    requester''s message, and a run that holds a carry grant cannot be asked as Origin::StewardsOwn. admit cannot
+    check this (it sees no grant); Origin has no Default and no conversion from a flag so the permissive side is
+    never reached by omission. epr device admit asks about a hypothetical run and names the origin it asked as.'
+  concernIds:
+  - id: C0
+    status: answered
+    justification: The inputs are device-private (the limit chain, the offer, the sensed use) and handed in by the
+      caller; no type here is Serialize and nothing crosses to a peer, is persisted or notarized.
+  - id: C1
+    status: n-a
+    justification: Admission selects no head and crowns no authority.
+  - id: C4
+    status: answered
+    justification: An unknown stays unknown. Own work with an unknown limit or use is admitted unsized and says
+      which; carried work with an unknown offer, use, carried use, request or an incomplete limit is refused
+      naming it; use is never read as zero; never-fits is decided before incomplete because it is certain; no
+      share declared and a declared zero share both refuse carried work as nothing offered, kept apart by the
+      owner, and never touch own work.
+  - id: C7
+    status: answered
+    justification: An answer reserves nothing and there is no ledger, so two runs admitted together can jointly
+      exceed the limit; enforcement is a later slice and EffectiveTier stays None. Nothing calls admit before a
+      run starts in this slice; the CLI asks it read-only.
+  contractTests:
+  - path: elohim/ark/core/src/admission.rs
+    testName: the_table_of_origin_resource_and_case
+    kind: unit
+  - path: elohim/ark/core/src/admission.rs
+    testName: processor_load_never_refuses_and_over_the_limit_always_does
+    kind: unit
+  - path: elohim/ark/core/src/admission.rs
+    testName: carried_work_within_the_offer_still_needs_the_device_headroom
+    kind: unit
+  - path: elohim/ark/core/src/admission.rs
+    testName: large_values_never_overflow
+    kind: unit
+  - path: elohim/ark/core/src/admission.rs
+    testName: every_refusal_kind_carries_its_owner
+    kind: unit
+  - path: elohim/ark/core/src/admission.rs
+    testName: a_run_that_declares_nothing_is_own_work_unsized_and_never_carried
+    kind: unit
+  - path: elohim/ark/core/src/admission.rs
+    testName: use_is_read_from_meminfo_and_current_files_or_is_unknown
+    kind: unit
+  - path: elohim/ark/core/src/admission.rs
+    testName: cgroup_memory_in_use_is_current_less_inactive_file_or_unknown
+    kind: unit
+  - path: elohim/ark/core/src/admission.rs
+    testName: physics_is_nobodys_veto_and_only_a_cluster_or_container_is_an_operator
+    kind: unit
+  - path: elohim/ark/core/src/admission.rs
+    testName: origin_is_said_by_the_caller_never_defaulted_or_read_from_a_flag
+    kind: unit
+  - path: elohim/ark/core/src/admission.rs
+    testName: a_non_zero_share_offers_exactly_where_a_limit_governs_and_never_more
+    kind: unit
+- name: enforce::decide_tier
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/enforce.rs
+    modulePath: ark_core::enforce
+  summary: Names how strongly one child is bounded, from what happened at its start. Each declared resource
+    reports how it holds (its own leaf, a data rlimit, a nice ark applies or the inherited nice, an outer enforcer's group limit, or nothing) and
+    the tier is the lowest any declared resource reached; a child that declares nothing has no tier. Its
+    siblings in the same module plan the knob writes for a bound (high just under max, max, swap closed, oom
+    group, pids, weight, a cpu ceiling only when declared, each rounded to the page and read back), choose the
+    per-child fallback where no leaf exists, and turn a SIGKILL that coincides with a leaf out-of-memory kill into
+    an out-of-memory exit carrying the resource, ceiling and tier. The one-line summary names the tier and a
+    refused requirement in the same lowercase words the passport uses (tier enforced; refused, requires
+    intrinsic), never a Debug spelling.
+  concernIds:
+  - id: C0
+    status: answered
+    justification: The records it produces (Enforcement on the passport entry, Breach on the death witness) carry
+      kinds, enforcers, figures and tiers only, never a cgroup path; both are additive optional fields, so every
+      historical passport and witness keeps its bytes and CID.
+  - id: C1
+    status: n-a
+    justification: The tier decision selects no head and crowns no authority.
+  - id: C4
+    status: answered
+    justification: Partial application takes the lower tier and lists per resource what applied and why the leaf
+      did not; an unreadable event file is unknown and never counted as zero, so no kill is claimed without a
+      counted out-of-memory kill. A record from a newer ark that names a resource, knob, way of holding or
+      reason this reader does not know reads as Unknown (serde other), and an unknown way reads as tier None,
+      never a better tier. An achieved effective tier or a confinement this reader does not know also reads as
+      Unknown (serde other) and ranks equal to None, the lowest rung, not below it. A required tier is the other
+      side and is strict; ProcessQuota::require_tier refuses at parse, naming the field, any tier this build
+      does not know and the literal `unknown`, and meets() never meets a required Unknown whatever path built
+      it, so driver::require_tier and the supervisor's re-check refuse it with no case of their own. A stored
+      tier beside an unknown Applied is still trusted as written (recorded, not built).
+  - id: C7
+    status: answered
+    justification: The tier is computed from writes read back, never from the declaration; a child requiring a tier
+      it did not reach is not started and the refusal is recorded. The supervisor's bounding driver is compiled on
+      every Linux build (an honest None-tier stub elsewhere), but the CLI does not yet construct it, so the Task
+      path still runs unbounded at None.
+  - id: C14
+    status: answered
+    justification: Every fallback names a typed reason (NoLeaf, NotApplied) and every quota kill names resource,
+      limit and tier; a refused fork is counted, not called a kill. Every enforcement record says what it holds
+      against (Confinement), and everything this driver produces is Cooperative; a guest is admitted only at
+      Enforced and Isolated, which nothing produces yet. Knob changes, a child last seen outside its leaf and a
+      vanished leaf are looked for every two seconds while the child runs (drift::judge_drift on the child's own
+      supervision thread) and recorded at settle as drift kinds; a knob put back and read back keeps the tier,
+      and a loss lowers it in the passport with a typed reason (NotApplied::LostWhileRunning, NoLeaf::LeafGone,
+      NoLeaf::LeftLeaf), never reported as the higher tier.
+  contractTests:
+  - path: elohim/ark/core/src/enforce.rs
+    testName: the_tier_is_the_lowest_any_declared_resource_reached
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: an_unknown_tier_or_confinement_reads_as_the_lowest
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: an_unknown_tier_ranks_with_none_as_achieved_and_is_never_met_as_required
+    kind: unit
+  - path: elohim/ark/core/src/manifest.rs
+    testName: a_required_tier_this_build_does_not_know_is_refused_naming_the_field
+    kind: unit
+  - path: elohim/ark/core/src/passport.rs
+    testName: a_passport_with_a_tier_this_build_does_not_know_still_reads
+    kind: unit
+  - path: elohim/ark/supervisor/src/driver.rs
+    testName: a_required_unknown_tier_is_refused_at_every_achieved_tier
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: a_requirement_is_met_only_at_or_above_its_rung
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: the_plan_writes_in_order_and_only_what_was_declared
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: without_a_leaf_only_memory_and_a_share_have_a_per_child_rlimit
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: an_outer_enforcer_is_named_only_for_an_unwritable_group_level
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: an_exit_coinciding_with_an_oom_kill_is_a_quota_kill_and_nothing_else_is
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: records_name_kind_enforcer_and_tier_and_never_a_path
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_knob_that_reads_back_wrong_falls_back_and_the_tier_says_so
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: a_guest_is_admitted_only_at_enforced_and_isolated
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_bound_that_drifts_while_the_child_runs_is_named_at_settle_by_kind
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: kill_and_stop_take_the_whole_tree_and_leftovers_are_killed_and_counted
+    kind: unit
+  - path: elohim/ark/supervisor/tests/enforce_real.rs
+    testName: enforced_in_a_delegated_cgroup
+    kind: integration
+  - path: elohim/ark/core/src/enforce.rs
+    testName: a_resource_knob_or_way_from_a_newer_ark_reads_as_unknown_never_a_better_tier
+    kind: unit
+  - path: elohim/ark/core/src/enforce.rs
+    testName: a_reason_from_a_newer_ark_reads_as_unknown_not_as_a_failed_record
+    kind: unit
+  gapNote: Confinement is Cooperative only; the known limit (work started through the service manager or a
+    container runtime leaves the leaf) is documented, not closed. The CLI does not construct the bounding driver
+    or take the berth lock. The Enforced leg of the real-cgroup test is measured only in the manual lane `systemd-run --user --scope
+    -p Delegate=yes -- <test binary>`, and the Bounded leg only outside one; each leg prints `unmeasured:` and passes
+    where it cannot measure, so a gate run proves only the leg its own cgroup allows.
+- name: drift::judge_drift
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/drift.rs
+    modulePath: ark_core::drift
+  summary: Says what has drifted in one running child's leaf from one observation (the leaf exists, each held
+    knob's current value, where the child's pid is a member). Only a read that failed with "not found" makes the
+    leaf gone; a look that could not be read for any other reason (Presence::Unknown) judges nothing and lowers
+    nothing. A gone leaf is the only drift named for it; a knob
+    that reads back other than as written, or cannot be read, is changed; a child seen in another cgroup has left
+    its leaf, and a membership that cannot be read judges nothing. Its siblings answer each drift (answer_drift
+    puts a changed knob back once, a gone leaf or a child seen elsewhere lowers everything the leaf held),
+    lower the record (lower_for turns each lost resource into NotApplied::LostWhileRunning and takes the lower of
+    the old tier and the recomputed one, so lowering never raises a tier), and say whether the child must stop
+    (must_stop, a required tier no longer met). Pure; the supervisor's bounding driver observes and writes.
+  concernIds:
+  - id: C1
+    status: n-a
+    justification: Judges one child's bound on this device; selects no head and crowns no authority.
+  - id: C4
+    status: answered
+    justification: An unreadable membership is Unknown and lowers nothing; a knob that does not exist is changed
+      and is put back, never assumed held; a leaf or knob read that fails other than "not found" makes the whole
+      look unknown, never a gone leaf (LeafObservation is not serialized). The new reasons land in NotApplied and NoLeaf, which carry a serde Unknown fallback
+      an older reader ranks as tier None, the achieved side's lowest rung.
+  - id: C7
+    status: answered
+    justification: The tier after a loss is the lower of what was held and what remains; a lowered memory bound
+      clears the recorded limit, so a later kill is never promoted to a quota kill against a bound no longer held.
+  - id: C14
+    status: answered
+    justification: Every loss names its typed reason (LostWhileRunning, LeafGone, LeftLeaf) on the resource and
+      the record; a put-back is counted and printed, the first time in full and then as a count.
+  contractTests:
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_knob_that_reads_back_as_written_is_no_drift
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_changed_knob_in_an_existing_leaf_is_reapplied_not_lowered
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_gone_leaf_lowers_every_leaf_held_resource_to_none
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_child_seen_elsewhere_lowers_and_an_unknown_membership_does_not
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: lowering_never_raises_a_tier
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_lowered_child_below_its_requirement_must_stop
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_look_that_could_not_be_read_judges_nothing
+    kind: unit
+- name: lifecycle::withdraw
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/lifecycle.rs
+    modulePath: ark_core::lifecycle
+  summary: A booting or live child asked to withdraw (Event::WithdrawRequested, raised by the supervisor when the
+    tier the child required is no longer met) records a Stop intent before its signal, waits its grace, is killed
+    when the grace runs out, and at its death is witnessed and closed as Stopped and never restarted
+    (ChildState::Withdrawn). It is never decided as a crash; any other event in Withdrawing is a no-op.
+  concernIds:
+  - id: C4
+    status: answered
+    justification: The withdrawal reuses the existing Stop intent and Stopped incident close; no new value enters
+      IntentAction or IncidentClose, which carry no unknown fallback. ChildState and Event are not serialized.
+  - id: C7
+    status: answered
+    justification: A child that required a tier and lost it is stopped and witnessed with the lowered enforcement
+      and the withdrawal on its enforcement (Enforcement.withdrawn, the tier required, the tier held and why),
+      never quietly kept and never restarted. refused_below stays the start-time refusal and is never set by a
+      withdrawal; the Stop intent keeps its reason text, but nothing reads the fact from it. A passport that
+      cannot be written at the withdrawal never loses it: the held passport keeps it, the child is still
+      stopped, the next write carries it and the error is printed. A Stop intent the sink refuses during a
+      withdrawal or a shed (a stop ark decided) never holds back the signal and never ends the run: one line says
+      so, and the intent is written at the next state change that can write it (Worker::record_intent). An
+      operator's stop (Dying) is unchanged: a refused intent is an error before the signal. The passport
+      write at the death of a withdrawn or shed child is kept and said when it fails (one line per failed
+      write), so a passport that keeps failing never stops the witness.
+  contractTests:
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_withdrawal_whose_stop_intent_cannot_be_written_still_signals_and_writes_it_late
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_withdrawal_survives_a_passport_that_keeps_failing_to_write
+    kind: integration
+  - path: elohim/ark/core/src/lifecycle.rs
+    testName: a_withdrawn_child_is_stopped_witnessed_and_never_decided
+    kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_child_that_required_enforced_and_lost_it_is_stopped_witnessed_and_not_restarted
+    kind: integration
+  - path: elohim/ark/core/src/witness.rs
+    testName: an_enforced_witness_keeps_its_cid_with_no_withdrawal
+    kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_withdrawal_survives_a_passport_that_cannot_be_written_at_that_moment
+    kind: integration
+  gapNote: Recorded, not built. A child that dies between its thread's death check and the withdrawal's signal
+    is recorded as a withdrawal (witnessed Stopped, not judged as a crash); the shutdown path has the same window.
+- name: BoundingDriver::recheck
+  kind: verdict-fn
+  sourceLocation:
+    file: supervisor/src/enforce.rs
+    modulePath: elohim_ark_supervisor::enforce
+  summary: Once every two seconds, on the child's own supervision thread after its death check finds it
+    unreaped (Worker::watch_bound in supervisor.rs), reads the child's leaf, its held knobs and the pid's
+    membership, puts a changed knob back once and reads it back, and on a loss returns the lowered Enforcement
+    and its reason, which the supervisor writes into the passport. A lowered record stays lowered (it is never
+    re-raised by a later look). A required tier no longer met raises a withdrawal. A knob put back on
+    CONTESTED_TICKS (5) consecutive looks lowers its resource as contested (NotApplied::Contested,
+    NoLeaf::KnobContested); a look that finds it as written ends the run, and an unknown look neither counts nor
+    ends it. Each resource lowered in a look carries the reason that lowered it (lower_each); the Recheck's one
+    reason, and so a withdrawal's why, is deciding_cause's - losses taken in the record's resource order, the
+    first after which the tier no longer meets the child's required tier (with two qualifying, the one the
+    record lists first; with nothing required, the first lost). A contested lowering prints one line, the
+    lowering's, naming each resource with its reason.
+  concernIds:
+  - id: C1
+    status: n-a
+    justification: Reads and writes only the child's own leaf on this device.
+  - id: C4
+    status: answered
+    justification: A put-back that fails or reads back wrong lowers that resource and says so; it is never
+      reported as held. A look whose leaf read failed other than "not found" is unknown: it lowers nothing and
+      withdraws nothing, is printed the first time for the child and counted at settle. The death-before-shutdown
+      order of the supervision loop is unchanged; the look runs only after the death check returned nothing.
+  - id: C14
+    status: answered
+    justification: The first put-back of a knob prints one line and later ones a count at settle; a loss prints
+      the lowered tier and reason, and the passport carries them.
+  contractTests:
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: the_watch_tick_reapplies_a_raised_memory_max_and_the_tier_stays_enforced
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_knob_that_cannot_be_put_back_lowers_its_resource_and_the_recheck_says_so
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_gone_leaf_or_a_child_seen_elsewhere_lowers_everything_the_leaf_held
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_lowered_memory_bound_never_promotes_a_later_kill_to_a_quota_kill
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: only_a_leaf_that_does_not_exist_is_gone_and_any_other_read_error_is_unknown
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_kill_after_a_put_back_carries_the_knob_changed_drift
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: four_contested_looks_then_a_quiet_one_keep_the_tier
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: five_contested_looks_lower_the_resource_and_withdraw_a_child_that_required_it
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: a_contested_knob_lowers_its_resource_as_contested
+    kind: unit
+  - path: elohim/ark/core/src/drift.rs
+    testName: each_lost_resource_keeps_its_reason_and_the_withdrawal_names_the_deciding_one
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_mixed_look_lowers_each_resource_for_its_own_reason
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_unknown_look_between_contested_looks_neither_counts_nor_resets
+    kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_contested_knob_on_a_child_that_required_the_tier_ends_in_a_witnessed_withdrawal
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_kill_after_a_put_back_is_witnessed_with_its_drift
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: the_supervisors_tick_lowers_the_passport_tier_through_the_bounding_driver
+    kind: integration
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_unreadable_membership_is_unknown_and_never_left_leaf
+    kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_knob_that_cannot_be_reapplied_lowers_the_passport_tier_and_says_so
+    kind: integration
+  gapNote: Recorded, not built. A put-back can block (a cgroup write under memory pressure) and can itself
+    cause the kill (memory.max rewritten below current use). Such a kill is witnessed as a quota kill at the
+    held bound, and its breach carries the KnobChanged drift, so it is never read as a plain one.
+- name: Enclosure::clear_old_scopes
+  kind: verdict-fn
+  sourceLocation:
+    file: supervisor/src/enforce.rs
+    modulePath: elohim_ark_supervisor::enforce
+  summary: At establish, under the berth's lock, reads the berth's private leaf ledger and, for each listed leaf
+    in a cgroup other than ark's own (the scope a dead ark of this berth ran in, told by device and inode, never
+    by string), kills and removes it only when every proof holds together. the lock; the enclosure directory's
+    path still naming the directory the lock was taken in, held open for the lock's life (otherwise nothing is
+    cleared, with one line); the ledger (0600, read and written relative to that held directory, which the lock
+    narrows to 0700 when ark starts, so the refusal - a line naming `chmod 700` - fires only for a mode widened
+    afterwards; owned by this user, never followed through a symlink), each line absolute, without `..`, under the cgroup2 mount ark is in (any other line is dropped and
+    counted); the old scope on a cgroup2 filesystem (statfs magic); this user's ownership of both the old scope
+    and the leaf, each a real directory; and the leaf being neither ark's own cgroup nor an ancestor of it (by
+    device and inode) nor holding ark's own pid anywhere in its subtree (an unreadable subtree is left). A leaf
+    with the berth's prefix the ledger does not list is printed and left; the old scope itself is never
+    written. The ledger is rewritten by a temporary file in the held directory, synced, renamed over it and
+    the directory synced, so an interrupted rewrite leaves the old ledger readable and complete. Every leaf
+    ark makes is ledgered before mkdir; a ledger that cannot be written does not refuse the leaf: the child is
+    bounded at its tier and the leaf is kept as not recorded. One line when recording starts to fail names the
+    leaf and says what a later ark does with it (one started in this same cgroup clears it as usual, since the
+    current scope's prefixed leaves are cleared at establish without the ledger; one started in another cgroup
+    cannot prove it this berth's and reports and leaves it); the next append that works records every leaf
+    missed, with one line. Past 64 lines an append compacts the ledger, dropping only an entry whose leaf is
+    not found (any other error keeps it), and the one just written always stays.
+  concernIds:
+  - id: C1
+    status: n-a
+    justification: Touches only cgroups this berth's ledger names and this user owns.
+  - id: C4
+    status: answered
+    justification: Any proof that cannot be made leaves the leaf and keeps its ledger entry; a scope gone is
+      dropped from the ledger, never guessed about. An unwritable ledger costs only the proof an ark started in
+      another cgroup needs, never the bound; an ark started in this same cgroup clears the leaves as usual. Leaves
+      not recorded are recorded once the ledger can be written again. NoLeaf's former ledger_refused value,
+      removed, reads as its serde Unknown fallback.
+  - id: C14
+    status: answered
+    justification: The count of leaves killed, removed and kept, and each unlisted leaf left, are printed at
+      establish.
+  contractTests:
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_old_scope_is_never_cleared_without_proof_of_this_berths_lock
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: leaves_this_berth_made_in_a_dead_arks_old_scope_are_killed_and_removed_under_the_lock
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_prefixed_leaf_not_in_the_ledger_in_an_old_scope_is_reported_and_left
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_old_scope_owned_by_another_uid_or_through_a_symlink_is_not_touched
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: the_leaf_ledger_is_private_and_never_followed_through_a_symlink
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_ark_whose_enclosure_directory_was_replaced_keeps_writing_its_own_ledger
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_enclosure_directory_replaced_before_establish_clears_nothing_in_an_old_scope
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_listed_leaf_that_is_an_ancestor_of_ark_or_holds_ark_is_left
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: the_current_scope_named_by_another_path_is_not_an_old_scope
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_ledger_line_off_the_mount_or_a_scope_off_cgroup2_is_never_acted_on
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_enclosure_directory_open_to_others_refuses_the_ledger_and_names_the_cure
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_ledger_rewrite_interrupted_before_the_rename_leaves_the_old_ledger_whole
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_unwritable_ledger_still_bounds_the_child_and_a_later_ark_leaves_its_leaf
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: the_ledger_compacts_past_its_stated_count
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: compaction_keeps_an_entry_whose_stat_fails_for_a_reason_other_than_not_found
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_unrecorded_leaf_is_named_and_recorded_once_the_ledger_can_be_written_again
+    kind: unit
+  gapNote: Recorded, not built. When ark runs as root every directory is root's, so the ownership proof is
+    empty and only the lock, the held enclosure directory, the ledger and the cgroup2 checks stand. Every proof
+    is a check made before the act (kill, rmdir); a leaf replaced between the check and the act is not caught.
+    The ledger append, and its compaction, run under the enclosure's mutex, so a slow disk slows every start.
+- name: RuntimeManifest::check_declared_envelope
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/manifest.rs
+    modulePath: ark_core::manifest
+  summary: A prior with an unknown measure cannot be rewritten. A new or changed envelope (or a shed_order child added, removed or changed in kind) is refused at
+    declaration when ark could not use it - graded bands out of 0 < soft < high < hard <= 100, a shed_order name
+    that is not a declared child or is a delegated one (another runtime owns it and ark never starts it), or a
+    name twice in shed_order - naming the cure. The shutdown grace's "new or changed against the prior" rule, at
+    the same places - declaration::supersede, and the device store's commit and headless apply. Never part of
+    validate, so no stored manifest fails to decode on it. Ark's start and epr device supervise's preflight see
+    no prior. An unusable envelope warns and disables shedding for the run, preserving startup.
+  concernIds:
+  - id: C3
+    status: answered
+    justification: A stored envelope stays readable; a refused declaration names its cure.
+  - id: C4
+    status: answered
+    justification: Invalid stored bands and duplicate names disable shedding; the planner is safe on any input.
+  contractTests:
+  - path: elohim/ark/core/src/manifest.rs
+    testName: an_unknown_prior_measure_cannot_be_rewritten
+    kind: unit
+  - path: elohim/ark/core/src/manifest.rs
+    testName: moving_a_pin_preserves_stored_bands_but_swapping_bands_does_not
+    kind: unit
+  - path: elohim/ark/core/src/manifest.rs
+    testName: declaring_an_unusable_envelope_is_refused_and_one_carried_unchanged_is_not
+    kind: unit
+  - path: elohim/ark/core/src/manifest.rs
+    testName: a_stored_manifest_with_bands_out_of_order_decodes
+    kind: unit
+  - path: elohim/ark/core/src/manifest.rs
+    testName: an_act_on_a_head_with_stored_bands_out_of_order_is_accepted
+    kind: unit
+  - path: elohim/eprfs/device-runtime/tests/manifest_store.rs
+    testName: an_envelope_applied_without_a_head_is_checked_as_a_declaration
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_stored_head_with_unusable_shedding_starts_without_shedding
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_delegated_shed_name_does_not_block_a_stored_head
+    kind: integration
+- name: shed::shed_plan
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/shed.rs
+    modulePath: elohim_ark_core::shed
+  summary: Plans which running children to shed at a band. Each shed_order position is a rung; high plans rung
+    0 only, hard walks every rung, soft and below plan nothing. Within a rung the newest start goes first. A
+    protected child and a child in neither list are never planned. No manifest schema change.
+  concernIds:
+  - id: C1
+    status: n-a
+    justification: Pure; reads the envelope and the candidates it is handed.
+  - id: C4
+    status: answered
+    justification: An unknown band plans nothing; a name in both lists stays protected.
+  contractTests:
+  - path: elohim/ark/core/src/shed.rs
+    testName: high_sheds_only_the_first_rung_and_hard_walks_every_rung
+    kind: unit
+  - path: elohim/ark/core/src/shed.rs
+    testName: within_a_rung_the_newest_start_is_shed_first
+    kind: unit
+  - path: elohim/ark/core/src/shed.rs
+    testName: a_protected_child_is_never_planned
+    kind: unit
+  - path: elohim/ark/core/src/shed.rs
+    testName: a_child_in_neither_list_is_never_planned
+    kind: unit
+- name: shed::band_for
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/shed.rs
+    modulePath: elohim_ark_core::shed
+  summary: Reads committed memory against the chain's governing memory limit into a band (>= at 70/80/88 by
+    default, or the manifest's graded bands, which a declaration must give as 0 < soft < high < hard <= 100;
+    invalid stored bands disable shedding at startup). One shed consumes two consecutive readings
+    one tick apart. The lower band governs. Unknown pressure or a reading below soft clears the pair.
+  concernIds:
+  - id: C4
+    status: answered
+    justification: No governing limit, a zero limit or unreadable committed memory is Pressure::Unknown and
+      sheds nothing, with one line; no fallback figure is invented.
+  contractTests:
+  - path: elohim/ark/core/src/shed.rs
+    testName: bands_default_to_ram_guards_70_80_88_and_take_the_manifests_graded
+    kind: unit
+  - path: elohim/ark/core/src/shed.rs
+    testName: an_unknown_limit_or_unknown_use_sheds_nothing_and_says_so
+    kind: unit
+  - path: elohim/ark/core/src/shed.rs
+    testName: a_lower_limit_changes_the_new_reading_without_regrading_the_first
+    kind: unit
+  - path: elohim/ark/core/src/shed.rs
+    testName: a_band_sheds_only_once_it_holds_on_two_consecutive_readings
+    kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: five_rungs_need_five_fresh_pairs_of_ticks
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_spike_on_one_reading_sheds_nothing
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: high_on_two_consecutive_readings_sheds_rung_zero_with_the_second_reading
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: an_unknown_reading_between_two_highs_sheds_nothing
+    kind: integration
+  - path: elohim/ark/core/src/manifest.rs
+    testName: a_stored_manifest_with_bands_out_of_order_decodes
+    kind: unit
+- name: shed::committed_memory
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: core/src/shed.rs
+    modulePath: elohim_ark_core::shed
+  summary: The manifest's Measure::Committed, ram-guard's sum of anon + kernel + shmem + unevictable from a
+    memory.stat. A stat missing any of the four is unknown, never a partial sum. The one reader
+    (eprfs/device-runtime limits::sense_committed) reads that stat at the governing level, the root stat at
+    machine level, never memory.current or meminfo.
+  concernIds:
+  - id: C4
+    status: answered
+    justification: A finite boundary uses its own stat even with hidden ancestors. Machine usage requires the whole root.
+  contractTests:
+  - path: elohim/ark/core/src/shed.rs
+    testName: committed_is_anon_kernel_shmem_unevictable_and_a_stat_without_them_is_unknown
+    kind: unit
+  - path: elohim/eprfs/device-runtime/src/limits.rs
+    testName: pressure_pairs_usage_with_the_visible_limit_on_five_hosts
+    kind: unit
+  - path: elohim/eprfs/device-runtime/src/limits.rs
+    testName: committed_is_read_beside_the_working_set_at_the_governing_level
+    kind: unit
+  - path: elohim/eprfs/device-runtime/src/limits.rs
+    testName: committed_on_a_machine_governed_host_is_the_root_stat_never_meminfo
+    kind: unit
+  - path: elohim/eprfs/device-runtime/src/limits.rs
+    testName: committed_is_unknown_when_unreadable_incomplete_or_ungoverned
+    kind: unit
+- name: shed::ShedRecord
+  kind: boundary-answer-type
+  sourceLocation:
+    file: core/src/shed.rs
+    modulePath: elohim_ark_core::shed
+  summary: The additive optional `shed` record on the death witness and the passport entry (band, rung,
+    both readings with their limits, holders and chain completeness, never a path). Skipped when absent, so older
+    readers and historical CIDs are unaffected; the shed intent reuses IntentAction::Stop.
+  concernIds:
+  - id: C4
+    status: answered
+    justification: Band and LimitHolder carry serde Unknown fallbacks; Band::Unknown ranks lowest (achieved side).
+  contractTests:
+  - path: elohim/ark/core/src/shed.rs
+    testName: a_shed_record_round_trips_and_carries_no_path
+    kind: unit
+  - path: elohim/ark/core/src/witness.rs
+    testName: an_s0_witness_keeps_its_cid_with_shed_absent
+    kind: unit
+  - path: elohim/ark/core/src/shed.rs
+    testName: guard_existing_a_newer_band_or_holder_decodes_as_unknown_through_json_and_dag_cbor
+    kind: unit
+- name: lifecycle::step (shed arms)
+  kind: verdict-fn
+  sourceLocation:
+    file: core/src/lifecycle.rs
+    modulePath: elohim_ark_core::lifecycle
+  summary: ShedRequested moves a booting or live child to Shedding with a Stop intent and its own shutdown
+    signal; GraceExpired there kills; its death is witnessed and its incident closed Stopped with no verdict, and
+    it stays Shed for the incarnation, never reaching the restart governor or its window.
+  concernIds:
+  - id: C4
+    status: answered
+    justification: A death that races the request is judged as a death; a request for a reaped pid is dropped.
+      A passport that cannot be written when the shed is taken never loses it (Worker::update_passport_or_say):
+      the child is still shed and witnessed with its record, and the error is printed.
+  contractTests:
+  - path: elohim/ark/core/src/lifecycle.rs
+    testName: a_shed_request_stops_the_child_with_its_own_signal
+    kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_shed_survives_a_passport_that_cannot_be_written_at_that_moment
+    kind: integration
+  - path: elohim/ark/core/src/lifecycle.rs
+    testName: a_shed_death_closes_its_incident_without_a_verdict
+    kind: unit
+  - path: elohim/ark/core/src/lifecycle.rs
+    testName: a_death_racing_a_shed_request_is_judged_as_a_death
+    kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_shed_child_stays_shed_while_pressure_is_low
+    kind: integration
+- name: PressureStep
+  kind: verdict-fn
+  sourceLocation:
+    file: supervisor/src/supervisor.rs
+    modulePath: elohim_ark_supervisor::supervisor
+  summary: The one place that reads memory pressure and plans sheds, a single ark-pressure thread started only
+    when the envelope declares a shed order. Per 2 s tick, one reading and one plan over every running child;
+    it rechecks the running pid and stop state under the posting lock, posts at most one shed and clears both readings. The child's own thread takes the request after its death check and
+    signals only a pid it spawned and has not reaped. A shed leaves the run's exit code as it would have been.
+    BC2 - a shed child whose restart policy is permanent holds the run open (its thread waits) until ark's stop
+    is asked, then the run ends by the ordinary shutdown with its ordinary exit code; a shed child that is not
+    permanent ends its thread at once. A new pair starts after the shed finishes. A request the child
+    never took is withdrawn at the end of the tick
+    that posted it. BC4 - a child with a leaf is stopped whole: at its death the driver kills what remains with
+    the leaf's own cgroup.kill (never a walk of pids) and removes the leaf before the death is visible to the
+    pressure step; the record says Emptied, Left, Gone or Absent. BD8 - the pids a leaf lists (except the supervised
+    child) are read, with their start times, before each kill of that leaf (a SIGKILL, or the kill at settle);
+    after the child is reaped, each that is now ark's child (an orphan the subreaper adopted) with the same start
+    time is reaped by its own pid with WNOHANG, never by a wait for any child; any other pid is skipped without
+    a line; one still alive after LEAF_DRAIN (2 s) is named in one line and left.
+  concernIds:
+  - id: C1
+    status: n-a
+    justification: Signals only through the driver, to children of this supervisor.
+  - id: C14
+    status: answered
+    justification: BC7 - one line when a shed is asked for, one from the child's own thread when it takes it ("is
+      shed at"), one when a request is dropped (its pid died before taking it, or it now runs another pid), one
+      per band change, one on each change into unknown pressure with its reason and one on each return to a known
+      reading. The step plans only on the measure it implements (Measure::Committed); another is said once and
+      nothing is shed.
+  contractTests:
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_reap_cannot_settle_the_next_owner_of_the_pid
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: an_already_missing_leaf_does_not_wait_for_drain
+    kind: unit
+  - path: elohim/ark/supervisor/src/supervisor.rs
+    testName: a_departed_or_replaced_child_cannot_take_a_stale_request
+    kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_death_racing_a_shed_is_judged_as_a_death_and_its_request_dropped
+    kind: integration
+  - path: elohim/ark/supervisor/tests/enforce_real.rs
+    testName: a_shed_empties_the_leaf_even_when_a_helper_left_the_group
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_shed_death_is_witnessed_and_never_reaches_the_governor
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_run_with_one_shed_child_and_healthy_siblings_exits_as_it_would_without_the_shed
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_run_whose_only_permanent_child_is_shed_stays_up_until_asked_to_stop
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_shed_whose_death_outlasts_its_wait_sheds_nothing_more_that_tick
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_shed_whose_leaf_is_left_says_so_and_sheds_nothing_more_that_tick
+    kind: integration
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_killed_leaf_leaves_no_zombie_of_its_helper
+    kind: unit
+  - path: elohim/ark/supervisor/src/enforce.rs
+    testName: a_helper_that_outlives_the_bound_is_named_and_left
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: unknown_pressure_is_said_on_each_change_and_sheds_nothing
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_measure_this_ark_does_not_implement_sheds_nothing
+    kind: integration
+  - path: elohim/ark/core/src/manifest.rs
+    testName: guard_existing_a_measure_this_ark_does_not_implement_decodes_as_unknown
+    kind: unit
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: protected_and_unlisted_children_survive_hard_pressure
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: a_shed_child_that_ignores_its_signal_is_killed_after_its_grace
+    kind: integration
+  - path: elohim/ark/supervisor/tests/supervise_death.rs
+    testName: an_unknown_governing_memory_limit_sheds_no_child
+    kind: integration
+  gapNote: Recorded, not built. A shed child with no leaf (the native driver, or a child that declares no bound)
+    is stopped by signals to its pid and its process group only, so a descendant that left the group may outlive
+    it; its record says leaf absent. A crash of ark between a child taking the request (its record on the
+    passport) and its signal being sent is recorded as a shed though no signal went. A shed closes a crash-loop
+    incident already open for that child as stopped. A limit lowered between readings changes only the new band.
+    The lower band governs until a second reading confirms the higher pressure. Even if the new limit
+    is below current use, a first Hard reading alone never triggers a shed.

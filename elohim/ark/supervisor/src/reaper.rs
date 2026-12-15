@@ -73,6 +73,23 @@ pub enum ReapError {
     },
 }
 
+/// Reap `pid` if it dies within `patience`; `None` when it has not (it is left unreaped, never
+/// waited on past the bound) or cannot be waited on.
+pub fn reap_within(pid: u32, patience: std::time::Duration) -> Option<ExitClass> {
+    let deadline = std::time::Instant::now() + patience;
+    loop {
+        match wait_nowait(pid) {
+            Ok(WaitEvent::Exited { .. }) => {
+                return reap_with_rusage(pid).ok().map(|(class, _)| class);
+            }
+            Ok(WaitEvent::StillRunning) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// Learns whether a child has died, without consuming its exit status.
 ///
 /// `WNOWAIT` is the whole point: the caller may observe the same death repeatedly until it
@@ -242,6 +259,38 @@ fn kib_value(value: &str) -> Option<u64> {
 
 fn timeval_us(time: libc::timeval) -> u64 {
     time.tv_sec.max(0) as u64 * 1_000_000 + time.tv_usec.max(0) as u64
+}
+
+#[cfg(test)]
+mod bounded_reap_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_child_that_does_not_die_is_not_waited_on_past_the_bound() {
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "exec sleep 30"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let begun = Instant::now();
+        let reaped = reap_within(pid, Duration::from_millis(300));
+        let waited = begun.elapsed();
+        // SAFETY: plain integers; this test's own child. Never leave it running.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        let later = reap_within(pid, Duration::from_secs(10));
+        // Reaped above already (its wait then fails harmlessly), or reaped here: never a zombie.
+        let _ = child.wait();
+        assert_eq!(reaped, None, "a live child is not reaped");
+        assert!(waited < Duration::from_secs(5), "waited {waited:?}");
+        assert_eq!(
+            later,
+            Some(ExitClass::Signaled {
+                signal: 9,
+                core_dumped: false
+            })
+        );
+    }
 }
 
 #[cfg(test)]

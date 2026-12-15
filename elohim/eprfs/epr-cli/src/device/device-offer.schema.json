@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "epr://schema/device-offer/v1",
+  "title": "Device Offer",
+  "description": "A device-private declaration of what this device offers to carried work: a share of its governing limit and its availability. It never crosses a device as a record and never changes whether the device builds.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "sharePerMille": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "availability": {
+      "enum": ["always-on", "sometimes-on"]
+    }
+  }
+}

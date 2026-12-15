@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { loadGateRegistry } from './pipeline-registry.mjs';
+import { clearAdmitNote, prepareTask } from './gate-task.mjs';
 import { discoverManifests, loadManifests } from './manifest-utils.mjs';
 import {
   appendGateReadings,
@@ -3614,7 +3615,7 @@ test('an observation record that goes missing, or holds any malformed line, is u
   assert.equal(existsSync(dirname(good.path)), false, 'collected records are removed');
 });
 
-function eprReadingRun(t, { task = false, declared = false, storeOverride = false, arkReadsElsewhere = false, envelope = false } = {}) {
+function eprReadingRun(t, { task = false, declared = false, storeOverride = false, arkReadsElsewhere = false, envelope = false, admit, notCarried = false } = {}) {
   const root = mkdtempSync(resolve(tmpdir(), 'gate-epr-observed-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = resolve(root, 'brit');
@@ -3631,7 +3632,7 @@ function eprReadingRun(t, { task = false, declared = false, storeOverride = fals
   }
   const project = { name: envelope ? 'orchestrator-tree' : 'fixture', dir: 'fixture', steps: ['build'],
     manifestPath: 'build-manifest.json', run: { kind: 'just', recipe: 'gate' } };
-  let output = '', puts = 0, recipeRuns = 0, viaArk = 0, recipeEnv = null;
+  let output = '', puts = 0, recipeRuns = 0, viaArk = 0, recipeEnv = null, arkEnv = null, specArgs = null, specFiles = null, request = null;
   // A read resolves the store its env names, as device-epr.mjs does; with none, it did not resolve.
   const storeIn = env => (env.EPR_STORE ? realpathSync(env.EPR_STORE) : 'unresolved:no store in this fixture');
   const readInto = (path, env) => appendFileSync(path, `${JSON.stringify({ argv1: '/v/reads_head_test.py', cwd: root, store: storeIn(env) })}\n`);
@@ -3645,12 +3646,22 @@ function eprReadingRun(t, { task = false, declared = false, storeOverride = fals
   };
   const spawn = (command, args, options = {}) => {
     const ok = stdout => ({ status: 0, stdout, stderr: '' });
+    if (command === ark && args[1] === 'spec') {
+      specArgs = args;
+      specFiles = ['--request', '--material'].map(flag => readFileSync(args[args.indexOf(flag) + 1], 'utf8'));
+    }
     if (command === ark && args[1] === 'spec') return ok(JSON.stringify({ spec: { s: 1 }, derivation: { method: 'm', input: 'i' } }));
     if (command === ark && args[1] === 'run') {
       // A fake ark: the Task child sees only the declared env, and reads the head in it.
-      const request = JSON.parse(readFileSync(join(dirname(args[args.indexOf('--spec') + 1]), 'request.json'), 'utf8'));
-      const path = findEnv(request, 'GATE_DEVICE_EPR_READS');
-      const declaredStore = findEnv(request, 'EPR_STORE');
+      arkEnv = options.env || null;
+      request = readFileSync(join(dirname(args[args.indexOf('--spec') + 1]), 'request.json'), 'utf8');
+      if (notCarried) {
+        viaArk++;
+        appendFileSync(args[args.indexOf('--status') + 1], `${JSON.stringify({ status: 'unanswered', value: { why: 'fixture' } })}\n`);
+        return { status: 75, stdout: '', stderr: '' };
+      }
+      const path = findEnv(JSON.parse(request), 'GATE_DEVICE_EPR_READS');
+      const declaredStore = findEnv(JSON.parse(request), 'EPR_STORE');
       const elsewhere = resolve(root, 'elsewhere-store');
       if (arkReadsElsewhere) mkdirSync(elsewhere, { recursive: true });
       // A Task child not handed the store override resolves the launcher's store, a different real path.
@@ -3681,9 +3692,10 @@ function eprReadingRun(t, { task = false, declared = false, storeOverride = fals
   };
   const status = runProject(project, false, false, { root, spawn,
     env: { PATH: '', BRIT_BIN: bin, BRIT_BUILD_REF_BIN: bin, ARK_BIN: ark, GATE_TASK: task ? 'on' : 'off',
-      GATE_EVIDENCE: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off', ...(storeOverride ? { EPR_STORE: fixtureStore } : {}) },
+      GATE_EVIDENCE: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off', ...(storeOverride ? { EPR_STORE: fixtureStore } : {}),
+      ...(admit === undefined ? {} : { GATE_ADMIT: admit }) },
     write: line => { output += line; }, warn: line => { output += line; } });
-  return { status, output, puts, recipeRuns, viaArk, recipeEnv };
+  return { status, output, puts, recipeRuns, viaArk, recipeEnv, arkEnv, specArgs, specFiles, request, root };
 }
 
 test('a recipe that reads the head undeclared exits 1 with the cure and records nothing, run direct or as a Task', t => {
@@ -3698,6 +3710,60 @@ test('a recipe that reads the head undeclared exits 1 with the cure and records 
     assert.match(run.output, /RED: read this device's head epr \(\/v\/reads_head_test\.py\) without declaring it/);
     assert.equal(run.puts, 0, 'a device-epr red records no evidence');
     assert.match(run.output, /evidence: not recorded \(device-epr: /);
+  }
+});
+
+test('GATE_ADMIT reaches the ark spawn alone: the direct run, its exit-75 fallback and the Task spec never see it', t => {
+  // runProject hands prepareTask no warn, so the once-per-process note for the unknown value would
+  // reach the real stderr of the gate running this suite: say it here, silently, first.
+  clearAdmitNote();
+  t.after(clearAdmitNote);
+  prepareTask({ name: 'fixture' }, { env: { GATE_ADMIT: 'on' }, evidence: { line: 'miss' }, warn: () => {} });
+  // What ark is asked to key: the spec call and its request and material, with this run's scratch
+  // (its fixture root, timestamped task directory and observation record) named alike.
+  const specArgsOf = run => {
+    const taskDir = dirname(run.specArgs[run.specArgs.indexOf('--request') + 1]);
+    const named = text => text.replaceAll(taskDir, '<task>').replaceAll(run.root, '<root>')
+      .replace(/gate-epr-reads-[^/"]+/g, 'gate-epr-reads-<run>');
+    return { args: run.specArgs.map(named), files: run.specFiles.map(named) };
+  };
+  let spec = null;
+  for (const [admit, expected] of [[undefined, 'shadow'], ['shadow', 'shadow'], ['off', 'off'], ['on', 'off']]) {
+    const named = JSON.stringify(admit);
+    const run = eprReadingRun(t, { task: true, declared: true, admit });
+    assert.equal(run.viaArk, 1, `${named}: ${run.output}`);
+    assert.equal(run.arkEnv.GATE_ADMIT, expected, named);
+    assert.doesNotMatch(run.specArgs.join(' '), /admit/i, named);
+    assert.doesNotMatch(run.request, /GATE_ADMIT/, named);
+    // The spec ark is asked for carries nothing of the setting: the same under every setting.
+    if (spec) assert.deepEqual(specArgsOf(run), spec, named); else spec = specArgsOf(run);
+    const direct = eprReadingRun(t, { task: false, declared: true, admit });
+    assert.equal(direct.viaArk, 0, named);
+    assert.ok(direct.recipeEnv, named);
+    assert.equal(direct.recipeEnv.GATE_ADMIT, undefined, `the direct run inherits no GATE_ADMIT (${named})`);
+    const fallback = eprReadingRun(t, { task: true, declared: true, admit, notCarried: true });
+    assert.equal(fallback.viaArk, 1, `${named}: ${fallback.output}`);
+    assert.equal(fallback.arkEnv.GATE_ADMIT, expected, named);
+    assert.match(fallback.output, /not carried here .* — ran direct/);
+    assert.ok(fallback.recipeEnv, `the exit-75 fallback ran direct (${named})`);
+    assert.equal(fallback.recipeEnv.GATE_ADMIT, undefined, `the exit-75 fallback inherits no GATE_ADMIT (${named})`);
+  }
+});
+
+test('the gate key is the same with GATE_ADMIT unset, shadow, off and an unknown value', t => {
+  const project = loadGateRegistry(ROOT).get('orchestrator');
+  const base = Object.fromEntries(Object.entries(process.env).filter(([name]) => !['GATE_ADMIT', 'NODE_TEST_CONTEXT'].includes(name)));
+  const keyOf = callerEnv => {
+    const env = gateChildEnv(project, callerEnv, ROOT, { warn: () => {} });
+    assert.equal(env.GATE_ADMIT, undefined, 'the gate child env never carries it');
+    return gateKeyMaterial(project, { env, root: ROOT, commit: 'HEAD', cargoEnv: JSON.parse(env.GATE_CARGO_ENV || '{}') });
+  };
+  const unset = keyOf(base);
+  assert.ok(unset.key, `a key exists: ${unset.line}`);
+  for (const admit of ['shadow', 'off', 'enforce']) {
+    const other = keyOf({ ...base, GATE_ADMIT: admit });
+    assert.equal(other.key, unset.key, admit);
+    assert.equal(other.material, unset.material, admit);
   }
 });
 

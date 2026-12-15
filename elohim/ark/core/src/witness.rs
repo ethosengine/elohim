@@ -66,6 +66,17 @@ pub struct DeathWitness {
     /// Honest absence, never a zero. Same additive discipline as [`Self::bounded_by`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pain: Option<AlgedonicEvidence>,
+    /// What the child's own cgroup leaf counted over its life: a kill for its bound (then `exit`
+    /// is [`ExitClass::OomKilled`]), out-of-memory kills inside the leaf, forks refused at its
+    /// process ceiling. Same additive discipline as [`Self::bounded_by`]: absent when nothing
+    /// was counted or the child had no leaf.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breach: Option<crate::enforce::Breach>,
+    /// That this death was a shed under memory pressure, and on what reading: kinds and figures
+    /// only. Same additive discipline as [`Self::bounded_by`]: absent for every other death, so
+    /// older readers and every historical witness keep their bytes and their CID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shed: Option<crate::shed::ShedRecord>,
 }
 
 /// Encoding failure while deriving a witness's canonical identity.
@@ -175,6 +186,8 @@ mod tests {
                 ready: true,
                 effective_tier: EffectiveTier::None,
                 deaths_in_window: 1,
+                enforcement: None,
+                shed: None,
             }],
             follows: Vec::new(),
             tools: Vec::new(),
@@ -232,6 +245,8 @@ mod tests {
             )),
             bounded_by: None,
             pain: None,
+            breach: None,
+            shed: None,
         }
     }
 
@@ -319,6 +334,80 @@ mod tests {
         let decoded: DeathWitness =
             serde_ipld_dagcbor::from_slice(&witness.canonical_bytes().unwrap()).unwrap();
         assert_eq!(decoded, witness);
+    }
+
+    /// A witness whose passport carries an enforcement record, as stored before a withdrawal could
+    /// be recorded. Built from JSON so it reads the stored shape, not today's struct.
+    fn enforced_witness() -> DeathWitness {
+        let mut witness = witness();
+        witness.passport.processes[0].enforcement = Some(
+            serde_json::from_str(
+                r#"{
+                    "tier": "enforced",
+                    "confinement": "cooperative",
+                    "resources": [{"resource": "memory", "declared": 33554432,
+                                   "applied": {"by": "leaf"}}],
+                    "leaf": true,
+                    "refused_below": "enforced"
+                }"#,
+            )
+            .unwrap(),
+        );
+        witness
+    }
+
+    /// The address of [`enforced_witness`], computed before the withdrawal field existed.
+    const ENFORCED_WITNESS_CID: &str =
+        "bafyreicz2fqbi7m2vuzs6vrmus67nvvkt2svvppn2c3sfd2ceh2s4gm6vy";
+
+    /// BB5: the enforcement record gained an optional withdrawal; a record without one keeps its
+    /// address, and its serialized form carries no `withdrawn` key.
+    #[test]
+    fn an_enforced_witness_keeps_its_cid_with_no_withdrawal() {
+        let witness = enforced_witness();
+        assert_eq!(witness.cid().unwrap(), ENFORCED_WITNESS_CID);
+        let json = serde_json::to_value(&witness).unwrap();
+        assert!(json["passport"]["processes"][0]["enforcement"]
+            .get("withdrawn")
+            .is_none());
+    }
+
+    #[test]
+    fn an_s0_witness_keeps_its_cid_with_shed_absent() {
+        let witness = witness();
+        assert_eq!(witness.shed, None);
+        assert!(witness.passport.processes.iter().all(|p| p.shed.is_none()));
+        assert_eq!(
+            witness.cid().unwrap(),
+            S0_WITNESS_CID,
+            "an absent shed must not re-address a single S0 witness"
+        );
+        let json = serde_json::to_value(&witness).unwrap();
+        assert!(json.get("shed").is_none());
+        assert!(json["passport"]["processes"][0].get("shed").is_none());
+
+        // A shed witness is a new address, and round-trips through dag-cbor.
+        let mut shed = witness.clone();
+        shed.shed = Some(crate::shed::ShedRecord {
+            readings: None,
+            incomplete: None,
+            band: crate::shed::Band::High,
+            rung: 0,
+            committed_bytes: 420 << 20,
+            limit_bytes: 512 << 20,
+            holder: crate::shed::LimitHolder::ServiceManager,
+            at_epoch_ms: 1_500,
+            leaf: None,
+        });
+        shed.passport.processes[0].shed = shed.shed;
+        let decoded: DeathWitness =
+            serde_ipld_dagcbor::from_slice(&shed.canonical_bytes().unwrap()).unwrap();
+        assert_eq!(decoded, shed);
+        assert_ne!(decoded.cid().unwrap(), S0_WITNESS_CID);
+        // An older witness, written before the field existed, still reads.
+        let older: DeathWitness =
+            serde_ipld_dagcbor::from_slice(&witness.canonical_bytes().unwrap()).unwrap();
+        assert_eq!(older.shed, None);
     }
 
     #[test]

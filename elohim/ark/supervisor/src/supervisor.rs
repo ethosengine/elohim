@@ -22,7 +22,7 @@
 //! a poll, or a spawn.
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     fs::{DirBuilder, File, OpenOptions},
     net::{Ipv4Addr, SocketAddr, TcpStream},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -37,9 +37,15 @@ use std::{
 
 use ark_core::{
     berth::Berth,
+    drift::must_stop,
+    enforce::Withdrawal,
     lifecycle::{step, Action, ChildState, Event, IncidentCloseKind},
     manifest::{ChildSpec, ManifestError, Probe, ProcessKind, RuntimeManifest},
     rea::ReaProjectionError,
+    shed::{
+        band_of, shed_plan, Band, BandHold, HeldReading, Pressure, PressureUnknown, ShedBands,
+        ShedCandidate, ShedLeaf, ShedRecord,
+    },
     BoundedBy, Clock, DeathRecord, DeathTally, DeathWitness, ExitClass, GiveUpReason, Incident,
     IncidentClose, Intent, IntentAction, Passport, ProcessPassport, ProcessSample, RestartContext,
     RestartGovernor, RestartGrant, RestartRequest, RestartVerdict, RuntimeScope, SinkError,
@@ -48,11 +54,9 @@ use ark_core::{
 use elohim_epr_rea::model::atom_cid;
 
 use crate::{
-    driver::{Driver, DriverError},
+    driver::{say, Driver, DriverError, LeafEnd},
     pipes::{spawn_line_reader, StreamTap},
-    reaper::{
-        become_subreaper, proc_status_sample, reap_with_rusage, wait_nowait, ReapError, WaitEvent,
-    },
+    reaper::{become_subreaper, proc_status_sample, wait_nowait, ReapError, WaitEvent},
 };
 
 /// Schema version carried by the records this loop writes.
@@ -63,8 +67,13 @@ const BOOT_POLL: Duration = Duration::from_millis(100);
 const LIVE_POLL: Duration = Duration::from_millis(250);
 /// Interval between polls while a child is expected to terminate.
 const DYING_POLL: Duration = Duration::from_millis(100);
+/// How often a running child's bound is looked at ([`Driver::recheck`]).
+const WATCH_TICK: Duration = Duration::from_secs(2);
 /// Granularity at which a backoff sleep re-checks the shutdown flag.
 const SLEEP_TICK: Duration = Duration::from_millis(50);
+/// How long a child started below its required tier, then killed, is waited for before it is
+/// reported unreaped instead of waited on.
+const REFUSED_START_REAP: Duration = Duration::from_secs(10);
 /// Budget for one TCP readiness attempt against a declared local port.
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 /// Grace given to the pipe readers to drain after a child dies, before its tail is read.
@@ -86,6 +95,44 @@ const FILE_MODE: u32 = 0o600;
 
 type SharedSink = Arc<Mutex<Box<dyn WitnessSink + Send>>>;
 type SharedClock = Arc<dyn Clock + Send + Sync>;
+
+/// One child's handle on the pressure step: what it runs now, and a shed posted to it. The pressure
+/// step only ever posts; the child's own thread takes the request, after its death check, and does
+/// the signalling, so `pid` is always one it spawned and has not reaped.
+#[derive(Default)]
+struct ShedSlot {
+    stopping: bool,
+    running: Option<ShedCandidate>,
+    request: Option<ShedRequest>,
+    /// The child took a request: it is being shed or was shed, and is never planned again.
+    taken: bool,
+    /// BC5: how the leaf of the child's last death ended, set with `running` cleared.
+    leaf_end: Option<LeafEnd>,
+}
+
+impl ShedSlot {
+    fn post(&mut self, request: ShedRequest) -> bool {
+        if self.stopping
+            || self.taken
+            || self.request.is_some()
+            || self.running.as_ref().map(|child| child.pid) != Some(request.pid)
+        {
+            return false;
+        }
+        self.request = Some(request);
+        true
+    }
+}
+
+/// A shed posted for one pid; a request for any other pid is stale and dropped.
+#[derive(Clone, Copy)]
+struct ShedRequest {
+    pid: u32,
+    record: ShedRecord,
+}
+
+/// Every child's [`ShedSlot`], by name, under one lock.
+type ShedBoard = Arc<Mutex<BTreeMap<String, ShedSlot>>>;
 
 /// Receives the process state associated with every durable passport rewrite.
 pub trait StateObserver: Send + Sync {
@@ -110,7 +157,9 @@ impl Clock for SystemClock {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunOutcome {
     /// `0` when the run stopped cleanly; `3` when a declared process was permanently
-    /// abandoned.
+    /// abandoned or withdrawn (it required a tier and lost it while running).
+    /// [`Enforcement::withdrawn`](ark_core::enforce::Enforcement::withdrawn) on its passport entry
+    /// says which.
     pub exit_code: i32,
     /// The berth passport as it stood when the last thread finished.
     pub passport: Passport,
@@ -231,6 +280,9 @@ impl Supervisor {
                 manifest: berth.manifest.clone(),
             })?;
 
+        // AV: ark starts no manifest whose stop could outlast its waiters' bound.
+        manifest.check_shutdown_grace()?;
+
         let declared = manifest.cid()?;
         if berth.manifest != declared {
             return Err(SupervisorError::BerthManifestMismatch {
@@ -305,9 +357,9 @@ impl Supervisor {
         // orphan stays a zombie for the life of the run, because the only thing that would
         // harvest it is a blind `waitpid(-1)` — and a blind wait would consume a SUPERVISED
         // child's status ahead of `reap_with_rusage`, destroying the rusage its witness is
-        // made of. The orphan reaper this gap needs filters by supervised pid, so that it can
-        // harvest what nobody is waiting on and touch nothing that is being witnessed; that
-        // is S1 work.
+        // made of. One class is reaped (BD8): a process the bounding driver read from a leaf
+        // before killing it is reaped at settle by its own pid. Any other orphan (an unbounded
+        // child's, or one that left its leaf) still waits for the filtering reaper, S1 work.
         become_subreaper().map_err(SupervisorError::Subreaper)?;
 
         let incarnation = self.bump_incarnation()?;
@@ -329,6 +381,10 @@ impl Supervisor {
                 path: logs.clone(),
                 message: error.to_string(),
             })?;
+
+        let board: ShedBoard = Arc::default();
+        let finished = Arc::new(AtomicBool::new(false));
+        let pressure = self.start_pressure_step(&board, &finished)?;
 
         let mut threads = Vec::with_capacity(self.manifest.processes.len());
         for spec in &self.manifest.processes {
@@ -361,6 +417,11 @@ impl Supervisor {
                 last_give_up_reason: None,
                 grace_expired: false,
                 gave_up: false,
+                last_watch: Instant::now(),
+                withdraw_reason: None,
+                shed_record: None,
+                board: Arc::clone(&board),
+                unwritten_intents: Vec::new(),
             };
             let name = spec.name.clone();
             let shutdown = Arc::clone(&self.shutdown);
@@ -381,7 +442,10 @@ impl Supervisor {
                         if outcome.is_ok() {
                             guard.disarm();
                         }
-                        outcome.map(|()| worker.gave_up)
+                        // A shed child (`ChildState::Shed`) is not in this list: a shed is the
+                        // envelope doing what the manifest declared, and it leaves the ark's exit
+                        // code as it would have been without it.
+                        outcome.map(|()| worker.gave_up || worker.state == ChildState::Withdrawn)
                     })
                     .map_err(|error| SupervisorError::Io {
                         path: PathBuf::from(format!("thread ark-{name}")),
@@ -403,6 +467,15 @@ impl Supervisor {
                 }
             }
         }
+        // Every child is down: the pressure step has nothing left to read for.
+        finished.store(true, Ordering::SeqCst);
+        if let Some(handle) = pressure {
+            if handle.join().is_err() {
+                failure = failure.or(Some(SupervisorError::Panicked {
+                    process: PRESSURE_THREAD.to_string(),
+                }));
+            }
+        }
         if let Some(error) = failure {
             return Err(error);
         }
@@ -410,10 +483,70 @@ impl Supervisor {
         let passport = passport.lock().expect("passport lock").clone();
         Ok(RunOutcome {
             // 3 says the ark did not deliver the manifest: a declared process was permanently
-            // abandoned, and reporting 0 would tell the mesh a dead conductor is fine.
+            // abandoned or withdrawn below its required tier, and reporting 0 would tell the mesh
+            // a dead conductor is fine.
             exit_code: if abandoned { 3 } else { 0 },
             passport,
         })
+    }
+
+    /// Starts the one place that reads memory pressure and plans sheds, when the manifest's
+    /// envelope declares a shed order. A single thread, so one reading and one plan per tick
+    /// cover every running child, and two children can never each shed "the first rung".
+    fn start_pressure_step(
+        &self,
+        board: &ShedBoard,
+        finished: &Arc<AtomicBool>,
+    ) -> Result<Option<thread::JoinHandle<()>>, SupervisorError> {
+        // A stored head may predate declaration checks. Keep serving, but never
+        // act on an unusable shed order or a set of invalid thresholds.
+        if let Err(error) = self.manifest.check_declared_envelope(None) {
+            say(&format!(
+                "ark: {error} — nothing is shed in this incarnation"
+            ));
+            return Ok(None);
+        }
+        let Some(envelope) = self
+            .manifest
+            .envelope
+            .clone()
+            .filter(|envelope| !envelope.shed_order.is_empty())
+        else {
+            return Ok(None);
+        };
+        match envelope.measure {
+            ark_core::manifest::Measure::Committed => {}
+            ark_core::manifest::Measure::Unknown => {
+                say(
+                    "ark: the envelope's memory measure is one this ark does not implement; \
+                     nothing is shed in this incarnation",
+                );
+                return Ok(None);
+            }
+        }
+        let step = PressureStep {
+            bands: ShedBands::from_envelope(&envelope),
+            envelope,
+            graces: self
+                .manifest
+                .processes
+                .iter()
+                .map(|spec| (spec.name.clone(), spec.policy.shutdown.grace_ms))
+                .collect(),
+            board: Arc::clone(board),
+            driver: Arc::clone(&self.driver),
+            clock: Arc::clone(&self.clock),
+            shutdown: Arc::clone(&self.shutdown),
+            finished: Arc::clone(finished),
+        };
+        thread::Builder::new()
+            .name(PRESSURE_THREAD.to_string())
+            .spawn(move || step.run())
+            .map(Some)
+            .map_err(|error| SupervisorError::Io {
+                path: PathBuf::from(format!("thread {PRESSURE_THREAD}")),
+                message: error.to_string(),
+            })
     }
 
     /// Reads the previous passport and returns the incarnation this run occupies.
@@ -452,6 +585,8 @@ impl Supervisor {
                     ready: false,
                     effective_tier: tier.clone(),
                     deaths_in_window: 0,
+                    enforcement: None,
+                    shed: None,
                 })
                 .collect(),
             follows: observation.follows,
@@ -535,6 +670,7 @@ struct PendingDeath {
     died_at_epoch_ms: u64,
     stdout_tail: Vec<String>,
     stderr_tail: Vec<String>,
+    breach: Option<ark_core::enforce::Breach>,
 }
 
 /// The supervision of one declared child.
@@ -561,6 +697,17 @@ struct Worker {
     last_give_up_reason: Option<GiveUpReason>,
     grace_expired: bool,
     gave_up: bool,
+    /// When the child's bound was last looked at ([`Worker::watch_bound`]).
+    last_watch: Instant,
+    /// Why the child is being withdrawn, once it is: it lost a tier it required.
+    withdraw_reason: Option<String>,
+    /// The record of the shed this child is under, once the pressure step asked for one.
+    shed_record: Option<ShedRecord>,
+    /// The pressure step's handles, this child's among them.
+    board: ShedBoard,
+    /// BD5: intents of a decided stop (a withdrawal's or a shed's) the sink refused, oldest
+    /// first, written at the next state change that can write them.
+    unwritten_intents: Vec<Intent>,
 }
 
 impl Worker {
@@ -577,7 +724,23 @@ impl Worker {
             };
 
             let (next, actions) = step(self.state.clone(), event);
+            if matches!(
+                next,
+                ChildState::Withdrawing { .. }
+                    | ChildState::ReadinessFailed { .. }
+                    | ChildState::Dying { .. }
+            ) {
+                if let Some(slot) = self
+                    .board
+                    .lock()
+                    .expect("shed board lock")
+                    .get_mut(&self.spec.name)
+                {
+                    slot.stopping = true;
+                }
+            }
             self.state = self.stamp(next);
+            self.write_unwritten_intents();
 
             // One batch, one kill intent: `step` records the intent itself where it knows a
             // kill is coming (a rung that ran out of patience), and stays silent where the
@@ -587,9 +750,29 @@ impl Worker {
                 .any(|action| matches!(action, Action::RecordIntent(IntentAction::Kill)));
             for action in actions {
                 if self.apply(action, &mut events, &mut kill_recorded)? == Flow::Exit {
+                    self.hold_open_while_shed();
                     return Ok(());
                 }
             }
+        }
+    }
+
+    /// BC2: a shed child whose restart policy is permanent was declared to run for as long as ark
+    /// does, so a shed is not the end of the run: its thread stays until ark's stop is asked, and
+    /// the run then ends by the ordinary shutdown with its ordinary exit code. A shed child that is
+    /// not permanent ends its thread at once, as before (the split `epr device supervise` already
+    /// makes when it waits only for permanent children).
+    fn hold_open_while_shed(&self) {
+        if !matches!(self.state, ChildState::Shed)
+            || !matches!(
+                self.spec.policy.restart,
+                ark_core::manifest::Restart::Permanent
+            )
+        {
+            return;
+        }
+        while !self.shutdown.load(Ordering::SeqCst) {
+            thread::sleep(SLEEP_TICK);
         }
     }
 
@@ -602,6 +785,26 @@ impl Worker {
             } => {
                 self.grace_expired = false;
                 ChildState::Dying {
+                    pid,
+                    since_epoch_ms: self.now_ms(),
+                }
+            }
+            ChildState::Withdrawing {
+                pid,
+                since_epoch_ms: 0,
+            } => {
+                self.grace_expired = false;
+                ChildState::Withdrawing {
+                    pid,
+                    since_epoch_ms: self.now_ms(),
+                }
+            }
+            ChildState::Shedding {
+                pid,
+                since_epoch_ms: 0,
+            } => {
+                self.grace_expired = false;
+                ChildState::Shedding {
                     pid,
                     since_epoch_ms: self.now_ms(),
                 }
@@ -627,12 +830,22 @@ impl Worker {
     fn poll(&mut self) -> Result<Option<Event>, SupervisorError> {
         match self.state.clone() {
             // Terminal: `Idle` is only re-entered after a stop, and `GaveUp` is permanent.
-            ChildState::Idle | ChildState::GaveUp => Ok(None),
+            ChildState::Idle | ChildState::GaveUp | ChildState::Withdrawn | ChildState::Shed => {
+                Ok(None)
+            }
             // Transient: the follow-up event is always enqueued by the action that made them.
             ChildState::Spawning { .. } | ChildState::Dead => Ok(None),
             ChildState::Booting { pid, rung } => self.poll_booting(pid, rung),
             ChildState::Live { pid } => self.poll_live(pid),
             ChildState::Dying {
+                pid,
+                since_epoch_ms,
+            }
+            | ChildState::Withdrawing {
+                pid,
+                since_epoch_ms,
+            }
+            | ChildState::Shedding {
                 pid,
                 since_epoch_ms,
             }
@@ -673,6 +886,12 @@ impl Worker {
             if let Some(event) = self.shutdown_event() {
                 return Ok(Some(event));
             }
+            if let Some(event) = self.shed_event(pid)? {
+                return Ok(Some(event));
+            }
+            if let Some(event) = self.watch_bound(pid)? {
+                return Ok(Some(event));
+            }
             if self.probe_satisfied(&probe) {
                 return Ok(Some(Event::RungPassed { rung, of }));
             }
@@ -692,6 +911,12 @@ impl Worker {
                 return Ok(Some(event));
             }
             if let Some(event) = self.shutdown_event() {
+                return Ok(Some(event));
+            }
+            if let Some(event) = self.shed_event(pid)? {
+                return Ok(Some(event));
+            }
+            if let Some(event) = self.watch_bound(pid)? {
                 return Ok(Some(event));
             }
             thread::sleep(LIVE_POLL);
@@ -717,6 +942,97 @@ impl Worker {
         }
     }
 
+    /// Looks at the child's bound once per [`WATCH_TICK`], through the driver
+    /// ([`Driver::recheck`]). Called only after `check_death` found the child alive and unreaped,
+    /// from the one thread that reaps it, so `pid` names no other process. A lowering is written
+    /// to the passport at once, at the tier the child now holds; a child that required a tier it
+    /// no longer meets is withdrawn: the passport records the requirement it missed, and the
+    /// returned event stops it with its own shutdown signal.
+    fn watch_bound(&mut self, pid: u32) -> Result<Option<Event>, SupervisorError> {
+        if self.last_watch.elapsed() < WATCH_TICK {
+            return Ok(None);
+        }
+        self.last_watch = Instant::now();
+        let Some(recheck) = self.driver.recheck(pid) else {
+            return Ok(None);
+        };
+        let required = self
+            .spec
+            .quota
+            .as_ref()
+            .and_then(|quota| quota.require_tier.clone());
+        let mut enforcement = recheck.enforcement;
+        let withdraw = must_stop(&enforcement, required.as_ref());
+        if withdraw {
+            // A withdrawal is its own fact; `refused_below` stays the start-time refusal.
+            enforcement.withdrawn = Some(Withdrawal {
+                required: required.clone().unwrap_or_default(),
+                held: enforcement.tier.clone(),
+                why: recheck.why,
+            });
+        }
+        let tier = enforcement.tier.clone();
+        // A passport that cannot be written now never loses the withdrawal: the fact is held
+        // in memory, the child is still stopped, and the next write (its death) carries it.
+        self.update_passport_or_say(|entry| {
+            entry.effective_tier = tier.clone();
+            entry.enforcement = Some(enforcement);
+        });
+        if !withdraw {
+            return Ok(None);
+        }
+        let reason = format!(
+            "withdrawn: required tier {:?}, holds {tier:?} after {:?}",
+            required.unwrap_or_default(),
+            recheck.why
+        );
+        eprintln!("ark: {} {reason}", self.spec.name);
+        self.withdraw_reason = Some(reason);
+        Ok(Some(Event::WithdrawRequested {
+            signal: self.spec.policy.shutdown.signal,
+        }))
+    }
+
+    /// Takes a shed the pressure step posted for this very pid. Called only after `check_death`
+    /// found the child alive and unreaped, so a death that raced the request has already been
+    /// judged as a death, and the request (for a pid now gone) is dropped there. The record is on
+    /// the passport before the signal is sent.
+    fn shed_event(&mut self, pid: u32) -> Result<Option<Event>, SupervisorError> {
+        let request = {
+            let mut board = self.board.lock().expect("shed board lock");
+            let Some(slot) = board.get_mut(&self.spec.name) else {
+                return Ok(None);
+            };
+            match slot.request.take() {
+                Some(request) if request.pid == pid => {
+                    slot.taken = true;
+                    Some(request)
+                }
+                Some(stale) => {
+                    say(&format!(
+                        "ark: dropped the shed asked of {} for pid {}: it now runs pid {pid}",
+                        self.spec.name, stale.pid
+                    ));
+                    None
+                }
+                None => None,
+            }
+        };
+        let Some(request) = request else {
+            return Ok(None);
+        };
+        say(&format!(
+            "ark: {} (pid {pid}) is shed at {:?} (rung {}); its stop signal follows",
+            self.spec.name, request.record.band, request.record.rung
+        ));
+        self.shed_record = Some(request.record);
+        // As with a withdrawal: a failed write never loses the shed.
+        self.update_passport_or_say(|entry| entry.shed = Some(request.record));
+        Ok(Some(Event::ShedRequested {
+            signal: self.spec.policy.shutdown.signal,
+        }))
+    }
+
     /// Learns of a death without consuming it, then consumes it with its accounting.
     fn check_death(&mut self, pid: u32) -> Result<Option<Event>, SupervisorError> {
         let observed = wait_nowait(pid).map_err(|source| SupervisorError::Reap {
@@ -730,10 +1046,30 @@ impl Worker {
         // The zombie's `/proc` first, because `wait4` frees the pid for reuse the instant it
         // returns; `rusage` second, because a zombie has neither peak RSS nor CPU time.
         let live = proc_status_sample(pid).unwrap_or(sample);
-        let (class, accounted) = reap_with_rusage(pid).map_err(|source| SupervisorError::Reap {
-            process: self.spec.name.clone(),
-            source,
-        })?;
+        let (settled, accounted) =
+            self.driver
+                .reap_and_settle(pid)
+                .map_err(|source| SupervisorError::Reap {
+                    process: self.spec.name.clone(),
+                    source,
+                })?;
+        let class = settled.class;
+        let leaf_end = settled.leaf;
+        // BC4: a shed child's record says what became of its leaf.
+        if let Some(record) = self.shed_record.as_mut() {
+            record.leaf = Some(shed_leaf(leaf_end));
+        }
+        let shed_now = self.shed_record;
+        if let Some(killed) = settled
+            .breach
+            .as_ref()
+            .and_then(|breach| breach.killed.as_ref())
+        {
+            eprintln!(
+                "ark: {} killed for its {:?} bound of {} at tier {:?}",
+                self.spec.name, killed.resource, killed.limit, killed.tier
+            );
+        }
 
         thread::sleep(PIPE_DRAIN_GRACE);
         let tail = self.spec.listen.tail_lines;
@@ -765,13 +1101,41 @@ impl Worker {
 
         let passport = self.passport.lock().expect("passport lock").clone();
         self.running = None;
+        if let Some(slot) = self
+            .board
+            .lock()
+            .expect("shed board lock")
+            .get_mut(&self.spec.name)
+        {
+            slot.running = None;
+            slot.leaf_end = Some(leaf_end);
+            // A request for the pid that just died is stale: that death is judged as a death.
+            if let Some(stale) = slot.request.take() {
+                say(&format!(
+                    "ark: dropped the shed asked of {} (pid {}): it died before taking it, and its \
+                     death is judged as a death",
+                    self.spec.name, stale.pid
+                ));
+            }
+        }
         // The passport says what is true NOW, and what is true now is that nothing is
         // running under this name — on every death path, including a deliberate stop, which
         // writes no witness at all.
-        self.update_passport(|entry| {
+        let mark_dead = |entry: &mut ProcessPassport| {
             entry.pid = None;
             entry.ready = false;
-        })?;
+            if shed_now.is_some() {
+                entry.shed = shed_now;
+            }
+        };
+        // BD6: the death of a child under a stop ark decided (a withdrawal or a shed) is
+        // witnessed even when this write fails: the held passport keeps the fact, the failure is
+        // said, and the next write carries it. Any other death keeps the write-ahead rule.
+        if self.stop_is_decided() {
+            self.update_passport_or_say(mark_dead);
+        } else {
+            self.update_passport(mark_dead)?;
+        }
         self.pending_death = Some(PendingDeath {
             pid,
             class,
@@ -783,8 +1147,19 @@ impl Worker {
             died_at_epoch_ms: self.now_ms(),
             stdout_tail,
             stderr_tail,
+            breach: settled.breach,
         });
         Ok(Some(Event::Died { class }))
+    }
+
+    /// A restart (a spawn that follows a witnessed death, whose incident is still open) the
+    /// raised stop flag cancels. A first start is not a restart and is left to the machine.
+    fn restart_cancelled_by_stop(&self) -> bool {
+        self.shutdown.load(Ordering::SeqCst)
+            && self
+                .incident
+                .as_ref()
+                .is_some_and(|incident| incident.is_open())
     }
 
     /// The stop request a raised shutdown flag becomes, carrying the child's own signal.
@@ -831,6 +1206,27 @@ impl Worker {
         match action {
             Action::RecordIntent(action) => self.record_intent(action)?,
             Action::Spawn => {
+                // Once the ark's stop has been asked, a child that died is not started again.
+                // The restart was decided (and its intent written) before the stop, or the stop
+                // arrived during its backoff; either way the new child would only be stopped at
+                // once, and the stop would wait out its whole grace. The death stays witnessed;
+                // the incident it opened closes as stopped, as a stop's does.
+                if self.restart_cancelled_by_stop() {
+                    // AT: the restart this cancels never ran, so the incident it closes does not
+                    // list it. Its intent was written ahead and stays in the intent log as the
+                    // decision it was.
+                    if let (Some(incident), Some(intent)) =
+                        (self.incident.as_mut(), self.last_intent.as_ref())
+                    {
+                        if matches!(intent.action, IntentAction::Restart { .. }) {
+                            incident.restarts.pop();
+                        }
+                    }
+                    self.state = ChildState::Idle;
+                    self.notify_state();
+                    self.close_incident(IncidentCloseKind::Stopped)?;
+                    return Ok(Flow::Exit);
+                }
                 // A refusal propagates: a child that never started is a supervision failure,
                 // not a death (see `spawn`).
                 let pid = self.spawn()?;
@@ -876,7 +1272,28 @@ impl Worker {
             action: action.clone(),
             reason: self.reason_for(&action),
         };
-        self.sink.lock().expect("sink lock").intent(&intent)?;
+        let written = self.sink.lock().expect("sink lock").intent(&intent);
+        if let Err(error) = written {
+            if !self.stop_is_decided() {
+                // An ordinary stop, a restart or a first start: the write-ahead rule holds and
+                // the run fails before the action (unchanged).
+                return Err(error.into());
+            }
+            // BD5: a withdrawal or a shed was decided by ark itself; its signal is sent whether
+            // or not the intent was written, and the intent is written at the next state change
+            // if it can be. One line per failure; later failures while one is pending are not
+            // repeated.
+            if self.unwritten_intents.is_empty() {
+                say(&format!(
+                    "ark: {}'s stop intent could not be written ({error}); the signal is sent \
+                     anyway, and the intent is written at the next state change if it can be",
+                    self.spec.name
+                ));
+            }
+            self.unwritten_intents.push(intent.clone());
+            self.last_intent = Some(intent);
+            return Ok(());
+        }
 
         // A restart is an output of the incident it recovers from: the atom appended to the
         // flow sidecar is the same one named here, so the projection and the log agree.
@@ -892,15 +1309,56 @@ impl Worker {
         Ok(())
     }
 
+    /// Whether the child is being stopped by ark's own decision (a withdrawal or a shed), whose
+    /// stop is carried out even when its intent cannot be written (BD5).
+    fn stop_is_decided(&self) -> bool {
+        matches!(
+            self.state,
+            ChildState::Withdrawing { .. } | ChildState::Shedding { .. }
+        )
+    }
+
+    /// BD5: writes the intents a decided stop could not write, in order, stopping at the first
+    /// that still fails (said once, when it first failed).
+    fn write_unwritten_intents(&mut self) {
+        if self.unwritten_intents.is_empty() {
+            return;
+        }
+        let mut sink = self.sink.lock().expect("sink lock");
+        let mut written = 0;
+        for intent in &self.unwritten_intents {
+            if sink.intent(intent).is_err() {
+                break;
+            }
+            written += 1;
+        }
+        drop(sink);
+        self.unwritten_intents.drain(..written);
+        if written > 0 && self.unwritten_intents.is_empty() {
+            say(&format!(
+                "ark: {}'s stop intent is now written ({written} late)",
+                self.spec.name
+            ));
+        }
+    }
+
     fn reason_for(&self, action: &IntentAction) -> String {
         match action {
             IntentAction::Spawn => format!("first start of {} in this incarnation", self.spec.name),
             IntentAction::Restart { attempt, after_s } => {
                 format!("restart attempt {attempt} after {after_s}s of backoff")
             }
-            IntentAction::Stop { signal, grace_ms } => {
-                format!("shutdown requested: signal {signal}, then {grace_ms}ms of grace")
-            }
+            IntentAction::Stop { signal, grace_ms } => match &self.withdraw_reason {
+                Some(reason) => format!("{reason}: signal {signal}, then {grace_ms}ms of grace"),
+                // The shed itself is recorded in the passport's and the witness's `shed` record,
+                // never in this text.
+                None if self.shed_record.is_some() => {
+                    format!(
+                        "stopped by the pressure step: signal {signal}, then {grace_ms}ms of grace"
+                    )
+                }
+                None => format!("shutdown requested: signal {signal}, then {grace_ms}ms of grace"),
+            },
             IntentAction::Kill => {
                 if self.grace_expired {
                     "grace period expired".to_string()
@@ -926,13 +1384,65 @@ impl Worker {
     /// policy that can give up on a child whose artifact has gone missing) needs `ExitClass` to
     /// grow a never-started `SpawnFailed { errno }` variant, which is S1 work.
     fn spawn(&mut self) -> Result<u32, SupervisorError> {
-        let started = self
-            .driver
-            .start(&self.spec, &self.berth)
-            .map_err(|source| SupervisorError::Driver {
-                process: self.spec.name.clone(),
-                source,
-            })?;
+        let started = match self.driver.start(&self.spec, &self.berth) {
+            Ok(started) => started,
+            Err(DriverError::TierRefused(enforcement)) => return self.refuse(enforcement),
+            Err(source) => {
+                return Err(SupervisorError::Driver {
+                    process: self.spec.name.clone(),
+                    source,
+                })
+            }
+        };
+        // The one choke point for a requirement: every driver checks it before it launches, and
+        // the supervisor re-checks what the driver says it achieved. A driver that started a
+        // child below its requirement has made a refused start: the child is killed through the
+        // driver, reaped, and the refusal witnessed like any other.
+        let required = self
+            .spec
+            .quota
+            .as_ref()
+            .and_then(|quota| quota.require_tier.as_ref());
+        if required.is_some() {
+            let achieved = started.enforcement.clone().unwrap_or_else(|| {
+                ark_core::enforce::unbounded(
+                    &ark_core::enforce::child_bound(None, self.spec.quota.as_ref()),
+                    ark_core::enforce::NotApplied::NoBoundingDriver,
+                )
+            });
+            if let Err(DriverError::TierRefused(mut enforcement)) =
+                crate::driver::require_tier(required, achieved)
+            {
+                // The driver started a child below its requirement: it ran, so it is killed
+                // (through the driver, and by pid as a backstop), reaped within a bound, and the
+                // refusal says it ran. A child that cannot be reaped in the bound is reported,
+                // never waited on.
+                let pid = started.pid;
+                drop(started);
+                let _ = self.driver.signal(pid, libc::SIGKILL);
+                // SAFETY: plain integers; `pid` is this supervisor's own child, not yet reaped.
+                unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+                match crate::reaper::reap_within(pid, REFUSED_START_REAP) {
+                    Some(class) => {
+                        self.driver.settle(pid, class);
+                    }
+                    None => eprintln!(
+                        "ark: {} (pid {pid}) was started below its required tier and killed, but was not reaped within {} s",
+                        self.spec.name,
+                        REFUSED_START_REAP.as_secs()
+                    ),
+                }
+                enforcement.started_then_killed = true;
+                return self.refuse(enforcement);
+            }
+        }
+        if let Some(enforcement) = &started.enforcement {
+            eprintln!(
+                "ark: {} started at {}",
+                self.spec.name,
+                enforcement.summary()
+            );
+        }
 
         let needles: Vec<String> = self
             .spec
@@ -968,6 +1478,17 @@ impl Worker {
             started_at_epoch_ms: started.started_at_epoch_ms,
         };
         let pid = running.pid;
+        self.board.lock().expect("shed board lock").insert(
+            self.spec.name.clone(),
+            ShedSlot {
+                running: Some(ShedCandidate {
+                    name: self.spec.name.clone(),
+                    pid,
+                    started_at_epoch_ms: running.started_at_epoch_ms,
+                }),
+                ..ShedSlot::default()
+            },
+        );
         self.running = Some(running);
 
         self.update_passport(|entry| {
@@ -976,6 +1497,13 @@ impl Worker {
             entry.ready = false;
             entry.artifact_sha256 = started.artifact_sha256.clone();
             entry.artifact_path = started.artifact_path.display().to_string();
+            // Computed from what happened at this start, never from what was asked.
+            entry.effective_tier = started
+                .enforcement
+                .as_ref()
+                .map(|enforcement| enforcement.tier.clone())
+                .unwrap_or_default();
+            entry.enforcement = started.enforcement.clone();
         })?;
         Ok(pid)
     }
@@ -1053,6 +1581,10 @@ impl Worker {
             // absent promise is recorded as absent rather than as a zero.
             bounded_by: None,
             pain: None,
+            breach: death.breach.clone(),
+            // Set only for a death the pressure step asked for: a shed child is never started
+            // again in this incarnation, so no later death can carry it.
+            shed: self.shed_record,
         }
     }
 
@@ -1131,11 +1663,9 @@ impl Worker {
 
     /// Waits out a backoff, waking early when a shutdown is requested.
     ///
-    /// Waking early does NOT cancel the spawn that follows. `step` emits `SleepThen` and
-    /// `Spawn` as one batch, so a shutdown raised during a backoff spawns the child once and
-    /// then stops it on the next poll — one short-lived child, correctly witnessed, rather than
-    /// a loop that silently drops an action the pure machine already decided. Cancelling a
-    /// batch mid-flight requires the machine to learn a cancellation event, which is S1 work.
+    /// `step` emits `SleepThen` and `Spawn` as one batch; waking early hands over to that
+    /// `Spawn`, which a raised stop flag cancels (`restart_cancelled_by_stop`), so a shutdown
+    /// raised during a backoff, or after the verdict and before it, starts no new child.
     fn sleep_then(&self, seconds: u64) {
         let deadline = deadline_after(Duration::from_secs(seconds));
         while Instant::now() < deadline {
@@ -1194,6 +1724,24 @@ impl Worker {
         })
     }
 
+    /// A refused start. Never weaker in silence: the refusal, its achieved tier and why, reach
+    /// the passport on disk and the operator's terminal before the run fails.
+    fn refuse(
+        &self,
+        enforcement: Box<ark_core::enforce::Enforcement>,
+    ) -> Result<u32, SupervisorError> {
+        eprintln!("ark: {} {}", self.spec.name, enforcement.summary());
+        let record = (*enforcement).clone();
+        self.update_passport(|entry| {
+            entry.effective_tier = record.tier.clone();
+            entry.enforcement = Some(record.clone());
+        })?;
+        Err(SupervisorError::Driver {
+            process: self.spec.name.clone(),
+            source: DriverError::TierRefused(enforcement),
+        })
+    }
+
     fn update_passport(
         &self,
         mutate: impl FnOnce(&mut ProcessPassport),
@@ -1212,6 +1760,19 @@ impl Worker {
         write_passport(&self.sink, &self.passport)?;
         self.notify_state();
         Ok(())
+    }
+
+    /// [`Self::update_passport`] for a fact that must never be lost to a write: the mutation
+    /// always lands in the held passport, and a write that fails is reported and left for the
+    /// next write to carry.
+    fn update_passport_or_say(&self, mutate: impl FnOnce(&mut ProcessPassport)) {
+        if let Err(error) = self.update_passport(mutate) {
+            say(&format!(
+                "ark: {}'s passport could not be written ({error}); the fact is kept and the \
+                 next passport write carries it",
+                self.spec.name
+            ));
+        }
     }
 
     fn set_last_verdict(&self, verdict: RestartVerdict) -> Result<(), SupervisorError> {
@@ -1233,11 +1794,15 @@ impl Worker {
             ChildState::Booting { pid, .. }
             | ChildState::Live { pid }
             | ChildState::ReadinessFailed { pid, .. }
-            | ChildState::Dying { pid, .. } => Some(pid),
+            | ChildState::Dying { pid, .. }
+            | ChildState::Withdrawing { pid, .. }
+            | ChildState::Shedding { pid, .. } => Some(pid),
             ChildState::Idle
             | ChildState::Spawning { .. }
             | ChildState::Dead
-            | ChildState::GaveUp => None,
+            | ChildState::GaveUp
+            | ChildState::Withdrawn
+            | ChildState::Shed => None,
         };
         observer.on_state(
             &self.spec.name,
@@ -1252,6 +1817,245 @@ impl Worker {
     }
 }
 
+/// The pressure step's thread name.
+const PRESSURE_THREAD: &str = "ark-pressure";
+
+/// The one place that reads memory pressure and plans sheds ([`Supervisor::start_pressure_step`]).
+/// Post at most one request per tick. Each request consumes both readings.
+struct PressureStep {
+    envelope: ark_core::manifest::RuntimeEnvelope,
+    bands: ShedBands,
+    graces: BTreeMap<String, u64>,
+    board: ShedBoard,
+    driver: Arc<dyn Driver>,
+    clock: SharedClock,
+    shutdown: Arc<AtomicBool>,
+    finished: Arc<AtomicBool>,
+}
+
+/// What the pressure step has already said, so it says each thing once: one line per band change,
+/// one on each change into unknown pressure (with its reason) and one on each return to a known reading.
+#[derive(Default)]
+struct PressureLines {
+    /// BC3: the readings a band must hold on before a rung is shed.
+    hold: BandHold,
+    /// BC7: why pressure is unknown now, when it is; said on each change into unknown.
+    unknown: Option<PressureUnknown>,
+    band: Option<Band>,
+    incomplete: Option<bool>,
+}
+
+impl PressureStep {
+    fn stopping(&self) -> bool {
+        self.shutdown.load(Ordering::SeqCst) || self.finished.load(Ordering::SeqCst)
+    }
+
+    fn run(self) {
+        let mut lines = PressureLines::default();
+        loop {
+            let deadline = deadline_after(WATCH_TICK);
+            while Instant::now() < deadline {
+                if self.stopping() {
+                    return;
+                }
+                thread::sleep(SLEEP_TICK);
+            }
+            self.tick(&mut lines);
+        }
+    }
+
+    fn tick(&self, lines: &mut PressureLines) {
+        if self.stopping()
+            || self
+                .board
+                .lock()
+                .expect("shed board lock")
+                .values()
+                .any(|slot| slot.taken && slot.running.is_some())
+        {
+            lines.hold.reset();
+            return;
+        }
+        let reading = self.driver.memory_pressure();
+        let (band, committed_bytes, limit_bytes, holder, incomplete) =
+            match (band_of(&self.bands, &reading), reading) {
+                (
+                    Some(band),
+                    Pressure::Known {
+                        committed_bytes,
+                        limit_bytes,
+                        holder,
+                        incomplete,
+                    },
+                ) => (band, committed_bytes, limit_bytes, holder, incomplete),
+                (_, Pressure::Unknown(why)) => {
+                    lines.hold.reset();
+                    if lines.unknown != Some(why) {
+                        say(&format!(
+                            "ark: memory pressure is unknown ({why:?}); nothing is shed"
+                        ));
+                        lines.unknown = Some(why);
+                    }
+                    return;
+                }
+                (None, Pressure::Known { .. }) => return,
+            };
+        if let Some(was) = lines.unknown.take() {
+            say(&format!(
+                "ark: memory pressure is known again (was unknown: {was:?}): {committed_bytes} \
+                     of {limit_bytes} bytes committed"
+            ));
+        }
+        let visibility = if incomplete {
+            "a tighter limit may be hidden"
+        } else {
+            "complete chain"
+        };
+        if lines.band != Some(band) || lines.incomplete != Some(incomplete) {
+            lines.incomplete = Some(incomplete);
+            say(&format!(
+                    "ark: memory band {band:?}: {committed_bytes} of {limit_bytes} bytes committed, limit held by {holder:?}, {visibility}"
+                ));
+            lines.band = Some(band);
+        }
+        let Some(band) = lines.hold.observe(Some(HeldReading {
+            incomplete,
+            holder,
+            band,
+            committed_bytes,
+            limit_bytes,
+        })) else {
+            return;
+        };
+        if band.rank() < Band::High.rank() {
+            return;
+        }
+        let figures = lines
+            .hold
+            .readings()
+            .iter()
+            .map(|r| format!("{} of {}", r.committed_bytes, r.limit_bytes))
+            .collect::<Vec<_>>()
+            .join(" then ");
+        // Keep planning and posting in one critical section, even across pid reuse.
+        let at_epoch_ms = self.clock.now_epoch_ms();
+        let mut board = self.board.lock().expect("shed board lock");
+        let running: Vec<ShedCandidate> = board
+            .values()
+            .filter(|slot| !slot.stopping && !slot.taken && slot.request.is_none())
+            .filter_map(|slot| slot.running.clone())
+            .collect();
+        let Some(next) = shed_plan(&self.envelope, band, &running).into_iter().next() else {
+            return;
+        };
+        let record = ShedRecord {
+            readings: Some(lines.hold.readings().try_into().expect("held pair")),
+            incomplete: Some(incomplete),
+            band,
+            rung: next.rung,
+            committed_bytes,
+            limit_bytes,
+            holder,
+            at_epoch_ms,
+            leaf: None,
+        };
+        let posted = board.get_mut(&next.name).is_some_and(|slot| {
+            slot.post(ShedRequest {
+                pid: next.pid,
+                record,
+            })
+        });
+        drop(board);
+        if !posted {
+            say(&format!(
+                "ark: {} (pid {}) was already gone or stopping before the shed",
+                next.name, next.pid
+            ));
+            return;
+        }
+        say(&format!(
+                "ark: asked {} (pid {}) to shed (rung {}) at {band:?}, held on readings of {figures} bytes committed, limit held by {holder:?}, {visibility}",
+                next.name, next.pid, next.rung
+            ));
+        lines.hold.reset();
+        if !self.wait_for_death(&next.name, next.pid) {
+            self.end_tick_unseen(&next.name, next.pid);
+        }
+    }
+
+    /// BC5: whether the child was seen to stop running `pid`, with its leaf emptied (or no leaf at
+    /// all), within its grace and drain bound. The death check settles the leaf before it clears
+    /// `running`, so a cleared `running` carries how the leaf ended.
+    fn wait_for_death(&self, name: &str, pid: u32) -> bool {
+        let grace = self.graces.get(name).copied().unwrap_or(0);
+        // Taking a request, observing grace expiry and kill, draining pipes,
+        // reaping orphan helpers and finally removing the leaf each have a bound.
+        let deadline = deadline_after(
+            Duration::from_millis(grace)
+                + LIVE_POLL.max(BOOT_POLL + TCP_CONNECT_TIMEOUT)
+                + DYING_POLL * 2
+                + PIPE_DRAIN_GRACE
+                + crate::driver::LEAF_DRAIN * 2
+                + SLEEP_TICK,
+        );
+        while Instant::now() < deadline && !self.stopping() {
+            {
+                let board = self.board.lock().expect("shed board lock");
+                let Some(slot) = board.get(name) else {
+                    return false;
+                };
+                if slot.running.as_ref().map(|running| running.pid) != Some(pid) {
+                    return matches!(slot.leaf_end, Some(LeafEnd::NoLeaf | LeafEnd::Emptied));
+                }
+            }
+            thread::sleep(SLEEP_TICK);
+        }
+        false
+    }
+
+    /// BC5: the death (or the empty leaf) was not seen in time. A request the child never took
+    /// is withdrawn, so no request outlives the tick that posted it; one line says which.
+    fn end_tick_unseen(&self, name: &str, pid: u32) {
+        let withdrawn = {
+            let mut board = self.board.lock().expect("shed board lock");
+            board.get_mut(name).is_some_and(|slot| {
+                let posted = slot
+                    .request
+                    .as_ref()
+                    .is_some_and(|request| request.pid == pid);
+                if posted {
+                    slot.request = None;
+                }
+                posted
+            })
+        };
+        if self.stopping() {
+            return;
+        }
+        if withdrawn {
+            say(&format!(
+                "ark: withdrew the shed asked of {name} (pid {pid}): its thread did not take it \
+                 within its grace and drain bound; nothing more is shed this tick"
+            ));
+        } else {
+            say(&format!(
+                "ark: {name} (pid {pid}) was not seen to die with its leaf empty within its grace \
+                 and drain bound; nothing more is shed this tick"
+            ));
+        }
+    }
+}
+
+/// BC4: the record's word for how a shed child's leaf ended.
+fn shed_leaf(end: LeafEnd) -> ShedLeaf {
+    match end {
+        LeafEnd::NoLeaf => ShedLeaf::Absent,
+        LeafEnd::Emptied => ShedLeaf::Emptied,
+        LeafEnd::Left => ShedLeaf::Left,
+        LeafEnd::Gone => ShedLeaf::Gone,
+    }
+}
+
 fn child_state_name(state: &ChildState) -> &'static str {
     match state {
         ChildState::Idle => "idle",
@@ -1262,6 +2066,10 @@ fn child_state_name(state: &ChildState) -> &'static str {
         ChildState::ReadinessFailed { .. } => "readiness_failed",
         ChildState::Dead => "dead",
         ChildState::GaveUp => "give_up",
+        ChildState::Withdrawing { .. } => "withdrawing",
+        ChildState::Withdrawn => "withdrawn",
+        ChildState::Shedding { .. } => "shedding",
+        ChildState::Shed => "shed",
     }
 }
 
@@ -1297,6 +2105,35 @@ fn merge_samples(live: ProcessSample, accounted: ProcessSample) -> ProcessSample
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_departed_or_replaced_child_cannot_take_a_stale_request() {
+        let record = ShedRecord {
+            readings: None,
+            incomplete: None,
+            band: Band::Hard,
+            rung: 0,
+            committed_bytes: 9,
+            limit_bytes: 10,
+            holder: ark_core::shed::LimitHolder::Machine,
+            at_epoch_ms: 1,
+            leaf: None,
+        };
+        let request = ShedRequest { pid: 12, record };
+        let mut slot = ShedSlot::default();
+        assert!(!slot.post(request));
+        slot.running = Some(ShedCandidate {
+            name: "child".into(),
+            pid: 13,
+            started_at_epoch_ms: 0,
+        });
+        assert!(!slot.post(request));
+        slot.stopping = true;
+        assert!(!slot.post(ShedRequest { pid: 13, record }));
+        assert!(slot.request.is_none());
+        slot.stopping = false;
+        assert!(slot.post(ShedRequest { pid: 13, record }));
+    }
 
     #[test]
     fn merged_samples_prefer_the_kernels_accounting_and_never_invent_a_zero() {

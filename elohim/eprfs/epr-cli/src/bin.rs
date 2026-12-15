@@ -54,12 +54,18 @@ impl LocalBuildRole {
 /// reader. Missing, malformed, unsupported and expired records preserve the historical build
 /// fallback and are surfaced by [`LocalBuildRole::warn_if_unknown`].
 pub(crate) fn local_build_role() -> LocalBuildRole {
-    let path = match elohim_device_runtime::layout::resolve()
+    match elohim_device_runtime::layout::resolve()
         .and_then(|layout| layout.config_dir().map(Path::to_owned))
     {
-        Ok(config_dir) => crate::device::build_role_path(&config_dir),
-        Err(error) => return LocalBuildRole::Unknown(format!("unreadable: {error}")),
-    };
+        Ok(config_dir) => build_role_in(&config_dir),
+        Err(error) => LocalBuildRole::Unknown(format!("unreadable: {error}")),
+    }
+}
+
+/// The role read from `build-role.json` in `config_dir`, and nothing else there: the device's
+/// offer (`device-offer.json`) never changes whether this device builds.
+fn build_role_in(config_dir: &Path) -> LocalBuildRole {
+    let path = crate::device::build_role_path(config_dir);
     match std::fs::read(&path) {
         Ok(bytes) => build_role_from_bytes(&bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -244,8 +250,8 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
             break;
         }
         match arg.as_str() {
-            "--repair"|"--json"|"--revert"|"--rebase-lineage"|"--current"|"--pin"|"--provisional"=>{ flags.insert(arg.as_str()); },
-            "--tool"|"--registry"|"--store"|"--repo"|"--source-commit"|"--gate-run"|"--tree-clean"|"--commit"|"--expect"|"--expect-head"|"--reason"|"--invoked"|"--cid"|"--release"|"--closure"|"--launcher"|"--destination"|"--derivation-keys"|"--health-repo"|"--restart-after"|"--wait-pid"|"--wait-start"|"--wait-seconds"=>{ options.insert(arg.as_str(),iter.next().ok_or_else(|| argument(format!("{arg} needs a value")))?.as_str()); },
+            "--repair"|"--json"|"--revert"|"--rebase-lineage"|"--current"|"--pin"|"--provisional"|"--carried"=>{ flags.insert(arg.as_str()); },
+            "--tool"|"--registry"|"--store"|"--repo"|"--source-commit"|"--gate-run"|"--tree-clean"|"--commit"|"--expect"|"--expect-head"|"--reason"|"--invoked"|"--cid"|"--release"|"--closure"|"--launcher"|"--destination"|"--derivation-keys"|"--health-repo"|"--restart-after"|"--wait-pid"|"--wait-start"|"--asker-pid"|"--asker-start"|"--wait-seconds"|"--trigger"=>{ options.insert(arg.as_str(),iter.next().ok_or_else(|| argument(format!("{arg} needs a value")))?.as_str()); },
             "--help"|"-h"=>return Ok("epr bin <ingest|annotate|land|pin|resolve|status|gc|bootstrap|follow|shadows|source-state|launch|install-launcher|migrate> --tool <name> [--registry PATH] [--store PATH] [--json]; annotate requires --release <cid> --derivation-keys <json> --expect-head <commit> --repo <repo>; land requires --expect <cid|none> [--revert | --rebase-lineage --reason <text>]; follow takes [--health-repo <main checkout of --repo>] [--restart-after <pid>]".into()),
             _ if arg.starts_with('-')=>return Err(argument(format!("unknown flag {arg}"))),
             _=>positional.push(arg.as_str()),
@@ -255,11 +261,21 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
         .first()
         .ok_or_else(|| argument("missing bin verb"))?;
     if verb == "restart-after" {
-        return restart_after(&options);
+        return restart_after(&options, flags.contains("--carried"));
     }
-    if let Some(flag) = ["--wait-pid", "--wait-start", "--wait-seconds"]
-        .into_iter()
-        .find(|flag| options.contains_key(flag))
+    if flags.contains("--carried") {
+        return Err(argument("--carried is only valid with bin restart-after"));
+    }
+    if let Some(flag) = [
+        "--wait-pid",
+        "--wait-start",
+        "--asker-pid",
+        "--asker-start",
+        "--wait-seconds",
+        "--trigger",
+    ]
+    .into_iter()
+    .find(|flag| options.contains_key(flag))
     {
         return Err(argument(format!(
             "{flag} is only valid with bin restart-after"
@@ -662,8 +678,15 @@ fn restart_after_landing(
         return None;
     }
     use crate::device::supervise::{after_landed, AfterLanding};
-    match after_landed(repo, trigger, tool, after.as_deref()) {
-        AfterLanding::Untouched => None,
+    match after_landed(
+        repo,
+        trigger,
+        tool,
+        after.as_deref(),
+        None,
+        crate::device::supervise::Caller::InLine,
+    ) {
+        AfterLanding::Untouched(_) => None,
         AfterLanding::Reported(report) => Some(report.json()),
     }
 }
@@ -683,16 +706,16 @@ fn deferred_restart(
     }
     use crate::device::supervise::{defer_after_landed, AfterLanding};
     match defer_after_landed(repo, "follow", tool, after.as_deref(), parent) {
-        AfterLanding::Untouched => None,
+        AfterLanding::Untouched(_) => None,
         AfterLanding::Reported(report) => Some(report.json()),
     }
 }
 
 /// `epr bin restart-after --tool T --repo R --wait-pid P --wait-start TICKS [--cid C]
-/// [--wait-seconds S]`: the worker a deferred follow restart starts ([`deferred_restart`]); not
+/// [--wait-seconds S] [--expect-head H]`: the worker a deferred follow restart starts ([`deferred_restart`]); not
 /// a command for a person. `--wait-seconds` bounds the wait for P (default
 /// [`crate::device::supervise::DEFERRED_WAIT`]); the follow never passes it.
-fn restart_after(options: &BTreeMap<&str, &str>) -> Result<String, Refusal> {
+fn restart_after(options: &BTreeMap<&str, &str>, carried: bool) -> Result<String, Refusal> {
     let need = |flag: &str| {
         options
             .get(flag)
@@ -710,17 +733,26 @@ fn restart_after(options: &BTreeMap<&str, &str>) -> Result<String, Refusal> {
         Some(_) => std::time::Duration::from_secs(number("--wait-seconds")?),
         None => crate::device::supervise::DEFERRED_WAIT,
     };
-    use crate::device::supervise::{after_parent_exit, AfterLanding};
+    use crate::device::supervise::{after_parent_exit, unit_asker, AfterLanding};
+    let expect = options.get("--expect-head").copied();
+    // AK: a carried unit (a landing's, given the head its asker judged, or `--carried`) is named
+    // after its asker, read from these arguments as its asker wrote them.
+    let asker = if carried || expect.is_some() {
+        Some(unit_asker(|flag| options.get(flag).copied()).map_err(argument)?)
+    } else {
+        None
+    };
     let value = match after_parent_exit(
         Path::new(need("--repo")?),
-        "follow",
+        options.get("--trigger").copied().unwrap_or("follow"),
         need("--tool")?,
         options.get("--cid").copied(),
-        parent,
-        number("--wait-start")?,
+        (parent, number("--wait-start")?),
         wait,
+        expect,
+        asker,
     ) {
-        AfterLanding::Untouched => Value::Null,
+        AfterLanding::Untouched(_) => Value::Null,
         AfterLanding::Reported(report) => report.json(),
     };
     Ok(value.to_string())
@@ -1738,6 +1770,44 @@ mod tests {
                 "{}",
                 String::from_utf8_lossy(unreadable)
             );
+        }
+    }
+
+    /// Whatever `device-offer.json` holds (nothing, garbage, a future version, a valid offer), the
+    /// role `bin follow` reads is exactly the role it reads without that file.
+    #[test]
+    fn the_offer_file_never_changes_whether_this_device_builds() {
+        let roles: [Option<&[u8]>; 6] = [
+            None,
+            Some(br#"{"version":1,"role":"builder","until":"2999-01-01T00:00:00Z"}"#),
+            Some(br#"{"version":1,"role":"carrier"}"#),
+            Some(br#"{"version":1,"role":"neither"}"#),
+            Some(br#"{"version":2,"role":"neither"}"#),
+            Some(b"not json"),
+        ];
+        let offers: [&[u8]; 5] = [
+            b"garbage",
+            br#"{"version":2,"sharePerMille":500}"#,
+            br#"{"version":1,"sharePerMille":500,"availability":"always-on"}"#,
+            br#"{"version":1,"sharePerMille":5000}"#,
+            b"",
+        ];
+        for role in roles {
+            let dir = tempfile::tempdir().unwrap();
+            if let Some(bytes) = role {
+                std::fs::write(crate::device::build_role_path(dir.path()), bytes).unwrap();
+            }
+            let without = build_role_in(dir.path());
+            for offer in offers {
+                std::fs::write(dir.path().join("device-offer.json"), offer).unwrap();
+                assert_eq!(
+                    build_role_in(dir.path()),
+                    without,
+                    "role {:?} with offer {:?}",
+                    role.map(String::from_utf8_lossy),
+                    String::from_utf8_lossy(offer)
+                );
+            }
         }
     }
 

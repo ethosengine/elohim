@@ -12,12 +12,12 @@ pub const PASSPORT_KIND: &str = "runtime-passport";
 /// KEPT rather than projected onto [`elohim_epr_rea::model::LimitSource`]: that says where a
 /// limit's NUMBER came from (declared at this scope, or folded from the parts), while this says
 /// who is actually ENFORCING it — orthogonal questions that would silently merge if shared.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectiveTier {
     /// Limits enforced directly by the host.
     Enforced,
-    /// Limits bounded by an explicit grant.
+    /// Limits bounded by rlimit plus nice, with no cgroup (spec §4).
     Bounded,
     /// Enforcement delegated to another runtime.
     Delegated,
@@ -26,6 +26,10 @@ pub enum EffectiveTier {
     /// No effective limit tier is available in S0.
     #[default]
     None,
+    /// A tier this build does not know (a newer writer's): read as the lowest, never as an
+    /// unreadable passport.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Current runtime facts about one declared process.
@@ -48,6 +52,16 @@ pub struct ProcessPassport {
     pub effective_tier: EffectiveTier,
     /// Deaths currently retained in the policy window.
     pub deaths_in_window: u32,
+    /// What the bounding driver achieved for this child: per resource how it holds, and why no
+    /// leaf when there is none. Kinds, enforcers and tiers only, never a path. Absent when no
+    /// bound was declared or no bounding driver ran, so every historical passport keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enforcement: Option<crate::enforce::Enforcement>,
+    /// Set when this child was shed under memory pressure in this incarnation; it is not started
+    /// again until the ark restarts. Kinds and figures only. Absent otherwise, so every
+    /// historical passport keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shed: Option<crate::shed::ShedRecord>,
 }
 
 /// Observed follow mode and the release this runtime actually applied.
@@ -109,6 +123,26 @@ pub struct Passport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The achieved side keeps its tolerance: a tier a newer writer recorded reads as Unknown,
+    /// never as an unreadable passport.
+    #[test]
+    fn a_passport_with_a_tier_this_build_does_not_know_still_reads() {
+        let tier: EffectiveTier = serde_json::from_str(r#""sealed""#).unwrap();
+        assert_eq!(tier, EffectiveTier::Unknown);
+        let process: ProcessPassport = serde_json::from_value(serde_json::json!({
+            "name": "child",
+            "artifact_sha256": "0".repeat(64),
+            "artifact_path": "/bin/true",
+            "pid": null,
+            "started_at_epoch_ms": null,
+            "ready": false,
+            "effective_tier": "sealed",
+            "deaths_in_window": 0
+        }))
+        .unwrap();
+        assert_eq!(process.effective_tier, EffectiveTier::Unknown);
+    }
 
     #[test]
     fn passport_json_kind_is_runtime_passport() {

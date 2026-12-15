@@ -80,14 +80,26 @@ impl fmt::Display for Check {
 
 /// Read this device's arrival conditions; never enroll, install, build or write during a status
 /// read.
+///
+/// What it returns is path-free: the limit chain on the capacity check is its summary form, with
+/// no cgroup path, because `Check` is `Serialize` and a caller may publish it as it is.
 pub fn status() -> Vec<Check> {
     let here = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    status_at(&git::checkout(&here).unwrap_or(here), false)
+    status_at(
+        &git::checkout(&here).unwrap_or(here),
+        false,
+        super::capacity::LimitsDetail::Summary,
+    )
 }
 
 /// The arrival conditions at `root`. `remember` (only `epr device arrive`) also records this
-/// host's sysroot observation, so a later read can say when it changed.
-pub(crate) fn status_at(root: &Path, remember: bool) -> Vec<Check> {
+/// host's sysroot observation, so a later read can say when it changed. `detail` attaches the
+/// limit chain's per-level source paths; only `--limits` asks for them.
+pub(crate) fn status_at(
+    root: &Path,
+    remember: bool,
+    detail: super::capacity::LimitsDetail,
+) -> Vec<Check> {
     let identity = session::resolve();
     let registry = Registry::discover();
     let env = |key: &str| std::env::var(key).ok();
@@ -134,7 +146,22 @@ pub(crate) fn status_at(root: &Path, remember: bool) -> Vec<Check> {
         });
     let published = published_refs(registry.as_ref().ok());
     let toolchain = toolchain_fact(root, &env);
-    let capacity = super::capacity::observe_bounded(device_layout.as_ref().ok(), &toolchain);
+    let capacity =
+        super::capacity::observe_bounded(device_layout.as_ref().ok(), &toolchain, detail);
+    // An unreadable offer is read as nothing offered; it is said here with its cure, and it never
+    // changes whether this device builds.
+    let offer_check = capacity.offer_error.clone().map(|error| {
+        Check::new(
+            "device offer",
+            State::Degraded,
+            format!("{error}; read as nothing offered to carried work"),
+            Some(
+                "epr device offer --share <0-1000|undeclared> --availability \
+                 <always-on|sometimes-on|undeclared>"
+                    .into(),
+            ),
+        )
+    });
     let mut checks = vec![
         binary("epr"),
         binary("brit"),
@@ -181,6 +208,13 @@ pub(crate) fn status_at(root: &Path, remember: bool) -> Vec<Check> {
             std::env::var_os(name)
         })),
     ];
+    if let Some(check) = offer_check {
+        let at = checks
+            .iter()
+            .position(|c| c.name == "device capacity")
+            .map_or(checks.len(), |at| at + 1);
+        checks.insert(at, check);
+    }
     // Each admitted sibling that has acknowledged none (or too little) of this device's records,
     // beside the exchange line (arrival backlog row 77, delta 2). Degraded, never refused; the
     // first `sibling exchange` line stays the one the next step reads, so an otherwise arrived
@@ -2292,6 +2326,7 @@ pub(crate) fn repository_check(root: &Path) -> Check {
 pub(super) fn run(args: &[String], arrive: bool) -> Result<ExitCode, crate::error::Error> {
     let mut root = None;
     let mut json = false;
+    let mut limits = false;
     let mut strict = false;
     let mut worker = false;
     let mut would = None;
@@ -2305,6 +2340,7 @@ pub(super) fn run(args: &[String], arrive: bool) -> Result<ExitCode, crate::erro
                 })?))
             }
             "--json" => json = true,
+            "--limits" => limits = true,
             "--would" if !arrive => {
                 would = Some(iter.next().ok_or_else(|| {
                     crate::error::Error::InvalidArguments("--would needs a commit".into())
@@ -2352,7 +2388,14 @@ pub(super) fn run(args: &[String], arrive: bool) -> Result<ExitCode, crate::erro
             return Ok(ExitCode::SUCCESS);
         }
     }
-    let checks = status_at(&root, arrive);
+    // Default output is pasted into notes that leave the device: the chain's paths are attached
+    // only when `--limits` asks.
+    let detail = if limits {
+        super::capacity::LimitsDetail::WithPaths
+    } else {
+        super::capacity::LimitsDetail::Summary
+    };
+    let checks = status_at(&root, arrive, detail);
     let would_lines = would.map(|commit| {
         let capacity = checks.iter().find_map(|check| check.capacity.as_ref());
         super::capacity::would_run(
@@ -2367,6 +2410,12 @@ pub(super) fn run(args: &[String], arrive: bool) -> Result<ExitCode, crate::erro
     } else {
         for check in &checks {
             println!("{check}");
+            // Under the capacity line: one summary line, or the whole chain under `--limits`.
+            if let Some(limits) = check.capacity.as_ref().and_then(|c| c.limits.as_ref()) {
+                for line in limits.lines() {
+                    println!("{line}");
+                }
+            }
         }
         for line in would_lines.into_iter().flatten() {
             println!("{line}");

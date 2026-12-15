@@ -309,6 +309,8 @@ mod tests {
                     ready: false,
                     effective_tier: EffectiveTier::None,
                     deaths_in_window: 1,
+                    enforcement: None,
+                    shed: None,
                 }],
                 last_verdict: Some(RestartVerdict::Stop),
                 updated_at_epoch_ms: died_at_epoch_ms,
@@ -317,6 +319,8 @@ mod tests {
             refusal: None,
             bounded_by: None,
             pain: None,
+            breach: None,
+            shed: None,
         }
     }
 

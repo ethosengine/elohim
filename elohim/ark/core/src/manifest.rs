@@ -4,19 +4,41 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-/// Current runtime-manifest schema version.
+/// Current runtime-manifest schema version: the one every manifest is emitted at unless its
+/// content needs a later one ([`RuntimeManifest::required_schema`]).
 pub const MANIFEST_SCHEMA: u32 = 1;
+
+/// The schema a manifest needs once any child carries `require_tier`. An ark that predates the
+/// field refuses any schema but 1, so it refuses such a manifest rather than ignoring the
+/// requirement and starting the child below it. A manifest without the field stays schema 1,
+/// with its bytes and CID unchanged.
+pub const MANIFEST_SCHEMA_REQUIRE_TIER: u32 = 2;
 
 /// Schema key used when a runtime manifest becomes an EPR Manifest payload.
 pub const MANIFEST_KIND: &str = "runtime-manifest";
+
+/// AQ, AV: the longest shutdown grace a child may declare, in milliseconds, so whoever waits for
+/// ark's stop (ark itself, and `epr device supervise`, whose hard bound is this plus a margin) can
+/// hold every declared grace. A manifest declaring more is refused, never clamped, by its own
+/// check ([`RuntimeManifest::check_shutdown_grace`]) where a declaration is accepted and where ark
+/// starts; reading one (every decode) never fails on it, so a head stored before the bound can
+/// still be read, stopped and declared again. Ten minutes outlasts any real shutdown and keeps a
+/// wait a person can see end.
+pub const MAX_SHUTDOWN_GRACE_MS: u64 = 600_000;
 
 /// A content-addressed declaration of the processes occupying one berth.
 ///
 /// KEPT rather than projected onto [`elohim_epr_rea::model::ProcessSpec`]: that is the VF
 /// *knowledge-level* recipe — stages and conversion edges, reusable across runs — while this
 /// declares which artifacts occupy one berth on one host. Same word, different level.
+///
+/// Every serialisation (JSON, dag-cbor, and so [`RuntimeManifest::cid`]) goes through
+/// [`EmittedManifest`], which raises `schema` to what the content requires: a manifest whose child
+/// carries `require_tier` is always emitted at schema 2, whatever its `schema` field says, so no
+/// producer can emit it at schema 1 for an older ark to read and drop the requirement silently.
+/// A manifest without the field is emitted exactly as before.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(default, rename_all = "snake_case")]
+#[serde(default, rename_all = "snake_case", into = "EmittedManifest")]
 pub struct RuntimeManifest {
     /// Manifest schema version.
     #[serde(default = "default_manifest_schema")]
@@ -45,6 +67,56 @@ pub struct RuntimeManifest {
     /// Executable registry owned by this declaration.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tools: BTreeMap<String, crate::declaration::ToolSpec>,
+}
+
+/// The serialised form of a [`RuntimeManifest`]: the same fields, in the same order, with `schema`
+/// raised to [`RuntimeManifest::required_schema`]. Private: it exists only so the raise cannot be
+/// skipped.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+struct EmittedManifest {
+    schema: u32,
+    kind: String,
+    supersedes: Option<String>,
+    reach: String,
+    processes: Vec<ChildSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    envelope: Option<RuntimeEnvelope>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archetype: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    follows: Vec<crate::declaration::Follow>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    tools: BTreeMap<String, crate::declaration::ToolSpec>,
+}
+
+impl From<RuntimeManifest> for EmittedManifest {
+    fn from(manifest: RuntimeManifest) -> Self {
+        let schema = manifest.schema.max(manifest.required_schema());
+        // Exhaustive: a field added to the manifest and not here fails to compile.
+        let RuntimeManifest {
+            schema: _,
+            kind,
+            supersedes,
+            reach,
+            processes,
+            envelope,
+            archetype,
+            follows,
+            tools,
+        } = manifest;
+        Self {
+            schema,
+            kind,
+            supersedes,
+            reach,
+            processes,
+            envelope,
+            archetype,
+            follows,
+            tools,
+        }
+    }
 }
 
 impl Default for RuntimeManifest {
@@ -103,7 +175,8 @@ pub struct ChildSpec {
     /// Output retention policy.
     #[serde(default)]
     pub listen: Listen,
-    /// Provider envelope and shedding hints; declaration is not enforcement.
+    /// Provider envelope: ark enforces its bound on its own leaf and, when it names a shed order,
+    /// sheds under memory pressure (`crate::shed`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota: Option<ProcessQuota>,
 }
@@ -142,36 +215,45 @@ pub struct RuntimeEnvelope {
     pub headroom_bytes: Option<u64>,
     /// The measure: declares what memory counts; does not take a measurement.
     pub measure: Measure,
-    /// Provider's protected set: named children a future shedder must preserve.
+    /// Provider's protected set: named children the pressure step never sheds.
     pub protected: Vec<String>,
-    /// Recipient's shed order: named children, disposable first; no shedding occurs here.
+    /// Recipient's shed order: named children, disposable first. Each position is a rung the
+    /// supervisor's pressure step sheds under memory pressure (`crate::shed`); a child in
+    /// neither list is never shed.
     pub shed_order: Vec<String>,
-    /// Graded obligations: declared soft/high/hard bands, not enforcement.
+    /// Graded obligations: soft/high/hard bands that replace the default 70/80/88 for shedding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graded: Option<Bands>,
 }
 
-/// The contract's memory measure; declaration is not enforcement.
+/// The memory measure the pressure step reads against the governing limit. Ark implements
+/// [`Measure::Committed`]; a measure it does not implement is read, and nothing is shed on it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Measure {
-    /// Committed anon + kernel + shmem; reclaimable page cache is not charged.
+    /// Committed memory, ram-guard's sum: anon + kernel + shmem + unevictable from the governing
+    /// level's `memory.stat`; reclaimable page cache is not charged.
     #[default]
     Committed,
+    /// A measure a newer writer declared, which this ark does not implement.
+    #[serde(other)]
+    Unknown,
 }
 
-/// Graded obligations as integer percentages; declaration is not enforcement.
+/// Graded bands, integer percentages of the governing memory limit, read by the pressure step
+/// (`crate::shed`). A declaration gives `0 < soft < high < hard <= 100`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Bands {
-    /// Soft obligation: recipient self-throttles at this percentage.
+    /// Soft: the band is said; nothing is shed.
     pub soft_pct: u8,
-    /// High obligation: recipient cooperatively sheds at this percentage.
+    /// High: ark sheds rung 0 of the shed order. The child is signalled; nothing is asked of it.
     pub high_pct: u8,
-    /// Hard obligation: provider sheds at this percentage.
+    /// Hard: ark walks every rung of the shed order.
     pub hard_pct: u8,
 }
 
-/// Provider's resource envelope; declaration is not enforcement.
+/// Provider's resource envelope: its bound is enforced on ark's own leaf, and a non-empty shed
+/// order is enforced by shedding under memory pressure (`crate::shed`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct ResourceQuota {
     /// Provider's envelope: memory ceiling in bytes; absent means undeclared.
@@ -189,7 +271,15 @@ pub struct ResourceQuota {
 }
 
 /// Child's share of the six-field contract; declaration is not enforcement.
+///
+/// An unknown field is refused, not dropped: a misspelt `require_tier` (`requireTier`,
+/// `require-tier`) would otherwise read as a manifest with no requirement at all.
+///
+/// So a new field here requires a schema bump (as `require_tier` raised the manifest to
+/// [`MANIFEST_SCHEMA_REQUIRE_TIER`]): an older ark then refuses the manifest on its schema
+/// number, which names the cause, and never on the field.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct ProcessQuota {
     /// Provider's envelope: this child's memory ceiling in bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -203,6 +293,53 @@ pub struct ProcessQuota {
     /// Recipient's shedding contract: requested kernel victim preference.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oom_score_adj: Option<i16>,
+    /// This child's process-count ceiling. Absent on every historical manifest, so no CID moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pids_max: Option<u32>,
+    /// This child's hard CPU ceiling in thousandths of a core (`cpu.max`); a share is not a
+    /// ceiling and stays `cpu_share_millis`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_max_millis: Option<u32>,
+    /// The lowest enforcement tier this child may start at. A child whose achieved tier is below
+    /// it is not started, and the refusal is recorded (`ark_core::enforce`). Absent: the child
+    /// runs at whatever tier is achieved, and the achieved tier is recorded. Read strictly: a
+    /// tier this build does not know (and the literal `unknown`) is refused at parse, never read
+    /// as the lowest rung, which every achieved tier would meet. The passport's achieved tier
+    /// keeps its tolerance.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "required_tier"
+    )]
+    pub require_tier: Option<crate::passport::EffectiveTier>,
+}
+
+/// The strict reader of `ProcessQuota::require_tier`: only a tier this build knows is a
+/// requirement, and the error names the field.
+fn required_tier<'de, D>(
+    deserializer: D,
+) -> Result<Option<crate::passport::EffectiveTier>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use crate::passport::EffectiveTier;
+    let Some(name) = Option::<String>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    let tier = match name.as_str() {
+        "enforced" => EffectiveTier::Enforced,
+        "bounded" => EffectiveTier::Bounded,
+        "delegated" => EffectiveTier::Delegated,
+        "intrinsic" => EffectiveTier::Intrinsic,
+        "none" => EffectiveTier::None,
+        other => {
+            return Err(serde::de::Error::custom(format!(
+                "require_tier `{other}` is not a tier this build knows (enforced, bounded, \
+                 delegated, intrinsic, none)"
+            )))
+        }
+    };
+    Ok(Some(tier))
 }
 
 /// Process execution model.
@@ -510,10 +647,159 @@ impl RuntimeManifest {
         })
     }
 
+    /// The lowest schema this manifest's content may be read at: 2 when any child carries
+    /// `require_tier`, 1 otherwise.
+    pub fn required_schema(&self) -> u32 {
+        let requires = self.processes.iter().any(|process| {
+            process
+                .quota
+                .as_ref()
+                .is_some_and(|quota| quota.require_tier.is_some())
+        });
+        if requires {
+            MANIFEST_SCHEMA_REQUIRE_TIER
+        } else {
+            MANIFEST_SCHEMA
+        }
+    }
+
+    /// AV: refuses a child whose shutdown grace is above [`MAX_SHUTDOWN_GRACE_MS`], naming the
+    /// child, its value, the bound and the cure for its kind of artifact: a `bin:` child is
+    /// declared again (a run act declares the default grace); any other is lowered in the
+    /// manifest that declares it and adopted again. Ark runs it at its start, and
+    /// `epr device supervise` before anything is stopped. Never part of [`Self::validate`], so no
+    /// read of a manifest fails on it.
+    pub fn check_shutdown_grace(&self) -> Result<(), ManifestError> {
+        match self.processes.iter().find(|p| above_grace_bound(p)) {
+            Some(process) => {
+                let cure = match &process.artifact {
+                    ArtifactRef::Channel { channel_id } => channel_id.strip_prefix("bin:"),
+                    ArtifactRef::Pinned { .. } => None,
+                }
+                .map_or_else(adopt_cure, |tool| {
+                    let name = &process.name;
+                    format!(
+                        "declare it again: `epr device run {tool} --name {name} --stop`, then \
+                         `epr device run {tool} --name {name}` with its arguments, which \
+                         declares the default grace of {} ms",
+                        default_shutdown_grace_ms()
+                    )
+                });
+                Err(grace_refusal(process, &cure))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// AV: [`Self::check_shutdown_grace`] where this manifest is a declaration about to become
+    /// the head after `prior`: only a child it introduces or changes is refused, so a head that
+    /// already carries a longer grace stays re-declarable (that child carried forward unchanged,
+    /// stopped, or declared again). The cure is where the declaration came from.
+    pub fn check_declared_shutdown_grace(
+        &self,
+        prior: Option<&RuntimeManifest>,
+    ) -> Result<(), ManifestError> {
+        let changed = |process: &&ChildSpec| {
+            prior.and_then(|prior| prior.process(&process.name)) != Some(*process)
+        };
+        match self
+            .processes
+            .iter()
+            .filter(changed)
+            .find(|p| above_grace_bound(p))
+        {
+            Some(process) => Err(grace_refusal(process, &adopt_cure())),
+            None => Ok(()),
+        }
+    }
+
+    /// BC6: the envelope's declaration check, with the shutdown grace's "new or changed against
+    /// the prior" rule ([`Self::check_declared_shutdown_grace`]) and at the same places a manifest
+    /// becomes a declaration: `declaration::supersede`, and the device store's commit and
+    /// headless apply. Stored manifests still decode. Preflight and startup use this check
+    /// without a prior to diagnose and disable unusable shedding.
+    ///
+    /// Judged only when the envelope differs from `prior`'s, or a child its `shed_order` names
+    /// appears, disappears or changes execution kind. Then the bands, when declared, must satisfy
+    /// `0 < soft < high < hard <= 100` ([`crate::shed::bands_in_order`]); every `shed_order`
+    /// name must be a declared child this ark can shed, which a [`ProcessKind::Delegated`] one
+    /// is not (ark never starts it: another runtime owns it); and no name may appear in
+    /// `shed_order` twice. The refusal names the cure.
+    pub fn check_declared_envelope(
+        &self,
+        prior: Option<&RuntimeManifest>,
+    ) -> Result<(), ManifestError> {
+        if prior
+            .and_then(|head| head.envelope.as_ref())
+            .is_some_and(|e| e.measure == Measure::Unknown)
+        {
+            return Err(ManifestError::Invalid("the prior declares an unknown memory measure. Use an ark that knows that measure before superseding it".into()));
+        }
+        let Some(envelope) = &self.envelope else {
+            return Ok(());
+        };
+        let child_changed = |name: &String| {
+            prior
+                .and_then(|prior| prior.process(name))
+                .map(|child| &child.kind)
+                != self.process(name).map(|child| &child.kind)
+        };
+        let changed = prior.map(|prior| &prior.envelope) != Some(&self.envelope)
+            || envelope.shed_order.iter().any(child_changed);
+        if !changed {
+            return Ok(());
+        }
+        let refuse = |what: String| {
+            ManifestError::Invalid(format!(
+                "{what}; declare the envelope again without it in the manifest that declares it \
+                 and adopt that with `epr device apply --base <manifest.json>`"
+            ))
+        };
+        if let Some(bands) = envelope
+            .graded
+            .as_ref()
+            .filter(|bands| !crate::shed::bands_in_order(bands))
+        {
+            return Err(refuse(format!(
+                "graded bands must be 0 < soft < high < hard <= 100, got {}/{}/{}",
+                bands.soft_pct, bands.high_pct, bands.hard_pct
+            )));
+        }
+        let mut named = BTreeSet::new();
+        for name in &envelope.shed_order {
+            if !named.insert(name.as_str()) {
+                return Err(refuse(format!(
+                    "process {name} appears in shed_order more than once"
+                )));
+            }
+            match self.process(name) {
+                None => {
+                    return Err(refuse(format!(
+                        "shed_order names {name}, which is not a declared process"
+                    )))
+                }
+                Some(child) if child.kind == ProcessKind::Delegated => {
+                    return Err(refuse(format!(
+                        "shed_order names {name}, a delegated child: another runtime owns it, \
+                         ark never starts it and cannot shed it"
+                    )))
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), ManifestError> {
-        if self.schema != MANIFEST_SCHEMA {
+        if self.schema != MANIFEST_SCHEMA && self.schema != MANIFEST_SCHEMA_REQUIRE_TIER {
             return Err(ManifestError::Schema(format!(
-                "expected {MANIFEST_SCHEMA}, got {}",
+                "expected {MANIFEST_SCHEMA} or {MANIFEST_SCHEMA_REQUIRE_TIER}, got {}",
+                self.schema
+            )));
+        }
+        if self.schema < self.required_schema() {
+            return Err(ManifestError::Schema(format!(
+                "a child carries require_tier, which needs schema {MANIFEST_SCHEMA_REQUIRE_TIER}; got {}",
                 self.schema
             )));
         }
@@ -549,6 +835,32 @@ impl RuntimeManifest {
                     process.name
                 )));
             }
+            if let Some(ceiling) = process
+                .quota
+                .as_ref()
+                .and_then(|quota| quota.cpu_max_millis)
+                .filter(|ceiling| *ceiling < crate::enforce::CPU_CEILING_MIN_MILLIS)
+            {
+                return Err(ManifestError::Invalid(format!(
+                    "process {} cpu_max_millis {ceiling} is below the smallest ceiling the kernel can hold, {}",
+                    process.name,
+                    crate::enforce::CPU_CEILING_MIN_MILLIS
+                )));
+            }
+            if let Some(required) = process
+                .quota
+                .as_ref()
+                .and_then(|quota| quota.require_tier.as_ref())
+            {
+                let bound =
+                    crate::enforce::child_bound(self.envelope.as_ref(), process.quota.as_ref());
+                if crate::enforce::tier_rank(required) > 0 && !bound.declares_anything() {
+                    return Err(ManifestError::Invalid(format!(
+                        "process {} requires tier {required:?} but declares no figure to hold it at",
+                        process.name
+                    )));
+                }
+            }
             if let ArtifactRef::Pinned { sha256, .. } = &process.artifact {
                 let valid = sha256.len() == 64
                     && sha256
@@ -583,6 +895,9 @@ impl RuntimeManifest {
                     )));
                 }
             }
+            // BC6: band order and values are not read here. A stored manifest is never refused
+            // for them; a declaration is (`check_declared_envelope`), and ark sheds nothing on
+            // bands it cannot use.
             if let Some(root) = envelope.bound.memory_bytes {
                 // u128 keeps the refusal exact even when u64 child quotas overflow u64.
                 let children: u128 = self.memory_quota_parts().map(u128::from).sum();
@@ -642,6 +957,25 @@ fn default_shutdown_signal() -> i32 {
 
 fn default_shutdown_grace_ms() -> u64 {
     20_000
+}
+
+fn above_grace_bound(process: &ChildSpec) -> bool {
+    process.policy.shutdown.grace_ms > MAX_SHUTDOWN_GRACE_MS
+}
+
+fn adopt_cure() -> String {
+    format!(
+        "lower its grace_ms to at most {MAX_SHUTDOWN_GRACE_MS} in the manifest that declares it \
+         and adopt that with `epr device apply --base <manifest.json>`"
+    )
+}
+
+fn grace_refusal(process: &ChildSpec, cure: &str) -> ManifestError {
+    ManifestError::Invalid(format!(
+        "process {} declares shutdown grace_ms {}, above the bound {MAX_SHUTDOWN_GRACE_MS} ms \
+         that a stop of ark is waited out to; {cure}",
+        process.name, process.policy.shutdown.grace_ms
+    ))
 }
 
 fn default_max_deaths() -> u32 {
@@ -755,6 +1089,68 @@ mod tests {
             ..Default::default()
         });
         manifest
+    }
+
+    /// AV: the grace bound is its own check, apart from the checks every decode runs. A
+    /// manifest declaring a longer grace is still read (`validate`, `from_json`, `from_cbor`);
+    /// [`RuntimeManifest::check_shutdown_grace`] refuses it naming the child, its value, the
+    /// bound and a cure for its kind of artifact; and a declaration refuses only a child it
+    /// introduces or changes, so a head carrying one forward stays re-declarable.
+    #[test]
+    fn a_shutdown_grace_above_the_bound_is_read_and_refused_by_its_own_check() {
+        let mut manifest = RuntimeManifest::from_json(&minimal_manifest_json()).unwrap();
+        manifest.processes[0].policy.shutdown.grace_ms = MAX_SHUTDOWN_GRACE_MS;
+        assert_eq!(manifest.check_shutdown_grace(), Ok(()));
+        let name = manifest.processes[0].name.clone();
+        manifest.processes[0].policy.shutdown.grace_ms = MAX_SHUTDOWN_GRACE_MS + 1;
+        // Read: no decode refuses it, and nothing clamps it.
+        assert_eq!(manifest.validate(), Ok(()));
+        let json = serde_json::to_string(&manifest).unwrap();
+        assert_eq!(RuntimeManifest::from_json(&json).unwrap(), manifest);
+        let bytes = manifest.canonical_bytes().unwrap();
+        assert_eq!(RuntimeManifest::from_cbor(&bytes).unwrap(), manifest);
+        // Refused by its own check, with the cure for a pinned child.
+        assert_eq!(
+            manifest.check_shutdown_grace(),
+            Err(ManifestError::Invalid(format!(
+                "process {name} declares shutdown grace_ms 600001, above the bound 600000 ms \
+                 that a stop of ark is waited out to; lower its grace_ms to at most 600000 in \
+                 the manifest that declares it and adopt that with \
+                 `epr device apply --base <manifest.json>`"
+            )))
+        );
+        // A `bin:` child's cure is to declare it again, which declares the default grace.
+        manifest.processes[0].artifact = ArtifactRef::Channel {
+            channel_id: "bin:epr".into(),
+        };
+        assert_eq!(
+            manifest.check_shutdown_grace(),
+            Err(ManifestError::Invalid(format!(
+                "process {name} declares shutdown grace_ms 600001, above the bound 600000 ms \
+                 that a stop of ark is waited out to; declare it again: \
+                 `epr device run epr --name {name} --stop`, then `epr device run epr --name \
+                 {name}` with its arguments, which declares the default grace of 20000 ms"
+            )))
+        );
+        // A declaration: carried forward unchanged, accepted; introduced or changed, refused.
+        let prior = manifest.clone();
+        assert_eq!(manifest.check_declared_shutdown_grace(Some(&prior)), Ok(()));
+        let mut changed = manifest.clone();
+        changed.processes[0].argv.push("--again".into());
+        // A declaration being accepted is cured where it came from, whatever its artifact.
+        let refused = changed
+            .check_declared_shutdown_grace(Some(&prior))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("above the bound 600000 ms")
+                && refused.contains("`epr device apply --base <manifest.json>`"),
+            "{refused}"
+        );
+        assert!(manifest.check_declared_shutdown_grace(None).is_err());
+        let mut lowered = prior.clone();
+        lowered.processes[0].policy.shutdown.grace_ms = default_shutdown_grace_ms();
+        assert_eq!(lowered.check_declared_shutdown_grace(Some(&prior)), Ok(()));
     }
 
     #[test]
@@ -879,6 +1275,136 @@ mod tests {
         );
     }
 
+    fn graded(soft: u8, high: u8, hard: u8) -> RuntimeManifest {
+        let mut manifest = quota_manifest(Some(100), 90, 10);
+        manifest.envelope.as_mut().unwrap().graded = Some(Bands {
+            soft_pct: soft,
+            high_pct: high,
+            hard_pct: hard,
+        });
+        manifest
+    }
+
+    /// BC6 (1): a stored manifest is never refused for its bands. Decoding and validation read
+    /// bands in any order, from JSON and from dag-cbor, as they were stored.
+    #[test]
+    fn a_stored_manifest_with_bands_out_of_order_decodes() {
+        for (soft, high, hard) in [
+            (80, 70, 88),
+            (70, 80, 80),
+            (70, 70, 88),
+            (70, 80, 101),
+            (0, 80, 88),
+        ] {
+            let stored = graded(soft, high, hard);
+            assert_eq!(stored.validate(), Ok(()), "{soft}/{high}/{hard}");
+            let read = RuntimeManifest::from_cbor(&stored.canonical_bytes().unwrap()).unwrap();
+            assert_eq!(read, stored);
+            let json = serde_json::to_string(&stored).unwrap();
+            assert_eq!(RuntimeManifest::from_json(&json).unwrap(), stored);
+        }
+    }
+
+    /// BC9: a measure a newer writer declared decodes as unknown; committed keeps its encoding.
+    /// Compatibility guard for the existing wire encoding.
+    #[test]
+    fn guard_existing_a_measure_this_ark_does_not_implement_decodes_as_unknown() {
+        let measure: Measure = serde_json::from_str("\"working_set\"").unwrap();
+        assert_eq!(measure, Measure::Unknown);
+        assert_eq!(
+            serde_json::to_string(&Measure::Committed).unwrap(),
+            "\"committed\""
+        );
+    }
+
+    /// BC6 (2): an act on a head whose stored bands are out of order carries the envelope
+    /// unchanged, and `supersede` accepts it.
+    #[test]
+    fn an_act_on_a_head_with_stored_bands_out_of_order_is_accepted() {
+        let head = graded(90, 80, 88);
+        let next = crate::declaration::supersede(
+            &head,
+            crate::declaration::ManifestAct::ReplaceFollows(head.follows.clone()),
+        )
+        .unwrap();
+        assert_eq!(next.envelope, head.envelope);
+    }
+
+    /// BC6 (2): a new or changed envelope is refused at declaration: bands out of
+    /// `0 < soft < high < hard <= 100`, a shed_order name that this ark cannot shed (not
+    /// declared, or delegated to another runtime), or a name twice in shed_order. The refusal
+    /// names the cure. An envelope carried unchanged against the prior is accepted.
+    #[test]
+    fn declaring_an_unusable_envelope_is_refused_and_one_carried_unchanged_is_not() {
+        for (soft, high, hard) in [
+            (80, 70, 88),
+            (70, 80, 80),
+            (70, 70, 88),
+            (70, 80, 101),
+            (0, 80, 88),
+        ] {
+            let declared = graded(soft, high, hard);
+            let refused = declared
+                .check_declared_envelope(None)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                refused.contains("0 < soft < high < hard <= 100")
+                    && refused.contains(&format!("{soft}/{high}/{hard}"))
+                    && refused.contains("epr device apply --base"),
+                "{refused}"
+            );
+            // Carried unchanged from the head it already was: accepted.
+            assert_eq!(declared.check_declared_envelope(Some(&declared)), Ok(()));
+            // Changed against that head (another bad set): refused again.
+            let mut changed = declared.clone();
+            changed
+                .envelope
+                .as_mut()
+                .unwrap()
+                .graded
+                .as_mut()
+                .unwrap()
+                .hard_pct = 120;
+            assert!(changed.check_declared_envelope(Some(&declared)).is_err());
+        }
+        assert_eq!(graded(70, 85, 100).check_declared_envelope(None), Ok(()));
+        assert_eq!(graded(1, 2, 3).check_declared_envelope(None), Ok(()));
+        assert_eq!(
+            quota_manifest(Some(100), 90, 10).check_declared_envelope(None),
+            Ok(())
+        );
+
+        // A name twice in shed_order.
+        let mut twice = quota_manifest(Some(100), 90, 10);
+        let name = twice.processes[0].name.clone();
+        twice.envelope.as_mut().unwrap().shed_order = vec![name.clone(), name.clone()];
+        let refused = twice.check_declared_envelope(None).unwrap_err().to_string();
+        assert!(
+            refused.contains("more than once") && refused.contains(&name),
+            "{refused}"
+        );
+        assert_eq!(twice.check_declared_envelope(Some(&twice)), Ok(()));
+
+        // A delegated child: ark never runs it, so it cannot shed it.
+        let mut delegated = quota_manifest(Some(100), 90, 10);
+        delegated.processes[0].kind = ProcessKind::Delegated;
+        delegated.envelope.as_mut().unwrap().shed_order = vec![name.clone()];
+        let refused = delegated
+            .check_declared_envelope(None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("delegated") && refused.contains(&name),
+            "{refused}"
+        );
+        // The child changed to delegated under an unchanged envelope is a change too.
+        let mut native = delegated.clone();
+        native.processes[0].kind = ProcessKind::Native;
+        assert_eq!(native.check_declared_envelope(None), Ok(()));
+        assert!(delegated.check_declared_envelope(Some(&native)).is_err());
+    }
+
     #[test]
     fn envelope_json_dag_cbor_round_trip_keeps_cid() {
         let mut manifest = quota_manifest(Some(100), 90, 10);
@@ -973,6 +1499,160 @@ mod tests {
         );
     }
 
+    fn with_quota(quota: &str) -> String {
+        minimal_manifest_json().replacen(
+            "\"argv\": [\"{artifact}\"]",
+            &format!("\"argv\": [\"{{artifact}}\"], \"quota\": {quota}"),
+            1,
+        )
+    }
+
+    #[test]
+    fn a_manifest_without_require_tier_stays_schema_1_with_its_bytes() {
+        let manifest =
+            RuntimeManifest::from_json(&with_quota(r#"{"memory_max_bytes": 33554432}"#)).unwrap();
+        assert_eq!(manifest.required_schema(), MANIFEST_SCHEMA);
+        assert_eq!(manifest.cid().unwrap(), QUOTA_MANIFEST_CID);
+        // The fixture with no quota keeps its historical CID.
+        let minimal = RuntimeManifest::from_json(&minimal_manifest_json()).unwrap();
+        assert_eq!(minimal.cid().unwrap(), S0_MANIFEST_CID);
+    }
+
+    #[test]
+    fn a_misspelt_quota_field_is_refused_not_dropped() {
+        let quota = |field: &str| {
+            format!(
+                r#"{{"schema":2,"processes":[{{"name":"child","quota":{{"pids_max":4,"{field}":"enforced"}}}}]}}"#
+            )
+        };
+        for misspelt in ["requireTier", "require-tier", "require_teir"] {
+            let read = serde_json::from_str::<RuntimeManifest>(&quota(misspelt));
+            assert!(
+                read.is_err(),
+                "{misspelt} was dropped: the manifest read as {read:?}"
+            );
+        }
+        let read: RuntimeManifest = serde_json::from_str(&quota("require_tier")).unwrap();
+        assert_eq!(
+            read.processes[0].quota.as_ref().unwrap().require_tier,
+            Some(crate::passport::EffectiveTier::Enforced)
+        );
+    }
+
+    /// The required side of a tier is strict: a tier this build does not know, misspelt or newer,
+    /// is refused at parse naming the field, never read as the lowest rung (which every achieved
+    /// tier meets). The literal `unknown` is not a tier a manifest may ask for either.
+    #[test]
+    fn a_required_tier_this_build_does_not_know_is_refused_naming_the_field() {
+        for unknown in ["enforcd", "unknown", "Enforced", ""] {
+            let json = with_quota(&format!(
+                r#"{{"memory_max_bytes": 33554432, "require_tier": "{unknown}"}}"#
+            ))
+            .replacen("{\n", "{\n \"schema\": 2,\n", 1);
+            match RuntimeManifest::from_json(&json) {
+                Err(ManifestError::Json(why)) => {
+                    assert!(why.contains("require_tier"), "{unknown}: {why}");
+                }
+                other => panic!("require_tier {unknown:?} was not refused at parse: {other:?}"),
+            }
+        }
+        // Every tier this build knows still reads, and an absent or null field is no requirement.
+        for known in ["enforced", "bounded", "delegated", "intrinsic", "none"] {
+            let json = with_quota(&format!(
+                r#"{{"memory_max_bytes": 33554432, "require_tier": "{known}"}}"#
+            ))
+            .replacen("{\n", "{\n \"schema\": 2,\n", 1);
+            RuntimeManifest::from_json(&json).unwrap();
+        }
+        let null = with_quota(r#"{"memory_max_bytes": 33554432, "require_tier": null}"#);
+        let read = RuntimeManifest::from_json(&null).unwrap();
+        assert_eq!(read.processes[0].quota.as_ref().unwrap().require_tier, None);
+        assert_eq!(read.cid().unwrap(), QUOTA_MANIFEST_CID);
+    }
+
+    #[test]
+    fn every_public_serialisation_of_a_required_tier_says_schema_2() {
+        let json = with_quota(r#"{"memory_max_bytes": 33554432, "require_tier": "enforced"}"#)
+            .replacen("{\n", "{\n \"schema\": 2,\n", 1);
+        let honest = RuntimeManifest::from_json(&json).unwrap();
+        // A producer that forgot: the struct says schema 1 while a child requires a tier.
+        let mut forgot = honest.clone();
+        forgot.schema = MANIFEST_SCHEMA;
+        let emitted: serde_json::Value = serde_json::to_value(&forgot).unwrap();
+        assert_eq!(emitted["schema"], 2, "JSON emitted at schema 1");
+        let decoded: RuntimeManifest =
+            serde_ipld_dagcbor::from_slice(&forgot.canonical_bytes().unwrap()).unwrap();
+        assert_eq!(decoded.schema, 2, "dag-cbor emitted at schema 1");
+        assert_eq!(forgot.cid().unwrap(), honest.cid().unwrap());
+        // Whatever was emitted reads back as a valid manifest.
+        RuntimeManifest::from_json(&serde_json::to_string(&forgot).unwrap()).unwrap();
+        // A requirement-free manifest is emitted exactly as before.
+        let plain =
+            RuntimeManifest::from_json(&with_quota(r#"{"memory_max_bytes": 33554432}"#)).unwrap();
+        assert_eq!(serde_json::to_value(&plain).unwrap()["schema"], 1);
+        assert_eq!(plain.cid().unwrap(), QUOTA_MANIFEST_CID);
+        let minimal = RuntimeManifest::from_json(&minimal_manifest_json()).unwrap();
+        assert_eq!(minimal.cid().unwrap(), S0_MANIFEST_CID);
+    }
+
+    /// The CID of `with_quota(r#"{"memory_max_bytes": 33554432}"#)` at schema 1.
+    const QUOTA_MANIFEST_CID: &str = "bafyreicfdjx3eb6rvoqmfcx65gd43bktrcch6ea36pctffcdprmiujbti4";
+
+    #[test]
+    fn a_manifest_carrying_require_tier_is_emitted_and_required_at_schema_2() {
+        let json = with_quota(r#"{"memory_max_bytes": 33554432, "require_tier": "enforced"}"#);
+        // Read at schema 1 (the default), it is refused: an older ark would ignore the field.
+        assert!(matches!(
+            RuntimeManifest::from_json(&json),
+            Err(ManifestError::Schema(_))
+        ));
+        let at_two = json.replacen("{\n", "{\n \"schema\": 2,\n", 1);
+        let manifest = RuntimeManifest::from_json(&at_two).unwrap();
+        assert_eq!(manifest.required_schema(), MANIFEST_SCHEMA_REQUIRE_TIER);
+        // Emitting stamps the schema the content needs.
+        let mut emitted = manifest.clone();
+        emitted.schema = MANIFEST_SCHEMA;
+        assert_eq!(serde_json::to_value(&emitted).unwrap()["schema"], 2);
+        // A schema this ark does not know is refused.
+        let at_three = json.replacen("{\n", "{\n \"schema\": 3,\n", 1);
+        assert!(matches!(
+            RuntimeManifest::from_json(&at_three),
+            Err(ManifestError::Schema(_))
+        ));
+    }
+
+    #[test]
+    fn a_cpu_ceiling_below_the_kernel_minimum_is_invalid_and_names_the_child() {
+        let Err(ManifestError::Invalid(why)) =
+            RuntimeManifest::from_json(&with_quota(r#"{"cpu_max_millis": 5}"#))
+        else {
+            panic!("an unexpressible ceiling was accepted");
+        };
+        assert!(why.contains("conductor") && why.contains("10"), "{why}");
+        RuntimeManifest::from_json(&with_quota(r#"{"cpu_max_millis": 10}"#)).unwrap();
+    }
+
+    #[test]
+    fn a_required_tier_with_no_figure_to_hold_is_invalid_and_names_the_child() {
+        let json =
+            with_quota(r#"{"require_tier": "bounded"}"#).replacen("{\n", "{\n \"schema\": 2,\n", 1);
+        let Err(ManifestError::Invalid(why)) = RuntimeManifest::from_json(&json) else {
+            panic!("a requirement with nothing to hold was accepted");
+        };
+        assert!(why.contains("conductor"), "{why}");
+        // Requiring None asks for nothing and is accepted.
+        let none =
+            with_quota(r#"{"require_tier": "none"}"#).replacen("{\n", "{\n \"schema\": 2,\n", 1);
+        RuntimeManifest::from_json(&none).unwrap();
+        // An envelope figure is a figure the child runs under.
+        let enveloped = with_quota(r#"{"require_tier": "bounded"}"#).replacen(
+            "{\n",
+            "{\n \"schema\": 2, \"envelope\": {\"bound\": {\"pids\": 64}},\n",
+            1,
+        );
+        RuntimeManifest::from_json(&enveloped).unwrap();
+    }
+
     #[test]
     fn manifest_refuses_wrong_kind_duplicate_names_and_bad_sha() {
         let wrong_kind = minimal_manifest_json().replacen(
@@ -1016,5 +1696,31 @@ mod tests {
             RuntimeManifest::from_json(&nameless),
             Err(ManifestError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn moving_a_pin_preserves_stored_bands_but_swapping_bands_does_not() {
+        let mut head = graded(90, 80, 88);
+        head.envelope.as_mut().unwrap().shed_order = vec![head.processes[0].name.clone()];
+        let mut next = head.clone();
+        next.processes[0].artifact = ArtifactRef::Pinned {
+            cid: None,
+            sha256: "b".repeat(64),
+            bytes: None,
+        };
+        assert_eq!(next.check_declared_envelope(Some(&head)), Ok(()));
+        next.envelope.as_mut().unwrap().graded = graded(90, 88, 80).envelope.unwrap().graded;
+        assert!(next.check_declared_envelope(Some(&head)).is_err());
+    }
+    #[test]
+    fn an_unknown_prior_measure_cannot_be_rewritten() {
+        let mut head = graded(70, 80, 88);
+        head.envelope.as_mut().unwrap().measure = Measure::Unknown;
+        let err = crate::declaration::supersede(
+            &head,
+            crate::declaration::ManifestAct::ReplaceFollows(head.follows.clone()),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("measure"));
     }
 }

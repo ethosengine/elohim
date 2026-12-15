@@ -42,6 +42,8 @@ fn epr_with_env(base: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Outpu
         .env("EPR_UNDER_TEST", "1")
         .env_remove("EPR_WOULD_TIMEOUT_MS")
         .env("EPR_PROC_ROOT", base.join("proc"))
+        // The limit chain is sensed under this root: its proc/ and sys/fs/cgroup/ are the fixture's.
+        .env("EPR_HOST_ROOT", base)
         .env_remove("ELOHIM_SESSION_OWNER_PID")
         .env_remove("EPR_SESSION_LAZY")
         .env("EPR_STORE", base.join("store/epr"))
@@ -100,6 +102,33 @@ fn install_push_changed_files(base: &Path) {
     )
     .unwrap();
 }
+/// A user-scope cgroup chain under `base`: the scope caps memory at 1 MiB and cpu at one core,
+/// and the user slice caps pids at 500, all tighter than the 4 MiB, two-core machine.
+fn write_cgroup_fixture(base: &Path) {
+    let leaf = "user.slice/user-1000.slice/work.scope";
+    fs::create_dir_all(base.join("proc/self")).unwrap();
+    fs::write(base.join("proc/self/cgroup"), format!("0::/{leaf}\n")).unwrap();
+    let cgroup = base.join("sys/fs/cgroup");
+    fs::create_dir_all(cgroup.join(leaf)).unwrap();
+    fs::write(cgroup.join("cgroup.controllers"), "cpu memory pids\n").unwrap();
+    for (level, memory, cpu, pids) in [
+        ("user.slice", "max", "max 100000", "max"),
+        ("user.slice/user-1000.slice", "max", "max 100000", "500"),
+        (leaf, "1048576", "100000 100000", "max"),
+    ] {
+        let dir = cgroup.join(level);
+        for (name, text) in [
+            ("cgroup.controllers", "cpu memory pids"),
+            ("memory.max", memory),
+            ("memory.high", "max"),
+            ("cpu.max", cpu),
+            ("pids.max", pids),
+        ] {
+            fs::write(dir.join(name), format!("{text}\n")).unwrap();
+        }
+    }
+}
+
 fn fixture() -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
     fs::create_dir(temp.path().join("repo")).unwrap();
@@ -111,6 +140,7 @@ fn fixture() -> tempfile::TempDir {
     )
     .unwrap();
     fs::write(temp.path().join("proc/meminfo"), "MemTotal: 4096 kB\n").unwrap();
+    write_cgroup_fixture(temp.path());
     assert!(Command::new("git")
         .args(["init", "-q"])
         .current_dir(temp.path().join("repo"))
@@ -235,8 +265,23 @@ fn status_keeps_dependency_order_and_does_not_mint_a_key() {
     assert_eq!(capacity["state"], "ok");
     assert_eq!(capacity["capacity"]["cargoPoolPresent"], true);
     assert!(capacity["capacity"]["cargoPoolFreeBytes"].is_u64());
-    assert!(capacity["capacity"]["cores"].is_u64());
-    assert!(capacity["capacity"]["memoryBytes"].is_u64());
+    // Admission reads the governing limits; the machine's own numbers stay visible as hard.
+    assert_eq!(capacity["capacity"]["cores"], 1);
+    assert_eq!(capacity["capacity"]["memoryBytes"], 1_048_576);
+    let limits = &capacity["capacity"]["limits"];
+    assert_eq!(limits["hard"]["memoryBytes"], 4096 * 1024);
+    assert_eq!(limits["hard"]["cores"], 2);
+    assert_eq!(
+        limits["governing"]["memory"]["level"],
+        "service-manager-scope"
+    );
+    assert_eq!(limits["governing"]["cpuMillis"]["value"], 1000);
+    assert_eq!(limits["governing"]["pids"]["value"], 500);
+    assert_eq!(
+        limits["governing"]["pids"]["level"],
+        "service-manager-slice"
+    );
+    assert_eq!(limits["boundaryCount"], 3);
     assert!(capacity["detail"]
         .as_str()
         .unwrap()
@@ -738,6 +783,331 @@ fn fixture_git(base: &Path, args: &[&str]) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+/// The device's own verb, `epr device offer`, declares a share of its governing limit and its
+/// availability in `device-offer.json`, independent of its role, and status shows the role, the
+/// share, the availability and the exact offered capacity on the capacity line: the fixture
+/// governs memory at 1 MiB, cpu at one core and pids at 500, so a share of 333 per thousand
+/// offers 349175 bytes, 333 millis and 166 pids (rounded down). `build-role.json` is never
+/// touched by it.
+#[test]
+fn a_declared_share_shows_its_offer_on_the_capacity_line() {
+    let temp = fixture();
+    let base = temp.path();
+    first_device(base);
+    let capacity = |base: &Path| line(base, "device capacity");
+    let offer_file = base.join("device/device-offer.json");
+    let read = |path: &Path| -> Value { serde_json::from_slice(&fs::read(path).unwrap()).unwrap() };
+
+    let undeclared = capacity(base);
+    let detail = undeclared["detail"].as_str().unwrap().to_owned();
+    assert!(detail.contains("role undeclared"), "{detail}");
+    assert!(
+        detail.contains("share undeclared; offers nothing to carried work"),
+        "{detail}"
+    );
+    assert!(detail.contains("availability undeclared"), "{detail}");
+    assert_eq!(undeclared["capacity"]["sharePerMille"], Value::Null);
+    // With nothing declared, the verb prints an empty declaration and writes nothing.
+    let shown = epr(base, &["device", "offer"]);
+    assert!(shown.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&shown.stdout).unwrap(),
+        json!({"version": 1})
+    );
+    assert!(!offer_file.exists());
+
+    // An offer needs no role.
+    let declared = epr(
+        base,
+        &[
+            "device",
+            "offer",
+            "--share",
+            "333",
+            "--availability",
+            "always-on",
+        ],
+    );
+    assert!(
+        declared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&declared.stderr)
+    );
+    assert_eq!(
+        read(&offer_file),
+        json!({"version": 1, "sharePerMille": 333, "availability": "always-on"})
+    );
+    assert!(!base.join("device/build-role.json").exists());
+    let shown = epr(base, &["device", "offer"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&shown.stdout).unwrap(),
+        read(&offer_file)
+    );
+
+    assert!(epr(base, &["device", "build-role", "carrier"])
+        .status
+        .success());
+    assert_eq!(
+        read(&base.join("device/build-role.json")),
+        json!({"version": 1, "role": "carrier"}),
+        "the role record is exactly what it was before an offer existed"
+    );
+    let check = capacity(base);
+    let detail = check["detail"].as_str().unwrap();
+    assert!(detail.contains("role carrier"), "{detail}");
+    assert!(
+        detail.contains(
+            "share 333/1000 offers memory 349175 bytes, cpu 333 millis, pids 166 to carried work"
+        ),
+        "{detail}"
+    );
+    assert!(detail.contains("· always-on"), "{detail}");
+    let json = &check["capacity"];
+    assert_eq!(json["sharePerMille"], 333);
+    assert_eq!(json["availability"], "always-on");
+    assert_eq!(json["offer"]["memoryBytes"], 349_175);
+    assert_eq!(json["offer"]["cpuMillis"], 333);
+    assert_eq!(json["offer"]["pids"], 166);
+
+    // Human output: the offer on the capacity line, at most one more line, and no cgroup path.
+    let human = epr(base, &["device", "status"]);
+    let human = String::from_utf8_lossy(&human.stdout);
+    let at = human
+        .lines()
+        .position(|line| line.contains("device capacity:"))
+        .unwrap();
+    let lines: Vec<&str> = human.lines().collect();
+    assert!(
+        lines[at].contains("offers memory 349175 bytes, cpu 333 millis, pids 166"),
+        "{human}"
+    );
+    assert!(
+        lines[at + 1].starts_with("  "),
+        "the one limits line follows"
+    );
+    assert!(
+        !lines.get(at + 2).is_some_and(|line| line.starts_with("  ")),
+        "{human}"
+    );
+    assert!(!human.contains("/sys/fs/cgroup"), "{human}");
+
+    // A call keeps what it does not name; re-declaring the role leaves the offer alone; a
+    // declared zero offers nothing.
+    assert!(epr(base, &["device", "offer", "--share", "0"])
+        .status
+        .success());
+    assert!(epr(base, &["device", "build-role", "neither"])
+        .status
+        .success());
+    assert_eq!(
+        read(&offer_file),
+        json!({"version": 1, "sharePerMille": 0, "availability": "always-on"})
+    );
+    let detail = capacity(base)["detail"].as_str().unwrap().to_owned();
+    assert!(
+        detail.contains("share 0/1000; offers nothing to carried work"),
+        "{detail}"
+    );
+    assert!(detail.contains("· always-on"), "{detail}");
+
+    // Refused on write, never reaching the file: out of range, an unknown availability, and the
+    // share or availability given to build-role, which no longer takes them.
+    for args in [
+        &["device", "offer", "--share", "1001"][..],
+        &["device", "offer", "--availability", "often-on"][..],
+        &["device", "build-role", "carrier", "--share", "500"][..],
+        &[
+            "device",
+            "build-role",
+            "carrier",
+            "--availability",
+            "always-on",
+        ][..],
+    ] {
+        let refused = epr(base, args);
+        assert!(!refused.status.success(), "{args:?}");
+    }
+    assert_eq!(read(&offer_file)["sharePerMille"], 0);
+    assert_eq!(
+        read(&base.join("device/build-role.json")),
+        json!({"version": 1, "role": "neither"})
+    );
+
+    // An unreadable offer is a degraded line with its cure, read as nothing offered, and the
+    // device still does not build because its role says so, not because of the offer.
+    fs::write(&offer_file, r#"{"version":2,"sharePerMille":500}"#).unwrap();
+    let offer_line = line(base, "device offer");
+    assert_eq!(offer_line["state"], "degraded", "{offer_line}");
+    let detail = offer_line["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("device-offer.json") && detail.contains("version 2 is unsupported"),
+        "{detail}"
+    );
+    assert!(offer_line["cure"]
+        .as_str()
+        .unwrap()
+        .starts_with("epr device offer"));
+    let check = capacity(base);
+    assert!(check["detail"]
+        .as_str()
+        .unwrap()
+        .contains("offers nothing to carried work"));
+    assert_eq!(check["capacity"]["buildRole"], "neither");
+    assert_eq!(check["capacity"]["offer"]["memoryBytes"], 0);
+    // Keeping a field of an unreadable file is refused; naming both replaces it.
+    assert!(!epr(base, &["device", "offer", "--share", "10"])
+        .status
+        .success());
+    assert!(epr(
+        base,
+        &[
+            "device",
+            "offer",
+            "--share",
+            "10",
+            "--availability",
+            "undeclared"
+        ]
+    )
+    .status
+    .success());
+    assert_eq!(
+        read(&offer_file),
+        json!({"version": 1, "sharePerMille": 10})
+    );
+}
+
+/// `epr device admit` answers a request read-only, against the fixture's chain: memory governed at
+/// the leaf scope (1 MiB, 256 KiB in use), cpu at the leaf (one core), pids at the user slice (500,
+/// 100 in use). It writes nothing, and its default output names levels by kind and enforcer only.
+#[test]
+fn admit_answers_a_request_and_names_whose_limit_refuses_it() {
+    let temp = fixture();
+    let base = temp.path();
+    first_device(base);
+    let cgroup = base.join("sys/fs/cgroup");
+    let leaf = cgroup.join("user.slice/user-1000.slice/work.scope");
+    fs::write(leaf.join("memory.current"), "393216\n").unwrap();
+    // 128 KiB of it is inactive file cache: the working set is 256 KiB.
+    fs::write(
+        leaf.join("memory.stat"),
+        "anon 262144\ninactive_file 131072\n",
+    )
+    .unwrap();
+    fs::write(
+        cgroup.join("user.slice/user-1000.slice/pids.current"),
+        "100\n",
+    )
+    .unwrap();
+    let listing = |base: &Path| {
+        let mut names: Vec<_> = fs::read_dir(base.join("device"))
+            .map(|dir| dir.map(|entry| entry.unwrap().file_name()).collect())
+            .unwrap_or_default();
+        names.sort();
+        names
+    };
+    let before = listing(base);
+    let admit = |args: &[&str]| {
+        let mut all = vec!["device", "admit"];
+        all.extend_from_slice(args);
+        let output = epr(base, &all);
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(!stdout.contains("/sys/fs/cgroup"), "{stdout}");
+        assert!(!stdout.contains("work.scope"), "{stdout}");
+        assert!(!stdout.contains(&base.display().to_string()), "{stdout}");
+        (output.status.code(), stdout)
+    };
+
+    let (code, out) = admit(&["--memory", "524288", "--cpu", "1000", "--pids", "100"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(
+        out,
+        "admit: asked as own work (a hypothetical run; this decides nothing) — admitted\n\
+         \x20 memory: fits — limit 1048576 bytes (memory.max by service-manager at \
+         service-manager-scope); in use (working set) 262144 bytes\n\
+         \x20 cpu: fits — limit 1000 millis (cpu.max by service-manager at service-manager-scope); \
+         load not compared\n\
+         \x20 tasks: fits — limit 500 tasks (pids.max by service-manager at service-manager-slice); \
+         in use 100 tasks\n\
+         \x20 nothing is reserved: runs admitted together can jointly exceed the limit\n\
+         plain: This run fits now. Nothing is held for it, so another run started at the same \
+         moment could take the same room.\n"
+    );
+
+    let (code, out) = admit(&["--memory", "2000000"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains(
+            "  memory: never fits — requested 2000000 bytes; limit 1048576 bytes (memory.max by \
+             service-manager at service-manager-scope); in use (working set) 262144 bytes\n"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("plain: This run asks for more memory than this device's limit allows"));
+
+    let (code, out) = admit(&["--memory", "900000"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains("  memory: does not fit now — requested 900000 bytes"),
+        "{out}"
+    );
+    assert!(
+        out.contains("plain: Not enough memory is free right now"),
+        "{out}"
+    );
+
+    let (code, out) = admit(&["--carried", "--cpu", "100"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.starts_with(
+            "admit: asked as carried work (a hypothetical run; this decides nothing) — refused\n"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "  cpu: nothing offered — requested 100 millis; limit 0 millis (no share declared); \
+             load not compared\n"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("plain: This device offers nothing to work carried for others: no share"));
+
+    assert!(epr(base, &["device", "offer", "--share", "500"])
+        .status
+        .success());
+    let (code, out) = admit(&["--carried", "--cpu", "400"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(
+        out.contains(
+            "  cpu: fits — limit 500 millis (this device's share 500/1000 of cpu.max by \
+             service-manager at service-manager-scope); load not compared\n"
+        ),
+        "{out}"
+    );
+    // What carried work already uses is not sensed yet: it is unknown, so carried memory refuses.
+    let (code, out) = admit(&["--carried", "--memory", "1"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out.contains("memory: unknown: what carried work already uses"),
+        "{out}"
+    );
+
+    assert!(epr(base, &["device", "offer", "--share", "0"])
+        .status
+        .success());
+    let (_, out) = admit(&["--carried", "--cpu", "1"]);
+    assert!(out.contains("(the declared share is 0/1000)"), "{out}");
+    assert!(out.contains("its declared share is zero"), "{out}");
+
+    // Read-only: only the offer the test itself declared was written.
+    let mut expected = before;
+    expected.push("device-offer.json".into());
+    expected.sort();
+    expected.dedup();
+    assert_eq!(listing(base), expected);
+}
+
 /// The fixture's device becomes its person's first device: the chain root of a roster here.
 fn first_device(base: &Path) {
     assert!(epr(base, &["device", "trust", "."]).status.success());
@@ -1022,4 +1392,49 @@ fn roster_bound_is_ok_with_a_warning_for_a_set_aside_row() {
     }
     assert_eq!(output.status.code(), without_output.status.code());
     assert_eq!(stderr_lines(&output, "warning: refused: ").len(), 1);
+}
+
+/// Cgroup paths carry a uid and session names, and status output is pasted into notes that
+/// leave the device: default status names where each limit sits by kind only, and the full chain
+/// with its paths appears only under `--limits`.
+#[test]
+fn status_shows_cgroup_paths_only_under_the_limits_flag() {
+    let temp = fixture();
+    let base = temp.path();
+    let leaks = |text: &str| text.contains("sys/fs/cgroup/") || text.contains("user-1000");
+
+    let human = epr(base, &["device", "status"]);
+    let human = String::from_utf8_lossy(&human.stdout);
+    assert!(
+        !leaks(&human),
+        "default status names a cgroup path:\n{human}"
+    );
+    assert!(
+        human.contains("pids 500 at a service-manager slice"),
+        "{human}"
+    );
+    let json = epr(base, &["device", "status", "--json"]);
+    let json = String::from_utf8_lossy(&json.stdout);
+    assert!(!leaks(&json), "default --json names a cgroup path:\n{json}");
+
+    let human = epr(base, &["device", "status", "--limits"]);
+    let human = String::from_utf8_lossy(&human.stdout);
+    assert!(
+        human.contains("sys/fs/cgroup/user.slice/user-1000.slice/work.scope"),
+        "{human}"
+    );
+    let json = epr(base, &["device", "status", "--json", "--limits"]);
+    let checks: Vec<Value> = serde_json::from_slice(&json.stdout).unwrap();
+    let capacity = checks
+        .iter()
+        .find(|check| check["name"] == "device capacity")
+        .unwrap();
+    let boundaries = capacity["capacity"]["limits"]["boundaries"]
+        .as_array()
+        .unwrap();
+    assert_eq!(boundaries.len(), 3);
+    assert!(boundaries[0]["source"]
+        .as_str()
+        .unwrap()
+        .ends_with("sys/fs/cgroup/user.slice/user-1000.slice/work.scope"));
 }

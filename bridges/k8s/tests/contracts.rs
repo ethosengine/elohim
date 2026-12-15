@@ -1,4 +1,7 @@
-use ark_core::manifest::{ProcessKind, RuntimeManifest};
+use ark_core::{
+    manifest::{ProcessKind, ProcessQuota, RuntimeManifest},
+    EffectiveTier,
+};
 use k8s_bridge::{drift_verdict, quantity, render_envelope, verify, DriftVerdict, RenderError};
 use serde_json::{json, Value};
 use std::{
@@ -193,7 +196,8 @@ fn absent_envelope_renders_empty_object_and_keeps_live_cid() {
 #[test]
 fn unknown_schema_or_archetype_and_invalid_requests_refuse() {
     let mut m = manifest("family-node-base");
-    m.schema = 2;
+    // Schema 2 is known (require_tier); a schema ark-core does not know is still refused.
+    m.schema = 3;
     assert!(render_envelope(&m).is_err());
     m.schema = 1;
     m.archetype = Some("missing".into());
@@ -217,6 +221,41 @@ fn unknown_schema_or_archetype_and_invalid_requests_refuse() {
         .unwrap()
         .memory_bytes = Some(u64::MAX);
     assert!(render_envelope(&m).is_err());
+}
+
+#[test]
+fn a_schema_two_manifest_without_a_requirement_renders_as_its_schema_one_form() {
+    for name in ["family-node-base", "jessica"] {
+        let one = manifest(name);
+        let mut two = one.clone();
+        two.schema = 2;
+        assert_eq!(
+            render_envelope(&two).unwrap(),
+            render_envelope(&one).unwrap(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_required_tier_is_refused_by_name_never_dropped_into_a_pod() {
+    for schema in [1, 2] {
+        let mut m = manifest("family-node-base");
+        m.schema = schema;
+        let child = m.processes[0].name.clone();
+        m.processes[0].quota = Some(ProcessQuota {
+            require_tier: Some(EffectiveTier::Enforced),
+            ..ProcessQuota::default()
+        });
+        let error = render_envelope(&m).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<RenderError>(),
+            Some(&RenderError::RequiredTierNotRenderable {
+                child: child.clone()
+            }),
+            "schema {schema}: {error}"
+        );
+    }
 }
 
 #[test]

@@ -625,6 +625,12 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // the whole fixtures directory; the pin refused it. Computed against 3e555c3b1d (the producer, whose
   // five digests equal dev 1db0d18688's): each read set differs by those two paths and nothing was
   // removed; elohim-storage, steward-node and elohim-ark did not move.
+  // 2026-12-12 (envelope topic): all five gained five reads, elohim/ark/core/src/{admission,
+  // admission_words,enforce,limits,share}.rs, the new ark-core modules its cfg(test) purity boundary in
+  // src/lib.rs embeds by name (the crate's own sources, scanned for denied packages). cargo-bridge and
+  // jenkins-bridge also gained elohim/eprfs/epr-cli/src/device/device-offer.schema.json, which
+  // src/device/capacity.rs embeds (the device offer is checked against it). Computed against dev
+  // c4f4c241c8: each read set differs from that dev's by those paths and nothing was removed.
   // 2026-12-13: flow_parity.rs declares the fabric spec's station-is-a-stage-of-its-habits-process
   // and backlog-items-as-intents design documents. Against 5b71a9074, each bridge gained exactly
   // those two paths at 5f44eb6fd. The other three read sets are byte-identical.
@@ -643,12 +649,21 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // flow_parity declarations now supply the two spec reads, so this branch adds only the epr-cli
   // and eprfs-peer source reads, and the two bridge digests below were re-measured on the rebased
   // tree.
+  // Replayed onto that dev: both moves hold; the three non-bridge digests are the envelope topic's,
+  // and the two bridges carry both sets of added reads, computed at the replayed commit.
+  // Replayed again onto 7269789149 (2026-12-14): dev's local-ledger and eprfs-peer reads and the
+  // envelope topic's reads both hold; all five digests computed at the replayed commit.
+  // 2026-12-14, envelope drift topic: each of the five gained one read,
+  // elohim/ark/core/src/drift.rs, which ark-core's lib.rs boundary test reads through include_str!
+  // (the purity scan covers every module); with that one path removed each set hashes to its
+  // previous pin, so nothing else moved. The envelope shed topic added one more the same way,
+  // elohim/ark/core/src/shed.rs; with it removed each set hashes to the drift pin.
   const expected = new Map([
-    ['elohim-storage', '55c1b7024ee4217a0690551bd3e11b4de8c4b4d62dbe3ee98ecd11641aecbeff'],
-    ['steward-node', 'c60df4cd0347f69d2eb0c132ae241310ac259f24046672f71f8ca1e9a0cc9eac'],
-    ['elohim-ark', '22254ea20725fa50ead5bd29c97937335a6fa25b2442c25cb592d114c7349012'],
-    ['cargo-bridge', 'd0a7ef5b1600a9c1122741f51088a8a17d788614d4cabcf0ebb2aa3b012f1236'],
-    ['jenkins-bridge', 'f7b7b70e1e76a15021c398559a638815b8b63caff24f3ad269673e9723f9175c'],
+    ['elohim-storage', 'a7fb1e35fe0b1c94d6da74525392be894e06b75e59f6f716b8bc2ba0aaeb4509'],
+    ['steward-node', 'f2efe846352cb5f535325df0c8950a78ac838882cb51d321f946581c6d92a9f0'],
+    ['elohim-ark', '3db3e21ae0df7663876d0bf5d371d2ba6d4eebdd3558eab5aeac6f8d58ab680b'],
+    ['cargo-bridge', '6bef70f959ada4f1281be146fc2e20e9cca226c1debcf2bb0e8d43ba89dc702f'],
+    ['jenkins-bridge', '148cfab1ba892c0843776571b86e142bf08f1cf74bf1c86dc5b42979763a3484'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));

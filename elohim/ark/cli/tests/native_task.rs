@@ -632,3 +632,167 @@ fn native_declared_directory_captures_only_its_leaves_and_failed_exit_has_no_out
     assert!(outcome["output"].is_null());
     assert!(outcome["record"].is_null());
 }
+
+/// Zeroes every `at` (a completion or record time), the one field two runs may differ in.
+fn without_times(mut value: Value) -> Value {
+    match &mut value {
+        Value::Object(fields) => {
+            for (key, nested) in fields.iter_mut() {
+                *nested = if key == "at" {
+                    json!(0)
+                } else {
+                    without_times(nested.take())
+                };
+            }
+        }
+        Value::Array(values) => {
+            for nested in values.iter_mut() {
+                *nested = without_times(nested.take());
+            }
+        }
+        _ => {}
+    }
+    value
+}
+
+/// The native path asks the same shadow question the scripted path does (cli_smoke.rs
+/// `task_run_admission_shadow_is_one_stderr_line_and_changes_nothing`): under `shadow` the exit,
+/// stdout and status records are those of `off` and unset, and stderr is `off`'s plus exactly one
+/// admission line; an unknown value adds only its note.
+#[test]
+fn native_admission_shadow_is_one_stderr_line_and_changes_nothing() {
+    let f = Fixture::new("plain");
+    let host = f.temp.path().join("host");
+    fs::create_dir_all(host.join("proc")).expect("fixture proc");
+    fs::write(
+        host.join("proc/meminfo"),
+        "MemTotal:        8388608 kB\nMemFree:         1024 kB\nMemAvailable:    8384512 kB\n",
+    )
+    .expect("fixture meminfo");
+    let run = |admit: Option<&str>| {
+        let _ = fs::remove_dir_all(f.run("admit"));
+        let mut command = f.command("admit");
+        command
+            .env("EPR_UNDER_TEST", "1")
+            .env("EPR_HOST_ROOT", &host)
+            .env_remove("GATE_ADMIT");
+        if let Some(admit) = admit {
+            command.env("GATE_ADMIT", admit);
+        }
+        let output = command.output().expect("native run");
+        let stdout = without_times(serde_json::from_slice(&output.stdout).expect("TaskOutcome"));
+        let statuses: Vec<Value> = fs::read_to_string(f.run("admit").join("status.jsonl"))
+            .expect("status records")
+            .lines()
+            .map(|line| without_times(serde_json::from_str(line).expect("status JSON")))
+            .collect();
+        // The fixture child's own test harness says how long it took; that time alone may differ.
+        let stderr: String = String::from_utf8(output.stderr)
+            .expect("stderr")
+            .lines()
+            .map(|line| match line.find("; finished in ") {
+                Some(at) => format!("{}\n", &line[..at]),
+                None => format!("{line}\n"),
+            })
+            .collect();
+        (output.status.code(), stdout, statuses, stderr)
+    };
+    let admission = |stderr: &str| -> Vec<String> {
+        stderr
+            .lines()
+            .filter(|line| line.starts_with("ark task: admission"))
+            .map(str::to_owned)
+            .collect()
+    };
+
+    let off = run(Some("off"));
+    assert_eq!(off.0, Some(0), "{}", off.3);
+    assert!(admission(&off.3).is_empty(), "{}", off.3);
+    let unset = run(None);
+    assert_eq!((&unset.0, &unset.1, &unset.2), (&off.0, &off.1, &off.2));
+    assert_eq!(unset.3, off.3);
+
+    let shadow = run(Some("shadow"));
+    assert_eq!((&shadow.0, &shadow.1, &shadow.2), (&off.0, &off.1, &off.2));
+    assert_eq!(
+        admission(&shadow.3),
+        vec![
+            "ark task: admission (shadow): own work would be admitted unsized: the run requests no \
+             memory, cpu or tasks; governing memory limit 8589934592 bytes (MemTotal: this \
+             device's own size; a tighter limit may exist unseen), in use (MemTotal less \
+             MemAvailable) 4194304 bytes; this decided nothing"
+        ],
+        "{}",
+        shadow.3
+    );
+    let rest: Vec<&str> = shadow
+        .3
+        .lines()
+        .filter(|line| !line.starts_with("ark task: admission"))
+        .collect();
+    assert_eq!(rest, off.3.lines().collect::<Vec<_>>());
+
+    let on = run(Some("on"));
+    assert_eq!((&on.0, &on.1, &on.2), (&off.0, &off.1, &off.2));
+    assert_eq!(
+        admission(&on.3),
+        vec![
+            "ark task: admission (shadow): GATE_ADMIT=on is no such setting yet (shadow or off); \
+             read as off"
+        ]
+    );
+}
+
+/// Fix 2 of the admission-shadow review: the shadow's writes are best-effort. With ark's stderr a
+/// pipe whose read end is already closed (every write fails with EPIPE; Rust ignores SIGPIPE),
+/// `shadow`, an unknown value and a reader that cannot read each end exactly as `off` does: the
+/// same exit, the same stdout and the same status records. The read end is closed before the
+/// spawn, so no write can race a reader.
+#[test]
+fn native_admission_shadow_with_stderr_closed_changes_nothing() {
+    let f = Fixture::new("plain");
+    let host = f.temp.path().join("host");
+    fs::create_dir_all(host.join("proc")).expect("fixture proc");
+    fs::write(
+        host.join("proc/meminfo"),
+        "MemTotal:        8388608 kB\nMemFree:         1024 kB\nMemAvailable:    8384512 kB\n",
+    )
+    .expect("fixture meminfo");
+    let run = |admit: &str, reader_panics: bool| {
+        let _ = fs::remove_dir_all(f.run("closed"));
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        drop(reader);
+        let mut command = f.command("closed");
+        command
+            .env("EPR_UNDER_TEST", "1")
+            .env("EPR_HOST_ROOT", &host)
+            .env("GATE_ADMIT", admit)
+            .env_remove("ARK_ADMIT_READER_PANICS")
+            .stderr(writer);
+        if reader_panics {
+            command.env("ARK_ADMIT_READER_PANICS", "1");
+        }
+        let output = command.output().expect("native run");
+        let stdout: Option<Value> = serde_json::from_slice(&output.stdout)
+            .ok()
+            .map(without_times);
+        let statuses: Vec<Value> = fs::read_to_string(f.run("closed").join("status.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| without_times(serde_json::from_str(line).expect("status JSON")))
+            .collect();
+        (output.status.code(), stdout, statuses)
+    };
+    let off = run("off", false);
+    assert!(
+        off.1.is_some(),
+        "off answers on stdout even with stderr closed"
+    );
+    for (admit, reader_panics) in [("shadow", false), ("on", false), ("shadow", true)] {
+        assert_eq!(
+            run(admit, reader_panics),
+            off,
+            "GATE_ADMIT={admit} (reader panics: {reader_panics}) with stderr closed"
+        );
+    }
+}
