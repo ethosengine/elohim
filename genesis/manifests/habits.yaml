@@ -1770,10 +1770,10 @@ habits:
       - "cargo test -p elohim-epr-cli --test feedback (owning eprfs gate/pool environment)"
       - "cargo test -p elohim-epr-cli --test feedback_store_lives (owning eprfs gate/pool environment)"
     evidence: >
-      DELTA 2026-12-16 UTC (status unchanged) — ThinkPad 8e9696637 passed agentic-shift including 174 Shift tests. Both siblings acknowledged the device head on f0a670a02. Unattended feedback remains unverified pending the published upgrade.
-    evidence-fingerprint: sha256:55b7b7c99ab48884
-    evidence-bytes: 33145
-    evidence-entries: 31
+      DELTA 2026-12-16 UTC (status unchanged) — Seven gates passed at 7b1f61ce9. ThinkPad main snapshot verified with both queues empty before upgrade. No sibling summary measured.
+    evidence-fingerprint: sha256:8c8acc764141e947
+    evidence-bytes: 33323
+    evidence-entries: 32
     guard: >
       An aggregate count is not a set of individually witnessed occurrences. A proposal,
       validation attestation, available release and experienced recovery are distinct acts.
@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-16 (F2 and F5). The same-method f664a1bfb storage comparison found 14 byte-affecting differences across GCC probes, start files and runtime libraries. In two clean a0bec2549 EPR records the first differing .text byte at 0xfcb6fb addresses the same 16 zero bytes at 0x43ee40 versus 0x43fa40. The cause of that layout change, identical cross-device inputs and reciprocal use remain open. See storage-inputs.json and f5.json beside the transport log.
-    evidence-fingerprint: sha256:b34e46b0f79cc232
-    evidence-bytes: 124162
-    evidence-entries: 150
+      DELTA 2026-12-16 (F4, F3b and K6, RED preserved). For Shem’s self/shem-f4-1216 at 041deead4731, the watcher proposed #8943 and the local answerer acknowledged #8946. All 14 corpus tests passed in 337 s, producing bafyreicn2zig4gnwcwykkp4rfwycswmczm7pgw4ve2m7ijd7popuhsnagm. Shem holds the landing evidence. At 51b4ac704 the named suite and five further recipes passed execRootExpectation locally. The tree suite still withholds its digest. The artifact-store sprint’s f2r-storage-floor-1216.json reproduces 14 compiler and link inputs and both C link modes. Reciprocal Cargo reuse remains open.
+    evidence-fingerprint: sha256:4456b83f73c0ff02
+    evidence-bytes: 124762
+    evidence-entries: 151
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

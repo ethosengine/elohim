@@ -2577,7 +2577,9 @@ export function runProject(project, printOnly, namesOnly, {
     // A declared envelope is the run's whole environment; a Task child declares only TASK_ENV (gate-task.mjs)
     // and would lose its TMPDIR, TZ, tool directory and slot token, so it never runs as a Task.
     write(`gate-task: ${project.name} runs in its declared envelope (suite-env.mjs), which a Task child would not receive whole (TMPDIR, TZ, its tool directory, the slot token) — ran direct\n`);
-  } else if (taskOn && !corpusRun) {
+  // An Ark task does not forward the carry marker. Keep the full-view
+  // pre-dispatch check active in the named runner, as for the corpus.
+  } else if (taskOn && !corpusRun && !(carried && suiteNamed)) {
     let recordFor;
     if (recording && !carried && evidence.key && evidence.buildRefBin && selfId && suiteNamed && sourceViewMode(env) === 'on') {
       const main = deviceRoot(root, spawn);

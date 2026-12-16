@@ -65,7 +65,7 @@ style_checker_legs=(
   ::: test -- cargo test --quiet --locked --manifest-path "$style_manifest"
 )
 style_distribution_leg=(
-  distribution -- python3 -m unittest discover -s "$style_root/genesis/orchestrator/rust-style" -p test_source_distribution.py
+  distribution -- python3 -I -S -B "$style_root/genesis/orchestrator/rust-style/test_source_distribution.py"
 )
 style_hooks_leg=(
   hooks -- python3 "$style_root/genesis/orchestrator/rust-style/hook_test.py"

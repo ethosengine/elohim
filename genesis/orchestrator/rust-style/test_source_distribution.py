@@ -7,7 +7,9 @@ import unittest
 
 spec = importlib.util.spec_from_file_location("distribution", Path(__file__).with_name("source-distribution.py"))
 distribution = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(distribution)
+# -B stops cache writes only. Load the reviewed source even if the checkout
+# contains a timestamp-valid bytecode file from an earlier run.
+exec(compile(Path(spec.origin).read_bytes(), spec.origin, "exec"), vars(distribution))
 
 
 class DistributionTests(unittest.TestCase):

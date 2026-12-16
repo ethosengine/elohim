@@ -110,3 +110,12 @@ fetch by family. [Fetch, admission and key comparison receipts](evidence/f2r-eth
   landed a newer head (`bafyreiexj56…`), but `epr bin pin` refused both that build and the stored
   working one (`candidate-absent: explicit pin requires verified bytes`). So this session's commits
   carry their trailers in the message, and the pin refreshes at the next session start.
+
+### Storage floor rehearsal, 2026-12-16
+
+The [compiler preflight](f2r-runbook.md#rehearse-the-storage-compiler-floor-before-a-reciprocal-draw)
+matched both GCC probes and twelve link inputs for Shem’s storage record at
+`f664a1bfb`. Both sample link modes stayed inside the verified sysroot for
+library and startup inputs. The [receipt](evidence/f2r-storage-floor-1216.json)
+covers C probes only. A full recorded build on that floor, reciprocal family
+selection and compatible use remain open.

@@ -14,9 +14,8 @@ import { loadSuite, namedPlan, runSteps } from './suite-run.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 
-// X1 in gate-evidence.test.mjs walks suite-run's literal imports. The partial NAMED_SUITE
-// binding deliberately skips the audited-program walk. Check the runtime argv separately:
-// a view fingerprint is not an execution-root digest and cannot authorize a carried run.
+// Check the actual runner argv as well as the committed inventory. Each test
+// and reporter must be in the view the carrier holds to its execution root.
 test('F3b named dispatch binds each test and the reporter to the keyed view', t => {
   const commit = git(['rev-parse', '--verify', 'HEAD^{commit}'], { cwd: root }).trim();
   const listText = blobAt(root, commit, SUITE_LIST);
@@ -52,7 +51,7 @@ test('F3b named dispatch binds each test and the reporter to the keyed view', t 
   const recorded = new Set(programs.inputs.map(([path]) => path));
   assert.deepEqual(inputs.filter(path => !recorded.has(path)), [], 'missing named programs');
   assert.equal(programs.unavailable, null, 'all named programs and literal imports must be readable');
-  assert.equal(programs.digest, null, 'nested commands still require review');
+  assert.match(programs.digest || '', /^[0-9a-f]{64}$/, programs.unresolved.join('; '));
 
   // Replay the committed superproject blobs in memory, changing just one object ID per
   // probe. Submodule pins stay out of this fixture; the real inventory above resolves them.
@@ -126,7 +125,10 @@ test('every registered local gate has a recipe inventory or an explicit coverage
 // F3 slice 1, item 4: the carried-coverage floor. These gates' execution-root checks are COVERED at
 // this commit; a change that withholds coverage from any of them fails here, not at a carrier's
 // first decline. Raise the floor as gates join it; lowering it is a governance change.
-const COVERED_FLOOR = ['doorway', 'elohim-storage', 'eprfs', 'eprfs-live-corpus', 'reach-drift', 'schema-dna', 'steward-node'];
+const COVERED_FLOOR = [
+  'doorway', 'elohim-error', 'elohim-placement', 'elohim-settings', 'elohim-storage', 'eprfs', 'eprfs-live-corpus',
+  'orchestrator', 'reach-drift', 'rust-style-checker', 'schema-dna', 'seam-contracts', 'steward-node',
+];
 
 /** A carried gate's checks as the carrier makes them: held-tool-watch's carry_watch_env over this
  * process's environment and a real private bytecode prefix, then _carry_gate_env with the grant and

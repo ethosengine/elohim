@@ -340,6 +340,15 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
         unresolved.add(`committed bootstrap package lookup: ${lookup}`);
       }
     }
+    // A committed module directory can shadow the store, including via a
+    // package-name file or a symlink in a nested fixture's ancestry.
+    if (['orchestrator', 'orchestrator-tree'].includes(project?.name)) {
+      for (const path of tree.keys()) {
+        if (!path.split('/').includes('node_modules')) continue;
+        observed.add(path);
+        unresolved.add(`committed suite package lookup: ${path}`);
+      }
+    }
     const selected = new Set([
       INVENTORY, DECLARATION, ...Object.keys(programs), ...Object.keys(declaration.data),
       ...SIBLING_REUSE_GOVERNANCE_PATHS.filter(path => !path.includes('*')),

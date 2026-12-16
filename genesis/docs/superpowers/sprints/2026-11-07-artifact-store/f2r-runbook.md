@@ -62,3 +62,59 @@ Fetch vs rebuild wall-clock and bytes; chunk count; whether the binary was byte-
 per-transport result (iroh measured; libp2p and dual are typed gaps); and the key's basis. The key
 is still `basis-key:git-tree`, the interim; Track A's projected view is the F1r frontier, so this
 receipt does not close F2.
+
+## Rehearse the storage compiler floor before a reciprocal draw
+
+Run the preflight from this sprint directory in the current checkout.
+Use the device store with both historical input documents. Set `ARCHIVE`
+to the verified Shem v2 sysroot archive and `CACHE` to a private materialization
+directory. Reserve a separate clean checkout of `f664a1bfb4435d4ddd8203f6595632a5e868f1df`
+for historical Cargo key reads, running those from its root.
+Use
+Python 3.10+ and the Python `blake3` package. Set `CC_FLOOR` to the absolute
+path of the verified AlmaLinux 10.2 x86_64_v2 GCC 14.3.1 driver. Keep its
+adjacent cc1 and collect2 installation intact. The probe checks all three,
+the system assembler and the linker by SHA-256. It uses a temporary working
+directory and a clean environment.
+
+```bash
+set -eu
+work=$(mktemp -d)
+epr artifact inputs diff \
+  bafyreic2q5vsiuf3etc2sskh7e2tnfvcgrnfjiuxq4nhlmmq3bwy45x3vi \
+  bafyreief4oo5u476gvb3ufutblqe37zbijo7tfcevf4sjztarjnsje34k4 \
+  --json > "$work/diff.json" || test "$?" -eq 1
+epr artifact sysroot materialize --archive "$ARCHIVE" \
+  --output bafkr4ic3gyme6ajwr7ctshk4jbarcby7vss75fhviiugl477rv4weqbhxq \
+  --dest "$CACHE" --json > "$work/floor.json"
+python3 -B f2r_preflight.py probe --compiler "$CC_FLOOR" \
+  --floor "$work/floor.json" --diff "$work/diff.json" > "$work/probe.json"
+cmp evidence/f2r-storage-floor-1216.json "$work/probe.json"
+python3 -B test_f2r_preflight.py
+```
+
+The 14 rows cover the historical differences. The link traces include both
+PIE and non-PIE startup objects. For the full storage build, the method,
+compiler probes, Cargo C compiler and final Rust linker must consume the
+same verified floor. Compare both `epr artifact key --method "$METHOD" --print lines`
+documents before allocating a build slot. Keep publication blocked while
+absolute linker-script referents resolve on the host or the native recorder
+refuses an unrealized target.sysroot. A key match alone cannot establish
+the output's ISA requirements.
+
+For K7, run this on each device against the other device's independently
+recorded key, output and DID. Use a fresh destination. Both output selector
+flags disable the family trial. A direct key hit has no family selection
+fields and the checker refuses it.
+
+```bash
+epr artifact fetch --method "$METHOD" --dest "$work/storage" --json > "$work/draw.json"
+python3 -B f2r_preflight.py draw "$work/draw.json" --requested "$LOCAL_KEY" \
+  --produced "$SIBLING_KEY" --family "$FAMILY" --peer "$SIBLING_DID" --output "$OUTPUT" --manifest "$MANIFEST"
+```
+
+Keep both fetch receipts, the native Use references and Ark admission
+decisions together. Check a v2-compatible build and an incompatible v3
+build on the same emulated v2 CPU. The latter must refuse before launch
+and identify the ISA requirement. Record cached chunks separately from
+transferred chunks. F1r also requires the lander's sibling reuse line.

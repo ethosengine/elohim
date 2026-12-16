@@ -2231,10 +2231,14 @@ test('F3b native steps require the reviewed cwd, helper argv, profile and manife
     'elohim/holochain/.cargo/config.toml': readFile('elohim/holochain/.cargo/config.toml'),
     'crates/elohim-blob-store/justfile': readFile('crates/elohim-blob-store/justfile'),
     'elohim/Cargo.toml': '[workspace]\n',
+    ...Object.fromEntries(['elohim/placement/justfile', 'elohim/placement/build-manifest.json',
+      'elohim/elohim-error/justfile', 'elohim/elohim-settings/justfile', 'elohim/holochain/build-manifest.json']
+      .map(path => [path, readFile(path)])),
   }, 'local native gates');
   const read = (name, commit = fixture, overrides = {}) => {
     const manifestPath = ({
       'elohim-compute': 'elohim/elohim-compute', 'elohim-live-session': 'elohim/elohim-live-session',
+      'elohim-error': 'elohim/holochain', 'elohim-settings': 'elohim/holochain', 'elohim-placement': 'elohim/placement',
       'elohim-ark': 'elohim/ark', 'hc-dbtool': 'elohim/holochain/tools/hc-dbtool',
     }[name] || 'elohim/epr') + '/build-manifest.json';
     const project = { name, manifestPath, ...JSON.parse(readFile(manifestPath)).gate.projects[name] };
@@ -2242,9 +2246,15 @@ test('F3b native steps require the reviewed cwd, helper argv, profile and manife
     return gateMachineryInventoryAt(root, commit, project.run.recipe, { env, file, project, ...overrides });
   };
   for (const name of ['elohim-blob-store', 'elohim-compute', 'elohim-epr', 'elohim-live-session',
-    'elohim-ark', 'elohim-storage-client', 'consent-grant', 'hc-dbtool']) {
+    'elohim-ark', 'elohim-storage-client', 'consent-grant', 'hc-dbtool', 'elohim-error', 'elohim-settings', 'elohim-placement', 'seam-contracts']) {
     const gate = read(name);
     assert.match(gate.digest || '', /^[0-9a-f]{64}$/, name + ': ' + gate.unresolved.join('; '));
+  }
+  for (const name of ['elohim-error', 'elohim-settings']) {
+    const file = 'elohim/' + name + '/justfile';
+    const drift = commitFiles(root, { [file]: readFile(file).replace('    cargo test\n', '    cargo test --lib\n') }, 'child drift');
+    assert.equal(read(name, drift).digest, null);
+    assert.equal(read(name, fixture, { env: { ...env, JUST_JUSTFILE: '/other' } }).digest, null);
   }
   const manifestPath = 'elohim/ark/build-manifest.json';
   const project = { name: 'elohim-ark', ...JSON.parse(readFile(manifestPath)).gate.projects['elohim-ark'] };
@@ -2269,4 +2279,31 @@ test('F3b native steps require the reviewed cwd, helper argv, profile and manife
   config.gate.projects['elohim-ark'].run.cargo.profile = 'release';
   const swapped = commitFiles(root, { [manifest]: JSON.stringify(config) }, 'wrong profile');
   assert.equal(read('elohim-ark', swapped).digest, null);
+});
+
+test('F3b records the attestation fragment and computed cargo shell even without a literal spawn', { skip }, t => {
+  const dir = 'genesis/orchestrator';
+  const file = dir + '/justfile';
+  const list = dir + '/suite-reads.json';
+  const source = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
+  const recipe = 'gate-tree: test-suite-tree\n\ntest-suite-tree:\n' + source.split('test-suite-tree:\n')[1].split('\n\n')[0] + '\n';
+  const hook = '.husky/pre-push.bash';
+  const local = dir + '/run-local-gate.sh';
+  const { repo, base } = fixtureRepo(t, BASE, { extra: {
+    [file]: 'gate:\n    node suite-run.mjs named\n\n' + recipe,
+    [dir + '/package.json']: JSON.stringify({ scripts: { 'test:tree': 'node suite-run.mjs tree' } }),
+    [dir + '/build-manifest.json']: JSON.stringify({ gate: { projects: { orchestrator: { dir, run: { kind: 'just', recipe: 'gate' } } } } }),
+    [dir + '/suite-run.mjs']: '// launcher', [dir + '/suite-skips.mjs']: '// reporter',
+    [dir + '/attested-list.test.mjs']: '// fragment', [dir + '/cargo-affected.test.mjs']: '// dynamic',
+    [hook]: 'exit 42', [local]: 'exit 43',
+    [list]: JSON.stringify({ groups: [{ runner: 'node', files: [
+      { file: 'attested-list.test.mjs', reads: [hook] }, { file: 'cargo-affected.test.mjs', tree: true },
+    ] }] }),
+  } });
+  for (const [recipe, target, other] of [['gate', hook, local], ['gate-tree', local, hook]]) {
+    const inventory = recipeProgramInventoryAt(repo, base, recipe, { env, file });
+    assert.ok(inventory.inputs.some(([name]) => name === target));
+    assert.ok(!inventory.paths.includes(other));
+    assert.equal(inventory.digest, null);
+  }
 });
