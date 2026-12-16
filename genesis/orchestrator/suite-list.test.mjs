@@ -499,7 +499,14 @@ test('F3b keys and stages the tree loader and transitive compiler from the root 
   const project = { name: 'orchestrator-tree', dir: 'genesis/orchestrator', run: { kind: 'just', recipe: 'gate-tree' } };
   const expected = gateChildEnv(project, { PATH: '/bin', [TREE_TSX_ENV]: 'forged' }, root)[TREE_TSX_ENV];
   assert.equal(expected, treeLoaderDigest(root));
+  const shim = 'node_modules/tsx/node_modules/.bin/esbuild';
+  mkdirSync(join(root, 'node_modules/tsx/node_modules/.bin'), { recursive: true });
+  writeFileSync(join(root, shim), 'NODE_PATH=/different/worktree');
+  assert.equal(treeLoaderDigest(root), expected, 'an unstaged shim does not tie the loader to the checkout');
   const loader = stageTreeLoader(root, join(top, 'private'), expected);
+  assert.equal(existsSync(join(top, 'private', shim)), false);
+  const carried = gateChildEnv(project, { PATH: '/bin', GATE_RUN_KIND: 'carried' }, root);
+  assert.match(carried.GATE_TREE_ENV_REFUSED, /unreviewed tree installed package closure/);
   assert.equal(readFileSync(new URL(loader), 'utf8'), '// installed');
   assert.ok(plan(suite, 'tree', { loader })[0].args.includes(loader));
   writeFileSync(compiler, 'changed');

@@ -45,7 +45,7 @@ import { crateKeys, EPRFS_RECIPE_STEP_COVERAGE } from './crate-keys.mjs';
 import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, outlook, resolveSession, selfOwner, stopRequested } from './gate-live.mjs';
 import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
 import { prepareTask, readTaskStatus, sourceViewMode, taskAnswer, taskEnabled } from './gate-task.mjs';
-import { checkCarriedPackages, TREE_TSX_ENV, SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
+import { SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
 import { ENVELOPE_LISTS, ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, TREE_ENV_MARKER, gateEnvelope } from './suite-env.mjs';
 
 // GATE_ROOT lets a fixture repository drive the CLI (the a2o pin-attestation story).
@@ -1969,10 +1969,6 @@ export function runProject(project, printOnly, namesOnly, {
     return complete(0, 'skipped');
   }
   if (childEnv[ENVELOPE_REFUSED_ENV]) return envelopeRefusedGate(childEnv[ENVELOPE_REFUSED_ENV]);
-  if (carried && project.name === 'orchestrator-tree') {
-    try { checkCarriedPackages('tree', childEnv[TREE_TSX_ENV]); }
-    catch (error) { return envelopeRefusedGate(error.message); }
-  }
 
   // Explicit crate gates carry the same style floor as changed-project selection.
   liveEvent(env, { kind: 'gate-start', project: project.name });

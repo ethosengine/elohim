@@ -92,7 +92,7 @@ test('F3b materialises the inventoried blob even when a checkout has replacement
 
 test('F3b binds carried packages to the right suite and rejects digest drift', () => {
   const named = 'd091cb80604e294fefb8dc47c7fd0f5add71372d4df2d613568c580e05f810ea';
-  const tree = '3b6c537412ebe537c2c176d937aedd321b50eb13351d00f3b3670e12e6f23a7c';
+  const tree = '2c6cf5d94eb1bdc648d1f2010bf1efd4c6b80ec936a79f7602a6642ffa9434d6';
   for (const [side, digest] of [['named', named], ['tree', tree]]) {
     checkCarriedPackages(side, digest);
     for (const bad of [undefined, '', digest.slice(1), side === 'tree' ? named : tree]) {

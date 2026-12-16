@@ -57,7 +57,7 @@ export function gitEnv({ execPath = process.execPath } = {}) {
     LANG: 'C.UTF-8',
     TZ: 'UTC',
     GIT_CONFIG_NOSYSTEM: '1',
-    GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_GRAFT_FILE: '/dev/null',
+    GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1',
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'safe.directory',
@@ -375,8 +375,14 @@ export function packageClosure(root, modules = {}, { check = () => {} } = {}) {
 }
 
 /** Copies a package closure from `root` to `dest`. */
-export function copyClosure(closure, dest, { root }) {
-  for (const pkg of closure.packages) cpSync(join(root, pkg), join(dest, pkg), { recursive: true, verbatimSymlinks: true });
+export function copyClosure(closure, dest, { root, omitBin = false }) {
+  for (const pkg of closure.packages) {
+    const from = join(root, pkg);
+    cpSync(from, join(dest, pkg), {
+      recursive: true, verbatimSymlinks: true,
+      ...(omitBin && { filter: path => path !== join(from, 'node_modules/.bin') }),
+    });
+  }
   for (const [at, text] of closure.links) {
     const to = join(dest, at);
     if (existsSync(to) || isLink(to)) continue;
@@ -385,26 +391,27 @@ export function copyClosure(closure, dest, { root }) {
   }
 }
 
-function listing(dir, prefix = '', { check = () => {}, readFile = readFileSync } = {}) {
+function listing(dir, prefix = '', { check = () => {}, readFile = readFileSync, omitBin = false } = {}) {
   const rows = [];
   for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     check();
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (omitBin && rel === 'node_modules/.bin') continue;
     const path = join(dir, rel);
     if (entry.isSymbolicLink()) rows.push([rel, 'link', readlinkSync(path)]);
-    else if (entry.isDirectory()) rows.push(...listing(dir, rel, { check, readFile }));
+    else if (entry.isDirectory()) rows.push(...listing(dir, rel, { check, readFile, omitBin }));
     else if (entry.isFile()) rows.push([rel, (lstatSync(path).mode & 0o111) ? 'exec' : 'file', sha256(readFile(path))]);
   }
   return rows;
 }
 
 /** One digest over every file, mode and link of a package closure as it lies under `base`. */
-export function closureDigest(closure, base, { check = () => {}, readFile = readFileSync } = {}) {
+export function closureDigest(closure, base, { check = () => {}, readFile = readFileSync, omitBin = false } = {}) {
   return sha256(JSON.stringify({
     v: 1, links: closure.links,
     packages: closure.packages.map(pkg => {
       check();
-      return [pkg, listing(join(base, pkg), '', { check, readFile })];
+      return [pkg, listing(join(base, pkg), '', { check, readFile, omitBin })];
     }),
   }));
 }
@@ -456,7 +463,7 @@ export function materializedPaths(root) {
 // only. Local gates on other platforms still use their own measured closures.
 const carriedPackages = {
   named: 'd091cb80604e294fefb8dc47c7fd0f5add71372d4df2d613568c580e05f810ea',
-  tree: '3b6c537412ebe537c2c176d937aedd321b50eb13351d00f3b3670e12e6f23a7c',
+  tree: '2c6cf5d94eb1bdc648d1f2010bf1efd4c6b80ec936a79f7602a6642ffa9434d6',
 };
 
 export function checkCarriedPackages(side, digest) {
@@ -478,14 +485,18 @@ export const usesTreeTsx = suite => suite.groups?.some(group =>
   group.runner === 'node-tsx' && group.files.some(entry => entry.tree)) ?? false;
 const loaderModules = { '.': ['tsx'] };
 
-export function treeLoaderDigest(root) {
-  const lock = readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8');
-  return verifyViewPackages(root, loaderModules, lock).packages;
+export function treeLoaderDigest(root, lock = readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8')) {
+  // pnpm writes absolute checkout paths into package-local command shims.
+  // The loader imports esbuild directly. Omit shims from both the source
+  // fingerprint and the private copy, then hash the entire staged closure.
+  const closure = packageClosure(root, loaderModules);
+  checkLockVersions(closure, lock, { root });
+  return closureDigest(closure, root, { omitBin: true });
 }
 
 export function stageTreeLoader(root, dest, expected) {
   const closure = packageClosure(root, loaderModules);
-  copyClosure(closure, dest, { root });
+  copyClosure(closure, dest, { root, omitBin: true });
   if (linksOutside(dest).length) throw new Error('tsx dependency leaves the staged view');
   const lock = readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8');
   const { packages } = verifyViewPackages(dest, loaderModules, lock);

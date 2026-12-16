@@ -99,7 +99,7 @@ import { literalImportClosure } from './gate-fence-scope.mjs';
 import { auditedPrograms, bootstrapInventoryAt, cargoStepContracts, recipeContracts } from './gate-bootstrap-inventory.mjs';
 import { catBlobs } from './fleet-roll-guard.mjs';
 import { declarationProblems, reviewedProbes } from './suite-env.mjs';
-import { checkCarriedPackages, gitEnv, moduleStore, suiteInventory, verifyViewPackages } from './suite-inventory.mjs';
+import { checkCarriedPackages, gitEnv, moduleStore, suiteInventory, treeLoaderDigest, verifyViewPackages } from './suite-inventory.mjs';
 
 /** `GATE_RECIPE_KEY=shadow|off`, default shadow. There is deliberately no `on` yet. */
 export function recipeKeyMode(env = process.env) {
@@ -804,7 +804,15 @@ function memberPrograms(dump, reached, file, source) {
     return null;
   }
   const externalExpression = value => value != null && literalExpression(value) === null;
-  if (Object.values(dump.assignments || {}).some(assignment => assignment.export || externalExpression(assignment.value))) {
+  // The error and settings gates export an empty RUSTFLAGS, then use
+  // gate-steps to run three local Just recipes. Bind the whole file including
+  // those children and keep the nested Just PATH and name checks below.
+  const local = STEP_GATES.get(file + '#gate');
+  const nested = local?.nested && sha(source) === local.fileSha256 && reached.size === 4 &&
+    ['gate', 'fmt-check', 'clippy', 'test'].every(name => reached.has(name)) &&
+    Object.keys(dump.assignments || {}).length === 1 &&
+    dump.assignments.RUSTFLAGS?.export && dump.assignments.RUSTFLAGS.value === '';
+  if (!nested && Object.values(dump.assignments || {}).some(assignment => assignment.export || externalExpression(assignment.value))) {
     unresolved.add('justfile assignment has unresolved inputs');
   }
   // A configured interpreter, working directory or dotenv source can resolve
@@ -819,11 +827,13 @@ function memberPrograms(dump, reached, file, source) {
         (member.dependencies || []).some(dep => externalExpression(dep.star) || (dep.arguments || []).some(externalExpression))) {
       unresolved.add(name);
     }
+    if (nested && name !== 'gate') continue;
     const gate = STEP_GATES.get(file + '#' + name);
-    if (gate && reached.size === 1 && !customSetting && !member.shebang && !member.attributes?.length &&
+    if (gate && (gate.nested ? nested : reached.size === 1) && !customSetting && !member.shebang && !member.attributes?.length &&
         !member.dependencies?.length && !member.parameters?.length && !dump.unexports?.length &&
         (gate.fileSha256 ? sha(source) === gate.fileSha256 : sha(json(member.body)) === gate.bodySha256)) {
       steps = gate;
+      nestedJust = Boolean(gate.nested);
       usesRootSubstitution = Boolean(gate.bodySha256);
       for (const path of STEP_PROGRAMS) paths.add(posix.relative(justDir, path));
       continue;
@@ -1508,7 +1518,11 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       reviewed.set(steps.binding.manifest, 'binding');
       contractCwds.add(steps.cwd);
       if (steps.bodySha256) refusedEnv.add('CDPATH');
-      for (const child of STEP_PROGRAMS) walk(child);
+      for (const child of [...STEP_PROGRAMS, ...(steps.programs || [])]) walk(child);
+      for (const [fixture, pin] of Object.entries(steps.fixtureInputs || {})) {
+        paths.add(fixture);
+        reviewed.set(fixture, pin);
+      }
     }
     for (const path of closure.programs.bindings) {
       if (path !== NAMED_SUITE.path && !Object.hasOwn(CONTRACTS, path)) continue;
@@ -1546,11 +1560,12 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       else {
         const listText = sources.get(list);
         const side = named ? 'named' : 'tree';
-        const modules = named ? JSON.parse(listText).modules : { '.': ['tsx'] };
         readPrograms(['pnpm-lock.yaml']);
         try {
-          const installed = verifyViewPackages(root, modules, sources.get('pnpm-lock.yaml'));
-          checkCarriedPackages(side, installed.packages);
+          const lock = sources.get('pnpm-lock.yaml');
+          const digest = named ? verifyViewPackages(root, JSON.parse(listText).modules, lock).packages
+            : treeLoaderDigest(root, lock);
+          checkCarriedPackages(side, digest);
           if (named) {
             // Dynamic shell fixtures run in a materialised view. Bind *all* its
             // files, including submodule inputs, to E even if no literal import

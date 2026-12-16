@@ -235,7 +235,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "355d350e681719e3ded50a7f1ebf5bc7ba77cdfd828528c3ef23ae1c08509e46",
+      "sha256": "1e7bf8264bd724ba70c316734692250b30ac17909dc00fbbaf98cecd8e87a889",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -245,7 +245,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "eeb8ef25baa7fba2c0551ad7b90de6e323f170d6d566cde703ee6cdbdcab84fa",
+      "sha256": "32b553052a1006950e6d5d54f251a8a845d767a71758b4bfbf45214c5ae8fbb2",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
@@ -305,7 +305,7 @@
     },
     "genesis/orchestrator/rust-style.sh": {
       "mode": "100755",
-      "sha256": "8329f19f3629914d188abc4ebc4c4c066cced4fefe0c585729aea4e94abece17",
+      "sha256": "12819d1302ffb247b18e75d71b5f8a7fa077cc27e0393c89152d2c99c45ff7ef",
       "site": "style build environment, pool policy, native checker and lockfile"
     },
     "genesis/orchestrator/rust-style/Cargo.lock": {
@@ -380,12 +380,12 @@
     },
     "genesis/orchestrator/suite-env.mjs": {
       "mode": "100644",
-      "sha256": "a0cbde57c64c60dbd4fa078dcaffc6d80b9214e2f83c817dc476640cfd3052e0",
+      "sha256": "caf52cfe8b128381a6099f6d8d1fcbdef15fe70a5f15694be9eea74507dd439e",
       "site": "orchestrator-tree envelope: declared tools (keyed by identity), values, the epr identity and the run directory, read from suite-reads.json"
     },
     "genesis/orchestrator/suite-inventory.mjs": {
       "mode": "100644",
-      "sha256": "e6844e99701ed0a893a3a994d958e27306f379a40e67ca9e8bc1bc457f9ea34f",
+      "sha256": "b3ae8379d24d09227535bba658f5338759247d05a04902005ecba54aea31db0c",
       "site": "bounded suite input policy, pinned submodules and declared package inputs"
     },
     "package.json": {
@@ -580,6 +580,32 @@
     }
   },
   "cargoSteps": {
+    "rust-style-checker": {
+      "manifest": "genesis/orchestrator/build-manifest.json",
+      "dir": "genesis/orchestrator/rust-style",
+      "workspace": "genesis__orchestrator__rust-style",
+      "cwd": ".",
+      "bodySha256": "aefa510fe08eb7656f34a4c7a8ff91f251a2baad46caffc319666ed6eb0a69f5",
+      "programs": [
+        "genesis/orchestrator/rust-style.sh",
+        "genesis/orchestrator/rust-style-build-env.sh",
+        "genesis/agentic/bin/pool-lib.sh"
+      ],
+      "fixtureInputs": {
+        "genesis/orchestrator/rust-style/test_source_distribution.py": {
+          "mode": "100644",
+          "sha256": "7be55bab15dfad7fe93663536dbbf3e963f0cc30a615fb2ef5fe643ad7c74d4c"
+        },
+        "genesis/orchestrator/rust-style/source-distribution.py": {
+          "mode": "100644",
+          "sha256": "69a5cb1557fea6fd20c54a117d2f7c61ded34791f74dfc15bb617fde85473359"
+        }
+      }
+    },
+    "elohim-error": {"manifest": "elohim/holochain/build-manifest.json", "dir": "elohim/elohim-error", "workspace": "elohim/elohim-error", "cwd": "elohim/elohim-error", "nested": true, "fileSha256": "6dde92d09c98bee3fbe4cdac3575aa4ea647de7b0d33b586a3a74c225f90f4ab"},
+    "elohim-settings": {"manifest": "elohim/holochain/build-manifest.json", "dir": "elohim/elohim-settings", "workspace": "elohim/elohim-settings", "cwd": "elohim/elohim-settings", "nested": true, "fileSha256": "13fbebb076de65dd5145486064dbcba8d4c9d2cec370487f34924f6f0d79d567"},
+    "elohim-placement": {"manifest": "elohim/placement/build-manifest.json", "dir": "elohim/placement", "workspace": "elohim", "cwd": "elohim/placement", "fileSha256": "3be6fe4952e4c3eb241099179acd57eecd65a9bd4515bb15e77907d17480a692"},
+    "seam-contracts": {"manifest": "elohim/epr/build-manifest.json", "dir": "crates/seam-contracts", "workspace": "crates/seam-contracts", "cwd": "crates/seam-contracts", "bodySha256": "bff1a3d235c5e60062039b7e9e732ea1ee2f5f50a355a7424ab0a6d10103e39b"},
     "browser-bridge": {"manifest": "bridges/browser/build-manifest.json", "dir": "bridges/browser", "workspace": "bridges/browser", "cwd": "bridges/browser", "fileSha256": "0fb68696aa737df975472b0a5a6c94702ee547bd13433e22f4e0d30e163e76e8"},
     "cargo-bridge": {"manifest": "bridges/cargo/build-manifest.json", "dir": "bridges/cargo", "workspace": "cargo-bridge", "cwd": "bridges/cargo", "fileSha256": "9df91a9c18457c6fe27ecb40b95e9adebedeb049adb2b3d1b208f48f7114093a"},
     "consent-grant": {"manifest": "elohim/epr/build-manifest.json", "dir": "crates/consent-grant", "workspace": "crates/consent-grant", "cwd": "crates/consent-grant", "bodySha256": "a0faf09192689d0b3df3d4dfca48d92292ac9b76b811f06aaa56a83d604cc1ee"},

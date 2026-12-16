@@ -125,7 +125,10 @@ test('every registered local gate has a recipe inventory or an explicit coverage
 // F3 slice 1, item 4: the carried-coverage floor. These gates' execution-root checks are COVERED at
 // this commit; a change that withholds coverage from any of them fails here, not at a carrier's
 // first decline. Raise the floor as gates join it; lowering it is a governance change.
-const COVERED_FLOOR = ['doorway', 'elohim-storage', 'eprfs', 'eprfs-live-corpus', 'orchestrator', 'reach-drift', 'schema-dna', 'steward-node'];
+const COVERED_FLOOR = [
+  'doorway', 'elohim-error', 'elohim-placement', 'elohim-settings', 'elohim-storage', 'eprfs', 'eprfs-live-corpus',
+  'orchestrator', 'reach-drift', 'rust-style-checker', 'schema-dna', 'seam-contracts', 'steward-node',
+];
 
 /** A carried gate's checks as the carrier makes them: held-tool-watch's carry_watch_env over this
  * process's environment and a real private bytecode prefix, then _carry_gate_env with the grant and

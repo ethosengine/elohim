@@ -47,7 +47,7 @@ import {
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { deviceHead, storeOf, toolWrapper, wrappedTool } from './device-epr.mjs';
 
-import { TREE_TSX_ENV, treeLoaderDigest, usesTreeTsx } from './suite-inventory.mjs';
+import { checkCarriedPackages, TREE_TSX_ENV, treeLoaderDigest, usesTreeTsx } from './suite-inventory.mjs';
 
 export { toolWrapper };
 
@@ -422,8 +422,10 @@ export function gateEnvelope(project, base, root, { cargoEnv = null } = {}) {
   if (declared.error) return { env: {}, refused: `${REFUSAL_PREFIX}: ${declared.error} (restore it and rerun: just gate ${project.name})` };
   const built = treeEnvelope(base, declared.decl, { stage: 'gate', cargoEnv });
   if (!built.refused && declared.tsx) {
-    try { built.env[TREE_TSX_ENV] = treeLoaderDigest(root); }
-    catch (error) { return { env: {}, refused: REFUSAL_PREFIX + ': ' + error.message }; }
+    try {
+      built.env[TREE_TSX_ENV] = treeLoaderDigest(root);
+      if (base.GATE_RUN_KIND === 'carried') checkCarriedPackages('tree', built.env[TREE_TSX_ENV]);
+    } catch (error) { return { env: {}, refused: REFUSAL_PREFIX + ': ' + error.message }; }
   }
   return built;
 }

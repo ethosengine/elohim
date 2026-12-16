@@ -2231,10 +2231,14 @@ test('F3b native steps require the reviewed cwd, helper argv, profile and manife
     'elohim/holochain/.cargo/config.toml': readFile('elohim/holochain/.cargo/config.toml'),
     'crates/elohim-blob-store/justfile': readFile('crates/elohim-blob-store/justfile'),
     'elohim/Cargo.toml': '[workspace]\n',
+    ...Object.fromEntries(['elohim/placement/justfile', 'elohim/placement/build-manifest.json',
+      'elohim/elohim-error/justfile', 'elohim/elohim-settings/justfile', 'elohim/holochain/build-manifest.json']
+      .map(path => [path, readFile(path)])),
   }, 'local native gates');
   const read = (name, commit = fixture, overrides = {}) => {
     const manifestPath = ({
       'elohim-compute': 'elohim/elohim-compute', 'elohim-live-session': 'elohim/elohim-live-session',
+      'elohim-error': 'elohim/holochain', 'elohim-settings': 'elohim/holochain', 'elohim-placement': 'elohim/placement',
       'elohim-ark': 'elohim/ark', 'hc-dbtool': 'elohim/holochain/tools/hc-dbtool',
     }[name] || 'elohim/epr') + '/build-manifest.json';
     const project = { name, manifestPath, ...JSON.parse(readFile(manifestPath)).gate.projects[name] };
@@ -2242,9 +2246,15 @@ test('F3b native steps require the reviewed cwd, helper argv, profile and manife
     return gateMachineryInventoryAt(root, commit, project.run.recipe, { env, file, project, ...overrides });
   };
   for (const name of ['elohim-blob-store', 'elohim-compute', 'elohim-epr', 'elohim-live-session',
-    'elohim-ark', 'elohim-storage-client', 'consent-grant', 'hc-dbtool']) {
+    'elohim-ark', 'elohim-storage-client', 'consent-grant', 'hc-dbtool', 'elohim-error', 'elohim-settings', 'elohim-placement', 'seam-contracts']) {
     const gate = read(name);
     assert.match(gate.digest || '', /^[0-9a-f]{64}$/, name + ': ' + gate.unresolved.join('; '));
+  }
+  for (const name of ['elohim-error', 'elohim-settings']) {
+    const file = 'elohim/' + name + '/justfile';
+    const drift = commitFiles(root, { [file]: readFile(file).replace('    cargo test\n', '    cargo test --lib\n') }, 'child drift');
+    assert.equal(read(name, drift).digest, null);
+    assert.equal(read(name, fixture, { env: { ...env, JUST_JUSTFILE: '/other' } }).digest, null);
   }
   const manifestPath = 'elohim/ark/build-manifest.json';
   const project = { name: 'elohim-ark', ...JSON.parse(readFile(manifestPath)).gate.projects['elohim-ark'] };
