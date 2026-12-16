@@ -233,6 +233,11 @@
       "sha256": "88ac932ffae0af477db9ab0816c47165548b9a846042a0f81bf891982bce6ad0",
       "site": "opt-in selector only: read working-tree recipes and Cargo metadata --offline --no-deps, absent from target execution"
     },
+    "genesis/orchestrator/gate-tree-view.mjs": {
+      "mode": "100644",
+      "sha256": "54122a17d1f48f49b3a02c65194e104e61b5abfd5dfdd8fa6534ad61ac567570",
+      "site": "fresh index and committed tree, device object stores and pinned packages for tree fixtures"
+    },
     "genesis/orchestrator/gate-typescript.mjs": {
       "mode": "100644",
       "sha256": "edd6bee8a88786a151d044ccb5bcca39e140a99dfea5d87533929571948bc6d7",
@@ -240,12 +245,12 @@
     },
     "genesis/orchestrator/gate-python.mjs": {
       "mode": "100644",
-      "sha256": "97ababea78814d463e1d964d658d314b643c82b25f8eaee0dfe54e8bfee1f26a",
+      "sha256": "fd3d58ff92af361d7357e9a47e1e086323fe7976e1cf8eac1f4d3163bba02303",
       "site": "isolated tree Python fixture and committed suite selection"
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "0a1e9d491183db2d0fc941f1033bf3832f7c92807f87be0760a3248fb1e5aba6",
+      "sha256": "8babb18191b2cecd90ffde8aaec5de8e54c96365b08583531ae43f19dc3e22ef",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -255,7 +260,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "37004c2731e7249bc74bf0ab293e04e40044c4bfa422b5d77f5d16050763ccc3",
+      "sha256": "2395f0091ec7bb380396be6a94c167b875dfdc79606be288de68452af7802ce3",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
@@ -395,7 +400,7 @@
     },
     "genesis/orchestrator/suite-inventory.mjs": {
       "mode": "100644",
-      "sha256": "b3ae8379d24d09227535bba658f5338759247d05a04902005ecba54aea31db0c",
+      "sha256": "bb6b5867911a3d1f2179e1a54d34f0a156edbdc535c2743fbf4951761821c214",
       "site": "bounded suite input policy, pinned submodules and declared package inputs"
     },
     "package.json": {

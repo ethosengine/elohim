@@ -98,6 +98,7 @@ import { globCovers, readCovers } from './gate-input-audit.mjs';
 import { literalImportClosure } from './gate-fence-scope.mjs';
 import { auditedPrograms, bootstrapInventoryAt, cargoStepContracts, recipeContracts } from './gate-bootstrap-inventory.mjs';
 import { catBlobs } from './fleet-roll-guard.mjs';
+import { treeViewInventory } from './gate-tree-view.mjs';
 import { pyLauncher, pythonEntries } from './gate-python.mjs';
 import { tsGates, tsInventory, tsLauncher } from './gate-typescript.mjs';
 import { declarationProblems, reviewedProbes } from './suite-env.mjs';
@@ -516,7 +517,10 @@ if [[ -z "\${EPR_BIN:-}" ]]; then
 fi
 pnpm run test:tree`;
 const DIRECT_TREE = 'genesis/orchestrator/suite-run.mjs#tree';
-const DIRECT_TREE_SCRIPT = TREE_SCRIPT.replace('pnpm run test:tree', 'node suite-run.mjs tree');
+const DIRECT_TREE_SCRIPT = TREE_SCRIPT.replace('pnpm run test:tree', `if [[ "\${GATE_TREE_CARRIED:-}" == 1 ]]; then
+  exec node gate-tree-view.mjs
+fi
+node suite-run.mjs tree`);
 const BERTH_TEST = 'genesis/agentic/berth_test.py';
 const PY_LIB = '.claude/scripts/_lib';
 const HARVEST_SCRIPT = '.claude/scripts/ci-harvest.py';
@@ -554,7 +558,7 @@ const NESTED_SHELLS = new Map([
 
 // Feed suite-run's file operands to the ordinary import walk. A declared data
 // read alone does not establish execution. Keep known inputs even on a bad row.
-function suitePrograms(text, paths, suiteEntries, unresolved, side, reviewedDispatch) {
+function suitePrograms(text, paths, suiteEntries, unresolved, side, reviewedDispatch, staged = false) {
   let suite;
   try { suite = JSON.parse(text); } catch { /* keep walking the other programs */ }
   const groups = suite?.groups;
@@ -631,7 +635,7 @@ function suitePrograms(text, paths, suiteEntries, unresolved, side, reviewedDisp
           unresolved.add(`${file}: missing declared read of ${program}`);
         }
       }
-      if (!reviewedDispatch || tree) unresolved.add(`${file}: nested shell execution remains unaudited`);
+      if (!reviewedDispatch || (tree && !staged)) unresolved.add(`${file}: nested shell execution remains unaudited`);
     }
   }
 }
@@ -856,6 +860,7 @@ function memberPrograms(dump, reached, file, source) {
         !member.dependencies?.length && !dump.unexports?.length && text === DIRECT_TREE_SCRIPT &&
         member.body.every(line => line.length === 1 && typeof line[0] === 'string')) {
       bindings.add(DIRECT_TREE);
+      paths.add('gate-tree-view.mjs');
       for (const path of ['suite-run.mjs', 'suite-reads.json']) paths.add(path);
       continue;
     }
@@ -1638,6 +1643,13 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
               throw new Error('non-regular named suite input');
             }
             suiteView = view;
+          } else if (directTree) {
+            // This suite evaluates arbitrary fixtures and Git history. Restrict
+            // carrying to the complete reviewed recipe and identical source tree.
+            if (sha(sources.get(file) ?? '') !== 'e93ccaad91d47eee83407ed4fb566fc1d9c5bcd0777345f70f20ef8c7c847cf2') {
+              throw new Error('unreviewed tree gate recipe');
+            }
+            suiteView = treeViewInventory(root, commit);
           }
         } catch (error) { unresolved.add(side + ' suite: ' + error.message.split('\n')[0]); }
       }
@@ -1667,7 +1679,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
         if (path === NAMED_SUITE.list && closure.programs.bindings.includes(NAMED_SUITE.path)) {
           suitePrograms(text, paths, suiteEntries, unresolved, 'named', dispatch);
         } else if (path === NAMED_SUITE.list && tree) {
-          suitePrograms(text, paths, suiteEntries, unresolved, 'tree', dispatch);
+          suitePrograms(text, paths, suiteEntries, unresolved, 'tree', dispatch, Boolean(suiteView));
         } else if (packages.has(path)) {
           const scripts = JSON.parse(text).scripts || {};
           if (path === TREE_PACKAGE && closure.programs.bindings.includes(TREE_PACKAGE)) {

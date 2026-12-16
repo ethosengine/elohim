@@ -58,8 +58,8 @@ export function pythonEntries(side, entries) {
 function run(root, side, scratch) {
   checkTsAncestors(scratch);
   const view = join(scratch, 'view');
-  const commit = process.env.GATE_PYTHON_COMMIT;
-  if (process.env.GATE_PYTHON_CARRIED === '1' && !commit) throw new Error('missing Python gate commit');
+  const commit = process.env.GATE_TREE_COMMIT;
+  if (process.env.GATE_TREE_CARRIED === '1' && !commit) throw new Error('missing Python gate commit');
   let pipelines;
   if (commit !== undefined) {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error('invalid Python gate commit');

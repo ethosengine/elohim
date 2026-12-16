@@ -2104,11 +2104,11 @@ export function runProject(project, printOnly, namesOnly, {
   const pushed = (env.GATE_COMMIT || '').trim();
   const gateCommit = pushed ? (revParse(pushed) || pushed) : (headSha || 'HEAD');
   delete childEnv.GATE_TS_COMMIT;
-  delete childEnv.GATE_PYTHON_COMMIT;
-  delete childEnv.GATE_PYTHON_CARRIED;
+  delete childEnv.GATE_TREE_COMMIT;
+  delete childEnv.GATE_TREE_CARRIED;
   if (carried && project.name === 'orchestrator-tree') {
-    childEnv.GATE_PYTHON_CARRIED = '1';
-    childEnv.GATE_PYTHON_COMMIT = gateCommit;
+    childEnv.GATE_TREE_CARRIED = '1';
+    childEnv.GATE_TREE_COMMIT = gateCommit;
   }
   // The run's input class (gate-inputs.mjs), read by this key and its reuse selector.
   // Resolving it (a probe at most once per push) is taken out of the gate's timed span.

@@ -1055,7 +1055,7 @@ test('F3b follows tree suite package dispatch, imports, tsx and shell operands o
   const list = dir + '/suite-reads.json';
   const source = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
   const recipe = 'gate-tree: test-suite-tree\n\ntest-suite-tree:\n' +
-    source.split('test-suite-tree:\n')[1].split('\n\n')[0].replace('node suite-run.mjs tree', 'pnpm run test:tree') + '\n';
+    source.split('test-suite-tree:\n')[1].split('\n\n')[0].replace(/    if \[\[ "\$\{GATE_TREE_CARRIED[\s\S]*$/, '    pnpm run test:tree') + '\n';
   const script = value => JSON.stringify({ scripts: { 'test:tree': value } });
   const group = (runner, file) => ({ runner, files: [{ file, tree: 'checkout' }] });
   const groups = [group('bash', '../../scripts/run.test.sh'), group('node-tsx', '../scripts/render.test.mjs'),
@@ -2390,7 +2390,7 @@ test('F3b Python gate bindings require the reviewed side and argv', { skip }, ()
 test('F3b refuses carried Python dispatch without a fully specified revision', () => {
   for (const ref of ['', 'HEAD']) {
     const child = spawnSync(process.execPath, [join(import.meta.dirname, 'gate-python.mjs'), 'berth'], {
-      encoding: 'utf8', env: { PATH, GATE_PYTHON_CARRIED: '1', GATE_PYTHON_COMMIT: ref },
+      encoding: 'utf8', env: { PATH, GATE_TREE_CARRIED: '1', GATE_TREE_COMMIT: ref },
     });
     assert.notEqual(child.status, 0);
     assert.match(child.stderr, /(?:missing|invalid) Python gate commit/);

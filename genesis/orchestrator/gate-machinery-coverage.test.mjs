@@ -127,7 +127,7 @@ test('every registered local gate has a recipe inventory or an explicit coverage
 // first decline. Raise the floor as gates join it; lowering it is a governance change.
 const COVERED_FLOOR = [
   'doorway', 'elohim-error', 'elohim-placement', 'elohim-settings', 'elohim-storage', 'eprfs', 'eprfs-live-corpus', 'epr-ts', 'genesis',
-  'orchestrator', 'reach-drift', 'rust-style-checker', 'schema-dna', 'seam-contracts', 'steward-node',
+  'orchestrator', 'orchestrator-tree', 'reach-drift', 'rust-style-checker', 'schema-dna', 'seam-contracts', 'steward-node',
 ];
 
 /** A carried gate's checks as the carrier makes them: held-tool-watch's carry_watch_env over this
