@@ -119,3 +119,17 @@ matched both GCC probes and twelve link inputs for Shem’s storage record at
 library and startup inputs. The [receipt](evidence/f2r-storage-floor-1216.json)
 covers C probes only. A full recorded build on that floor, reciprocal family
 selection and compatible use remain open.
+
+### Storage Cargo link, 2026-12-16
+
+The [offline storage build](f2r-runbook.md#rehearse-the-storage-link-on-the-shared-floor)
+finished in 18 minutes 17 seconds on Ethosengine. GNU BFD loaded 19 startup
+and library files from the verified Shem sysroot, including the absolute
+operands of the linker scripts. The [link receipt](evidence/f2r-storage-link-1216.json)
+separates this build from the admission checks on earlier Shem binaries.
+
+All seven published keys in the historical storage family have the same
+method CID and seven different input CIDs. The family reader substitutes
+only target fields and requires the same input. It cannot select another
+of these seven keys on a miss. A recorded build on the shared floor and
+reciprocal family fetches remain open.

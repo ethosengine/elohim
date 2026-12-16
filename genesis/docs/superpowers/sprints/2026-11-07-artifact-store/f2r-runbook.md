@@ -118,3 +118,31 @@ decisions together. Check a v2-compatible build and an incompatible v3
 build on the same emulated v2 CPU. The latter must refuse before launch
 and identify the ISA requirement. Record cached chunks separately from
 transferred chunks. F1r also requires the lander's sibling reuse line.
+
+## Rehearse the storage link on the shared floor
+
+Run from the checkout root in a prepared worktree with its own storage
+pool slot. Use the archive, cache, compiler installation, Python environment
+and historical diff from the probe above. The offline build needs the
+locked crates already present. Allow time for a one-job build.
+
+```bash
+sprint=genesis/docs/superpowers/sprints/2026-11-07-artifact-store
+python3 -B "$sprint/test_f2r_preflight.py"
+python3 -B "$sprint/f2r_storage.py" --compiler "$CC_FLOOR" \
+  --archive "$ARCHIVE" --cache "$CACHE" --diff "$work/diff.json" \
+  > "$work/storage-link.json"
+```
+
+The experiment rechecks the materialized archive and the fourteen probe
+rows before and after Cargo. It passes the floor to the target C build
+and the final Rust linker and requests a private GNU BFD link map. The
+map must contain the PIE probe inputs and may also contain the floor’s
+other libraries, Rust standard libraries, crate archives and generated
+objects. A resolved system library outside the floor refuses the check.
+The map measures the final link. It cannot establish which headers every
+build script opened or the instruction set of the resulting binary.
+
+Keep this receipt separate from native derivations. The additional flags
+and paths differ from the historical method. The experiment never calls
+`artifact put` and supplies no authorization to reuse or launch the output.

@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-16 (F3b, RED preserved). At 826d7c12 all 25 reuse projects returned a digest with zero unresolved inputs and passed execRootExpectation locally. At 3a101e6e the private tree also passed that check for orchestrator-tree, orchestrator and genesis with the pinned submodule manifests and conductor object store. Tree fixtures inspect history, so both sides require the same commit even for identical trees. This measures local coverage only. Grants and live sibling acceptance are unchanged.
-    evidence-fingerprint: sha256:2ac7c3e22cae9179
-    evidence-bytes: 125702
-    evidence-entries: 153
+      DELTA 2026-12-16 (F3b and F2/K6, RED preserved). The private tree run at 3a101e6e passed 1,026 Node and 438 Python tests. All 25 execution checks passed at 45d521310 and its hooked landing settled. At 826d7c12 the full offline storage build and repeat link loaded 19 files from the pinned Shem sysroot. On emulated Nehalem Ark admitted the earlier Shem storage binary and refused its EPR binary and the v3 diagnostic on ISA. Seven historical keys share one method but have different inputs. The new link has no native Produce or reciprocal Use. See the artifact-store sprint’s f2r-storage-link-1216.json.
+    evidence-fingerprint: sha256:f152af5c174328b8
+    evidence-bytes: 126310
+    evidence-entries: 154
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
