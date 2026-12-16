@@ -58,7 +58,7 @@ def bounded(argv, root, timeout, log, text=None, *, env=None, check=None, delega
                 break
         except BaseException:
             if process.poll() is None:
-                process.kill()  # unshare's kill-child tears down PID 1 and its descendants.
+                process.kill()  # Wrapper death tears down PID 1 and its descendants.
             process.wait()
             raise
         finally:

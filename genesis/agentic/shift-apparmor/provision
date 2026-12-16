@@ -30,7 +30,7 @@ verify() {
     cmp "$here/elohim-shift" "$profile"
     cmp "$here/../shift_init.py" "$dest/shift_init.py"
     refuses_direct_command "$launcher"
-    "$launcher" --shift-init /usr/bin/python3 -I -S -c '
+    "$launcher" --shift-init-v2 "$$" /usr/bin/python3 -I -S -c '
 import os, subprocess, sys
 if os.getppid() != 1 or os.getuid() != 0 or os.getgid() != 0:
     sys.exit("missing Shift PID or identity mapping")
@@ -63,6 +63,19 @@ if (( EUID == 0 )); then
             trap - ERR
             setfacl -m "u:$uid:rx" "$launcher"
             ;;
+        _refresh)
+            # Only replace the two entry points under an unchanged, enforcing policy.
+            cmp "$here/elohim-shift" "$profile"
+            grep -Fxq 'elohim-shift//setup (enforce)' /sys/kernel/security/apparmor/profiles ||
+                fail 'Shift policy is not enforcing'
+            [[ $(stat -c '%u:%a' "$dest") == 0:755 && ! -L $dest ]] || fail 'unexpected install directory'
+            install -o root -g root -m 0700 "$2" "$dest/launch.new"
+            [[ $(sha256sum "$dest/launch.new" | cut -d " " -f 1) == "$3" ]] || fail 'launcher changed'
+            install -o root -g root -m 0644 "$here/../shift_init.py" "$dest/init.new"
+            setfacl -m "u:$uid:rx" "$dest/launch.new"
+            mv -T "$dest/init.new" "$dest/shift_init.py"
+            mv -T "$dest/launch.new" "$launcher"
+            ;;
         _remove)
             cmp "$here/elohim-shift" "$profile"
             rm -f "$launcher"
@@ -85,7 +98,7 @@ admin() {
 case "${1:-}" in
     verify) verify ;;
     remove) admin _remove ;;
-    install|check)
+    install|refresh|check)
         check
         for tool in apparmor_parser setfacl getcap cc; do
             command -v "$tool" >/dev/null || fail "missing prerequisite: $tool"
@@ -95,10 +108,10 @@ case "${1:-}" in
         trap 'rm -f "$tmp/launch"; rmdir "$tmp"' EXIT
         cc -static -O2 -Wall -Wextra -Werror "$here/launch.c" -o "$tmp/launch"
         refuses_direct_command "$tmp/launch"
-        if [[ $1 == install ]]; then
-            admin _install "$tmp/launch" "$(sha256sum "$tmp/launch" | cut -d " " -f 1)"
+        if [[ $1 == install || $1 == refresh ]]; then
+            admin "_$1" "$tmp/launch" "$(sha256sum "$tmp/launch" | cut -d " " -f 1)"
             verify
         fi
         ;;
-    *) fail 'usage: provision check|install|verify|remove' ;;
+    *) fail 'usage: provision check|install|refresh|verify|remove' ;;
 esac

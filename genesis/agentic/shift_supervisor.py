@@ -1,8 +1,9 @@
 """External deadline guardian; ark restarts the contained controller.
 
 The guardian owns operations so a controller crash cannot lose their receipts.
-Every agent has a PID namespace, including daemonized descendants. setpriv and
-unshare propagate guardian death to namespace init; namespace death reaps all.
+Every agent has a PID namespace, including daemonized descendants. The portable
+path uses parent-death signals. The AppArmor launcher also watches owner pidfds
+across secure exec transitions. Namespace death reaps all.
 """
 import json
 import ctypes
@@ -73,7 +74,7 @@ SHIFT_LAUNCHER = Path('/usr/local/lib/elohim-shift/launch')
 
 def contained(argv):
     if SHIFT_LAUNCHER.exists():
-        return ['setpriv', '--pdeathsig', 'KILL', str(SHIFT_LAUNCHER), '--shift-init', *argv]
+        return ['setpriv', '--pdeathsig', 'KILL', str(SHIFT_LAUNCHER), '--shift-init-v2', str(os.getpid()), *argv]
     return ['setpriv', '--pdeathsig', 'KILL', 'unshare', '--user', '--map-root-user',
             '--pid', '--fork', '--kill-child=KILL', '--mount-proc',
             sys.executable, str(Path(__file__).with_name('shift.py')), '_init', *argv]

@@ -478,7 +478,8 @@ class ShiftLease(unittest.TestCase):
         fixture = ProcessRecovery('runTest')
         fixture.setUp()
         self.addCleanup(fixture.tearDown)
-        fixture.env['BERTH_DIR'] = str(self.store / 'guardian-berth')
+        fixture.env.update(BERTH_DIR=str(self.store / 'guardian-berth'),
+                           CLAUDE_CONFIG_DIR=str(self.store), CLAUDE_PROJECT_DIR=str(fixture.root))
         (fixture.root / 'genesis').mkdir()
         (fixture.root / 'genesis/agentic').symlink_to(ROOT / 'genesis/agentic', target_is_directory=True)
         marker, finish = fixture.directory / 'nested-lease-result.json', fixture.directory / 'finish-worker'

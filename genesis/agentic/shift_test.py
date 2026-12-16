@@ -31,7 +31,7 @@ class ShiftContainment(unittest.TestCase):
             with patch.object(supervisor, 'SHIFT_LAUNCHER', launcher):
                 command = supervisor.contained(['tool', '--mount-proc', 'a b'])
                 self.assertEqual(command, ['setpriv', '--pdeathsig', 'KILL', str(launcher),
-                                           '--shift-init', 'tool', '--mount-proc', 'a b'])
+                                           '--shift-init-v2', str(os.getpid()), 'tool', '--mount-proc', 'a b'])
                 # A present but unusable installation must fail, never retry without isolation.
                 with self.assertRaises(PermissionError):
                     subprocess.run(command[3:], check=True)
@@ -43,6 +43,16 @@ class ShiftContainment(unittest.TestCase):
                                         '--map-root-user', '--pid', '--fork', '--kill-child=KILL',
                                         '--mount-proc'])
         self.assertEqual(command[-2:], ['_init', 'true'])
+
+    def test_lost_owner_prevents_dispatch_before_init_starts_work(self):
+        from shift_init import namespace_init
+        with subprocess.Popen(['true']) as owner:
+            fd = os.pidfd_open(owner.pid)
+            self.addCleanup(os.close, fd)
+            owner.wait()
+            with patch('shift_init.subprocess.Popen') as launch:
+                self.assertEqual(namespace_init(['true'], (fd,)), 125)
+                launch.assert_not_called()
 
     def test_installed_init_refuses_to_dispatch_outside_pid_one(self):
         with tempfile.TemporaryDirectory() as tmp:

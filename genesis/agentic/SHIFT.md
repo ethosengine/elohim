@@ -306,6 +306,17 @@ of a nested user mapping. The full Shift gate exercises guardian death and
 lease delegation. Keep existing hosts on the original launch path when the
 helper is absent. A failed launch never retries with weaker isolation.
 
+AppArmor can clear a parent-death signal across an executable transition.
+The v2 launcher passes two Linux process descriptors to PID 1 so it can
+observe guardian and wrapper exit independently. A missing owner prevents
+dispatch. If either exits during work, PID 1 exits and the kernel reaps
+the namespace, including detached descendants.
+
+To update the launcher and PID 1 under an unchanged profile, stop active
+shifts and run `genesis/agentic/shift-apparmor/provision refresh` as the
+original operator. Then rerun the Shift gate. Older launchers reject
+the v2 invocation. Use a matching checkout and installed launcher.
+
 After active shifts have stopped, run
 `genesis/agentic/shift-apparmor/provision remove` from the installing revision
 to remove the helper and unload its policy. The installer refuses to overwrite
