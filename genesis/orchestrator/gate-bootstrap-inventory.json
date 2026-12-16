@@ -385,7 +385,7 @@
     },
     "genesis/orchestrator/suite-inventory.mjs": {
       "mode": "100644",
-      "sha256": "25eec9adffee501b355116a63f4d218c0540f377d133fb3130e9c31bc6efb765",
+      "sha256": "e6844e99701ed0a893a3a994d958e27306f379a40e67ca9e8bc1bc457f9ea34f",
       "site": "bounded suite input policy, pinned submodules and declared package inputs"
     },
     "package.json": {

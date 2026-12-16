@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkCarriedPackages, checkLockVersions, closureDigest, gitEnv, moduleStore } from './suite-inventory.mjs';
+import { checkCarriedPackages, checkLockVersions, writeBlobs, closureDigest, gitEnv, moduleStore } from './suite-inventory.mjs';
 
 test('package digest traversal stops before doing work after its deadline check fails', t => {
   const root = mkdtempSync(join(tmpdir(), 'suite-inventory-budget-'));
@@ -71,6 +71,23 @@ test('moduleStore finds a pin from a linked worktree when the main checkout keep
   assert.equal(moduleStore(linked, 'elohim/conductor', 'f'.repeat(40), env), null);
   // The main checkout itself still finds it through the first candidate.
   assert.equal(moduleStore(main, 'elohim/conductor', pin, env), join(main, 'elohim', 'conductor'));
+});
+
+test('F3b materialises the inventoried blob even when a checkout has replacement refs', t => {
+  const root = mkdtempSync(join(tmpdir(), 'suite-replace-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const run = (args, input) => {
+    const result = spawnSync('git', args, { cwd: root, env: { PATH: gitEnv().PATH, HOME: root }, input, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  run(['init', '-q']);
+  const blob = text => run(['hash-object', '-w', '--stdin'], text);
+  const oid = blob('original');
+  run(['replace', oid, blob('replacement')]);
+  assert.equal(run(['cat-file', 'blob', oid]), 'replacement');
+  writeBlobs(root, [{ path: 'entry', oid, mode: '100644' }], root);
+  assert.equal(readFileSync(join(root, 'entry'), 'utf8'), 'original');
 });
 
 test('F3b binds carried packages to the right suite and rejects digest drift', () => {
