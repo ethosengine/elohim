@@ -1,3 +1,4 @@
+import { pythonMatcher } from './gate-python.mjs';
 // Device-local Jenkins verdicts and produced closure notes, written through brit's verified read:
 // a writer reads before it writes, keeps a note with the same tree and verdict, names what it
 // replaces, treats a note brit calls `unverifiable:` as absent, defers what it could not read,
@@ -406,7 +407,8 @@ test('the declared orchestrator gate includes Node and Python attestation regres
   assert.ok(suite.groups.some(group => group.files.some(entry => entry.file === 'brit-attest.test.mjs')));
   const recipes = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
   assert.match(recipes, /^gate-tree:.*\btest-harvest\b/m);
-  assert.match(recipes, /test-harvest:[\s\S]*ci_harvest_\*_test\.py/);
+  assert.match(recipes, /^test-harvest:\n    node gate-python\.mjs harvest$/m);
+  assert.ok(pythonMatcher('harvest').has('.claude/scripts/_lib/__tests__/ci_harvest_attest_test.py'));
 });
 
 // ---------------------------------------------------------------------------------------------

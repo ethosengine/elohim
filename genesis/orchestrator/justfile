@@ -15,7 +15,7 @@ install:
 
 # Lint all Jenkinsfiles via Jenkins's pipeline-model-converter (fast, ~5s).
 lint:
-    bash scripts/lint-jenkinsfiles-fast.sh
+    node gate-python.mjs lint
 
 # CodeNarc style/best-practice pass (slow, advisory). Use when you want the style report.
 lint-style:
@@ -52,7 +52,7 @@ test-baseline-recovery:
 # berth holds pre-push's dev-integration lease and every device's notes; its suite ran under no gate
 # until a pool-policy class (3899eb7f9) left one of its tests red unnoticed.
 test-berth:
-    cd ../.. && python3 -m unittest genesis/agentic/berth_test.py
+    node gate-python.mjs berth
 
 # The suite's named half, in a view of its declared reads with a constructed environment.
 # It builds nothing: no named test runs epr.
@@ -60,7 +60,7 @@ test-suite:
     node suite-run.mjs named
 
 # The suite's tree half, in this checkout. runtime-config-render.test.mjs runs the real epr.
-# Through pnpm, so that test's pnpm stand-in sees the EPR_BIN the recipe resolved.
+# Invoke the envelope's Node directly, without package scripts or PATH shims.
 test-suite-tree:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -69,7 +69,10 @@ test-suite-tree:
       cargo build --manifest-path ../../elohim/eprfs/Cargo.toml --locked -p elohim-epr-cli --bin epr
       export EPR_BIN="$CARGO_TARGET_DIR/debug/epr"
     fi
-    pnpm run test:tree
+    if [[ "${GATE_TREE_CARRIED:-}" == 1 ]]; then
+      exec node gate-tree-view.mjs
+    fi
+    node suite-run.mjs tree
 
 # Regenerate pipeline-list.json from build-manifest.json / pipeline-registry.mjs.
 # Run after editing PIPELINES.
@@ -78,8 +81,4 @@ ci-pipeline-list:
 
 # Harvester regressions, including attestation and hook deadline coverage.
 test-harvest:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    for suite in ../../.claude/scripts/_lib/__tests__/ci_harvest_*_test.py; do
-      python3 "$suite"
-    done
+    node gate-python.mjs harvest

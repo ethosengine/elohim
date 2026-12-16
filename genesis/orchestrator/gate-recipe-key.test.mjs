@@ -8,12 +8,15 @@
  *   node --test genesis/orchestrator/gate-recipe-key.test.mjs
  */
 import { test } from 'node:test';
+import { pyLauncher, pythonEntries, pythonMatcher } from './gate-python.mjs';
+import { shimBytes, treeViewInventory } from './gate-tree-view.mjs';
+import { checkTsAncestors, tsGates, tsLauncher, tsMatcher } from './gate-typescript.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { clearAdmitShadowBudget, grantAdmission } from './gate-grant.mjs';
-import { SIBLING_REUSE_GOVERNANCE_PATHS, execRootExpectation, governanceChangeAt, siblingGovernanceChange } from './gate-evidence.mjs';
+import { SIBLING_REUSE_GOVERNANCE_PATHS, execRootExpectation, execRootRefusal, governanceChangeAt, siblingGovernanceChange } from './gate-evidence.mjs';
 import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
 import { gitEnv, suiteInventory, treeEntries } from './suite-inventory.mjs';
 import { rawCid } from './scripts/brit-attest.mjs';
@@ -982,10 +985,13 @@ test('F3b follows hook and worker shell launches even when their reads disappear
 test('F3b tracks tree Python dispatch at the requested commit without admitting it', { skip }, t => {
   const dir = 'genesis/orchestrator';
   const file = dir + '/justfile';
-  const source = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
-  const body = name => source.split(name + ':\n')[1].split('\n\n')[0].trimEnd();
-  const berth = body('test-berth');
-  const harvest = body('test-harvest');
+  // Historic, ambient launches must continue to report their partial inputs.
+  const berth = '    cd ../.. && python3 -m unittest genesis/agentic/berth_test.py';
+  const harvest = `    #!/usr/bin/env bash
+    set -euo pipefail
+    for suite in ../../.claude/scripts/_lib/__tests__/ci_harvest_*_test.py; do
+      python3 "$suite"
+    done`;
   const fixture = 'gate-tree: test-berth test-harvest\n\ntest-berth:\n' + berth + '\n\ntest-harvest:\n' + harvest + '\n';
   const lib = '.claude/scripts/_lib/';
   const suite = lib + '__tests__/ci_harvest_one_test.py';
@@ -1049,7 +1055,8 @@ test('F3b follows tree suite package dispatch, imports, tsx and shell operands o
   const manifest = dir + '/package.json';
   const list = dir + '/suite-reads.json';
   const source = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
-  const recipe = 'gate-tree: test-suite-tree\n\ntest-suite-tree:\n' + source.split('test-suite-tree:\n')[1].split('\n\n')[0] + '\n';
+  const recipe = 'gate-tree: test-suite-tree\n\ntest-suite-tree:\n' +
+    source.split('test-suite-tree:\n')[1].split('\n\n')[0].replace(/    if \[\[ "\$\{GATE_TREE_CARRIED[\s\S]*$/, '    pnpm run test:tree') + '\n';
   const script = value => JSON.stringify({ scripts: { 'test:tree': value } });
   const group = (runner, file) => ({ runner, files: [{ file, tree: 'checkout' }] });
   const groups = [group('bash', '../../scripts/run.test.sh'), group('node-tsx', '../scripts/render.test.mjs'),
@@ -1098,6 +1105,16 @@ test('F3b follows tree suite package dispatch, imports, tsx and shell operands o
     'scripts/run.test.sh': 'bash inner.sh\n',
     [dir + '/inner.sh']: 'true', [dir + '/inner.mjs']: '// child',
   }, 'suite-relative child programs'));
+  const alias = read(commitFiles(repo, {
+    'genesis/scripts/check.test.ts': fixtureImport('worker.js'),
+    'genesis/scripts/worker.ts': 'export {}',
+    'genesis/scripts/worker.js': 'export {}',
+  }, 'tsx alternatives'));
+  assert.ok(alias.unresolved.some(row => row.startsWith('tsx import resolution:')));
+  for (const suffix of ['.ts', '.js', '.tsx', '.jsx']) {
+    const row = alias.lookupInventory.listings.find(entry => entry.path === 'genesis/scripts' && entry.suffix === suffix);
+    assert.equal(row.names.includes('worker' + suffix), ['.ts', '.js'].includes(suffix));
+  }
   assert.ok(nested.paths.includes(dir + '/inner.sh'));
   assert.ok(nested.paths.includes(dir + '/inner.mjs'));
   assert.equal(nested.digest, null);
@@ -2306,4 +2323,120 @@ test('F3b records the attestation fragment and computed cargo shell even without
     assert.ok(!inventory.paths.includes(other));
     assert.equal(inventory.digest, null);
   }
+});
+
+test('F3b TypeScript gate contracts require the full manifest-selected launch', { skip }, () => {
+  for (const gate of tsGates) {
+    const launch = (line, file = gate.file) =>
+      digest(gate.recipe + ':\n    ' + line + '\n', gate.recipe, { file }).programs;
+    assert.deepEqual(launch(gate.line).bindings, [tsLauncher]);
+    for (const line of [gate.line + ' --help', 'echo ' + gate.line, gate.line + ' && true',
+      'NODE_OPTIONS=--inspect ' + gate.line, gate.line + '\n    echo extra']) {
+      assert.ok(!launch(line).bindings.includes(tsLauncher), line);
+    }
+    assert.ok(!launch(gate.line, 'unrelated/justfile').bindings.includes(tsLauncher));
+    const view = tsMatcher(gate);
+    for (const path of ['pnpm-lock.yaml', 'elohim/epr/tests/vectors/signed_eprs.json',
+      'app/elohim-app/src/app/generated/schema-enums.ts', gate.dir + '/tsconfig.json']) assert.ok(view.has(path), path);
+    assert.ok(!view.has(gate.dir + '-other/src/injected.ts'));
+    assert.equal(view.has('genesis/data/lamad/content/example.json'), gate.project === 'genesis');
+  }
+});
+
+test('F3b carried TypeScript launch refuses a missing or symbolic commit before build', () => {
+  for (const ref of ['', 'HEAD', 'refs/heads/dev']) {
+    const run = spawnSync(process.execPath, [join(import.meta.dirname, 'gate-typescript.mjs'), 'epr-ts'], {
+      encoding: 'utf8', env: { PATH, GATE_RUN_KIND: 'carried', GATE_TS_COMMIT: ref },
+    });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /(?:missing|invalid) gate commit/);
+  }
+});
+
+test('F3b private TypeScript view rejects ancestor lookup shadows including dangling links', t => {
+  const top = mkdtempSync(join(tmpdir(), 'ts-view-'));
+  t.after(() => rmSync(top, { recursive: true, force: true }));
+  const dir = join(top, 'scratch');
+  mkdirSync(dir);
+  checkTsAncestors(dir);
+  symlinkSync('no-such-store', join(top, 'node_modules'));
+  assert.throws(() => checkTsAncestors(dir), /ancestor node_modules/);
+});
+
+test('F3b Python fixture selection refuses empty, linked and unsupported harvest suites', () => {
+  const rows = [...pythonMatcher('harvest').files].map(path => ({ path, mode: '100644' }));
+  assert.throws(() => pythonEntries('harvest', rows), /empty harvest/);
+  const file = '.claude/scripts/_lib/__tests__/ci_harvest_new_test.py';
+  const suite = { path: file, mode: '100644' };
+  assert.deepEqual(pythonEntries('harvest', [...rows, suite, { path: 'extra.py' }]), [...rows, suite]);
+  assert.throws(() => pythonEntries('harvest', [...rows, { ...suite, mode: '120000' }]), /non-regular/);
+  assert.throws(() => pythonEntries('harvest', [...rows, { ...suite, path: file.replace('new', 'new test') }]), /unsupported/);
+  assert.throws(() => pythonEntries('berth', rows), /missing/);
+  assert.ok(pythonMatcher('berth').has('genesis/orchestrator/device-epr.mjs'));
+  assert.ok(!pythonMatcher('berth').has(file));
+});
+
+test('F3b Python gate bindings require the reviewed side and argv', { skip }, () => {
+  const file = 'genesis/orchestrator/justfile';
+  const source = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
+  for (const side of ['berth', 'harvest']) {
+    const bindings = text => digest(text, 'test-' + side, { file }).programs.bindings;
+    const line = 'node gate-python.mjs ' + side;
+    assert.deepEqual(bindings(source), [pyLauncher + '#' + side]);
+    assert.deepEqual(bindings(source.replace(line, line + ' extra')), []);
+    assert.deepEqual(bindings(source.replace(line, 'echo ' + line)), []);
+  }
+});
+
+test('F3b refuses carried Python dispatch without a fully specified revision', () => {
+  for (const ref of ['', 'HEAD']) {
+    const child = spawnSync(process.execPath, [join(import.meta.dirname, 'gate-python.mjs'), 'berth'], {
+      encoding: 'utf8', env: { PATH, GATE_TREE_CARRIED: '1', GATE_TREE_COMMIT: ref },
+    });
+    assert.notEqual(child.status, 0);
+    assert.match(child.stderr, /(?:missing|invalid) Python gate commit/);
+  }
+});
+
+test('F3b direct suite and Jenkins launches require exact argv and nonempty pipelines', { skip }, () => {
+  const file = 'genesis/orchestrator/justfile';
+  const source = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
+  const read = text => digest(text, 'gate-tree', { file }).programs;
+  const direct = 'genesis/orchestrator/suite-run.mjs#tree';
+  assert.ok(read(source).bindings.includes(direct));
+  assert.ok(!read(source.replace('node suite-run.mjs tree', 'node suite-run.mjs named')).bindings.includes(direct));
+  assert.ok(!read(source.replace('cargo build', 'cargo build --release')).bindings.includes(direct));
+  assert.ok(read(source).bindings.includes(pyLauncher + '#lint'));
+  const rows = [...pythonMatcher('lint').files].map(path => ({ path, mode: '100644' }));
+  assert.throws(() => pythonEntries('lint', rows), /empty Jenkinsfile/);
+  const pipeline = { path: 'app/Jenkinsfile', mode: '100644' };
+  assert.deepEqual(pythonEntries('lint', [...rows, pipeline, { path: 'app/target/Jenkinsfile' }]), [...rows, pipeline]);
+  assert.throws(() => pythonEntries('lint', [...rows, { ...pipeline, mode: '120000' }]), /non-regular/);
+});
+
+test('F3b empty commit changes tree fixture history at the carrier and lander', { skip }, t => {
+  const { repo: root, base } = fixtureRepo(t, BASE);
+  git(root, ['commit', '--allow-empty', '-m', 'same files, different history']);
+  const head = git(root, ['rev-parse', 'HEAD']);
+  assert.notEqual(head, base);
+  assert.equal(git(root, ['rev-parse', head + '^{tree}']), git(root, ['rev-parse', base + '^{tree}']));
+  const project = 'orchestrator-tree';
+  const answer = execRootExpectation({ root, execRoot: base, commit: head, project, env });
+  assert.equal(answer.ok, false);
+  assert.match(answer.why, /require the execution root commit/);
+  assert.equal(execRootRefusal({ root, base, head, project, deadline: performance.now() + 1000 }), answer.why);
+});
+
+test('F3b a carrier needs no local hook installation and rejects a substituted Husky distribution', t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'tree-shims-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const dir = join(scratch, 'node_modules/husky');
+  mkdirSync(dir, { recursive: true });
+  const dist = readFileSync(join(import.meta.dirname, '../../node_modules/husky/husky'));
+  writeFileSync(join(dir, 'husky'), dist);
+  assert.deepEqual(shimBytes(scratch, '.husky/_/h'), dist);
+  assert.match(shimBytes(scratch, '.husky/_/commit-msg').toString(), /dirname/);
+  writeFileSync(join(dir, 'husky'), 'echo wrong');
+  assert.throws(() => shimBytes(scratch, '.husky/_/h'), /unreviewed/);
+  assert.throws(() => treeViewInventory(scratch, 'HEAD'), /invalid tree gate commit/);
 });

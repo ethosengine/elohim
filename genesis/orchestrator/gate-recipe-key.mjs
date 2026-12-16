@@ -98,8 +98,11 @@ import { globCovers, readCovers } from './gate-input-audit.mjs';
 import { literalImportClosure } from './gate-fence-scope.mjs';
 import { auditedPrograms, bootstrapInventoryAt, cargoStepContracts, recipeContracts } from './gate-bootstrap-inventory.mjs';
 import { catBlobs } from './fleet-roll-guard.mjs';
+import { treeViewInventory } from './gate-tree-view.mjs';
+import { pyLauncher, pythonEntries } from './gate-python.mjs';
+import { tsGates, tsInventory, tsLauncher } from './gate-typescript.mjs';
 import { declarationProblems, reviewedProbes } from './suite-env.mjs';
-import { checkCarriedPackages, gitEnv, moduleStore, suiteInventory, treeLoaderDigest, verifyViewPackages } from './suite-inventory.mjs';
+import { checkCarriedPackages, gitEnv, moduleStore, suiteInventory, treeEntries, treeLoaderDigest, verifyViewPackages } from './suite-inventory.mjs';
 
 /** `GATE_RECIPE_KEY=shadow|off`, default shadow. There is deliberately no `on` yet. */
 export function recipeKeyMode(env = process.env) {
@@ -513,6 +516,11 @@ if [[ -z "\${EPR_BIN:-}" ]]; then
   export EPR_BIN="$CARGO_TARGET_DIR/debug/epr"
 fi
 pnpm run test:tree`;
+const DIRECT_TREE = 'genesis/orchestrator/suite-run.mjs#tree';
+const DIRECT_TREE_SCRIPT = TREE_SCRIPT.replace('pnpm run test:tree', `if [[ "\${GATE_TREE_CARRIED:-}" == 1 ]]; then
+  exec node gate-tree-view.mjs
+fi
+node suite-run.mjs tree`);
 const BERTH_TEST = 'genesis/agentic/berth_test.py';
 const PY_LIB = '.claude/scripts/_lib';
 const HARVEST_SCRIPT = '.claude/scripts/ci-harvest.py';
@@ -550,7 +558,7 @@ const NESTED_SHELLS = new Map([
 
 // Feed suite-run's file operands to the ordinary import walk. A declared data
 // read alone does not establish execution. Keep known inputs even on a bad row.
-function suitePrograms(text, paths, suiteEntries, unresolved, side, reviewedDispatch) {
+function suitePrograms(text, paths, suiteEntries, unresolved, side, reviewedDispatch, staged = false) {
   let suite;
   try { suite = JSON.parse(text); } catch { /* keep walking the other programs */ }
   const groups = suite?.groups;
@@ -627,7 +635,7 @@ function suitePrograms(text, paths, suiteEntries, unresolved, side, reviewedDisp
           unresolved.add(`${file}: missing declared read of ${program}`);
         }
       }
-      if (!reviewedDispatch || tree) unresolved.add(`${file}: nested shell execution remains unaudited`);
+      if (!reviewedDispatch || (tree && !staged)) unresolved.add(`${file}: nested shell execution remains unaudited`);
     }
   }
 }
@@ -847,6 +855,15 @@ function memberPrograms(dump, reached, file, source) {
     }).join(''));
     const text = lines.join('\n');
     usesRootSubstitution ||= text.includes(JUSTFILE_MARKER);
+    if (file === NAMED_SUITE.binding.file && name === 'test-suite-tree' && member.shebang &&
+        !customSetting && !member.attributes?.length && !member.parameters?.length &&
+        !member.dependencies?.length && !dump.unexports?.length && text === DIRECT_TREE_SCRIPT &&
+        member.body.every(line => line.length === 1 && typeof line[0] === 'string')) {
+      bindings.add(DIRECT_TREE);
+      paths.add('gate-tree-view.mjs');
+      for (const path of ['suite-run.mjs', 'suite-reads.json']) paths.add(path);
+      continue;
+    }
     if (member.shebang || member.attributes?.length) unresolved.add(name);
     // In a script body or heredoc a command-shaped line can be data for another program.
     const plainShell = !member.shebang && !member.attributes?.length && !dump.settings?.shell && !text.includes('<<');
@@ -861,6 +878,13 @@ function memberPrograms(dump, reached, file, source) {
       if (plainShell && name === binding.member && text === binding.line) {
         bindings.add(launcher);
         paths.add('gate-groovy.mjs');
+        continue;
+      }
+      const side = name === 'lint' ? 'lint' : name.slice(5);
+      if (plainShell && ['lint', 'test-berth', 'test-harvest'].includes(name) &&
+          text === 'node gate-python.mjs ' + side && !dump.unexports?.length) {
+        paths.add('gate-python.mjs');
+        bindings.add(pyLauncher + '#' + side);
         continue;
       }
       if (name === 'test-berth' && plainShell && text === 'cd ../.. && python3 -m unittest genesis/agentic/berth_test.py') {
@@ -882,6 +906,14 @@ function memberPrograms(dump, reached, file, source) {
         member.body.length === 1 && member.body[0].length === 1 && member.body[0][0] === NAMED_SUITE.binding.line) {
       bindings.add(NAMED_SUITE.path);
       for (const path of ['suite-run.mjs', 'suite-reads.json', 'suite-skips.mjs']) paths.add(path);
+      continue;
+    }
+    const tsGate = tsGates.find(row => row.file === file && row.recipe === name);
+    if (tsGate && reached.size === 1 && plainShell && !customSetting && !dump.unexports?.length &&
+        !member.parameters?.length && !member.dependencies?.length && member.body.length === 1 &&
+        member.body[0].length === 1 && member.body[0][0] === tsGate.line) {
+      bindings.add(tsLauncher);
+      paths.add(posix.relative(justDir, tsLauncher));
       continue;
     }
     // An audited dispatcher only applies to a whole line in the ordinary shell,
@@ -1360,6 +1392,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   let unavailable = null;
   const reviewed = new Map();
   let suiteView;
+  const pythonViews = new Map();
   const contractCwds = new Set();
   const refusedEnv = new Set();
   const missing = why => { unavailable ||= why; unresolved.add(why); };
@@ -1510,6 +1543,27 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       }
     };
     const contracts = [];
+    const python = closure.programs.bindings.filter(value => value.startsWith(pyLauncher + '#'));
+    if (python.length) {
+      walk(pyLauncher);
+      const entries = treeEntries(root, commit, immutableEnv, run);
+      for (const entry of python) {
+        const side = entry.split('#')[1];
+        for (const row of pythonEntries(side, entries)) pythonViews.set(row.path, row);
+      }
+      if (recipe !== 'gate-tree') unresolved.add('Python fixture outside gate-tree');
+    }
+    if (closure.programs.bindings.includes(tsLauncher)) {
+      const binding = tsGates.find(row => row.file === file && row.recipe === recipe);
+      if (!binding) throw new Error('unexpected TypeScript gate dispatch');
+      walk(tsLauncher);
+      contracts.push({ binding });
+      paths.add(binding.manifest);
+      reviewed.set(binding.manifest, 'binding');
+      for (const name of ['NODE_OPTIONS', 'NODE_PATH', 'BASH_ENV', 'ENV']) refusedEnv.add(name);
+      try { suiteView = tsInventory(root, commit, binding, immutableEnv); }
+      catch (error) { unresolved.add(binding.project + ': ' + error.message.split('\n')[0]); }
+    }
     const steps = closure.programs.steps;
     if (steps) {
       if (recipeEntry?.[1] !== '100644') unresolved.add('unexpected step recipe mode');
@@ -1547,7 +1601,20 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
     // Suite steps inherit the runner's cwd even for files outside its directory.
     const suiteEntries = new Set();
     const named = closure.programs.bindings.includes(NAMED_SUITE.path);
-    const tree = closure.programs.bindings.includes(TREE_PACKAGE);
+    const directTree = closure.programs.bindings.includes(DIRECT_TREE);
+    const tree = directTree || closure.programs.bindings.includes(TREE_PACKAGE);
+    if (directTree) {
+      const binding = { ...NAMED_SUITE.binding, recipe: 'gate-tree', project: 'orchestrator-tree',
+        workspace: 'elohim/eprfs' };
+      contracts.push({ binding, cwd: binding.dir });
+      paths.add(binding.manifest);
+      reviewed.set(binding.manifest, 'binding');
+      contractCwds.add(binding.dir);
+      contractCwds.add(binding.workspace);
+      for (const name of ['BASH_ENV', 'ENV', 'NODE_OPTIONS', 'NODE_PATH', 'JUST_NO_DEPS']) {
+        if (launchEnv[name]) unresolved.add('tree lookup override: ' + name);
+      }
+    }
     // Only the exact runner and reviewed list select the groups, probes, modules,
     // environment and reporter arguments below. Never import a candidate runner.
     let dispatch = false;
@@ -1576,6 +1643,13 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
               throw new Error('non-regular named suite input');
             }
             suiteView = view;
+          } else if (directTree) {
+            // This suite evaluates arbitrary fixtures and Git history. Restrict
+            // carrying to the complete reviewed recipe and identical source revision.
+            if (sha(sources.get(file) ?? '') !== 'e93ccaad91d47eee83407ed4fb566fc1d9c5bcd0777345f70f20ef8c7c847cf2') {
+              throw new Error('unreviewed tree gate recipe');
+            }
+            suiteView = treeViewInventory(root, commit);
           }
         } catch (error) { unresolved.add(side + ' suite: ' + error.message.split('\n')[0]); }
       }
@@ -1604,8 +1678,8 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
         }
         if (path === NAMED_SUITE.list && closure.programs.bindings.includes(NAMED_SUITE.path)) {
           suitePrograms(text, paths, suiteEntries, unresolved, 'named', dispatch);
-        } else if (path === NAMED_SUITE.list && closure.programs.bindings.includes(TREE_PACKAGE)) {
-          suitePrograms(text, paths, suiteEntries, unresolved, 'tree', dispatch);
+        } else if (path === NAMED_SUITE.list && tree) {
+          suitePrograms(text, paths, suiteEntries, unresolved, 'tree', dispatch, Boolean(suiteView));
         } else if (packages.has(path)) {
           const scripts = JSON.parse(text).scripts || {};
           if (path === TREE_PACKAGE && closure.programs.bindings.includes(TREE_PACKAGE)) {
@@ -1630,14 +1704,29 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
               unresolved.add('unsupported relative import: ' + from + ' ' + specifier);
               return null;
             }
-            // Under tsx, a .js specifier in TypeScript can load the .ts source.
-            // Retain every committed alternative and leave resolution open.
-            if (closure.programs.bindings.includes(TREE_PACKAGE) && /\.tsx?$/.test(from) && target.endsWith('.js')) {
-              unresolved.add('tsx import resolution: ' + from + ' ' + specifier);
-              const candidates = [target, target.slice(0, -3) + '.ts', target.slice(0, -3) + '.tsx'];
-              const list = read(root, ['ls-tree', '-z', '--full-tree', commit, '--', ...candidates], run);
-              if (!list) return target;
-              for (const row of list.split('\0').filter(Boolean)) paths.add(row.slice(row.indexOf('\t') + 1));
+            // A staged tsx loader resolves a .js request to the single source.
+            // Hold all competing filenames to the commit on BOTH disk checks.
+            if (tree && /\.tsx?$/.test(from) && target.endsWith('.js')) {
+              const dir = dirname(target);
+              const listing = read(root, ['ls-tree', '-z', commit + ':' + dir], run);
+              const entries = (listing || '').split('\0').filter(Boolean).map(row => ({
+                name: row.slice(row.indexOf('\t') + 1), regular: /^100(?:644|755) blob /.test(row),
+              }));
+              const found = [];
+              for (const suffix of ['.js', '.jsx', '.ts', '.tsx']) {
+                const names = entries.map(entry => entry.name).filter(name => name.endsWith(suffix)).sort();
+                if (!lookupInventory.listings.some(row => row.path === dir && row.suffix === suffix)) {
+                  lookupInventory.listings.push({ path: dir, suffix, names, lookup: 'tsx import candidates' });
+                }
+                const match = entries.find(entry => entry.name === posix.basename(target, '.js') + suffix);
+                if (match) {
+                  found.push(match);
+                  paths.add(posix.join(dir, match.name));
+                }
+              }
+              if (!dispatch || found.length !== 1 || !found[0].regular || !/\.ts$/.test(found[0].name)) {
+                unresolved.add('tsx import resolution: ' + from + ' ' + specifier);
+              }
               return null;
             }
             if (posix.extname(target)) return target;
@@ -1699,6 +1788,12 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       paths.add(path);
       inputs.set(path, [path, '160000', pin.oid]);
     }
+  }
+  // Isolated Python fixture bytes enter the digest without conferring
+  // review on another launcher that reads the same path in the checkout.
+  for (const { path, mode, oid } of pythonViews.values()) {
+    paths.add(path);
+    inputs.set(path, [path, mode, oid]);
   }
   const rows = [...inputs.values()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   for (const group of Object.values(lookupInventory)) group.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);

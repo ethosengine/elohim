@@ -340,6 +340,7 @@ function listDeps(modules) {
  * whole, and `links`, every link to recreate with its text. Paths are relative to `root`.
  */
 export function packageClosure(root, modules = {}, { check = () => {} } = {}) {
+  root = resolve(root); // A file URL for the checkout may retain its trailing slash.
   const store = join(root, 'node_modules', '.pnpm');
   const packages = new Set();
   const links = new Map();

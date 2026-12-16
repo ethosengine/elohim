@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from f2r_storage import read_map
 from f2r_preflight import below, check_draw, check_tool, probe
 
 
@@ -20,6 +21,28 @@ class Floor(unittest.TestCase):
                 check_tool("gcc", changed)
             with self.assertRaises(FileNotFoundError):
                 check_tool("gcc", root / "missing")
+
+    def test_link_map_checks_resolved_paths_and_required_operands(self):
+        with TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            floor, target, rustlib, scratch = (base / name for name in ("floor", "build", "rust", "scratch"))
+            floor.mkdir()
+            (floor / "libc.so").touch()
+            (floor / "script.so").symlink_to(base / "host.so")
+            (base / "host.so").touch()
+
+            def check(lines):
+                return read_map(lines, floor, target, rustlib, scratch, ["libc.so"])
+
+            good = [f"LOAD {floor}/libc.so", f"LOAD {rustlib}/libstd.rlib",
+                    f"LOAD {target}/libdep.rlib", f"LOAD {scratch}/symbols.o"]
+            self.assertEqual(check(good), ["libc.so"])
+            for extra in ("relative.so", base / "host.so", floor / "script.so", floor / "missing",
+                          target / "libc.so", scratch / "libc.a", rustlib / "libgcc_s.so"):
+                with self.subTest(extra=extra), self.assertRaises(ValueError):
+                    check([*good, f"LOAD {extra}"])
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                check(good[1:])
 
     def test_unknown_floor(self):
         with self.assertRaisesRegex(ValueError, "sysroot CID"):

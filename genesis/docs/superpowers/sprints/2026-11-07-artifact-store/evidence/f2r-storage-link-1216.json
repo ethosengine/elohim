@@ -1,0 +1,110 @@
+{
+  "date": "2026-12-16",
+  "device": "ethosengine",
+  "build": {
+    "checkout": "826d7c12c58564da000a040096286d7b9366c8cd",
+    "toolchain": "1.100.0",
+    "sysroot": "bafkr4ic3gyme6ajwr7ctshk4jbarcby7vss75fhviiugl477rv4weqbhxq",
+    "tools": {
+      "gcc": "e0c67be333232e799dd868f67e79b56e0a0d798ba112ccec06bec2b2fd093c99",
+      "cc1": "a876940040d47eb7ff294e6487fdd9a1c3ba5275c619d7095acfe9985c1eba65",
+      "collect2": "d4c9b189ce7d1e7b31ecedc67df4b4e63d89b1c11e551f5f438eef34cbbb8041",
+      "as": "31aa2e5f2e5e5ef56282d4ce10e2ba06c109503bfe68c7a414dd62297f3d968d",
+      "ld": "2cf526b76b93dfef395029c8f5b3b3fa13696540bb5832ee0ddcc6dd1f29fae3"
+    },
+    "target": "x86_64-unknown-linux-gnu",
+    "flags": [
+      "--sysroot=$SYSROOT",
+      "-B$SYSROOT/usr/lib/gcc/x86_64-redhat-linux/14/",
+      "-B$SYSROOT/usr/lib64/",
+      "-march=x86-64-v2"
+    ],
+    "floorLoads": [
+      "lib64/ld-linux-x86-64.so.2",
+      "lib64/libc.so.6",
+      "lib64/libgcc_s.so.1",
+      "lib64/libm.so.6",
+      "lib64/libmvec.so.1",
+      "usr/lib/gcc/x86_64-redhat-linux/14/crtbeginS.o",
+      "usr/lib/gcc/x86_64-redhat-linux/14/crtendS.o",
+      "usr/lib/gcc/x86_64-redhat-linux/14/libgcc.a",
+      "usr/lib/gcc/x86_64-redhat-linux/14/libgcc_s.so",
+      "usr/lib64/Scrt1.o",
+      "usr/lib64/crti.o",
+      "usr/lib64/crtn.o",
+      "usr/lib64/libc.so",
+      "usr/lib64/libc_nonshared.a",
+      "usr/lib64/libdl.a",
+      "usr/lib64/libm.so",
+      "usr/lib64/libpthread.a",
+      "usr/lib64/librt.a",
+      "usr/lib64/libutil.a"
+    ],
+    "scope": "local Cargo link experiment only, no native Produce, Use or ISA admission"
+  },
+  "familyInspection": {
+    "method": "bafyreihsvnlazoym4ppmudusrpmghocaelgy4c3b56o22xk3jgvt3sphzq",
+    "keys": {
+      "bafyreic2q5vsiuf3etc2sskh7e2tnfvcgrnfjiuxq4nhlmmq3bwy45x3vi": {
+        "device": "did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB",
+        "input": "bafkr4idz6je3m3isacykyie6brgijpjvnmgflho45a3nknyo2ovydiuuc4",
+        "commit": "f664a1bfb4435d4ddd8203f6595632a5e868f1df"
+      },
+      "bafyreiauviihaomgkc6666ezj4jyfurgfkv2n34fit7xeyuiflxgmy66ue": {
+        "device": "did:key:z6Mkm5deEA87WrC3PDDGjkZwnWhUGhwHS43UinXhy5N6bowj",
+        "input": "bafkr4idvpzbkthojodlpsywk3wv22kum2osuvtzsclry3p7n3uigrex3o4",
+        "commit": "bc8770b7f24a866ef65e754cd4b65c7de862cb84"
+      },
+      "bafyreie35x5yp3mvpntaf5pw37mdj4uffs7dtskh4llvcdmezq2jsh73q4": {
+        "device": "did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB",
+        "input": "bafkr4ieuf5bflbcp7lwybhfubjdqzkkm56poorm3sz4a5ca4oecj35nxs4",
+        "commit": "8098b939f47131afffacb3e84171e2110a068b59"
+      },
+      "bafyreied2vrklw4i6veppv24txjzm5ljqlt2fbjdakwjkcpprwy3hlhf6a": {
+        "device": "did:key:z6Mkm5deEA87WrC3PDDGjkZwnWhUGhwHS43UinXhy5N6bowj",
+        "input": "bafkr4icex2pzhtrg3eimtl54ufy6mdc26tnmdgjbnllkpq3cwj2jjip3ze",
+        "commit": "053f39078a7dc1ab6a913f9ca1dbfd1af4077394"
+      },
+      "bafyreief4oo5u476gvb3ufutblqe37zbijo7tfcevf4sjztarjnsje34k4": {
+        "device": "did:key:z6Mkm5deEA87WrC3PDDGjkZwnWhUGhwHS43UinXhy5N6bowj",
+        "input": "bafkr4idiucgxpd576v4sqslbido6uwrgliaslxu6iq2uzxpwd6migqyqpi",
+        "commit": "f664a1bfb4435d4ddd8203f6595632a5e868f1df"
+      },
+      "bafyreifbsri6ikqlkox6l5wqkc6wyeln5jsivpaxzaqttkcwv6ny5m7sxy": {
+        "device": "did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB",
+        "input": "bafkr4iahvfsgdrnke7zznx4al72uhhpzgdtnsok5256xqux3fwbqxp4laa",
+        "commit": "f664a1bfb4435d4ddd8203f6595632a5e868f1df"
+      },
+      "bafyreigpzmzrrqz5irtdkflv7eo6t57cyyximbrmvmpnaxxousykjgnbmq": {
+        "device": "did:key:z6Mkm5deEA87WrC3PDDGjkZwnWhUGhwHS43UinXhy5N6bowj",
+        "input": "bafkr4id6qfvohy22w36do7cyxowm7d3npnilsmb6ihtem25bysfqjh2tgq",
+        "commit": "96661f660b58aa9f134456902ddadfc8d57f1785"
+      }
+    },
+    "scope": "All seven keys have the same method and distinct inputs. No reciprocal variant selection."
+  },
+  "compatibility": {
+    "cpu": "Nehalem",
+    "emulator": "qemu-x86_64-static 10.1.0",
+    "ark": "f0a670a02b55",
+    "sysroot": "bafkr4ic3gyme6ajwr7ctshk4jbarcby7vss75fhviiugl477rv4weqbhxq",
+    "cases": [
+      {
+        "output": "bafkr4idoxkuu3rv3smnont2asaj74tdj44jksdonwd3tke5av57l75qtqe",
+        "exit": 0,
+        "verdict": "ok compatibility shem-storage-96661f660b: admitted"
+      },
+      {
+        "output": "bafkr4iegssvf5wttov34c4scds5o5qwfoqxpcmz3s3x3sm73lkgdyybkpy",
+        "exit": 1,
+        "verdict": "REFUSED compatibility shem-recorded-epr-6616ce547e: isa.x86 requires adx, aes, avx, avx2, bmi1, bmi2, cx16, f16c, fma, fma4, lahf_lm, lzcnt, movbe, osxsave, pclmulqdq, popcnt, sha_ni, sse3, sse4_1, sse4_2, ssse3, vaes, vpclmulqdq \u2014 build for this device or use a compatible binary; the own-build rule can apply once a Produce recorded on this device is confirmed (unmet)"
+      },
+      {
+        "output": null,
+        "exit": 1,
+        "verdict": "REFUSED compatibility diagnostic-v3: isa.x86 requires avx, avx2, bmi1, bmi2, cx16, f16c, fma, lahf_lm, lzcnt, movbe, osxsave, popcnt, sse3, sse4_1, sse4_2, ssse3 \u2014 build for this device or use a compatible binary; the own-build rule can apply once a Produce recorded on this device is confirmed (unmet) (diagnostic: requirement from file, not from the record)"
+      }
+    ],
+    "scope": "Ark host admit on two previously recorded Shem binaries and a diagnostic v3 clause. No launch or admission of the new build."
+  }
+}

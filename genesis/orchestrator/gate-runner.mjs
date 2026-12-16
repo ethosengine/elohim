@@ -2103,6 +2103,13 @@ export function runProject(project, printOnly, namesOnly, {
   const headSha = revParse('HEAD');
   const pushed = (env.GATE_COMMIT || '').trim();
   const gateCommit = pushed ? (revParse(pushed) || pushed) : (headSha || 'HEAD');
+  delete childEnv.GATE_TS_COMMIT;
+  delete childEnv.GATE_TREE_COMMIT;
+  delete childEnv.GATE_TREE_CARRIED;
+  if (carried && project.name === 'orchestrator-tree') {
+    childEnv.GATE_TREE_CARRIED = '1';
+    childEnv.GATE_TREE_COMMIT = gateCommit;
+  }
   // The run's input class (gate-inputs.mjs), read by this key and its reuse selector.
   // Resolving it (a probe at most once per push) is taken out of the gate's timed span.
   const policyStarted = clock();
@@ -2511,6 +2518,9 @@ export function runProject(project, printOnly, namesOnly, {
     return completed;
   }
   if (env.GATE_EVIDENCE === 'reuse') write(`[gate] ${project.name} not reused: ${decision.why}${admitTook(decision)}\n`);
+  if (['genesis', 'epr-ts'].includes(project.name) && (carried || (evidence.key && evidence.dirty === false))) {
+    childEnv.GATE_TS_COMMIT = gateCommit;
+  }
   // A suite's named half is handed what its key expects (the gated sha and the inventory, package
   // and node digests); the builder reports in its result whether its view held those bytes.
   if (SUITE_READ_LISTS[project.name]) {

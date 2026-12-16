@@ -1,0 +1,145 @@
+// The two gates execute a fixed program in a private projection. Carry reads
+// only immutable objects. A developer's local gate still sees working edits.
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { namedEnv, runTop } from './suite-env.mjs';
+import {
+  blobAt, checkLockVersions, closureDigest, copyClosure, copyWorkingTree,
+  gitEnv, linksOutside, packageClosure, treeEntries, writeBlobs,
+} from './suite-inventory.mjs';
+
+const epr = 'elohim/sdk/epr-ts';
+const fs = 'elohim/eprfs/eprfs-ts';
+const sdk = 'elohim/sdk/storage-client-ts';
+const seed = 'genesis/seeder';
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const tools = ['@types/node', 'typescript'];
+const modules = {
+  '.': ['@ipld/dag-cbor', '@noble/ed25519', 'ajv', 'ajv-formats'],
+  [epr]: [...tools, '@ipld/dag-cbor', '@noble/ed25519', '@noble/hashes', 'multiformats', 'vitest'],
+  [fs]: [...tools, '@elohim/epr', '@noble/hashes', 'multiformats'],
+  [sdk]: [...tools, '@elohim/epr', '@elohim/eprfs', '@automerge/automerge', 'multiformats', 'zod'],
+  [seed]: [...tools, '@elohim/storage-client', '@holochain/client', '@noble/hashes', 'multiformats',
+    'ws', 'yaml', '@types/ws', 'playwright', 'tsx', 'vitest'],
+};
+export const tsLauncher = 'genesis/orchestrator/gate-typescript.mjs';
+export const tsGates = [
+  { project: 'epr-ts', file: 'justfile', recipe: '_gate-epr-ts', dir: epr, kind: 'root-just',
+    manifest: 'elohim/epr/build-manifest.json', line: 'node genesis/orchestrator/gate-typescript.mjs epr-ts',
+    packages: '28c043f1915af3d39fc24d5ce8a17ee8504e49c057ebee5eaab19e0863469491' },
+  { project: 'genesis', file: seed + '/justfile', recipe: 'gate', dir: seed, kind: 'just',
+    manifest: 'genesis/build-manifest.json', line: 'node ../orchestrator/gate-typescript.mjs genesis',
+    packages: '9693a2f685c0cc21e79f6ee1b8cb0dce8f0e8a9ea98161fa7066b5ba6df030a0' },
+];
+
+export function checkTsAncestors(dir) {
+  for (;;) {
+    if (lstatSync(join(dir, 'node_modules'), { throwIfNoEntry: false })) {
+      throw new Error('ancestor node_modules above staged TypeScript view: ' + dir);
+    }
+    if (dirname(dir) === dir) return;
+    dir = dirname(dir);
+  }
+}
+
+export function tsMatcher(gate) {
+  const helpers = ['gate-typescript', 'suite-env', 'suite-inventory', 'device-epr', 'gate-input-audit',
+    'gate-read-recipe', 'pipeline-registry', 'manifest-utils'].map(name => 'genesis/orchestrator/' + name + '.mjs');
+  const paths = [...helpers, 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'elohim/epr/tests/vectors',
+    epr, fs + '/src', sdk + '/src', 'app/elohim-app/src'];
+  if (gate.dir === seed) paths.push(seed, fs, sdk, 'genesis/data', 'genesis/orchestrator/data/deployments.json',
+    'genesis/orchestrator/build-artifacts.json', 'genesis/orchestrator/manifests/humans',
+    'genesis/docs/humans/humans.json', 'genesis/docs/content/elohim-protocol/manifesto.md',
+    'elohim/sdk/domains/lamad/manifest.json', 'elohim/sdk/domains/lamad/manifest', 'elohim/sdk/schemas/v1', 'elohim/sdk/schemas/generated-ts',
+    'app/lamad/src/app/generated', 'app/elohim-library/projects/elohim-service/src/generated',
+    'elohim/holochain/dna/elohim/zomes/content_store_integrity/src/generated_enums.rs');
+  else paths.push('elohim/eprfs/fixtures/tree-vectors.json', 'crates/elohim-address/vectors');
+  return { paths, has: path => paths.some(prefix => path === prefix || path.startsWith(prefix + '/')), inside: () => false };
+}
+
+export function tsPackages(root, gate, lock) {
+  const closure = packageClosure(root, gate.dir === seed ? modules : { [epr]: modules[epr] });
+  checkLockVersions(closure, lock, { root });
+  const digest = closureDigest(closure, root, { omitBin: true });
+  return { closure, digest };
+}
+
+function verifyTools(gate, digest) {
+  if (digest !== gate.packages) throw new Error('unreviewed installed packages for ' + gate.project);
+  if (gate.dir === seed && sha(readFileSync('/usr/bin/unzip')) !==
+      'ee0db05faa19ad1927e30a5736e7290b3bd98354da5b7c4bb85b9710d8d80c84') {
+    throw new Error('unreviewed unzip');
+  }
+}
+
+export function tsInventory(root, commit, gate, env = gitEnv()) {
+  const matcher = tsMatcher(gate);
+  const entries = treeEntries(root, commit, env).filter(row => matcher.has(row.path));
+  for (const row of entries) {
+    if (!['100644', '100755'].includes(row.mode) || row.path.split('/').includes('node_modules')) {
+      throw new Error('unsafe TypeScript input ' + row.path);
+    }
+  }
+  const { closure, digest } = tsPackages(root, gate, blobAt(root, commit, 'pnpm-lock.yaml', env));
+  verifyTools(gate, digest);
+  return { entries, closure, digest: sha(JSON.stringify({ entries, digest })) };
+}
+
+function run(root, gate, scratch, commit) {
+  checkTsAncestors(scratch);
+  const dest = join(scratch, 'view');
+  const env = namedEnv(scratch);
+  env.PATH = '/usr/bin:/bin';
+  const invoke = (bin, args, cwd, environment = env) => {
+    const result = spawnSync(bin, args, { cwd, env: environment, stdio: 'inherit' });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(bin + ' failed: ' + (result.signal || result.status));
+  };
+  // The ordinary gate retains frozen installation. Carry uses a prepared
+  // workspace and verifies its entire copied dependency graph instead.
+  if (gate.dir === seed && process.env.GATE_RUN_KIND !== 'carried') {
+    invoke('pnpm', ['install', '--frozen-lockfile', '--ignore-scripts'], join(root, seed), process.env);
+  }
+  let closure;
+  if (commit) {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error('invalid gate commit');
+    const view = tsInventory(root, commit, gate);
+    writeBlobs(root, view.entries, dest);
+    closure = view.closure;
+  } else {
+    copyWorkingTree(tsMatcher(gate), dest, { root });
+    closure = tsPackages(root, gate, readFileSync(join(dest, 'pnpm-lock.yaml'), 'utf8')).closure;
+  }
+  if (linksOutside(dest).length) throw new Error('external input link');
+  copyClosure(closure, dest, { root, omitBin: true });
+  if (linksOutside(dest).length) throw new Error('external package link');
+  const staged = tsPackages(dest, gate, readFileSync(join(dest, 'pnpm-lock.yaml'), 'utf8'));
+  if (commit) verifyTools(gate, staged.digest);
+  const node = (dir, tool, ...args) => invoke(process.execPath, [join(dest, dir, 'node_modules', tool), ...args], join(dest, dir));
+  const build = (dir, ...args) => node(dir, 'typescript/bin/tsc', ...args);
+  build(epr);
+  if (gate.dir === seed) {
+    build(fs);
+    build(sdk);
+    node(seed, 'tsx/dist/cli.mjs', 'src/schema-validation.ts', '../data/lamad/content');
+    build(seed, '--noEmit');
+  }
+  node(gate.dir, 'vitest/vitest.mjs', 'run');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const gate = tsGates.find(row => row.project === process.argv[2]);
+  if (!gate || process.argv.length !== 3) throw new Error('unknown TypeScript gate');
+  const commit = process.env.GATE_TS_COMMIT;
+  if (process.env.GATE_RUN_KIND === 'carried' && !commit) throw new Error('missing gate commit');
+  const scratch = mkdtempSync(join(runTop(), 'typescript-'));
+  try {
+    for (const dir of ['home', 'tmp']) mkdirSync(join(scratch, dir));
+    run(fileURLToPath(new URL('../../', import.meta.url)).slice(0, -1), gate, scratch, commit);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}

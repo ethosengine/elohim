@@ -26,6 +26,7 @@
 // concurrent update`, `refusing to write`) are expected outcomes, never a gate failure.
 
 import { rawModes } from './gate-grade.mjs';
+import { tsGates, tsInventory, tsMatcher } from './gate-typescript.mjs';
 import { COMPILER_GATE_INPUTS, RECIPE_PROGRAMS, isManifestPath, isSiblingGovernancePath, manifestsAt } from './gate-governance-paths.mjs';
 export { COMPILER_GATE_INPUTS, SIBLING_REUSE_GOVERNANCE_PATHS, isSiblingGovernancePath } from './gate-governance-paths.mjs';
 import { nativeGateKey, nativeGateState, usesNativeClosure } from './gate-source-state.mjs';
@@ -567,7 +568,8 @@ export function dirtyPaths(project, { root, spawn = spawnSync, commit = 'HEAD', 
   if (!sources) return null;
   // A basename read (`**\/.epr-meta`) is a glob pathspec, so a NEW untracked match anywhere is dirt too.
   const pathspec = path => (isReadPattern(path) ? `:(glob)${path}` : path);
-  const paths = [...programInputs(project), 'genesis/orchestrator/run-local-gate.sh', project.dir, project.manifestPath, ...sources.map(source => source.endsWith('/**') ? source.slice(0, -2) : source), recipePath,
+  const ts = tsGates.find(gate => gate.project === project.name);
+  const paths = [...(ts ? tsMatcher(ts).paths : []), ...programInputs(project), 'genesis/orchestrator/run-local-gate.sh', project.dir, project.manifestPath, ...sources.map(source => source.endsWith('/**') ? source.slice(0, -2) : source), recipePath,
     ...(reads.scope === 'paths' ? reads.oids.map(row => pathspec(row.path)) : ['.'])];
   const out = gitRead(root, ['status', '--porcelain', '--untracked-files=normal', '--', ...new Set(paths),
     ...GATE_EXHAUST.map(path => `:(top,glob,exclude)${path}`)], spawn);
@@ -850,6 +852,7 @@ export function execRootExpectation({ root, execRoot, commit, project: name, env
   const fullId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
   const refuse = (why, paths = []) => ({ ok: false, why, paths });
   if (!fullId.test(execRoot || '') || !fullId.test(commit || '')) return refuse('execution root and candidate must name full commit IDs');
+  if (name === 'orchestrator-tree' && execRoot !== commit) return refuse('tree fixtures require the execution root commit');
   for (const id of new Set([execRoot, commit])) {
     if (gitRead(root, ['cat-file', '-t', id], spawn)?.trim() !== 'commit') return refuse('execution root or candidate commit unavailable');
   }
@@ -969,6 +972,8 @@ function execRootInventory(root, commit, project, env, run) {
 export function execRootRefusal({ root, base, head, project: name, spawn = spawnSync, deadline }) {
   const fullId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
   if (!fullId.test(base) || !fullId.test(head)) return 'execution root and verdict must name full commit IDs';
+  // These fixtures inspect history. Equal tree IDs cannot prove equal parents.
+  if (name === 'orchestrator-tree' && base !== head) return 'tree fixtures require the execution root commit';
   const env = { ...gitEnv(), GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null',
     GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
   // A read cut by the admission budget (gate-grant.mjs CARRY_ADMIT_TIMEOUT_MS) can be swallowed as
@@ -1532,6 +1537,15 @@ export function gateKeyMaterials(project, {
     }
   }
 
+  const ts = tsGates.find(gate => gate.project === project.name);
+  let tsView;
+  if (ts) {
+    try {
+      tsView = tsInventory(root, resolvedCommit(root, commit, spawn), ts);
+    } catch (error) {
+      return unavailable('unavailable (' + error.message.split('\n')[0] + ')');
+    }
+  }
   const results = variants.map(entry => {
     const { reads, scope } = byVariant.get(entry.name);
     const at = clock();
@@ -1543,7 +1557,8 @@ export function gateKeyMaterials(project, {
       rustc: common.rustc, gitlinks: common.gitlinks, packages: common.packages, reads,
       deviceEpr: common.deviceEpr,
       envelope,
-      suite: suite && { inventory: suite.inventory, packages: suite.packages, node: suite.node },
+      suite: tsView ? { inventory: tsView.digest, packages: ts.packages, node: process.version }
+        : suite && { inventory: suite.inventory, packages: suite.packages, node: suite.node },
     });
     const key = createHash('sha256').update(material).digest('hex');
     timing.keyCompositionMs[entry.name] += elapsedMs(clock, at);
