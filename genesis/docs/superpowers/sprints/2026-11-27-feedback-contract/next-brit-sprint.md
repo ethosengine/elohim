@@ -9,6 +9,8 @@ serves: [private-feedback-loop]
 
 # Next Brit sprint
 
+**Resume at [BR1-gate](#resume-at-br1-gate).** The latest integrated candidate failed the orchestrator gate before publication.
+
 Matthew reported a full Brit feedback spool on Shem. On ThinkPad a fresh checkout with the repository’s feedback policies reproduced a refusal on the first capture. Initializing an isolated store with no legacy writers let the same capture succeed. That makes checkout readiness the first repair to test. A gap note records a missed observation. It cannot tell us which Brit operation failed or even whether one failed.
 
 ## Baseline on 15 December 2026
@@ -93,3 +95,12 @@ ThinkPad's CLI and daemon matched f0a670a02. The release follower correctly refu
 All seven local gates passed on 7b1f61ce9, including upstream Tests pass for c92bcf0ead83. The private ThinkPad snapshot of the main checkout matched the original bytes. Capacity reported 5,422,104 retained bytes and zero rejections. The gap and deferred queues each held zero files at capture. This measures one device before upgrade. Sibling counts remain unknown.
 
 Ethosengine Edge 1993 deployed 50241a9a9 and validation 1994 succeeded with nine passing scenarios, 129 skipped and 14 undefined. During that rollout dev advanced to e0e37494e. The second divergent Git merge retained the carried package checks and per-run private directories. Brit refused a diff while the index was conflicted. After resolving the sole inventory conflict with the merged suite-env.mjs digest fb37269d8962, Brit staged the resolution and showed the combined change.
+
+## Resume at BR1-gate
+
+On 16 December 2026 ThinkPad stopped before push on `4885420fa` in `.worktrees/thinkpad-reliability`, branch `test/thinkpad-brit-integrate`. This branch includes the Shift repair at `8e9696637`. The previous seven green results apply to `7b1f61ce9`. After merging dev `e0e37494e`, reach rehearsal, Rust style and Brit attestation passed. The orchestrator tree failed. A2O, Shift, EPRFS and live corpus did not rerun on that revision. Shem was told the window was free. No Brit rollout occurred. Edge 1993 and validation 1994 belong to Ethosengine's earlier revision.
+
+1. From the main checkout enter the worktree above. Check `brit status --no-write`, `brit log -1` and `brit fetch origin dev`. Check for equivalent work before merging. Read the [reliability plan](../../plans/2026-12-15-brit-reliability-sprint.md) and run `epr flow context elohim/epr/.epr-meta/private-feedback-loop.habit.md --json` for the complete station list.
+2. Inspect `genesis/local-dev/brit-0324-e0e37494e/orchestrator-tree.log` on ThinkPad. The failures at `genesis/orchestrator/gate-machinery-coverage.test.mjs` lines 19 and 173 cover named dispatch and the coverage floor. Compare `brit diff e0e37494e 4885420fa -- genesis/orchestrator/suite-reads.json` with the dispatch check in `genesis/orchestrator/gate-recipe-key.mjs` around line 1557. The runner matched. The list changed from `058263226204` to `689606f35860` when the description of private XDG directories changed. The earlier bootstrap inventory resolution covered suite-env.mjs only. Review the inputs and dependent inventory before updating any binding. Preserve the private directories and carried package checks. Run both tests and `just gate orchestrator-tree`.
+3. For BR1-land, rerun the selected gates on the reconciled commit, including rust-style, brit, orchestrator-tree, genesis-a2o, agentic-shift, eprfs and eprfs-live-corpus. Recheck `epr ready --target origin/dev`, coordinate a fresh window, verify the hook and lane, then use the normal hooked landing. Verify settlement, device receipts and dedicated Edge deployment and validation against the landed revision.
+4. For BR2-live follow the published releases on ThinkPad, Shem and Ethosengine. Repeat [private recovery](#recovery-on-a-device-running-this-revision) against fresh snapshots. Use the FB-4a witness described in BR2. No live summary has been verified. Keep ordinary command records private and defer command ranking until comparable device and session evidence exists.

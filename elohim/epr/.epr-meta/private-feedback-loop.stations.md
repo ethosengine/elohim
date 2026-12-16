@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: private-feedback-loop
-version: 1
+version: 4
 ---
 
 - **FC-1** — every primitive the contract uses names the one existing type or schema that defines it, or is marked new
@@ -103,3 +103,19 @@ version: 1
 - **FB-2d** — the declaration of a producer the device runs is read from that producer's head release in the bin store
 
   Verify: with a brit release that carries a declaration as the bin store's `current`, `epr feedback triage --readings` reads it with no `--declaration` argument, names the release it read it from, and an older release's unit reads `stale-emitter`.
+
+- **BR1-gate** — The reviewed suite inventory covers the Brit feedback changes on current dev
+
+  Verify: Review the suite-reads.json delta and its dispatch binding in gate-recipe-key.mjs against the fetched dev tip. Preserve the private fixture directories and carried package checks. Both named dispatch and coverage floor tests in gate-machinery-coverage.test.mjs and the full just gate orchestrator-tree must pass on the merged commit without an exemption.
+
+- **BR1-land** — The reviewed Brit and EPR integration reaches dev and passes Edge validation
+
+  After: BR1-gate
+
+  Verify: On the reconciled tip record the selected gates, epr ready, lane readiness, executable worktree hook, hooked Brit push with settlement and release, device-scoped receipts, Jenkins deployment and dataplane verdict for that revision. Record any unmeasured leg separately.
+
+- **BR2-live** — ThinkPad counts one eligible Shem recorder gap summary across an unattended restart
+
+  After: BR1-land
+
+  Verify: Verify the installed release, session pins, supervised peer and consent on each device. Preserve both queues and local stores before recovery and show a second drain adds zero. With no agent running on Shem, compare epr peer feedback --json on ThinkPad with the sender release and session count before and after a supervised restart and another exchange. Require one summary, zero private occurrences and an empty isolated receiver with consent disabled. Report Ethosengine separately.

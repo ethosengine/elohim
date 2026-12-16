@@ -33,6 +33,11 @@ Shem last reported 253 waiting notes out of 256, all refused. No subsequent drai
 
 ### BR1 · Integrate the two existing deliveries
 
+- [ ] **BR1-gate** — The reviewed suite inventory covers the Brit feedback changes on current dev (serves private-feedback-loop)
+- [ ] **BR1-land** — The reviewed Brit and EPR integration reaches dev and passes Edge validation (serves private-feedback-loop)
+
+Start with the [16 December handoff](../sprints/2026-11-27-feedback-contract/next-brit-sprint.md#resume-at-br1-gate) before using the older bundle history below.
+
 **Integration role.** Check the destination first for equivalent or replayed work. The FB-4a series starts on `b97b26f2` and ends at `7637ffcf13`. Shem verified those three commits. The recovery series adds `2f85cda50` and `2a2f2177f` in order. Its bundle is verified locally. Confirm receipt separately. Keep attribution and review both series before a coordinated landing.
 
 Reconcile the peer service and policy with current dev. Review the combined changes to `genesis/orchestrator/suite-env.mjs` and compute the bootstrap inventory fingerprint from the reviewed merged file. Neither branch's fingerprint can stand in for that review. Run the selected gates in the integrated checkout, including the orchestrator tree suite, EPRFS, Rust style and A2O. Rerun the three `@feedback-recovery` scenarios. Record the landed revision and the actual installed release and policy on each device.
@@ -40,6 +45,9 @@ Reconcile the peer service and policy with current dev. Review the combined chan
 **Exit.** The integrated revision passes its normal hook. In a new worktree session, preparation followed by two successful status checks produces one private observation and zero gaps. A legacy checkout retains its original bytes until explicit offline migration. Keep the namespace investigation in BR7 independent of this landing.
 
 ### BR2 · Prove the household pull
+
+- [ ] **BR2-live** — ThinkPad counts one eligible Shem recorder gap summary across an unattended restart (serves private-feedback-loop)
+- [ ] **FB-4a** — a summary of a term is carried between the steward's own devices (serves private-feedback-loop)
 
 **Device maintainers, after BR1.** Start with ThinkPad and Shem. Use standard release follow and supervision. Check `just status device` for the running release, rules and exchange. On each affected device preserve a private baseline and check capacity before recovery. Use the [two queue procedures](../sprints/2026-11-27-feedback-contract/next-brit-sprint.md#recovery-on-a-device-running-this-revision). Report aggregate counts only. Leave foreign, conflicting and unreadable files intact.
 

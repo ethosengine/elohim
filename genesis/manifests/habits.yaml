@@ -1770,10 +1770,10 @@ habits:
       - "cargo test -p elohim-epr-cli --test feedback (owning eprfs gate/pool environment)"
       - "cargo test -p elohim-epr-cli --test feedback_store_lives (owning eprfs gate/pool environment)"
     evidence: >
-      DELTA 2026-12-16 UTC (status unchanged) — Seven gates passed at 7b1f61ce9. ThinkPad main snapshot verified with both queues empty before upgrade. No sibling summary measured.
-    evidence-fingerprint: sha256:8c8acc764141e947
-    evidence-bytes: 33323
-    evidence-entries: 32
+      DELTA 2026-12-16 UTC (status unchanged) — Resume private-feedback-loop/BR1-gate in .worktrees/thinkpad-reliability. At 4885420fa the suite list digest failed named dispatch and coverage floor checks. See [restart instructions](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#resume-at-br1-gate). BR1-land and BR2-live remain open.
+    evidence-fingerprint: sha256:27554106aa7408c7
+    evidence-bytes: 33700
+    evidence-entries: 33
     guard: >
       An aggregate count is not a set of individually witnessed occurrences. A proposal,
       validation attestation, available release and experienced recovery are distinct acts.
