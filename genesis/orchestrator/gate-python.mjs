@@ -13,7 +13,9 @@ const lib = '.claude/scripts/_lib/';
 const tests = lib + '__tests__/';
 const berth = 'genesis/agentic/berth_test.py';
 const harvestName = /^ci_harvest_[A-Za-z0-9_]+_test\.py$/;
+const lintScript = 'genesis/orchestrator/scripts/lint-jenkinsfiles-fast.sh';
 const fixtures = {
+  lint: [lintScript, '.claude/hooks/jenkinsfile-method-size.py'],
   berth: [berth, 'genesis/orchestrator/device-epr.mjs', 'genesis/agentic/bin/berth', 'genesis/agentic/bin/held-tool-watch',
     'genesis/agentic/pool-policy.json', 'justfile', '.claude/hooks/berth-session.py',
     '.claude/hooks/cargo-disk-guard.py', '.claude/hooks/_observation.py',
@@ -28,6 +30,7 @@ export function pythonMatcher(side) {
   const files = new Set([...fixtures[side], lib + '__init__.py']);
   const has = path => {
     if (files.has(path)) return true;
+    if (side === 'lint') return path.includes('Jenkinsfile') && !/(^|\/)(node_modules|\.git|target)\//.test(path);
     if (side !== 'harvest') return false;
     if (path.startsWith(tests) && /^ci_harvest_[^/]*_test\.py$/s.test(path.slice(tests.length))) {
       if (!harvestName.test(path.slice(tests.length))) throw new Error('unsupported harvest filename: ' + path);
@@ -47,6 +50,7 @@ export function pythonEntries(side, entries) {
     matcher.files.delete(path);
   }
   if (matcher.files.size) throw new Error('missing Python gate input ' + [...matcher.files][0]);
+  if (side === 'lint' && rows.length <= fixtures.lint.length + 1) throw new Error('empty Jenkinsfile set');
   if (side === 'harvest' && !rows.some(row => row.path.startsWith(tests))) throw new Error('empty harvest suite');
   return rows;
 }
@@ -56,13 +60,29 @@ function run(root, side, scratch) {
   const view = join(scratch, 'view');
   const commit = process.env.GATE_PYTHON_COMMIT;
   if (process.env.GATE_PYTHON_CARRIED === '1' && !commit) throw new Error('missing Python gate commit');
+  let pipelines;
   if (commit !== undefined) {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error('invalid Python gate commit');
-    writeBlobs(root, pythonEntries(side, treeEntries(root, commit, gitEnv())), view);
+    const entries = pythonEntries(side, treeEntries(root, commit, gitEnv()));
+    if (side === 'lint') pipelines = entries.filter(row => row.path.includes('Jenkinsfile')).map(row => join(view, row.path));
+    writeBlobs(root, entries, view);
+  } else if (side === 'lint') {
+    const child = spawnSync('bash', [lintScript], { cwd: root, stdio: 'inherit' });
+    if (child.status !== 0) throw child.error || new Error('Jenkinsfile lint failed');
+    return;
   } else {
     copyWorkingTree(pythonMatcher(side), view, { root });
   }
   if (linksOutside(view).length) throw new Error('external Python fixture link');
+  if (side === 'lint') {
+    // The tree envelope has no remote endpoint. Supply exactly the committed
+    // Jenkinsfiles as operands so an empty index cannot turn the check green.
+    const child = spawnSync('bash', [lintScript, ...pipelines], {
+      cwd: view, env: { ...namedEnv(scratch), PYTHONSAFEPATH: '1', PYTHONNOUSERSITE: '1' }, stdio: 'inherit',
+    });
+    if (child.status !== 0) throw child.error || new Error('Jenkinsfile lint failed');
+    return;
+  }
   if (side === 'berth') git(['init', '--quiet', '--template='], { cwd: view });
   const suites = side === 'berth' ? [berth] :
     readdirSync(join(view, tests)).filter(name => harvestName.test(name)).sort().map(name => tests + name);

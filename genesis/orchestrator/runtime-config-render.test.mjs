@@ -18,7 +18,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -450,9 +450,16 @@ test("orchestrator gate supplies its declared native epr instead of a PATH launc
     // The gate runs in its declared envelope (suite-env.mjs), which passes no undeclared variable, so
     // the stand-ins name their record files themselves rather than reading them from the caller's env.
     const record = { metadata: join(scratch, "metadata-dir"), build: join(scratch, "build"), selected: join(scratch, "selected") };
+    // Exercise the production Just bytes with a suite that only reports the chosen epr.
+    writeFileSync(join(scratch, 'justfile'), read('genesis/orchestrator/justfile'));
+    writeFileSync(join(scratch, 'suite-run.mjs'), `
+      import { writeFileSync } from 'node:fs';
+      if (process.argv.slice(2).join(' ') !== 'tree') process.exit(97);
+      writeFileSync(${JSON.stringify(record.selected)}, process.env.EPR_BIN);
+    `);
     for (const [name, body] of Object.entries({
       cargo: `if [ "$1" = metadata ]; then pwd > '${record.metadata}'; printf '{"packages":[{"name":"elohim-epr-cli"}]}\n'; else printf '%s\n' "$*" > '${record.build}'; fi`,
-      pnpm: `printf "%s\\n" "$EPR_BIN" > '${record.selected}'`,
+      pnpm: 'echo "package script must not run" >&2; exit 98',
       epr: 'echo "PATH launcher must not run" >&2; exit 99',
     })) {
       // The gate stage asks each declared tool its version once (suite-env.mjs toolIdentity); a stand-in
@@ -463,7 +470,7 @@ test("orchestrator gate supplies its declared native epr instead of a PATH launc
     }
     const env = { ...process.env, PATH: `${scratch}:${process.env.PATH}`, EPR_BIN: "",
       GATE_CARGO_ENV: "{}", CARGO_TARGET_POOL_ROOT: join(scratch, "pool"), POOL_PARENT_REPO: fileURLToPath(ROOT) };
-    const invoke = () => runProject({ name: "orchestrator-tree", dir: "genesis/orchestrator", ...project }, false, false, {
+    const invoke = () => runProject({ name: "orchestrator-tree", ...project, dir: relative(fileURLToPath(ROOT), scratch) }, false, false, {
       root: fileURLToPath(ROOT), env, recipe: "test-suite-tree",
     });
     assert.equal(invoke(), 0);

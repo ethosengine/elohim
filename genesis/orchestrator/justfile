@@ -15,7 +15,7 @@ install:
 
 # Lint all Jenkinsfiles via Jenkins's pipeline-model-converter (fast, ~5s).
 lint:
-    bash scripts/lint-jenkinsfiles-fast.sh
+    node gate-python.mjs lint
 
 # CodeNarc style/best-practice pass (slow, advisory). Use when you want the style report.
 lint-style:
@@ -60,7 +60,7 @@ test-suite:
     node suite-run.mjs named
 
 # The suite's tree half, in this checkout. runtime-config-render.test.mjs runs the real epr.
-# Through pnpm, so that test's pnpm stand-in sees the EPR_BIN the recipe resolved.
+# Invoke the envelope's Node directly, without package scripts or PATH shims.
 test-suite-tree:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -69,7 +69,7 @@ test-suite-tree:
       cargo build --manifest-path ../../elohim/eprfs/Cargo.toml --locked -p elohim-epr-cli --bin epr
       export EPR_BIN="$CARGO_TARGET_DIR/debug/epr"
     fi
-    pnpm run test:tree
+    node suite-run.mjs tree
 
 # Regenerate pipeline-list.json from build-manifest.json / pipeline-registry.mjs.
 # Run after editing PIPELINES.

@@ -240,12 +240,12 @@
     },
     "genesis/orchestrator/gate-python.mjs": {
       "mode": "100644",
-      "sha256": "ab3d26f004e749668c1f599031e0d00f7b3658cbece6fbed67f4aafd191594a3",
+      "sha256": "97ababea78814d463e1d964d658d314b643c82b25f8eaee0dfe54e8bfee1f26a",
       "site": "isolated tree Python fixture and committed suite selection"
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "eacecee4679e9b989c6f4843c79720bb14b174889b2ed126fb5c063cded2b7c9",
+      "sha256": "0a1e9d491183db2d0fc941f1033bf3832f7c92807f87be0760a3248fb1e5aba6",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {

@@ -1054,7 +1054,8 @@ test('F3b follows tree suite package dispatch, imports, tsx and shell operands o
   const manifest = dir + '/package.json';
   const list = dir + '/suite-reads.json';
   const source = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
-  const recipe = 'gate-tree: test-suite-tree\n\ntest-suite-tree:\n' + source.split('test-suite-tree:\n')[1].split('\n\n')[0] + '\n';
+  const recipe = 'gate-tree: test-suite-tree\n\ntest-suite-tree:\n' +
+    source.split('test-suite-tree:\n')[1].split('\n\n')[0].replace('node suite-run.mjs tree', 'pnpm run test:tree') + '\n';
   const script = value => JSON.stringify({ scripts: { 'test:tree': value } });
   const group = (runner, file) => ({ runner, files: [{ file, tree: 'checkout' }] });
   const groups = [group('bash', '../../scripts/run.test.sh'), group('node-tsx', '../scripts/render.test.mjs'),
@@ -1104,7 +1105,7 @@ test('F3b follows tree suite package dispatch, imports, tsx and shell operands o
     [dir + '/inner.sh']: 'true', [dir + '/inner.mjs']: '// child',
   }, 'suite-relative child programs'));
   const alias = read(commitFiles(repo, {
-    'genesis/scripts/check.test.ts': "import './worker.js';",
+    'genesis/scripts/check.test.ts': fixtureImport('worker.js'),
     'genesis/scripts/worker.ts': 'export {}',
     'genesis/scripts/worker.js': 'export {}',
   }, 'tsx alternatives'));
@@ -2394,4 +2395,20 @@ test('F3b refuses carried Python dispatch without a fully specified revision', (
     assert.notEqual(child.status, 0);
     assert.match(child.stderr, /(?:missing|invalid) Python gate commit/);
   }
+});
+
+test('F3b direct suite and Jenkins launches require exact argv and nonempty pipelines', { skip }, () => {
+  const file = 'genesis/orchestrator/justfile';
+  const source = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
+  const read = text => digest(text, 'gate-tree', { file }).programs;
+  const direct = 'genesis/orchestrator/suite-run.mjs#tree';
+  assert.ok(read(source).bindings.includes(direct));
+  assert.ok(!read(source.replace('node suite-run.mjs tree', 'node suite-run.mjs named')).bindings.includes(direct));
+  assert.ok(!read(source.replace('cargo build', 'cargo build --release')).bindings.includes(direct));
+  assert.ok(read(source).bindings.includes(pyLauncher + '#lint'));
+  const rows = [...pythonMatcher('lint').files].map(path => ({ path, mode: '100644' }));
+  assert.throws(() => pythonEntries('lint', rows), /empty Jenkinsfile/);
+  const pipeline = { path: 'app/Jenkinsfile', mode: '100644' };
+  assert.deepEqual(pythonEntries('lint', [...rows, pipeline, { path: 'app/target/Jenkinsfile' }]), [...rows, pipeline]);
+  assert.throws(() => pythonEntries('lint', [...rows, { ...pipeline, mode: '120000' }]), /non-regular/);
 });

@@ -515,6 +515,8 @@ if [[ -z "\${EPR_BIN:-}" ]]; then
   export EPR_BIN="$CARGO_TARGET_DIR/debug/epr"
 fi
 pnpm run test:tree`;
+const DIRECT_TREE = 'genesis/orchestrator/suite-run.mjs#tree';
+const DIRECT_TREE_SCRIPT = TREE_SCRIPT.replace('pnpm run test:tree', 'node suite-run.mjs tree');
 const BERTH_TEST = 'genesis/agentic/berth_test.py';
 const PY_LIB = '.claude/scripts/_lib';
 const HARVEST_SCRIPT = '.claude/scripts/ci-harvest.py';
@@ -849,6 +851,14 @@ function memberPrograms(dump, reached, file, source) {
     }).join(''));
     const text = lines.join('\n');
     usesRootSubstitution ||= text.includes(JUSTFILE_MARKER);
+    if (file === NAMED_SUITE.binding.file && name === 'test-suite-tree' && member.shebang &&
+        !customSetting && !member.attributes?.length && !member.parameters?.length &&
+        !member.dependencies?.length && !dump.unexports?.length && text === DIRECT_TREE_SCRIPT &&
+        member.body.every(line => line.length === 1 && typeof line[0] === 'string')) {
+      bindings.add(DIRECT_TREE);
+      for (const path of ['suite-run.mjs', 'suite-reads.json']) paths.add(path);
+      continue;
+    }
     if (member.shebang || member.attributes?.length) unresolved.add(name);
     // In a script body or heredoc a command-shaped line can be data for another program.
     const plainShell = !member.shebang && !member.attributes?.length && !dump.settings?.shell && !text.includes('<<');
@@ -865,10 +875,11 @@ function memberPrograms(dump, reached, file, source) {
         paths.add('gate-groovy.mjs');
         continue;
       }
-      if (plainShell && ['test-berth', 'test-harvest'].includes(name) &&
-          text === 'node gate-python.mjs ' + name.slice(5) && !dump.unexports?.length) {
+      const side = name === 'lint' ? 'lint' : name.slice(5);
+      if (plainShell && ['lint', 'test-berth', 'test-harvest'].includes(name) &&
+          text === 'node gate-python.mjs ' + side && !dump.unexports?.length) {
         paths.add('gate-python.mjs');
-        bindings.add(pyLauncher + '#' + name.slice(5));
+        bindings.add(pyLauncher + '#' + side);
         continue;
       }
       if (name === 'test-berth' && plainShell && text === 'cd ../.. && python3 -m unittest genesis/agentic/berth_test.py') {
@@ -1585,7 +1596,20 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
     // Suite steps inherit the runner's cwd even for files outside its directory.
     const suiteEntries = new Set();
     const named = closure.programs.bindings.includes(NAMED_SUITE.path);
-    const tree = closure.programs.bindings.includes(TREE_PACKAGE);
+    const directTree = closure.programs.bindings.includes(DIRECT_TREE);
+    const tree = directTree || closure.programs.bindings.includes(TREE_PACKAGE);
+    if (directTree) {
+      const binding = { ...NAMED_SUITE.binding, recipe: 'gate-tree', project: 'orchestrator-tree',
+        workspace: 'elohim/eprfs' };
+      contracts.push({ binding, cwd: binding.dir });
+      paths.add(binding.manifest);
+      reviewed.set(binding.manifest, 'binding');
+      contractCwds.add(binding.dir);
+      contractCwds.add(binding.workspace);
+      for (const name of ['BASH_ENV', 'ENV', 'NODE_OPTIONS', 'NODE_PATH', 'JUST_NO_DEPS']) {
+        if (launchEnv[name]) unresolved.add('tree lookup override: ' + name);
+      }
+    }
     // Only the exact runner and reviewed list select the groups, probes, modules,
     // environment and reporter arguments below. Never import a candidate runner.
     let dispatch = false;
@@ -1642,7 +1666,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
         }
         if (path === NAMED_SUITE.list && closure.programs.bindings.includes(NAMED_SUITE.path)) {
           suitePrograms(text, paths, suiteEntries, unresolved, 'named', dispatch);
-        } else if (path === NAMED_SUITE.list && closure.programs.bindings.includes(TREE_PACKAGE)) {
+        } else if (path === NAMED_SUITE.list && tree) {
           suitePrograms(text, paths, suiteEntries, unresolved, 'tree', dispatch);
         } else if (packages.has(path)) {
           const scripts = JSON.parse(text).scripts || {};
@@ -1670,7 +1694,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
             }
             // A staged tsx loader resolves a .js request to the single source.
             // Hold all competing filenames to the commit on BOTH disk checks.
-            if (closure.programs.bindings.includes(TREE_PACKAGE) && /\.tsx?$/.test(from) && target.endsWith('.js')) {
+            if (tree && /\.tsx?$/.test(from) && target.endsWith('.js')) {
               const dir = dirname(target);
               const listing = read(root, ['ls-tree', '-z', commit + ':' + dir], run);
               const entries = (listing || '').split('\0').filter(Boolean).map(row => ({
