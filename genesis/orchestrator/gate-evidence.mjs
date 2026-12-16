@@ -852,6 +852,7 @@ export function execRootExpectation({ root, execRoot, commit, project: name, env
   const fullId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
   const refuse = (why, paths = []) => ({ ok: false, why, paths });
   if (!fullId.test(execRoot || '') || !fullId.test(commit || '')) return refuse('execution root and candidate must name full commit IDs');
+  if (name === 'orchestrator-tree' && execRoot !== commit) return refuse('tree fixtures require the execution root commit');
   for (const id of new Set([execRoot, commit])) {
     if (gitRead(root, ['cat-file', '-t', id], spawn)?.trim() !== 'commit') return refuse('execution root or candidate commit unavailable');
   }
@@ -971,6 +972,8 @@ function execRootInventory(root, commit, project, env, run) {
 export function execRootRefusal({ root, base, head, project: name, spawn = spawnSync, deadline }) {
   const fullId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
   if (!fullId.test(base) || !fullId.test(head)) return 'execution root and verdict must name full commit IDs';
+  // These fixtures inspect history. Equal tree IDs cannot prove equal parents.
+  if (name === 'orchestrator-tree' && base !== head) return 'tree fixtures require the execution root commit';
   const env = { ...gitEnv(), GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null',
     GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
   // A read cut by the admission budget (gate-grant.mjs CARRY_ADMIT_TIMEOUT_MS) can be swallowed as

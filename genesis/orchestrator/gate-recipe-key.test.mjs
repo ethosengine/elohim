@@ -16,7 +16,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { clearAdmitShadowBudget, grantAdmission } from './gate-grant.mjs';
-import { SIBLING_REUSE_GOVERNANCE_PATHS, execRootExpectation, governanceChangeAt, siblingGovernanceChange } from './gate-evidence.mjs';
+import { SIBLING_REUSE_GOVERNANCE_PATHS, execRootExpectation, execRootRefusal, governanceChangeAt, siblingGovernanceChange } from './gate-evidence.mjs';
 import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
 import { gitEnv, suiteInventory, treeEntries } from './suite-inventory.mjs';
 import { rawCid } from './scripts/brit-attest.mjs';
@@ -2412,6 +2412,19 @@ test('F3b direct suite and Jenkins launches require exact argv and nonempty pipe
   const pipeline = { path: 'app/Jenkinsfile', mode: '100644' };
   assert.deepEqual(pythonEntries('lint', [...rows, pipeline, { path: 'app/target/Jenkinsfile' }]), [...rows, pipeline]);
   assert.throws(() => pythonEntries('lint', [...rows, { ...pipeline, mode: '120000' }]), /non-regular/);
+});
+
+test('F3b empty commit changes tree fixture history at the carrier and lander', { skip }, t => {
+  const { repo: root, base } = fixtureRepo(t, BASE);
+  git(root, ['commit', '--allow-empty', '-m', 'same files, different history']);
+  const head = git(root, ['rev-parse', 'HEAD']);
+  assert.notEqual(head, base);
+  assert.equal(git(root, ['rev-parse', head + '^{tree}']), git(root, ['rev-parse', base + '^{tree}']));
+  const project = 'orchestrator-tree';
+  const answer = execRootExpectation({ root, execRoot: base, commit: head, project, env });
+  assert.equal(answer.ok, false);
+  assert.match(answer.why, /require the execution root commit/);
+  assert.equal(execRootRefusal({ root, base, head, project, deadline: performance.now() + 1000 }), answer.why);
 });
 
 test('F3b a carrier needs no local hook installation and rejects a substituted Husky distribution', t => {
