@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-16 (F3b, RED preserved). At c1cb8125f both epr-ts and genesis passed execRootExpectation and their local gates (65 and 753 tests passed, nine opt-in integration tests skipped). The staged compiler rebuilt the SDK dependencies and validation accepted 3,558 files. Independent review approved the private lookup and cache-key fixes. All 276 focused checks passed. The tree suite still withholds its digest on 146 findings.
-    evidence-fingerprint: sha256:33d40e87040dd410
-    evidence-bytes: 125198
-    evidence-entries: 152
+      DELTA 2026-12-16 (F3b, RED preserved). At 826d7c12 all 25 reuse projects returned a digest with zero unresolved inputs and passed execRootExpectation locally. At 3a101e6e the private tree also passed that check for orchestrator-tree, orchestrator and genesis with the pinned submodule manifests and conductor object store. Tree fixtures inspect history, so both sides require the same commit even for identical trees. This measures local coverage only. Grants and live sibling acceptance are unchanged.
+    evidence-fingerprint: sha256:2ac7c3e22cae9179
+    evidence-bytes: 125702
+    evidence-entries: 153
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
