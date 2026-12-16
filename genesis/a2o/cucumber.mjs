@@ -49,6 +49,12 @@ const base = {
 
 export default function () {
   return {
+    'standing-presence': {
+      requireModule: ['tsx'],
+      require: ['steps/compute/standing-presence.steps.ts'],
+      paths: ['features/compute/standing-presence.feature'],
+      format: ['progress'],
+    },
     'acceptance-reconciliation': {
       requireModule: ['tsx'],
       require: ['steps/devflow/acceptance-aware-reconciliation.steps.ts'],

@@ -1827,10 +1827,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-15 (S4 integration, still unwired). Brit computed tree e5636c92b726 on 696417935bd1 matching the Shem replay. Git prepared the two-parent merge on b09486d7c286 because Brit checkout merges only fast-forward. All 72 gate input audit tests passed before the habit update.
-    evidence-fingerprint: sha256:6e4d85e674221ce4
-    evidence-bytes: 26135
-    evidence-entries: 25
+      DELTA 2026-12-16 (reader story). The first isolated reader flagged two ambiguous terms. The revised scenario names permission and station signals. A fresh a2o-story review returned READY with zero findings. This is a text review only.
+    evidence-fingerprint: sha256:ac04eeb515d78169
+    evidence-bytes: 27149
+    evidence-entries: 28
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then

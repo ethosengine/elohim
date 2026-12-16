@@ -1611,6 +1611,7 @@ class GrantHolderTest(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         value = json.loads(out)
         self.assertEqual(value["holder_kinds"], ["grant", "session"])
+        self.assertEqual(value["lane_presence"], 1)
         self.assertEqual(value["verbs"], sorted(value["verbs"]))
         self.assertIn("acked", value["verbs"])
         self.assertIn("claim-grant", value["verbs"])

@@ -35,6 +35,88 @@ use ark_core::{
 
 use super::capacity;
 
+/// A standing relay draws from the same share as every other carried
+/// service. Until carried usage is separately metered, use the whole
+/// governing working set as a conservative upper bound. The reader already
+/// runs inside Ark. Charge one maximum frame for each possible relay slot.
+#[cfg(feature = "peer")]
+pub(crate) fn relay_admission() -> Result<(), String> {
+    let Ok(layout) = elohim_device_runtime::layout::resolve() else {
+        return Err("device layout unavailable".into());
+    };
+    let Ok(dir) = layout.config_dir() else {
+        return Err("configuration directory unavailable".into());
+    };
+    let Ok(Some(record)) = capacity::read_offer(dir) else {
+        return Err("device offer missing or unreadable".into());
+    };
+    let Some(share) = record.share_per_mille.and_then(|n| Share::try_from(n).ok()) else {
+        return Err("no valid share for carried work".into());
+    };
+    let Some(availability) = record.availability else {
+        return Err("availability undeclared".into());
+    };
+    if !relay_conditions(Path::new("/sys/class"), availability) {
+        return Err("local link or power conditions do not permit hosting".into());
+    }
+    let chain = elohim_device_runtime::limits::sense();
+    let device = elohim_device_runtime::limits::sense_use(&chain);
+    let used = InUse {
+        device,
+        carried: device,
+    };
+    let offer = ark_core::share::offer(&chain.governing, Some(share));
+    let request = Request {
+        memory_bytes: Some(eprfs_peer::live::RELAY_FRAME_BUDGET),
+        ..Default::default()
+    };
+    let answer = admit(
+        &chain.governing,
+        &offer,
+        &used,
+        Origin::CarriedForOthers,
+        &request,
+    );
+    match answer {
+        Answer::Admitted(_) => Ok(()),
+        Answer::Refused(ref reasons) => Err(words::refusal(&chain, reasons.first())),
+    }
+}
+
+/// These observations stay local. A link is necessary but delivery still
+/// requires an authenticated connection. A portable host needs positive
+/// evidence of external power even when sysfs has no battery entries.
+#[cfg(feature = "peer")]
+fn relay_conditions(class: &Path, availability: capacity::Availability) -> bool {
+    let connected = std::fs::read_dir(class.join("net")).is_ok_and(|mut links| {
+        links.any(|link| {
+            link.is_ok_and(|entry| {
+                entry.file_name() != "lo"
+                    && std::fs::read_to_string(entry.path().join("operstate"))
+                        .is_ok_and(|state| state.trim() == "up")
+            })
+        })
+    });
+    if !connected {
+        return false;
+    }
+    let mut powered = false;
+    if let Ok(supplies) = std::fs::read_dir(class.join("power_supply")) {
+        for supply in supplies {
+            let Ok(supply) = supply else { return false };
+            let path = supply.path();
+            let status = std::fs::read_to_string(path.join("status")).unwrap_or_default();
+            match status.trim() {
+                "Discharging" => return false,
+                "Charging" => powered = true,
+                _ => {}
+            }
+            powered |= std::fs::read_to_string(path.join("online")).is_ok_and(|v| v.trim() == "1");
+        }
+    }
+    powered || availability == capacity::Availability::AlwaysOn
+}
+
 /// What one call asks. The origin is the question's, not a run's: this verb starts nothing.
 #[derive(Debug, PartialEq, Eq)]
 struct Asking {
@@ -259,6 +341,31 @@ mod tests {
     use ark_core::limits::{
         CgroupState, CoresSource, Governed, Governing, Hard, Knob, Level, Unseen,
     };
+
+    #[cfg(feature = "peer")]
+    #[test]
+    fn relay_conditions_stay_local_and_require_a_link() {
+        use capacity::Availability::{AlwaysOn, SometimesOn};
+        let dir = tempfile::tempdir().unwrap();
+        let class = dir.path();
+        assert!(!relay_conditions(class, AlwaysOn));
+        for name in ["lo", "eth0"] {
+            let path = class.join("net").join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("operstate"), "up").unwrap();
+            assert_eq!(relay_conditions(class, AlwaysOn), name == "eth0");
+        }
+        let power = class.join("power_supply");
+        std::fs::create_dir_all(&power).unwrap();
+        assert!(!relay_conditions(class, SometimesOn));
+        std::fs::create_dir_all(power.join("AC")).unwrap();
+        std::fs::write(power.join("AC/online"), "1").unwrap();
+        assert!(relay_conditions(class, SometimesOn));
+        std::fs::create_dir_all(power.join("BAT")).unwrap();
+        std::fs::write(power.join("BAT/status"), "Discharging").unwrap();
+        assert!(!relay_conditions(class, SometimesOn));
+        assert!(!relay_conditions(class, AlwaysOn));
+    }
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()

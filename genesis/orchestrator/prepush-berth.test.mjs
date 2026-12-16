@@ -54,6 +54,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 printf '%s|%s|sid=%s|owner=%s|ppid=%s|self=%s\\n' "$(date +%s.%N)" "$*" "\${ELOHIM_SESSION_ID-}" "\${ELOHIM_SESSION_OWNER_PID-}" "$PPID" "$$" >> "$here/calls.log"
 mode(){ node -e 'let j=JSON.parse(process.env.BERTH_MODES||"{}");process.stdout.write(String(j[process.argv[1]]??"0"))' "$1"; }
 case "$1" in
+ capabilities) echo "\${CAPABILITIES-}"; exit "\${CAP_RC:-0}";;
  session-show) if [ "\${SESSION_HELD-}" = 1 ]; then echo '{"mooring":{"session":"claude-9"},"leases":{"dev-integration":{}}}'; else echo '{"mooring":{"session":"claude-9"},"leases":{}}'; fi;;
  moor) exit "\${MOOR_RC:-0}";; unmoor) exit 0;;
  owner-check) m=$(mode "owner:$2"); [ "$m" = 0 ] && exit 0; echo "$2: REFUSED — held by a watcher" >&2; exit "$m";;
@@ -145,7 +146,7 @@ function scriptFor(fx, o = {}) {
   const ref = o.ref ?? "refs/heads/dev",
     local = o.local ?? fx.head,
     after = o.after ?? "echo GATES-RAN; hook_pass";
-  return `set -o pipefail\nexport HOOK_PID=$$\nZERO_SHA=${ZERO}\nexport HOOK_WORK_TREE='${fx.dir}'\nPUSH_LINES=('refs/heads/feature ${local} ${ref} ${fx.base}')\n${hookBlock()}${phaseLBlock()}${after}\n`;
+  return `set -o pipefail\ndevice_epr(){ echo "$EPR_BIN"; }\nexport HOOK_PID=$$\nZERO_SHA=${ZERO}\nexport HOOK_WORK_TREE='${fx.dir}'\nPUSH_LINES=('refs/heads/feature ${local} ${ref} ${fx.base}')\n${hookBlock()}${phaseLBlock()}${after}\n`;
 }
 function envFor(fx, e = {}) {
   return {
@@ -687,6 +688,31 @@ test("a_store_lock_that_stays_busy_on_renew_still_stops_the_push", (t) => {
     r.out,
     /REFUSED: renewing dev-integration while it waited to land was refused \(above\)\. The push stops\./,
   );
+});
+test("a device needs a successful lane-aware Berth capability check before landing", (t) => {
+  for (const [capabilities, code, ok] of [
+    ['{"verbs":[]}', 0, false],
+    ["malformed", 0, false],
+    ['{"lane_presence":1}', 1, false],
+    ['{"lane_presence":1}', 0, true],
+  ]) {
+    const fx = fixture(t);
+    const key = join(fx.dir, "key");
+    writeFileSync(key, "x");
+    const r = runBlock(fx, {
+      env: {
+        ELOHIM_DEVICE_KEY_FILE: key,
+        EPR_BIN: "/bin/true",
+        CAPABILITIES: capabilities,
+        CAP_RC: String(code),
+      },
+    });
+    assert.equal(r.status, ok ? 0 : 1, r.out);
+    if (!ok) {
+      assert.match(r.out, /REFUSED: update Berth/);
+      assert.deepEqual(r.all.map(argv), ["capabilities --json"]);
+    }
+  }
 });
 test("a_device_without_epr_refuses_before_any_gate", (t) => {
   const fx = fixture(t),

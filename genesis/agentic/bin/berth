@@ -5029,7 +5029,7 @@ def _main(argv):
         if any(arg != "--json" for arg in argv) or argv.count("--json") > 1:
             print("usage: berth capabilities [--json]", file=sys.stderr)
             return 2
-        value = {"holder_kinds": ["grant", "session"], "verbs": CAPABILITY_VERBS}
+        value = {"holder_kinds": ["grant", "session"], "verbs": CAPABILITY_VERBS, "lane_presence": 1}
         if "--json" in argv:
             print(json.dumps(value, sort_keys=True))
         else:

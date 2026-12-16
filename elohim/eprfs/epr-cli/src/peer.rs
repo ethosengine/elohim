@@ -209,7 +209,7 @@ pub type PeerResult<T> = Result<T, PeerCliError>;
 
 pub fn usage() -> String {
     "usage: epr peer <\n  \
-     live-host issue [HOST_DID ...] | live-host install FILE | live-host status\n  \
+     live-host issue [HOST_DID ...] | live-host delegate COLLECTIVE SLOTS DAYS HOST_DID ... [--readers DID ...] | live-host install FILE | live-host contribute SLOTS | live-host status | live-host evidence\n  \
      | lane-stage --peer ALWAYS_ON_DID [--peer ALWAYS_ON_DID ...] [--root DIR] (publish reversible readiness)\n  \
      | lane-status [--json] (read signed stages, holds, drain and current revision)\n  \
      | lane-unstage [--root DIR] (withdraw local readiness)\n  \
