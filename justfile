@@ -814,7 +814,7 @@ _gate-agentic-tools:
 # import fails at module resolution rather than at type-check. Testing a package
 # that cannot be imported proves the tests, not the package.
 _gate-epr-ts:
-    cd elohim/sdk/epr-ts && pnpm build && pnpm test
+    node genesis/orchestrator/gate-typescript.mjs epr-ts
 
 # The eprfs gate. Its steps, and why they run in that order, are in the script (F3 slice 1: one
 # audited program a carrier's start check binds; gate-bootstrap-inventory.json `recipes`).

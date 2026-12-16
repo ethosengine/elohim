@@ -8,6 +8,7 @@
  *   node --test genesis/orchestrator/gate-recipe-key.test.mjs
  */
 import { test } from 'node:test';
+import { checkTsAncestors, tsGates, tsLauncher, tsMatcher } from './gate-typescript.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -2306,4 +2307,42 @@ test('F3b records the attestation fragment and computed cargo shell even without
     assert.ok(!inventory.paths.includes(other));
     assert.equal(inventory.digest, null);
   }
+});
+
+test('F3b TypeScript gate contracts require the full manifest-selected launch', { skip }, () => {
+  for (const gate of tsGates) {
+    const launch = (line, file = gate.file) =>
+      digest(gate.recipe + ':\n    ' + line + '\n', gate.recipe, { file }).programs;
+    assert.deepEqual(launch(gate.line).bindings, [tsLauncher]);
+    for (const line of [gate.line + ' --help', 'echo ' + gate.line, gate.line + ' && true',
+      'NODE_OPTIONS=--inspect ' + gate.line, gate.line + '\n    echo extra']) {
+      assert.ok(!launch(line).bindings.includes(tsLauncher), line);
+    }
+    assert.ok(!launch(gate.line, 'unrelated/justfile').bindings.includes(tsLauncher));
+    const view = tsMatcher(gate);
+    for (const path of ['pnpm-lock.yaml', 'elohim/epr/tests/vectors/signed_eprs.json',
+      'app/elohim-app/src/app/generated/schema-enums.ts', gate.dir + '/tsconfig.json']) assert.ok(view.has(path), path);
+    assert.ok(!view.has(gate.dir + '-other/src/injected.ts'));
+    assert.equal(view.has('genesis/data/lamad/content/example.json'), gate.project === 'genesis');
+  }
+});
+
+test('F3b carried TypeScript launch refuses a missing or symbolic commit before build', () => {
+  for (const ref of ['', 'HEAD', 'refs/heads/dev']) {
+    const run = spawnSync(process.execPath, [join(import.meta.dirname, 'gate-typescript.mjs'), 'epr-ts'], {
+      encoding: 'utf8', env: { PATH, GATE_RUN_KIND: 'carried', GATE_TS_COMMIT: ref },
+    });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /(?:missing|invalid) gate commit/);
+  }
+});
+
+test('F3b private TypeScript view rejects ancestor lookup shadows including dangling links', t => {
+  const top = mkdtempSync(join(tmpdir(), 'ts-view-'));
+  t.after(() => rmSync(top, { recursive: true, force: true }));
+  const dir = join(top, 'scratch');
+  mkdirSync(dir);
+  checkTsAncestors(dir);
+  symlinkSync('no-such-store', join(top, 'node_modules'));
+  assert.throws(() => checkTsAncestors(dir), /ancestor node_modules/);
 });

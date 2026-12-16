@@ -34,7 +34,8 @@ check:
 # That gap has now broken genesis twice: #1101 (TS2739, ProjectionSpec literal)
 # and #1400/#1401 (TS2352/TS2493, zero-arg vi.fn tuple index). Keep `check`
 # ahead of `test` so the local gate is a superset of the CI gate.
-gate: install validate check test
+gate:
+    node ../orchestrator/gate-typescript.mjs genesis
 
 # =============================================================================
 # Seeding Recipes

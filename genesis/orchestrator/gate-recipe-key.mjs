@@ -98,6 +98,7 @@ import { globCovers, readCovers } from './gate-input-audit.mjs';
 import { literalImportClosure } from './gate-fence-scope.mjs';
 import { auditedPrograms, bootstrapInventoryAt, cargoStepContracts, recipeContracts } from './gate-bootstrap-inventory.mjs';
 import { catBlobs } from './fleet-roll-guard.mjs';
+import { tsGates, tsInventory, tsLauncher } from './gate-typescript.mjs';
 import { declarationProblems, reviewedProbes } from './suite-env.mjs';
 import { checkCarriedPackages, gitEnv, moduleStore, suiteInventory, treeLoaderDigest, verifyViewPackages } from './suite-inventory.mjs';
 
@@ -884,6 +885,14 @@ function memberPrograms(dump, reached, file, source) {
       for (const path of ['suite-run.mjs', 'suite-reads.json', 'suite-skips.mjs']) paths.add(path);
       continue;
     }
+    const tsGate = tsGates.find(row => row.file === file && row.recipe === name);
+    if (tsGate && reached.size === 1 && plainShell && !customSetting && !dump.unexports?.length &&
+        !member.parameters?.length && !member.dependencies?.length && member.body.length === 1 &&
+        member.body[0].length === 1 && member.body[0][0] === tsGate.line) {
+      bindings.add(tsLauncher);
+      paths.add(posix.relative(justDir, tsLauncher));
+      continue;
+    }
     // An audited dispatcher only applies to a whole line in the ordinary shell,
     // from the same cwd and with the exact argv. Quoted/displayed or wrapped commands do not bind.
     if (plainShell && lines.some(line => !closedShellLine(line, reached, name))) unresolved.add(`${name}: unsupported shell syntax`);
@@ -1510,6 +1519,17 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       }
     };
     const contracts = [];
+    if (closure.programs.bindings.includes(tsLauncher)) {
+      const binding = tsGates.find(row => row.file === file && row.recipe === recipe);
+      if (!binding) throw new Error('unexpected TypeScript gate dispatch');
+      walk(tsLauncher);
+      contracts.push({ binding });
+      paths.add(binding.manifest);
+      reviewed.set(binding.manifest, 'binding');
+      for (const name of ['NODE_OPTIONS', 'NODE_PATH', 'BASH_ENV', 'ENV']) refusedEnv.add(name);
+      try { suiteView = tsInventory(root, commit, binding, immutableEnv); }
+      catch (error) { unresolved.add(binding.project + ': ' + error.message.split('\n')[0]); }
+    }
     const steps = closure.programs.steps;
     if (steps) {
       if (recipeEntry?.[1] !== '100644') unresolved.add('unexpected step recipe mode');

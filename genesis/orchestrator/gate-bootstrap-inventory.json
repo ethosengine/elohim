@@ -175,7 +175,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "0798c93d81fdad91877f945cb39e0dc15545bbcbb28eeae8fb4f9b4725ee6855",
+      "sha256": "7c18d353a480c6b56a5e965fdff92724f40e4b3a28a70fa75989f80c5c46d0c2",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -233,9 +233,14 @@
       "sha256": "88ac932ffae0af477db9ab0816c47165548b9a846042a0f81bf891982bce6ad0",
       "site": "opt-in selector only: read working-tree recipes and Cargo metadata --offline --no-deps, absent from target execution"
     },
+    "genesis/orchestrator/gate-typescript.mjs": {
+      "mode": "100644",
+      "sha256": "edd6bee8a88786a151d044ccb5bcca39e140a99dfea5d87533929571948bc6d7",
+      "site": "isolated TypeScript and seeder compiler, validation and test dispatch"
+    },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "1e7bf8264bd724ba70c316734692250b30ac17909dc00fbbaf98cecd8e87a889",
+      "sha256": "f4480177c54e2ccd4db97f4c405cdb80f88dea65901ba6e01f16b401ccac0e89",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -245,7 +250,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "32b553052a1006950e6d5d54f251a8a845d767a71758b4bfbf45214c5ae8fbb2",
+      "sha256": "63b9f629ee4f73b300ccf4e1f0dbb33497c1154df05c25a780fc5f4e512d69ea",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
