@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Opt-in storage production. Describe and put see the same scrubbed build environment.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+: "${EPR_STORAGE_ARCHIVE:?set the verified storage archive}" "${EPR_STORAGE_CACHE:?set a private cache directory}" "${EPR_STORAGE_GCC:?set the pinned GCC executable}"
+epr=$(command -v "${EPR_BIN:-epr}")
+slot=$(cd elohim/elohim-storage && cargo-pool key | sed -n 's/^slot_dev=//p')
+[[ "$slot" == /* ]] || { echo 'missing storage cargo pool slot' >&2; exit 1; }
+mkdir -p "$slot" "$EPR_STORAGE_CACHE"
+receipt=$(mktemp -d "$slot/storage-request.XXXXXXXX")
+echo "storage request in $receipt" >&2
+policy=elohim/eprfs/epr-cli/src/artifact/storage-floor.json
+floor=$(node -p "require('./$policy').sysroot")
+rust='--cfg getrandom_backend="custom"'
+storage_artifact() {
+  env -i HOME="$HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" XDG_DATA_HOME="$XDG_DATA_HOME" \
+    XDG_CACHE_HOME="$XDG_CACHE_HOME" RUSTUP_HOME="$RUSTUP_HOME" CARGO_HOME="$CARGO_HOME" \
+    PATH=/opt/rust/cargo/bin:/usr/local/bin:/usr/bin:/bin \
+    RUSTUP_TOOLCHAIN=1.100.0 LIBCLANG_PATH=/usr/lib64 RUSTFLAGS="$rust" CARGO_TARGET_DIR="$slot" \
+    CC_ENABLE_DEBUG_OUTPUT=1 CFLAGS_x86_64_unknown_linux_gnu=-march=x86-64-v2 \
+    CXXFLAGS_x86_64_unknown_linux_gnu=-march=x86-64-v2 EPR_STORAGE_ARCHIVE="$EPR_STORAGE_ARCHIVE" \
+    EPR_STORAGE_CACHE="$EPR_STORAGE_CACHE" EPR_STORAGE_GCC="$EPR_STORAGE_GCC" \
+    "$epr" artifact "$@"
+}
+storage_artifact describe --project elohim-storage --bin elohim-storage --features 'p2p p2p-iroh' \
+  --rustflags "$rust" --sources elohim/holochain/build-manifest.json#cargo-build-storage \
+  --crate elohim/elohim-storage --target-isa x86-64-v2 --target-cflags=-march=x86-64-v2 \
+  --target-sysroot "$floor" --out "$receipt/method.json" >&2
+storage_artifact key --method "$receipt/method.json" --json > "$receipt/key.json" || {
+  rc=$?
+  cat "$receipt/key.json" >&2
+  exit "$rc"
+}
+storage_artifact put --project elohim-storage --method "$receipt/method.json" \
+  --commit "$(node -p "require('$receipt/key.json').head")" \
+  --input "$(node -p "require('$receipt/key.json').input")" --cross --json > "$receipt/result.json" || {
+    rc=$?
+    cat "$receipt/result.json" >&2
+    exit "$rc"
+  }
+cat "$receipt/result.json"

@@ -660,12 +660,14 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // elohim/ark/core/src/shed.rs; with it removed each set hashes to the drift pin.
   // 2026-12-15: placement's module boundary test embeds elohim/placement/core/src/live.rs.
   // Removing just that path reproduced the previous digest for each of the five sets.
+  // 2026-12-16: both bridges embed storage-cc.sh, storage-floor.json and storage-sodium.json
+  // through epr-cli. Removing just those reads reproduces both digests at 27ef96794.
   const expected = new Map([
     ['elohim-storage', '421012254a3c81a5c081c5922a6db8aa19841c35dbc0dbaae7b5540d1c0afd81'],
     ['steward-node', '7e4c870facb242e53c75183384baa0649aa6ffc952af12eb0f070ff2386af571'],
     ['elohim-ark', '9391ec9f8eebaacca2cfad5c23e7e0e3af6a0d3d3fc6ae60d6763dc1b7b5d9fd'],
-    ['cargo-bridge', 'fc0a0c31294d9e5b99f277802c16f3a055bc2c91bf7521d01384d251c02bac2b'],
-    ['jenkins-bridge', '627d655a69caea13fff13410e26549a60a03cc7e07b43d566a07a41e0d4be8f7'],
+    ['cargo-bridge', '37be41d910b62f2ccda6b10606a7e0db85588a87664ae8f9ddec61b56d7af0e8'],
+    ['jenkins-bridge', 'f03fb17b089bddf9be103e6cf599c62b2fcc92f7b93f01564f0f97a9cf5f0baa'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));

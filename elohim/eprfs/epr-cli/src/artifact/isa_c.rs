@@ -15,7 +15,7 @@
 //!    SQLite leaves none (L2a review, ruling 1).
 //!
 //! Only then is the Produce stamped with one [`SLOT`]`=<target.isa>`, which a sibling draws by.
-//! Any other declared target input (`arch`, `os`, `libc`, `sysroot`) is still unrealized (K6).
+//! Only the native storage recipe realizes `target.sysroot`. Other target fields still refuse.
 use std::path::Path;
 
 use eprfs_core::MethodDescriptor;
@@ -97,7 +97,10 @@ pub(super) fn declared(descriptor: &MethodDescriptor) -> Result<Option<Declared<
     let unrealized: Vec<&str> = targets
         .iter()
         .copied()
-        .filter(|name| !REALIZED.contains(name))
+        .filter(|name| {
+            !REALIZED.contains(name)
+                && !(*name == "target.sysroot" && super::storage_floor::selected(descriptor))
+        })
         .collect();
     if !unrealized.is_empty() {
         missing.push(format!(

@@ -22,6 +22,9 @@ pub(super) fn tool_lines(
     descriptor: &MethodDescriptor,
     selections: &Selections,
 ) -> ArtifactResult<String> {
+    if super::storage_floor::selected(descriptor) {
+        return super::storage_floor::Floor::load(descriptor)?.lines();
+    }
     let Some(path) = descriptor.non_path_inputs.get(PATH_INPUT) else {
         if selections.driver != "cc" || selections.external_linker.is_some() {
             return Err(ArtifactError::Gap(

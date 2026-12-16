@@ -102,6 +102,7 @@ pub use daemon::{
     REJOIN_RETRY_MAX, STREAM_RETRY_FIRST, STREAM_RETRY_MAX, TICK,
 };
 pub use endpoint::{bind, bind_on, peer_from_arg, relay_from_env, relay_from_value, RELAY_ENV};
+pub use eprfs_storage::{TierBlobChunk, TierBlobStreamDraw};
 pub use error::PeerError;
 pub use family::{family_variants, Requires, RequiresClaim, Variant};
 pub use fetch::{

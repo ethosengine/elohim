@@ -1,0 +1,34 @@
+{
+  "-mrdrnd": [
+    "randombytes/internal/randombytes_internal_random.c"
+  ],
+  "-msse2": [
+    "crypto_onetimeauth/poly1305/sse2/poly1305_sse2.c",
+    "crypto_pwhash/scryptsalsa208sha256/sse/pwhash_scryptsalsa208sha256_sse.c"
+  ],
+  "-msse2 -mssse3": [
+    "crypto_generichash/blake2b/ref/blake2b-compress-ssse3.c",
+    "crypto_pwhash/argon2/argon2-fill-block-ssse3.c",
+    "crypto_stream/chacha20/dolbeau/chacha20_dolbeau-ssse3.c"
+  ],
+  "-msse2 -mssse3 -mavx -maes -mpclmul": [
+    "crypto_aead/aegis128l/aegis128l_aesni.c",
+    "crypto_aead/aegis256/aegis256_aesni.c",
+    "crypto_aead/aes256gcm/aesni/aead_aes256gcm_aesni.c",
+    "crypto_ipcrypt/ipcrypt_aesni.c"
+  ],
+  "-msse2 -mssse3 -msse4.1": [
+    "crypto_generichash/blake2b/ref/blake2b-compress-sse41.c"
+  ],
+  "-msse2 -mssse3 -msse4.1 -mavx -mavx2": [
+    "crypto_generichash/blake2b/ref/blake2b-compress-avx2.c",
+    "crypto_pwhash/argon2/argon2-fill-block-avx2.c",
+    "crypto_stream/chacha20/dolbeau/chacha20_dolbeau-avx2.c",
+    "crypto_stream/salsa20/xmm6int/salsa20_xmm6int-avx2.c"
+  ],
+  "-msse2 -mssse3 -msse4.1 -mavx -mavx2 -mavx512f": [
+    "crypto_pwhash/argon2/argon2-fill-block-avx512f.c",
+    "crypto_stream/chacha20/dolbeau/chacha20_dolbeau-avx512.c",
+    "crypto_stream/salsa20/xmm6int/salsa20_xmm6int-avx512.c"
+  ]
+}

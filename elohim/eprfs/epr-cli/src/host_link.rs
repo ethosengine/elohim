@@ -359,7 +359,18 @@ pub(crate) fn link_input(
     label: &str,
     file: &Path,
     depth: usize,
+    budget: Option<&mut ReadBudget>,
+) -> LinkResult<()> {
+    scoped_link_input(lines, label, file, depth, budget, None)
+}
+
+pub(crate) fn scoped_link_input(
+    lines: &mut String,
+    label: &str,
+    file: &Path,
+    depth: usize,
     mut budget: Option<&mut ReadBudget>,
+    root: Option<&Path>,
 ) -> LinkResult<()> {
     if depth > 4 {
         return Err(Gap(format!(
@@ -372,6 +383,14 @@ pub(crate) fn link_input(
             file.display()
         ))
     })?;
+    let portable = match root {
+        Some(base) => Path::new("/").join(
+            resolved
+                .strip_prefix(base)
+                .map_err(|_| Gap(format!("host fallback: {label}")))?,
+        ),
+        None => resolved.clone(),
+    };
     let bytes = match budget.as_deref_mut() {
         Some(budget) => bounded_read(&resolved, budget).map_err(|refused| match refused {
             ReadRefused::Missing => Gap(format!(
@@ -389,7 +408,7 @@ pub(crate) fn link_input(
     };
     lines.push_str(&format!(
         "link:{label}\t{}\t{}\n",
-        resolved.display(),
+        portable.display(),
         BlobCid::compute_bytes(&bytes)
     ));
     if let Ok(text) = std::str::from_utf8(&bytes) {
@@ -411,12 +430,15 @@ pub(crate) fn link_input(
                 .filter(|word| word.starts_with('/'))
                 .collect();
             for referent in referents {
-                link_input(
+                scoped_link_input(
                     lines,
                     &format!("{label}>{referent}"),
-                    Path::new(referent),
+                    &root
+                        .unwrap_or(Path::new("/"))
+                        .join(referent.trim_start_matches('/')),
                     depth + 1,
                     budget.as_deref_mut(),
+                    root,
                 )?;
             }
         }

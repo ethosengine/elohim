@@ -114,7 +114,33 @@ fn inspect(
 ) -> ArtifactResult<Standing> {
     // Brit verifies the signature and the step binding before returning this typed body.
     // A missing/unverifiable note returns no JSON; it cannot satisfy an idempotent retry.
-    let args = ["build", "get", "--step", step, "--commit", &key.head];
+    inspect_commit(repo, key, step, output, agent, &key.head)
+}
+pub(super) fn matches(
+    repo: &Path,
+    key: &ClosureKey,
+    output: &BlobCid,
+    agent: &str,
+    commit: &str,
+) -> ArtifactResult<bool> {
+    Ok(inspect_commit(
+        repo,
+        key,
+        "mesh-build:elohim-storage",
+        output,
+        agent,
+        commit,
+    )? == Standing::Same)
+}
+fn inspect_commit(
+    repo: &Path,
+    key: &ClosureKey,
+    step: &str,
+    output: &BlobCid,
+    agent: &str,
+    commit: &str,
+) -> ArtifactResult<Standing> {
+    let args = ["build", "get", "--step", step, "--commit", commit];
     let got = brit_raw(repo, &args, &[])?;
     if !got.status.success() {
         return Err(brit_failed(&args, &got));
