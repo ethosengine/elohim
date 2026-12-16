@@ -9,6 +9,7 @@
  */
 import { test } from 'node:test';
 import { pyLauncher, pythonEntries, pythonMatcher } from './gate-python.mjs';
+import { shimBytes, treeViewInventory } from './gate-tree-view.mjs';
 import { checkTsAncestors, tsGates, tsLauncher, tsMatcher } from './gate-typescript.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -2411,4 +2412,18 @@ test('F3b direct suite and Jenkins launches require exact argv and nonempty pipe
   const pipeline = { path: 'app/Jenkinsfile', mode: '100644' };
   assert.deepEqual(pythonEntries('lint', [...rows, pipeline, { path: 'app/target/Jenkinsfile' }]), [...rows, pipeline]);
   assert.throws(() => pythonEntries('lint', [...rows, { ...pipeline, mode: '120000' }]), /non-regular/);
+});
+
+test('F3b a carrier needs no local hook installation and rejects a substituted Husky distribution', t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'tree-shims-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const dir = join(scratch, 'node_modules/husky');
+  mkdirSync(dir, { recursive: true });
+  const dist = readFileSync(join(import.meta.dirname, '../../node_modules/husky/husky'));
+  writeFileSync(join(dir, 'husky'), dist);
+  assert.deepEqual(shimBytes(scratch, '.husky/_/h'), dist);
+  assert.match(shimBytes(scratch, '.husky/_/commit-msg').toString(), /dirname/);
+  writeFileSync(join(dir, 'husky'), 'echo wrong');
+  assert.throws(() => shimBytes(scratch, '.husky/_/h'), /unreviewed/);
+  assert.throws(() => treeViewInventory(scratch, 'HEAD'), /invalid tree gate commit/);
 });

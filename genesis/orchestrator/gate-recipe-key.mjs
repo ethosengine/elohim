@@ -1645,7 +1645,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
             suiteView = view;
           } else if (directTree) {
             // This suite evaluates arbitrary fixtures and Git history. Restrict
-            // carrying to the complete reviewed recipe and identical source tree.
+            // carrying to the complete reviewed recipe and identical source revision.
             if (sha(sources.get(file) ?? '') !== 'e93ccaad91d47eee83407ed4fb566fc1d9c5bcd0777345f70f20ef8c7c847cf2') {
               throw new Error('unreviewed tree gate recipe');
             }

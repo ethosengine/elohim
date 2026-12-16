@@ -17,7 +17,7 @@ const dir = 'genesis/orchestrator';
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const env = { ...gitEnv(), GIT_GRAFT_FILE: '/dev/null', GIT_ALLOW_PROTOCOL: '' };
 const required = {
-  '.': ['ajv', 'ajv-formats', 'js-yaml', 'picomatch', 'yaml', 'tsx', 'multiformats', '@ipld/dag-cbor',
+  '.': ['husky', 'ajv', 'ajv-formats', 'js-yaml', 'picomatch', 'yaml', 'tsx', 'multiformats', '@ipld/dag-cbor',
     '@holochain/client', '@msgpack/msgpack'],
   [dir]: ['yaml'],
   'genesis/a2o': ['@holochain/client', '@msgpack/msgpack'],
@@ -26,7 +26,7 @@ const shims = {
   '.husky/_/h': '70200b200ca709b0622784f93839a5b2872333a917a09afddefd7dc2d8cdc680',
   '.husky/_/commit-msg': '34fe496008be71d8fdd446b2cce81e4bb0406109c130eafc583fbd9fe33244e2',
 };
-const packagesPin = '9786937530d5bfe29273cf4be378df200a10d3171679a06ea732ee80cad7fe9a';
+const packagesPin = '03c2d1c96d7d5f45671ca1f31a5858723204d4d7073800c6ba2ed7c2ed41239e';
 
 export function treePackages(root, lock) {
   const closure = packageClosure(root, required);
@@ -54,8 +54,11 @@ function jars(root) {
   return files;
 }
 
-function shimBytes(root, path) {
-  const bytes = readFileSync(join(root, path));
+// Carrier installs never run lifecycle scripts. Reproduce only the two
+// fixture shims using the reviewed Husky distribution, never a live hook.
+export function shimBytes(root, path) {
+  const bytes = path === '.husky/_/h' ? readFileSync(join(root, 'node_modules/husky/husky'))
+    : Buffer.from('#!/usr/bin/env sh\n. "$(dirname "$0")/h"');
   if (sha(bytes) !== shims[path]) throw new Error('unreviewed hook shim: ' + path);
   return bytes;
 }
@@ -73,7 +76,7 @@ export function treeViewInventory(root, commit) {
   const graphs = installed(root, blobAt(root, commit, 'pnpm-lock.yaml', env));
   for (const path of Object.keys(shims)) shimBytes(root, path);
   jars(root);
-  return { entries, graphs, digest: sha(JSON.stringify({ entries, shims, jarPin, packages: graphs.map(row => row.digest) })) };
+  return { entries, graphs, digest: sha(JSON.stringify({ commit, entries, shims, jarPin, packages: graphs.map(row => row.digest) })) };
 }
 
 function borrowObjects(source, dest, bare) {

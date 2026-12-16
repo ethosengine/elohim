@@ -235,7 +235,7 @@
     },
     "genesis/orchestrator/gate-tree-view.mjs": {
       "mode": "100644",
-      "sha256": "54122a17d1f48f49b3a02c65194e104e61b5abfd5dfdd8fa6534ad61ac567570",
+      "sha256": "01153ae56a0bc488baa62ab2ac1e54a7eeb7916c53f65dc38c781b5b979adb17",
       "site": "fresh index and committed tree, device object stores and pinned packages for tree fixtures"
     },
     "genesis/orchestrator/gate-typescript.mjs": {
@@ -250,7 +250,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "8babb18191b2cecd90ffde8aaec5de8e54c96365b08583531ae43f19dc3e22ef",
+      "sha256": "a56bbc09d28427b1a448bcd23b7c140676c71d66dd4036113ab8c0b32d2fb06c",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
