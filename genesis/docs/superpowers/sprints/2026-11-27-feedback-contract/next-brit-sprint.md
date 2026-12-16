@@ -9,7 +9,7 @@ serves: [private-feedback-loop]
 
 # Next Brit sprint
 
-**Resume at [BR1-gate](#resume-at-br1-gate).** The latest integrated candidate failed the orchestrator gate before publication.
+**Resume at [BR1-land](#resume-at-br1-land).** The suite binding is repaired. Verify the landing and its own Edge runs before following the release.
 
 Matthew reported a full Brit feedback spool on Shem. On ThinkPad a fresh checkout with the repository’s feedback policies reproduced a refusal on the first capture. Initializing an isolated store with no legacy writers let the same capture succeed. That makes checkout readiness the first repair to test. A gap note records a missed observation. It cannot tell us which Brit operation failed or even whether one failed.
 
@@ -104,3 +104,13 @@ On 16 December 2026 ThinkPad stopped before push on `4885420fa` in `.worktrees/t
 2. Inspect `genesis/local-dev/brit-0324-e0e37494e/orchestrator-tree.log` on ThinkPad. The failures at `genesis/orchestrator/gate-machinery-coverage.test.mjs` lines 19 and 173 cover named dispatch and the coverage floor. Compare `brit diff e0e37494e 4885420fa -- genesis/orchestrator/suite-reads.json` with the dispatch check in `genesis/orchestrator/gate-recipe-key.mjs` around line 1557. The runner matched. The list changed from `058263226204` to `689606f35860` when the description of private XDG directories changed. The earlier bootstrap inventory resolution covered suite-env.mjs only. Review the inputs and dependent inventory before updating any binding. Preserve the private directories and carried package checks. Run both tests and `just gate orchestrator-tree`.
 3. For BR1-land, rerun the selected gates on the reconciled commit, including rust-style, brit, orchestrator-tree, genesis-a2o, agentic-shift, eprfs and eprfs-live-corpus. Recheck `epr ready --target origin/dev`, coordinate a fresh window, verify the hook and lane, then use the normal hooked landing. Verify settlement, device receipts and dedicated Edge deployment and validation against the landed revision.
 4. For BR2-live follow the published releases on ThinkPad, Shem and Ethosengine. Repeat [private recovery](#recovery-on-a-device-running-this-revision) against fresh snapshots. Use the FB-4a witness described in BR2. No live summary has been verified. Keep ordinary command records private and defer command ranking until comparable device and session evidence exists.
+
+## Resume at BR1-land
+
+ThinkPad merged dev `75dd60197` into `test/thinkpad-brit-integrate` in `.worktrees/thinkpad-reliability`. Brit 0.3.20 required Git for the divergent working-tree merge. The integrated peer tests retain both standing consent and unattended exchange. The sole suite list change was the comment describing the private XDG directories. Commit `ee8d4720f` binds the reviewed list and refreshes the bootstrap inventory. The two dispatch checks and all seven gates in step 3 above passed. Local logs are in `genesis/local-dev/brit-0324-75dd60197/`. The Brit attestation covers `c92bcf0ead83`. The main checkout owns the session envelope, so the worktree claim was refused with `envelope-checkout-mismatch`. This records evidence without claiming acceptance.
+
+Shem released the lane after landing the predecessor. Edge 1995 and validation 1996 cover that predecessor. Check the forge and the settlement log for the new tip, then its own Jenkins runs and device receipts. Continue with BR2-live in step 4 above. The release pin stays at 0.3.24.
+
+### Next release after 0.3.24
+
+Qualify the Gitoxide merge separately in the Brit repository. ThinkPad's worktree is `.worktrees/tmp-brit-gitoxide-20261216`, branch `tmp/gitoxide-20261216`, from Brit `c92bcf0ead83` and upstream `110d3abace8d`. Start with Brit's `.epr-meta/brit-native-daily-driver.habit.md`. Check the merge parents and rerun the CLI, bounded checkout, diff, show and library tests before proposing a new pin. Local logs are in the main checkout under `genesis/local-dev/brit-gitoxide-1216/`. Keep the immutable Nexus repair separate.

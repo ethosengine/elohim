@@ -89,3 +89,5 @@ DELTA 2026-12-16 UTC (status unchanged) — ThinkPad 8e9696637 passed agentic-sh
 DELTA 2026-12-16 UTC (status unchanged) — Seven gates passed at 7b1f61ce9. ThinkPad main snapshot verified with both queues empty before upgrade. No sibling summary measured.
 
 DELTA 2026-12-16 UTC (status unchanged) — Resume private-feedback-loop/BR1-gate in .worktrees/thinkpad-reliability. At 4885420fa the suite list digest failed named dispatch and coverage floor checks. See [restart instructions](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#resume-at-br1-gate). BR1-land and BR2-live remain open.
+
+DELTA 2026-12-16 UTC (status unchanged) — BR1-gate passed both dispatch checks and all seven gates on ee8d4720f above 75dd60197. [Resume at BR1-land](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#resume-at-br1-land) for settlement, release validation and BR2-live.
