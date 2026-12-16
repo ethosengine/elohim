@@ -57,7 +57,7 @@ pub fn is_crossing_envelope(event: &FlowEvent) -> bool {
         || event
             .classified_as
             .iter()
-            .any(|slot| slot == &format!("measure:{MEASURE}"))
+            .any(|slot| slot == &format!("measure:{MEASURE}") || slot == "measure:feedback-claim@1")
 }
 
 /// Whether `record` is an envelope (see [`is_crossing_envelope`]).
@@ -225,7 +225,10 @@ pub fn validate(event: &FlowEvent) -> Result<(), String> {
 /// The shape registry `epr` builds every crossing allow-list with (§4).
 #[cfg(feature = "peer")]
 pub fn shape_registry() -> eprfs_peer::ShapeRegistry {
-    eprfs_peer::ShapeRegistry::none().with(MEASURE, validate)
+    let registry = eprfs_peer::ShapeRegistry::none().with(MEASURE, validate);
+    #[cfg(feature = "feedback-readings")]
+    let registry = registry.with("feedback-claim@1", crate::feedback::summary::validate);
+    registry
 }
 
 // ---------------------------------------------------------------------------------------------

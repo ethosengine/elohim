@@ -127,6 +127,15 @@ impl CrossingAllowList {
         }
     }
 
+    /// A daemon may skip computing a private projection entirely unless its
+    /// own shape and at least one kind are enabled. Each event still needs admits.
+    #[must_use]
+    pub fn shape_enabled(&self, measure: &str) -> bool {
+        self.shaped
+            .get(measure)
+            .is_some_and(|s| s.validator.is_some() && !s.kinds.is_empty())
+    }
+
     /// This list with `measure` crossing shaped: its `kinds` cross only when the event holds the
     /// `shape` this list's registry validates. A shape the registry does not hold admits nothing.
     #[must_use]

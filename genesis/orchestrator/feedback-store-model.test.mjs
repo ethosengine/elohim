@@ -1451,14 +1451,18 @@ export const refusalInventory = [
       "elohim/epr-rea/src/feedback_store/generation.rs capacity",
       "elohim/epr-rea/src/feedback_store/generation.rs reclaim",
       "elohim/epr-rea/src/feedback_store/generation.rs migrate",
+      "elohim/epr-rea/src/feedback_store/generation.rs initialize",
+      "elohim/epr-rea/src/feedback_store/generation.rs prepare_generation",
       "elohim/epr-rea/src/feedback_store/generation.rs report",
       "elohim/epr-rea/src/feedback_store/generation.rs receipt"
     ],
     "status": "NOT REPRESENTABLE",
-    "condition": "Quiescence flag absent; missing native reference log with legacy data; invalid policy CID/bound; delegated recovery/report/selection/commit/observe failures.",
+    "condition": "Existing or raced legacy state on first use; quiescence flag absent; missing native reference log with legacy data; invalid policy CID/bound; delegated recovery/report/selection/commit/observe failures.",
     "texts": [
       "version-pinned capacity binding required",
       "migration requires --legacy-writers-quiesced",
+      "existing feedback needs inspection and explicit offline migration",
+      "legacy writer raced feedback initialization",
       "legacy evidence has no native reference log; restore reference information before migration",
       "invalid policy CID"
     ],
@@ -1569,6 +1573,7 @@ export const refusalInventory = [
     "condition": "Invalid/duplicate/unknown/missing options; invalid JSON/CID/enum/numeric input; missing spool directory; calls downstream command entrance.",
     "texts": [
       "unknown feedback option",
+      "local policy does not allow automatic Brit feedback",
       "--readings applies only to triage",
       "--producer-view requires triage --readings",
       "triage --readings accepts only --root, --json and --producer-view",
@@ -1843,6 +1848,36 @@ export const refusalInventory = [
       "Backlog row 170: brit-cli/tests/feedback.rs pins `status --no-write` and `log --unknown-secret-option` in a repository with a commit; an unborn one is pinned only from brit 0.3.19."
     ],
     "reason": "The refused write is git's, into the private temporary qualification fixture, before any feedback is captured; it never reaches the feedback store. The model has no qualification act and no git, and no life's outcome depends on a qualification fixture, as for C10."
+  },
+  {
+    "id": "C13",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/summary.rs collect",
+      "elohim/eprfs/epr-cli/src/feedback/summary.rs event",
+      "elohim/eprfs/epr-cli/src/feedback/summary.rs publish"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "A missing or mismatched release, unavailable spool, invalid summary or exhausted revision prevents publication to the peer flow ledger.",
+    "texts": [
+      "no release", "wrong Brit release", "unknown Brit version", "missing landing",
+      "no spool", "unknown emitter", "invalid feedback summary", "revision exhausted"
+    ],
+    "notes": [
+      "Read, encoding and append errors propagate. Consent and shape checks can skip publication. Invalid prior events are ignored by latest. The peer report only reads."
+    ],
+    "reason": "The private store model has no peer ledger. Publishing appends only flow events and leaves feedback and waiting notes intact. No modelled life depends on publication."
+  },
+  {
+    "id": "C14",
+    "functions": [
+      "elohim/eprfs/epr-cli/src/feedback/deferred.rs occurrence",
+      "elohim/eprfs/epr-cli/src/feedback/deferred.rs drain"
+    ],
+    "status": "NOT REPRESENTABLE",
+    "condition": "No local state directory, unreadable queue, wrong checkout, malformed observation or conflicting invocation. A store refusal leaves the original pending.",
+    "texts": ["no deferred directory"],
+    "notes": ["IO and append failures propagate. Unmatched, changed and invalid files stay in place. Removal happens only after the store holds the observation."],
+    "reason": "The model has no per-device deferred files. The ordinary automatic append rules still govern admission."
   }
 ];
 // Lexical refusal-site pattern, across the whole file (including helpers/tests).
@@ -1868,17 +1903,19 @@ const occurrences = (source, quote) => {
 const writeCallPattern = /\.append\s*\(|\bappend_protected\s*\(|\bfs::write\b|\bremove_file\b|\btx\.append\b/;
 const refusalSiteCounts = {
   "elohim/epr-rea/src/feedback_store.rs": 25,
-  "elohim/epr-rea/src/feedback_store/generation.rs": 37,
+  "elohim/epr-rea/src/feedback_store/generation.rs": 39,
   "elohim/epr-rea/src/feedback_store/retention.rs": 0,
   "elohim/epr-rea/src/feedback.rs": 5,
   "elohim/eprfs/epr-cli/src/feedback/capacity.rs": 3,
   "elohim/eprfs/epr-cli/src/feedback/claim.rs": 3,
+  "elohim/eprfs/epr-cli/src/feedback/deferred.rs": 4,
   "elohim/eprfs/epr-cli/src/feedback/genesis.rs": 14,
-  "elohim/eprfs/epr-cli/src/feedback/mod.rs": 22,
+  "elohim/eprfs/epr-cli/src/feedback/mod.rs": 23,
   "elohim/eprfs/epr-cli/src/feedback/qualify.rs": 30,
   "elohim/eprfs/epr-cli/src/feedback/repair.rs": 16,
   "elohim/eprfs/epr-cli/src/feedback/response.rs": 8,
-  "elohim/eprfs/epr-cli/src/feedback/spool.rs": 10
+  "elohim/eprfs/epr-cli/src/feedback/spool.rs": 10,
+  "elohim/eprfs/epr-cli/src/feedback/summary.rs": 21
 };
 const refusalTextCounts = {
   "G5": {

@@ -237,6 +237,7 @@ pub fn usage() -> String {
      | artifacts --key CID [--root DIR] [--handle H] [--json] \
      (artifact-produce@1 custody records folded from admitted sibling devices for one \
      derivation key CID: device, output, manifest, bytes, commit)\n  \
+     | feedback [--root DIR] [--json] (last admitted feedback summaries by device)\n  \
      | intents [--all] [--misses] [--root DIR] [--handle H] [--policy PATH] [--json] \
      (landing intents and open gate misses from this device and admitted siblings, read from the serve-recorded store)>"
         .to_string()
@@ -261,6 +262,18 @@ pub fn run(args: &[String]) -> PeerResult<ExitCode> {
         Some("leases") => leases(&Options::parse(&args[1..])?),
         Some("verdicts") => verdicts(&Options::parse(&args[1..])?),
         Some("artifacts") => artifacts(&Options::parse(&args[1..])?),
+        #[cfg(feature = "feedback-readings")]
+        Some("feedback") => {
+            let options = Options::parse(&args[1..])?;
+            let report = crate::feedback::summary::report(&options.root)
+                .map_err(|e| PeerCliError::InvalidArguments(e.to_string()))?;
+            if options.json {
+                println!("{report}");
+            } else {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Some("intents") => intents(&Options::parse(&args[1..])?),
         Some(other) => Err(PeerCliError::InvalidArguments(format!(
             "unknown peer verb `{other}`{}\n{}",
@@ -279,6 +292,7 @@ pub fn run(args: &[String]) -> PeerResult<ExitCode> {
                     "verdicts",
                     "artifacts",
                     "intents",
+                    "feedback",
                 ],
             ),
             usage()
@@ -1191,6 +1205,11 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
                 );
             }
         });
+    #[cfg(feature = "feedback-readings")]
+    let feedback_policy = rules
+        .allow()
+        .shape_enabled("feedback-claim@1")
+        .then(|| policy.clone());
     let config = PeerConfig {
         key,
         device: did.clone(),
@@ -1224,6 +1243,14 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
         };
         #[cfg(not(unix))]
         let mut daemon = PeerDaemon::start(config).await?;
+        #[cfg(feature = "feedback-readings")]
+        let feedback = feedback_policy.map(|policy| {
+            tokio::spawn(crate::feedback::summary::serve(
+                options.root.clone(),
+                policy,
+                device.lineage.handle.clone(),
+            ))
+        });
         let stop = termination();
         tokio::pin!(stop);
         let sockets: Vec<String> = daemon
@@ -1253,6 +1280,10 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
             ended = daemon.wait() => Some(ended),
             _ = &mut stop => None,
         };
+        #[cfg(feature = "feedback-readings")]
+        if let Some(task) = feedback {
+            task.abort();
+        }
         daemon.shutdown().await;
         if !crossings.is_finished() {
             eprintln!("epr peer: the station-crossing repair was still running at shutdown");

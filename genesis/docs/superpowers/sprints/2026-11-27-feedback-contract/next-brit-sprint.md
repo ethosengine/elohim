@@ -1,0 +1,77 @@
+---
+id: brit-feedback-recovery-sprint
+title: Recover Brit feedback before choosing the next command fix
+date: 2026-12-15
+status: OPEN
+steward: human:matthew
+serves: [private-feedback-loop]
+---
+
+# Next Brit sprint
+
+Matthew reported a full Brit feedback spool on Shem. On ThinkPad a fresh checkout with the repository’s feedback policies reproduced a refusal on the first capture. Initializing an isolated store with no legacy writers let the same capture succeed. That makes checkout readiness the first repair to test. A gap note records a missed observation. It cannot tell us which Brit operation failed or even whether one failed.
+
+## Baseline on 15 December 2026
+
+| Device | Brit | Waiting gap notes | Retained bytes in the main checkout | Capture rejections reported by that store |
+| --- | --- | --- | --- | --- |
+| Shem, peer report at 17:32 UTC | 0.3.23 | 253 of 256, all refused | 5,796,478 of 7,340,032 | 0 |
+| ThinkPad, initial local read | 0.3.20 | 246 of 256, including 243 refused | 5,238,987 of 7,340,032 | 0 |
+| Ethosengine | Unknown | No report | Unknown | Unknown |
+
+ThinkPad later reached 248 notes. The new reader counted 14 sessions affected by recorder refusals across waiting and retained records for the verified current release. On ThinkPad 236 waiting notes named a missing migration. Shem has supplied no diagnostic breakdown of its refusals. Check the failing checkout roots on both devices before assigning a common cause. Neither main store reported hitting its active byte limit.
+
+These baselines precede unattended household activation. The next comparison should use the same release and observation window where possible. Only compare distinct device counts for the same claim. Session totals across releases can overlap.
+
+## 1. Establish coverage before changing the stores
+
+Run the new EPR daemon and the policy together on the admitted devices. Check the installed CLI and daemon with `just status device`, then read `epr peer feedback --json`. The daemon checks for changes on startup and every five minutes. Its projection reads the local store and the bounded spool without removing notes. One claim from one device and release has one latest revision. No interactive session is required on a sender.
+
+Record the observed devices, release, days and distinct sessions for each eligible claim. Inspect `localSpool` on the reporting device when investigating coverage. A fresh peer head shows that transport is working. A peer without a report has unknown coverage. A sibling report is a historical observation, even after a drain. It cannot certify current spool depth. No report counts as independent acceptance.
+
+**Exit check.** Two unattended peers exchange a declared recorder failure. Repetition leaves the same count. With no consent, no report originates. Neither raw notes nor diagnostic strings reach the receiver. Compare the household readings before ranking further work. Keep any device without evidence explicitly pending.
+
+## 2. Repair capture at worktree preparation
+
+The EPR and worktree preparation maintainers should test a new checkout, an already prepared one and a checkout holding legacy records. At the intended checkout root, check the policy, state and ability to record before enabling automatic capture. Keep test tools in a separate state home. For legacy state require a quiescent cutover and verify every retained record remains readable. Never run an automatic migration against concurrent writers.
+
+**Exit check.** The first Brit invocation in a prepared worktree leaves one reading for the session. Repetition does not multiply it. A fixture refusal affects only the fixture. A refusal preserves Brit’s command result and the device status reports the gap.
+
+## 3. Recover the backlog on each affected device
+
+Check capacity against the intended private store and preserve the baseline. Use `epr feedback drain-spool --root <checkout>` on that device. Reconcile drained, skipped, unremoved and remaining notes. Investigate skips individually and leave their evidence intact. Verify a second drain of unchanged input records zero new gaps. A full spool places a lower bound on missed observations.
+
+**Exit check.** A new capture succeeds, a repeat inventory shows no unexplained loss, and the following worktree session leaves no new migration refusal.
+
+## 4. Select the next Brit change from eligible claims
+
+The installed Brit 0.3.20 declaration gives every claim device-only reach. EPR’s recorder failures are separate. Keep command outcomes private. For a subsequent Brit release, explicitly review which actionable claims may reach the steward. Bind its validated declaration to the verified release under [FB-2d in the device reading plan](../../plans/2026-11-28-feedback-fb2-device-reading-plan.md). Reject unknown emitters and claims outside that declaration. Never infer permission from a claim’s severity.
+
+**Selection rule.** Reproduce one eligible capability gap reported by the most distinct devices on the affected release. Break ties by affected sessions, then by recency. Record expected refusals separately. Verify the fix by rerunning the failing operation on an affected device and checking the feedback reading after the new release. If peer evidence remains absent, finish capture recovery and leave the command choice open.
+
+## Sprint execution on 15 December 2026
+
+ThinkPad recovered 256 gap notes into 18 distinct records across 16 sessions. The first drain kept all 1,720 prior observations. No file was skipped or left behind. The second drain found zero. Of the original notes, 246 reported a missing cutover. Fifty named temporary test tools. The two groups overlap.
+
+A separate queue held 15 delayed results for the main checkout. Replaying a private copy twice yielded 15 new observations and then 15 recognized duplicates. The live pass recovered all 15 and a second pass found zero. The store now holds 1,753 observations. All earlier records kept their identifiers. The importer hashes the invocation token and retains the original time, claim, outcome, duration and emitter. It leaves the missing session and participant unknown. The judge lists these results separately from the records it counts toward a session bound.
+
+### Recovery on a device running this revision
+
+1. Run `just dev prep` in the intended checkout. Preparation calls `epr feedback init --root <checkout>` where both policies exist. A warning leaves other preparation work available. Inspect the warning before relying on capture. If there is legacy evidence, stop the old writers, preserve the store and use the explicit offline migration command. Never assert quiescence on behalf of another process.
+2. Check `epr feedback capacity --root <checkout> --json` and save private copies of the store and both queues. Follow section 3 for gap notes. The device shares one gap queue across checkouts. Select one receiving store deliberately.
+3. Use `epr feedback drain-deferred --root <checkout> --dry-run --json`. Compare eligible, duplicate, foreign and skipped counts. Review overlaps against retained evidence before applying. The preview checks identities and input shape. It cannot reserve space. Run the same command without `--dry-run`, then repeat. A foreign item stays for its original checkout. Preserve any unreadable or conflicting item for review. A bounded scan needs another inspection.
+4. Verify the retained records and check both queues again. The three scenarios tagged `@feedback-recovery` exercise first capture, preservation of legacy bytes and replay in two checkouts. The orchestrator tree tests now use per-run state and cache directories.
+
+The verified ThinkPad Brit 0.3.20 declaration passed the local readings schema. All 72 claims remain device-only. Shem's direct report is the baseline for a future comparison. Household activation and the other devices' drain receipts are outstanding. The selection rule in section 4 leaves the next command change open.
+
+On the live ThinkPad FB-4a checkout, after first initialization, two successful status commands with a fresh notice cache produced one passed observation and no new gap. The isolated preparation scenario also preserved the identifier on repeat. Confirmation from a subsequent independent worktree session remains pending.
+
+## Reliability follow-up, 15 December 2026
+
+Matthew selected the [reliability sprint](../../plans/2026-12-15-brit-reliability-sprint.md) from reproducible failures while household ranking remains open. The local integration starts at dev `e68136b3` and combines FB-4a with recovery through `c0c76137f`. The merged test environment retains dev’s tool validation and isolates both state and cache. Its reviewed SHA-256 starts with `36fef8d8`.
+
+- **Capture and recovery.** Installed EPR did not recognize `feedback init`. Two more ThinkPad recorder gaps were preserved and drained, with zero skips and zero on replay. Both queues then read empty. In a fresh isolated checkout, candidate preparation and two status calls produced one private observation and no gaps. All three recovery scenarios passed. In a mixed queue, status preserved the bytes. A local drain left the foreign and malformed files in place and the second drain recorded nothing. Coverage remained unknown.
+- **Brit candidate `3b1d9b369b` on `372a3d0c`.** The missing delivery commands each yielded one distinct claim over two attempts. A private option spelling stayed out of the store, cache and queue. The merge listing matched the Git oracle byte for byte on `b97b26f2` and all nine show journeys passed. Git supplied the oracle and the local bundle operation that installed Brit lacks. Combined patches and status columns remain unsupported.
+- **Release attribution.** The installed session pin matched the verified 0.3.20 head. The explicit view accepted its 72 claims. The candidate preserved their order and added two device-only claims. A malformed declaration was refused, an absent declaration was reported absent, and the rehearsal rejected a mismatched release before constructing the view. The 15 delayed records remained outside session counts. Both pairs passed fixture qualification. Automatic declaration lookup and upstream release admission remain open.
+- **Activation.** Neither sibling had supplied a live summary. The main policy still disabled sharing. Recheck Shem’s last reported 253 waiting notes locally before recovery. Ethosengine’s depth remains unknown. Require the two-device witness and installed release checks in the plan.
+- **Publication.** The unchanged namespace launch on ThinkPad (Ubuntu 26.04.1 LTS) failed writing the user ID map. The process suite now diagnoses this before its dispatch tests. Rerun the gate on an admitted host permitting the required user, PID and mount namespaces. The preflight also selected an Edge rollout through the shared feedback store. Coordinate a deliberate rollout and the dev lane before landing. No gate exemption was taken.

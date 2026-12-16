@@ -3,6 +3,7 @@
 
 mod capacity;
 mod claim;
+pub(crate) mod deferred;
 mod genesis;
 pub mod judge;
 mod qualify;
@@ -11,6 +12,8 @@ mod readings;
 mod repair;
 mod response;
 pub(crate) mod spool;
+#[cfg(all(feature = "peer", feature = "feedback-readings"))]
+pub(crate) mod summary;
 
 use cid::Cid;
 use elohim_epr_rea::{
@@ -26,11 +29,12 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const INPUT_LIMIT: u64 = 2 * 1024 * 1024;
-const HELP: &str = "epr feedback <qualify|capacity|reclaim|migrate|policy|capture|drain-spool|record|list|show|group|evidence|triage|propose|link|repair|ingest-genesis> [--root DIR] [--json]
+const HELP: &str = "epr feedback <qualify|capacity|reclaim|init|migrate|policy|capture|drain-spool|drain-deferred|record|list|show|group|evidence|triage|propose|link|repair|ingest-genesis> [--root DIR] [--json]
   qualify --brit PATH          Qualify this recorder and an explicit Brit in an isolated store
   qualify --recorder-only      Check initial recorder arrival; never qualifies the tool pair
   capacity                     Effective policy, file accounting, eligibility and waiting reasons
   reclaim [--dry-run]           Plan or execute policy-authorized local reclamation
+  init                         Initialize only a fresh checkout or inspect its current store
   migrate --legacy-writers-quiesced
                                Explicit offline v2 cutover; stop all legacy writers first
   policy                       Explain the nearest contextual capture/retention/response policy
@@ -38,6 +42,7 @@ const HELP: &str = "epr feedback <qualify|capacity|reclaim|migrate|policy|captur
                                Structured automatic capture; no arguments or diagnostics.
                                With EPR_FEEDBACK_CLAIM=<producer>/<name>[:<param>] one session's
                                reports of one claim and outcome are one record
+  drain-deferred [--dry-run]   Recover only this checkout’s pending Brit observations
   drain-spool [--dir DIR]      Record and remove Brit's capture-gap notes (default spool:
                                $XDG_STATE_HOME or ~/.local/state, then brit/feedback-spool)
   record [--protect]           Deliberately author a Feedback JSON atom on stdin
@@ -70,7 +75,11 @@ pub fn run(args: &[String]) -> Result<()> {
     let command = &args[0];
     let (options, machine) = options(&args[1..])?;
     // `--dir` names the spool `drain-spool` reads; every other verb refuses it as before.
-    if options.contains_key("dir") && command != "drain-spool" {
+    if (options.contains_key("dir") && command != "drain-spool")
+        || (command == "init" && options.keys().any(|key| key != "root"))
+        || (command == "drain-deferred"
+            && options.keys().any(|key| key != "root" && key != "dry-run"))
+    {
         return Err("unknown feedback option".into());
     }
     if options.contains_key("readings") && command != "triage" {
@@ -94,6 +103,11 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     let root = policy_root(options.get("root").map(String::as_str))?;
     let policy = load_policy(&root)?;
+    if matches!(command.as_str(), "init" | "drain-deferred")
+        && (!policy.automatic_capture || !policy.producers.iter().any(|name| name == "brit"))
+    {
+        return Err("local policy does not allow automatic Brit feedback".into());
+    }
     let store = FeedbackStore::new(&root, policy.clone())?;
     let value = match command.as_str() {
         "measure" => {
@@ -117,6 +131,7 @@ pub fn run(args: &[String]) -> Result<()> {
             }
         },
         "reclaim" => serde_json::to_value(store.reclaim(options.contains_key("dry-run"))?)?,
+        "init" => serde_json::to_value(store.initialize()?)?,
         "migrate" => {
             serde_json::to_value(store.migrate(options.contains_key("legacy-writers-quiesced"))?)?
         }
@@ -132,6 +147,7 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             json!({"cid":store.append(Feedback::Occurrence(record), false)?.to_string()})
         }
+        "drain-deferred" => deferred::drain(&store, &root, options.contains_key("dry-run"))?,
         "drain-spool" => {
             let dir = match options.get("dir") {
                 Some(dir) => PathBuf::from(dir),
@@ -223,7 +239,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let printed = false;
     if printed {
         // The readings were printed above, in their own form.
-    } else if !machine && ["capacity", "reclaim", "migrate"].contains(&command.as_str()) {
+    } else if !machine && ["capacity", "reclaim", "init", "migrate"].contains(&command.as_str()) {
         capacity::print(&value);
     } else if machine {
         println!("{}", serde_json::to_string(&value)?);

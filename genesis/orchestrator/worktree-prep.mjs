@@ -131,6 +131,27 @@ function noSource(module, pin, candidates) {
     `git submodule update --init -- ${module}, or bring a checkout that holds it`);
 }
 
+// Feedback is subordinate to the developer command. Never infer that legacy
+// writers are stopped from the absence of a checkpoint in this process.
+export function prepareFeedback(root, spawn = spawnSync, log = console.log) {
+  if (!existsSync(join(root, '.epr-meta/feedback-policy.json')) ||
+      !existsSync(join(root, '.epr-meta/feedback-capacity.json'))) return;
+  const result = spawn(process.env.EPR_BIN || 'epr', ['feedback', 'init', '--root', root, '--json'],
+    { cwd: root, encoding: 'utf8' });
+  if (result.status !== 0) {
+    const reason = result.error?.message || result.stderr?.trim().split('\n')[0] || 'recorder unavailable';
+    log(`[prep] WARN feedback: ${reason}. Check the installed EPR and feedback capacity. Stop legacy writers before explicit migration.`);
+    return;
+  }
+  let report;
+  try { report = JSON.parse(result.stdout); } catch { /* unavailable below */ }
+  if (report?.atCapacity !== false || !Number.isSafeInteger(report.retainedBytes)) {
+    log('[prep] WARN feedback: full or unknown store. Inspect epr feedback capacity before capture.');
+    return;
+  }
+  log(`[prep] feedback store ready (${report.retainedBytes} bytes retained)`);
+}
+
 export function prep({ peer = false, root = ROOT, spawn = spawnSync, exists = existsSync,
   select = projectsForChanges, preflight = runPreflight, declaredPins = declaredPinStores,
   distChecks = DIST_CHECKS, tmp = tmpdirRepository, log = console.log } = {}) {
@@ -152,6 +173,7 @@ export function prep({ peer = false, root = ROOT, spawn = spawnSync, exists = ex
     if (inside) log(`[prep] WARN ${inside.why}; a push that selects any gate is refused for it.${inside.placeholder ? ` ${inside.placeholder}.` : ''} Cure: ${inside.cure} (prep does not remove it)`);
   } catch { /* the preflight's own row still says it */ }
   try {
+    prepareFeedback(root, spawn, log);
     const main = mainCheckout({ root, spawn });
     // Thin-device station 1: an absent attested submodule is brought in only when this worktree's
     // own changes need it (gate-preflight attestedNeed). The selection is read before any checkout,

@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  readdirSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -14,6 +22,9 @@ const FIXTURE_PARTICIPANT = 'human:fixture';
 
 interface FeedbackWorld {
   feedbackRoot?: string;
+  recoveryState?: string;
+  prepLog?: string;
+  legacyBytes?: Buffer;
   feedbackRows?: { occurrence: { outcome: string; count: number; message: string } }[];
   feedbackPair?: { epr: string; brit: string };
   feedbackProbe?: CheckWitness;
@@ -79,6 +90,9 @@ function invoke(world: FeedbackWorld, command: string[], input?: unknown): Recor
     ['feedback', ...command, '--root', world.feedbackRoot!, '--json'],
     {
       encoding: 'utf8',
+      env: world.recoveryState
+        ? { ...process.env, XDG_STATE_HOME: world.recoveryState }
+        : process.env,
       input: input === undefined ? undefined : JSON.stringify(input),
       timeout: 10000,
     }
@@ -86,7 +100,7 @@ function invoke(world: FeedbackWorld, command: string[], input?: unknown): Recor
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout) as Record<string, unknown>;
 }
-Given('a private feedback workspace with no Git repository', function (this: FeedbackWorld) {
+function workspace(this: FeedbackWorld) {
   this.feedbackRoot = mkdtempSync(join(tmpdir(), 'feedback-story-'));
   mkdirSync(join(this.feedbackRoot, '.epr-meta'));
   writeFileSync(
@@ -104,7 +118,8 @@ Given('a private feedback workspace with no Git repository', function (this: Fee
       sharing: 'separately-authorized',
     })
   );
-});
+}
+Given('a private feedback workspace with no Git repository', workspace);
 Given(
   'the workspace has no repair commitment or execution admission',
   function (this: FeedbackWorld) {
@@ -225,32 +240,32 @@ After({ tags: '@concern:private-feedback-loop' }, function (this: FeedbackWorld)
   if (this.feedbackRoot) rmSync(this.feedbackRoot, { recursive: true, force: true });
 });
 
+function retention(this: FeedbackWorld) {
+  const registry = new URL('../../../../.claude/epr-meta/policies.yaml', import.meta.url);
+  mkdirSync(join(this.feedbackRoot!, '.claude/epr-meta'), { recursive: true });
+  writeFileSync(join(this.feedbackRoot!, '.claude/epr-meta/policies.yaml'), readFileSync(registry));
+  writeFileSync(
+    join(this.feedbackRoot!, '.epr-meta/feedback-capacity.json'),
+    JSON.stringify({
+      policy: 'feedback-local-retention@1',
+      params: {
+        totalBytes: 240000,
+        activeBytes: 80000,
+        replacementBytes: 80000,
+        controlBytes: 80000,
+        recordBytes: 20000,
+      },
+    })
+  );
+  const path = join(this.feedbackRoot!, '.epr-meta/feedback-policy.json');
+  const policy = JSON.parse(readFileSync(path, 'utf8')) as { producers: string[] };
+  policy.producers.push('brit');
+  writeFileSync(path, JSON.stringify(policy));
+}
 Given(
   'a version-pinned local retention policy and a migrated feedback store',
   function (this: FeedbackWorld) {
-    const registry = new URL('../../../../.claude/epr-meta/policies.yaml', import.meta.url);
-    mkdirSync(join(this.feedbackRoot!, '.claude/epr-meta'), { recursive: true });
-    writeFileSync(
-      join(this.feedbackRoot!, '.claude/epr-meta/policies.yaml'),
-      readFileSync(registry)
-    );
-    writeFileSync(
-      join(this.feedbackRoot!, '.epr-meta/feedback-capacity.json'),
-      JSON.stringify({
-        policy: 'feedback-local-retention@1',
-        params: {
-          totalBytes: 240000,
-          activeBytes: 80000,
-          replacementBytes: 80000,
-          controlBytes: 80000,
-          recordBytes: 20000,
-        },
-      })
-    );
-    const path = join(this.feedbackRoot!, '.epr-meta/feedback-policy.json');
-    const policy = JSON.parse(readFileSync(path, 'utf8')) as { producers: string[] };
-    policy.producers.push('brit');
-    writeFileSync(path, JSON.stringify(policy));
+    retention.call(this);
     invoke(this, ['migrate', '--legacy-writers-quiesced']);
   }
 );
@@ -330,5 +345,196 @@ Then(
     const policy = report.policy as { policy: string; policyCid: string };
     assert.equal(policy.policy, 'feedback-local-retention@1');
     assert.match(policy.policyCid, /^bafy/);
+  }
+);
+
+function prepare(world: FeedbackWorld): void {
+  const script = new URL('../../../orchestrator/worktree-prep.mjs', import.meta.url);
+  const result = spawnSync(process.execPath, ['--input-type=module', '-'], {
+    input: `import { prepareFeedback } from ${JSON.stringify(script.href)};
+      prepareFeedback(process.env.FIXTURE_ROOT);`,
+    env: { ...process.env, FIXTURE_ROOT: world.feedbackRoot },
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  world.prepLog = result.stdout;
+}
+
+function fresh(this: FeedbackWorld): void {
+  workspace.call(this);
+  retention.call(this);
+  this.recoveryState = join(this.feedbackRoot!, 'state');
+}
+Given('device A has a new checkout with a local feedback policy and no feedback store', fresh);
+When(
+  'I prepare the checkout and run "brit status --no-write" successfully twice in one session',
+  function (this: FeedbackWorld) {
+    prepare(this);
+    assert.match(this.prepLog!, /feedback store ready/);
+    for (let i = 0; i < 2; i++) {
+      const result = spawnSync(process.env.FEEDBACK_TEST_BRIT ?? 'brit', ['status', '--no-write'], {
+        env: {
+          ...process.env,
+          EPR_FEEDBACK_ROOT: this.feedbackRoot,
+          XDG_STATE_HOME: this.recoveryState,
+          XDG_CACHE_HOME: join(this.feedbackRoot!, 'cache'),
+          ELOHIM_SESSION_ID: 'fixture-feedback',
+        },
+        timeout: 10000,
+        encoding: 'utf8',
+      });
+      assert.equal(result.status, 0, result.stderr);
+    }
+  }
+);
+Then(
+  String.raw`its store holds one passed record for "brit\/command:status" and no gap note`,
+  function (this: FeedbackWorld) {
+    const rows = invoke(this, ['list']).experiences as {
+      cid: string;
+      occurrence: { subject: string; outcome: string };
+    }[];
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].occurrence.subject, 'brit/command:status');
+    assert.equal(rows[0].occurrence.outcome, 'passed');
+    this.feedbackOccurrence = rows[0].cid;
+    const queue = join(this.recoveryState!, 'brit/feedback-spool');
+    if (existsSync(queue)) assert.equal(readdirSync(queue).length, 0);
+  }
+);
+Then(
+  'preparing the checkout again keeps the same content identifier for that record',
+  function (this: FeedbackWorld) {
+    prepare(this);
+    assert.match(this.prepLog!, /feedback store ready/);
+    assert.deepEqual(
+      (invoke(this, ['list']).experiences as { cid: string }[]).map(r => r.cid),
+      [this.feedbackOccurrence]
+    );
+  }
+);
+Given('an older recorder wrote feedback in a checkout on device A', function (this: FeedbackWorld) {
+  workspace.call(this);
+  invoke(this, ['record'], {
+    kind: 'occurrence',
+    source: { producer: 'human', run: 'fixture', item: 'old' },
+    observedAt: '2026-12-01T00:00:00Z',
+    participant: FIXTURE_PARTICIPANT,
+    subject: 'legacy',
+    outcome: 'reported',
+    count: 1,
+    detail: null,
+  });
+  this.legacyBytes = readFileSync(join(this.feedbackRoot!, '.eprfs/status/feedback.jsonl'));
+  retention.call(this);
+});
+When(
+  'I prepare that checkout while the older recorder may still write',
+  function (this: FeedbackWorld) {
+    prepare(this);
+  }
+);
+Then(
+  'preparation reports that recording needs an explicit cutover after the older writers stop',
+  function (this: FeedbackWorld) {
+    assert.match(this.prepLog!, /existing feedback.*Stop legacy writers/);
+  }
+);
+Then('every byte of the older feedback remains unchanged', function (this: FeedbackWorld) {
+  assert.deepEqual(
+    readFileSync(join(this.feedbackRoot!, '.eprfs/status/feedback.jsonl')),
+    this.legacyBytes
+  );
+});
+const delayed = 'brit/feedback-deferred/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json';
+Given(
+  'a busy recorder on device A left a delayed result naming its checkout, invocation, time, claim and tool release',
+  function (this: FeedbackWorld) {
+    fresh.call(this);
+    invoke(this, ['init']);
+    mkdirSync(join(this.recoveryState!, 'brit/feedback-deferred'), { recursive: true });
+    writeFileSync(
+      join(this.recoveryState!, delayed),
+      JSON.stringify({
+        v: 1,
+        root: this.feedbackRoot,
+        producer: 'brit',
+        claim: 'brit/command:log',
+        operation: 'log',
+        outcome: 'refused',
+        invocation: 'fixture-run',
+        at: '2026-12-01T00:00:00Z',
+        emitter: 'unrecorded:0.3.20+exe.abcdef012345',
+        elapsed_ms: 5,
+      })
+    );
+  }
+);
+Given('the result carries no session identifier', function (this: FeedbackWorld) {
+  assert.ok(
+    !Object.hasOwn(
+      JSON.parse(readFileSync(join(this.recoveryState!, delayed), 'utf8')) as object,
+      'session'
+    )
+  );
+});
+When('I collect delayed results twice in a different checkout', function (this: FeedbackWorld) {
+  const other: FeedbackWorld = {};
+  fresh.call(other);
+  try {
+    other.recoveryState = this.recoveryState;
+    invoke(other, ['init']);
+    for (let i = 0; i < 2; i++) assert.equal(invoke(other, ['drain-deferred']).foreign, 1);
+    assert.deepEqual(invoke(other, ['list']).experiences, []);
+  } finally {
+    rmSync(other.feedbackRoot!, { recursive: true, force: true });
+  }
+});
+Then(
+  'the result remains waiting and neither checkout gains a record',
+  function (this: FeedbackWorld) {
+    assert.ok(existsSync(join(this.recoveryState!, delayed)));
+    assert.deepEqual(invoke(this, ['list']).experiences, []);
+  }
+);
+When('I collect delayed results twice in the original checkout', function (this: FeedbackWorld) {
+  assert.equal(invoke(this, ['drain-deferred']).drained, 1);
+  assert.equal(invoke(this, ['drain-deferred']).drained, 0);
+});
+Then(
+  'one private record identifies that invocation, time, claim and release',
+  function (this: FeedbackWorld) {
+    const rows = invoke(this, ['list']).experiences as {
+      occurrence: {
+        source: { run: string };
+        observedAt: string;
+        subject: string;
+        detail: { emitter: string };
+      };
+    }[];
+    assert.equal(rows.length, 1);
+    const o = rows[0].occurrence;
+    assert.match(o.source.run, /^deferred-[a-f0-9]{64}$/);
+    assert.equal(o.observedAt, '2026-12-01T00:00:00Z');
+    assert.equal(o.subject, 'brit/command:log');
+    assert.equal(o.detail.emitter, 'unrecorded:0.3.20+exe.abcdef012345');
+  }
+);
+Then(
+  'the delayed result leaves the queue only after the record is stored',
+  function (this: FeedbackWorld) {
+    assert.ok(!existsSync(join(this.recoveryState!, delayed)));
+  }
+);
+Then(
+  'the result adds no session to the count that tells me a fix is needed',
+  function (this: FeedbackWorld) {
+    const tally = invoke(this, ['triage', '--readings']).tally as {
+      notJudged: number;
+      inUnits: number;
+    };
+    assert.equal(tally.notJudged, 1);
+    assert.equal(tally.inUnits, 0);
   }
 );

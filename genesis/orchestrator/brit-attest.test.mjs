@@ -23,7 +23,7 @@ function scratch(prefix) {
 }
 const scratchDirs = [];
 process.on('exit', () => { for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true }); });
-import { join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import {
   buildNotesRef,
   cidOfDigest,
@@ -37,6 +37,7 @@ import {
 } from './scripts/brit-attest.mjs';
 import { attestationRuns, readBuildAttestations } from './delivery-series.mjs';
 import { buildRefBinOf } from './gate-evidence.mjs';
+import { resolveTool, toolIdentity, TREE_ENV_MARKER } from './suite-env.mjs';
 
 const CLI = join(import.meta.dirname, 'scripts/brit-attest.mjs');
 const HELPER = join(import.meta.dirname, 'scripts/brit-helper.sh');
@@ -251,7 +252,18 @@ test('brit-helper has no attest arm', () => {
   assert.doesNotMatch(readFileSync(HELPER, 'utf8'), /attest\)|brit-helper.sh attest/);
 });
 
-const realBuildRef = process.env.BRIT_BUILD_REF_TEST_BIN || buildRefBinOf();
+// Resolve the same release as the gate before fixtureGitEnv changes HOME.
+// Keep the signing identity and notes inside the disposable fixture.
+function fixtureBuildRef() {
+  const selected = process.env.BRIT_BUILD_REF_TEST_BIN || buildRefBinOf();
+  if (!selected) return null;
+  const tool = resolveTool('brit-build-ref', dirname(selected), { toolDir: process.env[TREE_ENV_MARKER] || null });
+  if (join(dirname(selected), 'brit-build-ref') !== selected) return selected;
+  if (!tool?.real.endsWith('/bin/bin-launch')) return selected;
+  const { store } = toolIdentity('brit-build-ref', tool.real, process.env);
+  return join(dirname(dirname(tool.real)), store, 'brit-build-ref');
+}
+const realBuildRef = fixtureBuildRef();
 test('real brit notes stay on the device and a second run preserves builtAt',
   { skip: !realBuildRef && 'brit-build-ref unavailable' }, t => {
     const w = workspace();

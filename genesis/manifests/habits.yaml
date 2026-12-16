@@ -711,10 +711,10 @@ habits:
       - "python3 -c \"import json,glob,re,sys;E=re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}');S=lambda v:[v] if isinstance(v,str) else [s for x in (v.values() if isinstance(v,dict) else v if isinstance(v,list) else []) for s in S(x)];F=sorted(glob.glob('.eprfs/status/memory/contributions/*.json'));B=[f for f in F for d in [json.load(open(f))] if any(E.search(s) for s in S({k:v for k,v in (d.get('imported') or {}).items() if k!='display'})+S(d.get('steward'))+S(d.get('author'))+S(d.get('classified_as'))+S(d.get('slots')))];print(f'{len(B)} of {len(F)} carry an email in an identity field',*B);sys.exit(1 if B else 0)\" (no tracked contribution carries an email of any shape in an IDENTITY field — `imported.*` except the authored `display`, `steward`, `author`, and any `classified_as`/`slots` string; authored `claim`, `display` and body text are the author's own speech and are not read (ruling R-P20, narrowing the 2026-09-24 whole-file any-email form, finding M7); MEASURED 2026-09-23 whole-file bracketed form: 250 of 251 carry one; MEASURED 2026-09-24 whole-file any-email form: 1 of 254 — project_civic_ai_outreach_thread.json, a correspondent's public address in its authored claim, exit 1; MEASURED 2026-09-24 identity fields (R-P20): `0 of 254 carry an email in an identity field`, exit 0; negative control: a copy with an email in `imported.gitName` exits 1 naming it while the claim-only copy passes)"
       - "test $(ls .eprfs/status/memory/contributions/*.acts.jsonl 2>/dev/null | wc -l) -gt 0 (the per-concern acts projection exists in the tracked store; MEASURED 2026-09-23: 0 files)"
     evidence: >
-      DELTA 2026-12-11 (STAYS RED; checks unchanged; station identity landing 3 at `686713dd2f`). A ruling that clears a stale station is refused from the session that reworded it, found from the commit that changed that station's wording span (followed through renames in the same file; a revision that cannot be read, parsed or placed reads unmeasured and refuses), and it needs a registered actor claim naming the ruling's provider. Known limit: a station moved into another habit's file reads as born there, so the rewording before the move is not attributed.
-    evidence-fingerprint: sha256:c607c7a54b6a2b1d
-    evidence-bytes: 16677
-    evidence-entries: 13
+      DELTA 2026-12-15 (status unchanged) — All 21 envelope tests passed. ThinkPad reclaimed four exited owners including an unreaped process and measured commit attribution on the successor. Unreadable process state still prevents reclamation.
+    evidence-fingerprint: sha256:39e23e09ec6e9b3b
+    evidence-bytes: 16919
+    evidence-entries: 14
     first_move: >
       Widen the grammar. `parse_agent_ref` (elohim/epr-rea/src/actor.rs) becomes
       `parse_participant_ref` accepting `human:<handle>` beside `agent:<role>@<model>`, born with the
@@ -1770,10 +1770,10 @@ habits:
       - "cargo test -p elohim-epr-cli --test feedback (owning eprfs gate/pool environment)"
       - "cargo test -p elohim-epr-cli --test feedback_store_lives (owning eprfs gate/pool environment)"
     evidence: >
-      DELTA 2026-12-02b (roll 5 landed at 03:28 UTC, status unchanged). The two changes measured below reached `dev` as `535569d53d` and `7e1b2fac11` in `501af520fe9a`. A timing of a real brit command using a recorder built from this roll is still owed.
-    evidence-fingerprint: sha256:498fd65ff54b9d40
-    evidence-bytes: 31355
-    evidence-entries: 25
+      DELTA 2026-12-15 (status unchanged) — All 28 attestation tests passed with the release helper resolved before isolating HOME. Live sibling feedback remains unverified.
+    evidence-fingerprint: sha256:d55d2c8a034d312a
+    evidence-bytes: 32669
+    evidence-entries: 29
     guard: >
       An aggregate count is not a set of individually witnessed occurrences. A proposal,
       validation attestation, available release and experienced recovery are distinct acts.
