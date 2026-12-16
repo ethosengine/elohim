@@ -10,12 +10,12 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler},
     Endpoint, NodeId,
 };
-use placement_core::live::{select, Host, DEFAULT_REPLICAS};
+use placement_core::live::{select, Host, RelayBudget, DEFAULT_REPLICAS};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -26,6 +26,8 @@ use tokio::{
 
 pub(crate) const ALPN: &[u8] = b"elohim/station-focus/1";
 const MAX: usize = 16;
+/// Frame storage floor for the entire device's relay offer.
+pub const RELAY_FRAME_BUDGET: u64 = MAX as u64 * 4096;
 const PERIOD: Duration = Duration::from_millis(250);
 type Source = BTreeMap<String, (String, u64)>;
 
@@ -49,6 +51,13 @@ pub struct Options {
     pub repository: String,
     pub hosts: Vec<Host>,
     pub serve: bool,
+    /// Signed recipient ceiling, intersected with the live roster.
+    pub readers: Option<Arc<BTreeSet<String>>>,
+    /// Share across all rooms on this device. A reservation is a sender slot,
+    /// never an entitlement to alter another service's custody budget.
+    budget: Arc<Mutex<RelayBudget>>,
+    /// Re-read the local contribution at each draw and during reconciliation.
+    pub contribution: Option<Arc<dyn Fn() -> usize + Send + Sync>>,
     pub envelope: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     source: watch::Receiver<Source>,
 }
@@ -61,6 +70,9 @@ impl Options {
                 repository,
                 hosts: vec![],
                 serve: false,
+                readers: None,
+                budget: Arc::new(Mutex::new(RelayBudget::new(MAX))),
+                contribution: None,
                 envelope: None,
                 source,
             },
@@ -71,7 +83,7 @@ impl Options {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Protocol {
-    ingress: mpsc::Sender<(NodeId, SignedFocus, oneshot::Sender<bool>)>,
+    ingress: mpsc::Sender<(NodeId, SignedFocus, oneshot::Sender<u8>)>,
     admission: SharedAdmission,
     slots: Arc<Semaphore>,
 }
@@ -98,7 +110,7 @@ impl ProtocolHandler for Protocol {
             let message = serde_json::from_slice(&bytes).ok()?;
             let (tx, rx) = oneshot::channel();
             self.ingress.try_send((remote, message, tx)).ok()?;
-            reply.write_all(&[u8::from(rx.await.ok()?)]).await.ok()?;
+            reply.write_all(&[rx.await.ok()?]).await.ok()?;
             reply.finish().ok()?;
             reply.stopped().await.ok()
         })
@@ -123,7 +135,23 @@ struct Checkpoint {
     replay: Replay,
 }
 
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Counters {
+    queued: u64,
+    received_via_relay: u64,
+    received_direct: u64,
+    refused: u64,
+}
+
 struct Service {
+    counters: Counters,
+    delivered: Arc<std::sync::atomic::AtomicU64>,
+    direct: Arc<std::sync::atomic::AtomicU64>,
+    accepted: Arc<std::sync::atomic::AtomicU64>,
+    refusal: Option<placement_core::live::Refusal>,
+    draws: BTreeSet<(String, String)>,
+    leaving: BTreeMap<(String, String), std::sync::Weak<()>>,
     options: Options,
     room: SessionId,
     admission: SharedAdmission,
@@ -132,7 +160,7 @@ struct Service {
     endpoint: Endpoint,
     sign: Arc<crate::HeadSigner>,
     verify: Arc<dyn elohim_epr_rea::SignatureVerifier + Send + Sync>,
-    incoming: mpsc::Receiver<(NodeId, SignedFocus, oneshot::Sender<bool>)>,
+    incoming: mpsc::Receiver<(NodeId, SignedFocus, oneshot::Sender<u8>)>,
     board: Board,
     started: Instant,
     generation: u64,
@@ -174,17 +202,31 @@ pub(crate) fn start(
         "live-watermarks.json",
         &serde_json::to_vec(&checkpoint)?,
     )?;
-    let limit = options
-        .hosts
-        .iter()
-        .filter(|h| {
-            h.device == config.device && h.room == room.0 && h.reader && h.expires_ms > now()
-        })
-        .map(|h| h.max_senders)
-        .min()
-        .unwrap_or(MAX)
-        .clamp(1, MAX);
+    // One supervised peer per device. Every room on that peer draws from
+    // the same pool. Weak entries never keep a stopped device alive.
+    static POOLS: std::sync::LazyLock<
+        Mutex<BTreeMap<String, std::sync::Weak<Mutex<RelayBudget>>>>,
+    > = std::sync::LazyLock::new(Default::default);
+    let mut options = options;
+    {
+        let mut pools = POOLS
+            .lock()
+            .map_err(|_| io::Error::other("relay budget unavailable"))?;
+        pools.retain(|_, p| p.strong_count() > 0);
+        if let Some(pool) = pools.get(&config.device).and_then(|p| p.upgrade()) {
+            options.budget = pool;
+        } else {
+            pools.insert(config.device.clone(), Arc::downgrade(&options.budget));
+        }
+    }
     let service = Service {
+        counters: Counters::default(),
+        delivered: Default::default(),
+        direct: Default::default(),
+        accepted: Default::default(),
+        refusal: None,
+        draws: Default::default(),
+        leaving: Default::default(),
         options,
         room,
         admission,
@@ -197,7 +239,7 @@ pub(crate) fn start(
         board: Board::new(
             room,
             Limits {
-                max_senders: limit,
+                max_senders: MAX,
                 ..Limits::default()
             },
             checkpoint.replay,
@@ -209,11 +251,27 @@ pub(crate) fn start(
         sends: JoinSet::new(),
         outgoing: Arc::new(Semaphore::new(MAX * 2)),
     };
-    let listener = service.listen()?;
-    Ok((protocol, tokio::spawn(service.run(listener))))
+    let listener = service.listen("live.sock")?;
+    let diagnostics = service.listen("live-status.sock")?;
+    Ok((protocol, tokio::spawn(service.run(listener, diagnostics))))
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        self.sends.abort_all();
+        if let Ok(mut pool) = self.options.budget.lock() {
+            let _ = pool.reconcile(self.room.0, None, 0, false, now());
+        }
+    }
 }
 
 impl Service {
+    fn permitted(&self, did: &str) -> bool {
+        self.options
+            .readers
+            .as_ref()
+            .is_none_or(|r| r.contains(did))
+    }
     fn elapsed(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
     }
@@ -222,32 +280,115 @@ impl Service {
         let Ok(a) = self.admission.read() else {
             return vec![];
         };
+        if !a.admits_device(a.chain_root()) {
+            return vec![];
+        }
         let eligible: Vec<_> = self
             .options
             .hosts
             .iter()
-            .filter(|h| a.admits_device(&h.device))
+            .filter(|h| a.admits_device(&h.device) && self.permitted(&h.device))
             .cloned()
             .collect();
         select(&self.room.0, &eligible, DEFAULT_REPLICAS, now())
     }
 
-    fn receive(&mut self, remote: NodeId, frame: SignedFocus) -> io::Result<bool> {
+    fn reconcile(&mut self, request: Option<&SignedFocus>) -> bool {
+        let wall = now();
+        let tick = self.elapsed();
+        let hosts = self.hosts();
+        let Ok(a) = self.admission.read() else {
+            return false;
+        };
+        let mut host = self
+            .options
+            .hosts
+            .iter()
+            .find(|h| h.device == self.device && h.room == self.room.0)
+            .cloned();
+        let active: BTreeSet<_> = self
+            .board
+            .current(wall, tick)
+            .filter(|f| a.admits_device(&f.focus.device))
+            .map(|f| (f.focus.device.clone(), f.focus.session.clone()))
+            .collect();
+        self.leaving
+            .retain(|(did, _), send| send.strong_count() > 0 && a.admits_device(did));
+        self.draws
+            .retain(|key| active.contains(key) || self.leaving.contains_key(key));
+        let key = request.map(|f| (f.focus.device.clone(), f.focus.session.clone()));
+
+        let admitted =
+            a.admits_device(&self.device) && self.options.serve && hosts.contains(&self.device);
+        drop(a);
+        if let Some(h) = &mut host {
+            if let Some(limit) = &self.options.contribution {
+                h.max_senders = h.max_senders.min(limit());
+            }
+        }
+        let limit = host.as_ref().map_or(0, |h| h.max_senders);
+        let mut desired = self.draws.clone();
+        if let Some(k) = &key {
+            desired.insert(k.clone());
+        }
+        let enforced = admitted
+            && !desired.is_empty()
+            && self.options.envelope.as_ref().is_some_and(|check| check());
+        let Ok(mut pool) = self.options.budget.lock() else {
+            return false;
+        };
+        let result = pool.reconcile(self.room.0, host.as_ref(), desired.len(), enforced, wall);
+        if let Err(reason) = result {
+            self.refusal = Some(reason);
+            self.counters.refused = self.counters.refused.saturating_add(1);
+            if pool.reserved(&self.room.0) == 0 {
+                self.draws.clear();
+                self.pending.clear();
+            }
+            return false;
+        }
+        if request.is_some() {
+            self.refusal = None;
+        }
+        self.draws = desired;
+        limit > 0 && admitted && enforced
+    }
+
+    fn diagnostics(&self) -> serde_json::Value {
+        let pool = self.options.budget.lock().ok();
+        serde_json::json!({
+            "room":self.room.to_string(),"selected":self.hosts(), "relaySlots":self.draws.len(),
+            "deviceSlots":pool.as_ref().map(|p|p.used()),
+            "releasedSlots":pool.as_ref().map(|p|p.released()),
+            "generation":self.generation,
+            "delivered":self.delivered.load(std::sync::atomic::Ordering::Relaxed),
+            "directReceipts":self.direct.load(std::sync::atomic::Ordering::Relaxed),
+            "relayAcceptances":self.accepted.load(std::sync::atomic::Ordering::Relaxed),
+            "hostCommitment":self.options.hosts.iter().find(|h|h.device==self.device).map(|h|&h.commitment),
+            "pending":self.pending.len(), "inFlight":self.sends.len(),
+            "lastRefusal":self.refusal, "counters":self.counters
+        })
+    }
+
+    fn receive(&mut self, remote: NodeId, frame: SignedFocus) -> io::Result<u8> {
         let hosts = self.hosts();
         let wall = now();
         let tick = self.elapsed();
         let sender = &frame.focus.device;
         let Ok(a) = self.admission.read() else {
-            return Ok(false);
+            return Ok(0);
         };
         let Some(via) = a.admits(&remote) else {
-            return Ok(false);
+            return Ok(0);
         };
-        if sender == &self.device
+        if !self.permitted(sender)
+            || !self.permitted(&self.device)
+            || !a.admits_device(&self.device)
+            || sender == &self.device
             || !a.admits_device(sender)
             || (via != sender && !hosts.iter().any(|d| d == via))
         {
-            return Ok(false);
+            return Ok(0);
         }
         let changed = self
             .board
@@ -264,7 +405,7 @@ impl Service {
             })
             .is_err()
         {
-            return Ok(false);
+            return Ok(0);
         }
         let checkpoint = Checkpoint {
             generation: self.generation,
@@ -276,7 +417,14 @@ impl Service {
             &serde_json::to_vec(&checkpoint)?,
         )?;
         self.board = next;
-        let forwarding = via == sender
+        let direct = via == sender;
+        drop(a);
+        if direct {
+            self.counters.received_direct = self.counters.received_direct.saturating_add(1);
+        } else {
+            self.counters.received_via_relay = self.counters.received_via_relay.saturating_add(1);
+        }
+        let forwarding = direct
             && !hosts.iter().any(|h| h == sender)
             && self.options.serve
             && hosts.contains(&self.device)
@@ -284,15 +432,18 @@ impl Service {
                 || self
                     .pending
                     .contains_key(&(sender.clone(), frame.focus.session.clone())))
-            && self.options.envelope.as_ref().is_some_and(|check| check());
+            && self.reconcile(Some(&frame));
         if forwarding {
+            self.counters.queued = self.counters.queued.saturating_add(1);
             self.pending
                 .insert((sender.clone(), frame.focus.session.clone()), frame);
         }
         if changed {
             fs::write(self.dir.join("live-revision"), [])?;
         }
-        Ok(forwarding)
+        // v1 senders suppress fallback only on 1. A 2 is a receipt for
+        // accepted local delivery, never a promise to forward.
+        Ok(if forwarding { 1 } else { 2 })
     }
 
     fn dispatch(&mut self, frame: &SignedFocus, relaying: bool) {
@@ -303,12 +454,15 @@ impl Service {
         if relaying
             && (!self.options.serve
                 || !hosts.contains(&self.device)
-                || self.options.envelope.as_ref().is_none_or(|check| !check()))
+                || !self.reconcile(Some(frame)))
         {
             return;
         }
         let Ok(a) = self.admission.read() else { return };
-        if !a.admits_device(&self.device) || !a.admits_device(&frame.focus.device) {
+        if !self.permitted(&self.device)
+            || !a.admits_device(&self.device)
+            || !a.admits_device(&frame.focus.device)
+        {
             return;
         }
         if self.sends.len() >= MAX * 2 {
@@ -318,7 +472,7 @@ impl Service {
         let mut primary = Vec::new();
         let use_hosts = !relaying && !hosts.contains(&self.device);
         for did in a.devices() {
-            if did == self.device || did == frame.focus.device {
+            if !self.permitted(did) || did == self.device || did == frame.focus.device {
                 continue;
             }
             let host = hosts.iter().any(|d| d == did);
@@ -333,12 +487,40 @@ impl Service {
                 }
             }
         }
+        let expires = frame.focus.issued_ms.saturating_add(EXPIRY_MS);
+        let envelope = self.options.envelope.clone();
+        let contribution = self.options.contribution.clone();
+        let budget = self.options.budget.clone();
+        let room = self.room.0;
+        let deadline = self
+            .options
+            .hosts
+            .iter()
+            .filter(|h| h.device == self.device && h.room == room)
+            .map(|h| h.expires_ms)
+            .min()
+            .unwrap_or(0);
+        let sending = Arc::new(());
+        if relaying && frame.focus.station.is_none() {
+            self.leaving.insert(
+                (frame.focus.device.clone(), frame.focus.session.clone()),
+                Arc::downgrade(&sending),
+            );
+        }
+        let ceiling = self.options.readers.clone();
+        let delivered = if relaying {
+            self.delivered.clone()
+        } else {
+            self.direct.clone()
+        };
+        let accepted = self.accepted.clone();
         let ep = self.endpoint.clone();
         let admission = self.admission.clone();
         let slots = self.outgoing.clone();
         let origin = frame.focus.device.clone();
         let local = self.device.clone();
         self.sends.spawn(async move {
+            let _sending = sending;
             // Only an authenticated host that queued the original under its
             // current envelope can displace direct delivery. No durable receipt.
             for targets in [primary, readers] {
@@ -346,6 +528,12 @@ impl Service {
                 for node in targets {
                     let ep = ep.clone();
                     let data = bytes.clone();
+                    let ceiling = ceiling.clone();
+                    let delivered = delivered.clone();
+                    let accepted = accepted.clone();
+                    let contribution = contribution.clone();
+                    let envelope = envelope.clone();
+                    let budget = budget.clone();
                     let admission = admission.clone();
                     let slots = slots.clone();
                     let origin = origin.clone();
@@ -357,13 +545,48 @@ impl Service {
                             let (mut stream, mut reply) = conn.open_bi().await.ok()?;
                             {
                                 let a = admission.read().ok()?;
-                                a.admits(&node)?;
+                                let target = a.admits(&node)?;
+                                if ceiling
+                                    .as_ref()
+                                    .is_some_and(|readers| !readers.contains(target))
+                                {
+                                    return None;
+                                }
+                                if relaying && !a.admits_device(a.chain_root()) {
+                                    return None;
+                                }
                                 (a.admits_device(&origin) && a.admits_device(&local))
                                     .then_some(())?;
                             }
+                            if relaying {
+                                let reserved = budget.lock().ok()?.reserved(&room);
+                                if reserved == 0
+                                    || reserved > contribution.as_ref().map_or(MAX, |offer| offer())
+                                    || !envelope.as_ref().is_some_and(|check| check())
+                                    || deadline <= now()
+                                {
+                                    return None;
+                                }
+                            }
+                            if expires <= now() {
+                                return None;
+                            }
                             stream.write_all(&data).await.ok()?;
                             stream.finish().ok()?;
-                            Some(reply.read_to_end(1).await.ok()? == [1])
+                            let ack = reply.read_to_end(1).await.ok()?;
+                            let receipt = match ack.as_slice() {
+                                [2] => Some(delivered),
+                                [1] if !relaying => Some(accepted),
+                                _ => None,
+                            };
+                            if let Some(counter) = receipt {
+                                let _ = counter.try_update(
+                                    std::sync::atomic::Ordering::Relaxed,
+                                    std::sync::atomic::Ordering::Relaxed,
+                                    |v| Some(v.saturating_add(1)),
+                                );
+                            }
+                            Some(ack == [1])
                         })
                         .await
                         .ok()
@@ -419,9 +642,9 @@ impl Service {
 
 #[cfg(unix)]
 impl Service {
-    fn listen(&self) -> io::Result<tokio::net::UnixListener> {
+    fn listen(&self, name: &str) -> io::Result<tokio::net::UnixListener> {
         use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-        let path = self.dir.join("live.sock");
+        let path = self.dir.join(name);
         if path
             .symlink_metadata()
             .is_ok_and(|m| m.file_type().is_socket())
@@ -450,7 +673,11 @@ impl Service {
         Ok(serde_json::to_vec(&rows)?)
     }
 
-    async fn run(mut self, listener: tokio::net::UnixListener) {
+    async fn run(
+        mut self,
+        listener: tokio::net::UnixListener,
+        diagnostics: tokio::net::UnixListener,
+    ) {
         use tokio::io::AsyncWriteExt;
         let mut previous = Source::new();
         let mut last = Instant::now();
@@ -475,7 +702,8 @@ impl Service {
                     None=>break
                 },
                 changed=self.options.source.changed()=>{if changed.is_err(){break} dirty=true;},
-                _=interval.tick(), if dirty || !previous.is_empty() || !self.pending.is_empty() || expire_until.is_some()=>{
+                _=interval.tick(), if dirty || !previous.is_empty() || !self.pending.is_empty() || !self.draws.is_empty() || expire_until.is_some()=>{
+                    if !self.draws.is_empty() && self.pending.is_empty() { self.reconcile(None); }
                     if let Some(until)=expire_until {
                         let wall=now();
                         let tick=self.elapsed();
@@ -494,6 +722,11 @@ impl Service {
                     for msg in std::mem::take(&mut self.pending).into_values(){
                         if msg.focus.issued_ms.saturating_add(EXPIRY_MS)>now(){self.dispatch(&msg,true);}
                     }
+                },
+                result=diagnostics.accept()=>{
+                    let Ok((mut conn,_))=result else{break};
+                    let bytes=self.diagnostics().to_string();
+                    let _=timeout(Duration::from_millis(50),conn.write_all(bytes.as_bytes())).await;
                 },
                 result=listener.accept()=>{
                     let Ok((mut conn,_))=result else{break};
@@ -526,3 +759,16 @@ pub fn snapshot(dir: &Path, chain: &str, repository: &str) -> io::Result<Vec<Foc
 pub use elohim_live_session::focus::room as station_room;
 pub use elohim_live_session::EXPIRY_MS as TTL_MS;
 pub use placement_core::live::Host as ReaderHost;
+
+/// Aggregate, process-lifetime observations only. Missing on older peers.
+#[cfg(unix)]
+pub fn diagnostics(dir: &Path, chain: &str, repository: &str) -> io::Result<serde_json::Value> {
+    use std::io::Read;
+    let socket = std::os::unix::net::UnixStream::connect(dir.join("live-status.sock"))?;
+    socket.set_read_timeout(Some(Duration::from_millis(200)))?;
+    let status: serde_json::Value = serde_json::from_reader(socket.take(16384))?;
+    if status["room"] != room(chain, repository).to_string() {
+        return Err(io::Error::other("wrong station room"));
+    }
+    Ok(status)
+}

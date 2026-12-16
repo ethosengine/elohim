@@ -167,7 +167,7 @@ and recognition remain human acts. No charter thresholds are selected by this ad
 
 ## Standing capacity and automatic admission
 
-**Commons rows 31, 34, 37 and 47 · Matthew, 2026-12-16 · proposed.** A steward should
+**Commons rows 31, 34, 37 and 47 · Matthew, 2026-12-16 · isolated pilot, wider activation pending.** A steward should
 be able to contribute capacity once and let the commons meet changing needs while they
 sleep. Keep explicit grants as the authority for each use. Automate the routine checks
 that a steward would otherwise repeat. The first application is a live relay for shared
@@ -216,11 +216,11 @@ Release the draw when demand ends. A standing offer can support another bounded 
 within its accepted terms. It grants no arbitrary execution, verdict signing or landing rights.
 
 The [device pilot](../../../docs/superpowers/specs/2026-12-14-peer-presence-design.md) uses a
-personal roster, a 24-hour signed host set and a bounded peer process. Collective membership,
-a separately enforced relay budget and automatic release still need integration. Preserve
+personal roster, a 24-hour signed host set and a bounded peer process. The isolated pilot adds a shared
+sender budget and automatic release. Collective membership beyond the roster remains open. Preserve
 current grants, expiry and landing rules. A credential that expires must cease to work.
 
-**Proposed proof.** Extend [eligible is not enlisted](../../../a2o/features/compute/eligible-is-not-enlisted.feature)
+**Acceptance checks.** Extend [eligible is not enlisted](../../../a2o/features/compute/eligible-is-not-enlisted.feature)
 and the [resiliency saga](../../../a2o/features/dataplane/resiliency-saga/README.md).
 
 1. Start with an idle accepted offer and no relay draw. Have Shem and Ethosengine work the
@@ -239,3 +239,86 @@ and the [resiliency saga](../../../a2o/features/dataplane/resiliency-saga/README
    old pilot credential fails, a fresh explicit grant covers the next draw and withdrawal
    prevents a later draw. Deny an over-budget request and a request for a different
    service. Exercise this with a controlled clock before any live migration.
+
+### Standing relay pilot implementation, 2026-12-16
+
+The isolated [standing presence checks](../../../a2o/features/compute/standing-presence.feature)
+exercise the device pilot. Run `pnpm exec cucumber-js -p standing-presence` from
+`genesis/a2o`. This is a single steward's admitted device roster. The collective
+must still authorize its charter and establish membership beyond that roster
+before wider use. No participant inherits permission from a landing role.
+
+**Deciding what to offer.** Read `epr device status` and `epr peer live-host status`
+on the device. The first reports the private device share. For example,
+`epr device offer --share 200 --availability always-on` offers up to 20 percent
+of governing resources to carried work. This affects other services too. A
+sometimes-on device should declare `sometimes-on`. No share means no standing
+relay. A pilot host may continue using its existing signed one-day terms.
+
+**Authorizing this service.** After agreement, the roster root can sign
+`epr peer live-host delegate collective:ethosengine/elohim SLOTS DAYS HOST_DID ...`.
+The signed set of readers is the issuer's current admitted roster. Verify
+the repository, readers, hosts, slot cap and deadline before installing the
+signed output with `epr peer live-host install FILE` on each participating
+device during a supervised restart. Each host must separately choose
+`epr peer live-host contribute SLOTS` for that commitment. A host can lower
+its contribution or withdraw with zero while running. Changing the signed
+recipient set, limits or term changes the commitment and needs new consent.
+Only the named host issues its own daily credential. A missing key at renewal
+stops draws. The root signature never extends a legacy credential.
+
+**Reading the result.** Status distinguishes approved hosts, the local offer,
+selected candidates, current relay slots, pending work, releases and refusals.
+The Ark check uses the whole governing memory working set as a conservative
+upper bound while carried use cannot be measured separately. The relay reserves
+sender slots inside the bounded peer. This does not measure per-relay CPU or RSS.
+Standing admission checks for a non-loopback link reporting up. Discharging
+suspends hosting. Sometimes-on devices also need evidence of external power.
+Only the host sees these observations. A sender learns whether an authenticated
+host accepted its request through the queue acknowledgement. There is no
+periodic broadcast of device conditions or a directory of spare capacity.
+An admission failure leaves the direct path available to admitted readers.
+A missing runtime reading means unknown. Compare a reader's `receivedViaRelay`
+with the sender's `directReceipts` and `relayAcceptances`. With two hosts and just one other participant,
+both hosts are direct recipients. Proving the additional hop needs a separate
+reader or a supervised single-host trial with the other reader still online.
+
+**Recording service.** A queue acknowledgement only commits to forwarding.
+A newer reader separately acknowledges an accepted frame. The host counts
+these in memory. `epr peer live-host evidence` writes the additional acknowledged
+count since its last receipt in this peer generation as a local REA Use event.
+This is the host's observation. It contains no station, session or reader
+history and fulfils no station or custody commitment. Old peers can still
+deliver without generating this evidence.
+
+**Sizing experiment.** The ignored `hundred_participant_sizing` test in
+`eprfs-peer/tests/live_room.rs` uses 100 in-memory boards, temporary signing
+keys and a controlled 15-second renewal interval. Each sender changes its
+sequence once per round. The recipient checks the same immutable bytes on
+each path, with signature verification cached per publication. The process
+retained about 21 MiB above baseline across all boards on this run.
+
+| Available hosts | Messages | Frame bytes | Most sends by one device | Unique deliveries | p95 local apply |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Two | 19,406 | 9,998,891 | 9,605 | 9,900 | 131 µs |
+| One | 9,900 | 5,138,694 | 9,801 | 9,900 | 129 µs |
+| Direct | 9,900 | 5,140,476 | 99 | 9,900 | 134 µs |
+| Two restored | 19,406 | 10,066,014 | 9,605 | 9,900 | 118 µs |
+
+The busiest single host would need about 654 sends per second averaged over
+one renewal period, before transport overhead or bursts. The test models
+routing without the production fanout cap. It measures local processing,
+excluding network latency, socket queues and connection setup. Keep the
+16-sender pilot limit pending a real transport and resource measurement.
+
+**Rehearsing landing without touching the live lane.** In the EPRFS workspace,
+use its native Cargo pool slot with empty RUSTFLAGS. Run
+`cargo test --locked -p elohim-epr-cli --test peer lane_rehearsal` for the
+quick checks and append `-- --ignored --nocapture` for the full 660-second
+drain. The fixture creates three disposable keys and checkouts, exchanges
+signed stages and votes through the fixture head tables, and checks all
+three activation times. A separate transport test folds one laptop intent
+on both integrators. Publication still requires normal verification and
+a coordinated push. Updated hooks check `berth capabilities --json` for
+`lane_presence` version 1 on enrolled devices. Check the executable hook
+and installed versions on every participant before staging a live revision.

@@ -27,7 +27,7 @@
 //! and notarizes the joining record itself, asked over node-local HTTP
 //! (`/auth/device/self`, `/auth/device/enroll`, `/auth/device/announce`).
 
-mod admit;
+pub(crate) mod admit;
 mod arrival;
 mod arrival_work;
 mod capacity;

@@ -603,6 +603,14 @@ if [ -n "$BERTH_TARGETS" ]; then
     echo "[pre-push] REFUSED: epr is required before any gate — run: epr device arrive, or set EPR_BIN=<path>"
     exit 1
   fi
+  # A pre-revision Berth can mistake a frozen lane for an ordinary lease.
+  if [ -f "$BERTH_DEVICE_KEY" ]; then
+    if ! capabilities=$("$BERTH_BIN" capabilities --json) ||
+       ! node -e 'process.exit(JSON.parse(require("fs").readFileSync(0, "utf8")).lane_presence === 1 ? 0 : 1)' <<<"$capabilities" 2>/dev/null; then
+      echo "[pre-push] REFUSED: update Berth to a version supporting lane presence v1 before landing."
+      exit 1
+    fi
+  fi
   # Check before the lane probe or gate recording can recreate a missing device log.
   if [ -f "$BERTH_DEVICE_KEY" ] && [[ " $BERTH_TARGETS " == *" dev "* ]]; then
     CHANNEL_COMMON=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1

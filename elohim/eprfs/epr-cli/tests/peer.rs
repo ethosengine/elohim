@@ -3830,11 +3830,14 @@ fn lane_freeze_survives_restart_and_never_activates_on_legacy_or_tampered_eviden
     .success());
 }
 
+#[path = "support/lane_rehearsal.rs"]
+mod lane_rehearsal;
+
 /// Each command starts a new process. The isolated fixture signs its votes with
 /// a controlled time so that neither of the two 660s drains needs a real sleep.
 #[test]
 fn lane_freeze_rolls_twice_on_two_real_device_keys() {
-    use elohim_epr_cli::flow::station_crossing::{cache_statement, SignedStatement};
+    use lane_rehearsal::{publish, read};
     let (keys, a, b) = household();
     let policy = steward_policy(keys.path());
     for (device, sibling) in [(&a, &b), (&b, &a)] {
@@ -3849,33 +3852,6 @@ fn lane_freeze_rolls_twice_on_two_real_device_keys() {
             Some((&sibling.key.did_key(), now_unix_s() * 1000)),
         );
     }
-    let read = |device: &Device, file: &str| -> SignedStatement {
-        let bytes = std::fs::read(device.peer_dir().join(file)).unwrap();
-        SignedStatement::verified(&bytes, &device.key.did_key()).unwrap()
-    };
-    let publish = |device: &Device, recipient: &Device, seq: u64| {
-        let mut statement = read(device, "lane-stage-v1.json").statement;
-        if device.peer_dir().join("lane-freeze-v1.json").exists() {
-            statement.lane_v1 = read(device, "lane-freeze-v1.json").statement.lane_v1;
-        }
-        statement.stores.push(statement.chain_root.clone());
-        let did = device.key.did_key();
-        let bytes = statement.sign(|m| device.key.sign(m)).to_bytes();
-        let root = recipient.checkout.path();
-        let mut heads = HeadTable::load(&recipient.peer_dir()).unwrap();
-        heads.channel.advertised.insert(did.clone(), seq);
-        let head = heads.devices.get_mut(&did).unwrap();
-        head.seq = seq;
-        head.folded_at = now_unix_s() * 1000;
-        head.coverage = Some(eprfs_peer::FoldCoverage {
-            events: 0,
-            log_offset: std::fs::metadata(root.join(".eprfs/status/flows.jsonl"))
-                .unwrap()
-                .len(),
-        });
-        assert!(cache_statement(root, &did, seq, &head.root.to_string(), &bytes, None).unwrap());
-        heads.save(&recipient.peer_dir()).unwrap();
-    };
     let call = |d: &Device, verb: &str, host: &str, ok: bool| {
         let result = d
             .command()
@@ -3972,4 +3948,62 @@ fn live_host_requires_separate_signed_bounded_delegation() {
     assert_eq!(status["boundedPeer"], false);
     let (_other_keys, _, foreign) = household();
     assert!(!call(&foreign, &install).status.success());
+}
+
+#[test]
+fn standing_host_consent_is_specific_and_adjustable() {
+    let (dir, root, host) = household();
+    let call = |device: &Device, args: &[&str]| {
+        device
+            .command()
+            .current_dir(device.root())
+            .args(["peer", "live-host"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let did = host.key.did_key();
+    let issue = |slots: &str| {
+        call(
+            &root,
+            &[
+                "delegate",
+                "collective:ethosengine/elohim",
+                slots,
+                "3",
+                &did,
+            ],
+        )
+    };
+    let file = dir.path().join("standing.json");
+    let install = ["install", file.to_str().unwrap()];
+    assert!(!issue("17").status.success());
+    let first = issue("4");
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let mut tampered: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
+    tampered["terms"]["standing"]["slots"] = serde_json::json!(12);
+    std::fs::write(&file, tampered.to_string()).unwrap();
+    assert!(!call(&host, &install).status.success());
+    std::fs::write(&file, first.stdout).unwrap();
+    assert!(call(&host, &install).status.success());
+    let slots = || {
+        serde_json::from_slice::<serde_json::Value>(&call(&host, &["status"]).stdout).unwrap()
+            ["offeredSlots"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(slots(), 0);
+    assert!(!call(&host, &["contribute", "5"]).status.success());
+    assert!(call(&host, &["contribute", "2"]).status.success());
+    assert_eq!(slots(), 2);
+    assert!(call(&host, &["contribute", "0"]).status.success());
+    assert_eq!(slots(), 0);
+    assert!(call(&host, &["contribute", "1"]).status.success());
+    std::fs::write(&file, issue("6").stdout).unwrap();
+    assert!(call(&host, &install).status.success());
+    assert_eq!(slots(), 0, "new limits require consent again");
 }

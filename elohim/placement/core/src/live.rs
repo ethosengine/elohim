@@ -244,6 +244,97 @@ pub fn select(room: &[u8; 32], hosts: &[Host], target: usize, now_ms: u64) -> Ve
     selected
 }
 
+/// Device-wide sender slots. The owner passes the *same* budget to every
+/// space. Custody and non-relay reservations are outside this offered slice.
+#[derive(Debug)]
+pub struct RelayBudget {
+    ceiling: usize,
+    draws: std::collections::BTreeMap<[u8; 32], usize>,
+    released: u64,
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Refusal {
+    NoOffer,
+    WrongRoom,
+    NotReader,
+    Unreachable,
+    Expired,
+    NoEnvelope,
+    ExcessDemand,
+}
+
+impl RelayBudget {
+    pub fn new(ceiling: usize) -> Self {
+        Self {
+            ceiling,
+            draws: Default::default(),
+            released: 0,
+        }
+    }
+
+    pub fn used(&self) -> usize {
+        self.draws.values().sum()
+    }
+    pub fn reserved(&self, room: &[u8; 32]) -> usize {
+        self.draws.get(room).copied().unwrap_or_default()
+    }
+    pub fn released(&self) -> u64 {
+        self.released
+    }
+
+    /// Replace one room's draw, never charging twice for renewals. Excess demand preserves an existing draw within its limits.
+    /// Lost authority retires only this room. The adapter supplies verified LiveSession hosts.
+    pub fn reconcile(
+        &mut self,
+        room: [u8; 32],
+        host: Option<&Host>,
+        demand: usize,
+        enforced: bool,
+        now_ms: u64,
+    ) -> Result<(), Refusal> {
+        let old = self.draws.remove(&room).unwrap_or_default();
+        let result = if demand == 0 {
+            Ok(())
+        } else {
+            match host {
+                None => Err(Refusal::NoOffer),
+                Some(h) if h.room != room => Err(Refusal::WrongRoom),
+                Some(h) if !h.reader => Err(Refusal::NotReader),
+                Some(h) if !h.reachable => Err(Refusal::Unreachable),
+                Some(h) if h.expires_ms <= now_ms => Err(Refusal::Expired),
+                Some(h) if h.commitment.parse::<Cid>().is_err() || h.device.is_empty() => {
+                    Err(Refusal::NoOffer)
+                }
+                Some(h) if h.max_senders == 0 => Err(Refusal::NoOffer),
+                Some(_) if !enforced => Err(Refusal::NoEnvelope),
+                Some(h)
+                    if demand > h.max_senders
+                        || demand > self.ceiling.saturating_sub(self.used()) =>
+                {
+                    if old > 0
+                        && old <= h.max_senders
+                        && old <= self.ceiling.saturating_sub(self.used())
+                    {
+                        self.draws.insert(room, old);
+                    }
+                    Err(Refusal::ExcessDemand)
+                }
+                Some(_) => {
+                    self.draws.insert(room, demand);
+                    Ok(())
+                }
+            }
+        };
+        let retained = self.draws.get(&room).copied().unwrap_or_default();
+        self.released = self
+            .released
+            .saturating_add(old.saturating_sub(retained) as u64);
+        result
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,5 +446,59 @@ mod tests {
             .unwrap()
             .scopes = [GrantScope::HostedCell].into();
         assert!(!accepts(&n, &c));
+    }
+
+    #[test]
+    fn idle_demand_and_withdrawal() {
+        let mut pool = RelayBudget::new(3);
+        let h = host("relay");
+        for (demand, released) in [(0, 0), (2, 0), (2, 0), (1, 1), (0, 2)] {
+            pool.reconcile(ROOM, Some(&h), demand, true, 1).unwrap();
+            assert_eq!((pool.used(), pool.released()), (demand, released));
+        }
+    }
+    #[test]
+    fn shared_capacity_and_refusal() {
+        let mut pool = RelayBudget::new(3);
+        let h = host("relay");
+        let mut second = h.clone();
+        second.room = [2; 32];
+        pool.reconcile(ROOM, Some(&h), 2, true, 1).unwrap();
+        assert_eq!(
+            pool.reconcile(second.room, Some(&second), 2, true, 1),
+            Err(Refusal::ExcessDemand)
+        );
+        assert_eq!(pool.used(), 2);
+        assert_eq!(
+            pool.reconcile(second.room, Some(&h), 1, true, 1),
+            Err(Refusal::WrongRoom)
+        );
+        pool.reconcile(second.room, Some(&second), 1, true, 1)
+            .unwrap();
+        assert_eq!(
+            pool.reconcile(ROOM, None, 1, true, 1),
+            Err(Refusal::NoOffer)
+        );
+        assert_eq!(pool.used(), 1);
+        assert_eq!(
+            pool.reconcile(second.room, Some(&second), 1, false, 1),
+            Err(Refusal::NoEnvelope)
+        );
+        assert_eq!(pool.used(), 0);
+    }
+    #[test]
+    fn host_loss_and_restoration() {
+        let mut hosts = [host("a"), host("b")];
+        for (available, count) in [
+            ([true, true], 2),
+            ([true, false], 1),
+            ([false, false], 0),
+            ([true, true], 2),
+        ] {
+            for (host, up) in hosts.iter_mut().zip(available) {
+                host.reachable = up;
+            }
+            assert_eq!(select(&ROOM, &hosts, 2, 12000).len(), count);
+        }
     }
 }
