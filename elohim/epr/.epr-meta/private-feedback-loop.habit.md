@@ -81,3 +81,5 @@ DELTA 2026-12-15 (capture recovery, status unchanged) — ThinkPad drained 256 g
 DELTA 2026-12-15 (Brit reliability candidates, status unchanged) — Three recovery scenarios passed. A mixed queue retained its foreign and unreadable entries after local drain and replay. Brit 3b1d9b369b separated two missing commands with zero gaps in an isolated checkout and matched Git on the combined merge listing. Installed and candidate pairs passed fixture qualification. Live two-device acceptance remains open.
 
 DELTA 2026-12-15 (status unchanged) — All 28 attestation tests passed with the release helper resolved before isolating HOME. Live sibling feedback remains unverified.
+
+DELTA 2026-12-16 UTC (status unchanged) — Brit c92bcf0ead passed upstream CI 49679607201 and release qualification 49679626719. ThinkPad verified the f0a670a02b55 peer with both siblings exchanging. Live summary receipt remains open.

@@ -214,8 +214,8 @@ fn holder_watches(lock: &Path, pid: u32, start: u64) -> bool {
         && text.trim() == format!("{pid} {start}")
 }
 
-/// Only an absent PID directory or a different start time proves the owner gone. Missing or
-/// unreadable stat is unknown, never death.
+/// An absent PID, PID reuse or a fully exited process proves the owner gone.
+/// A missing or unreadable stat in a present PID directory stays unknown.
 fn owner_gone(proc_root: &Path, pid: u32, start: u64) -> bool {
     match fs::metadata(proc_root.join(pid.to_string())) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,

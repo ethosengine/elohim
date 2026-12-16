@@ -82,7 +82,7 @@ pub struct CommitAttribution {
 }
 
 struct Process {
-    zombie: bool,
+    exited: bool,
     comm: String,
     parent: u32,
     leader: u32,
@@ -100,7 +100,8 @@ fn process(root: &Path, pid: u32) -> Option<Process> {
     let comm = stat.get(open + 1..close)?.to_owned();
     let fields: Vec<_> = stat.get(close + 1..)?.split_whitespace().collect();
     Some(Process {
-        zombie: fields.first()? == &"Z",
+        // Linux stat fields 3 and 20. A zombie leader can still have live workers.
+        exited: fields.first() == Some(&"Z") && fields.get(17) == Some(&"1"),
         comm,
         parent: fields.get(1)?.parse().ok()?,
         leader: fields.get(3)?.parse().ok()?,
@@ -274,8 +275,7 @@ pub fn process_start_time(root: &Path, pid: u32) -> Option<u64> {
     process(root, pid).map(|p| p.start)
 }
 
-/// Read state and start time from one stat snapshot. An unreaped process
-/// still has its original PID and start time but can no longer act.
+/// Compare identity and exit state in one stat snapshot. An unreadable PID stays unknown.
 pub(crate) fn owner_running(root: &Path, pid: u32, start: u64) -> Option<bool> {
-    process(root, pid).map(|p| p.start == start && !p.zombie)
+    process(root, pid).map(|p| p.start == start && !p.exited)
 }
