@@ -164,3 +164,78 @@ working versions outside today's public pool membership/draw machinery unless an
 private carrier exists. A member's elohim senses, drafts and carries evidence for that person;
 there is no pool-elohim, and admission, rule changes, votes, sanctions beyond notice, settlement
 and recognition remain human acts. No charter thresholds are selected by this addition.
+
+## Standing capacity and automatic admission
+
+**Commons rows 31, 34, 37 and 47 · Matthew, 2026-12-16 · proposed.** A steward should
+be able to contribute capacity once and let the commons meet changing needs while they
+sleep. Keep explicit grants as the authority for each use. Automate the routine checks
+that a steward would otherwise repeat. The first application is a live relay for shared
+stations in `collective:ethosengine/elohim` (dataplane backlog, row 20).
+
+The [resilience epic](../../../docs/content/elohim-protocol/resilience/README.md)
+already treats backup and compute as bounded promises between parties. Apply the
+[placement contract](../../../docs/superpowers/specs/2026-10-20-what-every-app-inherits-placement-contract-design.md)
+to the [live-session host commitment](../../../docs/superpowers/specs/2026-10-14-live-session-plane-design.md#entity-host-commitment).
+An app declares the need. The space finds willing carriers. A probe shows what they actually carry.
+
+**What a member agrees to.** Offer a standing contribution when a steward joins. Show the
+recipient, resource limits, conditions, current draws and how to adjust or withdraw them.
+For example, reserve 80% for personal use and offer up to 20% for shared work. This example
+sets no quota and leaves existing storage allocations intact. A laptop may offer only on
+power and unmetered networking. A node may offer sustained availability and storage.
+Keep device facts private. Let placement see the resulting offer and count each resource
+once across spaces. Membership alone makes no offer. Apply the
+[collective charter design](../../../docs/superpowers/specs/2026-10-04-commons-pool-as-collective-party-design.md)
+for admission, fair draws, member inspection, changing limits and contesting a decision.
+
+**How the commons admits a use.** Follow the [standing agreement rule in §4](../../../docs/content/elohim-protocol/architecture/2026-05-04-compute-commitment-substrate-floor-design.md).
+The steward accepts the offer and its delegation limits. When a need appears, check
+membership, the charter’s draw rule and window, the explicit grant and the available
+budget. Admit a covered use automatically. If a fresh credential is needed, only an
+authorized issuer may issue one within the standing delegation. Missing or revoked
+authority stops admission. A broader scope, higher ceiling or new recipient needs a
+new decision. Show members which promise and grant covered a draw, what was consumed,
+why it stopped or was refused and how to contest it, without logging station history.
+
+**What triggers service.** Within agreed sharing terms, a moored member working a shared
+station supplies the focus. Verify current membership and reach for sender, relay and
+readers. Send only station focus and the envelope needed to authenticate and expire it.
+Renew every 15 seconds, expire after 30 seconds and stop on withdrawal or membership loss.
+Silence clears observation. It neither completes a station nor releases a required replica.
+Keep contact preferences separate. Use explicit intent and verified contribution evidence
+for ValueFlows completion.
+
+**What to connect.** Reuse Mishpat’s `create_commitment` and existing `delegates-compute`
+scope `live-session`. A standing offer belongs to one host and circle. Record consent,
+changes and withdrawal at the agreed reach. Keep passing frames ephemeral, with zero
+chain writes per renewal. Use placement’s offer, admission and selection logic to draw
+only enough capacity for current demand. Recheck the service identity, capability, remaining
+budget and Ark isolation before each draw. Decline if any required safeguard is missing.
+Release the draw when demand ends. A standing offer can support another bounded use only
+within its accepted terms. It grants no arbitrary execution, verdict signing or landing rights.
+
+The [device pilot](../../../docs/superpowers/specs/2026-12-14-peer-presence-design.md) uses a
+personal roster, a 24-hour signed host set and a bounded peer process. Collective membership,
+a separately enforced relay budget and automatic release still need integration. Preserve
+current grants, expiry and landing rules. A credential that expires must cease to work.
+
+**Proposed proof.** Extend [eligible is not enlisted](../../../a2o/features/compute/eligible-is-not-enlisted.feature)
+and the [resiliency saga](../../../a2o/features/dataplane/resiliency-saga/README.md).
+
+1. Start with an idle accepted offer and no relay draw. Have Shem and Ethosengine work the
+   same station. Observe a bounded draw and delivery to an eligible reader. Exclude a
+   nonmember. Withdraw membership mid-session and verify delivery to that reader stops.
+2. First verify both independent hosts carry the same update when two are required.
+   Disconnect one and observe the survivor. Separately remove all available relay paths
+   and verify direct delivery within the freshness window. A partition may produce
+   overlapping claims. Reconcile on return.
+3. Withdraw the last offer. Verify relay capacity returns to the budget and independently
+   required replicas remain retrievable. Verify each blob by CID. Check hold, read, replicate
+   and serve rights separately. An opaque custodian must fail a plaintext read. Require
+   [blind custody](../../../docs/superpowers/specs/2026-08-23-swarm-curve-and-blind-custody-design.md)
+   for that case and decline placement if unavailable.
+4. Repeat across 24 hours under accepted standing terms without a steward prompt. Prove the
+   old pilot credential fails, a fresh explicit grant covers the next draw and withdrawal
+   prevents a later draw. Deny an over-budget request and a request for a different
+   service. Exercise this with a controlled clock before any live migration.
