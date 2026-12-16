@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { runTop } from './suite-env.mjs';
 import {
   blobAt, checkLockVersions, closureDigest, copyClosure, git, gitEnv, linksOutside,
-  moduleStore, packageClosure, treeEntries, writeBlobs,
+  declaredPinStores, packageClosure, treeEntries, writeBlobs,
 } from './suite-inventory.mjs';
 import { checkTsAncestors, tsGates, tsPackages } from './gate-typescript.mjs';
 
@@ -73,10 +73,21 @@ export function treeViewInventory(root, commit) {
       throw new Error('unsafe tree entry: ' + path);
     }
   }
+  // The registry walks ordinary submodules. Read their manifests at the
+  // gitlink, never from an installed (possibly dirty) submodule checkout.
+  const pins = declaredPinStores({ root, commit, env }).map(({ path, oid, store }) => {
+    if (!store) throw new Error('missing pinned submodule: ' + path);
+    const manifests = treeEntries(store, oid, env).filter(entry =>
+      entry.type === 'blob' && entry.mode !== '120000' && /(^|\/)build-manifest\.json$/.test(entry.path));
+    return { path, oid, store, manifests };
+  });
   const graphs = installed(root, blobAt(root, commit, 'pnpm-lock.yaml', env));
   for (const path of Object.keys(shims)) shimBytes(root, path);
   jars(root);
-  return { entries, graphs, digest: sha(JSON.stringify({ commit, entries, shims, jarPin, packages: graphs.map(row => row.digest) })) };
+  return { entries, graphs, pins, digest: sha(JSON.stringify({
+    commit, entries, shims, jarPin, packages: graphs.map(row => row.digest),
+    pins: pins.map(({ path, oid, manifests }) => ({ path, oid, manifests })),
+  })) };
 }
 
 function borrowObjects(source, dest, bare) {
@@ -91,7 +102,7 @@ function borrowObjects(source, dest, bare) {
 
 export function stageTree(root, dest, commit) {
   checkTsAncestors(dest);
-  const { entries, graphs } = treeViewInventory(root, commit);
+  const { entries, graphs, pins } = treeViewInventory(root, commit);
   borrowObjects(root, dest, false);
   git(['update-ref', '--no-deref', 'HEAD', commit], { cwd: dest, env });
   git(['read-tree', commit], { cwd: dest, env });
@@ -100,8 +111,10 @@ export function stageTree(root, dest, commit) {
   if (linksOutside(dest).length) throw new Error('tree links outside view');
   for (const row of entries.filter(entry => entry.mode === '160000')) {
     mkdirSync(join(dest, row.path));
-    const store = moduleStore(root, row.path, row.oid, env);
-    if (store) borrowObjects(store, join(dest, '.git/modules', row.path), true);
+  }
+  for (const { path, store, manifests } of pins) {
+    borrowObjects(store, join(dest, '.git/modules', path), true);
+    writeBlobs(store, manifests, join(dest, path), env);
   }
   mkdirSync(join(dest, '.husky/_'), { recursive: true });
   for (const path of Object.keys(shims)) writeFileSync(join(dest, path), shimBytes(root, path), { flag: 'wx', mode: 0o755 });
