@@ -72,7 +72,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  TREE_TSX_ENV, stageTreeLoader, treeLoaderDigest, usesTreeTsx,
+  TREE_TSX_ENV, checkCarriedPackages, stageTreeLoader, treeLoaderDigest, usesTreeTsx,
   SUITE_DIR, SUITE_EXPECT_ENV, SUITE_LIST, SUITE_RESULT_ENV, blobAt, decodeExpectation, expectationDiffers, verifyViewPackages, copyClosure, copyWorkingTree,
   dirtyInView, git, gitEnv, linksOutside, materializedPaths, writeResult, materialise, packageClosure, suiteInventory, viewMatcher,
 } from './suite-inventory.mjs';
@@ -303,6 +303,10 @@ function runNamed({ spawn = spawnSync, keep = false, only = null, expected = rea
     }
     result.why = expected ? expectationDiffers(built, expected) : ['no expectation was handed'];
     result.bytes = result.why.length === 0 ? 'key' : 'other';
+    if (process.env.GATE_RUN_KIND === 'carried') {
+      checkCarriedPackages('named', built.packages);
+      if (!result.full || result.bytes !== 'key') throw new Error('suite-run: carry requires the full keyed view');
+    }
     if (restored && (!result.full || result.bytes !== 'key')) {
       throw new Error('suite-run: native output requires the full keyed suite');
     }

@@ -99,7 +99,7 @@ import { literalImportClosure } from './gate-fence-scope.mjs';
 import { auditedPrograms, bootstrapInventoryAt, cargoStepContracts, recipeContracts } from './gate-bootstrap-inventory.mjs';
 import { catBlobs } from './fleet-roll-guard.mjs';
 import { declarationProblems, reviewedProbes } from './suite-env.mjs';
-import { gitEnv, moduleStore } from './suite-inventory.mjs';
+import { checkCarriedPackages, gitEnv, moduleStore, suiteInventory, verifyViewPackages } from './suite-inventory.mjs';
 
 /** `GATE_RECIPE_KEY=shadow|off`, default shadow. There is deliberately no `on` yet. */
 export function recipeKeyMode(env = process.env) {
@@ -531,6 +531,8 @@ const CPS_HOOK = '.claude/hooks/jenkinsfile-method-size.py';
 const PRE_PUSH = '.husky/pre-push.bash';
 const PUSH_RANGE = 'genesis/orchestrator/push-changed-files.sh';
 const NESTED_SHELLS = new Map([
+  ['genesis/orchestrator/attested-list.test.mjs', [PRE_PUSH]],
+  ['genesis/orchestrator/cargo-affected.test.mjs', ['genesis/orchestrator/run-local-gate.sh']],
   ['genesis/orchestrator/brit-helper.test.mjs', ['genesis/orchestrator/scripts/brit-helper.sh']],
   // The test resolves the reader via import.meta.url and also launches it through Bash.
   ['genesis/orchestrator/runner-gate-keys.test.mjs', [
@@ -548,7 +550,7 @@ const NESTED_SHELLS = new Map([
 
 // Feed suite-run's file operands to the ordinary import walk. A declared data
 // read alone does not establish execution. Keep known inputs even on a bad row.
-function suitePrograms(text, paths, suiteEntries, unresolved, side) {
+function suitePrograms(text, paths, suiteEntries, unresolved, side, reviewedDispatch) {
   let suite;
   try { suite = JSON.parse(text); } catch { /* keep walking the other programs */ }
   const groups = suite?.groups;
@@ -583,7 +585,7 @@ function suitePrograms(text, paths, suiteEntries, unresolved, side) {
   } else if (suite.modules && typeof suite.modules === 'object' && !Array.isArray(suite.modules)) {
     // verifyViewPackages checks the installed closure against the committed lock.
     paths.add('pnpm-lock.yaml');
-    unresolved.add('named suite installed package closure remains unaudited');
+    if (!reviewedDispatch) unresolved.add('named suite installed package closure remains unaudited');
     for (const dir of Object.keys(suite.modules)) {
       if (dir === '.' || /^[\w-]+(?:\/[\w.-]+)*$/.test(dir) && !dir.split('/').some(part => part === '..' || part === '.')) {
         paths.add(posix.join(dir, 'package.json'));
@@ -614,7 +616,7 @@ function suitePrograms(text, paths, suiteEntries, unresolved, side) {
         // treeLoaderDigest resolves tsx from the repository root.
         paths.add('package.json');
         paths.add('pnpm-lock.yaml');
-        unresolved.add('tree suite installed tsx closure remains unaudited');
+        if (!reviewedDispatch) unresolved.add('tree suite installed tsx closure remains unaudited');
       }
       if (!tree && !Array.isArray(entry.reads)) unresolved.add(`${file}: missing named suite reads`);
       const programs = NESTED_SHELLS.get(path);
@@ -625,7 +627,7 @@ function suitePrograms(text, paths, suiteEntries, unresolved, side) {
           unresolved.add(`${file}: missing declared read of ${program}`);
         }
       }
-      unresolved.add(`${file}: nested shell execution remains unaudited`);
+      if (!reviewedDispatch || tree) unresolved.add(`${file}: nested shell execution remains unaudited`);
     }
   }
 }
@@ -870,7 +872,6 @@ function memberPrograms(dump, reached, file, source) {
         member.body.length === 1 && member.body[0].length === 1 && member.body[0][0] === NAMED_SUITE.binding.line) {
       bindings.add(NAMED_SUITE.path);
       for (const path of ['suite-run.mjs', 'suite-reads.json', 'suite-skips.mjs']) paths.add(path);
-      unresolved.add('gate: named suite dispatch remains unaudited');
       continue;
     }
     // An audited dispatcher only applies to a whole line in the ordinary shell,
@@ -1348,6 +1349,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   let lookups = [];
   let unavailable = null;
   const reviewed = new Map();
+  let suiteView;
   const contractCwds = new Set();
   const refusedEnv = new Set();
   const missing = why => { unavailable ||= why; unresolved.add(why); };
@@ -1530,7 +1532,41 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
     }
     // Suite steps inherit the runner's cwd even for files outside its directory.
     const suiteEntries = new Set();
+    const named = closure.programs.bindings.includes(NAMED_SUITE.path);
+    const tree = closure.programs.bindings.includes(TREE_PACKAGE);
+    // Only the exact runner and reviewed list select the groups, probes, modules,
+    // environment and reporter arguments below. Never import a candidate runner.
+    let dispatch = false;
+    if (named || tree) {
+      const runner = NAMED_SUITE.path, list = NAMED_SUITE.list;
+      readPrograms([runner, list]);
+      dispatch = sha(sources.get(runner) ?? '') === 'aabd22670bf5802019746ef19f220e3fecb7f8c59e49a809a4b384c427121f36' &&
+        sha(sources.get(list) ?? '') === '0582632262044905cad488234673625256d2c02335d670b60fa0d9b155c43201';
+      if (!dispatch) unresolved.add(named ? 'gate: named suite dispatch remains unaudited' : 'test-suite-tree: unreviewed dispatch');
+      else {
+        const listText = sources.get(list);
+        const side = named ? 'named' : 'tree';
+        const modules = named ? JSON.parse(listText).modules : { '.': ['tsx'] };
+        readPrograms(['pnpm-lock.yaml']);
+        try {
+          const installed = verifyViewPackages(root, modules, sources.get('pnpm-lock.yaml'));
+          checkCarriedPackages(side, installed.packages);
+          if (named) {
+            // Dynamic shell fixtures run in a materialised view. Bind *all* its
+            // files, including submodule inputs, to E even if no literal import
+            // names them. A change outside the projection can still be carried.
+            const view = suiteInventory({ root, commit, listText, env: immutableEnv, spawn: run });
+            const projected = [...view.entries, ...view.pins.flatMap(pin => pin.entries)];
+            if (projected.some(row => !['100644', '100755'].includes(row.mode))) {
+              throw new Error('non-regular named suite input');
+            }
+            suiteView = view;
+          }
+        } catch (error) { unresolved.add(side + ' suite: ' + error.message.split('\n')[0]); }
+      }
+    }
     const directEntry = path => suiteEntries.has(path) || closure.programs.paths.includes(posix.relative(dirname(file), path));
+    const projected = new Set(suiteView?.entries.map(row => row.path));
     const visited = new Set();
     while (true) {
       const next = [...paths].filter(path => !visited.has(path));
@@ -1540,7 +1576,8 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
         visited.add(path);
         const text = sources.get(path);
         if (text == null) continue;
-        if (!packages.has(path) && !reviewed.has(path) && !(dna && [DNA_PROGRAM, DNA_MANIFEST, 'package.json'].includes(path)) &&
+        if (dispatch && Object.hasOwn(PROGRAMS, path) && !reviewed.has(path)) reviewed.set(path, 'program');
+        if (!projected.has(path) && !packages.has(path) && !reviewed.has(path) && !(dna && [DNA_PROGRAM, DNA_MANIFEST, 'package.json'].includes(path)) &&
             !(reach && [REACH_PROGRAM, REACH_SCHEMA, 'genesis/build-manifest.json'].includes(path))) {
           unresolved.add('unreviewed program lookups: ' + path);
         }
@@ -1551,9 +1588,9 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
           paths.add('genesis/orchestrator/Jenkinsfile');
         }
         if (path === NAMED_SUITE.list && closure.programs.bindings.includes(NAMED_SUITE.path)) {
-          suitePrograms(text, paths, suiteEntries, unresolved, 'named');
+          suitePrograms(text, paths, suiteEntries, unresolved, 'named', dispatch);
         } else if (path === NAMED_SUITE.list && closure.programs.bindings.includes(TREE_PACKAGE)) {
-          suitePrograms(text, paths, suiteEntries, unresolved, 'tree');
+          suitePrograms(text, paths, suiteEntries, unresolved, 'tree', dispatch);
         } else if (packages.has(path)) {
           const scripts = JSON.parse(text).scripts || {};
           if (path === TREE_PACKAGE && closure.programs.bindings.includes(TREE_PACKAGE)) {
@@ -1651,7 +1688,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   const rows = [...inputs.values()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   for (const group of Object.values(lookupInventory)) group.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   return { paths: [...paths].sort(), inputs: rows, unresolved: [...unresolved].sort(), unavailable,
-    digest: unresolved.size ? null : sha(json({ recipe: closure.digest, inputs: rows, ...(lookups.length && { lookups }) })),
+    digest: unresolved.size ? null : sha(json({ recipe: closure.digest, inputs: rows, ...(lookups.length && { lookups }), ...(suiteView && { suiteView: suiteView.digest }) })),
     lookupInventory, cargoCwds: [...contractCwds].sort() };
 }
 

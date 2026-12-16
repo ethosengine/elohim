@@ -45,7 +45,7 @@ import { crateKeys, EPRFS_RECIPE_STEP_COVERAGE } from './crate-keys.mjs';
 import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, outlook, resolveSession, selfOwner, stopRequested } from './gate-live.mjs';
 import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
 import { prepareTask, readTaskStatus, sourceViewMode, taskAnswer, taskEnabled } from './gate-task.mjs';
-import { SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
+import { checkCarriedPackages, TREE_TSX_ENV, SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
 import { ENVELOPE_LISTS, ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, TREE_ENV_MARKER, gateEnvelope } from './suite-env.mjs';
 
 // GATE_ROOT lets a fixture repository drive the CLI (the a2o pin-attestation story).
@@ -1969,6 +1969,10 @@ export function runProject(project, printOnly, namesOnly, {
     return complete(0, 'skipped');
   }
   if (childEnv[ENVELOPE_REFUSED_ENV]) return envelopeRefusedGate(childEnv[ENVELOPE_REFUSED_ENV]);
+  if (carried && project.name === 'orchestrator-tree') {
+    try { checkCarriedPackages('tree', childEnv[TREE_TSX_ENV]); }
+    catch (error) { return envelopeRefusedGate(error.message); }
+  }
 
   // Explicit crate gates carry the same style floor as changed-project selection.
   liveEvent(env, { kind: 'gate-start', project: project.name });
@@ -2577,7 +2581,9 @@ export function runProject(project, printOnly, namesOnly, {
     // A declared envelope is the run's whole environment; a Task child declares only TASK_ENV (gate-task.mjs)
     // and would lose its TMPDIR, TZ, tool directory and slot token, so it never runs as a Task.
     write(`gate-task: ${project.name} runs in its declared envelope (suite-env.mjs), which a Task child would not receive whole (TMPDIR, TZ, its tool directory, the slot token) — ran direct\n`);
-  } else if (taskOn && !corpusRun) {
+  // An Ark task does not forward the carry marker. Keep the full-view
+  // pre-dispatch check active in the named runner, as for the corpus.
+  } else if (taskOn && !corpusRun && !(carried && suiteNamed)) {
     let recordFor;
     if (recording && !carried && evidence.key && evidence.buildRefBin && selfId && suiteNamed && sourceViewMode(env) === 'on') {
       const main = deviceRoot(root, spawn);

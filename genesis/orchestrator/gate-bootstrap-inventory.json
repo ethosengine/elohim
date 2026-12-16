@@ -235,7 +235,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "f75a35717d3b01109a98613bc3354a76ad911f181f37e6b5874231906d51c20c",
+      "sha256": "355d350e681719e3ded50a7f1ebf5bc7ba77cdfd828528c3ef23ae1c08509e46",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -245,7 +245,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "c626c343276dfbfadb1a185a8beb81d2186f7cbabca3d68fda5d1d4243252bd0",
+      "sha256": "eeb8ef25baa7fba2c0551ad7b90de6e323f170d6d566cde703ee6cdbdcab84fa",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
@@ -385,7 +385,7 @@
     },
     "genesis/orchestrator/suite-inventory.mjs": {
       "mode": "100644",
-      "sha256": "5b4d78920e83c9adf780ec7752c6d942f45b14ff920008074c57f5e8029b4635",
+      "sha256": "25eec9adffee501b355116a63f4d218c0540f377d133fb3130e9c31bc6efb765",
       "site": "bounded suite input policy, pinned submodules and declared package inputs"
     },
     "package.json": {

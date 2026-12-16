@@ -447,6 +447,21 @@ test('committed package shadows, symlink parents and store replacements withhold
   }
 });
 
+test('F3b refuses package-name file shadows in both suites', t => {
+  const { root } = fixture(t);
+  const path = 'genesis/orchestrator/scripts/node_modules/ajv.js';
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), 'throw Error()');
+  git(root, 'add', '-f', '--', path);
+  const commit = record(root, 'nested package shadow');
+  for (const name of ['orchestrator', 'orchestrator-tree']) {
+    const project = { name, dir: 'genesis/orchestrator', run: { kind: 'just', recipe: name === 'orchestrator' ? 'gate' : 'gate-tree' } };
+    const inventory = bootstrapInventoryAt(root, commit, { project });
+    assert.equal(inventory.digest, null);
+    assert.ok(inventory.unresolved.includes('committed suite package lookup: ' + path));
+  }
+});
+
 test('F3b holds the tree launcher to all tsx search paths and the Groovy package link', t => {
   const { root } = fixture(t);
   const project = { name: 'orchestrator-tree', dir: 'genesis/orchestrator', run: { kind: 'just', recipe: 'gate-tree' } };

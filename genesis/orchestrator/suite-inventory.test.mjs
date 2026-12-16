@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closureDigest, gitEnv, moduleStore } from './suite-inventory.mjs';
+import { checkCarriedPackages, checkLockVersions, closureDigest, gitEnv, moduleStore } from './suite-inventory.mjs';
 
 test('package digest traversal stops before doing work after its deadline check fails', t => {
   const root = mkdtempSync(join(tmpdir(), 'suite-inventory-budget-'));
@@ -71,4 +71,27 @@ test('moduleStore finds a pin from a linked worktree when the main checkout keep
   assert.equal(moduleStore(linked, 'elohim/conductor', 'f'.repeat(40), env), null);
   // The main checkout itself still finds it through the first candidate.
   assert.equal(moduleStore(main, 'elohim/conductor', pin, env), join(main, 'elohim', 'conductor'));
+});
+
+test('F3b binds carried packages to the right suite and rejects digest drift', () => {
+  const named = 'd091cb80604e294fefb8dc47c7fd0f5add71372d4df2d613568c580e05f810ea';
+  const tree = '3b6c537412ebe537c2c176d937aedd321b50eb13351d00f3b3670e12e6f23a7c';
+  for (const [side, digest] of [['named', named], ['tree', tree]]) {
+    checkCarriedPackages(side, digest);
+    for (const bad of [undefined, '', digest.slice(1), side === 'tree' ? named : tree]) {
+      assert.throws(() => checkCarriedPackages(side, bad), /unreviewed/);
+    }
+  }
+  assert.throws(() => checkCarriedPackages('constructor', named), /unreviewed/);
+});
+
+test('F3b refuses a version prefix collision and a mismatched package name', t => {
+  const root = mkdtempSync(join(tmpdir(), 'suite-store-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [dir, leaf] of [['a@1.0.10', 'a'], ['a@1.0.1', 'b']]) {
+    const pkg = 'node_modules/.pnpm/' + dir + '/node_modules/' + leaf;
+    mkdirSync(join(root, pkg), { recursive: true });
+    writeFileSync(join(root, pkg, 'package.json'), JSON.stringify({ name: 'a', version: '1.0.1' }));
+    assert.throws(() => checkLockVersions({ packages: [pkg] }, 'packages:\n  a@1.0.1:\n', { root }), /is not what/);
+  }
 });

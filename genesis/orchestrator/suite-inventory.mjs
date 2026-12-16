@@ -418,7 +418,11 @@ export function checkLockVersions(closure, lockText, { root }) {
     const key = `${name}@${version}`;
     const entry = pkg.split(sep).find((part, i, parts) => parts[i - 1] === '.pnpm') || '';
     const recorded = lockText.includes(`\n  ${key}:`) || lockText.includes(`\n  '${key}':`);
-    if (!recorded || !entry.startsWith(`${name.replace('/', '+')}@${version}`)) {
+    const expected = `${name.replace('/', '+')}@${version}`;
+    // pnpm appends peer identities after an underscore. A version prefix alone
+    // would let a package at 1.0.10 masquerade as 1.0.1.
+    if (!recorded || (entry !== expected && !entry.startsWith(expected + '_')) ||
+        !pkg.endsWith(join('node_modules', name))) {
       throw new Error(`suite-run: installed ${key} (${pkg}) is not what pnpm-lock.yaml records; run: pnpm install --frozen-lockfile (just dev prep)`);
     }
   }
@@ -443,6 +447,21 @@ export function materializedPaths(root) {
   };
   walk('');
   return paths.sort();
+}
+
+// The two staged views have distinct pnpm closures. Pin the complete installed
+// graph (including importer links, transitive peers, modes and file bytes), not
+// just versions that occur somewhere in the lock. These pins constrain carries
+// only. Local gates on other platforms still use their own measured closures.
+const carriedPackages = {
+  named: 'd091cb80604e294fefb8dc47c7fd0f5add71372d4df2d613568c580e05f810ea',
+  tree: '3b6c537412ebe537c2c176d937aedd321b50eb13351d00f3b3670e12e6f23a7c',
+};
+
+export function checkCarriedPackages(side, digest) {
+  if (!Object.hasOwn(carriedPackages, side) || digest !== carriedPackages[side]) {
+    throw new Error(`suite-run: unreviewed ${side} installed package closure`);
+  }
 }
 
 export function verifyViewPackages(view, modules, lockText) {

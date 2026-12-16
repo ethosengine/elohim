@@ -2270,3 +2270,30 @@ test('F3b native steps require the reviewed cwd, helper argv, profile and manife
   const swapped = commitFiles(root, { [manifest]: JSON.stringify(config) }, 'wrong profile');
   assert.equal(read('elohim-ark', swapped).digest, null);
 });
+
+test('F3b records the attestation fragment and computed cargo shell even without a literal spawn', { skip }, t => {
+  const dir = 'genesis/orchestrator';
+  const file = dir + '/justfile';
+  const list = dir + '/suite-reads.json';
+  const source = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
+  const recipe = 'gate-tree: test-suite-tree\n\ntest-suite-tree:\n' + source.split('test-suite-tree:\n')[1].split('\n\n')[0] + '\n';
+  const hook = '.husky/pre-push.bash';
+  const local = dir + '/run-local-gate.sh';
+  const { repo, base } = fixtureRepo(t, BASE, { extra: {
+    [file]: 'gate:\n    node suite-run.mjs named\n\n' + recipe,
+    [dir + '/package.json']: JSON.stringify({ scripts: { 'test:tree': 'node suite-run.mjs tree' } }),
+    [dir + '/build-manifest.json']: JSON.stringify({ gate: { projects: { orchestrator: { dir, run: { kind: 'just', recipe: 'gate' } } } } }),
+    [dir + '/suite-run.mjs']: '// launcher', [dir + '/suite-skips.mjs']: '// reporter',
+    [dir + '/attested-list.test.mjs']: '// fragment', [dir + '/cargo-affected.test.mjs']: '// dynamic',
+    [hook]: 'exit 42', [local]: 'exit 43',
+    [list]: JSON.stringify({ groups: [{ runner: 'node', files: [
+      { file: 'attested-list.test.mjs', reads: [hook] }, { file: 'cargo-affected.test.mjs', tree: true },
+    ] }] }),
+  } });
+  for (const [recipe, target, other] of [['gate', hook, local], ['gate-tree', local, hook]]) {
+    const inventory = recipeProgramInventoryAt(repo, base, recipe, { env, file });
+    assert.ok(inventory.inputs.some(([name]) => name === target));
+    assert.ok(!inventory.paths.includes(other));
+    assert.equal(inventory.digest, null);
+  }
+});
