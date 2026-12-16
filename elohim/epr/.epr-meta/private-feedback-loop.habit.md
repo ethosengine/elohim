@@ -83,3 +83,5 @@ DELTA 2026-12-15 (Brit reliability candidates, status unchanged) — Three recov
 DELTA 2026-12-15 (status unchanged) — All 28 attestation tests passed with the release helper resolved before isolating HOME. Live sibling feedback remains unverified.
 
 DELTA 2026-12-16 UTC (status unchanged) — Brit c92bcf0ead passed upstream CI 49679607201 and release qualification 49679626719. ThinkPad verified the f0a670a02b55 peer with both siblings exchanging. Live summary receipt remains open.
+
+DELTA 2026-12-16 UTC (status unchanged) — ThinkPad 8e9696637 passed agentic-shift including 174 Shift tests. Both siblings acknowledged the device head on f0a670a02. Unattended feedback remains unverified pending the published upgrade.

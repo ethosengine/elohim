@@ -636,6 +636,13 @@ def holdBarrierConsumers(List ran, Map results, Map pipelineBaselines) {
     }
 }
 
+def orchestratorRevisionParam() {
+    if (!((env.GIT_COMMIT_FULL ?: '') ==~ /[0-9a-f]{40}/)) {
+        error('Missing or invalid orchestrator revision')
+    }
+    return stringParam(name: 'ORCHESTRATOR_REVISION', value: env.GIT_COMMIT_FULL)
+}
+
 /**
  * Dataplane Validation, off the delivery path (one-head-delivered sprint, Lane
  * C3). Edge #1486 spent 45 min measuring the fleet it had just rolled, ended
@@ -664,6 +671,7 @@ def dispatchValidationSibling(List ran, Map results) {
     String job = "${config.jenkinsJob ?: 'elohim-edge'}/${config.jenkinsBranch ?: env.BRANCH_NAME}"
     try {
         def sibling = build(job: job, wait: false, propagate: false, parameters: [
+            orchestratorRevisionParam(),
             booleanParam(name: 'VALIDATE_ONLY', value: true),
             stringParam(name: 'RUN_CLASS', value: 'verify'),
             booleanParam(name: 'FORCE_BUILD', value: false),
@@ -1276,6 +1284,9 @@ def triggerPipeline(String name, String branch, Object wait = null, List changed
         }
         def buildParams = [booleanParam(name: 'FORCE_BUILD', value: !belowDeploy && !gateOnlyDownstream)]
         buildParams.add(stringParam(name: 'RUN_CLASS', value: runClass))
+        if (name in ['elohim-holochain', 'elohim-edge']) {
+            buildParams.add(orchestratorRevisionParam())
+        }
         if (config.deploymentCheck) {
             buildParams.add(booleanParam(name: 'FORCE_DEPLOY', value: !belowDeploy && !gateOnlyDownstream))
         }
@@ -2572,8 +2583,8 @@ spec:
 
     options {
         // Longest-chain sum of downstream budgets + own stages; see pipeline-budget.test.mjs.
-        // 630 = conductor 90 → max(DNA, edge) 240 → app 180 → genesis 90, +30 (BARRIER_PAIRS; was 780).
-        timeout(time: 630, unit: 'MINUTES')
+        // 750 = conductor 90 → max(DNA, edge) 360 → app 180 → genesis 90, +30.
+        timeout(time: 750, unit: 'MINUTES')
         // Keep the daily timer from aborting an active webhook's release cascade.
         // Later orchestrator runs queue; their existing trigger, changeset, and
         // baseline logic runs unchanged once the active run has finished.

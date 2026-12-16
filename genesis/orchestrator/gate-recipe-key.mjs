@@ -531,6 +531,11 @@ const CPS_HOOK = '.claude/hooks/jenkinsfile-method-size.py';
 const PRE_PUSH = '.husky/pre-push.bash';
 const PUSH_RANGE = 'genesis/orchestrator/push-changed-files.sh';
 const NESTED_SHELLS = new Map([
+  ['genesis/orchestrator/brit-helper.test.mjs', ['genesis/orchestrator/scripts/brit-helper.sh']],
+  // The test resolves the reader via import.meta.url and also launches it through Bash.
+  ['genesis/orchestrator/runner-gate-keys.test.mjs', [
+    'scripts/ci/runner-gate-keys.sh', 'genesis/orchestrator/scripts/runner-gate-keys.mjs',
+  ]],
   ...['berth', 'carry', 'gate-live', 'head-landing', 'landing', 'ra-strays', 'read-shadow', 'reading', 'submodules']
     .map(name => ['genesis/orchestrator/prepush-' + name + '.test.mjs', [PRE_PUSH]]),
   ['genesis/orchestrator/prepush-self.test.mjs', [PRE_PUSH, PUSH_RANGE]],
@@ -576,6 +581,9 @@ function suitePrograms(text, paths, suiteEntries, unresolved, side) {
   if (side === 'tree') {
     for (const why of declarationProblems(suite.treeEnv)) unresolved.add('tree suite environment: ' + why);
   } else if (suite.modules && typeof suite.modules === 'object' && !Array.isArray(suite.modules)) {
+    // verifyViewPackages checks the installed closure against the committed lock.
+    paths.add('pnpm-lock.yaml');
+    unresolved.add('named suite installed package closure remains unaudited');
     for (const dir of Object.keys(suite.modules)) {
       if (dir === '.' || /^[\w-]+(?:\/[\w.-]+)*$/.test(dir) && !dir.split('/').some(part => part === '..' || part === '.')) {
         paths.add(posix.join(dir, 'package.json'));
@@ -602,6 +610,12 @@ function suitePrograms(text, paths, suiteEntries, unresolved, side) {
       }
       paths.add(path);
       suiteEntries.add(path);
+      if (tree && group.runner === 'node-tsx') {
+        // treeLoaderDigest resolves tsx from the repository root.
+        paths.add('package.json');
+        paths.add('pnpm-lock.yaml');
+        unresolved.add('tree suite installed tsx closure remains unaudited');
+      }
       if (!tree && !Array.isArray(entry.reads)) unresolved.add(`${file}: missing named suite reads`);
       const programs = NESTED_SHELLS.get(path);
       if (!programs) continue;

@@ -298,7 +298,7 @@ def fetchEdgeHapp(String destPath) {
  * UNSTABLE, NOT_BUILT, ABORTED and FAILURE all refuse.
  * propagateAbort:false — aborting this edge run never aborts the DNA run.
  *
- * The wait spends this run's own 240-minute budget (options timeout). After a
+ * The wait spends this run's own 360-minute budget (options timeout). After a
  * SUCCESS verdict the deploy starts only if the time left still covers the roll
  * plus validation (scripts/ci/edge-deploy-budget.sh): 115 min = the alpha roll
  * (56 min, edge #1463) + the Dataplane Validation bound (55 min) = 111, plus 4
@@ -320,10 +320,10 @@ def awaitDnaVerdict() {
     env.DEPLOY_REFUSED_REASON = "DNA run ${params.DNA_RUN_ID} ended ${dna.result}"
     currentBuild.description = edgeRunDescription()
     if (dna.result != 'SUCCESS') { unstable("deploy refused: DNA run ${params.DNA_RUN_ID} ended ${dna.result} — a fleet never rolls on an unattested DNA"); return false }
-    int budget = sh(script: "bash '${env.WORKSPACE}/scripts/ci/edge-deploy-budget.sh' ${currentBuild.startTimeInMillis} 240 115", returnStatus: true)
-    env.DEPLOY_REFUSED_REASON = "DNA verdict too late for the 240-min budget"
+    int budget = sh(script: "bash '${env.WORKSPACE}/scripts/ci/edge-deploy-budget.sh' ${currentBuild.startTimeInMillis} 360 115", returnStatus: true)
+    env.DEPLOY_REFUSED_REASON = "DNA verdict too late for the 360-min budget"
     currentBuild.description = edgeRunDescription()
-    if (budget != 0) { unstable("deploy refused: DNA run ${params.DNA_RUN_ID} verdict came too late for this run's 240-min budget (edge-deploy-budget.sh exit ${budget})"); return false }
+    if (budget != 0) { unstable("deploy refused: DNA run ${params.DNA_RUN_ID} verdict came too late for this run's 360-min budget (edge-deploy-budget.sh exit ${budget})"); return false }
     env.DEPLOY_REFUSED = 'false'
     currentBuild.description = edgeRunDescription()
     return true
@@ -2772,6 +2772,7 @@ pipeline {
     }
 
     parameters {
+        string(name: 'ORCHESTRATOR_REVISION', defaultValue: '', description: 'Exact parent commit. Leave empty for standalone checkout.')
         booleanParam(
             name: 'FORCE_BUILD',
             defaultValue: false,
@@ -2838,7 +2839,8 @@ pipeline {
         // reads as ABORTED: edge #1463 spent 62 min building (commit-derived tags
         // rebuild doorway + storage), 56 min rolling alpha (SUCCESS), and was
         // killed at 120 three minutes into a validation stage bounded at 55.
-        timeout(time: 240, unit: 'MINUTES')
+        // DNA 240 + deploy and validation 115 + margin 5.
+        timeout(time: 360, unit: 'MINUTES')
         // abortPrevious: true — when a new orchestrator dispatch arrives while a
         // previous build of this pipeline is in-flight, abort the old one. Without
         // this, the previous orchestrator's downstream queues up behind the in-flight
@@ -2896,6 +2898,10 @@ pipeline {
                     script {
                         sh 'git config --global --add safe.directory "*"'
 
+                        String revision = params.ORCHESTRATOR_REVISION ?: ''
+                        if (revision && !(revision ==~ /[0-9a-f]{40}/)) {
+                            error('Invalid orchestrator revision')
+                        }
                         // Explicit checkout — bypasses the 10-min default per-attempt
                         // timeout in `checkout scm` that has been exhausting on this repo
                         // (#1179 died "git-remote-https signal 15" at ~10:15).
@@ -2906,7 +2912,7 @@ pipeline {
                         if (isGateOnly()) { checkout scm } else {
                         checkout([
                             $class: 'GitSCM',
-                            branches: [[name: "*/${env.BRANCH_NAME ?: 'dev'}"]],
+                            branches: [[name: revision ?: "*/${env.BRANCH_NAME ?: 'dev'}"]],
                             extensions: [
                                 [$class: 'CloneOption', shallow: true, noTags: true, depth: 200, timeout: 30, honorRefspec: true],
                                 [$class: 'CleanBeforeCheckout']
@@ -2917,6 +2923,12 @@ pipeline {
                                 refspec: "+refs/heads/${env.BRANCH_NAME ?: 'dev'}:refs/remotes/origin/${env.BRANCH_NAME ?: 'dev'}"
                             ]]
                         ])
+                        }
+                        if (revision) {
+                            String actual = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                            if (actual != revision) {
+                                error("Expected orchestrator revision ${revision}, checked out ${actual}")
+                            }
                         }
                         sh 'git clean -fdx'
                         sh 'git reset --hard HEAD'
