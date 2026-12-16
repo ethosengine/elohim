@@ -256,8 +256,11 @@ sometimes-on device should declare `sometimes-on`. No share means no standing
 relay. A pilot host may continue using its existing signed one-day terms.
 
 **Authorizing this service.** After agreement, the roster root can sign
-`epr peer live-host delegate collective:ethosengine/elohim SLOTS DAYS HOST_DID ...`.
-The signed set of readers is the issuer's current admitted roster. Verify
+`epr peer live-host delegate collective:ethosengine/elohim SLOTS DAYS HOST_DID ... [--readers DID ...]`.
+Only the issuer and named hosts read by default. Name additional readers
+after `--readers` when issuing terms. Each must also be on the admitted
+roster. Changing the set changes the commitment and requires fresh consent.
+Install the same signed terms on each participant before sharing focus. Verify
 the repository, readers, hosts, slot cap and deadline before installing the
 signed output with `epr peer live-host install FILE` on each participating
 device during a supervised restart. Each host must separately choose

@@ -4007,3 +4007,50 @@ fn standing_host_consent_is_specific_and_adjustable() {
     assert!(call(&host, &install).status.success());
     assert_eq!(slots(), 0, "new limits require consent again");
 }
+
+#[test]
+fn standing_readers_are_explicit_even_within_one_roster() {
+    let (keys, root, host, guest) = lane_rehearsal::trio();
+    let call = |d: &Device, args: &[&str]| {
+        d.command()
+            .current_dir(d.root())
+            .args(["peer", "live-host"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let host_id = host.key.did_key();
+    let guest_id = guest.key.did_key();
+    let issue = |extra: &[&str]| {
+        let mut args = vec![
+            "delegate",
+            "collective:ethosengine/elohim",
+            "3",
+            "2",
+            &host_id,
+        ];
+        args.extend_from_slice(extra);
+        call(&root, &args)
+    };
+    let path = keys.path().join("scope.json");
+    let install = ["install", path.to_str().unwrap()];
+    assert!(!issue(&["--readers"]).status.success());
+    assert!(!issue(&["--readers", "did:key:zUnadmitted"])
+        .status
+        .success());
+    let narrow = issue(&[]);
+    assert!(narrow.status.success());
+    std::fs::write(&path, narrow.stdout).unwrap();
+    assert!(!call(&guest, &install).status.success());
+    assert!(call(&host, &install).status.success());
+    assert!(call(&host, &["contribute", "1"]).status.success());
+    let extended = issue(&["--readers", &guest_id]);
+    assert!(extended.status.success());
+    std::fs::write(&path, extended.stdout).unwrap();
+    assert!(call(&guest, &install).status.success());
+    assert!(!call(&guest, &["contribute", "1"]).status.success());
+    assert!(call(&host, &install).status.success());
+    let status: serde_json::Value =
+        serde_json::from_slice(&call(&host, &["status"]).stdout).unwrap();
+    assert_eq!(status["offeredSlots"], 0);
+}

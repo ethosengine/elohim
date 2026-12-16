@@ -55,6 +55,16 @@ impl Machine {
         peers: Vec<NodeAddr>,
         hosts: &[ReaderHost],
     ) -> (PeerDaemon, Publisher) {
+        self.start_scoped(members, peers, hosts, members).await
+    }
+
+    async fn start_scoped(
+        &self,
+        members: &[&Self],
+        peers: Vec<NodeAddr>,
+        hosts: &[ReaderHost],
+        readers: &[&Self],
+    ) -> (PeerDaemon, Publisher) {
         let root = &members[0].device;
         let roster = SidecarRoster::open(self.checkout.dir.path(), HANDLE).unwrap();
         roster.append(genesis(root)).unwrap();
@@ -90,6 +100,11 @@ impl Machine {
             binding: Default::default(),
         };
         let (mut options, publisher) = Options::new(REPO.into());
+        if readers.len() != members.len() {
+            options.readers = Some(Arc::new(
+                readers.iter().map(|m| m.device.did.clone()).collect(),
+            ));
+        }
         options.serve = hosts.iter().any(|host| host.device == self.device.did);
         options.hosts = hosts.to_vec();
         if options.serve {
@@ -526,4 +541,78 @@ async fn surviving_relay_then_direct_then_restored() {
     sender.shutdown().await;
     second.shutdown().await;
     receiver.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_roster_device_outside_the_room_cannot_read_or_publish() {
+    let source = Machine::new("Source", 11);
+    let relay = Machine::new("Host", 22);
+    let reader = Machine::new("Reader", 33);
+    let excluded = Machine::new("Guest", 44);
+    let members = [&source, &relay, &reader, &excluded];
+    let room = &members[..3];
+    let hosts = [ReaderHost {
+        device: relay.device.did.clone(),
+        household: None,
+        device_kind: None,
+        room: station_room(&source.device.did, REPO).0,
+        reader: true,
+        reachable: true,
+        commitment: elohim_epr::cid::compute_raw_cid(b"explicit membership").to_string(),
+        expires_ms: u64::MAX,
+        max_senders: 1,
+    }];
+    // The excluded device knows the room and trusts the host. A local filter
+    // on that device would hide a disclosure by either sender.
+    let (receiver, _rx) = reader.start_scoped(&members, vec![], &hosts, room).await;
+    let (other, foreign) = excluded
+        .start(&members, vec![address(&receiver)], &hosts)
+        .await;
+    let routes = vec![address(&receiver), address(&other)];
+    let (host, _hp) = relay
+        .start_scoped(&members, routes.clone(), &hosts, room)
+        .await;
+    let (sender, publisher) = source
+        .start_scoped(
+            &members,
+            vec![address(&host), routes[0].clone(), routes[1].clone()],
+            &hosts,
+            room,
+        )
+        .await;
+    publish(&publisher);
+    reader.expect_focus(&source, true).await;
+    assert_eq!(status(&reader, &source)["counters"]["receivedViaRelay"], 1);
+    publish(&foreign);
+    publisher.update(Default::default());
+    reader.expect_focus(&source, false).await;
+    relay.suspended.store(true, Ordering::Relaxed);
+    publish(&publisher);
+    reader.expect_focus(&source, true).await;
+    assert_eq!(status(&reader, &source)["counters"]["receivedDirect"], 1);
+    // Wait for outstanding sends, including the excluded peer's attempts.
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if [&source, &relay, &excluded]
+                .iter()
+                .all(|m| status(m, &source)["inFlight"] == 0)
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    excluded.expect_focus(&source, false).await;
+    reader.expect_focus(&source, true).await;
+    assert_eq!(status(&excluded, &source)["counters"]["receivedDirect"], 0);
+    assert_eq!(
+        status(&excluded, &source)["counters"]["receivedViaRelay"],
+        0
+    );
+    sender.shutdown().await;
+    host.shutdown().await;
+    receiver.shutdown().await;
+    other.shutdown().await;
 }

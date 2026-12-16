@@ -152,30 +152,35 @@ pub(super) fn run(args: &[String]) -> PeerResult<ExitCode> {
     let path = d.peer_dir.join(FILE);
     match args {
         [verb, args @ ..] if verb == "issue" || verb == "delegate" => {
-            let (mut standing, hosts) = if verb == "delegate" {
-                let [collective, slots, days, hosts @ ..] = args else {
-                    return Err(invalid("delegate COLLECTIVE SLOTS DAYS HOST_DID ..."));
+            let (standing, hosts) = if verb == "delegate" {
+                let [collective, slots, days, participants @ ..] = args else {
+                    return Err(invalid("delegate COLLECTIVE SLOTS DAYS HOST_DID ... [--readers DID ...]"));
+                };
+                let (hosts, readers) = match participants.iter().position(|s| s == "--readers") {
+                    Some(i) if i + 1 == participants.len() => return Err(invalid("name at least one additional reader")),
+                    Some(i) => (&participants[..i], &participants[i + 1..]),
+                    None => (participants, &[][..]),
                 };
                 if hosts.is_empty() {
                     return Err(invalid("name at least one host"));
                 }
-                (
-                    Some(standing::Charter::new(collective, slots, days, now)?),
-                    hosts,
-                )
+                // Roster membership authenticates a device. Only an explicit
+                // selection admits it to this room, even on direct fallback.
+                let mut charter = standing::Charter::new(collective, slots, days, now)?;
+                charter.readers.insert(d.lineage.chain_root.clone());
+                let roster = d.admission()?;
+                for did in hosts.iter().chain(readers) {
+                    if !roster.admits_device(did) {
+                        return Err(invalid("reader outside admitted device roster"));
+                    }
+                    charter.readers.insert(did.clone());
+                }
+                (Some(charter), hosts)
             } else {
                 (None, args)
             };
             if d.key.did_key() != d.lineage.chain_root {
                 return Err(invalid("the roster root must sign hosting terms"));
-            }
-            if let Some(c) = &mut standing {
-                c.readers = d
-                    .admission()?
-                    .devices()
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect();
             }
             let terms = Terms {
                 chain: d.lineage.chain_root.clone(),
@@ -284,7 +289,7 @@ pub(super) fn run(args: &[String]) -> PeerResult<ExitCode> {
         }
         _ => {
             return Err(invalid(
-                "live-host issue [HOST_DID ...] | delegate COLLECTIVE SLOTS DAYS HOST_DID ... | install FILE | contribute SLOTS | status | evidence",
+                "live-host issue [HOST_DID ...] | delegate COLLECTIVE SLOTS DAYS HOST_DID ... [--readers DID ...] | install FILE | contribute SLOTS | status | evidence",
             ))
         }
     }

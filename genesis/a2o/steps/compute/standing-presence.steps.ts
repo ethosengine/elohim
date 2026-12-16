@@ -11,6 +11,7 @@ const placement = ['elohim', 'elohim-placement-core', '--lib'];
 const peer = ['elohim/eprfs', 'eprfs-peer', '--test', 'live_room'];
 const cli = ['elohim/eprfs', 'elohim-epr-cli', '--lib'];
 const proofs = new Map<string, string[]>([
+  ['reader_scope', [...peer, 'a_roster_device_outside_the_room_cannot_read_or_publish']],
   ['surviving_relay', [...peer, 'surviving_relay_then_direct_then_restored']],
   ['delivery_evidence', [...cli, 'service_evidence_only_counts_new_receipts']],
   [
@@ -94,6 +95,11 @@ function run(name: string) {
 }
 
 const cases = [
+  [
+    'reader_scope',
+    'a roster device outside the station room connects',
+    'it cannot send or receive focus through the relay or on the direct fallback path',
+  ],
   [
     'standing_consent',
     'a steward adjusts an offer and the issuer later raises its ceiling',

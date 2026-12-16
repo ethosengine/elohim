@@ -80,3 +80,5 @@ DELTA 2026-12-14 (BD2 review, local, still unwired). If the leaf ledger fails ag
 DELTA 2026-12-15 (S4 integration, still unwired). Brit computed tree e5636c92b726 on 696417935bd1 matching the Shem replay. Git prepared the two-parent merge on b09486d7c286 because Brit checkout merges only fast-forward. All 72 gate input audit tests passed before the habit update.
 
 DELTA 2026-12-16 (isolated pilot, still unwired). All 15 standing-presence scenarios and five peer tests passed including active withdrawal with a CID-verified local replica, the controlled day boundary passed, and three fixture keys agreed after the real 660-second drain. Two a2o-story blind reads found 1 correctness, 3 interpretability and 1 preference issue, then 0, 1 and 1, resolved before rehearsal. Live activation and collective acceptance remain open.
+
+DELTA 2026-12-16 (reader authorization, still unwired). Six live-room tests and two standing CLI tests passed. A roster peer outside the room saw no relayed or direct focus. Adding that peer as a reader invalidated the host's previous offer and gave the reader no hosting rights. Live rollout remains unverified.

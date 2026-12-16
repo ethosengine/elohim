@@ -39,7 +39,7 @@ fn three_devices_complete_real_drain() {
     rehearse(true);
 }
 
-fn trio() -> (TempDir, Device, Device, Device) {
+pub(super) fn trio() -> (TempDir, Device, Device, Device) {
     let (keys, a, b) = household();
     let c = Device::new(&keys, "thinkpad");
     let root = a.checkout.path();
