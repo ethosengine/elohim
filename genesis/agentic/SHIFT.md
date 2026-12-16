@@ -273,3 +273,40 @@ Run `just gate agentic-shift` for the launcher regression suite. It requires rea
 ark and namespace support and fails explicitly if either is unavailable. Process
 tests use deterministic adapter executables; readiness canaries exercise the
 authenticated real CLIs. Keep both forms of evidence distinct in sprint reports.
+
+## Ubuntu hosts with restricted user namespaces
+
+If the containment probe reports a refusal writing `/proc/self/uid_map`, check
+the kernel audit log for AppArmor denials. On Ubuntu hosts with the enforcing
+`unprivileged_userns` profile and both namespace and unconfined transition
+restrictions enabled, run these commands as the Shift operator from the
+checkout root. Installation requires local administrator authentication.
+The check needs a static C toolchain and the AppArmor utilities. Installation
+also uses the ACL tools and the system Python 3 interpreter.
+
+```sh
+genesis/agentic/shift-apparmor/provision check
+genesis/agentic/shift-apparmor/provision install
+genesis/agentic/shift-apparmor/provision verify
+just gate agentic-shift
+```
+
+The installer places a root-owned static entry point in
+`/usr/local/lib/elohim-shift` and grants the invoking account execute access.
+The entry point accepts one form, fixes the namespace flags and starts the
+installed Shift PID 1. A local AppArmor child profile grants namespace setup
+to that invocation of `/usr/bin/unshare`. The mandatory transition to Ubuntu's
+capability-denying profile precedes Python and workload execution.
+The account can submit arbitrary workloads inside this restricted environment.
+The launcher grants no authority to claim a lease or publish a change.
+
+Ordinary `unshare` must still fail the user mapping probe. The verifier also
+checks the namespace parent, UID and GID mapping, child profile and refusal
+of a nested user mapping. The full Shift gate exercises guardian death and
+lease delegation. Keep existing hosts on the original launch path when the
+helper is absent. A failed launch never retries with weaker isolation.
+
+After active shifts have stopped, run
+`genesis/agentic/shift-apparmor/provision remove` from the installing revision
+to remove the helper and unload its policy. The installer refuses to overwrite
+an existing installation. No sysctl change or reboot is required.

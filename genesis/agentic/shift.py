@@ -21,7 +21,8 @@ from shift_state import (Refused, alive, atomic, authority, check_clock, digest,
                          load, lock, native_context, read, revision, run, signal_handle,
                          timestamp, under, validate_mode)
 from shift_supervisor import (ReadinessProxy, contained, controller, guardian, lease,
-                              namespace_init, spawn_owned)
+                              spawn_owned)
+from shift_init import namespace_init
 
 
 def bounded(argv, root, timeout, log, text=None, *, env=None, check=None, delegation=None):

@@ -23,6 +23,37 @@ def iso(seconds):
     return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).isoformat()
 
 
+class ShiftContainment(unittest.TestCase):
+    def test_host_uses_fixed_launcher_and_keeps_workload_arguments_literal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            launcher = Path(tmp) / 'launch'
+            launcher.touch()
+            with patch.object(supervisor, 'SHIFT_LAUNCHER', launcher):
+                command = supervisor.contained(['tool', '--mount-proc', 'a b'])
+                self.assertEqual(command, ['setpriv', '--pdeathsig', 'KILL', str(launcher),
+                                           '--shift-init', 'tool', '--mount-proc', 'a b'])
+                # A present but unusable installation must fail, never retry without isolation.
+                with self.assertRaises(PermissionError):
+                    subprocess.run(command[3:], check=True)
+
+    def test_unprovisioned_host_keeps_namespace_flags_and_pid_one(self):
+        with patch.object(supervisor, 'SHIFT_LAUNCHER', Path('/dev/null/no-launcher')):
+            command = supervisor.contained(['true'])
+        self.assertEqual(command[:10], ['setpriv', '--pdeathsig', 'KILL', 'unshare', '--user',
+                                        '--map-root-user', '--pid', '--fork', '--kill-child=KILL',
+                                        '--mount-proc'])
+        self.assertEqual(command[-2:], ['_init', 'true'])
+
+    def test_installed_init_refuses_to_dispatch_outside_pid_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / 'ran'
+            proc = subprocess.run([sys.executable, '-I', '-S', str(Path(__file__).with_name('shift_init.py')),
+                                   'touch', str(marker)], text=True, capture_output=True)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn('requires PID 1', proc.stderr)
+            self.assertFalse(marker.exists())
+
+
 class ContractFixture(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='elohim-shift-test-')

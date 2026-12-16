@@ -67,7 +67,13 @@ def controller_status(handle):
     return fields[0]
 
 
+# Optional host provisioning. Never accept a launcher path from the workload.
+SHIFT_LAUNCHER = Path('/usr/local/lib/elohim-shift/launch')
+
+
 def contained(argv):
+    if SHIFT_LAUNCHER.exists():
+        return ['setpriv', '--pdeathsig', 'KILL', str(SHIFT_LAUNCHER), '--shift-init', *argv]
     return ['setpriv', '--pdeathsig', 'KILL', 'unshare', '--user', '--map-root-user',
             '--pid', '--fork', '--kill-child=KILL', '--mount-proc',
             sys.executable, str(Path(__file__).with_name('shift.py')), '_init', *argv]
@@ -80,20 +86,6 @@ def spawn_owned(argv, **kwargs):
         if ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0) != 0 or os.getppid() != parent:
             os._exit(125)
     return subprocess.Popen(argv, preexec_fn=bind_parent, **kwargs)
-
-
-def namespace_init(argv):
-    # PID 1 must explicitly handle TERM; otherwise Linux ignores its default disposition.
-    child = subprocess.Popen(argv, start_new_session=True)
-    def terminate(_sig, _frame):
-        try:
-            os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        raise SystemExit(128 + signal.SIGTERM)
-    signal.signal(signal.SIGTERM, terminate)
-    signal.signal(signal.SIGINT, terminate)
-    return child.wait()  # exiting PID 1 also kills/reaps double-forked descendants
 
 
 def descendant(pid, parent):

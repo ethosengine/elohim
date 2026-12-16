@@ -393,10 +393,9 @@ class ShiftLease(unittest.TestCase):
     def test_real_pid_namespace_delegates_to_live_host_lease_without_mutation(self):
         # The primitive must work here; an unavailable namespace is a failed
         # prerequisite, not a skipped acceptance check.
-        namespace = ['unshare', '--user', '--map-root-user', '--pid', '--fork', '--kill-child=KILL', '--mount-proc']
         code = ('import runpy; b=runpy.run_path(' + repr(str(BERTH)) + ',run_name="fixture")["Berth"](); '
                 'print(b.is_live(b.mooring(' + repr(self.session) + ')))')
-        invisible = subprocess.run(namespace + [sys.executable, '-c', code], env=dict(os.environ),
+        invisible = subprocess.run(supervisor.contained([sys.executable, '-c', code]), env=dict(os.environ),
                                    text=True, capture_output=True, timeout=10)
         self.assertEqual(invisible.returncode, 0, invisible.stderr)
         self.assertEqual(invisible.stdout.strip(), 'False')
@@ -406,7 +405,7 @@ class ShiftLease(unittest.TestCase):
             address, thread, errors = self.proxy_server()
             env = dict(os.environ, BERTH_SESSION=self.session,
                        ELOHIM_SHIFT_BERTH_ADDRESS=address, ELOHIM_SHIFT_BERTH_TOKEN='fixture-token')
-            result = subprocess.run(namespace + [sys.executable, str(BERTH), *command], env=env,
+            result = subprocess.run(supervisor.contained([sys.executable, str(BERTH), *command]), env=env,
                                     text=True, capture_output=True, timeout=10)
             thread.join(timeout=10)
             self.assertFalse(thread.is_alive())
@@ -419,15 +418,13 @@ class ShiftLease(unittest.TestCase):
     def test_real_pid_namespace_nested_mesh_and_cargo_requests_keep_both_host_leases(self):
         self.berth.claim('cargo', self.session)
         before = self.files()
-        namespace = ['setpriv', '--pdeathsig', 'KILL', 'unshare', '--user', '--map-root-user',
-                     '--pid', '--fork', '--kill-child=KILL', '--mount-proc']
         for command in [('owner-check', 'mesh', '--action', 'build'), ('claim', 'cargo'),
                         ('release', 'cargo'), ('claim', 'mesh', '--class', 'verify', '--ttl', '1800'),
                         ('release', 'mesh')]:
             address, thread, errors = self.proxy_server(held=['cargo', 'mesh'])
             env = dict(os.environ, BERTH_SESSION=self.session,
                        ELOHIM_SHIFT_BERTH_ADDRESS=address, ELOHIM_SHIFT_BERTH_TOKEN='fixture-token')
-            result = subprocess.run(namespace + [sys.executable, str(BERTH), *command], env=env,
+            result = subprocess.run(supervisor.contained([sys.executable, str(BERTH), *command]), env=env,
                                     text=True, capture_output=True, timeout=10)
             thread.join(timeout=10)
             self.assertFalse(thread.is_alive())

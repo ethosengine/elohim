@@ -71,3 +71,5 @@ DELTA 2026-12-15 (status unchanged) — ThinkPad reproduced missing peer contact
 DELTA 2026-12-15 (RED preserved, isolated evidence) — Work-follow and Live-relays passed 47 Cucumber steps on isolated peers and three iroh tests covering direct, elected and budget-refused delivery. Focus expires independently of intent. Deployment and observations on the three real devices remain open.
 
 DELTA 2026-12-15 (RED preserved) — The sequence fixture recorded journal-lock-busy under concurrent gate I/O. Isolating its journal on temporary memory-backed storage where available preserved production budgets and passed 15 repeated sequences, 53 dialogue tests and eight budget tests. No harness coverage inferred.
+
+DELTA 2026-12-16 UTC (status unchanged) — ThinkPad Shift now has an opt-in Ubuntu containment launcher. The offline profile parse, static build, argument separation probe and 107 portable tests passed. Local authentication is still required. The unprovisioned agentic-shift run failed 27 tests with seven errors after uid_map refusal.

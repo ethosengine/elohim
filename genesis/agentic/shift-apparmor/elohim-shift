@@ -1,0 +1,27 @@
+abi <abi/5.0>,
+include <tunables/global>
+
+# Only the root-installed static launcher can enter the local setup profile.
+profile elohim-shift /usr/local/lib/elohim-shift/launch {
+    /usr/local/lib/elohim-shift/launch mr,
+    signal (receive),
+    ptrace (readby),
+    /usr/bin/unshare Cx -> setup,
+
+    profile setup {
+        include <abstractions/base>
+        /usr/bin/unshare mr,
+        userns,
+        capability setuid,
+        capability setgid,
+        capability sys_admin,
+        @{PROC}/@{pid}/{uid_map,gid_map,setgroups} rw,
+        @{PROC}/@{pid}/ns/{pid,user,mnt} r,
+        @{PROC}/sys/user/* r,
+        mount options=(rw,rprivate) -> /,
+        mount fstype=proc -> /proc/,
+        signal (send, receive),
+        # Require Ubuntu's capability-denying profile before Python sees any input.
+        /usr/bin/python3{,.[0-9]*} Px -> unprivileged_userns,
+    }
+}

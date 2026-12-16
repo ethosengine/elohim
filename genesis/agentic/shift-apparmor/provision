@@ -1,0 +1,104 @@
+#!/bin/bash
+# Provision only the invoking desktop user. Run without sudo.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+dest=/usr/local/lib/elohim-shift
+profile=/etc/apparmor.d/elohim-shift
+launcher=$dest/launch
+fail() { echo "shift-apparmor: $*" >&2; exit 1; }
+
+check() {
+    [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns) == 1 ]] ||
+        fail "Ubuntu's user namespace restriction must be enabled"
+    [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined) == 1 ]] ||
+        fail "Ubuntu's unconfined transition restriction must be enabled"
+    if /usr/bin/unshare -Ur true 2>/dev/null; then
+        fail 'ordinary unshare is already permitted'
+    fi
+}
+refuses_direct_command() {
+    local rc=0
+    "$1" /usr/bin/true 2>/dev/null || rc=$?
+    [[ $rc == 64 ]] || fail "expected refusal status 64, got $rc"
+}
+verify() {
+    check
+    [[ -x $launcher && ! -u $launcher && ! -g $launcher ]] ||
+        fail 'launcher missing or unexpected permissions'
+    [[ $(stat -c %u "$launcher") == 0 && -z $(getcap "$launcher") ]] || fail 'unexpected launcher owner or capabilities'
+    cmp "$here/elohim-shift" "$profile"
+    cmp "$here/../shift_init.py" "$dest/shift_init.py"
+    refuses_direct_command "$launcher"
+    "$launcher" --shift-init /usr/bin/python3 -I -S -c '
+import os, subprocess, sys
+if os.getppid() != 1 or os.getuid() != 0 or os.getgid() != 0:
+    sys.exit("missing Shift PID or identity mapping")
+if "unprivileged_userns" not in open("/proc/self/attr/apparmor/current").read():
+    sys.exit("workload inherited setup rights")
+if subprocess.run(["/usr/bin/unshare", "-Ur", "true"], capture_output=True).returncode == 0:
+    sys.exit("nested namespace mapping unexpectedly succeeded")
+print("Shift PID 1, identity mapping and restricted child verified")'
+    check
+}
+
+# Only the fixed file installation and kernel policy operations need root.
+if (( EUID == 0 )); then
+    uid=${PKEXEC_UID:-${SUDO_UID:-}}
+    [[ $uid =~ ^[1-9][0-9]*$ ]] || fail 'run as the intended desktop user'
+    case "${1:-}" in
+        _install)
+            [[ ! -e $dest && ! -L $dest && ! -e $profile && ! -L $profile ]] ||
+                fail 'existing installation or path conflict; inspect before replacing'
+            grep -Fxq 'unprivileged_userns (enforce)' /sys/kernel/security/apparmor/profiles ||
+                fail 'Ubuntu unprivileged_userns profile must be enforcing'
+            install -d -o root -g root -m 0755 "$dest"
+            trap 'rm -f "$launcher" "$dest/shift_init.py" "$profile"; rmdir "$dest"' ERR
+            install -o root -g root -m 0644 "$here/elohim-shift" "$profile"
+            install -o root -g root -m 0644 "$here/../shift_init.py" "$dest/shift_init.py"
+            install -o root -g root -m 0700 "$2" "$launcher"
+            # Refuse a substituted executable between preflight and desktop authentication.
+            [[ $(sha256sum "$launcher" | cut -d " " -f 1) == "$3" ]]
+            apparmor_parser -a -T "$profile"
+            trap - ERR
+            setfacl -m "u:$uid:rx" "$launcher"
+            ;;
+        _remove)
+            cmp "$here/elohim-shift" "$profile"
+            rm -f "$launcher"
+            apparmor_parser -R "$profile"
+            rm -f "$dest/shift_init.py" "$profile"
+            rmdir "$dest"
+            ;;
+        *) fail 'run provision as the intended desktop user without sudo' ;;
+    esac
+    exit 0
+fi
+
+admin() {
+    if [[ -t 0 ]] || sudo -n true 2>/dev/null; then
+        sudo -- "$here/provision" "$@"
+    else
+        pkexec --disable-internal-agent "$here/provision" "$@"
+    fi
+}
+case "${1:-}" in
+    verify) verify ;;
+    remove) admin _remove ;;
+    install|check)
+        check
+        for tool in apparmor_parser setfacl getcap cc; do
+            command -v "$tool" >/dev/null || fail "missing prerequisite: $tool"
+        done
+        apparmor_parser -Q -T "$here/elohim-shift"
+        tmp=$(mktemp -d)
+        trap 'rm -f "$tmp/launch"; rmdir "$tmp"' EXIT
+        cc -static -O2 -Wall -Wextra -Werror "$here/launch.c" -o "$tmp/launch"
+        refuses_direct_command "$tmp/launch"
+        if [[ $1 == install ]]; then
+            admin _install "$tmp/launch" "$(sha256sum "$tmp/launch" | cut -d " " -f 1)"
+            verify
+        fi
+        ;;
+    *) fail 'usage: provision check|install|verify|remove' ;;
+esac

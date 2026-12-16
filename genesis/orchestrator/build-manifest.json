@@ -100,6 +100,7 @@
         "inputs": {
           "sources": [
             "genesis/agentic/shift*.py",
+            "genesis/agentic/shift-apparmor/**",
             "genesis/agentic/shift-observer-paths.json",
             "genesis/agentic/seed-target.test.mjs",
             "genesis/agentic/bin/berth",
