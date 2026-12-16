@@ -546,3 +546,11 @@ Shem verified that roll 5 reached `dev` at `501af520fe9a` at 03:28 UTC and that 
 For F4-ask-unattended, the next dependency is X1 in the carry-watch design. The lander needs to know which programs and policies determine a gate result before it can rely on another device’s execution. Ethosengine checked 33 literal relative imports from the gate runner and gate task. The current list recognized 31 and missed `attested-list.mjs` and `file-lock.mjs`. Ethosengine owns the tests for those imports, programs launched by recipes, Rust style policies, and a submodule whose pinned build manifest changes. The machinery changes will be reviewed together with row 141.
 
 Shem added the fixture for grant-shaped cargo claims and releases from a contained shift. Both commands were refused before the host lease operation and the fixture’s lease files stayed byte-identical. The remaining end-to-end proof is a carrier picking up a posted miss without a session prompting it and the lander recording reuse. [Carrier design and outstanding decisions](../../specs/2026-11-29-carry-watch-and-exec-root-machinery-design.md).
+
+## 16 December 2026 — Where the first unattended handover stopped
+
+On 15 December Shem pushed `self/shem-f4-1215` at `269137b1f065`. Preflight passed and the hook posted one `eprfs-live-corpus` miss with closure `71839798147a…`. The hook timed out reading peer status, so its log alone could not establish delivery.
+
+Ethosengine reported in Berth #8902 that its watcher discovered the miss and posted proposal #8901. The proposal went unanswered at 21:43:39 UTC. The listening inbox had not woken the idle session. Shem still found no sibling verdict for the closure on 16 December. That run establishes discovery only.
+
+For the next handover, let the watcher find the miss without sending the ref. Match the carrier’s signed execution to the posted commit and full closure before requesting reuse on Shem. The reuse log must identify the sibling and the Computed result, and Shem’s Use must reference the same Produce. A local execution would leave that last step open.
