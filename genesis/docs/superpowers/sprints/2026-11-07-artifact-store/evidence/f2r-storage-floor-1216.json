@@ -1,0 +1,71 @@
+{
+  "source": "f664a1bfb4435d4ddd8203f6595632a5e868f1df",
+  "method": "bafyreihsvnlazoym4ppmudusrpmghocaelgy4c3b56o22xk3jgvt3sphzq",
+  "sysroot": "bafkr4ic3gyme6ajwr7ctshk4jbarcby7vss75fhviiugl477rv4weqbhxq",
+  "tools": {
+    "gcc": "e0c67be333232e799dd868f67e79b56e0a0d798ba112ccec06bec2b2fd093c99",
+    "cc1": "a876940040d47eb7ff294e6487fdd9a1c3ba5275c619d7095acfe9985c1eba65",
+    "collect2": "d4c9b189ce7d1e7b31ecedc67df4b4e63d89b1c11e551f5f438eef34cbbb8041",
+    "as": "31aa2e5f2e5e5ef56282d4ce10e2ba06c109503bfe68c7a414dd62297f3d968d",
+    "ld": "2cf526b76b93dfef395029c8f5b3b3fa13696540bb5832ee0ddcc6dd1f29fae3"
+  },
+  "flags": [
+    "--sysroot=$SYSROOT",
+    "-B$SYSROOT/usr/lib/gcc/x86_64-redhat-linux/14/",
+    "-B$SYSROOT/usr/lib64/",
+    "-march=x86-64-v2"
+  ],
+  "probes": {
+    "tool:link-driver": "bafkr4idnt3xz4hpnhw2q7ecysby5dpzy2raabxrrzryy52p6i37wjkaeba",
+    "tool:link-driver:target": "bafkr4iecgjqi6cz35jfpdnuh73axg5al4rslcws2kogcwcq2ytgitcqjbm",
+    "link:crt1.o": "bafkr4ibmd4ynpe5pn7cadsf2hnfat7t27zj4xeicfveo2smjdzmclkc7wi",
+    "link:Scrt1.o": "bafkr4if7jxd4edatuuzwnq24afcytntncjzylqet4r4twxxwmsot7nb7fy",
+    "link:crtbeginS.o": "bafkr4ihekwplzgjhh2fdryxuwbngl7eeo65vk3gngkjueuj6wnro3beczq",
+    "link:crtendS.o": "bafkr4ibpluh4lk4bpxluexqkiy2o33kqam7ciyzjzty2vcj5qqvpbzd2ry",
+    "link:libgcc.a": "bafkr4ib6iah44hawzamjxhipwljselacr3wqtwyzdsf5ptqgv4qsyvjj6a",
+    "link:libc_nonshared.a": "bafkr4igk2aqv2ybnnrm5unw4chdx7s7k4r4b4lslxbjje47xjoscj54kwq",
+    "link:libc.so>/lib64/ld-linux-x86-64.so.2": "bafkr4if3qtg2kyys7oedzwj73cbr3qamveml4tr3icxpqbuyqafnqdaxjy",
+    "link:libc.so>/lib64/libc.so.6": "bafkr4iejj6shndtliewiggqnds7qtdz34woahxtz3rlxgywnbs5l6xr3fm",
+    "link:libc.so>/usr/lib64/libc_nonshared.a": "bafkr4igk2aqv2ybnnrm5unw4chdx7s7k4r4b4lslxbjje47xjoscj54kwq",
+    "link:libgcc_s.so>/lib64/libgcc_s.so.1": "bafkr4ihkwb7cgviqcaloyz5goqv5o2bwnwdeys4ak4pq5pjbldtebvdvsu",
+    "link:libm.so>/lib64/libm.so.6": "bafkr4igahqtucdo2rric3tg65x5nukduoscvf5pbd3sd4ewx3ygt7sfkcy",
+    "link:libm.so>/lib64/libmvec.so.1": "bafkr4icd5ilr6u4gj2phue3k6hgclsqti2mestpmpupd4aknkh2xiobsh4"
+  },
+  "linkInputs": {
+    "-pie": [
+      "lib64/ld-linux-x86-64.so.2",
+      "lib64/libc.so.6",
+      "lib64/libgcc_s.so.1",
+      "lib64/libm.so.6",
+      "lib64/libmvec.so.1",
+      "usr/lib/gcc/x86_64-redhat-linux/14/crtbeginS.o",
+      "usr/lib/gcc/x86_64-redhat-linux/14/crtendS.o",
+      "usr/lib/gcc/x86_64-redhat-linux/14/libgcc.a",
+      "usr/lib/gcc/x86_64-redhat-linux/14/libgcc_s.so",
+      "usr/lib64/Scrt1.o",
+      "usr/lib64/crti.o",
+      "usr/lib64/crtn.o",
+      "usr/lib64/libc.so",
+      "usr/lib64/libc_nonshared.a",
+      "usr/lib64/libm.so"
+    ],
+    "-no-pie": [
+      "lib64/ld-linux-x86-64.so.2",
+      "lib64/libc.so.6",
+      "lib64/libgcc_s.so.1",
+      "lib64/libm.so.6",
+      "lib64/libmvec.so.1",
+      "usr/lib/gcc/x86_64-redhat-linux/14/crtbegin.o",
+      "usr/lib/gcc/x86_64-redhat-linux/14/crtend.o",
+      "usr/lib/gcc/x86_64-redhat-linux/14/libgcc.a",
+      "usr/lib/gcc/x86_64-redhat-linux/14/libgcc_s.so",
+      "usr/lib64/crt1.o",
+      "usr/lib64/crti.o",
+      "usr/lib64/crtn.o",
+      "usr/lib64/libc.so",
+      "usr/lib64/libc_nonshared.a",
+      "usr/lib64/libm.so"
+    ]
+  },
+  "scope": "C probes only, no Cargo build or admission"
+}
