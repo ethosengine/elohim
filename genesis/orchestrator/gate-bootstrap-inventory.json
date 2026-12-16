@@ -594,7 +594,7 @@
       "fixtureInputs": {
         "genesis/orchestrator/rust-style/test_source_distribution.py": {
           "mode": "100644",
-          "sha256": "7be55bab15dfad7fe93663536dbbf3e963f0cc30a615fb2ef5fe643ad7c74d4c"
+          "sha256": "3221e6a4b0b6c67608e0d40548eb0700705482d1d7a45178dd209e406166180d"
         },
         "genesis/orchestrator/rust-style/source-distribution.py": {
           "mode": "100644",
