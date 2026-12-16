@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { runTop } from './suite-env.mjs';
 import {
   blobAt, checkLockVersions, closureDigest, copyClosure, git, gitEnv, linksOutside,
-  declaredPinStores, packageClosure, treeEntries, writeBlobs,
+  moduleStore, packageClosure, treeEntries, updateNoneSubmodules, writeBlobs,
 } from './suite-inventory.mjs';
 import { checkTsAncestors, tsGates, tsPackages } from './gate-typescript.mjs';
 
@@ -75,9 +75,12 @@ export function treeViewInventory(root, commit) {
   }
   // The registry walks ordinary submodules. Read their manifests at the
   // gitlink, never from an installed (possibly dirty) submodule checkout.
-  const pins = declaredPinStores({ root, commit, env }).map(({ path, oid, store }) => {
+  // Even update=none pins need an object store for the bootstrap audit.
+  const none = updateNoneSubmodules({ root, commit, env });
+  const pins = entries.filter(row => row.mode === '160000').map(({ path, oid }) => {
+    const store = moduleStore(root, path, oid, env);
     if (!store) throw new Error('missing pinned submodule: ' + path);
-    const manifests = treeEntries(store, oid, env).filter(entry =>
+    const manifests = none.has(path) ? [] : treeEntries(store, oid, env).filter(entry =>
       entry.type === 'blob' && entry.mode !== '120000' && /(^|\/)build-manifest\.json$/.test(entry.path));
     return { path, oid, store, manifests };
   });
@@ -109,10 +112,8 @@ export function stageTree(root, dest, commit) {
   const blobs = entries.filter(row => row.type === 'blob');
   for (let at = 0; at < blobs.length; at += 512) writeBlobs(root, blobs.slice(at, at + 512), dest, env);
   if (linksOutside(dest).length) throw new Error('tree links outside view');
-  for (const row of entries.filter(entry => entry.mode === '160000')) {
-    mkdirSync(join(dest, row.path));
-  }
   for (const { path, store, manifests } of pins) {
+    mkdirSync(join(dest, path));
     borrowObjects(store, join(dest, '.git/modules', path), true);
     writeBlobs(store, manifests, join(dest, path), env);
   }

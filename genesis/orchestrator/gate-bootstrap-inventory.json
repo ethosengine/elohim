@@ -235,7 +235,7 @@
     },
     "genesis/orchestrator/gate-tree-view.mjs": {
       "mode": "100644",
-      "sha256": "a4b75406c603ec5019f0f69cbe1539b4c9735b5dc3e0c0827f7663773126ebb5",
+      "sha256": "795522bf7d89a9d9717bb6df4e923cbd4dd0c5d89a53fce3c7f25592eac6a151",
       "site": "fresh index and committed tree, device object stores and pinned packages for tree fixtures"
     },
     "genesis/orchestrator/gate-typescript.mjs": {
