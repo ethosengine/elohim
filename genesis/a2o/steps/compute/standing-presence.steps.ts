@@ -97,8 +97,8 @@ function run(name: string) {
 const cases = [
   [
     'reader_scope',
-    'a roster device outside the station room connects',
-    'it cannot send or receive focus through the relay or on the direct fallback path',
+    'a roster device connects without permission to join the station room',
+    'it cannot send or receive station signals through the relay or a direct connection',
   ],
   [
     'standing_consent',

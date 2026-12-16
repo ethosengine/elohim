@@ -1827,10 +1827,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-16 (reader authorization, still unwired). Six live-room tests and two standing CLI tests passed. A roster peer outside the room saw no relayed or direct focus. Adding that peer as a reader invalidated the host's previous offer and gave the reader no hosting rights. Live rollout remains unverified.
-    evidence-fingerprint: sha256:eae59e5313c83396
-    evidence-bytes: 26913
-    evidence-entries: 27
+      DELTA 2026-12-16 (reader story). The first isolated reader flagged two ambiguous terms. The revised scenario names permission and station signals. A fresh a2o-story review returned READY with zero findings. This is a text review only.
+    evidence-fingerprint: sha256:ac04eeb515d78169
+    evidence-bytes: 27149
+    evidence-entries: 28
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then

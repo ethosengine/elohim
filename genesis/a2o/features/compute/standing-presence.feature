@@ -14,7 +14,7 @@ Feature: A steward can share relay capacity without surrendering control
 
     Examples:
       | change                                                                                | outcome                                                                                 |
-      | a roster device outside the station room connects                                      | it cannot send or receive focus through the relay or on the direct fallback path          |
+      | a roster device connects without permission to join the station room                  | it cannot send or receive station signals through the relay or a direct connection      |
       | a steward adjusts an offer and the issuer later raises its ceiling                    | the new agreement offers zero slots until the steward consents again                    |
       | a station goes from idle to two senders and back to idle                              | the relay reserves two slots on demand and returns both on withdrawal                   |
       | two spaces each request two slots from a device offering three                        | the second request is refused and the first reservation survives                        |
