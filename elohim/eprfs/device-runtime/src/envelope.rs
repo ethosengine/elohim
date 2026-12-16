@@ -176,7 +176,7 @@ impl Envelope {
         let Some((pid, start)) = self.identity.owner_pid.zip(self.identity.owner_start_time) else {
             return false;
         };
-        same_boot && same_namespace && session::process_start_time(proc_root, pid) == Some(start)
+        same_boot && same_namespace && session::owner_running(proc_root, pid, start) == Some(true)
     }
     /// True only when the armed holder lock exists unchanged and nobody holds it.
     fn holder_released(&self) -> bool {
@@ -214,13 +214,13 @@ fn holder_watches(lock: &Path, pid: u32, start: u64) -> bool {
         && text.trim() == format!("{pid} {start}")
 }
 
-/// Only an absent PID directory or a different start time proves the owner gone. Missing or
-/// unreadable stat is unknown, never death.
+/// An absent PID, PID reuse or a fully exited process proves the owner gone.
+/// A missing or unreadable stat in a present PID directory stays unknown.
 fn owner_gone(proc_root: &Path, pid: u32, start: u64) -> bool {
     match fs::metadata(proc_root.join(pid.to_string())) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
         Err(_) => false,
-        Ok(_) => session::process_start_time(proc_root, pid).is_some_and(|s| s != start),
+        Ok(_) => session::owner_running(proc_root, pid, start) == Some(false),
     }
 }
 

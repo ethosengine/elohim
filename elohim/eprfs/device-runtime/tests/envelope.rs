@@ -141,6 +141,39 @@ fn owner_reopen_names_a_missing_model_once_and_refuses_a_different_one() {
     );
 }
 #[test]
+fn only_a_zombie_with_no_surviving_workers_proves_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("self/ns")).unwrap();
+    std::fs::write(root.join("self/ns/pid"), "namespace").unwrap();
+    std::fs::create_dir_all(root.join("sys/kernel/random")).unwrap();
+    std::fs::write(root.join("sys/kernel/random/boot_id"), "boot-one").unwrap();
+    std::fs::create_dir(root.join("7")).unwrap();
+    let mut record = binding(root, "codex-7-42");
+    for (state, threads, dead) in [
+        ("S", "1", false),
+        ("T", "1", false),
+        ("Z", "2", false),
+        ("Z", "?", false),
+        ("Z", "0", false),
+        ("Z", "1", true),
+    ] {
+        let mut fields = ["0"; 20];
+        fields[0] = state;
+        fields[17] = threads;
+        fields[19] = "42";
+        std::fs::write(
+            root.join("7/stat"),
+            format!("7 (a ) b) {}", fields.join(" ")),
+        )
+        .unwrap();
+        assert_eq!(record.owner_dead(root), dead, "{state} {threads}");
+        assert_eq!(record.owner_observably_alive(root), !dead);
+    }
+    record.owner_pid_namespace = Some("other-namespace".into());
+    assert!(!record.owner_dead(root));
+}
+#[test]
 fn liveness_uses_both_pid_and_start_and_unknown_is_not_dead() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("self/ns")).unwrap();

@@ -498,6 +498,38 @@ fn retire_refuses_a_wrong_generation_record_party_quote_and_a_live_owner() {
 }
 
 #[test]
+fn gc_seals_an_unreaped_owner_once_before_admitting_its_successor() {
+    let cli = Cli::new();
+    cli.ok(4101, &["session", "open", "--json"], &[]);
+    cli.successor_process();
+    let env = Cli::successor_env();
+    let gc = || cli.ok(4102, &["session", "gc", "--json"], &[]);
+    let mut fields = ["0"; 20];
+    fields[0] = "Z";
+    fields[19] = "77";
+    for threads in ["2", "1"] {
+        fields[17] = threads;
+        std::fs::write(
+            cli.proc(4101).join("stat"),
+            format!("4101 (claude) {}", fields.join(" ")),
+        )
+        .unwrap();
+        let result = gc();
+        let closed = result["closed"].as_array().unwrap();
+        if threads == "2" {
+            assert!(closed.is_empty());
+            assert!(!cli.epr(4201, &["session", "open"], &env).status.success());
+        } else {
+            assert_eq!(closed.len(), 1);
+            assert!(closed[0]["releaseReceipt"].is_string());
+            assert!(closed[0]["covenantSeal"].is_string());
+        }
+    }
+    assert!(gc()["closed"].as_array().unwrap().is_empty());
+    let resumed = cli.ok(4201, &["session", "open", "--json"], &env);
+    assert_eq!(resumed["generation"], 2);
+}
+#[test]
 fn retire_closes_without_a_berth_store_and_the_successor_is_generation_two_with_re_offer() {
     let cli = Cli::new();
     cli.ok(4101, &["session", "open", "--json"], &[]);
