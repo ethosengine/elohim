@@ -2540,10 +2540,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-13 (row 263, fence shadow). The regression reproduced a judge refusal for .agents/skills/deliver/SKILL.md. All 432 focused tests passed after the shadow began checking regular documents against the declared gate and step inputs, project directory, recipe and audited reads. With the 294 reads of eprfs-live-corpus the shadow excluded that file and kept genesis/docs/input.md, CLAUDE.md and the Rust style guide fenced. Missing coverage, link modes and judge imports still refuse. Admission and the closure key are unchanged.
-    evidence-fingerprint: sha256:653f9f69dd03cc35
-    evidence-bytes: 8560
-    evidence-entries: 18
+      DELTA 2026-12-16 (BR1-land). ThinkPad failed the Genesis inventory on Ubuntu resolute unzip 6.0-29ubuntu1 amd64. The installed binary matched the apt archive (deb SHA-256 1f6f2bdcde84641e89c9367a7a99d90e990efa3e487a8d625241c2f9c55db5f4). Four focused launcher tests passed, including separate keys for each reviewed build and rejection of unknown or missing digests.
+    evidence-fingerprint: sha256:fc9e19bc68d8f729
+    evidence-bytes: 8928
+    evidence-entries: 19
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;

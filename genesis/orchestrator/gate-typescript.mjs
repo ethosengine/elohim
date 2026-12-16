@@ -67,12 +67,22 @@ export function tsPackages(root, gate, lock) {
   return { closure, digest };
 }
 
-function verifyTools(gate, digest) {
+// A carried result is specific to the executable in the launcher's fixed PATH.
+export function tsViewDigest(gate, entries, digest, unzip) {
   if (digest !== gate.packages) throw new Error('unreviewed installed packages for ' + gate.project);
-  if (gate.dir === seed && sha(readFileSync('/usr/bin/unzip')) !==
-      'ee0db05faa19ad1927e30a5736e7290b3bd98354da5b7c4bb85b9710d8d80c84') {
-    throw new Error('unreviewed unzip');
+  if (gate.dir === seed) {
+    if (unzip !== 'ee0db05faa19ad1927e30a5736e7290b3bd98354da5b7c4bb85b9710d8d80c84' &&
+        // Ubuntu resolute amd64 unzip 6.0-29ubuntu1.
+        unzip !== '908a7d41dfe105c724737cb7f355f474186f51d645829af522265f01492a0cc7') {
+      throw new Error('unreviewed unzip');
+    }
+    return sha(JSON.stringify({ entries, digest, unzip }));
   }
+  return sha(JSON.stringify({ entries, digest }));
+}
+
+function verifyTools(gate, entries, digest) {
+  return tsViewDigest(gate, entries, digest, gate.dir === seed ? sha(readFileSync('/usr/bin/unzip')) : undefined);
 }
 
 export function tsInventory(root, commit, gate, env = gitEnv()) {
@@ -84,8 +94,7 @@ export function tsInventory(root, commit, gate, env = gitEnv()) {
     }
   }
   const { closure, digest } = tsPackages(root, gate, blobAt(root, commit, 'pnpm-lock.yaml', env));
-  verifyTools(gate, digest);
-  return { entries, closure, digest: sha(JSON.stringify({ entries, digest })) };
+  return { entries, closure, digest: verifyTools(gate, entries, digest) };
 }
 
 function run(root, gate, scratch, commit) {
@@ -103,10 +112,10 @@ function run(root, gate, scratch, commit) {
   if (gate.dir === seed && process.env.GATE_RUN_KIND !== 'carried') {
     invoke('pnpm', ['install', '--frozen-lockfile', '--ignore-scripts'], join(root, seed), process.env);
   }
-  let closure;
+  let closure, view;
   if (commit) {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error('invalid gate commit');
-    const view = tsInventory(root, commit, gate);
+    view = tsInventory(root, commit, gate);
     writeBlobs(root, view.entries, dest);
     closure = view.closure;
   } else {
@@ -117,7 +126,9 @@ function run(root, gate, scratch, commit) {
   copyClosure(closure, dest, { root, omitBin: true });
   if (linksOutside(dest).length) throw new Error('external package link');
   const staged = tsPackages(dest, gate, readFileSync(join(dest, 'pnpm-lock.yaml'), 'utf8'));
-  if (commit) verifyTools(gate, staged.digest);
+  if (commit && verifyTools(gate, view.entries, staged.digest) !== view.digest) {
+    throw new Error('TypeScript gate inputs changed during staging');
+  }
   const node = (dir, tool, ...args) => invoke(process.execPath, [join(dest, dir, 'node_modules', tool), ...args], join(dest, dir));
   const build = (dir, ...args) => node(dir, 'typescript/bin/tsc', ...args);
   build(epr);

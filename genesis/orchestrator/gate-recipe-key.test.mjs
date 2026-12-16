@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import { pyLauncher, pythonEntries, pythonMatcher } from './gate-python.mjs';
 import { shimBytes, treeViewInventory } from './gate-tree-view.mjs';
-import { checkTsAncestors, tsGates, tsLauncher, tsMatcher } from './gate-typescript.mjs';
+import { checkTsAncestors, tsGates, tsLauncher, tsMatcher, tsViewDigest } from './gate-typescript.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -2323,6 +2323,14 @@ test('F3b records the attestation fragment and computed cargo shell even without
     assert.ok(!inventory.paths.includes(other));
     assert.equal(inventory.digest, null);
   }
+});
+
+test('F3b Genesis keys each reviewed unzip independently and refuses unknown builds', () => {
+  const gate = tsGates.find(row => row.project === 'genesis');
+  const key = unzip => tsViewDigest(gate, [], gate.packages, unzip);
+  assert.notEqual(key('ee0db05faa19ad1927e30a5736e7290b3bd98354da5b7c4bb85b9710d8d80c84'),
+    key('908a7d41dfe105c724737cb7f355f474186f51d645829af522265f01492a0cc7'));
+  for (const unknown of [undefined, '0'.repeat(64)]) assert.throws(() => key(unknown), /unreviewed unzip/);
 });
 
 test('F3b TypeScript gate contracts require the full manifest-selected launch', { skip }, () => {

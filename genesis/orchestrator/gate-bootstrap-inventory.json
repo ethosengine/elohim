@@ -240,7 +240,7 @@
     },
     "genesis/orchestrator/gate-typescript.mjs": {
       "mode": "100644",
-      "sha256": "edd6bee8a88786a151d044ccb5bcca39e140a99dfea5d87533929571948bc6d7",
+      "sha256": "8fad63141b87e0205e94ee5cbdd898af623ae017f1dcf937acd5ed646ffb6981",
       "site": "isolated TypeScript and seeder compiler, validation and test dispatch"
     },
     "genesis/orchestrator/gate-python.mjs": {
