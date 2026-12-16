@@ -2688,10 +2688,10 @@ habits:
       - "ledger liveness (algedonic sensor, observation only): fold ci-harvest-cursor-lag@1 per job per its procedure in .claude/epr-meta/measures.yaml (Jenkins lastCompletedBuild minus .claude/data/ci-cursor.json); lens ci-harvest-cursor-lag-ceiling@1 reads red at 11 or more builds, where one harvest drops builds for good (`epr flow report --bound ci-harvest-cursor-lag-ceiling`)."
       - "a2o @concern:push-delivers-within-budget (genesis/a2o/features/dataplane/app-delivery-refuses-fast.feature — @act:i, four household stations: the not-ready window is answered in seconds; `just test mesh features/dataplane/app-delivery-refuses-fast.feature`)"
     evidence: >
-      DELTA 2026-12-07c (RED preserved; one delivered run, the fleet measured within the gate's scope). Orchestrator #2588 on `fd1bd83132` SUCCESS in 1,437 s, dispatching `elohim-edge/dev` #1975 (validate-only) SUCCESS: Dataplane Validation 9 passed, 0 failed, 129 skipped, 14 undefined; the quiesce gate closed A-QUIESCED within its stated scope (probe A only, B excluded per the 2026-08-07 plateau ruling; PASS is not fleet convergence). #2586 to #2591 SUCCESS, six in a row, the other five no-build runs. The ten-run series was not re-run for this delta, and the rollout-watch fix is still unexercised. No status flip.
-    evidence-fingerprint: sha256:4bcaa1085b5fe66a
-    evidence-bytes: 49747
-    evidence-entries: 47
+      DELTA 2026-12-16 (RED preserved). Edge #1990 refused the DNA #1567 verdict at minute 172 with 68 minutes left. The 360-minute fixture leaves 188, accepts minute 245 and refuses 246. The parent allows 750 minutes. DNA, Edge and the separate validation dispatch share the parent revision check. All 79 focused Node tests and the budget shell fixtures passed independent review. Live validation remains open.
+    evidence-fingerprint: sha256:d9166017c93b9023
+    evidence-bytes: 50154
+    evidence-entries: 48
     refs:
       - "genesis/data/timeline/backlog/edge-quiesce-gate-timeout-aborts.md (the budget arithmetic, one layer down then up)"
       - "genesis/data/timeline/backlog/ci-edge-a2o-steps-glob-redeploys-fleet.md (no-op fleet rolls)"
@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-15 (F3b-exec-root). All 13 native contracts passed execRootExpectation on 1605047fe, including the exact hc-dbtool ancestor config. Focused probe checks detected missing Python isolation and prevented execution on a refused PATH. Both orchestrator dispatches still refuse incomplete coverage.
-    evidence-fingerprint: sha256:d5399affc7c1873b
-    evidence-bytes: 122741
-    evidence-entries: 146
+      DELTA 2026-12-16 (F2 and F5). The same-method f664a1bfb storage comparison found 14 byte-affecting differences across GCC probes, start files and runtime libraries. In two clean a0bec2549 EPR records the first differing .text byte at 0xfcb6fb addresses the same 16 zero bytes at 0x43ee40 versus 0x43fa40. The cause of that layout change, identical cross-device inputs and reciprocal use remain open. See storage-inputs.json and f5.json beside the transport log.
+    evidence-fingerprint: sha256:b34e46b0f79cc232
+    evidence-bytes: 124162
+    evidence-entries: 150
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

@@ -319,3 +319,11 @@ DELTA 2026-12-15 (F2, K6/K7). On clean f664a1bfb the fetch refused all four sibl
 DELTA 2026-12-15 (F3b-exec-root). Thirteen native gate contracts passed focused binding and refusal checks. The Groovy gate stages ten pinned jars. Its baseline fixture passed, and the staged TypeScript loader ran all 20 runner tests. Missing and changed loader digests both exited 73. The remaining orchestrator dispatches still withhold full coverage.
 
 DELTA 2026-12-15 (F3b-exec-root). All 13 native contracts passed execRootExpectation on 1605047fe, including the exact hc-dbtool ancestor config. Focused probe checks detected missing Python isolation and prevented execution on a refused PATH. Both orchestrator dispatches still refuse incomplete coverage.
+
+DELTA 2026-12-16 (F3b, RED preserved). On f0a670a02b55 the revised reader found 201 named and 168 tree paths, including the package lock, tsx root, Brit helper and both runner-key programs. All 89 recipe and bootstrap tests passed. Independent review passed after isolating the drift controls. Neither suite has an execution digest.
+
+DELTA 2026-12-16 (F4). The configured grant had expired. The replacement verified for eprfs-live-corpus on self/* and the designated answerer was eligible. Verification refused the replacement after 04:53:36 UTC. No unattended receipt claimed.
+
+DELTA 2026-12-16 (F3 transport). Two private device remotes landed 9c926898 and f5101bab while the mirror was offline. Both readers recovered both settlements twice. The fixture refused each tip and the unchecked merge before mirroring checked 0f394fe9. Native head ownership remains open. Evidence in nextgen-1216 under genesis/a2o/reports/recovery/nextgen-1216/transport.log.
+
+DELTA 2026-12-16 (F2 and F5). The same-method f664a1bfb storage comparison found 14 byte-affecting differences across GCC probes, start files and runtime libraries. In two clean a0bec2549 EPR records the first differing .text byte at 0xfcb6fb addresses the same 16 zero bytes at 0x43ee40 versus 0x43fa40. The cause of that layout change, identical cross-device inputs and reciprocal use remain open. See storage-inputs.json and f5.json beside the transport log.

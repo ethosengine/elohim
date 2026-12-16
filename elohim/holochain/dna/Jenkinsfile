@@ -358,6 +358,7 @@ spec:
     }
 
     parameters {
+        string(name: 'ORCHESTRATOR_REVISION', defaultValue: '', description: 'Exact parent commit. Leave empty for standalone checkout.')
         booleanParam(
             name: 'FORCE_BUILD',
             defaultValue: false,
@@ -444,12 +445,16 @@ spec:
                     script {
                         sh 'git config --global --add safe.directory "*"'
 
+                        String revision = params.ORCHESTRATOR_REVISION ?: ''
+                        if (revision && !(revision ==~ /[0-9a-f]{40}/)) {
+                            error('Invalid orchestrator revision')
+                        }
                         // Explicit checkout — bypasses the 10-min default per-attempt
                         // timeout in `checkout scm` (#1180 died "git-remote-https signal 15"
                         // at ~10:13). honorRefspec keeps fetch to the single target branch.
                         checkout([
                             $class: 'GitSCM',
-                            branches: [[name: "*/${env.BRANCH_NAME ?: 'dev'}"]],
+                            branches: [[name: revision ?: "*/${env.BRANCH_NAME ?: 'dev'}"]],
                             extensions: [
                                 [$class: 'CloneOption', shallow: true, noTags: true, depth: 200, timeout: 30, honorRefspec: true],
                                 [$class: 'CleanBeforeCheckout']
@@ -460,6 +465,12 @@ spec:
                                 refspec: "+refs/heads/${env.BRANCH_NAME ?: 'dev'}:refs/remotes/origin/${env.BRANCH_NAME ?: 'dev'}"
                             ]]
                         ])
+                        if (revision) {
+                            String actual = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                            if (actual != revision) {
+                                error("Expected orchestrator revision ${revision}, checked out ${actual}")
+                            }
+                        }
                         sh 'git clean -fdx'
                         sh 'git reset --hard HEAD'
 

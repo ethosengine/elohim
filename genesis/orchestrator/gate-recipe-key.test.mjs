@@ -810,7 +810,7 @@ test('F3b follows tool probes and package roots without executing candidate comm
     [dir + '/suite-run.mjs']: '// runner', [dir + '/suite-skips.mjs']: '// reporter',
     [list]: JSON.stringify({ groups: [], tools: [['./bin/bash', '../probe.sh'], ['bash', '-c', 'untracked.sh'],
       ['python3', '../../../escape.py'], ['node', false]], modules: { sdk: ['package'], '../foreign': [] } }),
-    [dir + '/bin/bash']: 'exit 99', 'genesis/probe.sh': 'exit 99', 'sdk/package.json': '{}',
+    [dir + '/bin/bash']: 'exit 99', 'genesis/probe.sh': 'exit 99', 'sdk/package.json': '{}', 'pnpm-lock.yaml': 'lockfileVersion: 9',
   } });
   const read = commit => recipeProgramInventoryAt(repo, commit, 'gate', { env, project, file });
   const inventory = read(base);
@@ -826,10 +826,15 @@ test('F3b follows tool probes and package roots without executing candidate comm
   assert.ok(inventory.unresolved.includes('named suite probe outside checkout'));
   assert.ok(inventory.unresolved.includes('named suite probe argv unreadable'));
   assert.ok(inventory.unresolved.includes('unsupported suite package directory: "../foreign"'));
-  for (const path of [dir + '/bin/bash', 'genesis/probe.sh', 'sdk/package.json']) {
+  assert.ok(inventory.unresolved.includes('named suite installed package closure remains unaudited'));
+  for (const path of [dir + '/bin/bash', 'genesis/probe.sh', 'sdk/package.json', 'pnpm-lock.yaml']) {
     assert.ok(inventory.paths.includes(path), path);
+    git(repo, ['switch', '-q', '--detach', base]);
     const head = commitFiles(repo, { [path]: 'changed' }, path);
-    assert.notDeepEqual(inventory.inputs, read(head).inputs);
+    const next = read(head);
+    assert.deepEqual(next.paths, inventory.paths);
+    assert.notDeepEqual(inventory.inputs, next.inputs);
+    assert.equal(next.digest, null);
   }
 });
 
@@ -1054,13 +1059,37 @@ test('F3b follows tree suite package dispatch, imports, tsx and shell operands o
     [dir + '/suite-run.mjs']: '// runner\n', [dir + '/unit.test.mjs']: fixtureImport('child.mjs'),
     [dir + '/child.mjs']: 'export default 1;\n', 'genesis/scripts/render.test.mjs': fixtureImport('render.ts'),
     'genesis/scripts/render.ts': fixtureImport('util.js'), 'genesis/scripts/util.ts': 'export default 1;\n',
-    'scripts/run.test.sh': 'true\n',
+    'scripts/run.test.sh': 'true\n', 'package.json': '{}', 'pnpm-lock.yaml': 'lockfileVersion: 9',
   } });
   const read = rev => recipeProgramInventoryAt(repo, rev, 'gate-tree', { env, file });
   const before = read(base);
   assert.deepEqual(before.paths, [manifest, list, dir + '/suite-run.mjs', dir + '/unit.test.mjs',
     dir + '/child.mjs', 'genesis/scripts/render.test.mjs', 'genesis/scripts/render.ts',
-    'genesis/scripts/util.ts', 'scripts/run.test.sh'].sort());
+    'genesis/scripts/util.ts', 'scripts/run.test.sh', 'package.json', 'pnpm-lock.yaml'].sort());
+  assert.ok(before.unresolved.includes('tree suite installed tsx closure remains unaudited'));
+  const runner = dir + '/scripts/runner-gate-keys.mjs';
+  const wrapper = 'scripts/ci/runner-gate-keys.sh';
+  const helper = dir + '/scripts/brit-helper.sh';
+  const tests = ['runner-gate-keys.test.mjs', 'brit-helper.test.mjs'];
+  const missing = read(commitFiles(repo, {
+    [list]: JSON.stringify({ groups: tests.map(test => group('node', test)) }),
+    ...Object.fromEntries(tests.map(test => [dir + '/' + test, '// dynamic dispatch'])),
+  }, 'missing shell children'));
+  const children = [runner, wrapper, helper];
+  for (const path of children) assert.ok(missing.unresolved.includes('unreadable or non-regular program ' + path));
+  assert.equal(missing.digest, null);
+  assert.ok(!missing.paths.includes('pnpm-lock.yaml'));
+  const complete = read(commitFiles(repo, Object.fromEntries(children.map(path => [path, ''])), 'add children'));
+  assert.equal(complete.unavailable, null);
+  assert.equal(complete.digest, null);
+  assert.deepEqual(read(commitFiles(repo, { 'guide.md': 'docs' }, 'unrelated')).inputs, complete.inputs);
+  let previous = complete;
+  for (const path of children) {
+    const next = read(commitFiles(repo, { [path]: 'changed' }, path));
+    assert.notDeepEqual(next.inputs, previous.inputs);
+    assert.equal(next.digest, null);
+    previous = next;
+  }
   assert.equal(before.digest, null);
   assert.equal(before.unavailable, null);
   const nested = read(commitFiles(repo, {

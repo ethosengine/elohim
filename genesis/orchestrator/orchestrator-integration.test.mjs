@@ -392,9 +392,31 @@ describe('DNA → edge barrier pair', () => {
     assert.equal(refuses({ result: 'SUCCESS' }), false);
   });
 
+  test('DNA and Edge pin the parent revision and refuse checkout drift before building', () => {
+    const param = fn(orchestrator, 'orchestratorRevisionParam');
+    assert.ok(param.includes("if (!((env.GIT_COMMIT_FULL ?: '') ==~ /[0-9a-f]{40}/))"));
+    assert.ok(param.includes("error('Missing or invalid orchestrator revision')"));
+    assert.ok(param.includes("return stringParam(name: 'ORCHESTRATOR_REVISION', value: env.GIT_COMMIT_FULL)"));
+    assert.match(fn(orchestrator, 'triggerPipeline'),
+      /if \(name in \['elohim-holochain', 'elohim-edge'\]\) \{\s*buildParams.add\(orchestratorRevisionParam\(\)\)/);
+    assert.match(fn(orchestrator, 'dispatchValidationSibling'), /parameters: \[\s*orchestratorRevisionParam\(\),/);
+    for (const pipeline of [dna, edge]) {
+      assert.match(pipeline, /string\(name: 'ORCHESTRATOR_REVISION', defaultValue: ''/);
+      assert.match(pipeline, /String revision = params\.ORCHESTRATOR_REVISION \?: ''\s*if \(revision && !\(revision ==~ \/\[0-9a-f\]\{40\}\//);
+      assert.match(pipeline, /branches: \[\[name: revision \?: "\*\/\$\{env.BRANCH_NAME \?: 'dev'\}"\]\][\s\S]*?if \(revision\) \{\s*String actual = sh\(script: 'git rev-parse HEAD', returnStdout: true\).trim\(\)\s*if \(actual != revision\) \{\s*error\([^\n]+\n\s*\}\s*\}\s*sh 'git clean -fdx'/);
+    }
+  });
+
+  test('the critical path reserves a full DNA wait, roll, validation and margin', () => {
+    assert.ok(dna.includes("timeout(time: 240, unit: 'MINUTES')"));
+    const edgeMinutes = 240 + 115 + 5;
+    assert.ok(edge.includes(`timeout(time: ${edgeMinutes}, unit: 'MINUTES')`));
+    assert.ok(orchestrator.includes(`timeout(time: ${90 + edgeMinutes + 180 + 90 + 30}, unit: 'MINUTES')`));
+  });
+
   test('I3: the deploy starts only with budget left; M2: validation skips after a refusal', () => {
     assert.match(fn(edge, 'awaitDnaVerdict'),
-      /edge-deploy-budget\.sh' \$\{currentBuild\.startTimeInMillis\} 240 115", returnStatus: true\)/);
+      /edge-deploy-budget\.sh' \$\{currentBuild\.startTimeInMillis\} 360 115", returnStatus: true\)/);
     assert.match(fn(edge, 'awaitDnaVerdict'), /if \(env\.DNA_VERDICT\) \{ return env\.DEPLOY_REFUSED != 'true' \}/);
     assert.match(stage(edge, 'Dataplane Validation'), /expression \{ env\.DEPLOY_REFUSED != 'true' \}/);
     for (const name of ['Deploy Edge Node - Staging', 'Deploy Edge Node - Prod']) {
