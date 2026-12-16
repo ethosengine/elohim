@@ -52,7 +52,7 @@ test-baseline-recovery:
 # berth holds pre-push's dev-integration lease and every device's notes; its suite ran under no gate
 # until a pool-policy class (3899eb7f9) left one of its tests red unnoticed.
 test-berth:
-    cd ../.. && python3 -m unittest genesis/agentic/berth_test.py
+    node gate-python.mjs berth
 
 # The suite's named half, in a view of its declared reads with a constructed environment.
 # It builds nothing: no named test runs epr.
@@ -78,8 +78,4 @@ ci-pipeline-list:
 
 # Harvester regressions, including attestation and hook deadline coverage.
 test-harvest:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    for suite in ../../.claude/scripts/_lib/__tests__/ci_harvest_*_test.py; do
-      python3 "$suite"
-    done
+    node gate-python.mjs harvest

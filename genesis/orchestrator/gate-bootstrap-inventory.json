@@ -238,9 +238,14 @@
       "sha256": "edd6bee8a88786a151d044ccb5bcca39e140a99dfea5d87533929571948bc6d7",
       "site": "isolated TypeScript and seeder compiler, validation and test dispatch"
     },
+    "genesis/orchestrator/gate-python.mjs": {
+      "mode": "100644",
+      "sha256": "ab3d26f004e749668c1f599031e0d00f7b3658cbece6fbed67f4aafd191594a3",
+      "site": "isolated tree Python fixture and committed suite selection"
+    },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "f4480177c54e2ccd4db97f4c405cdb80f88dea65901ba6e01f16b401ccac0e89",
+      "sha256": "eacecee4679e9b989c6f4843c79720bb14b174889b2ed126fb5c063cded2b7c9",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -250,7 +255,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "63b9f629ee4f73b300ccf4e1f0dbb33497c1154df05c25a780fc5f4e512d69ea",
+      "sha256": "37004c2731e7249bc74bf0ab293e04e40044c4bfa422b5d77f5d16050763ccc3",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {

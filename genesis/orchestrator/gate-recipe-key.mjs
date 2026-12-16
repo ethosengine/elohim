@@ -98,9 +98,10 @@ import { globCovers, readCovers } from './gate-input-audit.mjs';
 import { literalImportClosure } from './gate-fence-scope.mjs';
 import { auditedPrograms, bootstrapInventoryAt, cargoStepContracts, recipeContracts } from './gate-bootstrap-inventory.mjs';
 import { catBlobs } from './fleet-roll-guard.mjs';
+import { pyLauncher, pythonEntries } from './gate-python.mjs';
 import { tsGates, tsInventory, tsLauncher } from './gate-typescript.mjs';
 import { declarationProblems, reviewedProbes } from './suite-env.mjs';
-import { checkCarriedPackages, gitEnv, moduleStore, suiteInventory, treeLoaderDigest, verifyViewPackages } from './suite-inventory.mjs';
+import { checkCarriedPackages, gitEnv, moduleStore, suiteInventory, treeEntries, treeLoaderDigest, verifyViewPackages } from './suite-inventory.mjs';
 
 /** `GATE_RECIPE_KEY=shadow|off`, default shadow. There is deliberately no `on` yet. */
 export function recipeKeyMode(env = process.env) {
@@ -864,6 +865,12 @@ function memberPrograms(dump, reached, file, source) {
         paths.add('gate-groovy.mjs');
         continue;
       }
+      if (plainShell && ['test-berth', 'test-harvest'].includes(name) &&
+          text === 'node gate-python.mjs ' + name.slice(5) && !dump.unexports?.length) {
+        paths.add('gate-python.mjs');
+        bindings.add(pyLauncher + '#' + name.slice(5));
+        continue;
+      }
       if (name === 'test-berth' && plainShell && text === 'cd ../.. && python3 -m unittest genesis/agentic/berth_test.py') {
         bindings.add(BERTH_TEST);
       }
@@ -1369,6 +1376,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   let unavailable = null;
   const reviewed = new Map();
   let suiteView;
+  const pythonViews = new Map();
   const contractCwds = new Set();
   const refusedEnv = new Set();
   const missing = why => { unavailable ||= why; unresolved.add(why); };
@@ -1519,6 +1527,16 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       }
     };
     const contracts = [];
+    const python = closure.programs.bindings.filter(value => value.startsWith(pyLauncher + '#'));
+    if (python.length) {
+      walk(pyLauncher);
+      const entries = treeEntries(root, commit, immutableEnv, run);
+      for (const entry of python) {
+        const side = entry.split('#')[1];
+        for (const row of pythonEntries(side, entries)) pythonViews.set(row.path, row);
+      }
+      if (recipe !== 'gate-tree') unresolved.add('Python fixture outside gate-tree');
+    }
     if (closure.programs.bindings.includes(tsLauncher)) {
       const binding = tsGates.find(row => row.file === file && row.recipe === recipe);
       if (!binding) throw new Error('unexpected TypeScript gate dispatch');
@@ -1650,14 +1668,29 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
               unresolved.add('unsupported relative import: ' + from + ' ' + specifier);
               return null;
             }
-            // Under tsx, a .js specifier in TypeScript can load the .ts source.
-            // Retain every committed alternative and leave resolution open.
+            // A staged tsx loader resolves a .js request to the single source.
+            // Hold all competing filenames to the commit on BOTH disk checks.
             if (closure.programs.bindings.includes(TREE_PACKAGE) && /\.tsx?$/.test(from) && target.endsWith('.js')) {
-              unresolved.add('tsx import resolution: ' + from + ' ' + specifier);
-              const candidates = [target, target.slice(0, -3) + '.ts', target.slice(0, -3) + '.tsx'];
-              const list = read(root, ['ls-tree', '-z', '--full-tree', commit, '--', ...candidates], run);
-              if (!list) return target;
-              for (const row of list.split('\0').filter(Boolean)) paths.add(row.slice(row.indexOf('\t') + 1));
+              const dir = dirname(target);
+              const listing = read(root, ['ls-tree', '-z', commit + ':' + dir], run);
+              const entries = (listing || '').split('\0').filter(Boolean).map(row => ({
+                name: row.slice(row.indexOf('\t') + 1), regular: /^100(?:644|755) blob /.test(row),
+              }));
+              const found = [];
+              for (const suffix of ['.js', '.jsx', '.ts', '.tsx']) {
+                const names = entries.map(entry => entry.name).filter(name => name.endsWith(suffix)).sort();
+                if (!lookupInventory.listings.some(row => row.path === dir && row.suffix === suffix)) {
+                  lookupInventory.listings.push({ path: dir, suffix, names, lookup: 'tsx import candidates' });
+                }
+                const match = entries.find(entry => entry.name === posix.basename(target, '.js') + suffix);
+                if (match) {
+                  found.push(match);
+                  paths.add(posix.join(dir, match.name));
+                }
+              }
+              if (!dispatch || found.length !== 1 || !found[0].regular || !/\.ts$/.test(found[0].name)) {
+                unresolved.add('tsx import resolution: ' + from + ' ' + specifier);
+              }
               return null;
             }
             if (posix.extname(target)) return target;
@@ -1719,6 +1752,12 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       paths.add(path);
       inputs.set(path, [path, '160000', pin.oid]);
     }
+  }
+  // Isolated Python fixture bytes enter the digest without conferring
+  // review on another launcher that reads the same path in the checkout.
+  for (const { path, mode, oid } of pythonViews.values()) {
+    paths.add(path);
+    inputs.set(path, [path, mode, oid]);
   }
   const rows = [...inputs.values()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   for (const group of Object.values(lookupInventory)) group.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);

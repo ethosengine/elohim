@@ -8,6 +8,7 @@
  *   node --test genesis/orchestrator/gate-recipe-key.test.mjs
  */
 import { test } from 'node:test';
+import { pyLauncher, pythonEntries, pythonMatcher } from './gate-python.mjs';
 import { checkTsAncestors, tsGates, tsLauncher, tsMatcher } from './gate-typescript.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -983,10 +984,13 @@ test('F3b follows hook and worker shell launches even when their reads disappear
 test('F3b tracks tree Python dispatch at the requested commit without admitting it', { skip }, t => {
   const dir = 'genesis/orchestrator';
   const file = dir + '/justfile';
-  const source = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
-  const body = name => source.split(name + ':\n')[1].split('\n\n')[0].trimEnd();
-  const berth = body('test-berth');
-  const harvest = body('test-harvest');
+  // Historic, ambient launches must continue to report their partial inputs.
+  const berth = '    cd ../.. && python3 -m unittest genesis/agentic/berth_test.py';
+  const harvest = `    #!/usr/bin/env bash
+    set -euo pipefail
+    for suite in ../../.claude/scripts/_lib/__tests__/ci_harvest_*_test.py; do
+      python3 "$suite"
+    done`;
   const fixture = 'gate-tree: test-berth test-harvest\n\ntest-berth:\n' + berth + '\n\ntest-harvest:\n' + harvest + '\n';
   const lib = '.claude/scripts/_lib/';
   const suite = lib + '__tests__/ci_harvest_one_test.py';
@@ -1099,6 +1103,16 @@ test('F3b follows tree suite package dispatch, imports, tsx and shell operands o
     'scripts/run.test.sh': 'bash inner.sh\n',
     [dir + '/inner.sh']: 'true', [dir + '/inner.mjs']: '// child',
   }, 'suite-relative child programs'));
+  const alias = read(commitFiles(repo, {
+    'genesis/scripts/check.test.ts': "import './worker.js';",
+    'genesis/scripts/worker.ts': 'export {}',
+    'genesis/scripts/worker.js': 'export {}',
+  }, 'tsx alternatives'));
+  assert.ok(alias.unresolved.some(row => row.startsWith('tsx import resolution:')));
+  for (const suffix of ['.ts', '.js', '.tsx', '.jsx']) {
+    const row = alias.lookupInventory.listings.find(entry => entry.path === 'genesis/scripts' && entry.suffix === suffix);
+    assert.equal(row.names.includes('worker' + suffix), ['.ts', '.js'].includes(suffix));
+  }
   assert.ok(nested.paths.includes(dir + '/inner.sh'));
   assert.ok(nested.paths.includes(dir + '/inner.mjs'));
   assert.equal(nested.digest, null);
@@ -2345,4 +2359,39 @@ test('F3b private TypeScript view rejects ancestor lookup shadows including dang
   checkTsAncestors(dir);
   symlinkSync('no-such-store', join(top, 'node_modules'));
   assert.throws(() => checkTsAncestors(dir), /ancestor node_modules/);
+});
+
+test('F3b Python fixture selection refuses empty, linked and unsupported harvest suites', () => {
+  const rows = [...pythonMatcher('harvest').files].map(path => ({ path, mode: '100644' }));
+  assert.throws(() => pythonEntries('harvest', rows), /empty harvest/);
+  const file = '.claude/scripts/_lib/__tests__/ci_harvest_new_test.py';
+  const suite = { path: file, mode: '100644' };
+  assert.deepEqual(pythonEntries('harvest', [...rows, suite, { path: 'extra.py' }]), [...rows, suite]);
+  assert.throws(() => pythonEntries('harvest', [...rows, { ...suite, mode: '120000' }]), /non-regular/);
+  assert.throws(() => pythonEntries('harvest', [...rows, { ...suite, path: file.replace('new', 'new test') }]), /unsupported/);
+  assert.throws(() => pythonEntries('berth', rows), /missing/);
+  assert.ok(pythonMatcher('berth').has('genesis/orchestrator/device-epr.mjs'));
+  assert.ok(!pythonMatcher('berth').has(file));
+});
+
+test('F3b Python gate bindings require the reviewed side and argv', { skip }, () => {
+  const file = 'genesis/orchestrator/justfile';
+  const source = readFileSync(join(import.meta.dirname, 'justfile'), 'utf8');
+  for (const side of ['berth', 'harvest']) {
+    const bindings = text => digest(text, 'test-' + side, { file }).programs.bindings;
+    const line = 'node gate-python.mjs ' + side;
+    assert.deepEqual(bindings(source), [pyLauncher + '#' + side]);
+    assert.deepEqual(bindings(source.replace(line, line + ' extra')), []);
+    assert.deepEqual(bindings(source.replace(line, 'echo ' + line)), []);
+  }
+});
+
+test('F3b refuses carried Python dispatch without a fully specified revision', () => {
+  for (const ref of ['', 'HEAD']) {
+    const child = spawnSync(process.execPath, [join(import.meta.dirname, 'gate-python.mjs'), 'berth'], {
+      encoding: 'utf8', env: { PATH, GATE_PYTHON_CARRIED: '1', GATE_PYTHON_COMMIT: ref },
+    });
+    assert.notEqual(child.status, 0);
+    assert.match(child.stderr, /(?:missing|invalid) Python gate commit/);
+  }
 });
