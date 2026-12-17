@@ -210,6 +210,7 @@ fn sysroot_put_then_output_fetch(with_requires: bool) {
                 fetched_from: vec![holder],
                 chunks_fetched: 1,
                 chunks_resumed: 0,
+                use_record: None,
                 bytes_fetched: bytes.len() as u64,
                 wasted: 0,
                 seconds: 0.01,

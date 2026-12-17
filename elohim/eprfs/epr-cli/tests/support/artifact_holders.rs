@@ -255,6 +255,7 @@ fn fetch_plurality_queues_only_chosen_holders_and_records_divergence_once() {
                     fetched_from: vec![request.holders[0].device.clone()],
                     chunks_fetched: 1,
                     chunks_resumed: 0,
+                    use_record: None,
                     bytes_fetched: 8,
                     wasted: 0,
                     seconds: 0.01,

@@ -2,9 +2,6 @@
   "toolchain": "1.100.0",
   "sysroot": "bafkr4ic3gyme6ajwr7ctshk4jbarcby7vss75fhviiugl477rv4weqbhxq",
   "tools": {
-    "gcc": "e0c67be333232e799dd868f67e79b56e0a0d798ba112ccec06bec2b2fd093c99",
-    "cc1": "a876940040d47eb7ff294e6487fdd9a1c3ba5275c619d7095acfe9985c1eba65",
-    "collect2": "d4c9b189ce7d1e7b31ecedc67df4b4e63d89b1c11e551f5f438eef34cbbb8041",
     "as": "31aa2e5f2e5e5ef56282d4ce10e2ba06c109503bfe68c7a414dd62297f3d968d",
     "ld": "2cf526b76b93dfef395029c8f5b3b3fa13696540bb5832ee0ddcc6dd1f29fae3"
   },
@@ -35,5 +32,14 @@
     "usr/lib64/libpthread.a",
     "usr/lib64/librt.a",
     "usr/lib64/libutil.a"
+  ],
+  "compilerProfiles": [
+    {
+      "gcc": "bafkr4ieib3bonvykukv5ysi7nkevjex3qcoyvvjm6waiqinzlwxnx75zam",
+      "cc1": "bafkr4igddyckfe4r6x3dxm5yilq77wrg7zwoeegxyd6q3wxpr2jmjbvfym",
+      "collect2": "bafkr4ighcljhizfq4af2ftuxk556owc5q5ff5l3xhxp2o7sn7olmrv2ecy",
+      "link-driver": "bafkr4idnt3xz4hpnhw2q7ecysby5dpzy2raabxrrzryy52p6i37wjkaeba",
+      "link-driver:target": "bafkr4iecgjqi6cz35jfpdnuh73axg5al4rslcws2kogcwcq2ytgitcqjbm"
+    }
   ]
 }

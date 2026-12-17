@@ -55,8 +55,8 @@ use crate::endpoint::bind_on;
 use crate::error::PeerError;
 use crate::fetch::{
     admitted_holders, ensure_queue_dir, fetch_authorized_until, fetch_cancel_path, fetch_done_path,
-    fetch_queue_dir, install_fetched, queue_dir_is_private, read_queue_file, write_queue_file,
-    FetchDone, FetchFor, FetchGap, FetchRequest, InstallScope,
+    fetch_queue_dir, queue_dir_is_private, read_queue_file, write_queue_file, FetchDone, FetchFor,
+    FetchGap, FetchRequest, InstallScope,
 };
 use crate::fold::{fold_root_planned, FoldLimits, FoldPlan, FoldReader, FoldReport, FoldTarget};
 use crate::gate::SharedAdmission;
@@ -505,6 +505,7 @@ impl PeerDaemon {
     pub async fn start(config: PeerConfig) -> Result<PeerDaemon, PeerError> {
         Self::start_with_now(
             config,
+            None,
             Arc::new(Instant::now),
             #[cfg(unix)]
             None,
@@ -522,6 +523,7 @@ impl PeerDaemon {
     ) -> Result<PeerDaemon, PeerError> {
         Self::start_with_now(
             config,
+            None,
             now,
             #[cfg(unix)]
             None,
@@ -538,11 +540,31 @@ impl PeerDaemon {
         config: PeerConfig,
         live: crate::live::Options,
     ) -> Result<Self, PeerError> {
-        Self::start_with_now(config, Arc::new(Instant::now), Some(live)).await
+        Self::start_with_now(config, None, Arc::new(Instant::now), Some(live)).await
+    }
+
+    /// Start with the local storage evidence verifier. Other constructors refuse variants.
+    ///
+    /// # Errors
+    /// Propagates the same startup failures as [Self::start].
+    pub async fn start_with_variants(
+        config: PeerConfig,
+        check: fn(&FetchRequest, &str) -> Result<(), FetchGap>,
+        #[cfg(unix)] live: Option<crate::live::Options>,
+    ) -> Result<Self, PeerError> {
+        Self::start_with_now(
+            config,
+            Some(check),
+            Arc::new(Instant::now),
+            #[cfg(unix)]
+            live,
+        )
+        .await
     }
 
     async fn start_with_now(
         config: PeerConfig,
+        variant_check: Option<VariantCheck>,
         now: Arc<dyn Fn() -> Instant + Send + Sync>,
         #[cfg(unix)] live_options: Option<crate::live::Options>,
     ) -> Result<PeerDaemon, PeerError> {
@@ -694,6 +716,7 @@ impl PeerDaemon {
         };
         let stats = Arc::new(RunStats::default());
         let run = Run {
+            variant_check,
             relist,
             channel: Channel::new(config.device.clone(), table),
             admission,
@@ -1049,7 +1072,10 @@ struct FoldDone {
     result: Result<FoldReport, PeerError>,
 }
 
+type VariantCheck = fn(&FetchRequest, &str) -> Result<(), FetchGap>;
+
 struct Run {
+    variant_check: Option<VariantCheck>,
     /// The devices whose next fold lists their whole channel because the rules digest changed
     /// since their last fold (design §9). Only the fold base is reset: `seq` and rollback state
     /// are kept, and the held-CID filter still fetches only leaves not appended before.
@@ -2285,6 +2311,16 @@ impl Run {
             self.write_done(&done, &answer);
             return;
         }
+        if matches!(request.authority, crate::FetchAuthority::Variant { .. }) {
+            let checked = self
+                .variant_check
+                .ok_or(FetchGap::SetNotAccepted)
+                .and_then(|check| check(&request, &self.config.device));
+            if let Err(gap) = checked {
+                self.write_done(&done, &FetchDone::gap(for_request.clone(), gap));
+                return;
+            }
+        }
         let Some(mount) = self.mount.clone() else {
             self.write_done(
                 &done,
@@ -2374,6 +2410,8 @@ impl Run {
         let endpoint = self.endpoint.clone();
         let flow_root = self.config.flow_root.clone();
         let device = self.config.device.clone();
+        let variant_check = self.variant_check;
+        let admission = self.admission.clone();
         let log = self.config.log.clone();
         self.log(&format!(
             "fetching {} from {} holder(s) into {}",
@@ -2397,6 +2435,22 @@ impl Run {
                     deadline,
                 )
                 .await?;
+                if matches!(request.authority, crate::FetchAuthority::Variant { .. }) {
+                    let denied = |reason| FetchGap::InstallRefused {
+                        dest: dest.display().to_string(),
+                        reason,
+                    };
+                    let check = variant_check.ok_or(FetchGap::SetNotAccepted)?;
+                    check(&request, &device)?;
+                    if !admission.read().is_ok_and(|roster| {
+                        request
+                            .holders
+                            .iter()
+                            .all(|holder| roster.admits_device(&holder.device))
+                    }) {
+                        return Err(denied("producer no longer admitted".into()));
+                    }
+                }
                 let mut flow =
                     crate::open_transport_store(&flow_root).map_err(|e| FetchGap::LocalStore {
                         reason: e.to_string(),
@@ -2407,10 +2461,31 @@ impl Run {
                     occurred_at: rfc3339_utc(SystemTime::now()),
                     crossing: None,
                 };
-                let installing =
-                    install_fetched(store.as_ref(), &mut flow, &fetched, &context, &dest);
+                let extra = match &request.authority {
+                    crate::FetchAuthority::Variant {
+                        variant_set,
+                        produce,
+                        key_cid,
+                        requested_key,
+                        ..
+                    } => vec![
+                        format!("variant-set:{variant_set}"),
+                        format!("produce:{produce}"),
+                        format!("requested-key:{requested_key}"),
+                        format!("producer-key:{key_cid}"),
+                    ],
+                    _ => vec![],
+                };
+                let installing = crate::fetch::install_with_receipt(
+                    store.as_ref(),
+                    &mut flow,
+                    &fetched,
+                    &context,
+                    &dest,
+                    extra,
+                );
                 let until = tokio::time::Instant::from_std(deadline);
-                match tokio::time::timeout_at(until, installing).await {
+                let receipt = match tokio::time::timeout_at(until, installing).await {
                     Ok(installed) => installed?,
                     Err(_) => {
                         return Err(FetchGap::DeadlineExceeded {
@@ -2418,16 +2493,22 @@ impl Run {
                             total: fetched.manifest.byte_len,
                         })
                     }
-                }
-                Ok::<_, FetchGap>(fetched)
+                };
+                Ok::<_, FetchGap>((fetched, receipt))
             }
             .await;
             let written = match &outcome {
-                Ok(fetched) => FetchDone::installed(answer_for.clone(), fetched),
+                Ok((fetched, receipt)) => {
+                    let mut done = FetchDone::installed(answer_for.clone(), fetched);
+                    if let FetchDone::Installed { use_record, .. } = &mut done {
+                        *use_record = Some(receipt.to_string());
+                    }
+                    done
+                }
                 Err(gap) => FetchDone::gap(answer_for.clone(), gap.clone()),
             };
             match &outcome {
-                Ok(fetched) => log(&format!(
+                Ok((fetched, _)) => log(&format!(
                     "fetched {} ({} chunks, {} resumed, {} bytes wasted)",
                     request.output, fetched.chunks_fetched, fetched.chunks_resumed, fetched.wasted
                 )),

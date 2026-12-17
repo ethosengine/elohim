@@ -148,6 +148,24 @@ where
     F: FlowStore + ?Sized,
     T: TierBlobSink + ?Sized,
 {
+    stream_with_receipt(store, flow, manifest_cid, context, sink, extra)
+        .await
+        .map(|(draw, _)| draw)
+}
+
+pub(crate) async fn stream_with_receipt<S, F, T>(
+    store: &S,
+    flow: &mut F,
+    manifest_cid: &BlobCid,
+    context: &LocalBlobContext,
+    sink: &mut T,
+    extra: Vec<String>,
+) -> Result<(TierBlobStreamDraw, cid::Cid), PeerError>
+where
+    S: EprfsStorage + ?Sized,
+    F: FlowStore + ?Sized,
+    T: TierBlobSink + ?Sized,
+{
     let draw = stream_tier_blob(store, manifest_cid, sink).await;
     let (resource, byte_len, outcome) = match &draw {
         TierBlobStreamDraw::Completed { manifest } => (
@@ -172,12 +190,13 @@ where
         byte_len,
         slots,
     );
-    flow.append(FlowRecord::Event(event))
-        .map_err(|source| PeerError::LocalBlobDrawUnrecorded {
+    let receipt = flow.append(FlowRecord::Event(event)).map_err(|source| {
+        PeerError::LocalBlobDrawUnrecorded {
             manifest: Box::new(manifest_cid.clone()),
             source,
-        })?;
-    Ok(draw)
+        }
+    })?;
+    Ok((draw, receipt))
 }
 
 /// The one shape of a custody `Use` event: `custody-blob` and its subject, then `slots`, drawn by

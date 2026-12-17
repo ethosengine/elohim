@@ -288,6 +288,9 @@ pub(super) fn select(
             Err(why) => reasons.push(format!("{}: {why}", choice.key)),
         }
     }
+    if storage_floor::selected(method) && !reasons.is_empty() {
+        return variants::select(options, method, key, found, records, deadline).map(Some);
+    }
     if reasons.is_empty() {
         return Ok(None);
     }

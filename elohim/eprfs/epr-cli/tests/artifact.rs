@@ -2378,6 +2378,7 @@ fn a_completion_for_another_request_is_never_accepted() {
         fetched_from: vec!["did:key:zA".into()],
         chunks_fetched: 1,
         chunks_resumed: 0,
+        use_record: None,
         bytes_fetched: 10,
         wasted: 0,
         seconds: 0.1,

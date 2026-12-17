@@ -18,6 +18,7 @@ struct Policy {
     toolchain: String,
     sysroot: String,
     tools: BTreeMap<String, String>,
+    compiler_profiles: Vec<BTreeMap<String, String>>,
     flags: Vec<String>,
     floor_loads: BTreeSet<PathBuf>,
 }
@@ -56,6 +57,45 @@ pub(super) fn selected(d: &MethodDescriptor) -> bool {
             .get("target.isa")
             .is_some_and(|isa| isa == "x86-64-v2")
         && d.non_path_inputs.contains_key("target.sysroot")
+}
+/// Match a complete declared profile. Never mix executable or probe pins across profiles.
+pub(super) fn check_profile(lines: &str) -> ArtifactResult<()> {
+    let policy: Policy = serde_json::from_str(POLICY)?;
+    match_profile(lines, &policy.compiler_profiles)
+}
+pub(super) fn match_profile(
+    lines: &str,
+    profiles: &[BTreeMap<String, String>],
+) -> ArtifactResult<()> {
+    let mut actual = BTreeMap::new();
+    for line in lines.lines() {
+        let Some(rest) = line.strip_prefix("tool:") else {
+            continue;
+        };
+        let mut fields = rest.split('\t');
+        let name = fields.next().unwrap_or_default();
+        let path = match name {
+            "gcc" | "link-driver" | "link-driver:target" => "/gcc",
+            "cc1" => "/cc1",
+            "collect2" => "/collect2",
+            _ => continue,
+        };
+        if fields.next() != Some(path)
+            || actual
+                .insert(
+                    name.to_owned(),
+                    fields.next().unwrap_or_default().to_owned(),
+                )
+                .is_some()
+            || fields.next().is_some()
+        {
+            return Err(gap("malformed compiler profile"));
+        }
+    }
+    if actual.len() != 5 || !profiles.contains(&actual) {
+        return Err(gap("unverified compiler profile"));
+    }
+    Ok(())
 }
 impl Floor {
     pub(super) fn load(d: &MethodDescriptor) -> ArtifactResult<Self> {
@@ -146,6 +186,18 @@ impl Floor {
     }
     fn check_tool(&self, name: &str, path: &Path) -> ArtifactResult<BlobCid> {
         let bytes = fs::read(path)?;
+        if matches!(name, "gcc" | "cc1" | "collect2") {
+            let cid = BlobCid::compute_bytes(&bytes);
+            if !self
+                .policy
+                .compiler_profiles
+                .iter()
+                .any(|p| p.get(name) == Some(&cid.to_string()))
+            {
+                return Err(gap(format!("substituted {name}")));
+            }
+            return Ok(cid);
+        }
         if self.policy.tools.get(name) != Some(&format!("{:x}", Sha256::digest(&bytes))) {
             return Err(gap(format!("substituted {name}")));
         }
@@ -167,6 +219,7 @@ impl Floor {
         tool_version(&mut defaults, "link-driver", &self.gcc, PATH, None)?;
         driver_defaults(&mut defaults, "link-driver", &self.gcc, PATH, None)?;
         lines.push_str(&defaults.replace(self.gcc.to_string_lossy().as_ref(), "/gcc"));
+        check_profile(&lines)?;
         for name in DRIVER_INPUTS.into_iter().chain([
             "libc.so",
             "libm.so",

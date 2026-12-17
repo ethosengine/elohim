@@ -979,6 +979,7 @@ fn method_fetch_rederives_an_admitted_family_variant_and_keeps_its_authority_on_
                 fetched_from: vec![device],
                 chunks_fetched: 1,
                 chunks_resumed: 0,
+                use_record: None,
                 bytes_fetched: 4096,
                 wasted: 0,
                 seconds: 0.1,

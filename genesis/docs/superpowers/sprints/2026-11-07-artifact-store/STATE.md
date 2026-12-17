@@ -206,3 +206,31 @@ status: active
 ## 2026-11-10 — follow-on plan
 
 - The key-honesty, family and variant work that follows this sprint (K1, the declared target formerly called K1c, family fetch, divergence instead of mismatch, the adapted-variant admission path) is planned in `genesis/docs/superpowers/plans/2026-11-10-host-compatibility-foundation-plan.md`, lanes K and V, from spec `host-compatibility-foundation-design`. K1b is withdrawn (steward ruling H2, 2026-11-10). The owed F1r and F2r fetch-half receipts are that plan's item K7, re-run on the new key. Session 314eb2b8 (spec author), on branch `spec/host-compatibility-foundation`; carried to dev by the restart-envelope push (session 785ceff4, steward instruction 11-10), after which the branch retires.
+
+## 2026-12-17 — K7 local evidence on Ethosengine
+
+The forge and clean storage source view were at `e746eb04d349440e614a2f3fc26181d1d9467f0d`.
+Berth note 8990 requested Shem's current inputs and serving permissions. The local
+daemon allowed steward access and disclosure for mesh-build, with an older
+release running under another session's device-ark lease.
+
+Repacking the K6 tree reproduced `bafkr4ic3gyme6ajwr7ctshk4jbarcby7vss75fhviiugl477rv4weqbhxq`
+(25,468,580 bytes). The local method was
+`bafyreigm4ydddlivkbnuznu5zfasz5ldqcgwqigvo5oywludmd3lcqnjcm`,
+input `bafkr4ibqcqljbdvijm6nxvmi2jxqiuc6473basylgnufninnw7ypyuy5km`,
+key `bafyreiffu7wkjinz23xcwnvmxwv3pe32buxhiflm3wpvzeg2wqmeh5cfxy`.
+Only the storage recipe line differed from the previous local input.
+No fresh Produce is claimed for that key.
+
+The pinned runner passed startup, health, missing content, binary PUT/GET and restart
+against the previous local output `bafkr4iekspmeh2g3jbjmfo763vmuarwdluoeiapqnp6ezq5p7mmev6mkd4`.
+On QEMU 10.0.13 with Nehalem and K6, Ark f0a670a02b55 admitted those bytes
+against the local record (exit 0). The separate file diagnostic admitted
+Shem's historical storage requirements and refused the EPR ISA requirements
+`bafkr4ic76hvp5ozpc2izyuhug6fqiwrdxcpndalzemmiygdzakucicfccy` (exit 1).
+The original [two-device diagnostic](evidence/f2r-ethosengine-emulated-v2.json)
+remains intact. These observations establish no membership or fresh draw.
+
+Local checks passed 202 artifact unit tests and five preflight tests. F2r still
+needs Shem's verified profile, two new signed builds, conformance and reciprocal
+method draws. F1r still needs a fresh hooked landing and its linked Use.
