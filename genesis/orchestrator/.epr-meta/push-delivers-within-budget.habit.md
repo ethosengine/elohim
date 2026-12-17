@@ -157,3 +157,5 @@ DELTA 2026-12-17 (red retained). The Jenkins delivery series through #2697 deliv
 DELTA 2026-12-17 (red retained). Through #2699 the ten work-bearing runs delivered 9/10, all nine timed, p50 51.8 and p90 210.6 minutes. The eleven-run control includes #2684, whose parent API returns zero timestamp and duration and FAILURE while the log ends UNSTABLE. Its downstream results count toward delivery, but timing remains unknown and the window returns insufficient evidence (exit 2).
 
 DELTA 2026-12-17 (red retained). A bounded metadata wait observed #2700 UNSTABLE. The ten-run ledger through #2700 showed 9 delivered, 9 timed and p90 210.6 minutes. The wait records no delivery verdict.
+
+DELTA 2026-12-17 (K3, red retained). Mock capture measured 7m12s. Eleven receipt checks passed, with further checks for stale pods, interrupted captures and a role without recovery. Jenkins collects changed peers after sequencing. The first authorized live roll remains outstanding.

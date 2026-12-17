@@ -2683,10 +2683,10 @@ habits:
       - "ledger liveness (algedonic sensor, observation only): fold ci-harvest-cursor-lag@1 per job per its procedure in .claude/epr-meta/measures.yaml (Jenkins lastCompletedBuild minus .claude/data/ci-cursor.json); lens ci-harvest-cursor-lag-ceiling@1 reads red at 11 or more builds, where one harvest drops builds for good (`epr flow report --bound ci-harvest-cursor-lag-ceiling`)."
       - "a2o @concern:push-delivers-within-budget (genesis/a2o/features/dataplane/app-delivery-refuses-fast.feature — @act:i, four household stations: the not-ready window is answered in seconds; `just test mesh features/dataplane/app-delivery-refuses-fast.feature`)"
     evidence: >
-      DELTA 2026-12-17 (red retained). A bounded metadata wait observed #2700 UNSTABLE. The ten-run ledger through #2700 showed 9 delivered, 9 timed and p90 210.6 minutes. The wait records no delivery verdict.
-    evidence-fingerprint: sha256:d73a78261f0a4136
-    evidence-bytes: 51269
-    evidence-entries: 51
+      DELTA 2026-12-17 (K3, red retained). Mock capture measured 7m12s. Eleven receipt checks passed, with further checks for stale pods, interrupted captures and a role without recovery. Jenkins collects changed peers after sequencing. The first authorized live roll remains outstanding.
+    evidence-fingerprint: sha256:8fff34dd7498cd7c
+    evidence-bytes: 51553
+    evidence-entries: 52
     refs:
       - "genesis/data/timeline/backlog/edge-quiesce-gate-timeout-aborts.md (the budget arithmetic, one layer down then up)"
       - "genesis/data/timeline/backlog/ci-edge-a2o-steps-glob-redeploys-fleet.md (no-op fleet rolls)"

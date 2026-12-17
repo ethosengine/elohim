@@ -183,3 +183,21 @@ case "${receipt_out}" in
 esac
 
 echo 'capture-rollout-evidence: mocked capture and Jenkins wiring passed'
+
+export FAKE_KUBECTL_CALLS="$SINCE_CALLS"
+measure="$REPO_ROOT/scripts/ci/measure-conductor-roll.sh"
+bash "$measure" elohim-matthew-alpha elohim-alpha 1 "$TEST_ROOT/roll" > "$TEST_ROOT/results"
+grep -q '7m12s' "$TEST_ROOT/results"
+grep -q '7m12s' "$TEST_ROOT"/roll/*/recovery.md
+bash "$measure" elohim-matthew-alpha elohim-alpha 9999999999 "$TEST_ROOT/stale" | grep -q UNMEASURED
+printf 'incomplete\n' >> "$SINCE_LOG"
+if ROLL_STARTED=1 bash "$REPO_ROOT/scripts/ci/conductor-recovery-receipt.sh" "$SINCE_ROOT"; then exit 1; fi
+bash "$measure" --summary 1 "$TEST_ROOT/roll" | grep -Fq '{"changed":1,"measured":1}'
+bash "$measure" --summary 1 "$TEST_ROOT/stale" | grep -Fq '{"changed":1,"measured":0}'
+printf '2026-09-25T10:03:00Z conductor app is NOT RUNNING role=missing\n' >> "$SINCE_LOG"
+if bash "$REPO_ROOT/scripts/ci/conductor-recovery-receipt.sh" "$SINCE_ROOT" > "$TEST_ROOT/missing"; then exit 1; fi
+grep -q 'no recovery recorded for role missing' "$TEST_ROOT/missing"
+# An unchanged return or thrown rollout must never enqueue a measurement.
+sed -n '/def changed = deployHumanConductor/,/rollState.lastRolled = h.name/p' "$JENKINSFILE" > "$TEST_ROOT/changed"
+grep -A1 'if (changed)' "$TEST_ROOT/changed" | grep -Fq 'recovery.add('
+grep -Fq 'measure-conductor-roll.sh --summary' "$JENKINSFILE"

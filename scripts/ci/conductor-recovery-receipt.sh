@@ -115,9 +115,29 @@ measure_pod() { # <label> <restart-iso> <storage-dir> <storage-pod>
     return
   fi
 
+  if [[ -n ${ROLL_STARTED:-} ]]; then
+    if (( restart_epoch < ROLL_STARTED )); then
+      unmeasured_row "$label" "restart predates rollout"
+      return
+    fi
+    local captured=0 log
+    for log in "$storage_dir/$storage_pod"--*--since-conductor.log; do
+      [ -f "$log" ] || continue
+      if ! tail -1 "$log" | grep -Eq '^\[exit=0 scanned=[0-9]+\]$'; then
+        unmeasured_row "$label" "incomplete storage capture"
+        return
+      fi
+      captured=1
+    done
+    if (( !captured )); then
+      unmeasured_row "$label" "missing storage capture"
+      return
+    fi
+  fi
   local logs=() f
   if [ -d "${storage_dir}" ]; then
     for f in "${storage_dir}/${storage_pod}"--*.log; do
+      [[ -z ${ROLL_STARTED:-} || $f == *--since-conductor.log ]] || continue
       [ -f "${f}" ] && logs+=("${f}")
     done
   fi
@@ -126,7 +146,7 @@ measure_pod() { # <label> <restart-iso> <storage-dir> <storage-pod>
     return
   fi
 
-  local -A first_epoch=() first_iso=()
+  local -A first_epoch=() first_iso=() waiting=()
   local line ts role epoch
   local re_json_ts='"timestamp":"([^"]+)"'
   local re_text_ts='^([0-9]{4}-[0-9]{2}-[0-9]{2}T[^[:space:]]+)'
@@ -134,7 +154,7 @@ measure_pod() { # <label> <restart-iso> <storage-dir> <storage-pod>
   local re_text_role='role="?([A-Za-z0-9_.-]+)"?'
   for f in "${logs[@]}"; do
     while IFS= read -r line || [ -n "${line}" ]; do
-      [[ "${line}" == *"${RECOVERY_LINE}"* ]] || continue
+      [[ "$line" == *"$RECOVERY_LINE"* || "$line" == *"conductor app is NOT RUNNING"* ]] || continue
       if [[ "${line}" =~ ${re_json_ts} ]] || [[ "${line}" =~ ${re_text_ts} ]]; then
         ts="${BASH_REMATCH[1]}"
       else
@@ -147,6 +167,10 @@ measure_pod() { # <label> <restart-iso> <storage-dir> <storage-pod>
       fi
       epoch="$(to_epoch "${ts}")" || continue
       [ "${epoch}" -ge "${restart_epoch}" ] || continue
+      if [[ $line == *"conductor app is NOT RUNNING"* ]]; then
+        waiting["$role"]=1
+        continue
+      fi
       if [ -z "${first_epoch[${role}]:-}" ] || [ "${epoch}" -lt "${first_epoch[${role}]}" ]; then
         first_epoch["${role}"]="${epoch}"
         first_iso["${role}"]="${ts}"
@@ -161,6 +185,12 @@ measure_pod() { # <label> <restart-iso> <storage-dir> <storage-pod>
   fi
 
   local slowest='' slowest_epoch=-1 r
+  for r in "${!waiting[@]}"; do
+    if [[ -z ${first_epoch[$r]:-} ]]; then
+      unmeasured_row "$label" "no recovery recorded for role $r"
+      return
+    fi
+  done
   for r in "${!first_epoch[@]}"; do
     if [ "${first_epoch[${r}]}" -gt "${slowest_epoch}" ]; then
       slowest="${r}"; slowest_epoch="${first_epoch[${r}]}"

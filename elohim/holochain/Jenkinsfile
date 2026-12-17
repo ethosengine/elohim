@@ -1296,6 +1296,7 @@ def deployHumansInParallel(List humans, String envFile, List allHumans) {
     // Map mutation, not local reassignment — the capture-by-reference idiom this
     // function already uses for `outcomes`.
     def rollState = [halted: false, lastRolled: null]
+    def recovery = []
     def haltOnFailure = (env.CONDUCTOR_ROLL_CONTINUE_ON_FAILURE ?: '0') != '1'
     for (step in plan) {
         def stepNames = step.names
@@ -1320,11 +1321,17 @@ def deployHumansInParallel(List humans, String envFile, List allHumans) {
                 stageResult: 'UNSTABLE',
                 message: "conductor deploy ${h.resourcePrefix}-conductor failed — storage keeps serving; remaining conductors HELD; see log",
             ) {
+                def started = ''
+                catchError(buildResult: 'SUCCESS', stageResult: 'SUCCESS', catchInterruptions: false,
+                           message: 'UNMEASURED rollout start') {
+                    started = sh(script: 'date +%s', returnStdout: true).trim()
+                }
                 def changed = deployHumanConductor(h, queued.sedArgs, queued.conductorPin, queued.happRollKey)
                 // Only reached on clean return — catchError swallows exceptions
                 // before this line on any failure path.
                 rollState.halted = false
                 if (changed) {
+                    recovery.add([prefix: h.resourcePrefix, namespace: h.namespace, started: started])
                     rollState.lastRolled = h.name
                     // The gate REPLACES the soak between steps. Inside a step
                     // (the leecher group) the soak still paces peer-to-peer, and
@@ -1357,6 +1364,19 @@ def deployHumansInParallel(List humans, String envFile, List allHumans) {
     }
     echo "─── sequenced conductor roll summary (peer|outcome|spent|readings) ───"
     sh "cat '${stateFile}.summary' 2>/dev/null || echo '(no gate ran — nothing restarted, or ROLL_SEQUENCED=0)'"
+    // Collect after all soaks and gates. Never feed evidence into rollState.
+    for (peer in recovery) {
+        catchError(buildResult: 'SUCCESS', stageResult: 'SUCCESS', catchInterruptions: false,
+                   message: "UNMEASURED recovery for ${peer.prefix}") {
+            sh "bash scripts/ci/measure-conductor-roll.sh '${peer.prefix}' '${peer.namespace}' '${peer.started}' 'rollout-evidence/recovery-${env.BUILD_NUMBER}'"
+        }
+    }
+    if (recovery && !rollState.halted) {
+        catchError(buildResult: 'SUCCESS', stageResult: 'SUCCESS', catchInterruptions: false,
+                   message: 'UNMEASURED recovery summary') {
+            sh "bash scripts/ci/measure-conductor-roll.sh --summary '${recovery.size()}' 'rollout-evidence/recovery-${env.BUILD_NUMBER}'"
+        }
+    }
     captureEnabledComputeWorkerGrant(humans, outcomes)
     emitDeployJunit((humans[0]?.env ?: 'unknown'), humans, outcomes)
 }
