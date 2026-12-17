@@ -98,11 +98,8 @@ fn map_decode_error(err: jsonwebtoken::errors::Error) -> JwtError {
 /// Fixed 16-byte PKCS#8 v1 DER prefix for an Ed25519 raw 32-byte seed
 /// (RFC 8410 `OneAsymmetricKey`: version=0, AlgorithmIdentifier=id-Ed25519,
 /// then an OCTET STRING wrapping the 32-byte seed as its own OCTET STRING).
-/// This is the same well-known constant every "wrap a raw Ed25519 seed as
-/// PKCS#8" implementation reproduces; ring's
-/// `Ed25519KeyPair::from_pkcs8_maybe_unchecked` (used internally by
-/// `jsonwebtoken`'s EdDSA signer) accepts this v1-only shape without an
-/// embedded public key.
+/// The AWS-LC EdDSA signer in `jsonwebtoken` accepts PKCS#8 v1 without
+/// an embedded public key.
 const ED25519_PKCS8_DER_PREFIX: [u8; 16] = [
     0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
 ];
@@ -1023,6 +1020,18 @@ mod tests {
 
             let result = validator.verify_token(&token);
             assert!(result.valid, "{:?}", result.error);
+        }
+
+        #[test]
+        fn signed_tokens_require_an_integer_expiration() {
+            let validator = test_validator();
+            let token = validator.generate_token(federation_input()).unwrap();
+            let claims = validator.verify_token_detailed(&token).unwrap();
+            let mut payload = serde_json::to_value(&claims).unwrap();
+            let key = EncodingKey::from_secret(validator.secret.as_bytes());
+            payload["exp"] = claims.exp.to_string().into();
+            let token = encode(&Header::default(), &payload, &key).unwrap();
+            assert!(!validator.verify_token(&token).valid);
         }
 
         #[test]

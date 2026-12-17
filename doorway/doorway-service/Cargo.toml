@@ -24,8 +24,8 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # plain listener). rustls + tokio-rustls were already transitive here via
 # reqwest's rustls-tls feature (hyper-rustls); made direct so src/tls.rs can
 # build a server-side ServerConfig. default-features = false on both because
-# their DEFAULT feature set pulls the aws-lc-rs crypto provider, which this
-# crate graph does not otherwise use — only "ring" is resolved (see
+# their DEFAULT feature set pulls the aws-lc-rs crypto provider, which
+# rustls does not otherwise use here — only "ring" is enabled for TLS (see
 # hyper-rustls's `ring` feature via reqwest), and enabling a second provider
 # would require an explicit `install_default()` disambiguation at runtime.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -78,14 +78,16 @@ serde_bytes = "0.11"
 serde_json = "1.0"
 
 # NATS messaging
-async-nats = "0.38"
+async-nats = "0.47"
 
 # MongoDB
 mongodb = "3.1"
 bson = { version = "2.13", features = ["chrono-0_4"] }
 
 # Authentication
-jsonwebtoken = "9.3"
+# Use AWS-LC for JWT only. This avoids the RSA dependency of rust_crypto
+# (RUSTSEC-2023-0071) without enabling a second rustls provider.
+jsonwebtoken = { version = "10.4", default-features = false, features = ["aws_lc_rs"] }
 argon2 = "0.5"
 
 # Custodial key encryption
