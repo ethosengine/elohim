@@ -85,7 +85,8 @@ export function classifyRun(build, predicted, actual) {
   return {
     number: build.number,
     result: build.result,
-    minutes: Math.round(build.durationMs / 6000) / 10,
+    // Jenkins can lose the parent clock while preserving the downstream results (#2684).
+    minutes: Number.isFinite(build.durationMs) && build.durationMs > 0 ? Math.round(build.durationMs / 6000) / 10 : null,
     planned,
     outcome,
     delivered,
@@ -111,6 +112,7 @@ export function summarize(runs, { window = 10 } = {}) {
     rate: recent.length && recent.every(r => typeof r.delivered === 'boolean') ? delivered.length / recent.length : null,
     // A source that cannot see timeouts (build notes) makes the count unknown, not zero.
     timedOut: recent.some(r => r.timedOut == null) ? null : recent.filter(r => r.timedOut).length,
+    timedDeliveries: minutes.length,
     p50DeliveredMin: percentile(minutes, 50),
     p90DeliveredMin: percentile(minutes, 90),
     lastDelivered: delivered[0]?.number ?? null,
@@ -330,7 +332,8 @@ export function verdict(summary, { minRate = 0.8, maxP90Min = 240 } = {}) {
   if (summary.runs.some(r => r.delivered === 'unknown')) return 2;
   if (summary.considered < Math.min(summary.window, 3)) return 2;
   if (summary.rate < minRate) return 1;
-  if (summary.p90DeliveredMin == null || summary.p90DeliveredMin > maxP90Min) return 1;
+  if (summary.timedDeliveries !== summary.delivered || summary.p90DeliveredMin == null) return 2;
+  if (summary.p90DeliveredMin > maxP90Min) return 1;
   return 0;
 }
 
@@ -662,12 +665,12 @@ async function main(argv) {
   }
   for (const r of summary.runs) {
     const cells = r.planned.map(n => `${n}=${r.outcome[n]}`).join(' ');
-    console.log(`#${r.number} ${r.result ?? '?'} ${r.minutes}m ${r.delivered ? 'DELIVERED' : 'not delivered'}${r.timedOut ? ' (timeout)' : ''} — ${cells}`);
+    console.log(`#${r.number} ${r.result ?? '?'} ${r.minutes == null ? 'time unavailable' : r.minutes + 'm'} ${r.delivered ? 'DELIVERED' : 'not delivered'}${r.timedOut ? ' (timeout)' : ''} — ${cells}`);
   }
   const pct = summary.rate == null ? 'n/a' : `${Math.round(summary.rate * 100)}%`;
   console.log(
     `delivered ${summary.delivered}/${summary.considered} (${pct}, bound ≥${Math.round(minRate * 100)}%) · ` +
-      `timeouts ${summary.timedOut ?? '—'} · p50 ${summary.p50DeliveredMin ?? '—'}m p90 ${summary.p90DeliveredMin ?? '—'}m ` +
+      `timeouts ${summary.timedOut ?? '—'} · ${summary.timedDeliveries} timed deliveries · p50 ${summary.p50DeliveredMin ?? '—'}m p90 ${summary.p90DeliveredMin ?? '—'}m ` +
       `(bound ≤${maxP90Min}m) · last delivered #${summary.lastDelivered ?? '—'} → ` +
       ['WITHIN BOUNDS', 'OUTSIDE BOUNDS', 'NOT ENOUGH EVIDENCE'][code] +
       ` (source: ${source})`

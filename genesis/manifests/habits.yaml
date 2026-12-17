@@ -2683,10 +2683,10 @@ habits:
       - "ledger liveness (algedonic sensor, observation only): fold ci-harvest-cursor-lag@1 per job per its procedure in .claude/epr-meta/measures.yaml (Jenkins lastCompletedBuild minus .claude/data/ci-cursor.json); lens ci-harvest-cursor-lag-ceiling@1 reads red at 11 or more builds, where one harvest drops builds for good (`epr flow report --bound ci-harvest-cursor-lag-ceiling`)."
       - "a2o @concern:push-delivers-within-budget (genesis/a2o/features/dataplane/app-delivery-refuses-fast.feature — @act:i, four household stations: the not-ready window is answered in seconds; `just test mesh features/dataplane/app-delivery-refuses-fast.feature`)"
     evidence: >
-      DELTA 2026-12-17 (red retained). The Jenkins delivery series through #2697 delivered 9 of 10 work-bearing runs, p50 51.8 minutes and p90 210.6 minutes. #2689 missed when genesis #1828 lost its already running agent during seeding and Jenkins aborted after five minutes offline. #1829 and #1830 provisioned and ran. These logs establish agent loss for the miss and leave the cause of recurring queue delays open. #2684 recorded zero minutes despite a failed parent, so treat the duration series as provisional.
-    evidence-fingerprint: sha256:d7cd377b5387a585
-    evidence-bytes: 50665
-    evidence-entries: 49
+      DELTA 2026-12-17 (red retained). Through #2699 the ten work-bearing runs delivered 9/10, all nine timed, p50 51.8 and p90 210.6 minutes. The eleven-run control includes #2684, whose parent API returns zero timestamp and duration and FAILURE while the log ends UNSTABLE. Its downstream results count toward delivery, but timing remains unknown and the window returns insufficient evidence (exit 2).
+    evidence-fingerprint: sha256:63d77d767bfe0d07
+    evidence-bytes: 51064
+    evidence-entries: 50
     refs:
       - "genesis/data/timeline/backlog/edge-quiesce-gate-timeout-aborts.md (the budget arithmetic, one layer down then up)"
       - "genesis/data/timeline/backlog/ci-edge-a2o-steps-glob-redeploys-fleet.md (no-op fleet rolls)"
