@@ -2845,9 +2845,9 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-17 (RED preserved, K7) — 202 artifact tests and five receipt checks passed locally. QEMU Nehalem admitted K6 storage and refused the higher ISA diagnostic. F2r and F1r await live receipts.
-    evidence-fingerprint: sha256:0b5a637b6259b43b
-    evidence-bytes: 126878
+      DELTA 2026-12-17 (RED preserved, K7) — 202 artifact tests and five receipt checks passed locally. QEMU Nehalem admitted K6 storage and refused the higher ISA diagnostic. F2r and F1r await live receipts. After two concurrent fixtures shared a relay DID and counted two releases, a distinct RoundTripHost DID restored one release. Two four-thread live_room runs passed all six active tests.
+    evidence-fingerprint: sha256:889cf22a46a3af93
+    evidence-bytes: 127064
     evidence-entries: 156
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
