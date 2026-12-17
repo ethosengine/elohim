@@ -1,7 +1,6 @@
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { Component, EventEmitter, Input, Output } from '@angular/core';
 import { RouterModule } from '@angular/router';
-import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 
 import { BehaviorSubject, of } from 'rxjs';
 
@@ -89,7 +88,7 @@ describe('SophiaRendererComponent', () => {
     };
 
     await TestBed.configureTestingModule({
-      imports: [SophiaRendererComponent, RouterModule.forRoot([]), NoopAnimationsModule],
+      imports: [SophiaRendererComponent, RouterModule.forRoot([])],
       providers: [
         { provide: MasteryStatsService, useValue: mockMasteryStats },
         {
