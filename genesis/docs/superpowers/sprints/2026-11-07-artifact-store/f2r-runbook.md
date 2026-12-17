@@ -231,11 +231,20 @@ notes checkout with the sibling's device-specific build notes available to
 `brit-build-ref build get`. Never overwrite shared notes. In the same scrubbed
 storage environment used to compute the method, run the following on each
 device. The conformance step executes both verified binaries locally.
-The final destination must be fresh and inside the daemon's install scope.
+Both destinations must be fresh and inside the daemon's install scope.
+Use the sibling output CID verified against its signed Produce for `OUTPUT`.
+The tier fetch stages a private conformance copy without warming the payload
+cache. Check the copy receipt for `conformanceCopy: true` and its local Use for
+`purpose:conformance-copy`. Only the later method draw counts toward K7.
+Older daemons reject the copy request and may leave the client waiting until
+its deadline. Upgrade both ends before testing.
 
 ```bash
 # From the clean checkout root, keep the production exports and use absolute paths.
 set -e
+SIBLING_BINARY="$work/sibling-conformance"
+epr artifact fetch --output "$OUTPUT" --conformance-copy --dest "$SIBLING_BINARY" \
+  --json > "$work/copy.json"
 genesis/orchestrator/storage-produce.sh --conform "$LOCAL_BINARY" "$SIBLING_BINARY" "$SIBLING_NOTES_REPO" > "$work/conformance.json"
 genesis/orchestrator/storage-produce.sh --draw "$work/storage" > "$work/draw.json"
 python3 -B genesis/docs/superpowers/sprints/2026-11-07-artifact-store/f2r_preflight.py draw "$work/draw.json" --requested "$LOCAL_KEY" \

@@ -1782,6 +1782,7 @@ fn request_for(
     dest: std::path::PathBuf,
 ) -> eprfs_peer::FetchRequest {
     eprfs_peer::FetchRequest {
+        conformance_copy: false,
         inputs_only: false,
         document: None,
         nonce: eprfs_peer::FetchRequest::fresh_nonce(),
@@ -1829,7 +1830,7 @@ async fn queue_and_wait(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_queued_expected_fetch_installs_retained_output_after_a_newer_production() {
+async fn conformance_copy_leaves_a_queued_expected_fetch_of_retained_output_cold() {
     let t = three();
     let key = key_for("closure-at-head");
     let bytes = artifact_bytes(111, 3 * 1024 * 1024);
@@ -1910,6 +1911,60 @@ async fn a_queued_expected_fetch_installs_retained_output_after_a_newer_producti
             manifest: put.manifest_cid.clone(),
         },
     ];
+    // A conformance run must not turn the measured subsequent draw into a local hit.
+    let copy_dest = c_side.install_root().join("conformance");
+    let copy = within("an isolated conformance copy", async {
+        loop {
+            let mut request = request_for(&key, &output, holders.clone(), copy_dest.clone());
+            request.authority = eprfs_peer::FetchAuthority::Output {
+                cid: output.clone(),
+            };
+            request.conformance_copy = true;
+            match queue_and_wait(&queue, &request).await {
+                done @ eprfs_peer::FetchDone::Installed { .. } => break done,
+                eprfs_peer::FetchDone::Gap {
+                    gap: FetchGap::Refused { .. },
+                    ..
+                } => tokio::time::sleep(Duration::from_millis(300)).await,
+                other => panic!("conformance copy: {other:?}"),
+            }
+        }
+    })
+    .await;
+    assert!(matches!(
+        copy,
+        eprfs_peer::FetchDone::Installed {
+            chunks_resumed: 0,
+            use_record: Some(_),
+            ..
+        }
+    ));
+    assert_eq!(std::fs::read(&copy_dest).unwrap(), bytes.to_vec());
+    assert!(!c_side
+        .checkout
+        .events()
+        .into_iter()
+        .any(|(_, e)| e.action == ReaVerb::Produce && e.resource == *output.as_cid()));
+    let mut occupied = request_for(&key, &output, holders.clone(), copy_dest.clone());
+    occupied.authority = eprfs_peer::FetchAuthority::Output {
+        cid: output.clone(),
+    };
+    occupied.conformance_copy = true;
+    std::fs::write(&copy_dest, b"keep").unwrap();
+    assert!(matches!(
+        queue_and_wait(&queue, &occupied).await,
+        eprfs_peer::FetchDone::Gap {
+            gap: FetchGap::InstallRefused { .. },
+            ..
+        }
+    ));
+    assert_eq!(std::fs::read(&copy_dest).unwrap(), b"keep");
+    let store = c_side.store();
+    assert!(!is_held(store.as_ref(), &key.method).await);
+    assert!(!is_held(store.as_ref(), &put.manifest_cid).await);
+    for chunk in &put.manifest.chunks {
+        assert!(!is_held(store.as_ref(), &chunk.cid).await);
+    }
     // A's mount indexes on its own tick; until then A refuses, which is a gap, so ask again.
     let done = within("an installed answer", async {
         loop {
@@ -1930,8 +1985,12 @@ async fn a_queued_expected_fetch_installs_retained_output_after_a_newer_producti
         eprfs_peer::FetchDone::Installed {
             manifest,
             fetched_from,
+            chunks_resumed,
+            bytes_fetched,
             ..
         } => {
+            assert_eq!(chunks_resumed, 0);
+            assert_eq!(bytes_fetched, bytes.len() as u64);
             assert_eq!(manifest, put.manifest_cid);
             assert_eq!(fetched_from, vec![t.a.did.clone()]);
         }
@@ -1947,7 +2006,17 @@ async fn a_queued_expected_fetch_installs_retained_output_after_a_newer_producti
             event.action == ReaVerb::Use && event.classified_as.iter().any(|s| s == "draw:hit")
         })
         .collect();
-    assert_eq!(installed.len(), 1, "one install Use on the fetching device");
+    assert_eq!(installed.len(), 2);
+    assert_eq!(
+        installed
+            .iter()
+            .filter(|u| u
+                .classified_as
+                .iter()
+                .any(|s| s == "purpose:conformance-copy"))
+            .count(),
+        1
+    );
     assert_eq!(installed[0].resource, *output.as_cid());
     // CID authority goes through the same real daemon. It must survive without a locally
     // computed key, while a contradictory pin is refused before installation.
@@ -1972,6 +2041,61 @@ async fn a_queued_expected_fetch_installs_retained_output_after_a_newer_producti
     assert_eq!(std::fs::read(&dest).unwrap(), bytes.to_vec());
     c_daemon.shutdown().await;
     a_daemon.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn conformance_copy_rejects_non_output_authority_and_mixed_requests() {
+    let t = three();
+    let key = key_for("conformance");
+    let side = Side::new(&t.rows);
+    let peer = PeerKey::load_or_generate(t._dirs[2].path()).unwrap();
+    let daemon = side.start(&t, &t.c, peer, free_port(), Vec::new()).await;
+    let output = BlobCid::compute_bytes(b"sample");
+    let dest = side.install_root().join("copy");
+    let mut derivation = request_for(&key, &output, vec![], dest.clone());
+    let legacy = serde_json::to_value(&derivation).unwrap();
+    assert!(legacy.get("conformanceCopy").is_none());
+    assert_eq!(
+        serde_json::from_value::<eprfs_peer::FetchRequest>(legacy).unwrap(),
+        derivation
+    );
+    derivation.conformance_copy = true;
+    assert_eq!(
+        serde_json::to_value(&derivation).unwrap()["conformanceCopy"],
+        true
+    );
+    let mut variant = derivation.clone();
+    variant.authority = eprfs_peer::FetchAuthority::Variant {
+        key: Box::new(key.clone()),
+        key_cid: key_cid(&key).unwrap(),
+        requested_key: output.clone(),
+        variant_set: output.clone(),
+        produce: "other".into(),
+        output: output.clone(),
+    };
+    let mut input = derivation.clone();
+    input.authority = eprfs_peer::FetchAuthority::Output {
+        cid: output.clone(),
+    };
+    let mut unsupported = input.clone();
+    unsupported.transport = FetchTransport::IrohBlobs;
+    let mut pin = input.clone();
+    pin.expect_output = Some(output.clone());
+    let mut document = input.clone();
+    document.document = Some(output);
+    input.inputs_only = true;
+    for mut request in [derivation, variant, input, document, unsupported, pin] {
+        request.nonce = eprfs_peer::FetchRequest::fresh_nonce();
+        assert!(matches!(
+            queue_and_wait(&side.queue(), &request).await,
+            eprfs_peer::FetchDone::Gap {
+                gap: FetchGap::InstallRefused { .. },
+                ..
+            }
+        ));
+    }
+    assert!(!dest.exists());
+    daemon.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

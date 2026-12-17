@@ -1266,7 +1266,7 @@ impl Staging {
 
 impl Drop for Staging {
     fn drop(&mut self) {
-        // Best effort: an install that published renamed its file out already.
+        // The installed name survives removing its private staging link.
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -1352,7 +1352,7 @@ where
     S: EprfsStorage + ?Sized,
     F: FlowStore + ?Sized,
 {
-    install_with_receipt(store, flow, fetched, context, dest, Vec::new())
+    install_with_receipt(store, flow, fetched, context, dest, Vec::new(), false)
         .await
         .map(|_| ())
 }
@@ -1364,6 +1364,7 @@ pub(crate) async fn install_with_receipt<S, F>(
     context: &LocalBlobContext,
     dest: &Path,
     extra: Vec<String>,
+    conformance_copy: bool,
 ) -> Result<cid::Cid, FetchGap>
 where
     S: EprfsStorage + ?Sized,
@@ -1406,6 +1407,9 @@ where
     );
     slots.push(format!("wasted:{}", fetched.wasted));
     slots.extend(extra);
+    if conformance_copy {
+        slots.push("purpose:conformance-copy".into());
+    }
     let draw = crate::local_blob::stream_with_receipt(
         store,
         flow,
@@ -1429,8 +1433,12 @@ where
         }
     };
     let file = sink.file.into_inner().map_err(|e| local(e.into_error()))?;
-    file.set_permissions(std::fs::Permissions::from_mode(0o755))
-        .map_err(local)?;
+    file.set_permissions(std::fs::Permissions::from_mode(if conformance_copy {
+        0o700
+    } else {
+        0o755
+    }))
+    .map_err(local)?;
     file.sync_all().map_err(local)?;
     let verified = identity(&file.metadata().map_err(local)?);
     let substituted = || FetchGap::IntegrityFailed {
@@ -1440,7 +1448,19 @@ where
         Ok(meta) if meta.file_type().is_file() && identity(&meta) == verified => {}
         _ => return Err(substituted()),
     }
-    std::fs::rename(&staged, dest).map_err(local)?;
+    if conformance_copy {
+        // Same filesystem as the staging directory. Never replace a file or
+        // follow a symlink that appeared after the scope check.
+        std::fs::hard_link(&staged, dest).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => FetchGap::InstallRefused {
+                dest: dest.display().to_string(),
+                reason: "conformance copy requires a fresh destination".into(),
+            },
+            _ => local(e),
+        })?;
+    } else {
+        std::fs::rename(&staged, dest).map_err(local)?;
+    }
     match std::fs::symlink_metadata(dest) {
         Ok(meta) if meta.file_type().is_file() && identity(&meta) == verified => {}
         _ => return Err(substituted()),
@@ -1789,6 +1809,10 @@ pub struct RequestedHolder {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FetchRequest {
+    /// Stage an exact output privately for a conformance run. Older daemons reject
+    /// this unknown field rather than populate their normal payload store.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conformance_copy: bool,
     /// Fetch a document from the recorded key. This read never installs an artifact or records Use.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inputs_only: bool,
@@ -1840,11 +1864,12 @@ impl FetchRequest {
     }
 }
 
-/// Who an answer is for: the request's nonce, key, output and destination. A requester accepts an
-/// answer only when all four are its own.
+/// Match the request purpose, nonce, authority, output and destination before accepting an answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FetchFor {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conformance_copy: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inputs_only: bool,
     /// For a document-only read, pin one member of the recorded key. Omission
@@ -1861,6 +1886,7 @@ impl FetchFor {
     /// The identity of `request`.
     pub fn of(request: &FetchRequest) -> FetchFor {
         FetchFor {
+            conformance_copy: request.conformance_copy,
             inputs_only: request.inputs_only,
             document: request.document.clone(),
             nonce: request.nonce.clone(),

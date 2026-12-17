@@ -15,6 +15,7 @@ publish = false
 testing = ["iroh/test-utils"]
 
 [dependencies]
+tempfile = "3"
 elohim-live-session = { path = "../../elohim-live-session" }
 elohim-placement-core = { path = "../../placement/core" }
 # The channel store is an EprfsStorage adapter.
@@ -57,5 +58,4 @@ url = "2"
 eprfs-peer = { path = ".", features = ["testing"] }
 elohim-epr = { path = "../../epr" }
 eprfs-serve = { path = "../eprfs-serve", features = ["testing"] }
-tempfile = "3"
 tokio = { workspace = true, features = ["sync", "test-util", "time"] }

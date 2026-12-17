@@ -1074,6 +1074,35 @@ struct FoldDone {
 
 type VariantCheck = fn(&FetchRequest, &str) -> Result<(), FetchGap>;
 
+struct ConformanceStore {
+    store: Arc<dyn EprfsStorage>,
+    _directory: tempfile::TempDir,
+}
+
+fn conformance_store() -> Result<ConformanceStore, FetchGap> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let dir = builder
+        .prefix("epr-conformance-")
+        .tempdir()
+        .map_err(|e| FetchGap::LocalStore {
+            reason: e.to_string(),
+        })?;
+    let store = crate::open_payload_store(&dir.path().join("payload")).map_err(|e| {
+        FetchGap::LocalStore {
+            reason: e.to_string(),
+        }
+    })?;
+    Ok(ConformanceStore {
+        store,
+        _directory: dir,
+    })
+}
+
 struct Run {
     variant_check: Option<VariantCheck>,
     /// The devices whose next fold lists their whole channel because the rules digest changed
@@ -2295,6 +2324,19 @@ impl Run {
                 },
             )
         };
+        if request.conformance_copy
+            && (!matches!(request.authority, crate::FetchAuthority::Output { .. })
+                || request.inputs_only
+                || request.document.is_some()
+                || request.expect_output.is_some()
+                || request.transport != crate::FetchTransport::Tier)
+        {
+            self.write_done(
+                &done,
+                &refused("conformance copy requires only an exact output over tier".into()),
+            );
+            return;
+        }
         if request.stem() != stem || request.authority.validate(&request.output).is_err() {
             let answer =
                 refused("the request's key and nonce do not name the file it was queued in".into());
@@ -2402,6 +2444,13 @@ impl Run {
                 return;
             }
         };
+        if request.conformance_copy && std::fs::symlink_metadata(&dest).is_ok() {
+            self.write_done(
+                &done,
+                &refused("conformance copy requires a fresh destination".into()),
+            );
+            return;
+        }
         let Ok(scope) = request.scope.parse::<cid::Cid>() else {
             let answer = refused(format!("the queued scope {} is not a CID", request.scope));
             self.write_done(&done, &answer);
@@ -2421,10 +2470,18 @@ impl Run {
         ));
         let answer_for = for_request.clone();
         let task = tokio::spawn(async move {
-            let store = mount.store().clone();
             let budget = request.budget();
             let deadline = Instant::now() + budget.total;
             let outcome = async {
+                // Keep the private directory alive until the install and its Use
+                // complete. An error here must never fall back to the shared store.
+                let scratch;
+                let store = if request.conformance_copy {
+                    scratch = conformance_store()?;
+                    scratch.store.clone()
+                } else {
+                    mount.store().clone()
+                };
                 let fetched = fetch_authorized_until(
                     &endpoint,
                     store.as_ref(),
@@ -2484,6 +2541,7 @@ impl Run {
                     &context,
                     &dest,
                     extra,
+                    request.conformance_copy,
                 );
                 let until = tokio::time::Instant::from_std(deadline);
                 let receipt = match tokio::time::timeout_at(until, installing).await {
@@ -3159,6 +3217,26 @@ mod tests {
             false,
             now
         ));
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_conformance_copy_removes_its_private_store() {
+        let (send, receive) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            let scratch = conformance_store().unwrap();
+            send.send(scratch._directory.path().to_path_buf()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        let dir = receive.await.unwrap();
+        assert!(dir.join("payload").is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o077, 0);
+        }
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(!dir.exists());
     }
 
     #[tokio::test]

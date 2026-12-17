@@ -359,6 +359,7 @@ pub(super) fn draw_key_document(
         total = total.min(remaining_seconds(end)?);
     }
     let request = FetchRequest {
+        conformance_copy: false,
         inputs_only: true,
         document: method_read.then(|| document.clone()),
         nonce: FetchRequest::fresh_nonce(),

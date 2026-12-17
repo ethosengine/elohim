@@ -145,7 +145,7 @@ pub fn usage() -> String {
      | sysroot materialize --archive FILE --output CID --dest CACHE_DIR [--json]\n  \
      (verify the pinned archive and print the usable floor at CACHE_DIR/sysroots/CID/root)\n  \
      | sysroot put --archive FILE [--project P] [--requires FILE.json] [--repository NAME] [--cross] [--repo ROOT] [--payload-store DIR] [--json]\n  \
-     | fetch (--method FILE | --output CID) --dest PATH [--repo ROOT] [--handle H] [--transport tier|iroh-blobs] \
+     | fetch (--method FILE | --output CID [--conformance-copy]) --dest PATH [--repo ROOT] [--handle H] [--transport tier|iroh-blobs] \
      [--stall S] [--total S] [--expect-output CID] [--json] \
      (on a method-key miss, admit the family's requirements, select the most specific target, \
      and verify its method over the local input before fetching; --output pins exact bytes; exits 3 `fetch gap: <kind>: <reason>`)\n  \
@@ -180,6 +180,13 @@ pub fn run(args: &[String]) -> ArtifactResult<ExitCode> {
         println!("{}", usage());
         return Ok(ExitCode::SUCCESS);
     }
+    if matches!(verb, Some("conform" | "inputs"))
+        && args.iter().any(|arg| arg == "--conformance-copy")
+    {
+        return Err(ArtifactError::InvalidArguments(
+            "--conformance-copy belongs only to fetch --output".into(),
+        ));
+    }
     if verb == Some("conform") {
         return variants::run(&args[1..]);
     }
@@ -193,6 +200,20 @@ pub fn run(args: &[String]) -> ArtifactResult<ExitCode> {
         args.get(if verb == Some("sysroot") { 2 } else { 1 }..)
             .unwrap_or_default(),
     )?;
+    if options.conformance_copy
+        && (verb != Some("fetch")
+            || options.output.is_none()
+            || options.method.is_some()
+            || options.input.is_some()
+            || options.key.is_some()
+            || options.family.is_some()
+            || options.expect_output.is_some()
+            || options.transport != FetchTransport::Tier)
+    {
+        return Err(ArtifactError::InvalidArguments(
+            "--conformance-copy requires fetch --output alone over tier".into(),
+        ));
+    }
     let raw_lines = verb == Some("key") && options.print.as_deref() == Some("lines");
     if raw_lines && options.json {
         return Err(ArtifactError::InvalidArguments(
@@ -271,6 +292,7 @@ struct Options {
     release: Option<String>,
     release_bin: Option<String>,
     duration_ms: u64,
+    conformance_copy: bool,
     cross: bool,
     payload_store: Option<PathBuf>,
     dest: Option<PathBuf>,
@@ -304,7 +326,7 @@ impl Options {
                 _ => (args[i].as_str(), None),
             };
             match flag {
-                "--json" | "--cross" if inline.is_some() => {
+                "--json" | "--cross" | "--conformance-copy" if inline.is_some() => {
                     return Err(ArtifactError::InvalidArguments(format!(
                         "{flag} takes no value\n{}",
                         usage()
@@ -312,6 +334,11 @@ impl Options {
                 }
                 "--json" => {
                     options.json = true;
+                    i += 1;
+                    continue;
+                }
+                "--conformance-copy" => {
+                    options.conformance_copy = true;
                     i += 1;
                     continue;
                 }
@@ -2017,6 +2044,7 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
     };
     let request = FetchRequest {
         nonce: FetchRequest::fresh_nonce(),
+        conformance_copy: options.conformance_copy,
         inputs_only: false,
         document: None,
         authority: authority.clone(),
@@ -2104,6 +2132,9 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
                     "wasted": wasted,
                     "seconds": seconds,
                 });
+                if request.conformance_copy {
+                    receipt["conformanceCopy"] = serde_json::json!(true);
+                }
                 if let Some(serde_json::Value::Object(fields)) = variant_receipt {
                     receipt["bytesCached"] =
                         serde_json::json!(dest.metadata()?.len().saturating_sub(bytes_fetched));
@@ -2131,6 +2162,38 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
         FetchDone::InputDocument { .. } => Err(ArtifactError::Gap(
             "unexpected input document answer".into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod conformance_copy_tests {
+    use super::*;
+
+    #[test]
+    fn only_explicit_tier_output_fetch_may_request_a_conformance_copy() {
+        let cid = BlobCid::compute_bytes(b"copy").to_string();
+        for invalid in [
+            "fetch --method file".to_string(),
+            "conform local sibling notes --method file".to_string(),
+            "inputs diff local sibling".to_string(),
+            format!("fetch --output {cid} --method file"),
+            format!("fetch --output {cid} --input input"),
+            format!("fetch --output {cid} --transport iroh-blobs"),
+            format!("holders --output {cid}"),
+            format!("fetch --output {cid} --family {cid}"),
+            format!("fetch --output {cid} --key {cid}"),
+            format!("fetch --output {cid} --expect-output {cid}"),
+        ] {
+            let args = format!("{invalid} --dest unused --conformance-copy")
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>();
+            assert!(
+                matches!(run(&args), Err(ArtifactError::InvalidArguments(_))),
+                "{invalid}"
+            );
+        }
+        assert!(Options::parse(&["--conformance-copy=false".into()]).is_err());
     }
 }
 
