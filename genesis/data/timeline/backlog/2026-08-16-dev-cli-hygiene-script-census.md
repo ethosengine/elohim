@@ -238,3 +238,14 @@ that predecessor, then runs the normal hooked Brit push. The two-device acceptan
 scenario is in `genesis/a2o/features/devflow/landing-queue.feature`.
 
 2026-12-15 — `just dev queue [json]` reads landing intents, author contacts and shared check inputs under the existing dev verb. No package script added. Inspect after fetching dev. Landing remains a separate action.
+
+### 2026-12-17 — Opt-in waits under status
+
+`just status sprint` keeps the existing verb and forwards arguments directly.
+Use `alerts`, `opportunities` or `watch` for discovery. Run `wait jenkins JOB next`,
+`wait inbox` or `wait stations` as one background task. Claude receives task
+completion. Codex can request a queued notice on its invoking thread with
+`--notify codex`. Two readers agreed on #2700 and two stale claims. The live
+queue operation succeeded. Idle resume remains unconfirmed. The root agent
+document and hc-dev-orchestrator command reference are projected from their
+packages. See the artifact-store sprint STATE for the operating limits.

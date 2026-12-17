@@ -711,10 +711,10 @@ habits:
       - "python3 -c \"import json,glob,re,sys;E=re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}');S=lambda v:[v] if isinstance(v,str) else [s for x in (v.values() if isinstance(v,dict) else v if isinstance(v,list) else []) for s in S(x)];F=sorted(glob.glob('.eprfs/status/memory/contributions/*.json'));B=[f for f in F for d in [json.load(open(f))] if any(E.search(s) for s in S({k:v for k,v in (d.get('imported') or {}).items() if k!='display'})+S(d.get('steward'))+S(d.get('author'))+S(d.get('classified_as'))+S(d.get('slots')))];print(f'{len(B)} of {len(F)} carry an email in an identity field',*B);sys.exit(1 if B else 0)\" (no tracked contribution carries an email of any shape in an IDENTITY field — `imported.*` except the authored `display`, `steward`, `author`, and any `classified_as`/`slots` string; authored `claim`, `display` and body text are the author's own speech and are not read (ruling R-P20, narrowing the 2026-09-24 whole-file any-email form, finding M7); MEASURED 2026-09-23 whole-file bracketed form: 250 of 251 carry one; MEASURED 2026-09-24 whole-file any-email form: 1 of 254 — project_civic_ai_outreach_thread.json, a correspondent's public address in its authored claim, exit 1; MEASURED 2026-09-24 identity fields (R-P20): `0 of 254 carry an email in an identity field`, exit 0; negative control: a copy with an email in `imported.gitName` exits 1 naming it while the claim-only copy passes)"
       - "test $(ls .eprfs/status/memory/contributions/*.acts.jsonl 2>/dev/null | wc -l) -gt 0 (the per-concern acts projection exists in the tracked store; MEASURED 2026-09-23: 0 files)"
     evidence: >
-      DELTA 2026-12-15 (status unchanged) — All 21 envelope tests passed. ThinkPad reclaimed four exited owners including an unreaped process and measured commit attribution on the successor. Unreadable process state still prevents reclamation.
-    evidence-fingerprint: sha256:39e23e09ec6e9b3b
-    evidence-bytes: 16919
-    evidence-entries: 14
+      DELTA 2026-12-17 (status unchanged). The agent documents now distinguish the invoking Codex thread from the native Berth session and its separate sprint-wait reader. All 2,502 package checks passed. A queued callback establishes neither resumption nor acceptance.
+    evidence-fingerprint: sha256:37ca0339c3e2f176
+    evidence-bytes: 17184
+    evidence-entries: 15
     first_move: >
       Widen the grammar. `parse_agent_ref` (elohim/epr-rea/src/actor.rs) becomes
       `parse_participant_ref` accepting `human:<handle>` beside `agent:<role>@<model>`, born with the

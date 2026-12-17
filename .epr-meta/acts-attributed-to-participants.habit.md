@@ -91,3 +91,5 @@ DELTA 2026-12-09 (STAYS RED; checks unchanged; station identity landing 1 at `a0
 DELTA 2026-12-11 (STAYS RED; checks unchanged; station identity landing 3 at `686713dd2f`). A ruling that clears a stale station is refused from the session that reworded it, found from the commit that changed that station's wording span (followed through renames in the same file; a revision that cannot be read, parsed or placed reads unmeasured and refuses), and it needs a registered actor claim naming the ruling's provider. Known limit: a station moved into another habit's file reads as born there, so the rewording before the move is not attributed.
 
 DELTA 2026-12-15 (status unchanged) — All 21 envelope tests passed. ThinkPad reclaimed four exited owners including an unreaped process and measured commit attribution on the successor. Unreadable process state still prevents reclamation.
+
+DELTA 2026-12-17 (status unchanged). The agent documents now distinguish the invoking Codex thread from the native Berth session and its separate sprint-wait reader. All 2,502 package checks passed. A queued callback establishes neither resumption nor acceptance.
