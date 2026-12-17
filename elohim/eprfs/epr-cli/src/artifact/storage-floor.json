@@ -1,0 +1,39 @@
+{
+  "toolchain": "1.100.0",
+  "sysroot": "bafkr4ic3gyme6ajwr7ctshk4jbarcby7vss75fhviiugl477rv4weqbhxq",
+  "tools": {
+    "gcc": "e0c67be333232e799dd868f67e79b56e0a0d798ba112ccec06bec2b2fd093c99",
+    "cc1": "a876940040d47eb7ff294e6487fdd9a1c3ba5275c619d7095acfe9985c1eba65",
+    "collect2": "d4c9b189ce7d1e7b31ecedc67df4b4e63d89b1c11e551f5f438eef34cbbb8041",
+    "as": "31aa2e5f2e5e5ef56282d4ce10e2ba06c109503bfe68c7a414dd62297f3d968d",
+    "ld": "2cf526b76b93dfef395029c8f5b3b3fa13696540bb5832ee0ddcc6dd1f29fae3"
+  },
+  "target": "x86_64-unknown-linux-gnu",
+  "flags": [
+    "--sysroot=$SYSROOT",
+    "-B$SYSROOT/usr/lib/gcc/x86_64-redhat-linux/14/",
+    "-B$SYSROOT/usr/lib64/",
+    "-march=x86-64-v2"
+  ],
+  "floorLoads": [
+    "lib64/ld-linux-x86-64.so.2",
+    "lib64/libc.so.6",
+    "lib64/libgcc_s.so.1",
+    "lib64/libm.so.6",
+    "lib64/libmvec.so.1",
+    "usr/lib/gcc/x86_64-redhat-linux/14/crtbeginS.o",
+    "usr/lib/gcc/x86_64-redhat-linux/14/crtendS.o",
+    "usr/lib/gcc/x86_64-redhat-linux/14/libgcc.a",
+    "usr/lib/gcc/x86_64-redhat-linux/14/libgcc_s.so",
+    "usr/lib64/Scrt1.o",
+    "usr/lib64/crti.o",
+    "usr/lib64/crtn.o",
+    "usr/lib64/libc.so",
+    "usr/lib64/libc_nonshared.a",
+    "usr/lib64/libdl.a",
+    "usr/lib64/libm.so",
+    "usr/lib64/libpthread.a",
+    "usr/lib64/librt.a",
+    "usr/lib64/libutil.a"
+  ]
+}

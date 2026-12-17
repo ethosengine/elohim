@@ -148,11 +148,14 @@ pub(super) fn expected(repo: &Path, descriptor: &MethodDescriptor) -> Result<Exp
     let tree = super::tool_line("cargo", &args, &crate_path).map_err(|e| {
         format!("{DECLARED}: the build's roster is unread: cargo tree for {spec} failed: {e}")
     })?;
-    let closure = tree_closure(&tree)?;
+    let mut closure = tree_closure(&tree)?;
     if closure.is_empty() {
         return Err(format!(
             "{DECLARED}: the build's roster is unread: cargo tree for {spec} names no package"
         ));
+    }
+    if super::storage_floor::selected(descriptor) {
+        remove_unused_build_edges(&metadata, &mut closure);
     }
     // Hardening 4, from the metadata call already made (no further cargo call): every closure
     // package with a custom-build target.
@@ -183,6 +186,70 @@ pub(super) fn expected(repo: &Path, descriptor: &MethodDescriptor) -> Result<Exp
         closure,
         scripted,
     })
+}
+
+/// Cargo tree includes build-dependencies of crates without build.rs (pnet_packet
+/// 0.34.0 declares glob this way). Remove a node only if every incoming edge in
+/// the locked resolve is demonstrably such an edge. An unknown parent stays.
+fn remove_unused_build_edges(metadata: &serde_json::Value, closure: &mut BTreeSet<String>) {
+    let packages = metadata["packages"].as_array().into_iter().flatten();
+    let unscripted: BTreeSet<_> = packages
+        .clone()
+        .filter_map(|p| {
+            let targets = p["targets"].as_array()?;
+            if targets.iter().all(|t| {
+                t["kind"]
+                    .as_array()
+                    .is_some_and(|k| !k.is_empty() && k.iter().all(|v| v != "custom-build"))
+            }) {
+                p["id"].as_str()
+            } else {
+                None
+            }
+        })
+        .collect();
+    let mut dead = BTreeSet::new();
+    let mut live = BTreeSet::new();
+    for node in metadata["resolve"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        for dep in node["deps"].as_array().into_iter().flatten() {
+            let Some(id) = dep["pkg"].as_str() else {
+                continue;
+            };
+            if node["id"].as_str().is_some_and(|p| unscripted.contains(p))
+                && dep["dep_kinds"]
+                    .as_array()
+                    .is_some_and(|k| !k.is_empty() && k.iter().all(|v| v["kind"] == "build"))
+            {
+                dead.insert(id);
+            } else {
+                live.insert(id);
+            }
+        }
+    }
+    let mut prune = BTreeSet::new();
+    let mut keep = BTreeSet::new();
+    for p in packages {
+        let name = format!(
+            "{}@{}",
+            p["name"].as_str().unwrap_or_default(),
+            p["version"].as_str().unwrap_or_default()
+        );
+        if p["id"]
+            .as_str()
+            .is_some_and(|id| dead.contains(id) && !live.contains(id))
+        {
+            prune.insert(name);
+        } else {
+            keep.insert(name);
+        }
+    }
+    for name in prune.difference(&keep) {
+        closure.remove(name);
+    }
 }
 
 /// The `name@version` of every package a `cargo tree --prefix none -f '{p}'` listing names:
@@ -451,7 +518,7 @@ fn classify(words: &[String]) -> Result<Command, String> {
 /// a specs file (`-specs`, `-specs=`), a compiler plugin (`-fplugin`, `-fplugin=`), another
 /// compiler-program prefix (`-B`, joined or separate), the `--march=` spelling, a bare
 /// `-target-feature` and a `-wrapper` (hardening 2).
-fn opaque(words: &[String]) -> Option<&str> {
+pub(super) fn opaque(words: &[String]) -> Option<&str> {
     options(words)
         .iter()
         .find(|w| {
@@ -747,7 +814,11 @@ pub(super) struct PrebuiltMember {
 
 pub(super) const PREBUILT_MEMBERS: &[PrebuiltMember] = &[];
 
-fn read_script(message: &serde_json::Value, root: &Path) -> Result<Script, String> {
+fn read_script(
+    message: &serde_json::Value,
+    root: &Path,
+    build: Option<&super::storage_floor::Build>,
+) -> Result<Script, String> {
     let id = message["package_id"].as_str().unwrap_or_default();
     let (package, source) = package_of(id);
     let out_dir = message["out_dir"].as_str().map(PathBuf::from).ok_or_else(|| {
@@ -788,7 +859,7 @@ fn read_script(message: &serde_json::Value, root: &Path) -> Result<Script, Strin
         let Some(command) = line.strip_prefix("running: ") else {
             continue;
         };
-        let words = command_words(command).ok_or_else(|| {
+        let mut words = command_words(command).ok_or_else(|| {
             format!(
                 "{DECLARED}: no evidence: {package}'s build script logged a command that does \
                  not read: {}",
@@ -796,8 +867,26 @@ fn read_script(message: &serde_json::Value, root: &Path) -> Result<Script, Strin
             )
         })?;
         let shown = || line.chars().take(200).collect::<String>();
+        // The vendored OpenSSL build preprocesses its version header. This exact
+        // invocation produces no object. Make's archives are judged separately.
+        if let Some(b) = build.filter(|_| {
+            package == "openssl-sys" && source == CRATES_IO && version_of(id) == "0.9.117"
+        }) {
+            if b.openssl_probe(&out_dir) == words {
+                continue;
+            }
+        }
         match classify(&words) {
             Ok(Command::Compile) => {
+                if let Some(b) = build {
+                    if words.first().map(Path::new) != Some(&b.target.join("gcc")) {
+                        return Err(format!(
+                            "{DECLARED}: {package} bypassed the storage compiler"
+                        ));
+                    }
+                    words[0] = b.floor.gcc.display().to_string();
+                    b.floor.check_compile(&mut words)?;
+                }
                 if let Some(form) = opaque(&words) {
                     return Err(format!(
                         "{DECLARED}: unjudgeable: {package}'s compile of {} carries {form}, whose \
@@ -883,12 +972,23 @@ fn judge_script(script: &Script, march: &str) -> Vec<String> {
 /// Judge the build `messages` (cargo `--message-format=json` lines) at `march`, bound to `bytes`
 /// as the `bin` executable it produced: `Ok(notes)` when every build script has affirmative
 /// evidence or holds its exception, else every reason it does not.
+#[cfg(test)]
 pub(super) fn judge(
     messages: &Path,
     bytes: &[u8],
     bin: &str,
     march: &str,
     expected: &Expected,
+) -> Result<Vec<String>, Vec<String>> {
+    judge_build(messages, bytes, bin, march, expected, None)
+}
+pub(super) fn judge_build(
+    messages: &Path,
+    bytes: &[u8],
+    bin: &str,
+    march: &str,
+    expected: &Expected,
+    build: Option<&super::storage_floor::Build>,
 ) -> Result<Vec<String>, Vec<String>> {
     let text = std::fs::read_to_string(messages).map_err(|e| {
         vec![format!(
@@ -1036,15 +1136,40 @@ pub(super) fn judge(
         .iter()
         .filter(|m| m["reason"] == "build-script-executed")
     {
-        let script = match read_script(message, &root) {
+        let script = match read_script(message, build.map_or(&root, |b| b.target.as_path()), build)
+        {
             Ok(script) => script,
             Err(reason) => {
                 missing.push(reason);
                 continue;
             }
         };
+        if let Some(b) = build.filter(|_| {
+            script.source == CRATES_IO
+                && matches!(
+                    (script.package.as_str(), script.version.as_str()),
+                    ("openssl-sys", "0.9.117") | ("libsodium-sys-stable", "1.24.5")
+                )
+        }) {
+            match super::storage_make::verify(
+                b,
+                &script.out_dir,
+                &script.objects,
+                script.package == "libsodium-sys-stable",
+            ) {
+                Ok(n) => notes.push(format!(
+                    "isa-c: {}: {n} make objects verified",
+                    script.package
+                )),
+                Err(e) => missing.push(format!("{DECLARED}: {}: {e}", script.package)),
+            }
+            continue;
+        }
         let exception = EXCEPTIONS.iter().find(|e| {
-            e.package == script.package && script.source == CRATES_IO && e.version == script.version
+            e.package == script.package
+                && script.source == CRATES_IO
+                && (e.version == script.version
+                    || (build.is_some() && e.package == "blake3" && script.version == "1.8.2"))
         });
         let mut findings = match exception {
             Some(exception) => judge_exception(&script, exception),

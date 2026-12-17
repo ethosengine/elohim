@@ -91,3 +91,5 @@ DELTA 2026-12-16 UTC (status unchanged) — Seven gates passed at 7b1f61ce9. Thi
 DELTA 2026-12-16 UTC (status unchanged) — Resume private-feedback-loop/BR1-gate in .worktrees/thinkpad-reliability. At 4885420fa the suite list digest failed named dispatch and coverage floor checks. See [restart instructions](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#resume-at-br1-gate). BR1-land and BR2-live remain open.
 
 DELTA 2026-12-16 UTC (status unchanged) — BR1-gate passed both dispatch checks and all seven gates on ee8d4720f above 75dd60197. [Resume at BR1-land](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#resume-at-br1-land) for settlement, release validation and BR2-live.
+
+DELTA 2026-12-17 UTC (status unchanged) — BR1-land stopped before transmission on the first base change. All seven gates passed at c1c6a2c78 before dev advanced again. [Resume BR1-land above e746eb04d](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#resume-at-br1-land) and check the dedicated rollout before BR2-live.

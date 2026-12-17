@@ -146,3 +146,43 @@ build script opened or the instruction set of the resulting binary.
 Keep this receipt separate from native derivations. The additional flags
 and paths differ from the historical method. The experiment never calls
 `artifact put` and supplies no authorization to reuse or launch the output.
+
+## Produce storage natively on the verified v2 floor
+
+Use a prepared worktree on Ethosengine. The compiler installation must contain
+the pinned GCC driver, cc1 and collect2. The assembler and BFD linker must
+match the digests in the [storage declaration](../../../../../elohim/eprfs/epr-cli/src/artifact/storage-floor.json).
+Use the verified archive and compiler from the rehearsal. The cache and Cargo
+pool must be private to the builder. Set EPR_BIN to an absolute path to the
+updated EPR executable built with support for this device’s payload store.
+
+From the checkout root, run the same request twice.
+
+```bash
+export EPR_STORAGE_GCC="$CC_FLOOR"
+export EPR_STORAGE_ARCHIVE="$ARCHIVE"
+export EPR_STORAGE_CACHE="$CACHE"
+genesis/orchestrator/storage-produce.sh
+genesis/orchestrator/storage-produce.sh
+```
+
+The script saves the method, key and result in the printed request directory.
+The storage recipe uses the mesh build’s source manifest, dev profile and
+p2p and p2p-iroh features. It runs Cargo offline with the lockfile and one
+job. The recorder creates an isolated directory under the storage pool slot.
+Its evidence directory holds Cargo JSON and the GNU BFD map. The commands
+directory holds successful object hashes and compiler arguments. Keep these
+machine-local files on the producer.
+
+A cold request must print the output and manifest CIDs and the derived reach.
+The recorder requests crossing under existing grants. A private result stays
+local. A repeat with a compatible, verified record prints `"local":true`
+with the same key, output and manifest. It verifies the signed build note,
+checks the recorded requirements against this host and streams the local
+chunks. A local selection does not install or run the binary.
+
+An archive mismatch, a changed compiler, an unexpected linker input or a
+moved source closure invalidates the attempt. Correct the named input and
+repeat the request. Keep the Python diagnostic independent. For K7, compare
+the input CIDs before requesting a sibling variant. A shared target alone
+cannot authorize a draw across different compiler inputs.

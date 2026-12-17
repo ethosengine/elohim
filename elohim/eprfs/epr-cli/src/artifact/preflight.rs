@@ -57,7 +57,11 @@ pub(super) fn repository_scope(options: &Options) -> ArtifactResult<cid::Cid> {
 
 /// Evaluate every applicable item, with no attestation, payload-store open or flow-store write.
 /// Independent checks continue after a failure; dependent checks report the absent prerequisite.
-pub(super) fn check(options: &Options, descriptor: &MethodDescriptor) -> ArtifactResult<Prepared> {
+pub(super) fn check(
+    options: &Options,
+    descriptor: &MethodDescriptor,
+    build: Option<&storage_floor::Build>,
+) -> ArtifactResult<Prepared> {
     let mut missing = Vec::new();
     let mut gaps = Vec::new();
     if descriptor.name != MESH_BUILD {
@@ -109,7 +113,9 @@ pub(super) fn check(options: &Options, descriptor: &MethodDescriptor) -> Artifac
     // Ruling 3 (L2a rework): the record at HEAD declares the target, not the descriptor alone.
     if let Some(target) = &target {
         missing.extend(isa_c::native(descriptor));
-        missing.extend(isa_c::policy_declares(&options.repo, descriptor, target));
+        if build.is_none() {
+            missing.extend(isa_c::policy_declares(&options.repo, descriptor, target));
+        }
     }
     if let Err(e) = check_build_env(descriptor) {
         missing.push(format!("{COMPILER}: {e}"));
@@ -149,7 +155,9 @@ pub(super) fn check(options: &Options, descriptor: &MethodDescriptor) -> Artifac
                     bytes,
                     &mut missing,
                 );
-                if let Err(e) = check_linker(descriptor, selections, bytes) {
+                if let Some(build) = build {
+                    build.verify(bytes)?;
+                } else if let Err(e) = check_linker(descriptor, selections, bytes) {
                     missing.push(format!("{COMPILER}: {e}"));
                 }
             }
@@ -172,7 +180,14 @@ pub(super) fn check(options: &Options, descriptor: &MethodDescriptor) -> Artifac
                         let judged = isa_c_evidence::expected(&options.repo, descriptor)
                             .map_err(|reason| vec![reason])
                             .and_then(|expected| {
-                                isa_c_evidence::judge(messages, bytes, bin, target.march, &expected)
+                                isa_c_evidence::judge_build(
+                                    messages,
+                                    bytes,
+                                    bin,
+                                    target.march,
+                                    &expected,
+                                    build,
+                                )
                             });
                         match judged {
                             Ok(notes) => notes.iter().for_each(|note| eprintln!("{note}")),

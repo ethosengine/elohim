@@ -133,3 +133,28 @@ method CID and seven different input CIDs. The family reader substitutes
 only target fields and requires the same input. It cannot select another
 of these seven keys on a miss. A recorded build on the shared floor and
 reciprocal family fetches remain open.
+
+## 2026-12-16 · K6 and F2 native storage
+
+On Ethosengine, the [native request](f2r-runbook.md) at 27ef96794 reproduced
+all 14 historical probes. Cargo built offline in 20m03s. The final link
+loaded the exact 19 declared floor inputs. The recorder checked the actual
+Cargo stream, C commands and retained objects. Brit verified the build note
+against the method, key, signer and 534,585,896-byte output. The custody
+Produce crossed under the existing self reach. The second request verified
+the local chunks and recorded Use without starting Cargo compilation.
+[The receipt](evidence/f2r-native-1216.json) includes both events, the
+extracted requirements, the tool fingerprints and the refusal probes.
+
+Ark on emulated Nehalem admitted this storage output and refused the
+recorded incompatible EPR control on ISA before launch. This checks
+admission. It does not establish execution of every dispatched code path.
+The recorder still reports partial instruction decoding and pending checks
+for build scripts, dependency sources and compiler input attestations.
+
+K7 remains open. The folded family had one variant and one holder here.
+An exact sibling lookup returned no records and fetch reported local-only
+custody. The seven earlier inputs remain distinct under H13. A different
+compiler input needs verified variant-set membership, conformance evidence
+for that variant and admission on the consuming host before reciprocal
+selection can proceed. F1r still needs its own sibling landing.

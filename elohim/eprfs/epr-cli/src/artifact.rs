@@ -64,6 +64,8 @@ mod isa_c_evidence;
 mod preflight;
 mod reach;
 mod requires;
+mod storage_floor;
+mod storage_make;
 pub(crate) use requires::inline_doc as requires_inline_doc;
 #[cfg(test)]
 use requires::read_requires;
@@ -122,11 +124,11 @@ pub fn usage() -> String {
      (the mesh-build method descriptor; target names: arch, isa, os, libc, cflags, sysroot)\n  \
      | key --method FILE [--repo ROOT] [--print input|key|lines] [--json] \
      (compute the derivation key at HEAD. Use --print lines for the exact input document before a build. A dirty view exits 3 and emits no lines)\n  \
-     | put --method FILE --input CID --bytes PATH --project P [--commit SHA] [--duration-ms N] \
+     | put --method FILE --input CID [--bytes PATH] --project P [--commit SHA] [--duration-ms N] \
      [--build-messages FILE] \
      [--requires FILE.json] [--repository NAME] [--cross] [--release CID --release-bin NAME] \
      [--repo ROOT] [--payload-store DIR] [--json] \
-     (record a built artifact: descriptor, brit build attestation, one custody Produce carrying \
+     (storage with target.sysroot builds internally using EPR_STORAGE_ARCHIVE, EPR_STORAGE_CACHE, EPR_STORAGE_GCC and CARGO_TARGET_DIR; omit --bytes and --build-messages. Record a built artifact: descriptor, brit build attestation, one custody Produce carrying \
      the reach derived from its inputs (self or private, never an argument) that crosses with \
      --cross unless private; extracts ELF Requires and evidence; --requires may only tighten; \
      Requires and evidence are stored locally, not yet served to siblings (K3 part 2: \
@@ -233,7 +235,7 @@ pub fn run(args: &[String]) -> ArtifactResult<ExitCode> {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Options {
     repo: PathBuf,
     from: Option<PathBuf>,
@@ -953,6 +955,9 @@ fn effective_selection(
     config: &toml::Value,
 ) -> ArtifactResult<(MethodDescriptor, host::Selections)> {
     validate_target_inputs(&descriptor.non_path_inputs)?;
+    if storage_floor::selected(descriptor) {
+        storage_floor::config(config)?;
+    }
     let mut effective = descriptor.clone();
     let selections = host::resolve(
         &mut effective.non_path_inputs,
@@ -1495,7 +1500,16 @@ fn put(options: &Options) -> ArtifactResult<ExitCode> {
     release_slots(options)?;
     Options::required(&options.input, "--input")?;
     let descriptor = read_descriptor(options).map_err(unrecorded)?;
-    let prepared = preflight::check(options, &descriptor)?;
+    let build = if storage_floor::selected(&descriptor) {
+        match storage_floor::build(options, &descriptor)? {
+            Some(b) => Some(b),
+            None => return Ok(ExitCode::SUCCESS),
+        }
+    } else {
+        None
+    };
+    let options = build.as_ref().map_or(options, |b| &b.options);
+    let prepared = preflight::check(options, &descriptor, build.as_ref())?;
     record_artifact(
         options,
         &prepared.descriptor,

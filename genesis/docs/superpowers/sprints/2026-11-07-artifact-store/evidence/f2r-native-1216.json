@@ -1,0 +1,251 @@
+{
+  "date": "2026-12-16",
+  "request": "genesis/orchestrator/storage-produce.sh",
+  "sysroot": "bafkr4ic3gyme6ajwr7ctshk4jbarcby7vss75fhviiugl477rv4weqbhxq",
+  "tools": {
+    "tool:gcc": "bafkr4ieib3bonvykukv5ysi7nkevjex3qcoyvvjm6waiqinzlwxnx75zam",
+    "tool:storage-cargo": "bafkr4ia72nnplm242hhcq6vrc24arsvgpdcjp5gun237g6bwlmf7aoeaqe",
+    "tool:storage-rustc": "bafkr4idxdrzxkrkydyst7nlkchl2gi6eecm4mhelugkpvlg7j4nynxegfu",
+    "tool:cc1": "bafkr4igddyckfe4r6x3dxm5yilq77wrg7zwoeegxyd6q3wxpr2jmjbvfym",
+    "tool:collect2": "bafkr4ighcljhizfq4af2ftuxk556owc5q5ff5l3xhxp2o7sn7olmrv2ecy",
+    "tool:as": "bafkr4ifxsh2l452mn2ghzl6fx7fdizbrcea4vqobrvnpg66xigbs7idu5m",
+    "tool:ld": "bafkr4ifbtnb4v24j2t4rt73yntbrjhk662t2diieunrwzxt33vlov44hbi",
+    "tool:ld.bfd": "bafkr4ifbtnb4v24j2t4rt73yntbrjhk662t2diieunrwzxt33vlov44hbi",
+    "tool:link-driver": "bafkr4idnt3xz4hpnhw2q7ecysby5dpzy2raabxrrzryy52p6i37wjkaeba",
+    "tool:link-driver:target": "bafkr4iecgjqi6cz35jfpdnuh73axg5al4rslcws2kogcwcq2ytgitcqjbm",
+    "tool:storage-recipe": "bafkr4ieuijqqw3uqipxh3dv63ulmsnh7vo537p7b3l2daixhfrjpmz46fu",
+    "tool:storage-wrapper": "bafkr4ifhzor5wfrzcay7gwrjy4t6ekjiflt3twao72c7cuz6d6ebtmch6e",
+    "tool:storage-cflags": "bafkr4ifc2i4tywpg6jpvk5gzekqo6epu3erhjbl7yf3neavmh5gmilhzn4",
+    "tool:storage-rustflags": "bafkr4if5z55ozo4ycus3i5r74fiurxxztu5zhx7vs5b7tuci7inhz2sgpy"
+  },
+  "matchedProbes": {
+    "tool:link-driver": "bafkr4idnt3xz4hpnhw2q7ecysby5dpzy2raabxrrzryy52p6i37wjkaeba",
+    "tool:link-driver:target": "bafkr4iecgjqi6cz35jfpdnuh73axg5al4rslcws2kogcwcq2ytgitcqjbm",
+    "link:crt1.o": "bafkr4ibmd4ynpe5pn7cadsf2hnfat7t27zj4xeicfveo2smjdzmclkc7wi",
+    "link:Scrt1.o": "bafkr4if7jxd4edatuuzwnq24afcytntncjzylqet4r4twxxwmsot7nb7fy",
+    "link:crtbeginS.o": "bafkr4ihekwplzgjhh2fdryxuwbngl7eeo65vk3gngkjueuj6wnro3beczq",
+    "link:crtendS.o": "bafkr4ibpluh4lk4bpxluexqkiy2o33kqam7ciyzjzty2vcj5qqvpbzd2ry",
+    "link:libgcc.a": "bafkr4ib6iah44hawzamjxhipwljselacr3wqtwyzdsf5ptqgv4qsyvjj6a",
+    "link:libc_nonshared.a": "bafkr4igk2aqv2ybnnrm5unw4chdx7s7k4r4b4lslxbjje47xjoscj54kwq",
+    "link:libc.so>/lib64/ld-linux-x86-64.so.2": "bafkr4if3qtg2kyys7oedzwj73cbr3qamveml4tr3icxpqbuyqafnqdaxjy",
+    "link:libc.so>/lib64/libc.so.6": "bafkr4iejj6shndtliewiggqnds7qtdz34woahxtz3rlxgywnbs5l6xr3fm",
+    "link:libc.so>/usr/lib64/libc_nonshared.a": "bafkr4igk2aqv2ybnnrm5unw4chdx7s7k4r4b4lslxbjje47xjoscj54kwq",
+    "link:libgcc_s.so>/lib64/libgcc_s.so.1": "bafkr4ihkwb7cgviqcaloyz5goqv5o2bwnwdeys4ak4pq5pjbldtebvdvsu",
+    "link:libm.so>/lib64/libm.so.6": "bafkr4igahqtucdo2rric3tg65x5nukduoscvf5pbd3sd4ewx3ygt7sfkcy",
+    "link:libm.so>/lib64/libmvec.so.1": "bafkr4icd5ilr6u4gj2phue3k6hgclsqti2mestpmpupd4aknkh2xiobsh4"
+  },
+  "verifiedFloorLoads": 19,
+  "compiles": [
+    "ring: 30 compile(s) at -march=x86-64-v2",
+    "blake3 excepted (6 compile(s))",
+    "libsodium-sys-stable: 452 make objects verified",
+    "openssl-sys: 1122 make objects verified",
+    "libsqlite3-sys: 1 compile(s) at -march=x86-64-v2"
+  ],
+  "recorded": {
+    "project": "elohim-storage",
+    "method": "bafyreigm4ydddlivkbnuznu5zfasz5ldqcgwqigvo5oywludmd3lcqnjcm",
+    "input": "bafkr4ieos3wtahd7szjtay7ws64ppczokxnn3bhkqev3zzhenqqq4qkyjy",
+    "key": "bafyreihymsf65eshp2vgqkhpfbwh7kt5d3njrbg7z7mj4ytolrm7gei62m",
+    "output": "bafkr4iekspmeh2g3jbjmfo763vmuarwdluoeiapqnp6ezq5p7mmev6mkd4",
+    "manifest": "bafyreibg2mn55popwt2vixekiday6ym5v7o463gprbbfvhnnt6srkhfnry",
+    "bytes": 534585896,
+    "commit": "27ef9679444138e747b10df5a82d68b11f7c9485",
+    "agentId": "1fc315045b0ca83bc916e6d2881838df4d86852607cf6d9ede4f65e778f69077",
+    "reach": "self",
+    "crosses": true
+  },
+  "verifiedBritNote": {
+    "cid": "bafyreid2ihonnzbfixazlomy5ifjl73jdnnjnd25gxgexhstguo33xctwe",
+    "stepName": "mesh-build:elohim-storage",
+    "epoch": 2,
+    "builtAt": "2026-12-16T23:18:44.442438358+00:00",
+    "buildDurationMs": 1205943,
+    "inputsHash": "bafyreihymsf65eshp2vgqkhpfbwh7kt5d3njrbg7z7mj4ytolrm7gei62m",
+    "success": true
+  },
+  "produce": "bafyreicbbn7ai4fjfdlam2r7fyeumzx37qfhdh6z7qn4lglprftn7qlz3q",
+  "requires": "bafkr4ieww7wnyjfhkl4aepxft7az7vufsloexde3td37ls4ft64swt2t2u",
+  "statement": [
+    {
+      "axis": "abi.libc",
+      "predicate": {
+        "kind": "at-least",
+        "value": {
+          "components": [
+            2,
+            39
+          ],
+          "line": "glibc"
+        }
+      },
+      "source": "extracted"
+    },
+    {
+      "axis": "abi.loader",
+      "predicate": {
+        "kind": "present",
+        "value": [
+          "/lib64/ld-linux-x86-64.so.2"
+        ]
+      },
+      "source": "extracted"
+    },
+    {
+      "axis": "arch",
+      "predicate": {
+        "kind": "equal",
+        "value": "x86_64"
+      },
+      "source": "extracted"
+    },
+    {
+      "axis": "isa.x86",
+      "narrowing": {
+        "evidence": "bafyreigm4ydddlivkbnuznu5zfasz5ldqcgwqigvo5oywludmd3lcqnjcm",
+        "removed": [
+          "ace_en",
+          "adx",
+          "aes",
+          "avx",
+          "avx2",
+          "avx512_vbmi2",
+          "avx512bw",
+          "avx512cd",
+          "avx512dq",
+          "avx512f",
+          "avx512ifma",
+          "avx512vl",
+          "avx_ifma",
+          "bmi1",
+          "bmi2",
+          "f16c",
+          "fma",
+          "fma4",
+          "lzcnt",
+          "movbe",
+          "osxsave",
+          "pclmulqdq",
+          "phe_en",
+          "rdrand",
+          "rdseed",
+          "rng_en",
+          "sha512",
+          "sha_ni",
+          "sm3",
+          "sm4",
+          "vaes",
+          "vpclmulqdq",
+          "xop"
+        ]
+      },
+      "predicate": {
+        "kind": "subset",
+        "value": [
+          "cx16",
+          "lahf_lm",
+          "popcnt",
+          "sse3",
+          "sse4_1",
+          "sse4_2",
+          "ssse3"
+        ]
+      },
+      "source": "declared"
+    },
+    {
+      "axis": "kernel.linux",
+      "predicate": {
+        "kind": "at-least",
+        "value": {
+          "components": [
+            3,
+            2,
+            0
+          ],
+          "line": "linux"
+        }
+      },
+      "source": "extracted"
+    },
+    {
+      "axis": "lib",
+      "predicate": {
+        "kind": "present",
+        "value": [
+          "ld-linux-x86-64.so.2",
+          "libc.so.6",
+          "libgcc_s.so.1",
+          "libm.so.6"
+        ]
+      },
+      "source": "extracted"
+    },
+    {
+      "axis": "os",
+      "predicate": {
+        "kind": "equal",
+        "value": "linux"
+      },
+      "source": "extracted"
+    }
+  ],
+  "repeat": {
+    "bytes": 534585896,
+    "commit": "27ef9679444138e747b10df5a82d68b11f7c9485",
+    "key": "bafyreihymsf65eshp2vgqkhpfbwh7kt5d3njrbg7z7mj4ytolrm7gei62m",
+    "local": true,
+    "manifest": "bafyreibg2mn55popwt2vixekiday6ym5v7o463gprbbfvhnnt6srkhfnry",
+    "output": "bafkr4iekspmeh2g3jbjmfo763vmuarwdluoeiapqnp6ezq5p7mmev6mkd4",
+    "record": "bafyreicbbn7ai4fjfdlam2r7fyeumzx37qfhdh6z7qn4lglprftn7qlz3q",
+    "requires": "bafkr4ieww7wnyjfhkl4aepxft7az7vufsloexde3td37ls4ft64swt2t2u",
+    "use": "bafyreifmfd5gxmm6ndbi4njaeqapeworuhmyiwvwryaqueni4axnk2ej5m"
+  },
+  "nehalem": {
+    "admitted": "bafkr4iekspmeh2g3jbjmfo763vmuarwdluoeiapqnp6ezq5p7mmev6mkd4",
+    "refusedIsa": "bafkr4iegssvf5wttov34c4scds5o5qwfoqxpcmz3s3x3sm73lkgdyybkpy"
+  },
+  "refusals": {
+    "EPR_STORAGE_ARCHIVE": "storage floor: archive CID mismatch",
+    "EPR_STORAGE_GCC": "storage floor: substituted gcc",
+    "CFLAGS_x86_64_unknown_linux_gnu": "CFLAGS_x86_64_unknown_linux_gnu is set in the build environment and the method does not record it with that value; build under the recorded environment (the mesh build scrubs it)",
+    "source": "storage floor: source or inputs moved",
+    "external": "storage floor: put builds storage itself; external evidence refused"
+  },
+  "siblingRecords": [],
+  "family": {
+    "family": "bafyreibruapv2pordcf5if6nyeb6gtazptn7fdsxxqory6udbcxfsqyf6q",
+    "variants": [
+      {
+        "claims": [
+          {
+            "availability": "local",
+            "device": "did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB",
+            "output": "bafkr4iekspmeh2g3jbjmfo763vmuarwdluoeiapqnp6ezq5p7mmev6mkd4",
+            "requires": "bafkr4ieww7wnyjfhkl4aepxft7az7vufsloexde3td37ls4ft64swt2t2u"
+          }
+        ],
+        "holders": [
+          {
+            "device": "did:key:z6MkpZRhMwWJpv7HeZyArTUkbnG6DUyukQp18MxUs2fHVMZB",
+            "output": "bafkr4iekspmeh2g3jbjmfo763vmuarwdluoeiapqnp6ezq5p7mmev6mkd4",
+            "requires": {
+              "Unanimous": "bafkr4ieww7wnyjfhkl4aepxft7az7vufsloexde3td37ls4ft64swt2t2u"
+            },
+            "self": true
+          }
+        ],
+        "key": "bafyreihymsf65eshp2vgqkhpfbwh7kt5d3njrbg7z7mj4ytolrm7gei62m",
+        "outputs": [
+          "bafkr4iekspmeh2g3jbjmfo763vmuarwdluoeiapqnp6ezq5p7mmev6mkd4"
+        ],
+        "requires": {
+          "Unanimous": "bafkr4ieww7wnyjfhkl4aepxft7az7vufsloexde3td37ls4ft64swt2t2u"
+        }
+      }
+    ]
+  },
+  "fetch": {
+    "gap": "fetch gap: local-only-custody: custody of bafkr4iekspmeh2g3jbjmfo763vmuarwdluoeiapqnp6ezq5p7mmev6mkd4 is local-only; fetch requires another device holding the output; no remote holder is available"
+  }
+}

@@ -903,3 +903,27 @@ fn every_exception_names_its_reason_in_one_sentence() {
         );
     }
 }
+
+#[test]
+fn unused_build_edge_requires_positive_evidence_from_every_parent() {
+    let mut metadata = serde_json::json!({
+      "packages":[
+       {"id":"parent","name":"pnet_packet","version":"0.34.0","targets":[{"kind":["lib"]}]},
+       {"id":"glob","name":"glob","version":"0.3.3","targets":[{"kind":["lib"]}]}
+      ],
+      "resolve":{"nodes":[{"id":"parent","deps":[{"pkg":"glob","dep_kinds":[{"kind":"build"}]}]}]}
+    });
+    let retained = |m: &serde_json::Value| {
+        let mut closure = std::collections::BTreeSet::from(["glob@0.3.3".to_owned()]);
+        super::remove_unused_build_edges(m, &mut closure);
+        !closure.is_empty()
+    };
+    assert!(!retained(&metadata));
+    let mut scripted = metadata.clone();
+    scripted["packages"][0]["targets"][0]["kind"][0] = serde_json::json!("custom-build");
+    assert!(retained(&scripted));
+    metadata["resolve"]["nodes"].as_array_mut().unwrap().push(
+        serde_json::json!({"id":"other","deps":[{"pkg":"glob","dep_kinds":[{"kind":null}]}]}),
+    );
+    assert!(retained(&metadata));
+}
