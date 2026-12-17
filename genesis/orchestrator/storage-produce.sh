@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
-# Opt-in storage production. Describe and put see the same scrubbed build environment.
+# Production and verification use the same scrubbed storage environment.
 set -euo pipefail
-if (( $# > 1 )) || [[ $# == 1 && $1 != --inputs-only ]]; then
-  echo "usage: $0 [--inputs-only]" >&2
+usage() {
+  echo "usage: $0 [--inputs-only | --conform LOCAL SIBLING NOTES_REPO | --draw DEST] (absolute paths)" >&2
   exit 2
-fi
+}
+case "${1-}" in
+  '') (( $# == 0 )) || usage ;;
+  --inputs-only) (( $# == 1 )) || usage ;;
+  --conform) [[ $# == 4 && $2 == /* && $3 == /* && $4 == /* ]] || usage ;;
+  --draw)
+    [[ $# == 2 && $2 == /* ]] || usage
+    [[ ! -e $2 && ! -L $2 ]] || { echo "draw needs a fresh destination" >&2; exit 2; }
+    ;;
+  *) usage ;;
+esac
 cd "$(dirname "$0")/../.."
 : "${EPR_STORAGE_ARCHIVE:?set the verified storage archive}" "${EPR_STORAGE_CACHE:?set a private cache directory}" "${EPR_STORAGE_GCC:?set the pinned GCC executable}"
 epr=$(command -v "${EPR_BIN:-epr}")
@@ -43,6 +53,16 @@ storage_artifact key --method "$receipt/method.json" --json > "$receipt/key.json
 if [[ ${1-} == --inputs-only ]]; then
   storage_artifact key --method "$receipt/method.json" --print lines > "$receipt/input.lines"
   cat "$receipt/key.json"
+  exit 0
+fi
+if [[ ${1-} == --conform ]]; then
+  storage_artifact conform "$2" "$3" "$4" --method "$receipt/method.json" > "$receipt/conformance.json"
+  cat "$receipt/conformance.json"
+  exit 0
+fi
+if [[ ${1-} == --draw ]]; then
+  storage_artifact fetch --method "$receipt/method.json" --dest "$2" --json > "$receipt/draw.json"
+  cat "$receipt/draw.json"
   exit 0
 fi
 storage_artifact put --project elohim-storage --method "$receipt/method.json" \

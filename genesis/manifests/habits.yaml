@@ -2540,10 +2540,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-17 (Shem). The installed AlmaLinux 10 x86_64_v2 unzip 6.0-69.el10 matched the signed RPM bytes. The Genesis view distinguishes all three reviewed digests and rejects unknown builds. Both focused gate-recipe-key tests passed.
-    evidence-fingerprint: sha256:d8dff1976c166c75
-    evidence-bytes: 9545
-    evidence-entries: 21
+      DELTA 2026-12-17 (K7, unwired). In 17 storage wrapper checks, conform and method-only draw preserved the scrubbed tool environment and propagated refusal 3 without calling put. Only the no-argument request produced in the fixture. Live sibling draws remain open.
+    evidence-fingerprint: sha256:2517e74ebda4812f
+    evidence-bytes: 9809
+    evidence-entries: 22
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;

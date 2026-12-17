@@ -234,10 +234,11 @@ device. The conformance step executes both verified binaries locally.
 The final destination must be fresh and inside the daemon's install scope.
 
 ```bash
-epr artifact conform "$LOCAL_BINARY" "$SIBLING_BINARY" "$SIBLING_NOTES_REPO" \
-  --method "$METHOD" > "$work/conformance.json"
-epr artifact fetch --method "$METHOD" --dest "$work/storage" --json > "$work/draw.json"
-python3 -B f2r_preflight.py draw "$work/draw.json" --requested "$LOCAL_KEY" \
+# From the clean checkout root, keep the production exports and use absolute paths.
+set -e
+genesis/orchestrator/storage-produce.sh --conform "$LOCAL_BINARY" "$SIBLING_BINARY" "$SIBLING_NOTES_REPO" > "$work/conformance.json"
+genesis/orchestrator/storage-produce.sh --draw "$work/storage" > "$work/draw.json"
+python3 -B genesis/docs/superpowers/sprints/2026-11-07-artifact-store/f2r_preflight.py draw "$work/draw.json" --requested "$LOCAL_KEY" \
   --produced "$SIBLING_KEY" --family "$FAMILY" --peer "$SIBLING_DID" \
   --output "$OUTPUT" --manifest "$MANIFEST" --membership "$work/verified-references.json"
 ```
