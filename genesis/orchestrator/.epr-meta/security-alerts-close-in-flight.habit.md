@@ -27,3 +27,5 @@ responsibility."
 Baseline measured 2026-11-12 from the GitHub API by the orchestrator:
 478 open (16 critical, 190 high, 213 medium, 59 low; 10 unpatchable).
 Fixed by month: July 510 / Aug 16 / Sep 15 / Oct 0 / Nov 0.
+
+2026-12-17 — At aa487d6e76, 392 of 408 GitHub alert numbers no longer matched local resolutions, including all four criticals. Strict paydown still refuses the service manifest over shared glob 7.2.3. Status stays red pending a post-landing harvest.

@@ -22,7 +22,6 @@ cites:
   - package.json
   - pnpm-workspace.yaml
   - pnpm-lock.yaml
-  - .npmrc
   - genesis/data/timeline/backlog/dependabot-triage.md
 ---
 
@@ -148,6 +147,39 @@ the lock diff are unchanged before committing this one.
 
 ## Current decision
 
+**2026-12-17, candidate 56d17dc561.** The authenticated open-alert read returned
+408 GitHub numbers across both ecosystems. The harvester grouped them into 374
+advisory, package, ecosystem and manifest combinations. The two Vite alerts
+share a fingerprint, so verification compared each GitHub range separately
+with the resolved versions. For direct declarations the comparison used the
+manifest and its importer. Of 341 npm alerts, 340 no longer match locally.
+Only a post-landing harvest can show closure.
+
+Both Vite lines moved to their patched releases (6.4.6 and 8.1.7). The lock
+also has cross-spawn 7.1.2 and websocket-driver 0.8.3. Web Test Runner 1
+removed the extract-zip chain. Metro 0.83.8 dropped image-size 1.2.1.
+Less still uses 0.5.5, outside both reported ranges. Angular runtime peers and
+compiler-cli resolve to 22.2.7. The patched Angular build tool stays at 22.1.0.
+Drop each override when its parent accepts the fixed release directly.
+
+The frozen install and the storage-client-ts, elohim-library and elohim-app
+gates passed. Lamad passed 2,808 tests after cf8553d49d removed an unused
+animation import. The core and Qahal browser suites passed. Imagodei had the
+same 29 named browser failures on the baseline and candidate. The MCP build
+and stdio validation smoke passed with canonical relationship names such as
+`DEPENDS_ON`. Callers using the old lowercase examples must switch to the
+enum values. OSV returned no matches for the 187 new npm versions queried.
+
+**Remaining npm alert #1156.** The two direct glob consumers use 14.0.9.
+The shared lock still contains 7.2.3. In particular, rimraf 3 calls glob with a
+callback and test-exclude 6 passes it to promisify. A blanket override to 14
+breaks that interface. Upgrade the legacy consumers together, including Karma,
+Jest 29 and NYC. Until then, avoid relying on absolute ignore patterns under a
+working directory whose path contains braces. The strict paydown check refuses
+the service manifest because it judges every copy in the shared lock.
+
+## Earlier decision
+
 **Open, ready to run; not landed on 2026-10-03.** The override set is resolution-proven only.
 Landing needs `pnpm install` in the shared working tree and the JS gates for all 25 workspace
 projects; the dispatching session had an alpha fleet roll in flight in that tree and
@@ -165,7 +197,14 @@ releases a version that requires the patched range.
 
 ## Verification
 
-None yet. Closure requires a green gate run plus the alerts API showing the count drop.
+The frozen install passed. OSV reported no advisories for the 187 newly
+resolved npm versions after a second pass on Fastify, follow-redirects and
+the Hono adapter. Old Vite and cross-spawn versions served as positive controls.
+The agent SDK passed 76 tests. MCP compiled and its local stdio client verified
+valid and invalid graph input. The HTTP transport started and closed. The
+storage client and library gates passed. Core and Qahal passed 594 and 479
+browser tests. Imagodei had the same 29 failures on the original dependency
+set and the candidate.
 
 ## Status 2026-11-12
 
