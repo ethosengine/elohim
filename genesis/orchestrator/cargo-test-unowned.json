@@ -40,5 +40,29 @@
     "testCount": 2,
     "runsToday": "Manual test recipe in elohim/holochain/dna/infrastructure/justfile.",
     "reason": "The local DNA gate lints externs. The sweettest gate compiles a different crate from these placement and peer status tests."
+  },
+  {
+    "package": "vendor/holochain_p2p-0.7.0/Cargo.toml",
+    "testCount": 1,
+    "runsToday": "Standalone upstream tests via cargo test --manifest-path vendor/holochain_p2p-0.7.0/Cargo.toml --tests. No repository gate runs these targets.",
+    "reason": "Sweettest consumes the Quinn compatibility patch as a dependency. Its upstream node integration harness is separate."
+  },
+  {
+    "package": "vendor/iroh-gossip-0.103.0/Cargo.toml",
+    "testCount": 3,
+    "runsToday": "Standalone upstream tests via cargo test --manifest-path vendor/iroh-gossip-0.103.0/Cargo.toml --tests. No repository gate runs these targets.",
+    "reason": "Storage tests the gossip adapter against this Serde-compatible source. The upstream simulation and protocol targets belong to the standalone crate."
+  },
+  {
+    "package": "vendor/kitsune2_bootstrap_srv-0.5.1/Cargo.toml",
+    "testCount": 2,
+    "runsToday": "Standalone upstream tests via cargo test --manifest-path vendor/kitsune2_bootstrap_srv-0.5.1/Cargo.toml --tests. No repository gate runs these targets.",
+    "reason": "Sweettest uses the library without OTLP. The standalone upstream relay probes exercise a separate server."
+  },
+  {
+    "package": "vendor/swapvec-0.3.0/Cargo.toml",
+    "testCount": 3,
+    "runsToday": "Standalone upstream tests via cargo test --manifest-path vendor/swapvec-0.3.0/Cargo.toml --tests. No repository gate runs these targets.",
+    "reason": "Storage pulls the LZ4 change through Cozo. Cargo does not run the compression tests of transitive dependencies."
   }
 ]
