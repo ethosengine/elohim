@@ -64,8 +64,8 @@ impl IrohNode {
         config: IrohConfig,
         extra_protocols: Vec<AlpnRegistration>,
     ) -> Result<Self, IrohNodeError> {
-        let endpoint = super::endpoint::build_endpoint(&config).await?;
         let store = IrohBlobStore::load(&config.blobs_dir).await?;
+        let endpoint = super::endpoint::build_endpoint(&config).await?;
         let gossip = IrohGossip::new(endpoint.clone());
 
         let blobs_protocol = BlobsProtocol::new(store.inner(), None);

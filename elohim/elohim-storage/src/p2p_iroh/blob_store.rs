@@ -13,6 +13,8 @@
 //! API drift chokepoint: any breakage when bumping iroh-blobs versions
 //! lands here, not in callers.
 
+mod upgrade;
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -86,7 +88,13 @@ impl IrohBlobStore {
             interval,
             add_protected: None,
         });
-        let inner = FsStore::load_with_opts(blobs_dir.join("blobs.db"), options).await?;
+        let path = blobs_dir.join("blobs.db");
+        let path = tokio::task::spawn_blocking(move || {
+            upgrade::metadata(&path)?;
+            Ok::<_, anyhow::Error>(path)
+        })
+        .await??;
+        let inner = FsStore::load_with_opts(path, options).await?;
         Ok(Self { inner })
     }
 
