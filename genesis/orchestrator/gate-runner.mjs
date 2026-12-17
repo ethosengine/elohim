@@ -19,7 +19,7 @@ import { filterChanged } from './ci-ignore.mjs';
 import { COST_FIELDS, classifyFailure, recordCycle, subjectFor } from './gate-cycle.mjs';
 import { CI_BRANCH_PATTERN, costOf, deferDecision, formatExpectation, readCycleUnion } from './gate-cost.mjs';
 import {
-  ageOf, attestedOutputParses, buildRefBinOf, computedBinding, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
+  ageOf, attestedOutputParses, buildRefBinOf, computedBinding, ownDerivation, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
   selfAgentId, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
   deviceEprRow,
 } from './gate-evidence.mjs';
@@ -2448,6 +2448,10 @@ export function runProject(project, printOnly, namesOnly, {
         range, isGovernance: isSiblingGovernancePath, project: project.name, key: evidence.key,
         // A misplaced note (an @3 note signed for another commit) is read and not counted.
         selfId: gradeSelf, local: localRows, unverifiable: localUnverifiable, misplaced: localMisplaced,
+        // Reuse the native signature check and already prepared key. Never prepare
+        // a Task or decide admission to improve a shadow reading.
+        checkedSibling: row => row.derivation?.signerBinding === 'device-key'
+          && !ownDerivation(row, gradeSelf) && computedBinding(row, expectedDerivation).ok,
         siblings: siblingRead.candidates || [], enrichments: enriched.rows, carriers, unread,
       });
       write(`${gradeLine(project.name, grade, today)}\n`);
@@ -2503,7 +2507,7 @@ export function runProject(project, printOnly, namesOnly, {
     const when = sibling
       ? `in ${Math.round(Number(row.seconds) || 0)} s on the sibling`
       : ageOf(row.attestation.builtAt);
-    write(`[gate] ${project.name} reused: green ${when} at ${String(row.commit).slice(0, 9)} (${signer})\n`);
+    write(`[gate] ${project.name} reused: green ${when} at ${String(row.commit).slice(0, 9)} (${signer})${sibling ? " " + reuseClasses(row) : ""}\n`);
     // The draw is recorded once the reuse is decided and said; it is never a gate.
     if (computed && recording) emitGateUse(project, evidence.key, { row, commit: gateCommit, root, env, spawn, warn: write });
     const seconds = Number(clock() - started) / 1e9;
@@ -3182,4 +3186,10 @@ if (isMain) {
   // Let Node drain stdout/stderr before ending. The recipe's inherited stdout is unbuffered, while
   // the runner's own NOT RUN / gate heading can otherwise be lost when capture uses a pipe.
   process.exit(refused ? GATE_SLOT_BUSY_EXIT : (failed ? 1 : 0));
+}
+
+// Never print arbitrary peer metadata. This runs only after the reuse decision.
+export function reuseClasses({ hostClass, consumerClass }) {
+  const label = value => ['x86-64-v2', 'x86-64-v2,x86-64-v3'].includes(value) ? value : 'unmeasured';
+  return `producer class ${label(hostClass)}, consumer class ${label(consumerClass)}`;
 }

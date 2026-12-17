@@ -45,7 +45,7 @@ test('this device\'s own green is said apart and is not an independent execution
   const { grade, line } = lineOf({ local: [local(true), local(true, { commit: 'd'.repeat(40) })] });
   assert.equal(grade.tally.independent, 0, 'two own records are still zero independent executions');
   assert.equal(grade.tally.own, 'green');
-  assert.match(line, /executions for this closure: own: green; independent, signature-checked: 0 \(no reader checks a sibling's signature yet\); sibling claims, signature unchecked: 0; carrier: none/);
+  assert.match(line, /executions for this closure: own: green; independent, signature-checked: 0 \(device-bound computed results only\); sibling claims, signature unchecked: 0; carrier: none/);
   assert.equal(gradeStep('fixture', grade), 'fixture:grade:documentation:n0c0:yes');
   assert.equal(lineOf({}).grade.tally.own, 'none');
   assert.equal(lineOf({ local: [local(false)] }).grade.tally.own, 'red');
@@ -263,4 +263,14 @@ test('a label grants nothing: every line is marked shadow and proposed, and none
     assert.match(line, /^\[gate\] fixture grade \(shadow, proposed table\): /);
     assert.doesNotMatch(line, /\btrusted\b|\bverified\b|\bapproved\b|\baccepted\b/);
   }
+});
+
+test('checked sibling counts once across repeats and a sponsored result', () => {
+  const signed = sibling(true);
+  const records = { siblings: [signed, signed, sibling(true)], carriers: [jenkins(true, { closure: KEY })] };
+  assert.equal(tally(records).independent, 0);
+  const checked = tally({ ...records, checkedSibling: row => row === signed });
+  assert.equal(checked.independent, 1);
+  assert.equal(checked.claims, 0);
+  assert.equal(checked.carried.length, 1);
 });

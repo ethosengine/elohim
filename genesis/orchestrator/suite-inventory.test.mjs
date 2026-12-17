@@ -112,3 +112,22 @@ test('F3b refuses a version prefix collision and a mismatched package name', t =
     assert.throws(() => checkLockVersions({ packages: [pkg] }, 'packages:\n  a@1.0.1:\n', { root }), /is not what/);
   }
 });
+
+test('storage image checks key their eight scripts and ignore unrelated CI documentation', async () => {
+  const { suiteInventory } = await import('./suite-inventory.mjs');
+  const listText = readFileSync(new URL('./suite-reads.json', import.meta.url), 'utf8');
+  const paths = ['closure-image.test', 'closure-input-digest', 'storage-input-digest', 'harbor-oracle',
+    'build-storage-image', 'build-doorway-app-image', 'build-agent-sdk-image', 'storage-workload-image']
+    .map(file => 'scripts/ci/' + file + '.sh');
+  const outside = 'scripts/ci/other.md';
+  const digest = changed => suiteInventory({ root: '.', commit: 'HEAD', listText, spawn(_, args) {
+    if (args[0] === 'config') return { status: 1 };
+    assert.equal(args[0], 'ls-tree');
+    const stdout = [...paths, outside].map(path =>
+      '100644 blob ' + (path === changed ? 'a' : 'b').repeat(40) + '\t' + path + '\0').join('');
+    return { status: 0, stdout };
+  } }).digest;
+  const base = digest();
+  assert.equal(digest(outside), base);
+  for (const path of paths) assert.notEqual(digest(path), base, path);
+});

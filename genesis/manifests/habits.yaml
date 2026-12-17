@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-17 (Forecast-work and Attest-crate-shadow). The host forecast scenario passed all four steps again on 74116c678. The earlier 13 verified shadow notes on ab7e15585 remain the crate evidence. Neither station had a visible bound peer submission or local fulfillment in the sprint read. Shem has both for integration review.
-    evidence-fingerprint: sha256:6d779704a6ea39dd
-    evidence-bytes: 67061
-    evidence-entries: 79
+      DELTA 2026-12-17 (Attest-grade and Attest-read-list, shadow). The last ten local pre-push runs through 20261217T223149 contained three reused gate rows and zero matching grade rows. Start a fresh ten-settled-landing window per device at integration. Count a reuse only with the same run, project and key and compare decisions with shadow off. All 16 grade tests passed. Eight image scripts moved the named suite digest individually, unrelated CI Markdown held it. The tree fallback remains.
+    evidence-fingerprint: sha256:e8684f22007aa3fd
+    evidence-bytes: 67553
+    evidence-entries: 80
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
@@ -2842,10 +2842,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-17 (F3b-exec-root). At 74116c678 all 25 gate_reuse projects were among the 29 complete inventories for 62 local gates. All four machinery checks passed, including the watcher floor. Ethosengine recorded fulfillment bafyreiam2dfvl2blgz5h7tvfvjdwwt7ebb4qpksw4n7rjfwgyf5ijabtg4 against its main checkout. Integrated review and acceptance remain open.
-    evidence-fingerprint: sha256:749b174416cde7d6
-    evidence-bytes: 130714
-    evidence-entries: 167
+      DELTA 2026-12-17 (G2). Native host fixtures exposed only proven v2 and v3 bundle names. The sibling reuse fixture retained its decision and signer text with unmeasured historical classes. A live two-class reuse is outstanding.
+    evidence-fingerprint: sha256:5724f6837cd06d8e
+    evidence-bytes: 130942
+    evidence-entries: 168
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

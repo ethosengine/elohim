@@ -2454,6 +2454,10 @@ mod lease_line_tests {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GateVerdict {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    host_class: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    consumer_class: Option<String>,
     pub(crate) device: String,
     project: String,
     closure: String,
@@ -2487,6 +2491,8 @@ fn one_slot<'a>(event: &'a FlowEvent, prefix: &str) -> Option<&'a str> {
     let value = values.next()?;
     values.next().is_none().then_some(value)
 }
+
+pub(crate) mod gate_class;
 
 fn verdict_from_event(
     event: &FlowEvent,
@@ -2525,6 +2531,8 @@ fn verdict_from_event(
         verdict_derivation::DerivationClaim::Refused(cause) => (None, Some(cause)),
     };
     Some(GateVerdict {
+        host_class: once("hostClass").and_then(gate_class::reported),
+        consumer_class: None,
         device: device.to_string(),
         project: project.to_string(),
         closure: closure.to_string(),
@@ -2625,6 +2633,13 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
             .into_iter()
             .map(|(_, row)| row)
             .collect();
+    let mut rows = rows;
+    if !rows.is_empty() {
+        let class = gate_class::local();
+        for row in &mut rows {
+            row.consumer_class.clone_from(&class);
+        }
+    }
     if options.json {
         println!("{}", serde_json::to_string_pretty(&rows)?);
     } else if rows.is_empty() {

@@ -362,6 +362,7 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
     ] {
         slots.push(format!("env:{name}={value}"));
     }
+    crate::peer::gate_class::append(&mut slots);
     if project == CORPUS {
         for field in ["carry", "grant"] {
             slots.push(format!(
