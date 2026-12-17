@@ -765,23 +765,23 @@ test('fixture: a cc-built crate reached from the root is found; one reached from
   const exercise = 'exercise: ok (x25519 secret, sqlite rows)';
   const list = {
     ring: { kind: JUDGED, exercises: 'x25519', reason: 'curve25519.c compiles at the declared -march' },
-    stacker: { kind: EXCEPTED },
+    generator: { kind: EXCEPTED },
   };
-  const exceptions = [{ package: 'stacker', kind: 'CompilesNothing', reason: 'stacker runs cc only on Windows, so it compiles nothing on Linux.' }];
+  const exceptions = [{ package: 'generator', kind: 'CompilesNothing', reason: 'generator compiles its context switch only for powerpc64, so it compiles nothing on x86_64.' }];
   const said = (...args) => ccAccountProblems(...args).join('\n');
-  assert.deepEqual(ccAccountProblems(['ring', 'stacker'], list, exercise, exceptions), []);
-  const { stacker: _, ...short } = list;
-  assert.match(said(['ring', 'stacker'], short, exercise, exceptions), /stacker builds with cc .* not on CC_BUILT_IN_EPR/);
-  assert.match(said(['ring'], list, exercise, exceptions), /lists stacker, which no longer builds/);
-  assert.match(said(['ring', 'stacker'], { ...list, ring: { ...list.ring, exercises: 'ed448' } }, exercise, exceptions), /exercised through "ed448"/);
-  assert.match(said(['ring', 'stacker'], { ...list, ring: { ...list.ring, kind: 'fine' } }, exercise, exceptions), /kind is "fine"/);
-  assert.match(said(['ring', 'stacker'], { ...list, ring: { kind: JUDGED, reason: '' } }, exercise, exceptions), /ring gives no reason/);
-  assert.match(said(['ring', 'stacker'], list, exercise, []), /stacker is excepted here and not on/);
-  assert.match(said(['ring', 'stacker'], list, exercise, [...exceptions, { package: 'ring', kind: 'CompilesNothing', reason: exceptions[0].reason }]),
+  assert.deepEqual(ccAccountProblems(['ring', 'generator'], list, exercise, exceptions), []);
+  const { generator: _, ...short } = list;
+  assert.match(said(['ring', 'generator'], short, exercise, exceptions), /generator builds with cc .* not on CC_BUILT_IN_EPR/);
+  assert.match(said(['ring'], list, exercise, exceptions), /lists generator, which no longer builds/);
+  assert.match(said(['ring', 'generator'], { ...list, ring: { ...list.ring, exercises: 'ed448' } }, exercise, exceptions), /exercised through "ed448"/);
+  assert.match(said(['ring', 'generator'], { ...list, ring: { ...list.ring, kind: 'fine' } }, exercise, exceptions), /kind is "fine"/);
+  assert.match(said(['ring', 'generator'], { ...list, ring: { kind: JUDGED, reason: '' } }, exercise, exceptions), /ring gives no reason/);
+  assert.match(said(['ring', 'generator'], list, exercise, []), /generator is excepted here and not on/);
+  assert.match(said(['ring', 'generator'], list, exercise, [...exceptions, { package: 'ring', kind: 'CompilesNothing', reason: exceptions[0].reason }]),
     /ring is judged here and excepted/);
-  assert.match(said(['ring', 'stacker'], list, exercise, [{ ...exceptions[0], reason: 'too short.' }]), /no one-sentence reason/);
-  assert.match(said(['ring', 'stacker'], list, exercise, [{ ...exceptions[0], reason: `${exceptions[0].reason} Then more.` }]), /no one-sentence reason/);
-  assert.match(said(['ring', 'stacker'], list, exercise, [{ ...exceptions[0], kind: 'DispatchedAssembly' }]), /no check here holding it/);
+  assert.match(said(['ring', 'generator'], list, exercise, [{ ...exceptions[0], reason: 'too short.' }]), /no one-sentence reason/);
+  assert.match(said(['ring', 'generator'], list, exercise, [{ ...exceptions[0], reason: `${exceptions[0].reason} Then more.` }]), /no one-sentence reason/);
+  assert.match(said(['ring', 'generator'], list, exercise, [{ ...exceptions[0], kind: 'DispatchedAssembly' }]), /no check here holding it/);
 });
 
 test('fixture: the Rust EXCEPTIONS list is read with its continued reason strings joined', () => {
