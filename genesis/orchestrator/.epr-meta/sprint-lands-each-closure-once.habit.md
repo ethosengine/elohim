@@ -351,4 +351,4 @@ DELTA 2026-12-17 (K7, RED preserved). Ethosengine verified AlmaLinux's signed v2
 
 DELTA 2026-12-17 (K7, RED preserved). On 05a0f3c85 Ethosengine and Shem produced 534,401,048 and 534,586,400 bytes with distinct keys under one family. Both local repeats hit. Both published notes matched their custody records. The two sibling draws await compatible daemons and the fresh F1r landing awaits integration.
 
-DELTA 2026-12-17 (F1 ticked; status unchanged, RED preserved). On the 2026-12-11 staged recovery above, which a Shem reviewer read as met as STAGED, after the steward ruled on 2026-12-17 that closing finished work is an integrator decision. Rows 251 and 252 stay open.
+DELTA 2026-12-17 (F1, status unchanged, RED preserved). The 2026-12-11 staged recovery is the evidence F1 owed, and a Shem reviewer read it as met as STAGED. The box stays open until a session on Ethosengine, where the receipt is, records the fulfilment. The steward ruled on 2026-12-17 that closing finished work is an integrator decision.
