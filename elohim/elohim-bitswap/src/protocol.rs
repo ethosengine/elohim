@@ -4,7 +4,6 @@
 //! Request: 1-byte type (0=Have, 1=Block) + CID bytes.
 //! Response: 1-byte type (0=Have(true), 1=Block, 2=Have(false)) + optional data.
 
-use async_trait::async_trait;
 use cid::Cid;
 use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use libp2p::request_response::Codec;
@@ -47,17 +46,12 @@ impl Default for BitswapCodec {
     }
 }
 
-#[async_trait]
 impl Codec for BitswapCodec {
     type Protocol = BitswapProtocol;
     type Request = BitswapRequest;
     type Response = BitswapResponse;
 
-    async fn read_request<T>(
-        &mut self,
-        _: &Self::Protocol,
-        io: &mut T,
-    ) -> io::Result<Self::Request>
+    async fn read_request<T>(&mut self, _: &Self::Protocol, io: &mut T) -> io::Result<Self::Request>
     where
         T: AsyncRead + Send + Unpin,
     {
@@ -209,10 +203,7 @@ impl BitswapResponse {
     /// Deserialize from bytes.
     pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
         if bytes.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "empty response",
-            ));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "empty response"));
         }
         let res = match bytes[0] {
             0 | 2 => BitswapResponse::Have(bytes[0] == 0),

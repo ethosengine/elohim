@@ -346,7 +346,7 @@ async fn handle_sync_rr(
     sync_changes_served: &AtomicUsize,
     event: request_response::Event<SyncRequest, SyncResponse>,
 ) {
-    if let request_response::Event::Message { peer, message } = event {
+    if let request_response::Event::Message { peer, message, .. } = event {
         match message {
             request_response::Message::Request {
                 request, channel, ..

@@ -67,10 +67,14 @@ impl std::fmt::Display for RelayMode {
     }
 }
 
-/// Combined network behaviour for elohim-storage
+/// Combined network behaviour for elohim-storage.
+pub type ElohimStorageBehaviour = StorageProtocols<mdns::tokio::Behaviour, ping::Behaviour>;
+
+/// Derive dispatch before specializing the two receive-only handlers. Otherwise
+/// libp2p-swarm-derive 0.36 emits unreachable calls for their Infallible inputs.
 #[derive(NetworkBehaviour)]
 #[behaviour(to_swarm = "ElohimStorageBehaviourEvent")]
-pub struct ElohimStorageBehaviour {
+pub struct StorageProtocols<Discovery, Ping> {
     /// Kademlia DHT for peer/content discovery (sled-backed for persistence)
     pub kademlia: Kademlia<SledRecordStore>,
     /// Request-response for shard transfer
@@ -116,7 +120,7 @@ pub struct ElohimStorageBehaviour {
     /// negentropy-v1, 4 KiB pages). The one path that re-bases a peer's cursor.
     pub inventory_recon: RequestResponse<ReconCodec>,
     /// Local network discovery (mDNS)
-    pub mdns: mdns::tokio::Behaviour,
+    pub mdns: Discovery,
     /// Relay client for NAT traversal (connect through relay servers)
     pub relay_client: relay::client::Behaviour,
     /// Relay server (accept relay reservations from NAT-ed peers)
@@ -128,7 +132,7 @@ pub struct ElohimStorageBehaviour {
     /// Automatic NAT detection (probe peers to determine NAT status)
     pub autonat: autonat::Behaviour,
     /// Ping protocol for RTT measurement
-    pub ping: ping::Behaviour,
+    pub ping: Ping,
     /// Gossipsub for pub/sub messaging (M3: recovery invitation broadcast)
     pub gossipsub: gossipsub::Behaviour,
 }

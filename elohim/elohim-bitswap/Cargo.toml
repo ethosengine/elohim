@@ -10,7 +10,7 @@ license = "MIT OR Apache-2.0"
 cid = "0.11"
 
 # P2P
-libp2p = { version = "0.54", features = ["request-response"] }
+libp2p = { version = "0.57.1", features = ["request-response"] }
 
 # Async
 async-trait = "0.1"

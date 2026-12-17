@@ -546,12 +546,12 @@ fn handle_d8_event(
         }
         // EprAtom request-response: handle outbound response (P3.4 cold-fetch reply)
         SwarmEvent::Behaviour(D8BehaviourEvent::EprAtom(request_response::Event::Message {
-            peer: _,
             message:
                 request_response::Message::Response {
                     request_id,
                     response,
                 },
+            ..
         })) => {
             if let Some(reply) = pending_epr_fetches.remove(&request_id) {
                 let bytes = match response {

@@ -13,7 +13,6 @@
 //!
 //! Spec: `genesis/docs/content/elohim-protocol/architecture/2026-04-23-epr-phase-2c-libp2p-federation-design.md`
 
-use async_trait::async_trait;
 use futures::prelude::*;
 use libp2p::request_response;
 use serde::{Deserialize, Serialize};
@@ -158,7 +157,6 @@ mod serde_bytes_vec {
 #[derive(Debug, Clone, Default)]
 pub struct EprAtomCodec;
 
-#[async_trait]
 impl request_response::Codec for EprAtomCodec {
     type Protocol = EprAtomProtocol;
     type Request = EprAtomRequest;

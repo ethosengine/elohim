@@ -19,7 +19,6 @@
 //! individual RS shards through this targeted-peer protocol. A serialized shard
 //! larger than that budget needs the versioned streaming successor.
 
-use async_trait::async_trait;
 use futures::prelude::*;
 use libp2p::request_response;
 use serde::{Deserialize, Serialize};
@@ -195,7 +194,6 @@ impl BlobCodec {
     }
 }
 
-#[async_trait]
 impl request_response::Codec for BlobCodec {
     type Protocol = BlobProtocol;
     type Request = BlobFetchRequest;

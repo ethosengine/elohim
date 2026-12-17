@@ -267,7 +267,7 @@ automerge = "0.10"
 dashmap = "5"
 
 # LRU cache for per-agent pubkey timeline hot path (Task A.6)
-lru = "0.12"
+lru = "0.17"
 
 # Compute-reporting foundation — POSIX sysinfo/getrusage/sysconf primitives
 # used by services/system_metrics.rs (memory probes, future CPU/page-size).
@@ -382,7 +382,7 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 # rust-libp2p - same P2P foundation as Holochain (via kitsune_p2p)
 # https://github.com/libp2p/rust-libp2p
-libp2p = { version = "0.54", features = [
+libp2p = { version = "0.57.1", features = [
     "tcp",              # TCP transport
     "dns",              # DNS resolution for /dns4/... multiaddrs
     "noise",            # Noise protocol encryption
@@ -423,7 +423,7 @@ iroh-gossip = { version = "=0.92", optional = true }
 rand = { version = "0.8", optional = true }
 
 # Optional: Compression for blobs
-lz4_flex = { version = "0.11", optional = true }
+lz4_flex = { version = "0.11.7", optional = true }
 
 [features]
 default = ["p2p", "graph-native"]

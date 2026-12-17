@@ -21,7 +21,6 @@
 //! `behaviour.rs::shamir_share`). The swarm event-loop match arm + custodian
 //! dial logic land in T20.
 
-use async_trait::async_trait;
 use futures::prelude::*;
 use libp2p::request_response;
 use serde::{Deserialize, Serialize};
@@ -214,7 +213,6 @@ pub struct ShamirShareCodec;
 /// guards against accidentally sending large material over this channel.
 pub const MAX_SHAMIR_MESSAGE_SIZE: usize = 1 << 20; // 1 MiB
 
-#[async_trait]
 impl request_response::Codec for ShamirShareCodec {
     type Protocol = ShamirShareProtocol;
     type Request = ShamirShareRequest;

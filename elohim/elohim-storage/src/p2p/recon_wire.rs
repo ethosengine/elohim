@@ -5,7 +5,6 @@
 //! only frames them: a 4-byte big-endian length, then the dag-cbor body. A frame longer than
 //! one page plus the envelope is refused before it is read (C3 bounded input).
 
-use async_trait::async_trait;
 use futures::prelude::*;
 use libp2p::request_response;
 use std::io;
@@ -82,7 +81,6 @@ where
     io.flush().await
 }
 
-#[async_trait]
 impl request_response::Codec for ReconCodec {
     type Protocol = ReconProtocol;
     type Request = ReconRequest;

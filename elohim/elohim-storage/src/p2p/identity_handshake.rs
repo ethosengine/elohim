@@ -38,7 +38,6 @@
 //! → verifying `signature` over canonical bytes) is deferred to Stage 3 and
 //! is NOT performed here.
 
-use async_trait::async_trait;
 use futures::prelude::*;
 use libp2p::request_response;
 use serde::{Deserialize, Serialize};
@@ -130,7 +129,6 @@ pub enum IdentityHandshakeResponse {
 #[derive(Debug, Clone, Default)]
 pub struct IdentityHandshakeCodec;
 
-#[async_trait]
 impl request_response::Codec for IdentityHandshakeCodec {
     type Protocol = IdentityHandshakeProtocol;
     type Request = IdentityHandshakeRequest;

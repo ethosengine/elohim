@@ -19,7 +19,6 @@
 //!   │◄─── SyncResponse([], false) ───────┤  (sync complete)
 //! ```
 
-use async_trait::async_trait;
 use futures::prelude::*;
 use libp2p::request_response;
 use serde::{Deserialize, Serialize};
@@ -281,7 +280,6 @@ pub struct DocumentInfo {
 #[derive(Debug, Clone, Default)]
 pub struct SyncCodec;
 
-#[async_trait]
 impl request_response::Codec for SyncCodec {
     type Protocol = SyncProtocol;
     type Request = SyncRequest;

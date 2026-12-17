@@ -50,8 +50,13 @@ pub use elohim_storage::p2p::sync_protocol::{
 /// Combined libp2p behaviour for the unified Elohim node.
 ///
 /// Merges node and storage protocols into a single swarm with one peer identity.
+pub type ElohimBehaviour = NodeProtocols<mdns::tokio::Behaviour>;
+type ElohimBehaviourEvent = NodeProtocolsEvent<mdns::tokio::Behaviour>;
+
+/// Derive dispatch before specializing mDNS. Its handler has no input events,
+/// so libp2p-swarm-derive 0.36 would otherwise generate an unreachable call.
 #[derive(NetworkBehaviour)]
-pub struct ElohimBehaviour {
+pub struct NodeProtocols<Discovery> {
     // --- Node protocols ---
     /// Automerge document sync (node's own protocol: /elohim/doc-sync/1.0.0)
     pub doc_sync: request_response::Behaviour<SyncCodec>,
@@ -66,7 +71,7 @@ pub struct ElohimBehaviour {
     /// Kademlia DHT with sled-backed persistence (from storage)
     pub kademlia: kad::Behaviour<SledRecordStore>,
     /// Local network discovery
-    pub mdns: mdns::tokio::Behaviour,
+    pub mdns: Discovery,
     /// Relay client for NAT traversal
     pub relay_client: relay::client::Behaviour,
     /// Relay server (enabled for Server/Both modes)
@@ -227,7 +232,7 @@ impl ElohimSwarm {
 
                 // Doc-sync events (node protocol)
                 LibSwarmEvent::Behaviour(ElohimBehaviourEvent::DocSync(
-                    request_response::Event::Message { peer, message },
+                    request_response::Event::Message { peer, message, .. },
                 )) => match message {
                     request_response::Message::Request {
                         request, channel, ..
@@ -271,6 +276,7 @@ impl ElohimSwarm {
                             request_response::Message::Request {
                                 request, channel, ..
                             },
+                        ..
                     },
                 )) => {
                     debug!(%peer, "Incoming shard request");
@@ -291,6 +297,7 @@ impl ElohimSwarm {
                             request_response::Message::Request {
                                 request, channel, ..
                             },
+                        ..
                     },
                 )) => {
                     debug!(%peer, "Incoming storage-sync request");

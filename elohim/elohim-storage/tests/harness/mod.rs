@@ -385,6 +385,7 @@ fn handle_event(
                     request_response::Message::Request {
                         request, channel, ..
                     },
+                ..
             },
         )) => {
             let response = handle_incoming_epr_request(pool, identity, peer, request);
@@ -434,6 +435,7 @@ fn handle_event(
                     request_response::Message::Request {
                         request, channel, ..
                     },
+                ..
             },
         )) => {
             let response = handle_incoming_handshake(pool, peer, request);

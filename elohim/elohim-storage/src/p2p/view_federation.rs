@@ -29,7 +29,6 @@
 //! It is also small enough to bound memory from a malicious peer claiming a
 //! multi-MB length prefix.
 
-use async_trait::async_trait;
 use base64::Engine as _;
 use futures::prelude::*;
 use libp2p::request_response;
@@ -186,7 +185,6 @@ impl AsRef<str> for ViewFederationProtocol {
 #[derive(Debug, Clone, Default)]
 pub struct ViewFederationCodec;
 
-#[async_trait]
 impl request_response::Codec for ViewFederationCodec {
     type Protocol = ViewFederationProtocol;
     type Request = ViewFederationRequest;

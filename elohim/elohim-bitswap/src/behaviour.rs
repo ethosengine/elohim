@@ -4,7 +4,7 @@
 //! - Removed `StoreParams` generic (simplified to raw CID + bytes)
 //! - Removed `libipld::Block` dependency (CID verification done at store layer)
 //! - Removed compat feature (not needed for Elohim)
-//! - Updated to libp2p 0.54 API
+//! - Updated to libp2p 0.57 API
 
 use crate::protocol::{
     BitswapCodec, BitswapProtocol, BitswapRequest, BitswapResponse, RequestType,
@@ -128,7 +128,7 @@ impl Bitswap {
     /// Adds an address for a peer.
     #[allow(
         deprecated,
-        reason = "libp2p-request-response 0.27 deprecates RequestResponse::add_address in favour of Swarm::add_peer_address; this behaviour has no Swarm handle to call it on"
+        reason = "libp2p-request-response deprecates RequestResponse::add_address in favour of Swarm::add_peer_address; this behaviour has no Swarm handle to call it on"
     )]
     pub fn add_address(&mut self, peer_id: &PeerId, addr: Multiaddr) {
         self.query_manager.add_peer(peer_id);
@@ -590,7 +590,7 @@ impl NetworkBehaviour for Bitswap {
                     _ => continue,
                 };
                 match event {
-                    RequestResponseEvent::Message { peer, message } => match message {
+                    RequestResponseEvent::Message { peer, message, .. } => match message {
                         RequestResponseMessage::Request {
                             request, channel, ..
                         } => self.inject_request(BitswapChannel::Bitswap(channel), request),
@@ -604,6 +604,7 @@ impl NetworkBehaviour for Bitswap {
                         peer,
                         request_id,
                         error,
+                        ..
                     } => {
                         self.inject_outbound_failure(&peer, request_id, &error);
                         if let Some(id) = self.requests.remove(&BitswapId::Bitswap(request_id)) {
@@ -615,6 +616,7 @@ impl NetworkBehaviour for Bitswap {
                         peer,
                         request_id,
                         error,
+                        ..
                     } => {
                         self.inject_inbound_failure(&peer, request_id, &error);
                     }

@@ -1,6 +1,5 @@
 //! Shard Protocol - Request-response protocol for shard transfer
 
-use async_trait::async_trait;
 use elohim_epr::address::ByteCid;
 use futures::prelude::*;
 use libp2p::request_response;
@@ -313,7 +312,6 @@ where
     io.flush().await
 }
 
-#[async_trait]
 impl request_response::Codec for ShardCodec {
     type Protocol = ShardProtocol;
     type Request = ShardRequest;

@@ -7,7 +7,6 @@
 //!
 //! Wire format: 4-byte BE length prefix + MessagePack body.
 
-use async_trait::async_trait;
 use futures::prelude::*;
 use libp2p::request_response;
 use serde::{Deserialize, Serialize};
@@ -53,7 +52,6 @@ pub enum TrustResponse {
 #[derive(Debug, Clone, Default)]
 pub struct TrustCodec;
 
-#[async_trait]
 impl request_response::Codec for TrustCodec {
     type Protocol = TrustProtocol;
     type Request = TrustHandshake;

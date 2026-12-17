@@ -5776,7 +5776,7 @@ impl P2PNode {
                     expires: None,
                 };
 
-                // SAFETY: put_record returns synchronously in libp2p 0.54 — it
+                // SAFETY: put_record returns synchronously in libp2p 0.57 — it
                 // queues the record in Kademlia's internal state but does not
                 // yield. Holding the swarm write lock across this call is
                 // bounded and safe. If a future libp2p upgrade makes this
@@ -6120,7 +6120,7 @@ impl P2PNode {
     async fn handle_behaviour_event(&self, event: behaviour::ElohimStorageBehaviourEvent) {
         match event {
             behaviour::ElohimStorageBehaviourEvent::ShardProtocol(
-                request_response::Event::Message { peer, message },
+                request_response::Event::Message { peer, message, .. },
             ) => {
                 match message {
                     request_response::Message::Request {
@@ -6571,6 +6571,7 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 warn!(peer = %peer, request_id = ?request_id, error = ?error, "Outbound shard request failed");
@@ -6667,12 +6668,15 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 warn!(peer = %peer, request_id = ?request_id, error = ?error, "Inbound shard request failed");
             }
             behaviour::ElohimStorageBehaviourEvent::ShardProtocol(
-                request_response::Event::ResponseSent { peer, request_id },
+                request_response::Event::ResponseSent {
+                    peer, request_id, ..
+                },
             ) => {
                 debug!(peer = %peer, request_id = ?request_id, "Shard response sent");
             }
@@ -6680,7 +6684,7 @@ impl P2PNode {
             // Inbound: read local blob_store and respond Found/NotFound/Error.
             // Outbound: resolve the matching pending_blob_fetches entry.
             behaviour::ElohimStorageBehaviourEvent::BlobProtocol(
-                request_response::Event::Message { peer, message },
+                request_response::Event::Message { peer, message, .. },
             ) => match message {
                 request_response::Message::Request {
                     request, channel, ..
@@ -6835,6 +6839,7 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 warn!(
@@ -6846,7 +6851,7 @@ impl P2PNode {
                 );
                 // T21 review fix #4: preserve OutboundFailure variant identity so the
                 // race-fetch consumer can distinguish timeout from dial-failure from
-                // protocol-mismatch. libp2p-request-response 0.27 (libp2p 0.54) defines
+                // protocol-mismatch. libp2p-request-response 0.30 defines
                 // exactly five variants: DialFailure, Timeout, ConnectionClosed,
                 // UnsupportedProtocols, Io. There is no NotConnected variant.
                 if let Some(reply) = self.pending_blob_fetches.lock().await.remove(&request_id) {
@@ -6868,6 +6873,7 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 debug!(
@@ -6879,7 +6885,9 @@ impl P2PNode {
                 );
             }
             behaviour::ElohimStorageBehaviourEvent::BlobProtocol(
-                request_response::Event::ResponseSent { peer, request_id },
+                request_response::Event::ResponseSent {
+                    peer, request_id, ..
+                },
             ) => {
                 debug!(
                     target: "elohim_storage::blob_fetch",
@@ -7063,7 +7071,7 @@ impl P2PNode {
             }
             // Sync protocol events
             behaviour::ElohimStorageBehaviourEvent::SyncProtocol(
-                request_response::Event::Message { peer, message },
+                request_response::Event::Message { peer, message, .. },
             ) => match message {
                 request_response::Message::Request {
                     request, channel, ..
@@ -7096,6 +7104,7 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 warn!(peer = %peer, request_id = ?request_id, error = ?error, "Outbound sync request failed");
@@ -7141,19 +7150,22 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 warn!(peer = %peer, request_id = ?request_id, error = ?error, "Inbound sync request failed");
             }
             behaviour::ElohimStorageBehaviourEvent::SyncProtocol(
-                request_response::Event::ResponseSent { peer, request_id },
+                request_response::Event::ResponseSent {
+                    peer, request_id, ..
+                },
             ) => {
                 debug!(peer = %peer, request_id = ?request_id, "Sync response sent");
             }
 
             // === EPR protocol events ===
             behaviour::ElohimStorageBehaviourEvent::EprProtocol(
-                request_response::Event::Message { peer, message },
+                request_response::Event::Message { peer, message, .. },
             ) => match message {
                 request_response::Message::Request {
                     request, channel, ..
@@ -7211,6 +7223,7 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 warn!(peer = %peer, request_id = ?request_id, error = ?error, "Outbound EPR request failed");
@@ -7237,19 +7250,22 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 warn!(peer = %peer, request_id = ?request_id, error = ?error, "Inbound EPR request failed");
             }
             behaviour::ElohimStorageBehaviourEvent::EprProtocol(
-                request_response::Event::ResponseSent { peer, request_id },
+                request_response::Event::ResponseSent {
+                    peer, request_id, ..
+                },
             ) => {
                 debug!(peer = %peer, request_id = ?request_id, "EPR response sent");
             }
 
             // === EPR atom federation events (/elohim/epr-atom/1.0.0) ===
             behaviour::ElohimStorageBehaviourEvent::EprAtomProtocol(
-                request_response::Event::Message { peer, message },
+                request_response::Event::Message { peer, message, .. },
             ) => match message {
                 request_response::Message::Request {
                     request, channel, ..
@@ -7279,6 +7295,7 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 warn!(peer = %peer, request_id = ?request_id, error = ?error, "Outbound EPR atom request failed");
@@ -7298,19 +7315,22 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 warn!(peer = %peer, request_id = ?request_id, error = ?error, "Inbound EPR atom request failed");
             }
             behaviour::ElohimStorageBehaviourEvent::EprAtomProtocol(
-                request_response::Event::ResponseSent { peer, request_id },
+                request_response::Event::ResponseSent {
+                    peer, request_id, ..
+                },
             ) => {
                 debug!(peer = %peer, request_id = ?request_id, "EPR atom response sent");
             }
 
             // === Trust protocol events ===
             behaviour::ElohimStorageBehaviourEvent::TrustProtocol(
-                request_response::Event::Message { peer, message },
+                request_response::Event::Message { peer, message, .. },
             ) => match message {
                 request_response::Message::Request {
                     request, channel, ..
@@ -7387,7 +7407,7 @@ impl P2PNode {
 
             // === Identity handshake events (/elohim/identity/handshake/1.0.0) ===
             behaviour::ElohimStorageBehaviourEvent::IdentityHandshake(
-                request_response::Event::Message { peer, message },
+                request_response::Event::Message { peer, message, .. },
             ) => match message {
                 request_response::Message::Request {
                     request, channel, ..
@@ -7539,7 +7559,7 @@ impl P2PNode {
 
             // Inventory range reconciliation (`/elohim/inventory-recon/1.0.0`).
             behaviour::ElohimStorageBehaviourEvent::InventoryRecon(
-                request_response::Event::Message { peer, message },
+                request_response::Event::Message { peer, message, .. },
             ) => match message {
                 request_response::Message::Request {
                     request, channel, ..
@@ -7568,7 +7588,7 @@ impl P2PNode {
             // OutboundFailure — map to FederationError and resolve with Err.
             // Message::Request (inbound) — responder side, lands in F-T20; log for now.
             behaviour::ElohimStorageBehaviourEvent::ViewFederation(
-                request_response::Event::Message { peer, message },
+                request_response::Event::Message { peer, message, .. },
             ) => match message {
                 request_response::Message::Response {
                     request_id,
@@ -7732,6 +7752,7 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 crate::metrics::inc_view_federation_outbound(
@@ -7766,6 +7787,7 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 debug!(
@@ -7777,7 +7799,9 @@ impl P2PNode {
                 );
             }
             behaviour::ElohimStorageBehaviourEvent::ViewFederation(
-                request_response::Event::ResponseSent { peer, request_id },
+                request_response::Event::ResponseSent {
+                    peer, request_id, ..
+                },
             ) => {
                 crate::metrics::inc_view_federation_inbound_served();
                 debug!(
@@ -7805,6 +7829,7 @@ impl P2PNode {
                         request_response::Message::Request {
                             request, channel, ..
                         },
+                    ..
                 },
             ) => {
                 use crate::db::recovery_approval_gate::{
@@ -8020,6 +8045,7 @@ impl P2PNode {
                             request_id,
                             response,
                         },
+                    ..
                 },
             ) => {
                 debug!(
@@ -8047,6 +8073,7 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 info!(
@@ -8077,6 +8104,7 @@ impl P2PNode {
                     peer,
                     request_id,
                     error,
+                    ..
                 },
             ) => {
                 debug!(
@@ -8090,7 +8118,9 @@ impl P2PNode {
 
             // ── ResponseSent (responder-side acknowledgment) ──────────────
             behaviour::ElohimStorageBehaviourEvent::ShamirShare(
-                request_response::Event::ResponseSent { peer, request_id },
+                request_response::Event::ResponseSent {
+                    peer, request_id, ..
+                },
             ) => {
                 debug!(
                     target: "elohim_storage::shamir_share",

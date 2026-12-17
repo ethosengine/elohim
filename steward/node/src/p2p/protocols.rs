@@ -35,7 +35,7 @@ const MAX_MESSAGE_SIZE: usize = 10 * 1024 * 1024;
 /// Length prefix size (4 bytes big-endian)
 const LENGTH_PREFIX_SIZE: usize = 4;
 
-/// Protocol type for the doc-sync protocol (required by libp2p 0.54 Codec trait).
+/// Protocol type for the doc-sync protocol (required by libp2p Codec trait).
 #[derive(Debug, Clone)]
 pub struct DocSyncProtocol;
 
@@ -50,7 +50,6 @@ impl AsRef<str> for DocSyncProtocol {
 #[derive(Debug, Clone, Default)]
 pub struct SyncCodec;
 
-#[async_trait::async_trait]
 impl request_response::Codec for SyncCodec {
     type Protocol = DocSyncProtocol;
     type Request = SyncMessage;

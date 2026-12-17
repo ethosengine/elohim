@@ -6,7 +6,6 @@
 //!
 //! Wire format: 4-byte BE length prefix + MessagePack body.
 
-use async_trait::async_trait;
 use futures::prelude::*;
 use libp2p::request_response;
 use serde::{Deserialize, Serialize};
@@ -124,7 +123,6 @@ impl EprResponse {
 #[derive(Debug, Clone, Default)]
 pub struct EprCodec;
 
-#[async_trait]
 impl request_response::Codec for EprCodec {
     type Protocol = EprProtocol;
     type Request = EprRequest;
