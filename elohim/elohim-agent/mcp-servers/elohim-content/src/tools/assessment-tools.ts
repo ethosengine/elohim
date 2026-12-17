@@ -165,7 +165,7 @@ export async function createQuiz(
   // Validate
   const result = assessmentSchema.safeParse(assessment);
   if (!result.success) {
-    throw new Error(`Invalid assessment: ${result.error.errors.map(e => e.message).join(', ')}`);
+    throw new Error(`Invalid assessment: ${result.error.issues.map(e => e.message).join(', ')}`);
   }
 
   const relativePath = await saveAssessment(dataDir, assessment);
@@ -196,7 +196,7 @@ export async function createAssessment(
   // Validate
   const result = assessmentSchema.safeParse(assessment);
   if (!result.success) {
-    throw new Error(`Invalid assessment: ${result.error.errors.map(e => e.message).join(', ')}`);
+    throw new Error(`Invalid assessment: ${result.error.issues.map(e => e.message).join(', ')}`);
   }
 
   const relativePath = await saveAssessment(dataDir, assessment);
@@ -230,7 +230,7 @@ export async function updateAssessment(
       if (result.success) {
         validatedQuestions.push(result.data);
       } else {
-        throw new Error(`Invalid question ${q.id}: ${result.error.errors.map(e => e.message).join(', ')}`);
+        throw new Error(`Invalid question ${q.id}: ${result.error.issues.map(e => e.message).join(', ')}`);
       }
     }
     assessment.questions = validatedQuestions;
@@ -241,7 +241,7 @@ export async function updateAssessment(
   // Validate full assessment
   const result = assessmentSchema.safeParse(assessment);
   if (!result.success) {
-    throw new Error(`Invalid assessment: ${result.error.errors.map(e => e.message).join(', ')}`);
+    throw new Error(`Invalid assessment: ${result.error.issues.map(e => e.message).join(', ')}`);
   }
 
   await saveAssessment(dataDir, assessment);
@@ -262,7 +262,7 @@ export async function addQuestion(
   // Validate question
   const result = questionSchema.safeParse(question);
   if (!result.success) {
-    throw new Error(`Invalid question: ${result.error.errors.map(e => e.message).join(', ')}`);
+    throw new Error(`Invalid question: ${result.error.issues.map(e => e.message).join(', ')}`);
   }
 
   assessment.questions.push(result.data);

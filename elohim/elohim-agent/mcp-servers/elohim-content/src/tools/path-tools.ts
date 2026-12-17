@@ -140,7 +140,7 @@ export async function createPath(
   // Validate
   const result = pathSchema.safeParse(pathData);
   if (!result.success) {
-    throw new Error(`Invalid path: ${result.error.errors.map(e => e.message).join(', ')}`);
+    throw new Error(`Invalid path: ${result.error.issues.map(e => e.message).join(', ')}`);
   }
 
   const relativePath = await savePath(dataDir, pathData);
@@ -165,7 +165,7 @@ export async function createChapter(
   // Validate
   const result = chapterSchema.safeParse(chapter);
   if (!result.success) {
-    throw new Error(`Invalid chapter: ${result.error.errors.map(e => e.message).join(', ')}`);
+    throw new Error(`Invalid chapter: ${result.error.issues.map(e => e.message).join(', ')}`);
   }
 
   // If pathId provided, add to path
@@ -197,7 +197,7 @@ export async function createModule(
   // Validate
   const result = moduleSchema.safeParse(module);
   if (!result.success) {
-    throw new Error(`Invalid module: ${result.error.errors.map(e => e.message).join(', ')}`);
+    throw new Error(`Invalid module: ${result.error.issues.map(e => e.message).join(', ')}`);
   }
 
   // If pathId and chapterId provided, add to chapter
@@ -233,7 +233,7 @@ export async function createSection(
   // Validate
   const result = sectionSchema.safeParse(section);
   if (!result.success) {
-    throw new Error(`Invalid section: ${result.error.errors.map(e => e.message).join(', ')}`);
+    throw new Error(`Invalid section: ${result.error.issues.map(e => e.message).join(', ')}`);
   }
 
   // If all IDs provided, add to module

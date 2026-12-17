@@ -22,7 +22,7 @@
     "@holochain/client": "^0.21.0",
     "chalk": "^4.1.2",
     "commander": "^12.0.0",
-    "glob": "^10.3.0",
+    "glob": "^14.0.9",
     "js-yaml": "^4.1.0"
   },
   "peerDependencies": {

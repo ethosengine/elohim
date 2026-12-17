@@ -75,7 +75,7 @@ export const conceptSchema = z.object({
   // Attention metadata (complexity is learner-relative, computed by AI, not stored)
   estimatedMinutes: z.number().positive().optional(),
   thumbnailUrl: z.string().url().optional(),   // Preview image for visual cards
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
   createdAt: z.string().datetime().optional(),
   updatedAt: z.string().datetime().optional(),
 });
@@ -140,7 +140,7 @@ export const pathSchema = z.object({
   // Flat concept list for simple paths without hierarchy
   conceptIds: z.array(z.string()).optional(),
   tags: z.array(z.string()).default([]),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
   createdAt: z.string().datetime().optional(),
   updatedAt: z.string().datetime().optional(),
 });
@@ -176,7 +176,7 @@ export const assessmentSchema = z.object({
   conceptIds: z.array(z.string()).default([]),
   passingScore: z.number().min(0).max(100).optional(),
   timeLimit: z.number().positive().optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
   createdAt: z.string().datetime().optional(),
   updatedAt: z.string().datetime().optional(),
 });
@@ -190,7 +190,7 @@ export const relationshipSchema = z.object({
   source: z.string(),
   target: z.string(),
   type: relationshipTypeEnum,
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 export type Relationship = z.infer<typeof relationshipSchema>;

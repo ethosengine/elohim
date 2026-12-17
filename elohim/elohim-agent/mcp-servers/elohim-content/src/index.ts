@@ -15,6 +15,8 @@ import {
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 
+import { relationshipTypeEnum } from './schemas/index.js';
+
 // Tool implementations
 import { readDoc, listDocs, searchDocs } from './tools/source-tools.js';
 import { listSeeds, readSeed, writeSeed, deleteSeed, validateSeed } from './tools/seed-tools.js';
@@ -152,13 +154,13 @@ const tools = [
   },
   {
     name: 'create_relationship',
-    description: 'Link concepts in the graph (prereq, related, extends, etc.).',
+    description: 'Link concepts using a graph relationship type.',
     inputSchema: {
       type: 'object',
       properties: {
         source: { type: 'string', description: 'Source concept ID' },
         target: { type: 'string', description: 'Target concept ID' },
-        type: { type: 'string', enum: ['prereq', 'related', 'extends', 'exemplifies', 'contrasts'], description: 'Relationship type' },
+        type: { type: 'string', enum: relationshipTypeEnum.options, description: 'Relationship type' },
       },
       required: ['source', 'target', 'type'],
     },
@@ -332,7 +334,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           DATA_DIR,
           getString(args, 'source'),
           getString(args, 'target'),
-          getString(args, 'type') as 'prereq' | 'related' | 'extends' | 'exemplifies' | 'contrasts'
+          relationshipTypeEnum.parse(getString(args, 'type'))
         );
         break;
       case 'query_graph':

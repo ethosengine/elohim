@@ -17,7 +17,7 @@ interface ConceptInput {
   content: string;
   sourceDoc?: string;
   tags?: string[];
-  contentFormat?: 'markdown' | 'html' | 'plain';
+  contentFormat?: Concept['contentFormat'];
 }
 
 interface QueryOptions {
@@ -84,7 +84,7 @@ export async function createConcept(
   // Validate
   const result = conceptSchema.safeParse(concept);
   if (!result.success) {
-    throw new Error(`Invalid concept: ${result.error.errors.map(e => e.message).join(', ')}`);
+    throw new Error(`Invalid concept: ${result.error.issues.map(e => e.message).join(', ')}`);
   }
 
   // Write to disk
@@ -280,7 +280,7 @@ export async function updateConcept(
   // Validate
   const result = conceptSchema.safeParse(concept);
   if (!result.success) {
-    throw new Error(`Invalid concept: ${result.error.errors.map(e => e.message).join(', ')}`);
+    throw new Error(`Invalid concept: ${result.error.issues.map(e => e.message).join(', ')}`);
   }
 
   // Write back
