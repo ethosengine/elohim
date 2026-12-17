@@ -234,3 +234,62 @@ remains intact. These observations establish no membership or fresh draw.
 Local checks passed 202 artifact unit tests and five preflight tests. F2r still
 needs Shem's verified profile, two new signed builds, conformance and reciprocal
 method draws. F1r still needs a fresh hooked landing and its linked Use.
+
+## 2026-12-17 — F5 clean EPR reproduction on Ethosengine and Shem
+
+Both devices independently built the same 205,609,920-byte EPR executable at
+`d9c89b7785a0f8d13432f907f518b659766fc31d`. Shem reported its result in
+Berth #8510–8513 before Ethosengine repeated the build at the matching paths.
+The executable SHA256 was
+`213ac4fb627161d6eb7b9464e2e97ba473e404ee7850dc055f13657c998387a8`
+and its byte CID was
+`bafkr4icg5xh6axjmqdb3t55rlxgs7gao7qpoo37bpjx24iudwmntp62zye`.
+The `.text` and `.rodata` digests also matched.
+
+To repeat on either Linux x86-64 device, start at `/projects/elohim` with
+a fresh checkout and unused debug slot. Use Rust 1.100.0 (0ef1bc386), Cargo
+1.100.0 (3acc79c0c), bundled LLD 23.1.5 and the host GCC 14.4.1.
+Leave CFLAGS, CXXFLAGS and their target overrides unset. Keep the linker
+archive private. The archive includes objects and paths from the build.
+
+```bash
+set -eu
+set +m
+rev=d9c89b7785a0f8d13432f907f518b659766fc31d
+brit worktree add --detach .worktrees/f5-verification-1217 "$rev"
+cd .worktrees/f5-verification-1217
+export RUSTUP_TOOLCHAIN=1.100.0 RUSTFLAGS='' CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=5
+CARGO_TARGET_DIR=$(cd elohim/eprfs && cargo-pool key | sed -n 's/^slot_dev=//p')
+export CARGO_TARGET_DIR
+test -n "$CARGO_TARGET_DIR" && test ! -e "$CARGO_TARGET_DIR/debug" || exit 1
+mkdir -p genesis/local-dev
+proof=$(mktemp -d "$PWD/genesis/local-dev/f5.XXXXXXXX")
+cargo rustc --manifest-path elohim/eprfs/Cargo.toml --locked \
+  -p elohim-epr-cli --bin epr -- -C "link-arg=-Wl,--reproduce=$proof/link.tar"
+sha256sum "$CARGO_TARGET_DIR/debug/epr"
+"$CARGO_TARGET_DIR/debug/epr" --version
+```
+
+Two clean builds at `.worktrees/nextgen-f5-1217` took 220 and 251 seconds
+and both gave SHA256
+`663232551e47340de3ee6643cabb2bad32253417f422783bd0380bbc17f0b6ae`.
+Replaying their first link with CPU affinity of 1, 2, 8 or 24 kept that digest.
+
+**Changing only the source checkout was sufficient.** With the original
+`nextgen-f5-1217` debug slot empty, repeating the same command there with
+`--manifest-path ../f5-verification-1217/elohim/eprfs/Cargo.toml` produced
+Shem's exact CID. The executable embeds the checkout path. The EPR CLI
+archive suffix changed from `96ebd9a97e68912f` to `76f443212f2488bf`.
+The clean build at the matching checkout and pool paths took 309 seconds.
+
+On both source paths, replaying LLD with the eight differing system files
+from verified AlmaLinux RPMs left the executable unchanged. Identical output
+did not require identical linker inputs. The prior `a0bec2549` layout
+difference remains unexplained.
+
+The isolated tool check resolved EPR and Brit and verified every recorded
+binary CID independently. Rakia ran as Brit's alias. Ark ran from a standalone
+copy but had no registry entry. The holder query found only Ethosengine for
+EPR and no holder for the other outputs. Two changelog projections agreed on
+one historical native-delivery fulfilment. F5 still needs release-specific
+fulfilments and custody evidence for all four tools.
