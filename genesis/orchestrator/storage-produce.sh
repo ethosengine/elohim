@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Opt-in storage production. Describe and put see the same scrubbed build environment.
 set -euo pipefail
+if (( $# > 1 )) || [[ $# == 1 && $1 != --inputs-only ]]; then
+  echo "usage: $0 [--inputs-only]" >&2
+  exit 2
+fi
 cd "$(dirname "$0")/../.."
 : "${EPR_STORAGE_ARCHIVE:?set the verified storage archive}" "${EPR_STORAGE_CACHE:?set a private cache directory}" "${EPR_STORAGE_GCC:?set the pinned GCC executable}"
 epr=$(command -v "${EPR_BIN:-epr}")
@@ -31,6 +35,12 @@ storage_artifact key --method "$receipt/method.json" --json > "$receipt/key.json
   cat "$receipt/key.json" >&2
   exit "$rc"
 }
+# Compare native inputs on both devices before authorizing either build.
+if [[ ${1-} == --inputs-only ]]; then
+  storage_artifact key --method "$receipt/method.json" --print lines > "$receipt/input.lines"
+  cat "$receipt/key.json"
+  exit 0
+fi
 storage_artifact put --project elohim-storage --method "$receipt/method.json" \
   --commit "$(node -p "require('$receipt/key.json').head")" \
   --input "$(node -p "require('$receipt/key.json').input")" --cross --json > "$receipt/result.json" || {

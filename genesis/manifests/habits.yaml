@@ -2540,10 +2540,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-16 (BR1-land). ThinkPad failed the Genesis inventory on Ubuntu resolute unzip 6.0-29ubuntu1 amd64. The installed binary matched the apt archive (deb SHA-256 1f6f2bdcde84641e89c9367a7a99d90e990efa3e487a8d625241c2f9c55db5f4). Four focused launcher tests passed, including separate keys for each reviewed build and rejection of unknown or missing digests.
-    evidence-fingerprint: sha256:fc9e19bc68d8f729
-    evidence-bytes: 8928
-    evidence-entries: 19
+      DELTA 2026-12-17 (Shem). The installed AlmaLinux 10 x86_64_v2 unzip 6.0-69.el10 matched the signed RPM bytes. The Genesis view distinguishes all three reviewed digests and rejects unknown builds. Both focused gate-recipe-key tests passed.
+    evidence-fingerprint: sha256:d8dff1976c166c75
+    evidence-bytes: 9545
+    evidence-entries: 21
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;

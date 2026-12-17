@@ -73,7 +73,9 @@ export function tsViewDigest(gate, entries, digest, unzip) {
   if (gate.dir === seed) {
     if (unzip !== 'ee0db05faa19ad1927e30a5736e7290b3bd98354da5b7c4bb85b9710d8d80c84' &&
         // Ubuntu resolute amd64 unzip 6.0-29ubuntu1.
-        unzip !== '908a7d41dfe105c724737cb7f355f474186f51d645829af522265f01492a0cc7') {
+        unzip !== '908a7d41dfe105c724737cb7f355f474186f51d645829af522265f01492a0cc7' &&
+        // AlmaLinux 10 x86_64_v2 unzip 6.0-69.el10.
+        unzip !== '2f1272c3cf0c3b153359038f6256fe4e788ac87d9d9103ae24df9fd8e7067b11') {
       throw new Error('unreviewed unzip');
     }
     return sha(JSON.stringify({ entries, digest, unzip }));

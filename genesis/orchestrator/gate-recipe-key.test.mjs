@@ -2328,8 +2328,12 @@ test('F3b records the attestation fragment and computed cargo shell even without
 test('F3b Genesis keys each reviewed unzip independently and refuses unknown builds', () => {
   const gate = tsGates.find(row => row.project === 'genesis');
   const key = unzip => tsViewDigest(gate, [], gate.packages, unzip);
-  assert.notEqual(key('ee0db05faa19ad1927e30a5736e7290b3bd98354da5b7c4bb85b9710d8d80c84'),
-    key('908a7d41dfe105c724737cb7f355f474186f51d645829af522265f01492a0cc7'));
+  const reviewed = [
+    'ee0db05faa19ad1927e30a5736e7290b3bd98354da5b7c4bb85b9710d8d80c84',
+    '908a7d41dfe105c724737cb7f355f474186f51d645829af522265f01492a0cc7',
+    '2f1272c3cf0c3b153359038f6256fe4e788ac87d9d9103ae24df9fd8e7067b11',
+  ];
+  assert.equal(new Set(reviewed.map(key)).size, reviewed.length);
   for (const unknown of [undefined, '0'.repeat(64)]) assert.throws(() => key(unknown), /unreviewed unzip/);
 });
 
