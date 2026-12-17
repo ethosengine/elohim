@@ -1,7 +1,7 @@
 // CD-no-fingerprint (shadow): the fingerprint over a gate-only project's declared inputs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -40,6 +40,7 @@ function fixture() {
     steps: { build: { description: 'b', depends: [], executor: { stage: 's', function: null },
       outputs: { artifacts: [], verify: 'true' }, inputs: { sources: ['other/**'], buildProcess: [] } } },
     gate: { projects: {
+      'other-inputs': { dir: 'other', inputs: { sources: ['other/**'] }, run: { kind: 'root-just', recipe: 'r' } },
       'only-inputs': { dir: 'lib', inputs: { sources: ['lib/**'], buildProcess: ['tool.sh'] }, run: { kind: 'root-just', recipe: 'r' } },
       'with-steps': { dir: 'other', steps: ['build'], run: { kind: 'root-just', recipe: 'r' } },
       'neither': { dir: 'other', inputs: { sources: [], buildProcess: [] }, run: { kind: 'root-just', recipe: 'r' } },
@@ -80,6 +81,32 @@ test('fingerprint holds on same commit, moves on declared change, holds on undec
   put(root, 'tool.sh', '#!/bin/sh\necho\n');
   const c4 = commit(root, 'buildProcess edit');
   assert.notEqual(fp(root, 'only-inputs', c4).fingerprint, c.fingerprint);
+});
+
+test('one Brit process matches individual results even when reversed, dirty or missing', () => {
+  const { root, c0 } = fixture();
+  const names = ['only-inputs', 'other-inputs'];
+  const expected = names.map(name => fp(root, name, c0));
+  put(root, 'lib/a.txt', 'uncommitted change');
+  for (const mode of ['reverse', 'missing', 'duplicate', 'failure']) {
+    let calls = 0;
+    const spawn = (...args) => {
+      const result = spawnSync(...args);
+      if (++calls !== 1) return result;
+      if (mode === 'failure') return { status: 1 };
+      const parsed = JSON.parse(result.stdout);
+      const parts = parsed.fingerprints;
+      if (mode === 'reverse') parts.reverse();
+      if (mode === 'missing') parts.pop();
+      if (mode === 'duplicate') parts.push(parts[0]);
+      return { status: 0, stdout: JSON.stringify(parsed) };
+    };
+    const rows = report({ root, commit: c0, spawn });
+    assert.equal(calls, mode === 'reverse' ? 1 : 3);
+    assert.deepEqual(rows.filter(r => names.includes(r.name))
+      .map(({ fingerprint, inputCount }) => ({ fingerprint, inputCount })), expected);
+    assert.equal(existsSync(join(root, 'genesis', 'local-dev')), false);
+  }
 });
 
 test('classifyGate names the causes and the policy standing', () => {

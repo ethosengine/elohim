@@ -2749,10 +2749,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-14 (status unchanged; CD-always-run third round, read before landing by a seat on another device). An independent read of d6b2091df9a0 by a Codex seat on ethosengine (session 01a26201) found two more holes in `always-run-legs.mjs`: the helper's fill of `skipped` was clear anywhere, and a brace expansion as the first argument shifted the leg name. Both are closed, with a third of the same kind the fixing seat found (the exit-list assignment was clear anywhere, so a variable holding the function name ran an untabled leg unseen): the fill is clear only inside the helper's one definition and once, the status and leg arguments must each be one word, and the exit-list assignment is clear once as its own command. Evidence: five new tests failed on the old code; `node --test always-run-legs.test.mjs` 21 pass 0 fail; the real hook reads 38 calls and 0 findings; `just gate orchestrator` EXIT=0 on the fix bytes. The same seat read the fix at aff5424e54f3 before it landed and approved it by note; its verdict is not a ledger record, because station records from that device are sibling-only today. Not covered: a name assembled from pieces, indirect reads of the exit-list variable, and `eval` or `source` of text that never holds the name. Three rounds each found a new way round a text scan; a table of legs that the hook and the checker both read is the sturdier shape and is not designed.
-    evidence-fingerprint: sha256:5420fe4749c8376f
-    evidence-bytes: 64958
-    evidence-entries: 74
+      DELTA 2026-12-17 (CD-no-fingerprint, shadow only). At d9c89b778 a single Brit invocation replaced 22 in the report. Three runs each returned byte-identical JSON, with median elapsed time 9.55 s before and 9.04 s after. Six focused tests passed, including reordered output and fallback after a partial or duplicate response. No gate was enrolled.
+    evidence-fingerprint: sha256:484686a2e29ab058
+    evidence-bytes: 65305
+    evidence-entries: 75
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

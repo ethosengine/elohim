@@ -5,8 +5,8 @@
 // (gate-evidence.mjs `stepFingerprints` answers 'gate-only inputs, no step fingerprint'), so no
 // reuse key exists and pool-policy.json `gate_reuse.withheld` holds it out. This module computes,
 // for each such gate, a fingerprint over its DECLARED inputs only, with brit's own glob, gitlink and
-// symlink rules, by handing `brit build fingerprint` a scratch manifest whose one step carries the
-// gate's `inputs`. The output of that call depends on the step's inputs and the committed content
+// symlink rules, by handing `brit build fingerprint` a scratch manifest with one step per gate carrying
+// that gate's `inputs`. The output of that call depends on the step's inputs and the committed content
 // they match, not on the step's name or the manifest's path.
 //
 // It decides nothing and changes no behaviour: nothing imports it, no key is recorded, no verdict is
@@ -58,7 +58,14 @@ export function classifyGate(project, policy = {}) {
 }
 
 /** Fingerprint a gate's declared inputs at `commit`. Never leaves a file behind. */
-export function inputFingerprint(project, commit, { britBin, root, spawn = spawnSync }) {
+export function inputFingerprint(project, commit, options) {
+  const result = fingerprintBatch([project], commit, options);
+  return result.error ? result : result.rows[0];
+}
+
+// Stable synthetic names keep project names out of Brit's step namespace.
+// Match by step, since Brit may reorder the results.
+function fingerprintBatch(projects, commit, { britBin, root, spawn = spawnSync }) {
   if (!britBin) return { error: 'brit not found' };
   const dir = join(root, ...SCRATCH_PARTS);
   const created = [];
@@ -75,21 +82,22 @@ export function inputFingerprint(project, commit, { britBin, root, spawn = spawn
       manifestVersion: '1.0',
       pipeline: 'gate-input-fingerprint',
       description: 'scratch manifest for a gate-only input fingerprint (shadow)',
-      steps: {
-        inputs: {
+      steps: Object.fromEntries(projects.map(({ inputs }, index) => {
+        const step = index === 0 ? 'inputs' : 'inputs-' + index;
+        return [step, {
           description: 'declared inputs of one gate project',
           depends: [],
-          executor: { stage: 'inputs', function: null },
+          executor: { stage: step, function: null },
           outputs: { artifacts: [], verify: 'true' },
           inputs: {
-            sources: [...(project.inputs?.sources || [])],
-            buildProcess: [...(project.inputs?.buildProcess || [])],
+            sources: [...(inputs?.sources || [])],
+            buildProcess: [...(inputs?.buildProcess || [])],
           },
-        },
-      },
+        }];
+      })),
     };
     writeFileSync(file, `${JSON.stringify(manifest)}\n`);
-    const r = spawn(britBin, ['build', 'fingerprint', file, '--step', 'inputs', '--commit', commit], {
+    const r = spawn(britBin, ['build', 'fingerprint', file, '--commit', commit], {
       cwd: root,
       encoding: 'utf8',
       timeout: 60_000,
@@ -104,9 +112,18 @@ export function inputFingerprint(project, commit, { britBin, root, spawn = spawn
     } catch {
       return { error: 'fingerprint: not JSON' };
     }
-    const row = (parsed.fingerprints || []).find(f => f.step === 'inputs');
-    if (!row || !row.fingerprint) return { error: 'fingerprint: absent from output' };
-    return { fingerprint: row.fingerprint, inputCount: row.input_count ?? 0 };
+    const byStep = new Map();
+    for (const row of parsed?.fingerprints ?? []) {
+      if (byStep.has(row.step)) return { error: 'fingerprint: duplicate step' };
+      byStep.set(row.step, row);
+    }
+    const rows = [];
+    for (const step of Object.keys(manifest.steps)) {
+      const row = byStep.get(step);
+      if (!row?.fingerprint) return { error: 'fingerprint: absent from output' };
+      rows.push({ fingerprint: row.fingerprint, inputCount: row.input_count ?? 0 });
+    }
+    return { rows };
   } catch (e) {
     return { error: `scratch manifest: ${e.message}` };
   } finally {
@@ -125,13 +142,20 @@ export function inputFingerprint(project, commit, { britBin, root, spawn = spawn
 export function report({ root, commit = 'HEAD', env = process.env, spawn = spawnSync }) {
   const policy = readPolicy(root);
   const britBin = resolveBin('brit', ['BRIT_BIN'], env);
-  const rows = [];
-  for (const project of loadGateRegistry(root).values()) {
-    const row = classifyGate(project, policy);
-    if (row.cause === 'inputs-no-steps') {
-      Object.assign(row, inputFingerprint(project, commit, { britBin, root, spawn }));
-    }
-    rows.push(row);
+  const registry = loadGateRegistry(root);
+  const projects = [...registry.values()];
+  const rows = projects.map(project => classifyGate(project, policy));
+  const gated = rows.filter(row => row.cause === 'inputs-no-steps');
+  if (gated.length) {
+    const options = { britBin, root, spawn };
+    const selected = gated.map(row => registry.get(row.name));
+    const batch = fingerprintBatch(selected, commit, options);
+    // Retry singly on a failed batch so one malformed gate cannot hide healthy readings.
+    gated.forEach((row, index) => {
+      if (batch.rows) Object.assign(row, batch.rows[index]);
+      else if (gated.length === 1) Object.assign(row, batch);
+      else Object.assign(row, inputFingerprint(selected[index], commit, options));
+    });
   }
   return rows.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
