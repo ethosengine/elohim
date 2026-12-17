@@ -1643,7 +1643,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::assertions_on_constants)] // intentional invariant guard on tuning constants
+    #[allow(
+        clippy::assertions_on_constants,
+        reason = "Guard the browser request budget against changes to the proxy timeout constants"
+    )]
     fn proxy_timeout_consts_browser_facing() {
         assert_eq!(STORAGE_PROXY_CONNECT_TIMEOUT_SECS, 3);
         assert_eq!(STORAGE_PROXY_REQUEST_TIMEOUT_SECS, 12);

@@ -106,7 +106,6 @@ pub enum ManifestVerifyError {
 
 impl TransportManifestAnnouncement {
     /// Build and sign an announcement with the iroh secret key bytes.
-    #[allow(clippy::too_many_arguments)]
     pub fn sign(
         secret: &[u8; 32],
         iroh_direct_addrs: Vec<String>,
