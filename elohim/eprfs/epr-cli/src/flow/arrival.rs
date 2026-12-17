@@ -210,12 +210,13 @@ pub fn pass_with(root: &Path, at: u64, crossed: &CrossedReader<'_>) -> Pass {
     let records = super::station_crossing::local_records(all_records.clone());
     let mut out = Pass::empty(at);
     out.ledger_end = ledger_end;
-    out.pending_verification = super::misses::verification_requests(root, &records)
-        .into_iter()
-        .filter(|r| r.pending)
-        .map(|r| format!("{} {} {}", r.miss.project, r.miss.commit, r.miss.event))
-        .take(LISTED)
-        .collect();
+    out.pending_verification =
+        super::misses::requests_with_reports(root, &records, super::misses::Reports::default)
+            .into_iter()
+            .filter(|r| r.pending)
+            .map(|r| format!("{} {} {}", r.miss.project, r.miss.commit, r.miss.event))
+            .take(LISTED)
+            .collect();
     out.folded_from = folded_from(&all_records);
     let active: Vec<&registers::HabitEntry> = register.iter().filter(|h| h.active).collect();
     out.unclaimed.active_habits = active.iter().map(|h| h.id.clone()).collect();

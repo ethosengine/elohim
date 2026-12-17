@@ -3108,21 +3108,19 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
             )))
         }
     }
-    let store = crate::flow::ledger_view::LocalFlowStore::open(&root)
+    let snapshot = crate::flow::station_crossing::RequestSnapshot::read(&root)
         .map_err(|error| PeerCliError::Peer(PeerError::FlowStore(error)))?;
-    let records = store
-        .records()
-        .map_err(|error| PeerCliError::Peer(PeerError::FlowStore(error)))?;
+    let records = &snapshot.records;
     let admits = |writer: &str| {
         admission
             .as_ref()
             .is_some_and(|allowed| allowed.admits_device(writer))
     };
-    let carries = live_carries(&records, &admits, me.as_deref(), now / 1000);
+    let carries = live_carries(records, &admits, me.as_deref(), now / 1000);
     // One read of which integration refs are fetched serves the probe and the report below.
     let absent = absent_integration_refs(&root);
     let landing = landing_probe_with(&root, absent.clone());
-    let open = open_misses(&records, &admits, me.as_deref());
+    let open = open_misses(records, &admits, me.as_deref());
     // Landing cannot be checked at all only when no integration ref is fetched here.
     let missing_remote_refs: BTreeSet<String> =
         if !open.is_empty() && absent.len() == INTEGRATION_REFS.len() {
@@ -3131,17 +3129,16 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
             BTreeSet::new()
         };
     let (misses, settled_misses) = offerable_misses(open, &landing, now / 1000);
-    let links = (!misses.is_empty()).then(|| crate::flow::misses::station_evidence(&records));
+    let links = (!misses.is_empty()).then(|| snapshot.links(&root));
     let misses = misses
         .into_iter()
         .map(|miss| OpenMissOutput {
             stations: links
                 .as_ref()
-                .and_then(|index| index.get(&miss.commit))
-                .cloned()
+                .map(|index| index.for_miss(&miss))
                 .unwrap_or_default(),
             carried_by: carried_by(&miss, &carries, me.as_deref()),
-            declined: own_declines(&records, &miss.event, &miss.project, &miss.closure)
+            declined: own_declines(records, &miss.event, &miss.project, &miss.closure)
                 .into_iter()
                 .map(|decline| DeclinedBy {
                     grant: decline.grant,
@@ -3150,7 +3147,7 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
                 })
                 .collect(),
             sibling_declines: sibling_declines(
-                &records,
+                records,
                 &admits,
                 me.as_deref(),
                 &miss.event,
@@ -3179,7 +3176,7 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
         if slots.first().map(String::as_str) != Some(INTENT_TAG) {
             continue;
         }
-        let Some(row) = intent_from_atom(cid, slots, index, me.as_deref(), &records) else {
+        let Some(row) = intent_from_atom(cid, slots, index, me.as_deref(), records) else {
             continue;
         };
         rows.insert(
@@ -3189,7 +3186,7 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
     }
 
     let mut events = Vec::new();
-    for (_, record) in &records {
+    for (_, record) in records {
         let FlowRecord::Event(event) = record else {
             continue;
         };

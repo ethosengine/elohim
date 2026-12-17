@@ -39,11 +39,11 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
     stations::require_complete(&declared)?;
     let habits = registers::read_habits(root)?;
     let (raw, end) = presence::raw(&ledger, false)?;
-    let peers = crossing::readings(&ledger, &raw, &declared);
+    let (peers, reports) = crossing::readings_and_reports(&ledger, &raw, &declared);
     let fresh = crossing::fresh_claims(&ledger, &peers, end, arrival::now());
     let records = crossing::local_records(raw);
-    let requests = misses::verification_requests(&ledger, &records);
-    let draws = super::sprint_draws::summary(&records);
+    let requests = misses::requests_with_reports(&ledger, &records, || reports);
+    let draws = super::sprint_draws::summary(&ledger, &records);
     let activity = presence::activity();
     let plate = super::scope::Plate::load(root);
     let mut rows = Vec::new();
@@ -56,8 +56,8 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
             ledger.display()
         );
         println!(
-            "Gate seconds reused {} · producer seconds behind artifact reads {} (installation unconfirmed, null = unmeasured)",
-            draws["gateSeconds"], draws["artifactReadProducerSeconds"]
+            "Gate seconds reused {} · {} verified installs ({} producer seconds) · {} artifact reads ({} producer seconds, null = unmeasured)",
+            draws["gateSeconds"], draws["artifactInstalls"], draws["artifactSeconds"], draws["artifactReads"], draws["artifactReadProducerSeconds"]
         );
         println!(
             "{} verified sibling gate outputs in the fold · {} pending verification requests",
@@ -72,7 +72,7 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
                 r.miss.event,
                 r.stations
                     .iter()
-                    .map(|s| s.address.as_str())
+                    .map(|s| format!("{} ({})", s.address, s.commit_basis))
                     .collect::<Vec<_>>()
                     .join(", ")
             );

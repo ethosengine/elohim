@@ -726,6 +726,26 @@ fn a_gap_holds_the_prefix_and_a_fork_reads_contested() {
         );
     });
     let device = short_device(&did);
+    let report_count = |rows: &[_], admitted| {
+        let mut count = 0;
+        visit_chains(
+            rows,
+            &[(String::from("h/a"), String::new())].into(),
+            &cache,
+            &|_| admitted,
+            Some(REPO),
+            &mut |address, chain| {
+                assert_eq!(address, "h/a");
+                count += chain
+                    .iter()
+                    .filter(|r| r.kind == "fulfil" && r.device == did)
+                    .count();
+            },
+        );
+        count
+    };
+    assert_eq!(report_count(&records, true), 1);
+    assert_eq!(report_count(&records, false), 0);
     // Reversed delivery reads the same state.
     let mut reversed = records.clone();
     reversed.reverse();
@@ -742,6 +762,7 @@ fn a_gap_holds_the_prefix_and_a_fork_reads_contested() {
         })
         .cloned()
         .collect();
+    assert_eq!(report_count(&partial, true), 0);
     let lines = &read(&partial, &cache, true)[0].lines;
     assert_eq!(
         lines,
@@ -758,6 +779,7 @@ fn a_gap_holds_the_prefix_and_a_fork_reads_contested() {
     fork.occurred_at = "2026-12-13T12:00:00Z".into();
     let record = FlowRecord::Event(fork);
     records.push((record.cid().unwrap(), record));
+    assert_eq!(report_count(&records, true), 0);
     let readings = read(&records, &cache, true);
     assert_eq!(readings[0].lines, vec![format!("contested on {device}")]);
     assert!(!readings[0].claimed, "a fork withdraws what it had shown");
@@ -977,4 +999,69 @@ fn expiry_reconnect_and_two_simultaneous_contacts_do_not_change_local_evidence()
     assert!(!observed_recently(99, 100_000, 10));
     assert!(observed_recently(111, 111_000, 10));
     assert!(local_records(all).is_empty());
+}
+
+#[test]
+fn a_remote_miss_needs_every_report_from_the_announcing_device() {
+    use crate::flow::misses::{requests_with, Landing, Reports};
+    let (records, cache, did) = crossed(|root| {
+        five_kinds(root, "approved");
+    });
+    let report = records
+        .iter()
+        .find_map(|(_, record)| {
+            let FlowRecord::Event(event) = record else {
+                return None;
+            };
+            let entry = Crossed::from(event)?;
+            (entry.kind == "fulfil").then_some(entry.record.to_string())
+        })
+        .unwrap();
+    let read = |writer: &str, references: Vec<String>| {
+        let mut slots = vec![
+            "measure:dev-landing@1".into(),
+            "reason:misses".into(),
+            "env:change=fixture".into(),
+            "env:ref=refs/heads/self/work".into(),
+            format!("env:commit={}", "a".repeat(40)),
+            "env:miss=eprfs=closure".into(),
+            format!("via:{writer}"),
+        ];
+        slots.extend(
+            references
+                .into_iter()
+                .map(|v| format!("env:station_fulfillments={v}")),
+        );
+        let miss = note("test:miss", &scope(), &slots, "2026-12-13T10:03:00Z");
+        let rows = requests_with(
+            &[(miss.cid().unwrap(), miss)],
+            &|_| true,
+            None,
+            &|_| Landing::Unknown,
+            100,
+            || {
+                let mut reports = Reports::default();
+                visit_chains(
+                    &records,
+                    &[("h/a".into(), String::new())].into(),
+                    &cache,
+                    &|_| true,
+                    Some(REPO),
+                    &mut |address, chain| collect_reports(&mut reports, address, chain),
+                );
+                reports
+            },
+        );
+        assert!(rows[0].pending);
+        rows[0].stations.clone()
+    };
+    let valid = read(&did, vec![report.clone()]);
+    assert_eq!(valid[0].address, "h/a");
+    assert_eq!(valid[0].commit_basis, "announcer");
+    assert_eq!(valid[0].fulfillment, report);
+    assert!(read("did:key:other", vec![report.clone()]).is_empty());
+    assert!(read(&did, vec![report.clone(), report.clone()]).is_empty());
+    let mut mixed = [report, scope().to_string()];
+    mixed.sort();
+    assert!(read(&did, vec![mixed.join(",")]).is_empty());
 }

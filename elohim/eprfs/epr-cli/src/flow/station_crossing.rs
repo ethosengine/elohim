@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use super::stations::{self, intent_for, slot};
 use super::{FlowError, FlowResult};
 
+pub(super) mod posting;
+
 /// The crossing measure (§3).
 pub const MEASURE: &str = "station-record@1";
 /// Slot 0 of a crossing event.
@@ -1445,6 +1447,85 @@ pub fn readings(
     records: &[(Cid, FlowRecord)],
     declared: &stations::Declared,
 ) -> Vec<CrossedReading> {
+    read_chains(root, records, declared, &mut |_, _| {})
+}
+
+/// Resolve history only through the same admitted, bound replay as station presence.
+#[cfg(feature = "peer")]
+pub(crate) struct RequestSnapshot {
+    pub(crate) records: Vec<(Cid, FlowRecord)>,
+    envelopes: Vec<(Cid, FlowRecord)>,
+}
+
+#[cfg(feature = "peer")]
+impl RequestSnapshot {
+    pub(crate) fn read(root: &Path) -> elohim_epr_rea::Result<Self> {
+        let raw = super::ledger_view::open_raw_for_crossing(root)?.records()?;
+        let (envelopes, records) = raw
+            .into_iter()
+            .partition(|(_, record)| is_envelope_record(record));
+        Ok(Self { records, envelopes })
+    }
+
+    pub(crate) fn links(&self, root: &Path) -> super::misses::RequestLinks {
+        super::misses::RequestLinks::build(&self.records, || {
+            let declared = stations::declared(root);
+            if stations::require_complete(&declared).is_err() {
+                return super::misses::Reports::default();
+            }
+            readings_and_reports(root, &self.envelopes, &declared).1
+        })
+    }
+}
+
+pub(super) fn posted_reports(root: &Path) -> Option<super::misses::Reports> {
+    let ledger = super::sprint::ledger_root(root).ok()?;
+    let records = super::ledger_view::open_raw_for_crossing(&ledger)
+        .ok()?
+        .records()
+        .ok()?;
+    let declared = stations::declared(root);
+    stations::require_complete(&declared).ok()?;
+    Some(readings_and_reports(&ledger, &records, &declared).1)
+}
+
+pub(super) fn readings_and_reports(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    declared: &stations::Declared,
+) -> (Vec<CrossedReading>, super::misses::Reports) {
+    let mut reports = super::misses::Reports::default();
+    let readings = read_chains(root, records, declared, &mut |address, chain| {
+        collect_reports(&mut reports, address, chain);
+    });
+    (readings, reports)
+}
+
+fn collect_reports(reports: &mut super::misses::Reports, address: &str, chain: &[Crossed]) {
+    let mut claims = HashSet::new();
+    for entry in chain {
+        if entry.kind == "claim" {
+            claims.insert(entry.commitment);
+        } else if entry.kind == "fulfil" && claims.contains(&entry.commitment) {
+            reports.record(
+                &entry.device,
+                super::misses::StationEvidence {
+                    commit_basis: "announcer",
+                    address: address.to_owned(),
+                    commitment: entry.commitment.to_string(),
+                    fulfillment: entry.record.to_string(),
+                },
+            );
+        }
+    }
+}
+
+fn read_chains(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    declared: &stations::Declared,
+    visit: &mut dyn FnMut(&str, &[Crossed]),
+) -> Vec<CrossedReading> {
     let cache = BindingCache::load(root);
     let admitted = admission_now(&cache);
     let repository = super::repository_agent(root).map(|a| a.0).ok();
@@ -1453,12 +1534,13 @@ pub fn readings(
         .iter()
         .map(|s| (s.address.clone(), s.wording.clone()))
         .collect();
-    readings_with(
+    visit_chains(
         records,
         &addresses,
         &cache,
         &*admitted,
         repository.as_deref(),
+        visit,
     )
 }
 
@@ -1485,6 +1567,24 @@ pub fn readings_with(
     cache: &BindingCache,
     admitted: &dyn Fn(&str) -> bool,
     repository: Option<&str>,
+) -> Vec<CrossedReading> {
+    visit_chains(
+        records,
+        declared,
+        cache,
+        admitted,
+        repository,
+        &mut |_, _| {},
+    )
+}
+
+fn visit_chains(
+    records: &[(Cid, FlowRecord)],
+    declared: &BTreeMap<String, String>,
+    cache: &BindingCache,
+    admitted: &dyn Fn(&str) -> bool,
+    repository: Option<&str>,
+    visit: &mut dyn FnMut(&str, &[Crossed]),
 ) -> Vec<CrossedReading> {
     let mut chains: BTreeMap<(Cid, Cid), Vec<Crossed>> = BTreeMap::new();
     let mut labels: HashMap<Cid, String> = HashMap::new();
@@ -1596,6 +1696,9 @@ pub fn readings_with(
             Ok((prefix, pending)) => {
                 reading.bound = true;
                 let state = replay(&prefix);
+                if pending == 0 && state.unjoined == 0 && bound_devices.len() == 1 {
+                    visit(&reading.address, &prefix);
+                }
                 reading.claimed = state.claimed;
                 if state.claimed {
                     reading.provider.clone_from(&state.provider);

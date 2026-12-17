@@ -423,3 +423,36 @@ The first live read found six signed sibling gate outputs, zero pending misses a
 The carrier had an eligible answering session and a verified EPRFS grant for self branches through 2026-12-18 02:15 UTC. It still needs a confirmed maintenance window and a genuine Shem handover. No activation, unattended reuse, independent release custody or integration settlement was observed. The forge remains authoritative. Peer head and lease fixtures passed 53 checks including reconnect and stale cleanup.
 
 The ten work-bearing Jenkins runs through #2697 delivered nine with p90 210.6 minutes. Genesis #1828 lost its running agent for five minutes and aborted. Check parent #2684's zero duration before using this window for promotion. Recipe selection in shadow would have selected 12 of 16 projects. No time was credited for that difference.
+
+## 2026-12-17 — Ethosengine checked two files from Shem's release
+
+Shem advertised release `bafyreiammw6r5vsbjwirdtkh27g7vll77hz26vjiefk7ufrkinhmkepc6q`
+at `8ff4a965f03b30b34a08c3fb4d0a8616d57ef8f3`. Ethosengine fetched both
+outputs by CID into separate incoming paths and independently recomputed
+each raw BLAKE3 CID. The sender, manifests, sizes and outputs matched
+the peer records. Neither fetch resumed a chunk.
+
+| Binary | Output CID | Bytes | Chunks | Seconds |
+|---|---|---:|---:|---:|
+| epr | `bafkr4iehhwawswszumlkhidi5w5cez3gchfyh7j4d6zdxhtw2flwi3jawy` | 208726536 | 128 | 7.360 |
+| bin-launch | `bafkr4if7uyzaqskodtt4osv5dbpj4sbzc7md3koamuqyapkg6tehmksiy4` | 14090176 | 9 | 0.688 |
+
+Ethosengine retains the holder rows, fetch results and independent hashes
+under `genesis/a2o/reports/recovery/station-sprint-custody-1217/`.
+The records declare gaps for build scripts, dependency sources and compiler inputs.
+These copies establish local custody only. F5 still needs the release-specific
+fulfilments and complete tool coverage. F2r requires reciprocal method selection
+for storage. Neither transfer earns an avoided-build credit.
+
+For K7-runtime the earlier rehearsal now has a local candidate built from
+`f7420b39b`, release `bafyreiar2zqccstexyn4xz6mxqu7fh33hylliykjjjrwskxqks2uba5sf4`.
+Ark admitted EPR natively and under emulated Nehalem and rejected the incompatible
+control. Neither runtime changed. Both maintenance windows remain outstanding.
+
+The sprint reader now distinguishes a local report matching the full commit
+from a station association reported by the announcer. The remote association
+requires the complete set of referenced reports in that device's bound station
+history. An unresolved reference leaves the verification request visible without
+attribution. Station history supplies no gate admission or acceptance.
+Only a successful durable installation with its own local citation can credit
+producer time for a signed variant. The read total includes those installs.

@@ -44,7 +44,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use elohim_epr_rea::FlowStore;
+use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb};
 use eprfs_core::{
     BlobCid, BlobPresence, DerivationKey, EprfsStorage, ItemAbsence, MethodDescriptor,
 };
@@ -187,6 +187,34 @@ pub struct FetchedArtifact {
     /// Bytes received and discarded: answers that failed their CID or length.
     pub wasted: u64,
     pub elapsed: Duration,
+}
+
+impl FetchedArtifact {
+    /// The deterministic local evidence of a completed variant installation. A reader
+    /// reconstructs its CID from the verified Use, scope and device. No measure or
+    /// destination is recorded, so neither the citation nor a path crosses the channel.
+    pub fn variant_install_cite(
+        context: &LocalBlobContext,
+        draw: cid::Cid,
+        output: cid::Cid,
+    ) -> FlowRecord {
+        FlowRecord::Event(FlowEvent {
+            action: ReaVerb::Cite,
+            provider: context.custodian.clone(),
+            receiver: context.custodian.clone(),
+            resource: draw,
+            quantity: Magnitude::Count {
+                value: 1.0,
+                unit: "installs".into(),
+            },
+            process: None,
+            in_scope_of: context.in_scope_of,
+            fulfills: vec![],
+            satisfies: vec![],
+            occurred_at: context.occurred_at.clone(),
+            classified_as: vec!["variant-installed".into(), format!("output:{output}")],
+        })
+    }
 }
 
 /// Why a fetch did not end in an installed artifact. Every one is printable, and every one means
@@ -1406,7 +1434,13 @@ where
             .map(|device| format!("fetched-from:{device}")),
     );
     slots.push(format!("wasted:{}", fetched.wasted));
+    let variant = extra.iter().any(|s| s.starts_with("variant-set:"));
     slots.extend(extra);
+    if variant {
+        // A retry can draw identical bytes in the same second, even after a
+        // failed rename. Distinguish the local Use, never the signed variant.
+        slots.push(format!("draw-nonce:{}", FetchRequest::fresh_nonce()));
+    }
     if conformance_copy {
         slots.push("purpose:conformance-copy".into());
     }
@@ -1469,6 +1503,18 @@ where
         .and_then(|dir| dir.sync_all())
         .map_err(local)?;
     drop(staging);
+    // The earlier Use records a verified stream even when the rename later fails.
+    // Missing telemetry cannot turn an already durable install into a fetch gap.
+    if variant && !conformance_copy {
+        let cite = FetchedArtifact::variant_install_cite(
+            context,
+            receipt,
+            *fetched.manifest.record.output.as_cid(),
+        );
+        if flow.append(cite).is_err() {
+            eprintln!("variant install confirmed but not recorded for Use {receipt}");
+        }
+    }
     Ok(receipt)
 }
 
@@ -2095,6 +2141,93 @@ pub(crate) fn admitted_holders(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn variant_cites_only_the_durable_install_and_never_the_destination() {
+        use elohim_epr_rea::{atom_cid, AgentRef, MemoryFlowStore};
+        use eprfs_core::{DerivationBasis, DerivationRecord, KeyInput, Witness};
+        let store = MemoryStorage::default();
+        let bytes = Bytes::from_static(b"verified variant");
+        let record = DerivationRecord {
+            key: DerivationKey {
+                method: BlobCid::compute(b"method"),
+                input: KeyInput::Raw(BlobCid::compute_bytes(b"input")),
+            },
+            output: BlobCid::compute_bytes(&bytes),
+            computed_by: "a".repeat(64),
+            basis: DerivationBasis::Computed,
+            deterministic: false,
+            witness: Witness::Attestation {
+                epr: "brit-build-ref:test@0000".into(),
+            },
+        };
+        let put = eprfs_storage::put_tier_blob(&store, record, bytes)
+            .await
+            .unwrap();
+        let fetched = FetchedArtifact {
+            manifest_cid: put.manifest_cid,
+            manifest: put.manifest,
+            manifest_from: "holder".into(),
+            fetched_from: BTreeSet::from(["holder".into()]),
+            chunks_fetched: 1,
+            chunks_resumed: 0,
+            bytes_fetched: 16,
+            wasted: 0,
+            elapsed: Duration::ZERO,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut attempts = BTreeSet::new();
+        for (variant, copy, fail) in [
+            (true, false, true),
+            (true, false, false),
+            (true, true, false),
+            (false, false, false),
+            (true, false, false),
+        ] {
+            let mut flow = MemoryFlowStore::new();
+            let context = LocalBlobContext {
+                custodian: AgentRef("recipient".into()),
+                in_scope_of: atom_cid(&"scope").unwrap(),
+                occurred_at: "2026-12-17T00:00:00Z".into(),
+                crossing: None,
+            };
+            let dest = dir
+                .path()
+                .join(format!("private-destination-{variant}-{copy}-{fail}"));
+            if fail {
+                std::fs::create_dir(&dest).unwrap();
+            }
+            let extra = if variant {
+                vec!["variant-set:fixture".into()]
+            } else {
+                vec![]
+            };
+            let result =
+                install_with_receipt(&store, &mut flow, &fetched, &context, &dest, extra, copy)
+                    .await;
+            assert_eq!(result.is_err(), fail);
+            let events = flow.events().unwrap();
+            assert_eq!(events[0].1.action, ReaVerb::Use);
+            if variant && !copy {
+                // Failed and successful attempts, including a retry to the
+                // same destination, have the same second and distinct Use CIDs.
+                assert!(attempts.insert(events[0].0));
+            }
+            if variant && !copy && !fail {
+                assert_eq!(events.len(), 2);
+                let cite = &events[1].1;
+                assert_eq!(cite.action, ReaVerb::Cite);
+                assert_eq!(cite.resource, result.unwrap());
+                assert_eq!(cite.resource, events[0].0);
+                assert!(crate::allow::crossing_kind(cite).is_none());
+                assert!(!serde_json::to_string(cite)
+                    .unwrap()
+                    .contains("private-destination"));
+            } else {
+                assert_eq!(events.len(), 1);
+            }
+        }
+    }
 
     /// The `ReachReason` decoder at base ac4df62d7, copied as a fixture so this test keeps proving
     /// what an older follower does with a newer refusal.

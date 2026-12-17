@@ -933,3 +933,90 @@ fn stale_allow_list_refuses_the_row_and_the_current_one_folds_it() {
         .iter()
         .any(|slot| slot == "via:did:key:sibling"));
 }
+
+#[test]
+fn misses_reference_only_already_crossed_exact_commit_fulfillments_and_replay_unchanged() {
+    use elohim_epr_cli::flow::{
+        station_crossing::{ensure_crossings, Mode},
+        stations::intent_for,
+    };
+    use elohim_epr_rea::{AgentRef, Commitment, CommitmentState, ResourceSpec};
+
+    let fixture = Fixture::new();
+    let root = fixture.root.path();
+    let raised = fixture.raise(CHANGE);
+    let landing = raised["intent"].as_str().unwrap();
+    let cross = || {
+        ensure_crossings(
+            root,
+            "did:key:fixture",
+            Mode::Write,
+            &mut |_| Ok(Default::default()),
+            || [42; 16],
+        )
+        .unwrap()
+    };
+    cross();
+    let add = |name: &str, sha: &str| {
+        let mut store = SidecarFlowStore::open(root).unwrap();
+        let (intent, _) = intent_for("private-habit", name).unwrap();
+        let address = format!("private-habit/{name}");
+        let claim = store
+            .append(FlowRecord::Commitment(Commitment {
+                action: ReaVerb::Produce,
+                provider: AgentRef("agent:private-claimant".into()),
+                receiver: AgentRef("repo:test/landing".into()),
+                resource_spec: ResourceSpec {
+                    classified_as: vec!["gap:claimed".into(), address.clone()],
+                    quantity: None,
+                },
+                in_scope_of: intent,
+                valid_from: None,
+                valid_until: None,
+                state: CommitmentState::Active,
+                satisfies: vec![intent],
+                bound: None,
+            }))
+            .unwrap();
+        let mut report = event(&fixture.records()[1].1).clone();
+        report.action = ReaVerb::Produce;
+        report.resource = atom_cid(&address).unwrap();
+        report.fulfills = vec![claim];
+        report.classified_as = vec!["report:DONE".into(), address, format!("commit:{sha}")];
+        store.append(FlowRecord::Event(report)).unwrap().to_string()
+    };
+    let first = add("one", TREE);
+    let second = add("two", TREE);
+    add("short", &TREE[..8]);
+    add("different", BASE);
+    let post = |project: &str| {
+        let result = success_json(fixture.epr(&[
+            "--misses", landing, "--commit", TREE, "--ref", SELF_REF, "--miss", project,
+        ]));
+        result["appended"].as_bool().unwrap()
+    };
+    assert!(post("older=abcdef"));
+    assert_eq!(
+        env(
+            event(&fixture.records().last().unwrap().1),
+            "station_fulfillments"
+        ),
+        None
+    );
+    assert_eq!(cross().appended, 8);
+    add("not-yet-crossed", TREE);
+    assert!(!post("older=abcdef"));
+    assert!(post("eprfs=abcdef"));
+    let records = fixture.records();
+    let miss = event(&records.last().unwrap().1);
+    let mut expected = [first, second];
+    expected.sort();
+    assert_eq!(
+        env(miss, "station_fulfillments"),
+        Some(expected.join(",").as_str())
+    );
+    assert!(landing_allow().admits(miss));
+    assert!(!miss.classified_as.iter().any(|s| s.contains("private-")));
+    cross();
+    assert!(!post("eprfs=abcdef"));
+}

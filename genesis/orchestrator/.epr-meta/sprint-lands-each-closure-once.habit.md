@@ -352,3 +352,5 @@ DELTA 2026-12-17 (K7, RED preserved). The integrated diagnostic CLI reproduced t
 DELTA 2026-12-17 (red retained). A sprint read of the main ledger from the linked checkout exposed six sibling gate outputs and no measured local draws. Bound peer testimony now prompts coordination even after an active claim expires. K7-runtime precedes K7-conformance and K7-draw, with K7-F1r tracking fresh reuse independently of the historical G1 receipt.
 
 DELTA 2026-12-17 (red retained). The 53 peer head and lease fixtures passed including reconnect and stale cleanup. The carrier grant verified and the answerer was eligible. No open miss was offered. F4 still needs an unattended draw and linked reuse.
+
+DELTA 2026-12-17 (red retained). Ethosengine fetched and independently rehashed Shem's 8ff4a965 EPR and launcher, 222816712 bytes in total. All 21 landing-intent tests passed including exact-commit references and idempotent replay. F5 still needs the remaining tools and release fulfilments. Neither fetch was a method-only storage draw.

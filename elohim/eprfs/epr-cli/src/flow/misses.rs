@@ -420,6 +420,9 @@ fn fold_requests(
 /// session names cannot bind a request to a station.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct StationEvidence {
+    /// Only the announcing store sees the commit in the underlying report.
+    #[serde(rename = "commitBasis")]
+    pub commit_basis: &'static str,
     pub address: String,
     pub commitment: String,
     pub fulfillment: String,
@@ -447,6 +450,7 @@ pub(crate) fn station_evidence(
             .filter(|s| is_full_object_id(s))
         {
             let row = StationEvidence {
+                commit_basis: "local-report",
                 address: link.address.clone(),
                 commitment: link.commitment.to_string(),
                 fulfillment: cid.to_string(),
@@ -458,6 +462,80 @@ pub(crate) fn station_evidence(
         }
     }
     index
+}
+
+/// A conflicting attribution stays ambiguous regardless of replay order.
+#[derive(Default)]
+pub(super) struct Reports(BTreeMap<(String, String), Option<StationEvidence>>);
+
+impl Reports {
+    pub(super) fn record(&mut self, device: &str, row: StationEvidence) {
+        self.0
+            .entry((device.to_owned(), row.fulfillment.clone()))
+            .and_modify(|prior| {
+                if prior.as_ref() != Some(&row) {
+                    *prior = None
+                }
+            })
+            .or_insert(Some(row));
+    }
+}
+
+pub(crate) struct RequestLinks {
+    local: BTreeMap<String, Vec<StationEvidence>>,
+    remote: BTreeMap<String, Vec<StationEvidence>>,
+}
+
+impl RequestLinks {
+    pub(super) fn build(records: &[(Cid, FlowRecord)], load: impl FnOnce() -> Reports) -> Self {
+        let mut remote = BTreeMap::new();
+        let reports = std::cell::LazyCell::new(load);
+        for (cid, record) in records {
+            let FlowRecord::Event(event) = record else {
+                continue;
+            };
+            let Some(device) = one_slot(event, "via:") else {
+                continue;
+            };
+            let Some(raw) = one_slot(event, "env:station_fulfillments=") else {
+                continue;
+            };
+            if one_slot(event, "measure:") != Some(LANDING_MEASURE)
+                || one_slot(event, "reason:") != Some("misses")
+                || !one_slot(event, "env:commit=").is_some_and(is_full_object_id)
+            {
+                continue;
+            }
+            let ids: Vec<_> = raw.split(',').collect();
+            if !ids.windows(2).all(|w| w[0] < w[1])
+                || ids.iter().any(|id| id.parse::<Cid>().is_err())
+            {
+                continue;
+            }
+            let links: Option<Vec<_>> = ids
+                .into_iter()
+                .map(|id| reports.0.get(&(device.to_owned(), id.to_owned()))?.clone())
+                .collect();
+            // An incomplete fold must not look like a complete attribution.
+            if let Some(links) = links {
+                remote.insert(cid.to_string(), links);
+            }
+        }
+        Self {
+            local: station_evidence(records),
+            remote,
+        }
+    }
+
+    pub(crate) fn for_miss(&self, miss: &OpenMiss) -> Vec<StationEvidence> {
+        if miss.announcer.is_some() {
+            self.remote.get(&miss.event)
+        } else {
+            self.local.get(&miss.commit)
+        }
+        .cloned()
+        .unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -474,6 +552,16 @@ pub fn verification_requests(
     root: &Path,
     records: &[(Cid, FlowRecord)],
 ) -> Vec<VerificationRequest> {
+    requests_with_reports(root, records, || {
+        super::station_crossing::posted_reports(root).unwrap_or_default()
+    })
+}
+
+pub(super) fn requests_with_reports(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    load: impl FnOnce() -> Reports,
+) -> Vec<VerificationRequest> {
     #[cfg(feature = "peer")]
     let fold = super::carry::DeviceFold::read(root);
     #[cfg(feature = "peer")]
@@ -487,15 +575,17 @@ pub fn verification_requests(
         me,
         &|miss| probe.get_or_init(|| landing_probe(root))(miss),
         super::arrival::now(),
+        load,
     )
 }
 
-fn requests_with(
+pub(super) fn requests_with(
     records: &[(Cid, FlowRecord)],
     admits: &dyn Fn(&str) -> bool,
     me: Option<&str>,
     landed: &dyn Fn(&OpenMiss) -> Landing,
     now: u64,
+    load: impl FnOnce() -> Reports,
 ) -> Vec<VerificationRequest> {
     let mut events = BTreeMap::<_, BTreeSet<String>>::new();
     let rows = fold_requests(records, admits, me, Reposts::UpdateEstimates, |key, cid| {
@@ -507,7 +597,7 @@ fn requests_with(
     if rows.is_empty() {
         return vec![];
     }
-    let stations = station_evidence(records);
+    let stations = RequestLinks::build(records, load);
     rows.into_iter()
         .map(|(miss, open)| {
             let pending = open
@@ -516,7 +606,7 @@ fn requests_with(
                     .is_empty();
             VerificationRequest {
                 pending,
-                stations: stations.get(&miss.commit).cloned().unwrap_or_default(),
+                stations: stations.for_miss(&miss),
                 verdicts: events
                     .get(&(miss.project.clone(), miss.closure.clone()))
                     .into_iter()
@@ -932,7 +1022,7 @@ mod tests {
             None,
             Some("200"),
             "100",
-            Some(SIBLING),
+            None,
         );
         let mut records = vec![
             (
@@ -958,7 +1048,14 @@ mod tests {
             (cid("posting"), posting),
         ];
         let read = |records: &[(Cid, FlowRecord)], now| {
-            requests_with(records, &admitted, Some(ME), &|_| Landing::Unknown, now)
+            requests_with(
+                records,
+                &admitted,
+                Some(ME),
+                &|_| Landing::Unknown,
+                now,
+                Reports::default,
+            )
         };
         let rows = read(&records, 150);
         assert_eq!(rows.len(), 1);
@@ -966,9 +1063,23 @@ mod tests {
         assert_eq!(rows[0].stations[0].commitment, claim.to_string());
         assert_eq!(rows[0].stations[0].fulfillment, cid("report").to_string());
         assert!(!read(&records, 200)[0].pending);
-        assert!(
-            requests_with(&records, &|_| false, Some(ME), &|_| Landing::Unknown, 150).is_empty()
-        );
+        let mut sibling = records.clone();
+        for (_, row) in &mut sibling[2..] {
+            if let FlowRecord::Event(event) = row {
+                event.classified_as.push(format!("via:{SIBLING}"));
+            }
+        }
+        let remote = read(&sibling, 150);
+        assert!(remote[0].stations.is_empty());
+        assert!(requests_with(
+            &sibling,
+            &|_| false,
+            Some(ME),
+            &|_| Landing::Unknown,
+            150,
+            Reports::default
+        )
+        .is_empty());
         records.push((cid("wrong"), verdict("eprfs", "other", "true", None)));
         assert!(read(&records, 150)[0].pending);
         records.push((cid("red"), verdict("eprfs", "abcdef", "false", None)));

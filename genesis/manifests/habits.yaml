@@ -2842,10 +2842,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-17 (red retained). The 53 peer head and lease fixtures passed including reconnect and stale cleanup. The carrier grant verified and the answerer was eligible. No open miss was offered. F4 still needs an unattended draw and linked reuse.
-    evidence-fingerprint: sha256:cf26701137b74b8c
-    evidence-bytes: 129451
-    evidence-entries: 163
+      DELTA 2026-12-17 (red retained). Ethosengine fetched and independently rehashed Shem's 8ff4a965 EPR and launcher, 222816712 bytes in total. All 21 landing-intent tests passed including exact-commit references and idempotent replay. F5 still needs the remaining tools and release fulfilments. Neither fetch was a method-only storage draw.
+    evidence-fingerprint: sha256:1765ab55ed2bab83
+    evidence-bytes: 129790
+    evidence-entries: 164
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
