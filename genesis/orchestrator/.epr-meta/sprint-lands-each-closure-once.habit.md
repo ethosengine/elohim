@@ -358,3 +358,5 @@ DELTA 2026-12-17 (red retained). Ethosengine fetched and independently rehashed 
 DELTA 2026-12-17 (red retained). Opt-in station and inbox waits, opportunity discovery and Jenkins waits passed 27 focused checks. Codex queued one notice for dev #2700 UNSTABLE. Idle resume, an actual peer handoff and gate reuse remain unproven.
 
 DELTA 2026-12-17 (Ethosengine, K7 offline only). The retained f060583d5 peer fetch test binary passed 29/29 including resumed transfers, corrupt chunks and cold conformance copies. Six offline preflight tests passed including reciprocal key reversal and four distinct Uses. Live draw and activation remain open.
+
+DELTA 2026-12-17 (F3b-exec-root). At 74116c678 all 25 gate_reuse projects were among the 29 complete inventories for 62 local gates. All four machinery checks passed, including the watcher floor. Ethosengine recorded fulfillment bafyreiam2dfvl2blgz5h7tvfvjdwwt7ebb4qpksw4n7rjfwgyf5ijabtg4 against its main checkout. Integrated review and acceptance remain open.
