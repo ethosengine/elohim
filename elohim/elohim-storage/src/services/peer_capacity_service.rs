@@ -336,7 +336,6 @@ mod tests {
             .expect("insert observation");
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn insert_replicates_dwelling(
         conn: &mut SqliteConnection,
         id: &str,

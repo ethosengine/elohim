@@ -27,7 +27,7 @@ use elohim_address::{compute_bytes_cid, ByteCid};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::sync::Arc;
 use tracing::{debug, error, info, warn};
 
@@ -62,12 +62,11 @@ use crate::server::AppState;
 /// only** — a rejected request never has its blob body consumed.
 // Matches the established `require_admin`/`get_jwt_validator` pattern in
 // admin_users.rs: rejection responses carry a full `Response` in the Err arm.
-#[allow(clippy::result_large_err)]
 pub(crate) fn require_seed_authority<B>(
     state: &AppState,
     req: &Request<B>,
     peer_is_loopback: bool,
-) -> Result<(), Response<Full<Bytes>>> {
+) -> Result<(), Box<Response<Full<Bytes>>>> {
     // ── How seed authority is decided ───────────────────────────────────────
     //
     // Seed authority is priced against the network's DECLARED operating stage
@@ -135,15 +134,15 @@ pub(crate) fn require_seed_authority<B>(
         Ok(())
     } else if level >= PermissionLevel::Authenticated {
         // Real identity, but not operator-grade: distinguish from anonymous.
-        Err(error_response(
+        Err(Box::new(error_response(
             StatusCode::FORBIDDEN,
             "Admin permission required to seed content",
-        ))
+        )))
     } else {
-        Err(error_response(
+        Err(Box::new(error_response(
             StatusCode::UNAUTHORIZED,
             "Authentication required to seed content",
-        ))
+        )))
     }
 }
 
@@ -195,15 +194,6 @@ pub struct BlobUploadResponse {
     pub error: Option<String>,
 }
 
-/// Response from elohim-storage
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct StorageResponse {
-    hash: Option<String>,
-    size: Option<u64>,
-    error: Option<String>,
-}
-
 // =============================================================================
 // Route Handler
 // =============================================================================
@@ -236,7 +226,7 @@ pub async fn handle_seed_blob(
     // Stage A authorization — gate BEFORE reading the body so a rejected
     // request never streams the blob to cache/storage. Headers-only check.
     if let Err(resp) = require_seed_authority(&state, &req, peer_is_loopback) {
-        return resp;
+        return *resp;
     }
 
     let claimed = match claimed_seed_cid(&req) {

@@ -27,7 +27,7 @@ use eprfs_peer::{
 use futures_lite::StreamExt;
 use iroh::endpoint::{Connection, VarInt};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
-use iroh::{Endpoint, NodeAddr};
+use iroh::{Endpoint, EndpointAddr as NodeAddr};
 use support::{berth_event, household, loopback, policy, Checkout, Household, HANDLE};
 use tokio::time::Instant;
 
@@ -346,7 +346,7 @@ struct MountedStub {
 struct MountedGossipStub {
     router: Router,
     endpoint: Endpoint,
-    gossip: iroh_gossip::net::Gossip,
+    gossip: iroh_gossip::Gossip,
     addr: NodeAddr,
 }
 
@@ -418,7 +418,7 @@ async fn mount_gossip_stub(key: &eprfs_peer::PeerKey, tier: StubTier) -> Mounted
     .await
     .expect("bind gossip stub");
     let addr = loopback(&endpoint);
-    let gossip = iroh_gossip::net::Gossip::builder().spawn(endpoint.clone());
+    let gossip = iroh_gossip::Gossip::builder().spawn(endpoint.clone());
     let router = Router::builder(endpoint.clone())
         .accept(TIER_ALPN, tier)
         .accept(iroh_gossip::ALPN, gossip.clone())
@@ -2055,10 +2055,16 @@ async fn a_self_consistent_tree_other_than_the_signed_root_is_refused_and_the_he
     .expect("A daemon starts");
     mounted
         .endpoint
-        .add_node_addr(
-            NodeAddr::new(daemon.node_id()).with_direct_addresses(daemon.bound_sockets()),
-        )
-        .expect("A address");
+        .address_lookup()
+        .expect("open endpoint")
+        .add(iroh::address_lookup::MemoryLookup::from_endpoint_info([
+            NodeAddr::new(daemon.node_id()).with_addrs(
+                daemon
+                    .bound_sockets()
+                    .into_iter()
+                    .map(iroh::TransportAddr::Ip),
+            ),
+        ]));
     let (sender, mut receiver) = mounted
         .gossip
         .subscribe(eprfs_peer::topic_for(&h.a.did), vec![daemon.node_id()])
@@ -2068,7 +2074,7 @@ async fn a_self_consistent_tree_other_than_the_signed_root_is_refused_and_the_he
     let joined = tokio::time::timeout(WITHIN, async {
         loop {
             match receiver.next().await {
-                Some(Ok(iroh_gossip::api::Event::NeighborUp(node))) if node == daemon.node_id() => {
+                Some(Ok(iroh_gossip::Event::NeighborUp(node))) if node == daemon.node_id() => {
                     break true;
                 }
                 Some(_) => {}

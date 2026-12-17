@@ -8,6 +8,9 @@ purpose: >
   the pod operator (monitor, analyze, decide, execute, with consensus and admission control), the
   axum dashboard, and the elohim-agent invoke surface. It implements the elohim-hub boundary
   design; it does not author it.
+rules:
+  - id: rust-style-strict
+    policy: rust-style-strict@1
 ---
 # steward/node — household hub runtime
 

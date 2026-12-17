@@ -184,10 +184,7 @@ COPY genesis/a2o/scripts/__tests__/fixtures /genesis/a2o/scripts/__tests__/fixtu
 COPY elohim/sdk/domains/shefa/types /sdk/domains/shefa/types
 COPY elohim/sdk/domains/lamad/types /sdk/domains/lamad/types
 
-# vendor/ holds the one live [patch.crates-io] this crate still needs: iroh-quinn-proto 0.13.0
-# (see vendor/iroh-quinn-proto-0.13.0/VENDOR-NOTE.md). A [patch] path is resolved during dependency
-# RESOLUTION, so it must exist before the first `cargo build` in this stage. The retired
-# holochain_serialized_bytes patch was removed on 2026-09-23.
+# Cargo resolves local patches before the first build. See vendor/SECURITY.md.
 COPY vendor /vendor
 
 # Fix the paths to local crates (now relative to /app)

@@ -7,7 +7,7 @@ use std::io;
 use std::path::Path;
 
 use elohim_epr_rea::{ParticipantRow, Roster, SignatureVerifier};
-use iroh::NodeId;
+use iroh::EndpointId as NodeId;
 
 use crate::error::PeerError;
 
@@ -46,7 +46,7 @@ impl Admission {
     /// The device `did:key` an authenticated `node` belongs to, or `None` when it is not
     /// admitted.
     ///
-    /// Pass only a node id iroh authenticated (`Connection::remote_node_id`): the handshake
+    /// Pass only a node id iroh authenticated (`Connection::remote_id`): the handshake
     /// proves the peer holds that node's secret key, so admission here is the whole possession
     /// proof.
     pub fn admits(&self, node: &NodeId) -> Option<&str> {

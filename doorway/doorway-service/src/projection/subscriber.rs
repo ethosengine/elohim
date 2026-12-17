@@ -3,40 +3,15 @@
 //! Subscribes to the conductor's app WebSocket interface and receives
 //! post_commit signals from the DNA, feeding them to the Projection Engine.
 //!
-//! ## Why this wrapper exists
-//!
-//! `holochain_client::AppWebsocket` requires `SocketAddr` (IP:port), not hostnames.
-//! In k8s, we connect via headless service hostnames (e.g., `ws://elohim-matthew-alpha-0
-//! .elohim-matthew-alpha-headless:8445`). So we manage our own WebSocket connection
-//! with `tokio-tungstenite` (supports URLs) but use the official `holochain_websocket::
-//! WireMessage` for auth encoding — byte-identical to what the conductor expects.
-//!
-//! When deployment moves to native P2P (not k8s-simulated), this wrapper can be
-//! replaced with `AppWebsocket::connect()` directly.
-//!
-//! ## Authentication Flow (Holochain 0.3+)
-//!
-//! 1. Connect to admin interface
-//! 2. Request AppAuthenticationToken for the installed app
-//! 3. Connect to app interface
-//! 4. Send AppAuthenticationRequest via WireMessage::Authenticate
-//! 5. Receive signals via WireMessage::Signal
-
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value as JsonValue};
+use serde_json::Value as JsonValue;
 use tokio::sync::broadcast;
 use tokio::time::sleep;
-use tokio_tungstenite::{
-    connect_async_with_config,
-    tungstenite::{http::Request, Message},
-};
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 
-use super::app_auth::AppAuthToken;
 use super::engine::ProjectionSignal;
 
 // =============================================================================
@@ -520,270 +495,11 @@ impl SignalSubscriber {
             }
         }
     }
+}
 
-    /// Build a WebSocket connect request for the app interface
-    /// (Used by manual WS fallback paths — kept for future use)
-    #[allow(dead_code)]
-    fn build_ws_request(&self) -> Result<Request<()>, String> {
-        let host = self
-            .config
-            .app_url
-            .split("//")
-            .last()
-            .unwrap_or("localhost:4445");
-
-        Request::builder()
-            .uri(&self.config.app_url)
-            .header("Host", host)
-            .header("Origin", "http://localhost")
-            .header("Connection", "Upgrade")
-            .header("Upgrade", "websocket")
-            .header("Sec-WebSocket-Version", "13")
-            .header(
-                "Sec-WebSocket-Key",
-                tokio_tungstenite::tungstenite::handshake::client::generate_key(),
-            )
-            .body(())
-            .map_err(|e| format!("Failed to build request: {e}"))
-    }
-
-    /// Connect to conductor WITHOUT auth and listen for signals.
-    ///
-    /// The conductor's app interface on alpha doesn't require auth — the worker
-    /// pool connects the same way and successfully makes zome calls. Keepalive
-    /// pings prevent the conductor's ~10s idle timeout.
-    #[allow(dead_code)]
-    async fn connect_and_listen_no_auth(&self) -> Result<(), String> {
-        let request = self.build_ws_request()?;
-        let (ws_stream, _) = connect_async_with_config(request, None, false)
-            .await
-            .map_err(|e| format!("WebSocket connect failed: {e}"))?;
-
-        info!("Connected to conductor app interface (no auth, keepalive pings)");
-
-        let (write, read) = ws_stream.split();
-        self.listen_loop(write, read).await
-    }
-
-    /// Connect to conductor WITH auth and listen for signals.
-    ///
-    /// Currently unused — kept for when conductors require authentication.
-    /// Uses official holochain_websocket::WireMessage encoding (see module doc).
-    #[allow(dead_code)]
-    async fn connect_and_listen_with_auth(&self, token: &AppAuthToken) -> Result<(), String> {
-        let request = self.build_ws_request()?;
-        let (ws_stream, _) = connect_async_with_config(request, None, false)
-            .await
-            .map_err(|e| format!("WebSocket connect failed: {e}"))?;
-
-        debug!("WebSocket connected, sending authentication...");
-
-        let (mut write, mut read) = ws_stream.split();
-
-        self.send_auth_request(&mut write, token).await?;
-        self.wait_for_auth_response(&mut read).await?;
-
-        info!("Connected and authenticated to app interface");
-        self.listen_loop(write, read).await
-    }
-
-    #[allow(dead_code)]
-    async fn listen_loop<S>(
-        &self,
-        mut write: futures_util::stream::SplitSink<S, Message>,
-        mut read: futures_util::stream::SplitStream<S>,
-    ) -> Result<(), String>
-    where
-        S: futures_util::Sink<Message>
-            + futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
-            + Unpin,
-        <S as futures_util::Sink<Message>>::Error: std::fmt::Display,
-    {
-        // Continue with the same split streams
-        let mut shutdown_rx = self.shutdown_receiver();
-        let mut ping_interval = tokio::time::interval(self.config.ping_interval);
-
-        loop {
-            tokio::select! {
-                // Check for shutdown
-                _ = shutdown_rx.recv() => {
-                    info!("Shutdown signal received, closing connection");
-                    let _ = write.close().await;
-                    return Ok(());
-                }
-
-                // Send periodic ping
-                _ = ping_interval.tick() => {
-                    if let Err(e) = write.send(Message::Ping(vec![])).await {
-                        return Err(format!("Ping failed: {e}"));
-                    }
-                }
-
-                // Receive messages
-                msg = read.next() => {
-                    match msg {
-                        Some(Ok(Message::Text(text))) => {
-                            self.handle_message(&text);
-                        }
-                        Some(Ok(Message::Binary(data))) => {
-                            // Holochain often sends msgpack, try to decode
-                            self.handle_binary(&data);
-                        }
-                        Some(Ok(Message::Pong(_))) => {
-                            debug!("Received pong");
-                        }
-                        Some(Ok(Message::Close(frame))) => {
-                            // The subscriber path used to DROP the frame (`_`); the
-                            // worker path kept it. Both conductor-wire paths now
-                            // report the close + code (handoff §M2 / RCA §4.3).
-                            let code = frame.as_ref().map(|f| u16::from(f.code));
-                            crate::metrics::inc_reconnect(crate::metrics::REASON_CLOSE_FRAME);
-                            // Recorded even when the frame carried no code —
-                            // see metrics::inc_close_code.
-                            crate::metrics::inc_close_code(code);
-                            info!(close_code = ?code, "Conductor closed connection");
-                            return Ok(());
-                        }
-                        Some(Err(e)) => {
-                            return Err(format!("WebSocket error: {e}"));
-                        }
-                        None => {
-                            return Err("WebSocket stream ended".to_string());
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
-
-    /// Send AppAuthenticationRequest to the app interface.
-    ///
-    /// Uses the official `holochain_websocket::WireMessage` + `holochain_conductor_api::
-    /// AppAuthenticationRequest` for byte-identical encoding to what the conductor expects.
-    /// See module doc for why we wrap our own WebSocket but use official encoding.
-    async fn send_auth_request<S>(
-        &self,
-        write: &mut futures_util::stream::SplitSink<S, Message>,
-        token: &AppAuthToken,
-    ) -> Result<(), String>
-    where
-        S: futures_util::Sink<Message> + Unpin,
-        <S as futures_util::Sink<Message>>::Error: std::fmt::Display,
-    {
-        use holochain_conductor_api::AppAuthenticationRequest;
-        use holochain_serialized_bytes::prelude::*;
-        use holochain_websocket::WireMessage;
-
-        // Step 1: Serialize AppAuthenticationRequest via holochain_serialized_bytes (msgpack)
-        let auth_request = AppAuthenticationRequest {
-            token: token.token.clone(),
-        };
-        let inner: SerializedBytes = auth_request
-            .try_into()
-            .map_err(|e: SerializedBytesError| format!("Failed to serialize auth request: {e}"))?;
-
-        // Step 2: Wrap in WireMessage::Authenticate { data: <inner bytes> }
-        let wire_msg = WireMessage::Authenticate {
-            data: UnsafeBytes::from(inner).into(),
-        };
-
-        // Step 3: Serialize the WireMessage itself (double msgpack — this is the wire format)
-        let outer: SerializedBytes = wire_msg
-            .try_into()
-            .map_err(|e: SerializedBytesError| format!("Failed to serialize wire message: {e}"))?;
-
-        // Step 4: Send as binary WebSocket frame
-        write
-            .send(Message::Binary(outer.bytes().to_vec()))
-            .await
-            .map_err(|e| format!("Failed to send auth request: {e}"))?;
-
-        debug!("Sent AppAuthenticationRequest (official WireMessage encoding)");
-        Ok(())
-    }
-
-    /// Wait for authentication response
-    async fn wait_for_auth_response<S>(
-        &self,
-        read: &mut futures_util::stream::SplitStream<S>,
-    ) -> Result<(), String>
-    where
-        S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
-            + Unpin,
-    {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while let Some(msg) = read.next().await {
-                // Conductor may respond with Binary or Text frame (same fix as discovery.rs)
-                let response_bytes = match msg {
-                    Ok(Message::Binary(b)) => b,
-                    Ok(Message::Text(t)) => t.into_bytes(),
-                    Ok(Message::Close(_)) => {
-                        return Err("Connection closed during auth".to_string());
-                    }
-                    Err(e) => {
-                        return Err(format!("WebSocket error: {e}"));
-                    }
-                    _ => continue,
-                };
-
-                // Parse response to check for errors
-                if let Ok(rmpv::Value::Map(ref map)) =
-                    rmpv::decode::read_value(&mut std::io::Cursor::new(&response_bytes))
-                {
-                    for (k, v) in map {
-                        if let rmpv::Value::String(key) = k {
-                            if key.as_str() == Some("type") {
-                                if let rmpv::Value::String(val) = v {
-                                    if val.as_str() == Some("error") {
-                                        return Err("Authentication rejected".to_string());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // Any non-error response means success
-                return Ok(());
-            }
-            Err("No auth response received".to_string())
-        })
-        .await
-        .map_err(|_| "Timeout waiting for auth response".to_string())??;
-
-        Ok(())
-    }
-
-    /// Handle a text message from conductor
-    fn handle_message(&self, text: &str) {
-        // Try to parse as JSON signal
-        match serde_json::from_str::<JsonValue>(text) {
-            Ok(value) => {
-                self.process_signal_value(&value);
-            }
-            Err(e) => {
-                debug!("Failed to parse message as JSON: {}", e);
-            }
-        }
-    }
-
-    /// Handle a binary message from conductor (msgpack)
-    fn handle_binary(&self, data: &[u8]) {
-        // Try to decode msgpack
-        match rmp_serde::from_slice::<JsonValue>(data) {
-            Ok(value) => {
-                self.process_signal_value(&value);
-            }
-            Err(e) => {
-                debug!("Failed to decode msgpack: {}", e);
-                // Try JSON as fallback
-                if let Ok(text) = std::str::from_utf8(data) {
-                    self.handle_message(text);
-                }
-            }
-        }
-    }
-
+// Exercise the legacy wire fixtures separately from the typed production subscription.
+#[cfg(test)]
+impl SignalSubscriber {
     /// Process a signal value from the conductor.
     ///
     /// Attempts to parse the generic ProjectionSignal format from various
@@ -887,8 +603,8 @@ impl SignalSubscriber {
                     let signal = ProjectionSignal {
                         doc_type: "BlobEndpoint".to_string(), // Metadata only, not stored as doc
                         action: "update_endpoints".to_string(),
-                        id: content_cid.clone(),            // blob_cid
-                        data: json!(endpoint_urls.clone()), // Array of endpoint URLs
+                        id: content_cid.clone(), // blob_cid
+                        data: serde_json::json!(endpoint_urls.clone()), // Array of endpoint URLs
                         action_hash,
                         entry_hash: None,
                         author,
@@ -898,7 +614,7 @@ impl SignalSubscriber {
                     };
 
                     if let Err(e) = self.signal_tx.send(signal) {
-                        warn!(
+                        tracing::warn!(
                             "Failed to send endpoint update signal (no receivers?): {}",
                             e
                         );
@@ -940,7 +656,7 @@ impl SignalSubscriber {
         );
 
         if let Err(e) = self.signal_tx.send(signal) {
-            warn!("Failed to send signal to engine (no receivers?): {}", e);
+            tracing::warn!("Failed to send signal to engine (no receivers?): {}", e);
         }
     }
 }

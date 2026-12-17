@@ -7,8 +7,6 @@
 //! via HTTP pull with arbitrary limits. It doesn't respect reach levels
 //! and pulls blindly. Kept temporarily as fallback for older storage versions.
 
-#![allow(deprecated)]
-
 use std::sync::Arc;
 use tracing::{info, warn};
 
@@ -152,6 +150,10 @@ pub fn spawn_warm_task(
             "Starting projection cache warm-up"
         );
 
+        #[expect(
+            deprecated,
+            reason = "The deprecated polling task delegates to its matching polling implementation"
+        )]
         let result = warm_projection_cache(store, storage_urls).await;
 
         if result.errors.is_empty() {

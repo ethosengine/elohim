@@ -249,13 +249,22 @@ pub fn build_custody_blob_input(
     }
 }
 
+struct CustodyPledge<'a> {
+    action: &'a str,
+    provider: &'a str,
+    receiver: &'a str,
+    state: &'a str,
+    metadata_json: Option<&'a str>,
+    id: &'a str,
+}
+
 /// Pure per-row decision for the stale-pledge cancellation sweep inside
 /// [`ReaCommitmentService::ensure_active_self_custody`].
 ///
 /// A row is stale (must be cancelled) iff it is a **live** `custody-blob`
-/// self-pledge (`row_provider == row_receiver == self_agent`) for the
+/// self-pledge (`row.provider == row.receiver == self_agent`) for the
 /// **same** `content_id`, and it is not the commitment just
-/// created/activated (`row_id != current_id`) nor already retired
+/// created/activated (`row.id != current_id`) nor already retired
 /// (`cancelled` / `superseded`). Content-id matching is exact string
 /// equality on `metadata_json.contentId`; missing or unparseable metadata
 /// fails closed (never treated as a match, so an ambiguous row is never
@@ -264,31 +273,25 @@ pub fn build_custody_blob_input(
 /// Extracted 2026-07-31 for unit coverage — the enclosing loop needs a live
 /// conductor to exercise end-to-end, so this decision is tested in
 /// isolation. The loop itself is unchanged behavior (extract-and-test only).
-#[allow(clippy::too_many_arguments)]
 fn is_stale_self_custody_pledge(
-    row_action: &str,
-    row_provider: &str,
-    row_receiver: &str,
-    row_state: &str,
-    row_metadata_json: Option<&str>,
-    row_id: &str,
+    row: CustodyPledge<'_>,
     self_agent: &str,
     content_id: &str,
     current_id: &str,
 ) -> bool {
-    if row_action != "custody-blob" {
+    if row.action != "custody-blob" {
         return false;
     }
-    if row_provider != self_agent || row_receiver != self_agent {
+    if row.provider != self_agent || row.receiver != self_agent {
         return false;
     }
-    if row_id == current_id {
+    if row.id == current_id {
         return false;
     }
-    if matches!(row_state, "cancelled" | "superseded") {
+    if matches!(row.state, "cancelled" | "superseded") {
         return false;
     }
-    row_metadata_json
+    row.metadata_json
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
         .and_then(|metadata| {
             metadata
@@ -399,12 +402,14 @@ impl ReaCommitmentService {
             let stale = rea_commitments::list_commitments(conn, ctx, &query)?;
             for row in stale {
                 if !is_stale_self_custody_pledge(
-                    &row.action,
-                    &row.provider,
-                    &row.receiver,
-                    &row.state,
-                    row.metadata_json.as_deref(),
-                    &row.id,
+                    CustodyPledge {
+                        action: &row.action,
+                        provider: &row.provider,
+                        receiver: &row.receiver,
+                        state: &row.state,
+                        metadata_json: row.metadata_json.as_deref(),
+                        id: &row.id,
+                    },
                     provider,
                     content_id,
                     &id,
@@ -980,15 +985,17 @@ mod tests {
     fn exact_content_match_is_stale() {
         let meta = metadata_for(CONTENT_ID);
         assert!(is_stale_self_custody_pledge(
-            "custody-blob",
-            SELF_AGENT,
-            SELF_AGENT,
-            "active",
-            Some(&meta),
-            ROW_ID,
+            CustodyPledge {
+                action: "custody-blob",
+                provider: SELF_AGENT,
+                receiver: SELF_AGENT,
+                state: "active",
+                metadata_json: Some(&meta),
+                id: ROW_ID
+            },
             SELF_AGENT,
             CONTENT_ID,
-            CURRENT_ID,
+            CURRENT_ID
         ));
     }
 
@@ -996,45 +1003,51 @@ mod tests {
     fn different_content_id_is_not_stale() {
         let meta = metadata_for("content-other");
         assert!(!is_stale_self_custody_pledge(
-            "custody-blob",
-            SELF_AGENT,
-            SELF_AGENT,
-            "active",
-            Some(&meta),
-            ROW_ID,
+            CustodyPledge {
+                action: "custody-blob",
+                provider: SELF_AGENT,
+                receiver: SELF_AGENT,
+                state: "active",
+                metadata_json: Some(&meta),
+                id: ROW_ID
+            },
             SELF_AGENT,
             CONTENT_ID,
-            CURRENT_ID,
+            CURRENT_ID
         ));
     }
 
     #[test]
     fn missing_metadata_fails_closed() {
         assert!(!is_stale_self_custody_pledge(
-            "custody-blob",
-            SELF_AGENT,
-            SELF_AGENT,
-            "active",
-            None,
-            ROW_ID,
+            CustodyPledge {
+                action: "custody-blob",
+                provider: SELF_AGENT,
+                receiver: SELF_AGENT,
+                state: "active",
+                metadata_json: None,
+                id: ROW_ID
+            },
             SELF_AGENT,
             CONTENT_ID,
-            CURRENT_ID,
+            CURRENT_ID
         ));
     }
 
     #[test]
     fn unparseable_metadata_fails_closed() {
         assert!(!is_stale_self_custody_pledge(
-            "custody-blob",
-            SELF_AGENT,
-            SELF_AGENT,
-            "active",
-            Some("not-json{"),
-            ROW_ID,
+            CustodyPledge {
+                action: "custody-blob",
+                provider: SELF_AGENT,
+                receiver: SELF_AGENT,
+                state: "active",
+                metadata_json: Some("not-json{"),
+                id: ROW_ID
+            },
             SELF_AGENT,
             CONTENT_ID,
-            CURRENT_ID,
+            CURRENT_ID
         ));
     }
 
@@ -1042,15 +1055,17 @@ mod tests {
     fn current_id_is_never_stale() {
         let meta = metadata_for(CONTENT_ID);
         assert!(!is_stale_self_custody_pledge(
-            "custody-blob",
-            SELF_AGENT,
-            SELF_AGENT,
-            "active",
-            Some(&meta),
-            CURRENT_ID,
+            CustodyPledge {
+                action: "custody-blob",
+                provider: SELF_AGENT,
+                receiver: SELF_AGENT,
+                state: "active",
+                metadata_json: Some(&meta),
+                id: CURRENT_ID
+            },
             SELF_AGENT,
             CONTENT_ID,
-            CURRENT_ID,
+            CURRENT_ID
         ));
     }
 
@@ -1058,15 +1073,17 @@ mod tests {
     fn already_cancelled_is_not_stale() {
         let meta = metadata_for(CONTENT_ID);
         assert!(!is_stale_self_custody_pledge(
-            "custody-blob",
-            SELF_AGENT,
-            SELF_AGENT,
-            "cancelled",
-            Some(&meta),
-            ROW_ID,
+            CustodyPledge {
+                action: "custody-blob",
+                provider: SELF_AGENT,
+                receiver: SELF_AGENT,
+                state: "cancelled",
+                metadata_json: Some(&meta),
+                id: ROW_ID
+            },
             SELF_AGENT,
             CONTENT_ID,
-            CURRENT_ID,
+            CURRENT_ID
         ));
     }
 
@@ -1074,15 +1091,17 @@ mod tests {
     fn already_superseded_is_not_stale() {
         let meta = metadata_for(CONTENT_ID);
         assert!(!is_stale_self_custody_pledge(
-            "custody-blob",
-            SELF_AGENT,
-            SELF_AGENT,
-            "superseded",
-            Some(&meta),
-            ROW_ID,
+            CustodyPledge {
+                action: "custody-blob",
+                provider: SELF_AGENT,
+                receiver: SELF_AGENT,
+                state: "superseded",
+                metadata_json: Some(&meta),
+                id: ROW_ID
+            },
             SELF_AGENT,
             CONTENT_ID,
-            CURRENT_ID,
+            CURRENT_ID
         ));
     }
 
@@ -1090,15 +1109,17 @@ mod tests {
     fn different_provider_is_not_stale() {
         let meta = metadata_for(CONTENT_ID);
         assert!(!is_stale_self_custody_pledge(
-            "custody-blob",
-            OTHER_AGENT,
-            SELF_AGENT,
-            "active",
-            Some(&meta),
-            ROW_ID,
+            CustodyPledge {
+                action: "custody-blob",
+                provider: OTHER_AGENT,
+                receiver: SELF_AGENT,
+                state: "active",
+                metadata_json: Some(&meta),
+                id: ROW_ID
+            },
             SELF_AGENT,
             CONTENT_ID,
-            CURRENT_ID,
+            CURRENT_ID
         ));
     }
 
@@ -1106,15 +1127,17 @@ mod tests {
     fn different_receiver_is_not_stale() {
         let meta = metadata_for(CONTENT_ID);
         assert!(!is_stale_self_custody_pledge(
-            "custody-blob",
-            SELF_AGENT,
-            OTHER_AGENT,
-            "active",
-            Some(&meta),
-            ROW_ID,
+            CustodyPledge {
+                action: "custody-blob",
+                provider: SELF_AGENT,
+                receiver: OTHER_AGENT,
+                state: "active",
+                metadata_json: Some(&meta),
+                id: ROW_ID
+            },
             SELF_AGENT,
             CONTENT_ID,
-            CURRENT_ID,
+            CURRENT_ID
         ));
     }
 
@@ -1122,15 +1145,17 @@ mod tests {
     fn non_custody_blob_action_is_not_stale() {
         let meta = metadata_for(CONTENT_ID);
         assert!(!is_stale_self_custody_pledge(
-            "replicates-commons",
-            SELF_AGENT,
-            SELF_AGENT,
-            "active",
-            Some(&meta),
-            ROW_ID,
+            CustodyPledge {
+                action: "replicates-commons",
+                provider: SELF_AGENT,
+                receiver: SELF_AGENT,
+                state: "active",
+                metadata_json: Some(&meta),
+                id: ROW_ID
+            },
             SELF_AGENT,
             CONTENT_ID,
-            CURRENT_ID,
+            CURRENT_ID
         ));
     }
 

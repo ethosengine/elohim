@@ -261,7 +261,6 @@ impl ConductorClient {
     /// - Testing
     /// - Recovering from suspected corruption
     /// - Pre-warming after idle period
-    #[allow(dead_code)]
     pub async fn force_reconnect(&self) -> Result<(), StorageError> {
         // Drop current session
         {

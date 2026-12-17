@@ -59,10 +59,14 @@ fi
 # reads lie outside the checker (gate project rust-style, run on every push that selects it).
 # --verify: both, in the original order, for a direct full run.
 style_manifest="$style_root/genesis/orchestrator/rust-style/Cargo.toml"
+checks_manifest="$style_root/genesis/orchestrator/rust-style/checks/Cargo.toml"
 style_checker_legs=(
   fmt -- cargo fmt --manifest-path "$style_manifest" --check
   ::: lint -- node "$style_root/genesis/orchestrator/cargo-lint.mjs" --quiet --locked --manifest-path "$style_manifest" --all-targets -- -D warnings
   ::: test -- cargo test --quiet --locked --manifest-path "$style_manifest"
+  ::: checks-fmt -- cargo fmt --manifest-path "$checks_manifest" --check
+  ::: checks-lint -- node "$style_root/genesis/orchestrator/cargo-lint.mjs" --quiet --locked --manifest-path "$checks_manifest" --all-targets -- -D warnings
+  ::: checks-test -- cargo test --quiet --locked --manifest-path "$checks_manifest"
 )
 style_distribution_leg=(
   distribution -- python3 -I -S -B "$style_root/genesis/orchestrator/rust-style/test_source_distribution.py"
@@ -71,7 +75,7 @@ style_hooks_leg=(
   hooks -- python3 "$style_root/genesis/orchestrator/rust-style/hook_test.py"
 )
 style_check_leg=(
-  check -- bash -c 'source "$1/genesis/orchestrator/rust-style-build-env.sh" && cargo build --quiet --locked --manifest-path "$1/genesis/orchestrator/rust-style/Cargo.toml" --bin epr-rust-style && rust_style_check_with_shadow "$1" "$CARGO_TARGET_DIR/debug/epr-rust-style" "${@:2}"' _ "$style_root"
+  check -- bash -c 'source "$1/genesis/orchestrator/rust-style-build-env.sh" && cargo build --quiet --locked --manifest-path "$1/genesis/orchestrator/rust-style/Cargo.toml" --bin epr-rust-style && rust_style_reach "$1" "$CARGO_TARGET_DIR/debug/epr-rust-style" "${@:2}"' _ "$style_root"
 )
 case "${1:-}" in
   --verify-checker)
@@ -92,8 +96,4 @@ case "${1:-}" in
     exit $?
     ;;
 esac
-if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 ]]; then
-  rust_style_check_with_shadow "$style_root" "$style_binary" "$@"
-else
-  exec "$style_binary" --root "$style_root" "$@"
-fi
+rust_style_reach "$style_root" "$style_binary" "$@"

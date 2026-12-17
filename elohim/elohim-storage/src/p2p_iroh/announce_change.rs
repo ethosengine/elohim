@@ -112,7 +112,7 @@ pub async fn announce_local_change(
     // Scope first: a dual node's forwarder hands every change here, and in an
     // all-dual household no book peer is iroh-only — so decide who to ring
     // before paying a sync-store read for bytes nobody will receive.
-    let me = inputs.endpoint.node_id();
+    let me = inputs.endpoint.id();
     let peers: Vec<IrohPeerEntry> = inputs
         .book
         .snapshot(Some(&me))
@@ -155,7 +155,7 @@ pub async fn announce_local_change(
             change_hash,
             change_data.clone(),
         );
-        let peer_id = entry.addr.node_id;
+        let peer_id = entry.addr.id;
         let sent = tokio::time::timeout(
             ANNOUNCE_REQUEST_TIMEOUT,
             client.request(entry.addr.clone(), &request),
@@ -236,7 +236,7 @@ mod tests {
     fn dual_scope_admits_only_iroh_only_peers() {
         let node_id = iroh::SecretKey::from_bytes(&[7u8; 32]).public();
         let entry = |libp2p: Option<&str>| IrohPeerEntry {
-            addr: iroh::NodeAddr::new(node_id),
+            addr: iroh::EndpointAddr::new(node_id),
             agent_cid: None,
             libp2p_peer_id: libp2p.map(str::to_string),
             user_agent: None,

@@ -244,3 +244,10 @@ base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 # Every integration test shares these — kept in dev-deps so `cargo check --tests` is lean.
+
+# Holochain 0.7 pins vulnerable ZIP and Quinn versions. Keep these patches
+# local to the native harness. See vendor/SECURITY.md for removal criteria.
+[patch.crates-io]
+holochain_metrics = { path = "../../../../vendor/holochain_metrics-0.7.0" }
+holochain_p2p = { path = "../../../../vendor/holochain_p2p-0.7.0" }
+kitsune2_bootstrap_srv = { path = "../../../../vendor/kitsune2_bootstrap_srv-0.5.1" }

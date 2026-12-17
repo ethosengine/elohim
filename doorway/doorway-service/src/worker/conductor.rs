@@ -123,9 +123,6 @@ enum SessionEnd {
 
 /// Conductor connection manager
 pub struct ConductorConnection {
-    /// URL of the conductor
-    #[allow(dead_code)]
-    conductor_url: String,
     /// Channel for sending messages to the conductor
     tx: mpsc::Sender<(Vec<u8>, oneshot::Sender<Vec<u8>>)>,
     /// Whether the connection is alive
@@ -219,7 +216,6 @@ impl ConductorConnection {
         let connected = Arc::new(RwLock::new(false));
 
         let conn = Self {
-            conductor_url: conductor_url.to_string(),
             tx,
             connected: Arc::clone(&connected),
         };
@@ -411,7 +407,10 @@ async fn connection_loop(
 /// (false for the pool's non-blocking-startup case, where `token_slot` is
 /// `None` and no frame is ever sent). `stable_threshold` is
 /// [`STABLE_SESSION_THRESHOLD`] in production, shortened only in tests.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The reconnect loop lends its channel and session state to one socket pair for exactly one attempt"
+)]
 async fn run_session(
     ws_sink: WsSink,
     ws_stream: WsStream,

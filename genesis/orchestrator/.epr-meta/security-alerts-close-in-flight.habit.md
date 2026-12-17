@@ -29,3 +29,5 @@ Baseline measured 2026-11-12 from the GitHub API by the orchestrator:
 Fixed by month: July 510 / Aug 16 / Sep 15 / Oct 0 / Nov 0.
 
 2026-12-17 — At d6095d45da, 392 of 408 GitHub alert numbers no longer matched local resolutions, including all four criticals. Strict paydown still refuses the service manifest over shared glob 7.2.3. Status stays red pending a post-landing harvest.
+
+2026-12-17 — Integration includes the peer upgrade to iroh 1.7 and Sweettest ZIP 9.9.0. The side checkout reported 276 peer tests, 81 storage iroh tests, 57 steward tests, two Bitswap tests and three Sweettest helpers passing. The prior dev scan still showed 21 open alerts. A fresh scan must confirm closure after integration.

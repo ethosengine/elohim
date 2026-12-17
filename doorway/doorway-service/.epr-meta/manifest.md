@@ -12,6 +12,8 @@ purpose: >
   hosted provisioning. The two older traps recorded below still carry no rule, by considered
   decision, not by omission.
 rules:
+  - id: rust-style-strict
+    policy: rust-style-strict@1
   - id: authority-one-grant-per-relationship
     class: inject
     when:

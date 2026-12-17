@@ -302,7 +302,7 @@ pub async fn fetch_path_evidence_for_cid(
     };
     // The projection row, still read — but only as a CACHE now, and still
     // subject to the same C4 line: a row we could not READ is unreachable.
-    let Some(row) = lifecycle(db, cid).await else {
+    let Ok(row) = lifecycle(db, cid).await else {
         return Answer::Unreachable;
     };
     let (state, revoked_at) = resolve_lifecycle(&links, row);
@@ -662,10 +662,10 @@ fn resolve_lifecycle(
 /// The commitment's projected lifecycle — the CACHE, since Task 19.
 ///
 /// Three answers, and the two nested layers are both load-bearing:
-/// `None` — the projection could not be READ at all (no pool, a checkout that
+/// `Err` — the projection could not be READ at all (no pool, a checkout that
 /// timed out, a query error, a panicked blocking task); the caller answers
-/// `Unreachable`. `Some(None)` — the projection ANSWERED and holds no row for
-/// this cid. `Some(Some((state, revoked_at)))` — the row, verbatim.
+/// `Unreachable`. `Ok(None)` — the projection ANSWERED and holds no row for
+/// this cid. `Ok(Some((state, revoked_at)))` — the row, verbatim.
 ///
 /// The distinction is the same C4 line the conductor read draws, applied to the
 /// second source. An **absent row** is an answer — this peer holds no
@@ -675,10 +675,9 @@ fn resolve_lifecycle(
 /// configured, a pool checkout that timed out, a query error, a blocking task
 /// that panicked — is not an answer, and returning `proposed` for it would let
 /// a busy sqlite read as "the elohim did not notarize this path". Those all
-/// come back `None`, and the caller answers [`Answer::Unreachable`].
-#[allow(clippy::option_option)]
-async fn lifecycle(db: Option<&DbPool>, cid: &str) -> Option<Option<(String, Option<String>)>> {
-    let pool = db.cloned()?;
+/// come back as errors, and the caller answers [`Answer::Unreachable`].
+async fn lifecycle(db: Option<&DbPool>, cid: &str) -> Result<Option<(String, Option<String>)>, ()> {
+    let pool = db.cloned().ok_or(())?;
     let cid = cid.to_string();
     // The pool checkout + diesel query are blocking; offload exactly as
     // `ProjectionCommitmentFetcher::fetch` does rather than stalling a runtime
@@ -692,22 +691,22 @@ async fn lifecycle(db: Option<&DbPool>, cid: &str) -> Option<Option<(String, Opt
     )
     .await;
     match joined {
-        Ok(Ok(Some(row))) => Some(Some((row.state, row.revoked_at))),
+        Ok(Ok(Some(row))) => Ok(Some((row.state, row.revoked_at))),
         // The projection answered: no such row here yet.
-        Ok(Ok(None)) => Some(None),
+        Ok(Ok(None)) => Ok(None),
         Ok(Err(e)) => {
             tracing::warn!(
                 error = %e,
                 "release-adoption: path lifecycle unreadable — unreachable, never a fabricated state"
             );
-            None
+            Err(())
         }
         Err(e) => {
             tracing::warn!(
                 error = %e,
                 "release-adoption: path lifecycle read panicked/aborted — unreachable"
             );
-            None
+            Err(())
         }
     }
 }
@@ -882,7 +881,7 @@ pub async fn fetch_sunset_evidence_for(
                 continue;
             }
         };
-        let Some(row) = lifecycle(db, &cid).await else {
+        let Ok(row) = lifecycle(db, &cid).await else {
             unreachable = true;
             continue;
         };
@@ -1509,7 +1508,7 @@ mod tests {
 
         // (1) No pool at all — unreadable, never a state.
         assert!(
-            lifecycle(None, "uhCEkPathCommitment").await.is_none(),
+            lifecycle(None, "uhCEkPathCommitment").await.is_err(),
             "an unconfigured pool is an unreadable lifecycle, never a fabricated state"
         );
         // …and the fetch boundary turns that into Unreachable rather than the
@@ -1532,7 +1531,7 @@ mod tests {
         crate::db::run_migrations(&pool).expect("migrations");
 
         // (2) Pool present, row absent — the projection ANSWERED "no such row",
-        // which is `Some(None)` and NOT the same value as "could not read".
+        // which is `Ok(None)` and NOT the same value as "could not read".
         let answered = lifecycle(Some(&pool), "uhCEkPathCommitment")
             .await
             .expect("a reachable projection always answers");

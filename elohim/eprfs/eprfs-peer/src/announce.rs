@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use elohim_epr_rea::SignatureVerifier;
 use eprfs_core::BlobCid;
-use iroh_gossip::proto::TopicId;
+use iroh_gossip::TopicId;
 
 use crate::admission::Admission;
 use crate::error::PeerError;

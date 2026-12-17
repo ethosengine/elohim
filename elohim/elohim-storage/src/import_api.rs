@@ -241,10 +241,8 @@ enum ZomeResultWrapper {
 // ============================================================================
 
 /// State for an active import batch
-#[allow(dead_code)]
 struct ImportBatch {
     batch_id: String,
-    batch_type: String,
     blob_cid: String,
     total_items: u32,
     status: ImportStatus,
@@ -593,7 +591,6 @@ impl ImportApi {
         let (progress_tx, _) = broadcast::channel(100);
         let batch = ImportBatch {
             batch_id: batch_id.clone(),
-            batch_type: request.batch_type.clone(),
             blob_cid: blob_cid.clone(),
             total_items,
             status: ImportStatus::Queued,
@@ -909,7 +906,6 @@ impl ImportApi {
     fn clone_for_processing(&self) -> ImportApiProcessor {
         ImportApiProcessor {
             config: self.config.clone(),
-            blob_store: Arc::clone(&self.blob_store),
             hc_client: self.hc_client.clone(),
             batches: Arc::clone(&self.batches),
             progress_hub: self.progress_hub.clone(),
@@ -926,8 +922,6 @@ impl ImportApi {
 /// Separate struct for processing to avoid lifetime issues
 struct ImportApiProcessor {
     config: ImportApiConfig,
-    #[allow(dead_code)]
-    blob_store: Arc<BlobStore>,
     hc_client: Option<Arc<HcClient>>,
     batches: Arc<RwLock<HashMap<String, ImportBatch>>>,
     progress_hub: Option<Arc<ProgressHub>>,

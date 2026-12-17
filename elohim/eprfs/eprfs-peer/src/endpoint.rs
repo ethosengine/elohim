@@ -4,7 +4,9 @@ mod relays;
 
 use std::net::{SocketAddr, SocketAddrV4};
 
-use iroh::{Endpoint, NodeAddr, NodeId, RelayMap, RelayMode, RelayUrl};
+use iroh::{
+    Endpoint, EndpointAddr as NodeAddr, EndpointId as NodeId, RelayMap, RelayMode, RelayUrl,
+};
 use url::Url;
 
 use crate::error::PeerError;
@@ -56,16 +58,22 @@ pub async fn bind_on(
         Some(url) => RelayMode::Custom(RelayMap::from_iter([RelayUrl::from(url)])),
         None => RelayMode::Disabled,
     };
-    let mut builder = Endpoint::builder()
+    let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
         .secret_key(key.secret().clone())
         .relay_mode(relay_mode)
         .alpns(alpns);
     if let Some(listen) = listen {
-        builder = builder.bind_addr_v4(listen);
+        builder =
+            builder
+                .bind_addr(SocketAddr::V4(listen))
+                .map_err(|e| PeerError::InvalidPeer {
+                    value: listen.to_string(),
+                    reason: e.to_string(),
+                })?;
     }
     #[cfg(feature = "testing")]
     {
-        builder = builder.insecure_skip_relay_cert_verify(true);
+        builder = builder.ca_tls_config(iroh_relay::tls::CaTlsConfig::insecure_skip_verify());
     }
     builder
         .bind()
@@ -124,5 +132,5 @@ pub fn peer_from_arg(arg: &str) -> Result<NodeAddr, PeerError> {
         .ok_or_else(|| invalid("expected <node_id>@<ip:port>".into()))?;
     let node: NodeId = node.parse().map_err(|e| invalid(format!("node id: {e}")))?;
     let addr: SocketAddr = addr.parse().map_err(|e| invalid(format!("address: {e}")))?;
-    Ok(NodeAddr::new(node).with_direct_addresses([addr]))
+    Ok(NodeAddr::new(node).with_ip_addr(addr))
 }

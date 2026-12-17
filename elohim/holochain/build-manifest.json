@@ -477,7 +477,9 @@
             "bridges/valueflows/Cargo.toml",
             "bridges/valueflows/valueflows-bridge/**",
             "bridges/valueflows/valueflows-types/**",
-            "vendor/iroh-quinn-proto-0.13.0/**"
+            "vendor/iroh-gossip-0.103.0/**",
+            "vendor/sharks-0.5.0/**",
+            "vendor/swapvec-0.3.0/**"
           ],
           "buildProcess": []
         },

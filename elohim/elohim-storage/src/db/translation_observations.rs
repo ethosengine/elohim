@@ -91,7 +91,10 @@ pub fn insert_observation(
 /// when live conductor context is available. M3 callers needing to attach
 /// a real block height should construct `TranslationPoint` directly rather
 /// than going through `observe_now`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep each translation cost dimension explicit at the instrumentation call site"
+)]
 pub fn observe_now(
     direction: Direction,
     vf_type: &str,

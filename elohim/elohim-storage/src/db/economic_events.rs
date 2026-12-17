@@ -650,7 +650,6 @@ pub fn record_affinity_transfer(
 ///
 /// `dht_anchor_hash` is `None` (this is a local projection, not a notarized DHT
 /// event); `state = "recorded"`.
-#[allow(clippy::too_many_arguments)]
 pub fn record_compute_fulfilled_event(
     conn: &mut SqliteConnection,
     ctx: &AppContext,
@@ -759,7 +758,10 @@ pub fn list_compute_fulfilled_events(
 ///
 /// `dht_anchor_hash` is `None` (local projection; the notarized-intent DHT
 /// path for operator attestations is downstream work); `state = "recorded"`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The public event writer maps each operator verb and its commitment provenance to a separate column"
+)]
 pub fn record_operator_verb_event(
     conn: &mut SqliteConnection,
     ctx: &AppContext,

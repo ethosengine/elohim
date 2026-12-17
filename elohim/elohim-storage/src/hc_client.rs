@@ -304,7 +304,6 @@ fn refuse_write_on_closed_chain(
 }
 
 /// Holochain client with proper signing support
-#[allow(dead_code)]
 pub struct HcClient {
     config: HcClientConfig,
     /// The admin + app websockets and the signer ONE mint produced — held

@@ -32,6 +32,7 @@ fn rust_reach_matches_schema_enum_exactly() {
     let rust_values: Vec<String> = ALL
         .iter()
         .map(|r| {
+            assert_reach_exhaustive(r);
             serde_json::to_value(r)
                 .unwrap()
                 .as_str()
@@ -49,8 +50,7 @@ fn rust_reach_matches_schema_enum_exactly() {
 /// stops compiling until the variant is added here — forcing `ALL` above (and
 /// the schema) to be revisited. Mirrors the exhaustive-match guard in
 /// elohim/epr/src/reach.rs tests.
-#[allow(dead_code)]
-const fn assert_reach_exhaustive(r: Reach) {
+const fn assert_reach_exhaustive(r: &Reach) {
     match r {
         Reach::Private
         | Reach::SelfScope

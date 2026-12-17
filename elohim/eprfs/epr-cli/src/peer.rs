@@ -3714,7 +3714,7 @@ pub fn fold(options: &Options, from: &str, root: &str) -> PeerResult<eprfs_peer:
     let mut peer = None;
     for arg in &options.peers {
         let addr = peer_from_arg(arg)?;
-        if addr.node_id == node {
+        if addr.id == node {
             peer = Some(addr);
         }
     }

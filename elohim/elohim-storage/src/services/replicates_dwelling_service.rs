@@ -144,7 +144,10 @@ pub fn create_replicates_dwelling_commitment(
 /// `ratio_attestation` is auto-populated from
 /// `constitutional_ratio_registry::effective_ratios()` so the caller does not
 /// need to wire manifest CIDs manually.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the public pledge builder compatible with callers supplying independent lease and rotation periods"
+)]
 pub fn build_payload(
     provider_dwelling_hub_id: impl Into<String>,
     recipient_dwelling_hub_id: impl Into<String>,

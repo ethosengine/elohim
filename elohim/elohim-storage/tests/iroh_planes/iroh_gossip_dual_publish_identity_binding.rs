@@ -13,10 +13,11 @@ use elohim_storage::p2p::identity_binding_gossip::{IdentityBindingGossip, IDENTI
 use elohim_storage::p2p_iroh::FanoutGossipPublisher;
 use elohim_storage::services::gossip_flood::{GossipPublisher, PublishError};
 
+type PublishedMessage = (String, Vec<u8>);
+
 #[derive(Clone, Default)]
 struct CaptureMock {
-    #[allow(clippy::type_complexity)]
-    calls: Arc<Mutex<Vec<(String, Vec<u8>)>>>,
+    calls: Arc<Mutex<Vec<PublishedMessage>>>,
 }
 
 impl CaptureMock {
@@ -24,7 +25,7 @@ impl CaptureMock {
         Self::default()
     }
 
-    fn calls(&self) -> Vec<(String, Vec<u8>)> {
+    fn calls(&self) -> Vec<PublishedMessage> {
         self.calls.lock().unwrap().clone()
     }
 }

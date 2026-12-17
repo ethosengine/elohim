@@ -15,8 +15,7 @@ rules:
 
 Born strict (RS-GOV-03): every lint suppression in this subtree carries a literal reason, and
 the native style gate holds it at zero findings. The crate depends on `elohim-epr-rea` for the
-roster, on iroh `=0.92` (with the workspace's vendored `iroh-quinn-proto` patch, as
-elohim-storage carries) for the endpoint, and on `eprfs-core`/`eprfs-serve` for the tier it
+roster, on iroh `=1.7.0` for the endpoint, and on `eprfs-core`/`eprfs-serve` for the tier it
 serves on `/elohim/eprfs-tier/1.0.0` (`TierEndpoint` behind `StewardDevicesGate`; frames use the
 `serde_ipld_dagcbor` codec eprfs-core encodes trees with). It takes no dependency on `epr-cli`:
 the did:key verifier arrives as a `&dyn SignatureVerifier` parameter. elohim-storage takes no
@@ -31,7 +30,7 @@ devices. Frame bodies are read as they arrive, never pre-allocated from a claime
 The secret key never leaves `PeerKey` except into the endpoint builder: no `Display`, `Clone`
 or serialization, and `Debug` prints the node id only.
 
-The steward channel (spec §3.3) adds `iroh-gossip =0.92` (pinned with iroh). What crosses is
+The steward channel (spec §3.3) adds `iroh-gossip =0.103.0` (pinned with iroh). What crosses is
 pool-policy.json's `berth.channel.crosses`, default deny, applied on projection and again on
 fold. The tier serves a `ChannelStore` holding projected channel trees and nothing else, with a
 constant `TierId` that names no device. Heads are signed by the device key epr-cli holds,

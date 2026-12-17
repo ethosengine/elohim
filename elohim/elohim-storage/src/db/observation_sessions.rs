@@ -89,32 +89,11 @@ pub fn close_session(
 // ============================================================================
 
 /// Append a single entry to an observation session.
-#[allow(clippy::too_many_arguments)]
 pub fn append_entry(
     conn: &mut SqliteConnection,
-    session_id: &str,
-    origin: &str,
-    category: &str,
-    severity: &str,
-    method: Option<&str>,
-    path: Option<&str>,
-    status_code: Option<i32>,
-    message: &str,
-    context_json: Option<&str>,
+    new_entry: NewObservationEntry<'_>,
 ) -> Result<(), StorageError> {
     let timestamp = chrono::Utc::now().to_rfc3339();
-
-    let new_entry = NewObservationEntry {
-        session_id,
-        origin,
-        category,
-        severity,
-        method,
-        path,
-        status_code,
-        message,
-        context_json,
-    };
 
     // We need to set timestamp separately since it has a DB default but we want explicit control
     diesel::insert_into(observation_entries::table)
@@ -144,4 +123,45 @@ pub fn purge_entries(conn: &mut SqliteConnection, session_id: &str) -> Result<us
     )
     .execute(conn)
     .map_err(|e| StorageError::Internal(format!("Purge observation entries failed: {}", e)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_entry_fields_round_trip_with_and_without_optional_context() {
+        let pool = crate::test_util::test_pool();
+        let mut conn = pool.get().unwrap();
+        let session = begin_session(&mut conn, "test", 60, None).unwrap();
+        for context_json in [None, Some(r#"{"source":"test"}"#)] {
+            append_entry(
+                &mut conn,
+                NewObservationEntry {
+                    session_id: &session.id,
+                    origin: "doorway",
+                    category: "route",
+                    severity: "warning",
+                    method: Some("GET"),
+                    path: Some("/missing"),
+                    status_code: Some(404),
+                    message: "missing",
+                    context_json,
+                },
+            )
+            .unwrap();
+        }
+        let entries = get_entries(&mut conn, &session.id).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            entries.iter().filter(|e| e.context_json.is_some()).count(),
+            1
+        );
+        for entry in entries {
+            assert_eq!(entry.method.as_deref(), Some("GET"));
+            assert_eq!(entry.path.as_deref(), Some("/missing"));
+            assert_eq!(entry.status_code, Some(404));
+            assert!(!entry.timestamp.is_empty());
+        }
+    }
 }

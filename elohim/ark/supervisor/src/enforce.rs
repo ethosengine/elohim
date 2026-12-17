@@ -2149,20 +2149,18 @@ struct PreExec {
 impl PreExec {
     fn install(self, command: &mut std::process::Command) {
         let hook = move || -> io::Result<()> {
-            // SAFETY (each call below): between fork and exec only async-signal-safe functions
-            // may run. `write`, `setpgid`, `prctl`, `getppid`, `setrlimit` and `setpriority` are
-            // all async-signal-safe system calls; every argument is a plain integer or a pointer
-            // to a value on this frame's stack (`b"0"` is static), and nothing here allocates
-            // (`io::Error::last_os_error` stores the errno inline).
             if let Some(fd) = self.join_fd {
                 // Moves this process into the leaf before the program runs.
+                // SAFETY: The inherited descriptor takes one byte from a static slice.
                 if unsafe { libc::write(fd, b"0".as_ptr().cast(), 1) } != 1 {
                     return Err(io::Error::last_os_error());
                 }
             }
+            // SAFETY: Zero selects this child and its own process group, with no pointers.
             if unsafe { libc::setpgid(0, 0) } != 0 {
                 return Err(io::Error::last_os_error());
             }
+            // SAFETY: PR_SET_PDEATHSIG takes a signal number and three unused zero arguments.
             if unsafe {
                 libc::prctl(
                     libc::PR_SET_PDEATHSIG,
@@ -2176,6 +2174,7 @@ impl PreExec {
                 return Err(io::Error::last_os_error());
             }
             // The parent may have died before the death signal was armed.
+            // SAFETY: getppid reads only the kernel parent id and takes no pointers.
             if unsafe { libc::getppid() } != self.parent {
                 return Err(io::Error::from_raw_os_error(libc::ESRCH));
             }
@@ -2184,11 +2183,13 @@ impl PreExec {
                     rlim_cur: bytes,
                     rlim_max: bytes,
                 };
+                // SAFETY: The initialized limit lives on the child stack for the entire call.
                 if unsafe { libc::setrlimit(libc::RLIMIT_DATA, &limit) } != 0 {
                     return Err(io::Error::last_os_error());
                 }
             }
             if let Some(nice) = self.nice {
+                // SAFETY: The child sets its own priority using only copied integer arguments.
                 if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, nice) } != 0 {
                     return Err(io::Error::last_os_error());
                 }

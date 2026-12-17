@@ -2,7 +2,7 @@
 //! [`crate::p2p_iroh::dual_publish::IrohGossipPublisher`] (which only sends).
 //!
 //! The publisher subscribes to a topic on first *publish* and drops the
-//! [`iroh_gossip::api::GossipReceiver`]. That leaves the iroh plane deaf: a
+//! [`iroh_gossip::GossipReceiver`]. That leaves the iroh plane deaf: a
 //! peer's inventory / identity-binding / revocation gossip arriving over iroh
 //! was silently discarded. This module fixes that by proactively subscribing
 //! to the consumer-grade inbound topics at startup, KEEPING each
@@ -37,7 +37,7 @@ use crate::p2p::gossip_dispatch::{handle_gossip, GossipDispatchCtx, GossipSource
 use crate::p2p_iroh::gossip::{GossipEvent, IrohGossip};
 use crate::p2p_iroh::inventory_fetch::IrohInventoryFetch;
 use crate::p2p_iroh::peer_book::IrohPeerBook;
-use iroh::{Endpoint, NodeId};
+use iroh::{Endpoint, EndpointId as NodeId};
 use std::collections::HashSet;
 
 /// The consumer-grade inbound gossip topics subscribed over the iroh plane.
@@ -103,21 +103,19 @@ pub fn spawn_iroh_gossip_receive(deps: IrohReceiveDeps) {
 async fn join_new_peers(
     deps: &IrohReceiveDeps,
     topic: &'static str,
-    sender: &iroh_gossip::api::GossipSender,
+    sender: &iroh_gossip::GossipSender,
     joined: &mut HashSet<NodeId>,
 ) -> usize {
-    let me = deps.endpoint.node_id();
+    let me = deps.endpoint.id();
     let mut fresh: Vec<NodeId> = Vec::new();
     for entry in deps.book.snapshot(Some(&me)) {
-        let id = entry.addr.node_id;
+        let id = entry.addr.id;
         if joined.contains(&id) {
             continue;
         }
         // Teach the endpoint the dial target first; join_peers only carries
         // NodeIds and would otherwise have nothing to connect to.
-        if let Err(e) = deps.endpoint.add_node_addr(entry.addr.clone()) {
-            debug!(topic = %topic, node = %id, error = ?e, "iroh gossip: add_node_addr refused");
-        }
+        deps.gossip.lookup.set_endpoint_info(entry.addr.clone());
         fresh.push(id);
     }
     if fresh.is_empty() {
@@ -153,7 +151,7 @@ async fn run_topic_receive(deps: IrohReceiveDeps, topic: &'static str) {
             return;
         }
     };
-    let self_node_id = deps.endpoint.node_id().to_string();
+    let self_node_id = deps.endpoint.id().to_string();
     let mut joined: HashSet<NodeId> = HashSet::new();
     let mut book_rx = deps.book.subscribe();
     // Peers learned before this task subscribed.
@@ -199,6 +197,7 @@ async fn run_topic_receive(deps: IrohReceiveDeps, topic: &'static str) {
                     Ok(GossipEvent::Lagged) => {
                         warn!(topic = %topic, "iroh gossip receive: lagged — some messages missed");
                     }
+                    Ok(_) => {}
                     Err(e) => {
                         warn!(topic = %topic, error = ?e, "iroh gossip receive: stream error — stopping topic loop");
                         break;

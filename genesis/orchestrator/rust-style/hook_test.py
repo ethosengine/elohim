@@ -179,6 +179,13 @@ class WrapperCargoConfig(unittest.TestCase):
         (checker / "src/main.rs").write_text(
             'fn main() { println!("{}", std::env::current_dir().unwrap().display()); }\n'
         )
+        checks = checker / "checks"
+        (checks / "src").mkdir(parents=True)
+        for name in ("Cargo.toml", "Cargo.lock"):
+            (checks / name).write_text((checker / name).read_text().replace("epr-rust-style", "epr-rust-style-checks"))
+        (checks / "src/main.rs").write_text(
+            'fn main() { std::process::exit(std::env::var("EXTRA_STATUS").unwrap_or_default().parse().unwrap_or(0)) }\n'
+        )
         pool = root / "genesis/agentic/bin/pool-lib.sh"
         pool.parent.mkdir(parents=True)
         pool.write_text(
@@ -191,6 +198,19 @@ class WrapperCargoConfig(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(root)], check=True)
         env = {**os.environ, "STYLE_TEST_SLOT": str(root / "pool")}
         return script, checker, env
+
+    def test_reach_requires_companion_even_when_shadow_is_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script, _, env = self.fixture(root)
+            for code in (0, 1, 2):
+                result = subprocess.run(
+                    ["bash", str(script), "--base", "HEAD", "--head", "HEAD", "--json"],
+                    cwd=root, env={**env, "RUST_STYLE_SHADOW_V2": "0", "EXTRA_STATUS": str(code)},
+                    text=True, capture_output=True,
+                )
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(result.stdout.strip(), str(root))
 
     def test_authoritative_checker_ignores_newer_unbuildable_shadow_source(self):
         with tempfile.TemporaryDirectory() as tmp:

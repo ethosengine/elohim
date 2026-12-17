@@ -128,14 +128,16 @@ pub fn spawn_subscriber_task(
             let stream_start = std::time::Instant::now();
             let result = run_subscriber(
                 &url,
-                &storage_pool_urls,
-                &doorway_id,
-                app_file_cache.as_ref(),
-                &epr_router,
-                bundle_heads.as_ref(),
-                cache_refresher.as_ref(),
+                EventTargets {
+                    pool_urls: &storage_pool_urls,
+                    doorway_id: &doorway_id,
+                    app_file_cache: app_file_cache.as_ref(),
+                    epr_router: &epr_router,
+                    bundle_heads: bundle_heads.as_ref(),
+                    cache_refresher: cache_refresher.as_ref(),
+                    http: &http,
+                },
                 &mut connected_before,
-                &http,
             )
             .await;
 
@@ -167,23 +169,35 @@ pub fn spawn_subscriber_task(
     })
 }
 
+#[derive(Clone, Copy)]
+struct EventTargets<'a> {
+    pool_urls: &'a [String],
+    doorway_id: &'a str,
+    app_file_cache: Option<&'a Arc<AppFileCacheService>>,
+    epr_router: &'a EprRouter,
+    bundle_heads: Option<&'a Arc<BundleHeadsReconciler>>,
+    cache_refresher: Option<&'a Arc<CacheRefresher>>,
+    http: &'a reqwest::Client,
+}
+
 /// Inner subscriber loop. Connects, tails events, returns on disconnect.
 ///
 /// `connected_before` is set on the first successful connect; a connect that
 /// finds it already set asks the cache refresher for a reconciliation sweep —
 /// events emitted while the stream was down are gone.
-#[allow(clippy::too_many_arguments)]
 async fn run_subscriber(
     url: &str,
-    pool_urls: &[String],
-    doorway_id: &str,
-    app_file_cache: Option<&Arc<AppFileCacheService>>,
-    epr_router: &EprRouter,
-    bundle_heads: Option<&Arc<BundleHeadsReconciler>>,
-    cache_refresher: Option<&Arc<CacheRefresher>>,
+    targets: EventTargets<'_>,
     connected_before: &mut bool,
-    http: &reqwest::Client,
 ) -> Result<(), String> {
+    let EventTargets {
+        pool_urls,
+        doorway_id,
+        epr_router,
+        http,
+        cache_refresher,
+        ..
+    } = targets;
     // No top-level timeout — this is a long-lived stream. The reqwest body
     // stream itself yields whenever the connection drops, which is the
     // signal we use to trigger a reconnect.
@@ -240,18 +254,7 @@ async fn run_subscriber(
                 if let (Some(etype), Some(edata)) =
                     (current_event_type.take(), current_event_data.take())
                 {
-                    handle_event(
-                        &etype,
-                        &edata,
-                        pool_urls,
-                        doorway_id,
-                        app_file_cache,
-                        epr_router,
-                        bundle_heads,
-                        cache_refresher,
-                        http,
-                    )
-                    .await;
+                    handle_event(&etype, &edata, targets).await;
                 }
             } else if let Some(rest) = line.strip_prefix("event:") {
                 current_event_type = Some(rest.trim().to_string());
@@ -369,18 +372,16 @@ async fn sync_router_from_storage(
 }
 
 /// Dispatch one parsed SSE event to the right cache-invalidation or router-refresh primitive.
-#[allow(clippy::too_many_arguments)]
-async fn handle_event(
-    event_type: &str,
-    event_data: &str,
-    pool_urls: &[String],
-    doorway_id: &str,
-    app_file_cache: Option<&Arc<AppFileCacheService>>,
-    epr_router: &EprRouter,
-    bundle_heads: Option<&Arc<BundleHeadsReconciler>>,
-    cache_refresher: Option<&Arc<CacheRefresher>>,
-    http: &reqwest::Client,
-) {
+async fn handle_event(event_type: &str, event_data: &str, targets: EventTargets<'_>) {
+    let EventTargets {
+        pool_urls,
+        doorway_id,
+        app_file_cache,
+        epr_router,
+        bundle_heads,
+        cache_refresher,
+        http,
+    } = targets;
     // The /api/v1/cache projection: non-blocking enqueue (the refresher's own
     // worker reads storage), so it never stalls this SSE loop.
     let cache_consumed = cache_refresher
@@ -637,14 +638,16 @@ mod tests {
         let mut connected_before = false;
         let result = run_subscriber(
             &events_url,
-            &pool,
-            "doorway:test",
-            None,
-            &router,
-            None,
-            None,
+            EventTargets {
+                pool_urls: &pool,
+                doorway_id: "doorway:test",
+                app_file_cache: None,
+                epr_router: &router,
+                bundle_heads: None,
+                cache_refresher: None,
+                http: &http,
+            },
             &mut connected_before,
-            &http,
         )
         .await;
         assert!(result.is_ok(), "subscriber should end cleanly: {result:?}");
@@ -723,14 +726,16 @@ mod tests {
         let mut connected_before = false;
         let result = run_subscriber(
             &events_url,
-            &pool,
-            "doorway:test",
-            None,
-            &router,
-            None,
-            Some(&refresher),
+            EventTargets {
+                pool_urls: &pool,
+                doorway_id: "doorway:test",
+                app_file_cache: None,
+                epr_router: &router,
+                bundle_heads: None,
+                cache_refresher: Some(&refresher),
+                http: &http,
+            },
             &mut connected_before,
-            &http,
         )
         .await;
         assert!(result.is_ok(), "subscriber should end cleanly: {result:?}");
@@ -754,14 +759,16 @@ mod tests {
         // the reconnect itself requests a sweep (plus this body's lagged notice).
         run_subscriber(
             &events_url,
-            &pool,
-            "doorway:test",
-            None,
-            &router,
-            None,
-            Some(&refresher),
+            EventTargets {
+                pool_urls: &pool,
+                doorway_id: "doorway:test",
+                app_file_cache: None,
+                epr_router: &router,
+                bundle_heads: None,
+                cache_refresher: Some(&refresher),
+                http: &http,
+            },
             &mut connected_before,
-            &http,
         )
         .await
         .unwrap();

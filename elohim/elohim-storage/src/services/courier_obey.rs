@@ -508,7 +508,10 @@ fn memo_hint(doc_hint: &str, declaration: &str) -> String {
 /// Ask `courier` for the evidence behind the head `doc_hint` names, verify it in
 /// the own conductor without committing anything, and — once the version's
 /// bytes are held here — stamp it under its election.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Callers inject independent evidence, byte and courier providers to exercise refusal paths without a conductor"
+)]
 pub async fn courier_obey(
     verifier: &dyn EvidenceVerifier,
     fetcher: &dyn HeadRecordFetcher,
@@ -764,7 +767,10 @@ pub(crate) mod tests {
     }
 
     // Test double: built once per test, so the variant size gap is irrelevant.
-    #[allow(clippy::large_enum_variant)]
+    #[expect(
+        clippy::large_enum_variant,
+        reason = "This test verifier holds a single fixed proof for the entire test"
+    )]
     pub(crate) enum Verdict {
         Proves(CarriedHeadEvidenceWire),
         Refuses(&'static str),

@@ -331,7 +331,6 @@ impl RaceFetchPuller {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         command_tx: tokio::sync::mpsc::Sender<crate::p2p::P2PCommand>,
         peers: Arc<dyn crate::p2p::reconcile_peers::ReconcilePeers>,

@@ -32,7 +32,7 @@ use eprfs_core::{
 use eprfs_serve::TierEndpoint;
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use iroh::protocol::{AcceptError, ProtocolHandler};
-use iroh::{Endpoint, NodeAddr, NodeId};
+use iroh::{Endpoint, EndpointAddr as NodeAddr, EndpointId as NodeId};
 use seam_contracts::Unanswered;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
@@ -419,7 +419,7 @@ impl TierProtocol {
 impl ProtocolHandler for TierProtocol {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         // The handshake proved the peer holds this node id's key; nothing it sends names it.
-        let remote = connection.remote_node_id()?;
+        let remote = connection.remote_id();
         // Booked under the same read of admission that admitted it, so a reload (which takes the
         // write lock, then closes what the book holds) cannot slip between the two. Fail closed.
         let admitted = match self.admission.read() {
@@ -801,12 +801,12 @@ async fn read_frame_counted<T: for<'de> Deserialize<'de>>(
     while body.len() < len {
         let want = (len - body.len()).min(READ_CHUNK);
         let chunk = recv
-            .read_chunk(want, true)
+            .read_chunk(want)
             .await
             .map_err(stream_error)?
             .ok_or_else(|| frame_error("the stream ended inside a frame"))?;
-        count(chunk.bytes.len());
-        body.extend_from_slice(&chunk.bytes);
+        count(chunk.len());
+        body.extend_from_slice(&chunk);
     }
     serde_ipld_dagcbor::from_slice(&body).map_err(|e| frame_error(e.to_string()))
 }

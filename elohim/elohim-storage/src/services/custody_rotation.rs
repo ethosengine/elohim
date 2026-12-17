@@ -703,7 +703,10 @@ mod tests {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The fixture varies both parties, blob, state, metadata and app scope independently to test selection"
+    )]
     fn insert_commitment(
         conn: &mut SqliteConnection,
         id: &str,

@@ -53,7 +53,7 @@ use eprfs_storage::{
     TierBlobStreamDraw,
 };
 use iroh::endpoint::{Connection, VarInt};
-use iroh::{Endpoint, NodeAddr};
+use iroh::{Endpoint, EndpointAddr as NodeAddr};
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
@@ -423,7 +423,7 @@ struct Link {
 type ChunkOutcome = Result<Result<TierAnswer, PeerError>, tokio::time::error::Elapsed>;
 
 fn relay_only(addr: &NodeAddr) -> bool {
-    addr.direct_addresses().next().is_none() && addr.relay_url().is_some()
+    addr.ip_addrs().next().is_none() && addr.relay_urls().next().is_some()
 }
 
 fn refusal_text(why: &ItemAbsence) -> String {

@@ -12,7 +12,7 @@ publish = false
 [features]
 # Tests only: the endpoint skips relay certificate verification so it can home to iroh's
 # in-process self-signed test relay. Never enabled by a consumer.
-testing = ["iroh/test-utils"]
+testing = ["iroh/test-utils", "dep:iroh-relay"]
 
 [dependencies]
 tempfile = "3"
@@ -33,13 +33,12 @@ elohim-seam-contracts = { path = "../../../crates/seam-contracts", features = ["
 eprfs-core = { path = "../eprfs-core" }
 eprfs-serve = { path = "../eprfs-serve" }
 eprfs-storage = { path = "../eprfs-storage" }
-# Pinned with elohim-storage (iroh 0.92 / iroh-gossip 0.92 share one iroh-base). The workspace
-# [patch] carries the same vendored iroh-quinn-proto storage carries.
-iroh = "=0.92"
-iroh-gossip = "=0.92"
+# Keep the endpoint and gossip versions aligned with elohim-storage.
+iroh = "=1.7.0"
+iroh-relay = { version = "=1.7.0", optional = true, default-features = false, features = ["test-utils"] }
+iroh-gossip = "=0.103.0"
 # The gossip receiver is a Stream; futures-lite is the StreamExt iroh-gossip itself uses.
 futures-lite = "2"
-# iroh 0.92's SecretKey::generate takes a rand_core 0.6 CSPRNG; rand 0.8's OsRng is that.
 rand = "0.8"
 serde.workspace = true
 # pool-policy.json's crossing allow-list and the persisted head table.

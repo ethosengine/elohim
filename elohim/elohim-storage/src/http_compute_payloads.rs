@@ -213,11 +213,11 @@ impl HttpServer {
             let mut candidates: Vec<String> = connected.iter().cloned().collect();
             #[cfg(feature = "p2p-iroh")]
             if let Some(leg) = crate::p2p_iroh::iroh_fetch_leg() {
-                let me = leg.endpoint().node_id();
+                let me = leg.endpoint().id();
                 candidates.extend(leg.book().snapshot(Some(&me)).into_iter().map(|e| {
                     e.libp2p_peer_id
                         .or(e.agent_cid)
-                        .unwrap_or_else(|| e.addr.node_id.to_string())
+                        .unwrap_or_else(|| e.addr.id.to_string())
                 }));
             }
             candidates.sort();

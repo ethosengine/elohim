@@ -5588,7 +5588,10 @@ fn apply_replayed_missing(
     replayed.len()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A heal borrows the sweep trackers and the resolver without extending their lifetimes beyond this pass"
+)]
 async fn heal_content(
     tracker: &mut GapTracker,
     discovered_by: &std::collections::HashMap<String, String>,

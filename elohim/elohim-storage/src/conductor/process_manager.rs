@@ -537,6 +537,8 @@ impl ConductorManager {
         // setpriority must never fail the spawn.
         #[cfg(unix)]
         if nice != 0 {
+            // SAFETY: The child captures only an integer and calls setpriority
+            // on itself without allocating, locking or touching parent state.
             unsafe {
                 cmd.pre_exec(move || {
                     libc::setpriority(libc::PRIO_PROCESS, 0, nice);

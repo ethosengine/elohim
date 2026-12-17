@@ -16,3 +16,15 @@ This tool is its own first permanently strict scope. RS-GOV-04 requires a reason
 lint suppression, including tests, inactive cfg branches and literal macro-generated attributes.
 The native eprfs-meta resolver owns scope inheritance. Git owns the debt baseline; there is no
 editable debt allowance to widen. Plain `allow` and `expect` without reasons cannot be excepted.
+
+The reach gate also runs `checks/` on the same Git snapshots. RS-SAF-01 checks for a
+preceding `// SAFETY:` explanation on unsafe blocks and impls. RS-FMT-02 checks for
+an adjacent explanation above `rustfmt::skip`. Each rule has its own comparison per
+crate. A formatter fix cannot offset an unsafe-code regression. Prefer removing the
+unsafe operation or skip when possible. Review still checks whether the proof holds
+and the layout warrants an exception. Syntax checks do not expand arbitrary macros.
+
+Run `bash genesis/orchestrator/rust-style.sh --base HEAD` to compare local edits.
+The original JSON and prospective edit hook cover RS-GOV-04. The added checks print
+to stderr during reach. For their separate JSON run the built `epr-rust-style-checks`
+binary at the repository root with `--base HEAD --json`.

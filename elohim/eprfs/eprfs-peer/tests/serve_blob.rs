@@ -29,7 +29,7 @@ use eprfs_peer::{
 use eprfs_storage::{TierBlobManifest, TierBlobPut};
 use iroh::endpoint::Connection;
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
-use iroh::{Endpoint, NodeAddr};
+use iroh::{Endpoint, EndpointAddr as NodeAddr};
 use support::{
     berth_event, binding, contest, device, endpoint_row, genesis, household, loopback, peer_key,
     verifier, Checkout, Device, Household, HANDLE,
@@ -490,8 +490,7 @@ async fn an_admitted_sibling_draws_a_granted_artifact_and_the_holder_records_one
     assert!(put.manifest.chunks.len() >= 2, "a multi-chunk artifact");
     let port = free_port();
     let daemon = start_holder(&p, &side, port).await;
-    let to_a = NodeAddr::new(daemon.node_id())
-        .with_direct_addresses([std::net::SocketAddr::V4(local(port))]);
+    let to_a = NodeAddr::new(daemon.node_id()).with_ip_addr(std::net::SocketAddr::V4(local(port)));
     let b = client(&load_key(p.key_dir_b.path())).await;
     let artifact = output(&put);
     // One session is one requester drawing one artifact over one connection, as a fetcher does.
@@ -612,8 +611,7 @@ async fn an_admitted_sibling_asking_outside_its_grant_is_refused_with_a_typed_re
     .await;
     let port = free_port();
     let daemon = start_holder(&p, &side, port).await;
-    let to_a = NodeAddr::new(daemon.node_id())
-        .with_direct_addresses([std::net::SocketAddr::V4(local(port))]);
+    let to_a = NodeAddr::new(daemon.node_id()).with_ip_addr(std::net::SocketAddr::V4(local(port)));
     let b = client(&load_key(p.key_dir_b.path())).await;
     // Indexed and served: the grant is live.
     until_served(
@@ -915,8 +913,7 @@ async fn a_daemon_down_put_is_indexed_and_served_after_start() {
     .await;
     let port = free_port();
     let daemon = start_holder(&p, &side, port).await;
-    let to_a = NodeAddr::new(daemon.node_id())
-        .with_direct_addresses([std::net::SocketAddr::V4(local(port))]);
+    let to_a = NodeAddr::new(daemon.node_id()).with_ip_addr(std::net::SocketAddr::V4(local(port)));
     let b = client(&load_key(p.key_dir_b.path())).await;
 
     let manifest = until_served(
@@ -1486,8 +1483,7 @@ async fn a_malformed_policy_reload_revokes_serving() {
     std::fs::write(&policy, &valid).expect("write policy");
     let port = free_port();
     let daemon = start_holder_with(&p, &side, port, Some(policy.clone())).await;
-    let to_a = NodeAddr::new(daemon.node_id())
-        .with_direct_addresses([std::net::SocketAddr::V4(local(port))]);
+    let to_a = NodeAddr::new(daemon.node_id()).with_ip_addr(std::net::SocketAddr::V4(local(port)));
     let b = client(&load_key(p.key_dir_b.path())).await;
     let manifest = TierRequest::Manifest {
         artifact: output(&put),
@@ -1959,8 +1955,7 @@ async fn failed_reconstruction_never_blocks_the_tick() {
         started.elapsed()
     );
     // The rebuild still finishes, off the loop, and the artifact is served.
-    let to_a = NodeAddr::new(daemon.node_id())
-        .with_direct_addresses([std::net::SocketAddr::V4(local(port))]);
+    let to_a = NodeAddr::new(daemon.node_id()).with_ip_addr(std::net::SocketAddr::V4(local(port)));
     let b = client(&load_key(p.key_dir_b.path())).await;
     let served = tokio::time::timeout(Duration::from_secs(60), async {
         loop {

@@ -9,7 +9,7 @@ use eprfs_peer::{
     live::{snapshot, station_room, Options, Publisher, ReaderHost},
     PeerConfig, PeerDaemon, PeerKey, Rules, ShapeRegistry,
 };
-use iroh::NodeAddr;
+use iroh::EndpointAddr as NodeAddr;
 use std::{
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     sync::{
@@ -163,8 +163,7 @@ fn address(daemon: &PeerDaemon) -> NodeAddr {
         .find(SocketAddr::is_ipv4)
         .unwrap()
         .port();
-    NodeAddr::new(daemon.node_id())
-        .with_direct_addresses([SocketAddr::from((Ipv4Addr::LOCALHOST, port))])
+    NodeAddr::new(daemon.node_id()).with_ip_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
 }
 
 fn publish(publisher: &Publisher) {

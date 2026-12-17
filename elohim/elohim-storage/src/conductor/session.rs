@@ -194,7 +194,7 @@ impl Session {
         let (response_tx, response_rx) = oneshot::channel();
         {
             let mut pending = self.pending.lock().await;
-            pending.insert(id, response_tx);
+            pending.insert(encoded.id, response_tx);
         }
 
         // Send request

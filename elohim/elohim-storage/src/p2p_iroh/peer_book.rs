@@ -1,7 +1,7 @@
 //! `IrohPeerBook` — the in-memory set of iroh peers this node can dial.
 //!
 //! The iroh `Endpoint` only dials peers whose `NodeAddr` it has been told
-//! about (`add_node_addr`) or can resolve through a discovery service. With
+//! about (via `MemoryLookup`) or can resolve through a discovery service. With
 //! sovereign defaults (no pkarr resolver, no n0) that set is EMPTY at boot —
 //! which is why the iroh plane was an idle listener on every dual-mode node
 //! until 2026-08-23: every responder mounted, nothing ever dialed.
@@ -23,7 +23,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
-use iroh::{NodeAddr, NodeId};
+use iroh::{EndpointAddr as NodeAddr, EndpointId as NodeId};
 use tokio::sync::watch;
 
 /// One dialable iroh peer.
@@ -80,7 +80,7 @@ impl IrohPeerBook {
     /// (new peer, or a fresher announcement for a known peer). An
     /// announcement older than the one already held is ignored.
     pub fn upsert(&self, entry: IrohPeerEntry) -> bool {
-        let node_id = entry.addr.node_id;
+        let node_id = entry.addr.id;
         let changed = {
             let mut peers = self.inner.peers.write().expect("peer book poisoned");
             match peers.get(&node_id) {
@@ -139,7 +139,7 @@ impl IrohPeerBook {
     pub fn node_ids(&self, exclude: Option<&NodeId>) -> Vec<NodeId> {
         self.snapshot(exclude)
             .into_iter()
-            .map(|e| e.addr.node_id)
+            .map(|e| e.addr.id)
             .collect()
     }
 
@@ -164,7 +164,11 @@ pub fn entry_from_announcement(
     ann: &crate::p2p::transport_manifest_gossip::TransportManifestAnnouncement,
 ) -> Option<IrohPeerEntry> {
     let node_id: NodeId = ann.iroh_node_id.parse().ok()?;
-    let mut addr = NodeAddr::new(node_id).with_direct_addresses(ann.direct_socket_addrs());
+    let mut addr = NodeAddr::new(node_id).with_addrs(
+        ann.direct_socket_addrs()
+            .into_iter()
+            .map(iroh::TransportAddr::Ip),
+    );
     if let Some(relay) = ann.iroh_relay_url.as_deref() {
         addr = addr.with_relay_url(relay.parse().ok()?);
     }
@@ -212,8 +216,8 @@ mod tests {
         );
         assert_eq!(ann.verify(), Ok(()));
         let entry = entry_from_announcement(&ann).expect("parses");
-        assert_eq!(entry.addr.node_id.to_string(), ann.iroh_node_id);
-        assert_eq!(entry.addr.direct_addresses.len(), 2);
+        assert_eq!(entry.addr.id.to_string(), ann.iroh_node_id);
+        assert_eq!(entry.addr.ip_addrs().count(), 2);
         assert_eq!(entry.agent_cid.as_deref(), Some("agent-j"));
         assert_eq!(
             entry.user_agent.as_deref(),
@@ -225,7 +229,7 @@ mod tests {
         assert!(!book.accept(&ann));
         assert_eq!(book.len(), 1);
         let stored_user_agent = book
-            .get(&entry.addr.node_id)
+            .get(&entry.addr.id)
             .and_then(|stored| stored.user_agent);
         assert_eq!(
             stored_user_agent.as_deref(),
@@ -235,8 +239,7 @@ mod tests {
 
     fn entry(key: &SecretKey, at: i64, port: u16) -> IrohPeerEntry {
         IrohPeerEntry {
-            addr: NodeAddr::new(key.public())
-                .with_direct_addresses([([127, 0, 0, 1], port).into()]),
+            addr: NodeAddr::new(key.public()).with_ip_addr(([127, 0, 0, 1], port).into()),
             agent_cid: Some("agent-a".into()),
             libp2p_peer_id: None,
             user_agent: None,
@@ -247,33 +250,28 @@ mod tests {
     #[test]
     fn upsert_is_monotone_on_announced_at() {
         let book = IrohPeerBook::new();
-        let mut rng = rand::rngs::OsRng;
-        let key = SecretKey::generate(&mut rng);
+        let key = SecretKey::generate();
         assert!(book.upsert(entry(&key, 10, 1)));
         // same content, same time: no change
         assert!(!book.upsert(entry(&key, 10, 1)));
         // older announcement never replaces
         assert!(!book.upsert(entry(&key, 5, 2)));
-        assert_eq!(
-            book.get(&key.public()).unwrap().addr.direct_addresses.len(),
-            1
-        );
+        assert_eq!(book.get(&key.public()).unwrap().addr.ip_addrs().count(), 1);
         // fresher one does
         assert!(book.upsert(entry(&key, 20, 3)));
         let got = book.get(&key.public()).unwrap();
         assert!(got
             .addr
-            .direct_addresses
-            .contains(&([127, 0, 0, 1], 3u16).into()));
+            .ip_addrs()
+            .any(|a| *a == ([127, 0, 0, 1], 3u16).into()));
     }
 
     #[test]
     fn snapshot_excludes_self_and_version_bumps_on_change() {
         let book = IrohPeerBook::new();
         let mut rx = book.subscribe();
-        let mut rng = rand::rngs::OsRng;
-        let me = SecretKey::generate(&mut rng);
-        let other = SecretKey::generate(&mut rng);
+        let me = SecretKey::generate();
+        let other = SecretKey::generate();
         book.upsert(entry(&me, 1, 1));
         book.upsert(entry(&other, 1, 2));
         assert_eq!(book.len(), 2);

@@ -206,7 +206,7 @@ pub async fn handle_journal_analyze(
     // Parse body
     let body = match parse_json_body::<AnalyzeRequest>(req).await {
         Ok(b) => b,
-        Err(resp) => return resp,
+        Err(error) => return bad_request(error),
     };
 
     // If sidecar available, forward (future — for now always stub)
@@ -226,7 +226,7 @@ pub async fn handle_journal_suggest(
 ) -> Response<Full<Bytes>> {
     let body = match parse_json_body::<SuggestRequest>(req).await {
         Ok(b) => b,
-        Err(resp) => return resp,
+        Err(error) => return bad_request(error),
     };
 
     if state.journal_inference_available {
@@ -242,27 +242,22 @@ pub async fn handle_journal_suggest(
 // Response<Full<Bytes>> is the crate-wide HTTP-error-as-Err convention (see
 // e.g. the sibling `#[allow]` on `require_admin` in routes/admin_users.rs);
 // shrinking it here would ripple into every caller's `Err(resp) => return resp`.
-#[allow(clippy::result_large_err)]
 async fn parse_json_body<T: serde::de::DeserializeOwned>(
     req: Request<Incoming>,
-) -> Result<T, Response<Full<Bytes>>> {
+) -> Result<T, String> {
     use http_body_util::BodyExt;
-    let body_bytes = req
+    let body = req
         .collect()
         .await
-        .map_err(|e| {
-            json_response(
-                StatusCode::BAD_REQUEST,
-                &serde_json::json!({"error": format!("Failed to read body: {e}")}),
-            )
-        })?
-        .to_bytes();
-    serde_json::from_slice(&body_bytes).map_err(|e| {
-        json_response(
-            StatusCode::BAD_REQUEST,
-            &serde_json::json!({"error": format!("Invalid JSON: {e}")}),
-        )
-    })
+        .map_err(|e| format!("Failed to read body: {e}"))?;
+    serde_json::from_slice(&body.to_bytes()).map_err(|e| format!("Invalid JSON: {e}"))
+}
+
+fn bad_request(error: String) -> Response<Full<Bytes>> {
+    json_response(
+        StatusCode::BAD_REQUEST,
+        &serde_json::json!({"error": error}),
+    )
 }
 
 fn json_response<T: Serialize>(status: StatusCode, body: &T) -> Response<Full<Bytes>> {

@@ -84,8 +84,7 @@
             "elohim/eprfs/Cargo.toml",
             "elohim/eprfs/eprfs-core/**",
             "elohim/eprfs/eprfs-serve/**",
-            "crates/seam-contracts/**",
-            "vendor/iroh-quinn-proto-0.13.0/**"
+            "crates/seam-contracts/**"
           ],
           "buildProcess": []
         },

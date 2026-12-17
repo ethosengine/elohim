@@ -44,7 +44,11 @@ async fn inventory_delta_round_trips_via_iroh_gossip() -> Result<()> {
     fixture
         .fetcher
         .endpoint()
-        .add_node_addr(fixture.provider_addr.clone())?;
+        .address_lookup()
+        .expect("open endpoint")
+        .add(iroh::address_lookup::MemoryLookup::from_endpoint_info([
+            fixture.provider_addr.clone(),
+        ]));
 
     // Both peers subscribe to the same logical topic name.
     let (provider_sender, _provider_recv) = fixture

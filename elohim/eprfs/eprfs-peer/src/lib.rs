@@ -39,10 +39,10 @@
 //!
 //! **Admission at connect time is the possession proof.** iroh authenticates the remote node id
 //! cryptographically on every connection: the TLS handshake carries the peer's raw ed25519
-//! public key and proves it holds the matching secret, and `Connection::remote_node_id` reads
+//! public key and proves it holds the matching secret, and `Connection::remote_id` reads
 //! the id from that handshake. A node id [`Admission::admits`] for a connection's authenticated
 //! remote is therefore held by the device the roster names. No further challenge is needed —
-//! provided the caller passes only `remote_node_id`, never an id a peer merely claims.
+//! provided the caller passes only `remote_id`, never an id a peer merely claims.
 
 mod admission;
 mod allow;
@@ -133,7 +133,7 @@ pub use head_table::{
 };
 /// The iroh address types a dialer names peers with, so a consumer needs no iroh dependency of
 /// its own.
-pub use iroh::{NodeAddr, NodeId};
+pub use iroh::{EndpointAddr as NodeAddr, EndpointId as NodeId};
 pub use key::PeerKey;
 pub use lease_view::{
     lease_events, lease_view_with_presence, other_devices, steward_lease_view, FoldCoverageState,

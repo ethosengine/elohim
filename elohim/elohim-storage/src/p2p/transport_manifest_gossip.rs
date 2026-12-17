@@ -129,7 +129,10 @@ impl TransportManifestAnnouncement {
 
     /// Build and sign an announcement carrying an optional advisory build
     /// identity. `user_agent` stays outside the v1 signing bytes by contract.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The signed manifest API accepts each wire field in canonical signing order"
+    )]
     pub fn sign_with_user_agent(
         secret: &[u8; 32],
         iroh_direct_addrs: Vec<String>,

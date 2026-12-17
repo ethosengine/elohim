@@ -45,8 +45,7 @@
           "scripts/ci/test_publish_eprfs.py",
           "crates/consent-grant/**",
           "crates/seam-contracts/**",
-          "crates/elohim-host-contract/**",
-          "vendor/iroh-quinn-proto-0.13.0/**"
+          "crates/elohim-host-contract/**"
         ],
         "buildProcess": ["elohim/eprfs/Jenkinsfile"]
       },

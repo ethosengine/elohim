@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use iroh::NodeAddr;
+use iroh::EndpointAddr as NodeAddr;
 
 use super::{config::IrohConfig, node::AlpnRegistration, IrohNode};
 

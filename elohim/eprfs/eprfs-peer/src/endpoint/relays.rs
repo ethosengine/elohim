@@ -177,8 +177,8 @@ fn append_entries<'a>(
         }
         if entry == "n0" {
             *third_party = true;
-            for relay in iroh::defaults::prod::default_relay_map().urls() {
-                push_unique(relays, Url::from(relay.clone()));
+            for relay in iroh::defaults::prod::default_relay_map().urls::<Vec<_>>() {
+                push_unique(relays, Url::from(relay));
             }
             continue;
         }
@@ -411,9 +411,11 @@ mod tests {
         let policy = policy(json!(["https://relay.alpha.elohim.host"]));
         let (plan, _) = resolve_for(Some("n0"), None, Some(&policy));
         assert!(plan.third_party);
-        assert!(strings(&plan)
-            .iter()
-            .any(|url| url.contains("relay.n0.iroh.iroh.link")));
+        let defaults = iroh::defaults::prod::default_relay_map().urls::<Vec<_>>();
+        assert!(!defaults.is_empty());
+        for relay in defaults {
+            assert!(plan.relays.contains(&Url::from(relay)));
+        }
         assert!(strings(&plan).contains(&"https://relay.alpha.elohim.host/"));
     }
 

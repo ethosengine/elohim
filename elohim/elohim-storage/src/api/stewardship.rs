@@ -95,30 +95,28 @@ struct DelegateGrantRequest {
 /// Request to file an appeal (acknowledged-only)
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
 struct FileAppealRequest {
     pub grant_id: String,
-    #[serde(default)]
-    pub policy_id: Option<String>,
+    #[serde(default, rename = "policyId")]
+    _policy_id: Option<String>,
     pub appeal_type: String,
     pub grounds: Vec<String>,
-    #[serde(default)]
-    pub evidence_json: Option<String>,
-    #[serde(default)]
-    pub advocate_id: Option<String>,
+    #[serde(default, rename = "evidenceJson")]
+    _evidence_json: Option<String>,
+    #[serde(default, rename = "advocateId")]
+    _advocate_id: Option<String>,
 }
 
 /// Request to log session activity (acknowledged-only)
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
 struct LogActivityRequest {
     pub session_id: String,
     pub session_duration_minutes: u32,
-    #[serde(default)]
-    pub categories_accessed: Vec<String>,
-    #[serde(default)]
-    pub policy_events: Vec<Value>,
+    #[serde(default, rename = "categoriesAccessed")]
+    _categories_accessed: Vec<String>,
+    #[serde(default, rename = "policyEvents")]
+    _policy_events: Vec<Value>,
 }
 
 /// Request to file a dispute on an allocation

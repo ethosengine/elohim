@@ -2,9 +2,10 @@
 epr-habit-version: 1
 id: rust-style
 invariant: >
-  The native Rust style gate refuses new unexplained lint suppressions, requires one
-  finding of paydown from each touched indebted crate after enrollment, and preserves
-  zero-debt strict module scopes. A pushed commit cannot borrow a dirty working-tree repair.
+  The Rust reach gate refuses new unexplained lint suppressions, unsafe blocks and impls,
+  and formatter skips. Each active rule requires one finding of paydown per touched
+  indebted crate and preserves strict scopes. A pushed commit cannot borrow a dirty
+  working-tree repair.
 status: green
 active: false
 checks:
@@ -24,6 +25,8 @@ retire-when: >
   when all first-party crates have zero active-rule debt and the ordinary compiler/governance
   gates enforce these same properties without a separate Git debt ratchet
 ---
+
+DELTA 2026-12-17 (local): `just gate rust-style` passed over 2,379 files against the dev merge base. Doorway (32 → 0), storage (100 → 0) and steward/node (0) are strict. The working base 044344e0d already cleared one storage site. Of its 131 sites, 95 suppressions were removed, 33 became checked expectations and 3 retained conditional allowances. RS-SAF-01 went from 14 to 0 and RS-FMT-02 held at 0. Review still owns exception necessity and safety proofs.
 
 DELTA 2026-10-22 (GREEN, local enforcement contract): `just gate rust-style` passed with
 1,901 Rust files in 79 crates and 411 inherited RS-GOV-04 findings, zero new findings;

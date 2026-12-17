@@ -13,6 +13,8 @@ purpose: >
   is structural (the schema contract harness, `just gate elohim-storage`, and the cargo-pool
   CARGO_TARGET_DIR rail), and a rule with no lived drift or measured risk behind it is furniture.
 rules:
+  - id: rust-style-strict
+    policy: rust-style-strict@1
   - id: scale-risk-lineage-bridge
     class: inject
     when:
@@ -61,3 +63,12 @@ practice and a suite is only ever evidence for it.
 
 The register is projected from these atoms into `genesis/manifests/habits.yaml` by
 `.claude/scripts/habits-project.py`. Edit the atom, never the projection.
+
+## RS-GOV-04 shared test harnesses
+
+Storage maintainers keep the dead-code allowance within `tests/harness/mod.rs` and
+`tests/harness_d8/mod.rs`. Cargo compiles each integration binary separately. A peer
+operation used by one scenario can be unused in another. Duplicating the drivers would
+let their setup diverge. This can hide an operation unused by every scenario, so check
+call sites across the test binaries when changing a driver. Run Clippy with all targets
+and both P2P features. Retire these allowances if the drivers move into a shared library.

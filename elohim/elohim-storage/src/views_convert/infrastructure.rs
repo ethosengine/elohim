@@ -345,11 +345,16 @@ pub fn load_elohim_capability_from_env() -> Option<ElohimCapabilityProfile> {
 /// Load the render capability profile from a doorway's `/admin/capability` HTTP endpoint.
 pub async fn load_render_capability_from_url() -> Option<RenderCapabilityProfile> {
     let url = std::env::var("DOORWAY_CAPABILITY_URL").ok()?;
+    fetch_render_capability(&url).await
+}
+
+/// Fetch the profile from an explicit doorway, independent of process configuration.
+pub async fn fetch_render_capability(url: &str) -> Option<RenderCapabilityProfile> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
         .build()
         .ok()?;
-    let resp = match client.get(&url).send().await {
+    let resp = match client.get(url).send().await {
         Ok(r) => r,
         Err(e) => {
             tracing::warn!(

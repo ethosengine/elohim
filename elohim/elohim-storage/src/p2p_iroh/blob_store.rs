@@ -20,10 +20,8 @@ use anyhow::Result;
 use bytes::Bytes;
 use futures::StreamExt;
 use iroh_blobs::{
-    store::fs::{
-        options::{GcConfig, Options},
-        FsStore,
-    },
+    store::fs::{options::Options, FsStore},
+    store::GcConfig,
     Hash,
 };
 

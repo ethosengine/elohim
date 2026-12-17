@@ -19,7 +19,7 @@ use elohim_epr_rea::{
     ParticipantRow, ReaVerb, SidecarFlowStore, SignatureVerifier,
 };
 use eprfs_peer::{Admission, PeerKey, SharedAdmission};
-use iroh::{Endpoint, NodeAddr};
+use iroh::{Endpoint, EndpointAddr as NodeAddr};
 
 pub const HANDLE: &str = "matthew";
 pub const MEASURE: &str = "dev-berth-events@1";
@@ -283,6 +283,5 @@ pub fn loopback(endpoint: &Endpoint) -> NodeAddr {
         .find(SocketAddr::is_ipv4)
         .expect("an ipv4 socket")
         .port();
-    NodeAddr::new(endpoint.node_id())
-        .with_direct_addresses([SocketAddr::from((Ipv4Addr::LOCALHOST, port))])
+    NodeAddr::new(endpoint.id()).with_ip_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
 }

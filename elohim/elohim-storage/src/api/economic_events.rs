@@ -21,6 +21,7 @@ use http_body_util::Full;
 use hyper::{body::Incoming, Method, Request, Response};
 use serde::Serialize;
 
+use super::qahal::qahal_service;
 use crate::db::economic_events::{CreateEconomicEventInput, EconomicEventQuery};
 use crate::db::models::rea_actions;
 use crate::db::{AppContext, DbPool};
@@ -29,7 +30,6 @@ use crate::hc_client_registry::HcClientRegistry;
 use crate::services::economic_event_service::{
     route_economic_event_under_collab, StagedTransaction,
 };
-use crate::services::qahal_service::QahalService;
 use crate::services::response::{self, from_create_result, from_option, from_result};
 use crate::services::EconomicEventService;
 use crate::views::{CreateEconomicEventInputView, EconomicEventView};
@@ -153,9 +153,8 @@ async fn handle_create(
     // queries can correlate Settlement events with their source Collab.
     if let Some(ref collab_cid) = input_view.scope_collab_cid.clone() {
         // Build QahalService from the registry — returns 503 if conductor offline.
-        let svc = match build_qahal_service(hc_registry) {
-            Ok(s) => s,
-            Err(resp) => return Ok(resp),
+        let Some(svc) = qahal_service(hc_registry) else {
+            return Ok(response_503_qahal_offline());
         };
 
         // Fetch the Collab-Qahal to get the active member set.
@@ -251,25 +250,6 @@ async fn handle_create(
 // ---------------------------------------------------------------------------
 // QahalService helper
 // ---------------------------------------------------------------------------
-
-/// Build a `QahalService` from the `HcClientRegistry`, returning a 503 response
-/// if the registry or imagodei slot is absent.  Mirrors the pattern in
-/// `api/qahal.rs::require_qahal_service` but returns a `StorageError`-safe
-/// response rather than panicking.
-#[allow(clippy::result_large_err)]
-fn build_qahal_service(
-    hc_registry: Option<&Arc<HcClientRegistry>>,
-) -> Result<QahalService, Response<Full<Bytes>>> {
-    let registry = match hc_registry {
-        Some(r) => r,
-        None => return Err(response_503_qahal_offline()),
-    };
-    let hc = match registry.imagodei_client() {
-        Some(h) => h,
-        None => return Err(response_503_qahal_offline()),
-    };
-    Ok(QahalService::new(hc))
-}
 
 /// 503 body emitted when Collab share-routing is requested but the imagodei
 /// conductor bridge is offline.

@@ -1767,8 +1767,8 @@ async fn fetch_single_peer(client: &reqwest::Client, peer_url: &str) -> Vec<Peer
                 url: String,
                 region: Option<String>,
                 capabilities: Vec<String>,
-                #[allow(dead_code)]
-                status: Option<String>,
+                #[serde(rename = "status")]
+                _status: Option<String>,
                 #[serde(default)]
                 record_serial: Option<u64>,
             }
@@ -1987,7 +1987,10 @@ pub async fn refresh_peer_cache_from_seeds(
 /// against every discovered peer's coherence manifest, storing the verdicts in
 /// `coherence_cache` and alarming on divergence. Detection-only — never
 /// reconciles.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The discovery task takes ownership of independently shared caches and routing handles at startup"
+)]
 pub fn spawn_peer_discovery_task(
     peer_urls: PeerUrlList,
     self_id: Option<String>,

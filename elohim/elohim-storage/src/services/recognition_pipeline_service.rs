@@ -374,15 +374,14 @@ pub fn apply_limits_with_config(
                     .sum();
 
                 if above_floor_total > 0.0 {
-                    #[allow(clippy::needless_range_loop)]
-                    for i in 0..len {
+                    for (i, share) in results.iter_mut().enumerate() {
                         if i != idx
-                            && results[i].steward_presence_id != steward_id
-                            && results[i].final_amount > floor_amount
+                            && share.steward_presence_id != steward_id
+                            && share.final_amount > floor_amount
                         {
-                            let deduction = boost
-                                * ((results[i].final_amount - floor_amount) / above_floor_total);
-                            results[i].final_amount -= deduction;
+                            let deduction =
+                                boost * ((share.final_amount - floor_amount) / above_floor_total);
+                            share.final_amount -= deduction;
                         }
                     }
                 }

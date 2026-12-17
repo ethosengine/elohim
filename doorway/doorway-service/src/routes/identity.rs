@@ -674,17 +674,14 @@ mod tests {
         // neither `uhCA…`-shaped nor a `humans` slug, so it resolved `None` and
         // `GET /api/v1/identity/me` answered 401 for a signed-in person.
 
+        type CapturedIdentity = StdArc<tokio::sync::Mutex<(Option<String>, Option<String>)>>;
+
         /// Capture BOTH identity headers: `(X-Agent-Id, X-Agent-Cid)`.
-        #[allow(clippy::type_complexity)]
-        async fn spawn_dual_capturing_mock_storage() -> (
-            SocketAddr,
-            StdArc<tokio::sync::Mutex<(Option<String>, Option<String>)>>,
-            tokio::task::JoinHandle<()>,
-        ) {
+        async fn spawn_dual_capturing_mock_storage(
+        ) -> (SocketAddr, CapturedIdentity, tokio::task::JoinHandle<()>) {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
-            let captured: StdArc<tokio::sync::Mutex<(Option<String>, Option<String>)>> =
-                StdArc::new(tokio::sync::Mutex::new((None, None)));
+            let captured: CapturedIdentity = StdArc::new(tokio::sync::Mutex::new((None, None)));
             let captured_clone = StdArc::clone(&captured);
 
             let handle = tokio::spawn(async move {

@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use iroh::{NodeAddr, NodeId};
+use iroh::{EndpointAddr as NodeAddr, EndpointId as NodeId};
 use tokio::sync::{watch, Mutex};
 use tracing::{debug, info, warn};
 
@@ -207,7 +207,7 @@ impl IrohPullCore {
         let Some(leg) = iroh_fetch_leg() else {
             return Vec::new();
         };
-        let me = leg.endpoint().node_id();
+        let me = leg.endpoint().id();
         leg.book()
             .snapshot(Some(&me))
             .into_iter()
@@ -216,7 +216,7 @@ impl IrohPullCore {
                     .libp2p_peer_id
                     .clone()
                     .or(e.agent_cid.clone())
-                    .unwrap_or_else(|| e.addr.node_id.to_string());
+                    .unwrap_or_else(|| e.addr.id.to_string());
                 (label, e.addr)
             })
             .collect()
@@ -276,7 +276,7 @@ impl IrohPullCore {
         let client = IrohShardClient::new(leg.endpoint());
         let now = Instant::now();
         for (label, addr) in peers {
-            let node_id = addr.node_id;
+            let node_id = addr.id;
             if let Some(until) = self.list_backoff.lock().await.get(&node_id) {
                 if *until > now {
                     continue;
@@ -621,7 +621,7 @@ mod announce_fetch_tests {
     }
 
     fn a_peer() -> NodeId {
-        iroh::SecretKey::generate(&mut rand::rngs::OsRng).public()
+        iroh::SecretKey::generate().public()
     }
 
     /// The in-flight reservation is taken BEFORE the tracker is touched: a

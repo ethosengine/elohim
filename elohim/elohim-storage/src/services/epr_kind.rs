@@ -58,20 +58,6 @@ pub(crate) fn pillar_for_kind(
     kind_canonical_str(kind).to_lowercase()
 }
 
-/// Provisional pillar lookup for an EPR kind.
-///
-/// Retained as a `#[deprecated]` thin wrapper around the kind→lowercase
-/// canonical-name fallback for any callers still in transition. Phase 3.5
-/// removes it entirely.
-#[deprecated(
-    since = "0.3.0",
-    note = "use pillar_for_kind with a ManifestRegistry; falls back to the same behavior when registry is empty"
-)]
-#[allow(dead_code)]
-pub(crate) fn pillar_for_kind_provisional(kind: elohim_epr::EprKind) -> String {
-    kind_canonical_str(kind).to_lowercase()
-}
-
 // ---------------------------------------------------------------------------
 // Reach — EPR distribution scope
 // ---------------------------------------------------------------------------

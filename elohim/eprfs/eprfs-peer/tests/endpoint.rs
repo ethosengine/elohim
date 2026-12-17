@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use eprfs_peer::{bind, relay_from_value, PeerKey};
-use iroh::NodeAddr;
+use iroh::EndpointAddr as NodeAddr;
 
 const ALPN: &[u8] = b"/elohim/eprfs-peer-test/0";
 const WITHIN: Duration = Duration::from_secs(20);
@@ -20,7 +20,7 @@ fn key() -> (tempfile::TempDir, PeerKey) {
 async fn bind_answers_on_the_devices_own_node_id() {
     let (_d, key) = key();
     let endpoint = bind(&key, None, vec![ALPN.to_vec()]).await.expect("bind");
-    assert_eq!(endpoint.node_id(), key.node_id());
+    assert_eq!(endpoint.id(), key.node_id());
     endpoint.close().await;
 }
 
@@ -38,16 +38,16 @@ async fn an_inbound_peer_is_named_by_its_authenticated_node_id() {
         .find(SocketAddr::is_ipv4)
         .expect("an ipv4 socket")
         .port();
-    let addr = NodeAddr::new(server.node_id())
-        .with_direct_addresses([SocketAddr::from((Ipv4Addr::LOCALHOST, port))]);
+    let addr =
+        NodeAddr::new(server.id()).with_ip_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
 
     let accept = tokio::spawn({
         let server = server.clone();
         async move {
             let incoming = server.accept().await.expect("an incoming connection");
             let conn = incoming.await.expect("handshake");
-            let remote = conn.remote_node_id().expect("authenticated");
-            (remote, conn.alpn())
+            let remote = conn.remote_id();
+            (remote, conn.alpn().to_vec())
         }
     });
     let conn = tokio::time::timeout(WITHIN, client.connect(addr, ALPN))
@@ -64,7 +64,7 @@ async fn an_inbound_peer_is_named_by_its_authenticated_node_id() {
         key_a.node_id(),
         "iroh names the dialer by its own key"
     );
-    assert_eq!(alpn.as_deref(), Some(ALPN));
+    assert_eq!(alpn, ALPN);
     drop(conn);
     client.close().await;
     server.close().await;
@@ -90,9 +90,9 @@ fn a_peer_argument_is_a_node_id_at_a_socket_address() {
     let key = eprfs_peer::PeerKey::load_or_generate(dir.path()).expect("key");
     let addr =
         eprfs_peer::peer_from_arg(&format!("{}@127.0.0.1:4919", key.node_id())).expect("parses");
-    assert_eq!(addr.node_id, key.node_id());
+    assert_eq!(addr.id, key.node_id());
     assert_eq!(
-        addr.direct_addresses().copied().collect::<Vec<_>>(),
+        addr.ip_addrs().copied().collect::<Vec<_>>(),
         vec!["127.0.0.1:4919"
             .parse::<std::net::SocketAddr>()
             .expect("addr")]

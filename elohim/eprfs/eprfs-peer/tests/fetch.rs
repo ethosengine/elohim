@@ -31,7 +31,7 @@ use eprfs_peer::{
 use eprfs_storage::{put_tier_blob, MemoryStorage, TierBlobChunk, TierBlobManifest};
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
-use iroh::{Endpoint, NodeAddr};
+use iroh::{Endpoint, EndpointAddr as NodeAddr};
 use serde::Serialize;
 use support::{binding, device, endpoint_row, genesis, loopback, peer_key, verifier, Device};
 use tokio::sync::mpsc;
@@ -1886,11 +1886,10 @@ async fn conformance_copy_leaves_a_queued_expected_fetch_of_retained_output_cold
     let a_port = free_port();
     let a_key = PeerKey::load_or_generate(t._dirs[0].path()).expect("key a");
     let a_daemon = a_side.start(&t, &t.a, a_key, a_port, Vec::new()).await;
-    let a_addr =
-        NodeAddr::new(a_daemon.node_id()).with_direct_addresses([std::net::SocketAddr::from((
-            std::net::Ipv4Addr::LOCALHOST,
-            a_port,
-        ))]);
+    let a_addr = NodeAddr::new(a_daemon.node_id()).with_ip_addr(std::net::SocketAddr::from((
+        std::net::Ipv4Addr::LOCALHOST,
+        a_port,
+    )));
 
     let c_side = Side::new(&t.rows);
     let c_key = PeerKey::load_or_generate(t._dirs[2].path()).expect("key c");

@@ -175,9 +175,6 @@ pub struct DashboardTopologyService {
     cache_stats: Arc<RwLock<CacheStats>>,
     /// Known federation peers, populated by the federation background task.
     peer_cache: PeerCache,
-    /// Route registry — kept for Phase 5 steward lookup; not called yet.
-    #[allow(dead_code)]
-    route_registry: Arc<RouteRegistry>,
 }
 
 impl DashboardTopologyService {
@@ -185,13 +182,12 @@ impl DashboardTopologyService {
     pub fn new(
         cache_stats: Arc<RwLock<CacheStats>>,
         peer_cache: PeerCache,
-        route_registry: Arc<RouteRegistry>,
+        _route_registry: Arc<RouteRegistry>,
     ) -> Self {
         Self {
             doorway_hostname: derive_doorway_hostname(),
             cache_stats,
             peer_cache,
-            route_registry,
         }
     }
 
@@ -201,13 +197,12 @@ impl DashboardTopologyService {
         hostname: impl Into<String>,
         cache_stats: Arc<RwLock<CacheStats>>,
         peer_cache: PeerCache,
-        route_registry: Arc<RouteRegistry>,
+        _route_registry: Arc<RouteRegistry>,
     ) -> Self {
         Self {
             doorway_hostname: hostname.into(),
             cache_stats,
             peer_cache,
-            route_registry,
         }
     }
 

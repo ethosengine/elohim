@@ -315,12 +315,12 @@
     },
     "genesis/orchestrator/rust-style-build-env.sh": {
       "mode": "100644",
-      "sha256": "77e967ffdb90782238b25d6543fa191ce9ea71651dca2558f0f7ea0a41575d4a",
+      "sha256": "efe964b534adf13959f00b39ef255e13637154a452406bd8f428e1919728ee6b",
       "site": "default local Rust style compiler environment"
     },
     "genesis/orchestrator/rust-style.sh": {
       "mode": "100755",
-      "sha256": "12819d1302ffb247b18e75d71b5f8a7fa077cc27e0393c89152d2c99c45ff7ef",
+      "sha256": "d66d5027c79224840976a7c113864c804777a10f0357748516f54214ba81db96",
       "site": "style build environment, pool policy, native checker and lockfile"
     },
     "genesis/orchestrator/rust-style/Cargo.lock": {
@@ -332,6 +332,26 @@
       "mode": "100644",
       "sha256": "aa5913fb389f1596b65f239ea4dd8f3e83668bf2b3be51fe59db10dc953bac91",
       "site": "native Rust style compiler, local program and policy reader"
+    },
+    "genesis/orchestrator/rust-style/checks/Cargo.lock": {
+      "mode": "100644",
+      "sha256": "ea4aebb2e329c1a2ba35988cd8d4aeb7dfea643c6c963d316effa926e859b6e1",
+      "site": "companion Rust style checks for safety documentation and formatter exclusions"
+    },
+    "genesis/orchestrator/rust-style/checks/Cargo.toml": {
+      "mode": "100644",
+      "sha256": "de1a68651b9362e4997a5855b2371754344935f4cb537992a85cd9e60991aeaa",
+      "site": "companion Rust style checks for safety documentation and formatter exclusions"
+    },
+    "genesis/orchestrator/rust-style/checks/src/main.rs": {
+      "mode": "100644",
+      "sha256": "344ac8e8481c17463a6fd6f16c72104cb0de2e5e8701883d11d0e601cdaa5142",
+      "site": "companion Rust style checks for safety documentation and formatter exclusions"
+    },
+    "genesis/orchestrator/rust-style/checks/src/scan.rs": {
+      "mode": "100644",
+      "sha256": "5854c7ad17f7e568aca5f8f294d5b3d84748c70aeddff664c278190cd0119ec0",
+      "site": "companion Rust style checks for safety documentation and formatter exclusions"
     },
     "genesis/orchestrator/rust-style/scan/Cargo.toml": {
       "mode": "100644",

@@ -3,7 +3,7 @@
 //! memory or its head table (T7 review I2).
 
 use eprfs_peer::ConnectionBook;
-use iroh::{NodeId, SecretKey};
+use iroh::{EndpointId as NodeId, SecretKey};
 
 fn node(seed: u32) -> NodeId {
     let mut bytes = [7u8; 32];

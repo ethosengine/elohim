@@ -304,15 +304,20 @@ fn compose_totals(
 /// - `projecting_count` is 0 until M3 (no `source_peer_id` field on content yet)
 /// - `beacon_age_ms` is 0 until M3 (needs Swarm beacon timestamp threading)
 pub async fn build_local_slice(pool: &DbPool) -> serde_json::Value {
-    use crate::services::system_metrics;
-
     let display_name = std::env::var("ELOHIM_DISPLAY_NAME").unwrap_or_default();
     let blob_path = std::env::var("ELOHIM_BLOB_PATH").unwrap_or_else(|_| "/data/blobs".to_string());
 
-    let blob_path_buf = std::path::PathBuf::from(&blob_path);
-    let storage_used_bytes = system_metrics::directory_size(&blob_path_buf).unwrap_or(0);
-    let storage_total_bytes =
-        system_metrics::filesystem_capacity_bytes(&blob_path_buf).unwrap_or(0);
+    local_slice(pool, &display_name, std::path::Path::new(&blob_path)).await
+}
+
+async fn local_slice(
+    pool: &DbPool,
+    display_name: &str,
+    blob_path: &std::path::Path,
+) -> serde_json::Value {
+    use crate::services::system_metrics;
+    let storage_used_bytes = system_metrics::directory_size(blob_path).unwrap_or(0);
+    let storage_total_bytes = system_metrics::filesystem_capacity_bytes(blob_path).unwrap_or(0);
     let memory_used_bytes = system_metrics::process_memory_bytes().unwrap_or(0);
     let memory_total_bytes = system_metrics::total_memory_bytes().unwrap_or(0);
 
@@ -374,11 +379,6 @@ mod tests {
     }
 
     use crate::test_util::test_pool;
-    use std::env;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
     // =========================================================================
     // D8 — storage aggregation triptych (free/used/committed)
     // (spec: 2026-06-12-resilience-dimensions-proof-suite-design.md, D8)
@@ -539,58 +539,43 @@ mod tests {
         assert_eq!(totals.external_committed_bytes, 0);
     }
 
-    // Env-var serialization mutex held across .await is intentional — the
-    // whole test must own the env-var slot from set through assertion.
-    // See feedback_env_var_test_flakiness memory note.
+    async fn slice_with_missing_blob_dir() -> serde_json::Value {
+        let root = tempfile::tempdir().unwrap();
+        local_slice(
+            &test_pool(),
+            "Matthew's Desktop",
+            &root.path().join("missing"),
+        )
+        .await
+    }
+
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
-    async fn build_local_slice_includes_display_name_from_env() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        env::set_var("ELOHIM_DISPLAY_NAME", "Matthew's Desktop");
-        env::remove_var("ELOHIM_BLOB_PATH");
-        let pool = test_pool();
-        let slice = build_local_slice(&pool).await;
+    async fn build_local_slice_includes_display_name() {
+        let slice = slice_with_missing_blob_dir().await;
         assert_eq!(
             slice.get("display_name").and_then(|v| v.as_str()),
             Some("Matthew's Desktop")
         );
-        env::remove_var("ELOHIM_DISPLAY_NAME");
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn build_local_slice_returns_zero_storage_when_path_missing() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        env::set_var("ELOHIM_BLOB_PATH", "/this/path/does/not/exist");
-        env::set_var("ELOHIM_DISPLAY_NAME", "test");
-        let pool = test_pool();
-        let slice = build_local_slice(&pool).await;
+        let slice = slice_with_missing_blob_dir().await;
         assert_eq!(
             slice.get("storage_used_bytes").and_then(|v| v.as_u64()),
             Some(0)
         );
-        env::remove_var("ELOHIM_BLOB_PATH");
-        env::remove_var("ELOHIM_DISPLAY_NAME");
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn build_local_slice_returns_hosting_count_zero_for_empty_inventory() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        env::set_var("ELOHIM_DISPLAY_NAME", "test");
-        let pool = test_pool();
-        let slice = build_local_slice(&pool).await;
+        let slice = slice_with_missing_blob_dir().await;
         assert_eq!(slice.get("hosting_count").and_then(|v| v.as_u64()), Some(0));
-        env::remove_var("ELOHIM_DISPLAY_NAME");
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn build_local_slice_includes_all_required_fields() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        env::set_var("ELOHIM_DISPLAY_NAME", "test");
-        let pool = test_pool();
-        let slice = build_local_slice(&pool).await;
+        let slice = slice_with_missing_blob_dir().await;
         for field in &[
             "display_name",
             "storage_used_bytes",
@@ -603,6 +588,5 @@ mod tests {
         ] {
             assert!(slice.get(*field).is_some(), "missing field: {}", field);
         }
-        env::remove_var("ELOHIM_DISPLAY_NAME");
     }
 }

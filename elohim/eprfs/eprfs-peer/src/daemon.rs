@@ -36,10 +36,10 @@ use eprfs_core::{EprfsStorage, TreeLimits};
 use futures_lite::StreamExt;
 use iroh::endpoint::{Connection, VarInt};
 use iroh::protocol::Router;
-use iroh::{Endpoint, NodeAddr, NodeId};
-use iroh_gossip::api::{Event, GossipReceiver, GossipSender};
-use iroh_gossip::net::Gossip;
-use iroh_gossip::proto::TopicId;
+use iroh::{Endpoint, EndpointAddr as NodeAddr, EndpointId as NodeId};
+use iroh_gossip::Gossip;
+use iroh_gossip::TopicId;
+use iroh_gossip::{Event, GossipReceiver, GossipSender};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use url::Url;
@@ -665,18 +665,19 @@ impl PeerDaemon {
 
         let mut peers = HashMap::new();
         for addr in &config.peers {
-            peers.insert(addr.node_id, addr.clone());
+            peers.insert(addr.id, addr.clone());
         }
-        let me = endpoint.node_id();
+        let me = endpoint.id();
         let bootstrap = others(&admission, me);
         // Before the topic is joined: the first head is found through these addresses.
-        seed_endpoint(
-            &endpoint,
-            config.relay.as_ref(),
-            &bootstrap,
-            &peers,
-            &*config.log,
-        );
+        let lookup = iroh::address_lookup::MemoryLookup::new();
+        endpoint
+            .address_lookup()
+            .map_err(|e| PeerError::Gossip {
+                reason: e.to_string(),
+            })?
+            .add(lookup.clone());
+        seed_endpoint(&lookup, config.relay.as_ref(), &bootstrap, &peers);
         let topic = topic_for(&config.chain_root);
         let (sender, receiver) = subscribe(&gossip, topic, bootstrap.clone()).await?;
         let (folds_tx, folds_rx) = mpsc::unbounded_channel();
@@ -729,6 +730,7 @@ impl PeerDaemon {
             topic,
             sender: Some(sender),
             peers,
+            lookup,
             joined: bootstrap,
             rejoins: HashMap::new(),
             last_heard: HashMap::new(),
@@ -785,7 +787,7 @@ impl PeerDaemon {
 
     /// This daemon's node id.
     pub fn node_id(&self) -> NodeId {
-        self.router.endpoint().node_id()
+        self.router.endpoint().id()
     }
 
     /// The sockets the endpoint is bound to.
@@ -947,11 +949,10 @@ fn others(admission: &SharedAdmission, me: NodeId) -> Vec<NodeId> {
 /// dial to a bare roster node id finds the peer through our own relay with no `--peer`. With no
 /// relay a node known only by its id stays unaddressed, as before.
 fn seed_endpoint(
-    endpoint: &Endpoint,
+    lookup: &iroh::address_lookup::MemoryLookup,
     relay: Option<&Url>,
     admitted: &[NodeId],
     peers: &HashMap<NodeId, NodeAddr>,
-    log: &(dyn Fn(&str) + Send + Sync),
 ) {
     let mut addrs: HashMap<NodeId, NodeAddr> = peers.clone();
     if let Some(relay) = relay {
@@ -959,14 +960,14 @@ fn seed_endpoint(
             addrs.entry(*node).or_insert_with(|| NodeAddr::new(*node));
         }
         for addr in addrs.values_mut() {
-            addr.relay_url = Some(relay.clone().into());
+            addr.addrs
+                .retain(|a| !matches!(a, iroh::TransportAddr::Relay(_)));
+            addr.addrs
+                .insert(iroh::TransportAddr::Relay(relay.clone().into()));
         }
     }
     for addr in addrs.into_values() {
-        let node = addr.node_id;
-        if let Err(e) = endpoint.add_node_addr(addr) {
-            log(&format!("peer {node}: address not added: {e}"));
-        }
+        lookup.set_endpoint_info(addr);
     }
 }
 
@@ -1119,6 +1120,7 @@ struct Run {
     flow: SidecarFlowStore,
     store: Arc<ChannelStore>,
     endpoint: Endpoint,
+    lookup: iroh::address_lookup::MemoryLookup,
     gossip: Gossip,
     topic: TopicId,
     sender: Option<GossipSender>,
@@ -1302,6 +1304,7 @@ impl Run {
                             self.note_gossip_event((self.now)());
                         }
                     }
+                    Some(Ok(_)) => {}
                     Some(Err(e)) => {
                         if !stream_failure_logged {
                             self.log(&format!("the steward topic's gossip failed: {e}"));
@@ -1434,7 +1437,7 @@ impl Run {
     }
 
     async fn resubscribe(&mut self) -> Result<GossipReceiver, PeerError> {
-        let bootstrap = others(&self.admission, self.endpoint.node_id());
+        let bootstrap = others(&self.admission, self.endpoint.id());
         let (sender, receiver) = subscribe(&self.gossip, self.topic, bootstrap.clone()).await?;
         self.sender = Some(sender);
         for node in &bootstrap {
@@ -1783,7 +1786,7 @@ impl Run {
                     admission
                         .nodes()
                         .into_iter()
-                        .filter(|node| *node != self.endpoint.node_id())
+                        .filter(|node| *node != self.endpoint.id())
                         .filter(|node| {
                             admission.admits(node).is_some_and(|device| {
                                 self.last_heard.get(device).is_none_or(|heard| {
@@ -1990,7 +1993,7 @@ impl Run {
         if read {
             self.forget_unadmitted_heads();
         }
-        let me = self.endpoint.node_id();
+        let me = self.endpoint.id();
         let admitted = others(&self.admission, me);
         self.joined.retain(|node| admitted.contains(node));
         self.rejoins.retain(|node, _| admitted.contains(node));
@@ -2022,11 +2025,10 @@ impl Run {
         }
         self.recovery_observed_since_save = true;
         seed_endpoint(
-            &self.endpoint,
+            &self.lookup,
             self.config.relay.as_ref(),
             &admitted,
             &self.peers,
-            &*self.config.log,
         );
         let fresh: Vec<NodeId> = admitted
             .into_iter()

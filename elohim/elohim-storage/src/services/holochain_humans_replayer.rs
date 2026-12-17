@@ -73,8 +73,8 @@ struct MembershipWire {
     /// the emitted household_id is the cid we QUERIED on, matching the controller
     /// (which stamps the collective_cid it dispatched on), so a drifted entry
     /// field can never skew the stamp. See `extract_household_pairs`.
-    #[allow(dead_code)]
-    collective_cid: String,
+    #[serde(rename = "collective_cid")]
+    _collective_cid: String,
     /// Set when the membership was cleanly withdrawn; such members no longer
     /// belong to the household and must not be stamped.
     #[serde(default)]

@@ -10,7 +10,7 @@
 //!
 //! See `genesis/docs/superpowers/plans/2026-05-07-iroh-parallel-stack.md`.
 //!
-//! Pinned to `iroh = "=0.92"` + `iroh-blobs = "=0.94"`. Custom-ALPN handlers in
+//! Pinned to `iroh = "=1.7.0"` + `iroh-blobs = "=0.105.0"`. Custom-ALPN handlers in
 //! later phases will reuse the existing wire types from [`crate::p2p`]
 //! (`BlobFetchRequest`, `SyncRequest`, etc.) — already `pub`, no relocation
 //! required. Cutover removes one transport, never two divergent message

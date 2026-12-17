@@ -27,9 +27,6 @@ pub type WsSink =
 struct ConnectionEntry {
     /// WebSocket write half for sending messages
     write: WsSink,
-    /// Client IP address (for rate limiting)
-    #[allow(dead_code)]
-    ip: Arc<Ipv6Addr>,
 }
 
 /// Signal connection store
@@ -92,8 +89,8 @@ impl SignalStore {
     /// Insert a new connection
     ///
     /// If a connection with the same pubkey exists, it will be replaced.
-    pub fn insert(&self, pk: PubKey, write: WsSink, ip: Arc<Ipv6Addr>) {
-        let entry = ConnectionEntry { write, ip };
+    pub fn insert(&self, pk: PubKey, write: WsSink, _ip: Arc<Ipv6Addr>) {
+        let entry = ConnectionEntry { write };
 
         // Check if we're replacing an existing connection
         let was_present = self.connections.insert(pk.clone(), entry).is_some();
@@ -137,8 +134,6 @@ impl SignalStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
-    use std::net::Ipv6Addr;
 
     fn make_pk(byte: u8) -> PubKey {
         PubKey(Arc::new([byte; 32]))

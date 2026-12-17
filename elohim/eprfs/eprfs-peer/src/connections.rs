@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use iroh::endpoint::{Connection, VarInt};
-use iroh::NodeId;
+use iroh::EndpointId as NodeId;
 
 use crate::admission::{node_id_hex, Admission};
 

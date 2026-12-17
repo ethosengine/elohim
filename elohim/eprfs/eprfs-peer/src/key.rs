@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use iroh::{NodeId, SecretKey};
+use iroh::{EndpointId as NodeId, SecretKey};
 
 use crate::error::PeerError;
 
@@ -120,7 +120,7 @@ fn generate(dir: &Path, path: &Path) -> Result<PeerKey, PeerError> {
         .mode(0o700)
         .create(dir)
         .map_err(key_io(dir))?;
-    let secret = SecretKey::generate(rand::rngs::OsRng);
+    let secret = SecretKey::generate();
     let tmp = temp_sibling(path);
     write_private(&tmp, &secret.to_bytes()).map_err(key_io(&tmp))?;
     let published = fs::hard_link(&tmp, path);

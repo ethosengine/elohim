@@ -29,7 +29,7 @@ enum ViewerKind {
     },
     #[cfg(feature = "p2p-iroh")]
     Iroh {
-        node: iroh::NodeId,
+        node: iroh::EndpointId,
     },
     Local,
 }
@@ -70,7 +70,7 @@ impl Viewer {
 
     /// Mint a viewer from an authenticated iroh connection.
     #[cfg(feature = "p2p-iroh")]
-    pub fn from_iroh(node: iroh::NodeId) -> Self {
+    pub fn from_iroh(node: iroh::EndpointId) -> Self {
         Self {
             kind: ViewerKind::Iroh { node },
         }

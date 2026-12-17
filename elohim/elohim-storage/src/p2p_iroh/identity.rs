@@ -13,7 +13,7 @@ use iroh::SecretKey;
 /// Load a secret key from `path`, or generate a fresh one and persist it
 /// if the file does not exist. Existing files of the wrong length are
 /// rejected — a corrupt key file should fail loud, not silently regenerate
-/// (regeneration would change the node's [`iroh::NodeId`] and break peer
+/// (regeneration would change the node's [`iroh::EndpointId`] and break peer
 /// expectations).
 pub fn load_or_generate(path: &Path) -> io::Result<SecretKey> {
     match fs::read(path) {
@@ -31,7 +31,7 @@ pub fn load_or_generate(path: &Path) -> io::Result<SecretKey> {
             Ok(SecretKey::from_bytes(&arr))
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let key = SecretKey::generate(&mut rand::rngs::OsRng);
+            let key = SecretKey::generate();
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
             }

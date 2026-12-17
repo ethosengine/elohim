@@ -1,9 +1,4 @@
-//! App Interface Authentication
-//!
-//! Handles the Holochain 0.3+ app interface authentication flow:
-//! 1. Request an AppAuthenticationToken from admin interface
-//! 2. Connect to app interface
-//! 3. Send AppAuthenticationRequest with the token
+//! Request a Holochain app authentication token over the admin interface.
 
 use futures_util::{SinkExt, StreamExt};
 use rmpv::Value;
@@ -156,22 +151,6 @@ fn build_request_envelope(id: u64, inner_data: &[u8]) -> Vec<u8> {
     buf
 }
 
-/// Build AppAuthenticationRequest message
-#[allow(dead_code)]
-fn build_app_auth_request(token: &[u8]) -> Vec<u8> {
-    // AppAuthenticationRequest: { token: <bytes> }
-    // Wrapped in envelope for consistency
-    let inner = Value::Map(vec![(
-        Value::String("token".into()),
-        Value::Binary(token.to_vec()),
-    )]);
-
-    let mut inner_buf = Vec::new();
-    rmpv::encode::write_value(&mut inner_buf, &inner).expect("Failed to encode auth request");
-
-    build_request_envelope(0, &inner_buf)
-}
-
 /// Parse the token response from admin interface
 fn parse_token_response(data: &[u8]) -> Result<AppAuthToken, String> {
     let mut cursor = Cursor::new(data);
@@ -246,36 +225,6 @@ fn extract_token_from_map(value: &Value) -> Option<AppAuthToken> {
         }
     }
     None
-}
-
-/// Parse the authentication response
-#[allow(dead_code)]
-fn parse_auth_response(data: &[u8]) -> Result<(), String> {
-    let mut cursor = Cursor::new(data);
-    let value = rmpv::decode::read_value(&mut cursor)
-        .map_err(|e| format!("Failed to decode auth response: {e}"))?;
-
-    // Check for error
-    if let Value::Map(ref map) = value {
-        if let Some(response_type) = get_string_field(map, "type") {
-            if response_type == "error" {
-                if let Some(Value::Map(ref err_data)) = get_field(map, "data") {
-                    if let Some(msg) = get_string_field(err_data, "message") {
-                        return Err(format!("Auth error: {msg}"));
-                    }
-                }
-                return Err("Authentication failed".to_string());
-            }
-
-            // Any non-error response means success
-            // (Holochain sends app_authenticated or similar)
-            return Ok(());
-        }
-    }
-
-    // Empty or unexpected response might still be OK
-    debug!("Auth response: {:?}", value);
-    Ok(())
 }
 
 /// Get a string field from a MessagePack map

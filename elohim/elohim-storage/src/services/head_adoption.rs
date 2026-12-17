@@ -1933,7 +1933,10 @@ impl PreflightVerdict {
 /// standalone change rather than a rider on the pricing landing. The same
 /// allow appears at ten comparable orchestration boundaries in this crate
 /// (`reconcile::custody`, `services::replicates_dwelling_service`, ...).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the existing adoption API with separate local and election resolution policies"
+)]
 pub async fn try_adopt_canonical_head(
     hc: &Arc<HcClient>,
     pool: &DbPool,
@@ -1963,7 +1966,10 @@ pub async fn try_adopt_canonical_head(
 /// The two re-anchor sweeps call this form: they publish how many dead rows are
 /// settled by a declaration (`deadSettledByDeclaration`) and must not count a
 /// hold that rests on an unanswered probe as settled.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The diagnostic variant mirrors the public adoption inputs and reports which check refused"
+)]
 pub async fn try_adopt_canonical_head_explained(
     hc: &Arc<HcClient>,
     pool: &DbPool,
@@ -2350,7 +2356,10 @@ pub fn unbacked_release_decision(fresh_peer_head: bool) -> HeadDecision {
 /// ghost sweep would kill the row again (the household's 19:34 → 19:35 loop,
 /// 2026-10-07). A peer advertising a DIFFERENT head is adopted through the
 /// ordinary verified arm, so a carried record that IS backed still wins.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Release checks the observed declaration and election against the caller’s priced adoption policy"
+)]
 async fn release_unbacked_declaration(
     hc: &Arc<HcClient>,
     pool: &DbPool,
@@ -3038,7 +3047,10 @@ async fn try_carried_election_supply(
 // Eight arguments, one over clippy's line: the byte presence joined the seven
 // it already took, and each is a distinct authority the arm consults — the same
 // reasoning `stamp_declared_head_mode` records for its own allow.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The election step needs the peer hint and byte evidence separately from the local resolution policy"
+)]
 async fn try_obey_visible_election(
     hc: &Arc<HcClient>,
     pool: &DbPool,
@@ -3439,13 +3451,13 @@ fn release_candidacy(id: &str, target: &str) {
 /// ARM 1 releases on failure and then falls through into ARM 2, which takes its
 /// OWN `(id, own_head)` claim in the set above. One shared ledger would let
 /// ARM 1's release hand back a self-head claim it never took.
-#[allow(clippy::type_complexity)]
-static PEER_HEAD_MINTS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, std::time::Instant>>> =
-    std::sync::OnceLock::new();
+static PEER_HEAD_MINTS: std::sync::OnceLock<PeerMintLedger> = std::sync::OnceLock::new();
+
+type PeerMintLedger = std::sync::Mutex<HashMap<String, std::time::Instant>>;
 
 /// The one accessor both halves share, so the `OnceLock` is initialised in
 /// exactly one place.
-fn peer_head_mints() -> &'static std::sync::Mutex<HashMap<String, std::time::Instant>> {
+fn peer_head_mints() -> &'static PeerMintLedger {
     PEER_HEAD_MINTS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
@@ -4239,7 +4251,6 @@ async fn try_adopt_before_author(
 
 /// Shared success path for both contest shapes: count the mint and say, in one
 /// human sentence, which candidate was nominated and why.
-#[allow(clippy::too_many_arguments)]
 fn contested(
     shape: ContestShape,
     id: &str,

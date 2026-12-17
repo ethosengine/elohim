@@ -30,7 +30,7 @@
 //!
 //! ## Notes on payload sizing
 //!
-//! iroh-gossip 0.92 enforces a hard 4096-byte cap on the postcard-encoded
+//! iroh-gossip enforces a hard 4096-byte cap on the postcard-encoded
 //! wire message via `Config::max_message_size`. Oversized broadcasts are
 //! dropped silently (queued by the sender API, then rejected by the inner
 //! send loop with `TooLarge`); the test surface is a stuck receiver. We
@@ -175,8 +175,11 @@ mod iroh_bench {
         fixture
             .fetcher
             .endpoint()
-            .add_node_addr(fixture.provider_addr.clone())
-            .expect("add_node_addr");
+            .address_lookup()
+            .expect("open endpoint")
+            .add(iroh::address_lookup::MemoryLookup::from_endpoint_info([
+                fixture.provider_addr.clone(),
+            ]));
 
         // Subscribe both peers. Provider subscribes first (no peer to wait
         // for); fetcher uses `subscribe_and_join` to wait for at least one
@@ -467,9 +470,9 @@ mod libp2p_bench {
 // Comparison test.
 // ---------------------------------------------------------------------------
 
-// NOTE: iroh-gossip 0.92 enforces a hard cap on the wire-encoded message size
-// via [`iroh_gossip::proto::Config::max_message_size`], with default
-// `DEFAULT_MAX_MESSAGE_SIZE = 4096` bytes (see iroh-gossip 0.92's
+// NOTE: iroh-gossip enforces a hard cap on the wire-encoded message size
+// via [`iroh_gossip::Builder::max_message_size`], with default
+// `DEFAULT_MAX_MESSAGE_SIZE = 4096` bytes (see iroh-gossip's
 // `src/proto/topic.rs`). The check fires inside the connection's send loop
 // (`net/util.rs::write_frame` — `if len >= max_message_size { TooLarge }`) on
 // the *postcard-encoded ProtoMessage envelope*, which is content + control
@@ -500,7 +503,7 @@ mod libp2p_bench {
 #[ignore]
 async fn compare_gossip_perf() {
     // Workload classes — number of added hashes per delta. Capped at 32 so
-    // the postcard-encoded ProtoMessage stays under iroh-gossip 0.92's
+    // the postcard-encoded ProtoMessage stays under iroh-gossip's
     // default `max_message_size = 4096`. See the NOTE above this fn.
     let adds_classes: &[usize] = &[1, 16, 32];
     let warmup = 5;

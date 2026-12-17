@@ -8,7 +8,10 @@
 use std::io;
 
 use iroh::{
-    discovery::pkarr::{PkarrPublisher, PkarrResolver},
+    address_lookup::{
+        pkarr::{PkarrPublisher, PkarrResolver},
+        AddrFilter,
+    },
     Endpoint, RelayMap, RelayMode, RelayUrl,
 };
 
@@ -50,15 +53,11 @@ pub enum BuildEndpointError {
 ///    the sovereign default: no relay is not a silent n0 dependency.
 ///
 /// Cutover gate #10: each entry in `config.discovery_resolvers` is registered
-/// as a `(PkarrPublisher, PkarrResolver)` pair via `add_discovery`. iroh wraps
-/// them in `ConcurrentDiscovery` for parallel querying. n0's hosted resolver
+/// as a `(PkarrPublisher, PkarrResolver)` pair via `address_lookup`. iroh wraps
+/// them in `AddressLookupServices` for parallel querying. n0's hosted resolver
 /// is no longer hardcoded — it is one entry among many that operators choose.
 /// An empty list means "no discovery" (peer addresses must be exchanged
-/// out-of-band via `Endpoint::add_node_addr` — this is what tests do).
-#[allow(
-    clippy::result_large_err,
-    reason = "iroh BindError is large and only returned during endpoint startup, so boxing it would add indirection on a cold path"
-)]
+/// out-of-band via `MemoryLookup` — this is what tests do).
 pub async fn build_endpoint(config: &IrohConfig) -> Result<Endpoint, BuildEndpointError> {
     let secret = identity::load_or_generate(&config.secret_key_path)?;
 
@@ -76,13 +75,23 @@ pub async fn build_endpoint(config: &IrohConfig) -> Result<Endpoint, BuildEndpoi
         None => RelayMode::Disabled,
     };
 
-    let mut builder = Endpoint::builder()
+    let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
         .secret_key(secret)
         .relay_mode(relay_mode);
 
     for resolver in &config.discovery_resolvers {
-        builder = builder.add_discovery(PkarrPublisher::builder(resolver.url.clone()));
-        builder = builder.add_discovery(PkarrResolver::builder(resolver.url.clone()));
+        // Preserve the previous publication policy. A relay hides direct IPs,
+        // but direct-only peers need a dialable address in the signed record.
+        let filter = AddrFilter::new(|addrs| {
+            if addrs.iter().any(iroh::TransportAddr::is_relay) {
+                std::borrow::Cow::Owned(addrs.iter().filter(|a| a.is_relay()).cloned().collect())
+            } else {
+                std::borrow::Cow::Borrowed(addrs)
+            }
+        });
+        builder = builder
+            .address_lookup(PkarrPublisher::builder(resolver.url.clone()).addr_filter(filter));
+        builder = builder.address_lookup(PkarrResolver::builder(resolver.url.clone()));
         tracing::info!(
             url = %resolver.url, kind = ?resolver.kind,
             "iroh: registered pkarr discovery resolver"
@@ -116,7 +125,7 @@ mod tests {
 
         let ep = build_endpoint(&cfg).await.expect("endpoint binds");
         // sanity: NodeId derives from secret key
-        let _id = ep.node_id();
+        let _id = ep.id();
         ep.close().await;
     }
 
@@ -135,11 +144,11 @@ mod tests {
         };
 
         let ep1 = build_endpoint(&cfg).await.unwrap();
-        let id1 = ep1.node_id();
+        let id1 = ep1.id();
         ep1.close().await;
 
         let ep2 = build_endpoint(&cfg).await.unwrap();
-        let id2 = ep2.node_id();
+        let id2 = ep2.id();
         ep2.close().await;
 
         assert_eq!(id1, id2, "persisted secret key should yield stable NodeId");

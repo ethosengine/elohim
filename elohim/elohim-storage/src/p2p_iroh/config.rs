@@ -88,11 +88,11 @@ pub struct IrohConfig {
 
     /// Pkarr discovery resolvers iroh queries (and publishes to). Empty
     /// list means "no discovery" — peer addresses must be exchanged
-    /// out-of-band via `Endpoint::add_node_addr` (this is what tests do).
+    /// out-of-band via `MemoryLookup` (this is what tests do).
     ///
     /// When non-empty, each entry becomes a (PkarrPublisher + PkarrResolver)
-    /// pair registered on the Endpoint via `add_discovery`, wrapped by
-    /// iroh's `ConcurrentDiscovery` for parallel querying.
+    /// pair registered on the Endpoint via `address_lookup`, wrapped by
+    /// iroh's `AddressLookupServices` for parallel querying.
     ///
     /// **Defaults to empty.** n0's resolver is never wired in by default;
     /// operators opt in explicitly (see `use_n0_discovery`) or configure
@@ -149,7 +149,11 @@ impl IrohConfig {
     ///   `discovery_resolvers` is otherwise empty, matching the historical
     ///   back-compat meaning of this flag).
     pub fn apply_env(&mut self) {
-        if let Ok(v) = std::env::var("ELOHIM_IROH_RELAY_URL") {
+        self.apply_settings(|key| std::env::var(key).ok());
+    }
+
+    fn apply_settings(&mut self, read: impl Fn(&str) -> Option<String>) {
+        if let Some(v) = read("ELOHIM_IROH_RELAY_URL") {
             if v.trim().is_empty() {
                 tracing::warn!("ignoring empty ELOHIM_IROH_RELAY_URL");
             } else {
@@ -157,14 +161,14 @@ impl IrohConfig {
             }
         }
 
-        if let Ok(v) = std::env::var("ELOHIM_IROH_USE_N0_RELAYS") {
+        if let Some(v) = read("ELOHIM_IROH_USE_N0_RELAYS") {
             match v.trim().to_ascii_lowercase().parse::<bool>() {
                 Ok(b) => self.use_n0_relays = b,
                 Err(_) => tracing::warn!(value = %v, "ignoring invalid ELOHIM_IROH_USE_N0_RELAYS"),
             }
         }
 
-        if let Ok(v) = std::env::var("ELOHIM_IROH_USE_N0_DISCOVERY") {
+        if let Some(v) = read("ELOHIM_IROH_USE_N0_DISCOVERY") {
             match v.trim().to_ascii_lowercase().parse::<bool>() {
                 Ok(b) => {
                     self.use_n0_discovery = b;
@@ -216,14 +220,9 @@ mod tests {
     fn apply_env_sets_relay_url() {
         let dir = Path::new("/x");
         let mut cfg = IrohConfig::from_storage_dir(dir);
-        // SAFETY: test-only env mutation; scoped to this test's env vars.
-        unsafe {
-            std::env::set_var("ELOHIM_IROH_RELAY_URL", "https://relay.elohim.host");
-        }
-        cfg.apply_env();
-        unsafe {
-            std::env::remove_var("ELOHIM_IROH_RELAY_URL");
-        }
+        cfg.apply_settings(|key| {
+            (key == "ELOHIM_IROH_RELAY_URL").then(|| "https://relay.elohim.host".to_owned())
+        });
         assert_eq!(cfg.relay_url.as_deref(), Some("https://relay.elohim.host"));
     }
 
@@ -231,14 +230,7 @@ mod tests {
     fn apply_env_opt_in_n0_relays() {
         let dir = Path::new("/x");
         let mut cfg = IrohConfig::from_storage_dir(dir);
-        // SAFETY: test-only env mutation; scoped to this test's env vars.
-        unsafe {
-            std::env::set_var("ELOHIM_IROH_USE_N0_RELAYS", "true");
-        }
-        cfg.apply_env();
-        unsafe {
-            std::env::remove_var("ELOHIM_IROH_USE_N0_RELAYS");
-        }
+        cfg.apply_settings(|key| (key == "ELOHIM_IROH_USE_N0_RELAYS").then(|| "true".to_owned()));
         assert!(cfg.use_n0_relays);
     }
 
@@ -246,14 +238,9 @@ mod tests {
     fn apply_env_opt_in_n0_discovery_repopulates_default_resolver() {
         let dir = Path::new("/x");
         let mut cfg = IrohConfig::from_storage_dir(dir);
-        // SAFETY: test-only env mutation; scoped to this test's env vars.
-        unsafe {
-            std::env::set_var("ELOHIM_IROH_USE_N0_DISCOVERY", "true");
-        }
-        cfg.apply_env();
-        unsafe {
-            std::env::remove_var("ELOHIM_IROH_USE_N0_DISCOVERY");
-        }
+        cfg.apply_settings(|key| {
+            (key == "ELOHIM_IROH_USE_N0_DISCOVERY").then(|| "true".to_owned())
+        });
         assert!(cfg.use_n0_discovery);
         assert_eq!(cfg.discovery_resolvers.len(), 1);
     }
@@ -262,14 +249,9 @@ mod tests {
     fn apply_env_ignores_invalid_bool_and_warns() {
         let dir = Path::new("/x");
         let mut cfg = IrohConfig::from_storage_dir(dir);
-        // SAFETY: test-only env mutation; scoped to this test's env vars.
-        unsafe {
-            std::env::set_var("ELOHIM_IROH_USE_N0_RELAYS", "not-a-bool");
-        }
-        cfg.apply_env();
-        unsafe {
-            std::env::remove_var("ELOHIM_IROH_USE_N0_RELAYS");
-        }
+        cfg.apply_settings(|key| {
+            (key == "ELOHIM_IROH_USE_N0_RELAYS").then(|| "not-a-bool".to_owned())
+        });
         // Invalid value ignored — sovereign default untouched.
         assert!(!cfg.use_n0_relays);
     }

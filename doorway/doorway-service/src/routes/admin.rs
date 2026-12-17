@@ -22,7 +22,7 @@ use serde::Serialize;
 use std::sync::Arc;
 
 use crate::db::schemas::{UserDoc, USER_COLLECTION};
-use crate::orchestrator::{NodeHealthStatus, SocialMetrics};
+use crate::orchestrator::{NodeHealthStatus, NodeStatus};
 use crate::server::AppState;
 use crate::services::RouteSource;
 
@@ -316,59 +316,7 @@ pub async fn handle_nodes(state: Arc<AppState>) -> Response<Full<Bytes>> {
             NodeHealthStatus::Registering => by_status.registering += 1,
         }
 
-        // Extract inventory metrics
-        let (cpu_cores, memory_gb, storage_tb, bandwidth_mbps, region) = match &node.inventory {
-            Some(inv) => (
-                Some(inv.capacity.cpu_cores),
-                Some(inv.capacity.memory_gb),
-                Some(inv.capacity.storage_tb),
-                Some(inv.capacity.bandwidth_mbps),
-                Some(inv.region.clone()),
-            ),
-            None => (None, None, None, None, None),
-        };
-
-        // Extract social metrics
-        let (
-            steward_tier,
-            max_reach_level,
-            active_reach_levels,
-            trust_score,
-            humans_served,
-            content_custodied,
-            successful_deliveries,
-            failed_deliveries,
-            delivery_success_rate,
-            impact_score,
-        ) = extract_social_metrics(&node.social_metrics);
-
-        nodes.push(NodeDetails {
-            node_id: node.node_id.clone(),
-            status: status_to_string(&node.status),
-            nats_provisioned: node.nats_provisioned,
-            last_heartbeat_secs_ago: node.last_heartbeat.map(|t| t.elapsed().as_secs()),
-            cpu_cores,
-            memory_gb,
-            storage_tb,
-            bandwidth_mbps,
-            cpu_usage_percent: None,    // Would come from heartbeat message
-            memory_usage_percent: None, // Would come from heartbeat message
-            storage_usage_tb: None,     // Would come from heartbeat message
-            active_connections: None,   // Would come from heartbeat message
-            custodied_content_gb: None, // Would come from heartbeat message
-            steward_tier,
-            max_reach_level,
-            active_reach_levels,
-            trust_score,
-            humans_served,
-            content_custodied,
-            successful_deliveries,
-            failed_deliveries,
-            delivery_success_rate,
-            impact_score,
-            combined_score: node.combined_score,
-            region,
-        });
+        nodes.push(node_details(&node));
     }
 
     // Sort by combined score descending
@@ -403,59 +351,7 @@ pub async fn handle_node_by_id(state: Arc<AppState>, node_id: &str) -> Response<
         );
     };
 
-    let (cpu_cores, memory_gb, storage_tb, bandwidth_mbps, region) = match &node.inventory {
-        Some(inv) => (
-            Some(inv.capacity.cpu_cores),
-            Some(inv.capacity.memory_gb),
-            Some(inv.capacity.storage_tb),
-            Some(inv.capacity.bandwidth_mbps),
-            Some(inv.region.clone()),
-        ),
-        None => (None, None, None, None, None),
-    };
-
-    let (
-        steward_tier,
-        max_reach_level,
-        active_reach_levels,
-        trust_score,
-        humans_served,
-        content_custodied,
-        successful_deliveries,
-        failed_deliveries,
-        delivery_success_rate,
-        impact_score,
-    ) = extract_social_metrics(&node.social_metrics);
-
-    let details = NodeDetails {
-        node_id: node.node_id.clone(),
-        status: status_to_string(&node.status),
-        nats_provisioned: node.nats_provisioned,
-        last_heartbeat_secs_ago: node.last_heartbeat.map(|t| t.elapsed().as_secs()),
-        cpu_cores,
-        memory_gb,
-        storage_tb,
-        bandwidth_mbps,
-        cpu_usage_percent: None,
-        memory_usage_percent: None,
-        storage_usage_tb: None,
-        active_connections: None,
-        custodied_content_gb: None,
-        steward_tier,
-        max_reach_level,
-        active_reach_levels,
-        trust_score,
-        humans_served,
-        content_custodied,
-        successful_deliveries,
-        failed_deliveries,
-        delivery_success_rate,
-        impact_score,
-        combined_score: node.combined_score,
-        region,
-    };
-
-    json_response(StatusCode::OK, details)
+    json_response(StatusCode::OK, node_details(&node))
 }
 
 /// Handle GET /admin/cluster
@@ -657,6 +553,38 @@ pub async fn handle_custodians(state: Arc<AppState>) -> Response<Full<Bytes>> {
 // Helpers
 // ============================================================================
 
+fn node_details(node: &NodeStatus) -> NodeDetails {
+    let inventory = node.inventory.as_ref();
+    let social = node.social_metrics.as_ref();
+    NodeDetails {
+        node_id: node.node_id.clone(),
+        status: status_to_string(&node.status),
+        nats_provisioned: node.nats_provisioned,
+        last_heartbeat_secs_ago: node.last_heartbeat.map(|t| t.elapsed().as_secs()),
+        cpu_cores: inventory.map(|i| i.capacity.cpu_cores),
+        memory_gb: inventory.map(|i| i.capacity.memory_gb),
+        storage_tb: inventory.map(|i| i.capacity.storage_tb),
+        bandwidth_mbps: inventory.map(|i| i.capacity.bandwidth_mbps),
+        cpu_usage_percent: None,
+        memory_usage_percent: None,
+        storage_usage_tb: None,
+        active_connections: None,
+        custodied_content_gb: None,
+        steward_tier: social.map(|m| m.steward_tier.clone()),
+        max_reach_level: social.map(|m| m.max_reach_level),
+        active_reach_levels: social.map(|m| m.active_reach_levels.clone()),
+        trust_score: social.map(|m| m.trust_score),
+        humans_served: social.map(|m| m.humans_served),
+        content_custodied: social.map(|m| m.content_custodied),
+        successful_deliveries: social.map(|m| m.successful_deliveries),
+        failed_deliveries: social.map(|m| m.failed_deliveries),
+        delivery_success_rate: social.map(|m| m.delivery_success_rate()),
+        impact_score: social.map(|m| m.impact_score()),
+        combined_score: node.combined_score,
+        region: inventory.map(|i| i.region.clone()),
+    }
+}
+
 fn status_to_string(status: &NodeHealthStatus) -> String {
     match status {
         NodeHealthStatus::Discovered => "discovered".to_string(),
@@ -665,38 +593,6 @@ fn status_to_string(status: &NodeHealthStatus) -> String {
         NodeHealthStatus::Degraded => "degraded".to_string(),
         NodeHealthStatus::Offline => "offline".to_string(),
         NodeHealthStatus::Failed => "failed".to_string(),
-    }
-}
-
-#[allow(clippy::type_complexity)]
-fn extract_social_metrics(
-    social: &Option<SocialMetrics>,
-) -> (
-    Option<String>,
-    Option<u8>,
-    Option<Vec<u8>>,
-    Option<f64>,
-    Option<u32>,
-    Option<u32>,
-    Option<u32>,
-    Option<u32>,
-    Option<f64>,
-    Option<f64>,
-) {
-    match social {
-        Some(m) => (
-            Some(m.steward_tier.clone()),
-            Some(m.max_reach_level),
-            Some(m.active_reach_levels.clone()),
-            Some(m.trust_score),
-            Some(m.humans_served),
-            Some(m.content_custodied),
-            Some(m.successful_deliveries),
-            Some(m.failed_deliveries),
-            Some(m.delivery_success_rate()),
-            Some(m.impact_score()),
-        ),
-        None => (None, None, None, None, None, None, None, None, None, None),
     }
 }
 
@@ -1110,6 +1006,35 @@ fn json_response<T: Serialize>(status: StatusCode, body: T) -> Response<Full<Byt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_details_distinguish_missing_metrics_from_reported_values() {
+        let mut node = NodeStatus {
+            node_id: "test-node".into(),
+            status: NodeHealthStatus::Online,
+            last_heartbeat: None,
+            inventory: None,
+            nats_provisioned: false,
+            social_metrics: None,
+            combined_score: 0.5,
+        };
+        let absent = node_details(&node);
+        assert_eq!(absent.delivery_success_rate, None);
+        assert_eq!(absent.failed_deliveries, None);
+        assert_eq!(absent.region, None);
+
+        node.social_metrics = Some(crate::orchestrator::SocialMetrics {
+            humans_served: 13,
+            successful_deliveries: 3,
+            failed_deliveries: 1,
+            ..Default::default()
+        });
+        let reported = node_details(&node);
+        assert_eq!(reported.humans_served, Some(13));
+        assert_eq!(reported.failed_deliveries, Some(1));
+        assert_eq!(reported.delivery_success_rate, Some(0.75));
+        assert_eq!(reported.content_custodied, Some(0));
+    }
 
     #[test]
     fn test_status_to_string() {

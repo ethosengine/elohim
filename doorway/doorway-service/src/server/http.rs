@@ -3690,7 +3690,6 @@ mod shakeout_tests {
         #[serde(rename = "subPath")]
         sub_path: String,
         kind: String,
-        #[allow(dead_code)]
         note: String,
     }
     #[derive(serde::Deserialize)]
@@ -3718,9 +3717,10 @@ mod shakeout_tests {
             assert_eq!(
                 is_spa_route_subpath(&v.sub_path),
                 expected_route,
-                "ROUTE/ASSET disagreement for {:?} (expected kind={})",
+                "ROUTE/ASSET disagreement for {:?} (expected kind={}): {}",
                 v.sub_path,
-                v.kind
+                v.kind,
+                v.note
             );
         }
     }
@@ -9248,13 +9248,13 @@ async fn handle_request(
         (Method::POST, "/admin/cache/disable") => {
             match routes::seed::require_seed_authority(&state, &req, peer_is_loopback(&addr)) {
                 Ok(()) => to_boxed(routes::admin_cache::cache_disable(Arc::clone(&state)).await),
-                Err(resp) => to_boxed(resp),
+                Err(resp) => to_boxed(*resp),
             }
         }
         (Method::POST, "/admin/cache/enable") => {
             match routes::seed::require_seed_authority(&state, &req, peer_is_loopback(&addr)) {
                 Ok(()) => to_boxed(routes::admin_cache::cache_enable(Arc::clone(&state)).await),
-                Err(resp) => to_boxed(resp),
+                Err(resp) => to_boxed(*resp),
             }
         }
         (Method::POST, p) if p.starts_with("/admin/cache/clear/") => {
@@ -9263,13 +9263,13 @@ async fn handle_request(
                     let slug = p.strip_prefix("/admin/cache/clear/").unwrap_or("");
                     to_boxed(routes::admin_cache::cache_clear_slug(Arc::clone(&state), slug).await)
                 }
-                Err(resp) => to_boxed(resp),
+                Err(resp) => to_boxed(*resp),
             }
         }
         (Method::POST, "/admin/cache/warm") => {
             match routes::seed::require_seed_authority(&state, &req, peer_is_loopback(&addr)) {
                 Ok(()) => to_boxed(routes::admin_cache::cache_warm(Arc::clone(&state)).await),
-                Err(resp) => to_boxed(resp),
+                Err(resp) => to_boxed(*resp),
             }
         }
 
@@ -10136,16 +10136,7 @@ async fn handle_request(
         let status = response.status().as_u16();
         if status >= 400 {
             if let Some(ref storage_url) = storage_url_for_obs {
-                maybe_contribute_observation(
-                    obs_id,
-                    storage_url,
-                    "route",
-                    if status >= 500 { "error" } else { "warning" },
-                    &method_str,
-                    &path,
-                    status,
-                    &format!("Doorway returned {} before reaching storage", status),
-                );
+                maybe_contribute_observation(obs_id, storage_url, &method_str, &path, status);
             }
         }
     }
@@ -10162,17 +10153,20 @@ async fn handle_request(
 ///
 /// The spawn is intentionally detached — we never await it. A failure to deliver the
 /// observation entry must never affect the original response.
-#[allow(clippy::too_many_arguments)]
 fn maybe_contribute_observation(
     observation_id: &str,
     storage_url: &str,
-    category: &str,
-    severity: &str,
     method: &str,
     path: &str,
     status_code: u16,
-    message: &str,
 ) {
+    let category = "route";
+    let severity = if status_code >= 500 {
+        "error"
+    } else {
+        "warning"
+    };
+    let message = format!("Doorway returned {status_code} before reaching storage");
     let url = format!(
         "{}/api/v1/observations/{}/entries",
         storage_url.trim_end_matches('/'),

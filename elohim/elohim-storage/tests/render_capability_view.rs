@@ -7,25 +7,11 @@
 //! Spec: genesis/docs/superpowers/specs/2026-05-08-ssr-capability-design.md
 //! Plan: genesis/docs/superpowers/plans/2026-05-08-ssr-capability-implementation.md
 
-// Each `#[tokio::test]` constructs its own current-thread runtime, so the
-// shared std::sync::Mutex serializes ACROSS those runtimes (across OS threads),
-// not within a single async runtime. The deadlock risk that motivates the
-// `await_holding_lock` lint (one task awaiting while another contends for the
-// same lock on the same runtime) does not apply here. Switching to
-// `tokio::sync::Mutex` would be wrong: that's a task-level mutex and would
-// not protect against cross-runtime env-var contention.
-#![allow(clippy::await_holding_lock)]
-
 use elohim_storage::{
-    build_peer_status_view, load_render_capability_from_url, BundleEntry, RendererKind,
+    build_peer_status_view, views_convert::infrastructure::fetch_render_capability, BundleEntry,
+    RendererKind,
 };
 use wiremock::{matchers, Mock, MockServer, ResponseTemplate};
-
-/// Serialize env-var mutations across tests in this file. The same env var
-/// (`DOORWAY_CAPABILITY_URL`) is read by `load_render_capability_from_url`,
-/// so two parallel tests can leak state into each other (memory:
-/// feedback_env_var_test_flakiness).
-static DOORWAY_CAP_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn fake_peer_status_row(peer_id: &str) -> elohim_storage::db::peer_statuses::PeerStatusRow {
     elohim_storage::db::peer_statuses::PeerStatusRow {
@@ -54,16 +40,7 @@ async fn storage_fetches_capability_and_layers_it_into_view() {
         .mount(&server)
         .await;
 
-    let _g = DOORWAY_CAP_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    std::env::set_var(
-        "DOORWAY_CAPABILITY_URL",
-        format!("{}/admin/capability", server.uri()),
-    );
-    let cap = load_render_capability_from_url().await;
-    std::env::remove_var("DOORWAY_CAPABILITY_URL");
-    drop(_g);
+    let cap = fetch_render_capability(&format!("{}/admin/capability", server.uri())).await;
     let cap = cap.expect("capability loaded");
 
     let row = fake_peer_status_row("peer-z");
@@ -79,14 +56,7 @@ async fn storage_fetches_capability_and_layers_it_into_view() {
 
 #[tokio::test]
 async fn storage_returns_null_capability_when_doorway_unreachable() {
-    let _g = DOORWAY_CAP_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    // Port 1 is reserved (TCPMUX) and almost always closed → connection refused.
-    std::env::set_var("DOORWAY_CAPABILITY_URL", "http://127.0.0.1:1/never");
-    let cap = load_render_capability_from_url().await;
-    std::env::remove_var("DOORWAY_CAPABILITY_URL");
-    drop(_g);
+    let cap = fetch_render_capability("http://127.0.0.1:1/never").await;
     assert!(
         cap.is_none(),
         "unreachable doorway must produce null capability"
@@ -102,16 +72,7 @@ async fn storage_returns_null_capability_when_doorway_returns_5xx() {
         .mount(&server)
         .await;
 
-    let _g = DOORWAY_CAP_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    std::env::set_var(
-        "DOORWAY_CAPABILITY_URL",
-        format!("{}/admin/capability", server.uri()),
-    );
-    let cap = load_render_capability_from_url().await;
-    std::env::remove_var("DOORWAY_CAPABILITY_URL");
-    drop(_g);
+    let cap = fetch_render_capability(&format!("{}/admin/capability", server.uri())).await;
     assert!(cap.is_none());
 }
 
@@ -124,16 +85,7 @@ async fn storage_returns_null_capability_when_doorway_returns_garbage() {
         .mount(&server)
         .await;
 
-    let _g = DOORWAY_CAP_ENV_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    std::env::set_var(
-        "DOORWAY_CAPABILITY_URL",
-        format!("{}/admin/capability", server.uri()),
-    );
-    let cap = load_render_capability_from_url().await;
-    std::env::remove_var("DOORWAY_CAPABILITY_URL");
-    drop(_g);
+    let cap = fetch_render_capability(&format!("{}/admin/capability", server.uri())).await;
     assert!(
         cap.is_none(),
         "unparseable body must produce null capability"

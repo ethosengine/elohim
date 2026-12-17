@@ -73,18 +73,17 @@ const MAX_FIXTURE_BODY_BYTES: usize = 4 * 1024;
 // — a full `Response` in the Err arm is the crate's idiom for "hand the
 // caller-ready rejection straight back up"; boxing it would just move the
 // allocation rather than remove it.
-#[allow(clippy::result_large_err)]
-async fn collect_bounded_body(req: Request<Incoming>) -> Result<Bytes, Response<FullBody>> {
+async fn collect_bounded_body(req: Request<Incoming>) -> Result<Bytes, Box<Response<FullBody>>> {
     match Limited::new(req.into_body(), MAX_FIXTURE_BODY_BYTES)
         .collect()
         .await
     {
         Ok(b) => Ok(b.to_bytes()),
-        Err(_) => Err(error_response(
+        Err(_) => Err(Box::new(error_response(
             StatusCode::PAYLOAD_TOO_LARGE,
             &format!("request body exceeds {MAX_FIXTURE_BODY_BYTES} bytes"),
             "BODY_TOO_LARGE",
-        )),
+        ))),
     }
 }
 
@@ -140,7 +139,7 @@ pub async fn handle_set_portal_health(
     // (2) Parse the body, bounded.
     let body_bytes = match collect_bounded_body(req).await {
         Ok(b) => b,
-        Err(too_large) => return too_large,
+        Err(too_large) => return *too_large,
     };
     let request: PortalHealthRequest = match serde_json::from_slice(&body_bytes) {
         Ok(r) => r,
@@ -332,7 +331,7 @@ pub async fn handle_set_shed(
     // (2) Parse the body, bounded.
     let body_bytes = match collect_bounded_body(req).await {
         Ok(b) => b,
-        Err(too_large) => return too_large,
+        Err(too_large) => return *too_large,
     };
     let request: ShedRequest = match serde_json::from_slice(&body_bytes) {
         Ok(r) => r,
@@ -499,7 +498,7 @@ pub async fn handle_set_federation_deaf(
 
     let body_bytes = match collect_bounded_body(req).await {
         Ok(b) => b,
-        Err(too_large) => return too_large,
+        Err(too_large) => return *too_large,
     };
     let request: FederationDeafRequest = match serde_json::from_slice(&body_bytes) {
         Ok(r) => r,

@@ -61,7 +61,7 @@ fn config(
     key: PeerKey,
     side: &Side,
     devices: &[&Device],
-    peers: Vec<iroh::NodeAddr>,
+    peers: Vec<iroh::EndpointAddr>,
     listen: std::net::SocketAddrV4,
 ) -> PeerConfig {
     let signer = me.signer();
@@ -169,7 +169,7 @@ impl ProtocolHandler for OlderTier {
 struct ProbePeer {
     head: Arc<RwLock<Option<ChannelHead>>>,
     router: Router,
-    addr: iroh::NodeAddr,
+    addr: iroh::EndpointAddr,
 }
 
 async fn probe_peer(
@@ -213,7 +213,7 @@ async fn probe_peer(
     }
 }
 
-async fn older_probe_peer(key: &PeerKey) -> (Router, iroh::NodeAddr) {
+async fn older_probe_peer(key: &PeerKey) -> (Router, iroh::EndpointAddr) {
     let endpoint = eprfs_peer::bind(
         key,
         None,
@@ -614,8 +614,8 @@ async fn unreachable_tier_resets_and_redials_with_capped_backoff_without_resubsc
         endpoint_row(&a, &b, &key_b),
     ];
     let side_a = Side::new(&rows);
-    let absent = iroh::NodeAddr::new(key_b.node_id())
-        .with_direct_addresses([std::net::SocketAddr::V4(local(free_port()))]);
+    let absent = iroh::EndpointAddr::new(key_b.node_id())
+        .with_ip_addr(std::net::SocketAddr::V4(local(free_port())));
     let logs = Arc::new(Mutex::new(Vec::<String>::new()));
     let captured = logs.clone();
     let mut cfg = config(
@@ -877,8 +877,9 @@ async fn healthy_exchange_never_recovers_and_writes_status_at_most_once_per_sile
             key_a,
             &side_a,
             &[&a, &b],
-            vec![iroh::NodeAddr::new(id_b)
-                .with_direct_addresses([std::net::SocketAddr::V4(local(port_b))])],
+            vec![
+                iroh::EndpointAddr::new(id_b).with_ip_addr(std::net::SocketAddr::V4(local(port_b)))
+            ],
             local(port_a),
         ),
         Arc::new(move || *clock_for_a.lock().expect("clock")),
@@ -893,8 +894,9 @@ async fn healthy_exchange_never_recovers_and_writes_status_at_most_once_per_sile
             key_b,
             &side_b,
             &[&a, &b],
-            vec![iroh::NodeAddr::new(id_a)
-                .with_direct_addresses([std::net::SocketAddr::V4(local(port_a))])],
+            vec![
+                iroh::EndpointAddr::new(id_a).with_ip_addr(std::net::SocketAddr::V4(local(port_a)))
+            ],
             local(port_b),
         ),
         Arc::new(move || *clock_for_b.lock().expect("clock")),
@@ -1176,9 +1178,8 @@ async fn skewed_allow_lists_settle_on_nacks_not_digest() {
         .expect("write policy");
     }
     let (port_a, port_b) = (free_port(), free_port());
-    let addr = |id, port| {
-        iroh::NodeAddr::new(id).with_direct_addresses([std::net::SocketAddr::V4(local(port))])
-    };
+    let addr =
+        |id, port| iroh::EndpointAddr::new(id).with_ip_addr(std::net::SocketAddr::V4(local(port)));
     let mut cfg_a = config(
         &a,
         &a.did,
@@ -1278,9 +1279,8 @@ async fn two_daemons_fold_each_others_heads_and_drop_a_contested_device() {
         .checkout
         .append(berth_event("claim", "dev-integration", "sb", "1.0"));
     let (port_a, port_b) = (free_port(), free_port());
-    let addr = |id, port| {
-        iroh::NodeAddr::new(id).with_direct_addresses([std::net::SocketAddr::V4(local(port))])
-    };
+    let addr =
+        |id, port| iroh::EndpointAddr::new(id).with_ip_addr(std::net::SocketAddr::V4(local(port)));
 
     let daemon_a = PeerDaemon::start(config(
         &a,
@@ -1509,7 +1509,7 @@ async fn changed_then_unchanged_heads_reuse_the_index_and_skip_idle_fold_work() 
     .await
     .expect("bind B");
     let addr_b = support::loopback(&endpoint_b);
-    let gossip_b = iroh_gossip::net::Gossip::builder().spawn(endpoint_b.clone());
+    let gossip_b = iroh_gossip::Gossip::builder().spawn(endpoint_b.clone());
     let router_b = iroh::protocol::Router::builder(endpoint_b.clone())
         .accept(
             eprfs_peer::TIER_ALPN,
@@ -1535,12 +1535,11 @@ async fn changed_then_unchanged_heads_reuse_the_index_and_skip_idle_fold_work() 
     ))
     .await
     .expect("A starts");
-    endpoint_b
-        .add_node_addr(
-            iroh::NodeAddr::new(id_a)
-                .with_direct_addresses([std::net::SocketAddr::V4(local(port_a))]),
-        )
-        .expect("A's address");
+    endpoint_b.address_lookup().expect("open endpoint").add(
+        iroh::address_lookup::MemoryLookup::from_endpoint_info([
+            iroh::EndpointAddr::new(id_a).with_ip_addr(std::net::SocketAddr::V4(local(port_a)))
+        ]),
+    );
     let (sender_b, mut receiver_b) = gossip_b
         .subscribe(eprfs_peer::topic_for(&a.did), vec![id_a])
         .await
@@ -1549,7 +1548,7 @@ async fn changed_then_unchanged_heads_reuse_the_index_and_skip_idle_fold_work() 
     let joined = tokio::time::timeout(WITHIN, async {
         loop {
             match receiver_b.next().await {
-                Some(Ok(iroh_gossip::api::Event::NeighborUp(node))) if node == id_a => break true,
+                Some(Ok(iroh_gossip::Event::NeighborUp(node))) if node == id_a => break true,
                 Some(_) => {}
                 None => break false,
             }
@@ -1648,9 +1647,8 @@ async fn a_running_daemon_folds_a_neighbours_head_after_that_neighbour_restarts(
         .checkout
         .append(berth_event("claim", "dev-integration", "sb", "1.0"));
     let (port_a, port_b) = (free_port(), free_port());
-    let addr = |id, port| {
-        iroh::NodeAddr::new(id).with_direct_addresses([std::net::SocketAddr::V4(local(port))])
-    };
+    let addr =
+        |id, port| iroh::EndpointAddr::new(id).with_ip_addr(std::net::SocketAddr::V4(local(port)));
     let daemon_a = PeerDaemon::start(config(
         &a,
         &a.did,
@@ -1734,7 +1732,7 @@ async fn a_running_daemon_folds_a_neighbours_head_after_that_neighbour_restarts(
 /// Withhold the tier answers. Hand the test the live reply stream for A's exact fold request.
 #[derive(Debug, Clone)]
 struct StallingTier {
-    reader: iroh::NodeId,
+    reader: iroh::EndpointId,
     request: eprfs_peer::TierRequest,
     pending: tokio::sync::mpsc::Sender<iroh::endpoint::SendStream>,
 }
@@ -1744,7 +1742,7 @@ impl ProtocolHandler for StallingTier {
         let Ok((send, mut recv)) = connection.accept_bi().await else {
             return Ok(());
         };
-        if connection.remote_node_id()? == self.reader {
+        if connection.remote_id() == self.reader {
             let cap = eprfs_peer::MAX_REQUEST_FRAME_BYTES as usize + 4;
             if let Ok(frame) = recv.read_to_end(cap).await {
                 let request: Option<eprfs_peer::TierRequest> = frame
@@ -1783,9 +1781,8 @@ async fn a_stalled_device_holds_back_neither_another_devices_fold_nor_our_announ
     let side_a = Side::new(&rows);
     let side_b = Side::new(&rows);
     let (port_a, port_b) = (free_port(), free_port());
-    let addr = |id, port| {
-        iroh::NodeAddr::new(id).with_direct_addresses([std::net::SocketAddr::V4(local(port))])
-    };
+    let addr =
+        |id, port| iroh::EndpointAddr::new(id).with_ip_addr(std::net::SocketAddr::V4(local(port)));
 
     // C: an admitted device that gossips heads but whose tier never answers.
     let root_c = eprfs_core::BlobCid::compute(b"c's root");
@@ -1806,7 +1803,7 @@ async fn a_stalled_device_holds_back_neither_another_devices_fold_nor_our_announ
     .await
     .expect("bind C");
     let addr_c = support::loopback(&endpoint_c);
-    let gossip_c = iroh_gossip::net::Gossip::builder().spawn(endpoint_c.clone());
+    let gossip_c = iroh_gossip::Gossip::builder().spawn(endpoint_c.clone());
     let router_c = iroh::protocol::Router::builder(endpoint_c.clone())
         .accept(eprfs_peer::TIER_ALPN, stall)
         .accept(iroh_gossip::ALPN, gossip_c.clone())
@@ -1836,9 +1833,9 @@ async fn a_stalled_device_holds_back_neither_another_devices_fold_nor_our_announ
     .await
     .expect("B starts");
 
-    endpoint_c
-        .add_node_addr(addr(id_a, port_a))
-        .expect("A's address");
+    endpoint_c.address_lookup().expect("open endpoint").add(
+        iroh::address_lookup::MemoryLookup::from_endpoint_info([addr(id_a, port_a)]),
+    );
     let (sender_c, _receiver_c) = gossip_c
         .subscribe(eprfs_peer::topic_for(&a.did), vec![id_a])
         .await
@@ -1863,7 +1860,7 @@ async fn a_stalled_device_holds_back_neither_another_devices_fold_nor_our_announ
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
     });
-    let mut stalled = tokio::time::timeout(WITHIN, listing.recv())
+    let stalled = tokio::time::timeout(WITHIN, listing.recv())
         .await
         .expect("A asks for C's root")
         .expect("C holds A's unanswered list request");
@@ -2307,8 +2304,8 @@ async fn a_started_daemon_serves_its_channel_roots_and_granted_artifact_roots_on
     let client = eprfs_peer::bind(&key_a, None, vec![])
         .await
         .expect("bind A");
-    let to_b = iroh::NodeAddr::new(daemon_b.node_id())
-        .with_direct_addresses([std::net::SocketAddr::V4(local(port_b))]);
+    let to_b = iroh::EndpointAddr::new(daemon_b.node_id())
+        .with_ip_addr(std::net::SocketAddr::V4(local(port_b)));
     let limits = eprfs_core::TreeLimits::default();
     let ask = |req| {
         let client = client.clone();
@@ -2550,7 +2547,7 @@ async fn a_contest_during_a_stalled_fold_appends_nothing_and_records_no_head() {
     .await
     .expect("bind C");
     let addr_c = support::loopback(&endpoint_c);
-    let gossip_c = iroh_gossip::net::Gossip::builder().spawn(endpoint_c.clone());
+    let gossip_c = iroh_gossip::Gossip::builder().spawn(endpoint_c.clone());
     let router_c = iroh::protocol::Router::builder(endpoint_c.clone())
         .accept(eprfs_peer::TIER_ALPN, gated.clone())
         .accept(iroh_gossip::ALPN, gossip_c.clone())
@@ -2568,12 +2565,11 @@ async fn a_contest_during_a_stalled_fold_appends_nothing_and_records_no_head() {
     ))
     .await
     .expect("A starts");
-    endpoint_c
-        .add_node_addr(
-            iroh::NodeAddr::new(id_a)
-                .with_direct_addresses([std::net::SocketAddr::V4(local(port_a))]),
-        )
-        .expect("A's address");
+    endpoint_c.address_lookup().expect("open endpoint").add(
+        iroh::address_lookup::MemoryLookup::from_endpoint_info([
+            iroh::EndpointAddr::new(id_a).with_ip_addr(std::net::SocketAddr::V4(local(port_a)))
+        ]),
+    );
     let (sender_c, _receiver_c) = gossip_c
         .subscribe(eprfs_peer::topic_for(&a.did), vec![id_a])
         .await
@@ -2648,7 +2644,7 @@ async fn a_contest_during_a_stalled_fold_appends_nothing_and_records_no_head() {
 }
 
 /// A node id as the head table keys refused connections: its 32 bytes in lowercase hex.
-fn hex(node: iroh::NodeId) -> String {
+fn hex(node: iroh::EndpointId) -> String {
     node.as_bytes().iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -2713,8 +2709,8 @@ async fn a_contested_device_is_disconnected_refused_like_a_stranger_and_counted(
     ))
     .await
     .expect("A starts");
-    let addr_a = iroh::NodeAddr::new(daemon_a.node_id())
-        .with_direct_addresses([std::net::SocketAddr::V4(local(port_a))]);
+    let addr_a = iroh::EndpointAddr::new(daemon_a.node_id())
+        .with_ip_addr(std::net::SocketAddr::V4(local(port_a)));
     let alpns = vec![eprfs_peer::TIER_ALPN.to_vec(), iroh_gossip::ALPN.to_vec()];
     let endpoint_c = eprfs_peer::bind(&key_c, None, alpns.clone())
         .await
@@ -2819,7 +2815,7 @@ struct Skewed {
     cfg_b: Option<PeerConfig>,
     keys: (tempfile::TempDir, tempfile::TempDir),
     port_a: u16,
-    peer_b: iroh::NodeAddr,
+    peer_b: iroh::EndpointAddr,
 }
 
 fn broad_policy() -> serde_json::Value {
@@ -2866,9 +2862,8 @@ fn skewed() -> Skewed {
         &serde_json::to_vec_pretty(&broad_policy()).expect("policy JSON"),
     );
     let (port_a, port_b) = (free_port(), free_port());
-    let addr = |id, port| {
-        iroh::NodeAddr::new(id).with_direct_addresses([std::net::SocketAddr::V4(local(port))])
-    };
+    let addr =
+        |id, port| iroh::EndpointAddr::new(id).with_ip_addr(std::net::SocketAddr::V4(local(port)));
     let mut cfg_a = config(
         &a,
         &a.did,

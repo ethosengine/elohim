@@ -101,3 +101,25 @@ rust_style_check_with_shadow() {
   fi
   return "$style_rc"
 }
+
+# Preserve the addressed scanner's report and shadow protocol. Reach requires
+# both verdicts. Non-reach operations (including prospective stdin) stay v1.
+rust_style_reach() {
+  local root="$1" binary="$2" arg
+  shift 2
+  local -a checks=()
+  for arg in "$@"; do
+    case "$arg" in
+      --help|--export-discipline|--stdin|--path) "$binary" --root "$root" "$@"; return $? ;;
+      --json) ;; # stdout belongs to v1. Companion diagnostics go to stderr.
+      *) checks+=("$arg") ;;
+    esac
+  done
+  local primary=0 extra=0
+  rust_style_check_with_shadow "$root" "$binary" "$@" || primary=$?
+  if (( primary > 1 )); then return "$primary"; fi
+  cargo build --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/checks/Cargo.toml" --bin epr-rust-style-checks || return 2
+  "$CARGO_TARGET_DIR/debug/epr-rust-style-checks" --root "$root" "${checks[@]}" || extra=$?
+  if (( extra > primary )); then return "$extra"; fi
+  return "$primary"
+}

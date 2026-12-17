@@ -730,9 +730,8 @@ struct ZomeCollectiveEntry {
     pub display_name: String,
     pub created_at_block_height: u64,
     /// Carried for completeness of the wire type; not projected in M1.
-    #[serde(default)]
-    #[allow(dead_code)]
-    pub salt: String,
+    #[serde(default, rename = "salt")]
+    _salt: String,
     #[serde(default)]
     pub anchor_agreement_cid: Option<String>,
 }
@@ -778,8 +777,7 @@ struct ZomeCollabAgreementEntry {
     pub created_at_block_height: u64,
     /// Carried for completeness of the wire type; not projected.
     #[serde(default)]
-    #[allow(dead_code)]
-    pub salt: String,
+    salt: String,
 }
 
 // =============================================================================
@@ -907,6 +905,7 @@ mod tests {
         assert_eq!(decoded.scope, "test-project");
         assert_eq!(decoded.initial_tier, "T0");
         assert_eq!(decoded.created_at_block_height, 42);
+        assert_eq!(decoded.salt, entry.salt);
         assert!((decoded.commons_pool_tribute - 0.05).abs() < 1e-9);
 
         // --- Parse share_allocation_json, mirroring step 3 ---

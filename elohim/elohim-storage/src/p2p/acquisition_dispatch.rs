@@ -32,7 +32,7 @@ pub enum AcquisitionTarget {
         /// Human/metric label for the peer: its libp2p id when known, else its agent
         /// cid, else the iroh node id — bounded to what the book already holds.
         label: String,
-        addr: iroh::NodeAddr,
+        addr: iroh::EndpointAddr,
     },
 }
 
@@ -148,7 +148,7 @@ pub fn plan_acquisition_targets_routed(
             .libp2p_peer_id
             .clone()
             .or_else(|| entry.agent_cid.clone())
-            .unwrap_or_else(|| entry.addr.node_id.to_string());
+            .unwrap_or_else(|| entry.addr.id.to_string());
         targets.push(AcquisitionTarget::Iroh {
             label,
             addr: entry.addr.clone(),
@@ -173,7 +173,7 @@ pub fn plan_acquisition_targets(
 mod tests {
     use super::*;
     use crate::p2p_iroh::IrohPeerEntry;
-    use iroh::{NodeAddr, SecretKey};
+    use iroh::{EndpointAddr as NodeAddr, SecretKey};
 
     fn entry(
         key: &SecretKey,
@@ -181,8 +181,7 @@ mod tests {
         libp2p_peer_id: Option<&str>,
     ) -> IrohPeerEntry {
         IrohPeerEntry {
-            addr: NodeAddr::new(key.public())
-                .with_direct_addresses([([127, 0, 0, 1], 4433u16).into()]),
+            addr: NodeAddr::new(key.public()).with_ip_addr(([127, 0, 0, 1], 4433u16).into()),
             agent_cid: agent_cid.map(|s| s.to_string()),
             libp2p_peer_id: libp2p_peer_id.map(|s| s.to_string()),
             user_agent: None,
@@ -197,7 +196,7 @@ mod tests {
     #[test]
     fn iroh_only_peer_is_dispatchable_with_no_libp2p_connections() {
         // The homo-iroh P3 defect: a pure-iroh mesh must still have a pull path.
-        let key = SecretKey::generate(rand::rngs::OsRng);
+        let key = SecretKey::generate();
         let book = vec![entry(&key, Some("agent-a"), None)];
         let plan = plan_acquisition_targets(&[], &book, true);
         assert_eq!(plan.len(), 1);
@@ -207,7 +206,7 @@ mod tests {
     #[test]
     fn dual_peer_yields_one_target_on_iroh_when_preferred() {
         let p = peer();
-        let key = SecretKey::generate(rand::rngs::OsRng);
+        let key = SecretKey::generate();
         let book = vec![entry(&key, None, Some(&p.to_string()))];
         let plan = plan_acquisition_targets(&[p], &book, true);
         assert_eq!(plan.len(), 1, "a dual peer must not be dispatched twice");
@@ -219,7 +218,7 @@ mod tests {
     #[test]
     fn dual_peer_stays_on_libp2p_when_iroh_not_preferred() {
         let p = peer();
-        let key = SecretKey::generate(rand::rngs::OsRng);
+        let key = SecretKey::generate();
         let book = vec![entry(&key, None, Some(&p.to_string()))];
         let plan = plan_acquisition_targets(&[p], &book, false);
         assert_eq!(plan.len(), 1);
@@ -230,7 +229,7 @@ mod tests {
     fn libp2p_only_peers_are_preserved_and_ordered_first() {
         let a = peer();
         let b = peer();
-        let key = SecretKey::generate(rand::rngs::OsRng);
+        let key = SecretKey::generate();
         let book = vec![entry(&key, Some("iroh-only"), None)];
         let plan = plan_acquisition_targets(&[a, b], &book, true);
         assert_eq!(plan.len(), 3);

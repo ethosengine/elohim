@@ -136,7 +136,10 @@ pub fn find_active_alert(
 }
 
 /// Update a risk alert (status, acknowledgement, resolution, escalation)
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Callers independently patch acknowledgement, resolution and escalation without loading the alert"
+)]
 pub fn update_risk_alert(
     conn: &mut SqliteConnection,
     ctx: &AppContext,

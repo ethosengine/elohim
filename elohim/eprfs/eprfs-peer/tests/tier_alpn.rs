@@ -21,7 +21,7 @@ use eprfs_peer::{
 use eprfs_serve::testing::CountingTier;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
-use iroh::{Endpoint, NodeAddr};
+use iroh::{Endpoint, EndpointAddr as NodeAddr};
 use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
@@ -275,8 +275,8 @@ async fn mount<P: ProtocolHandler>(key: &PeerKey, handler: P) -> Mounted {
         .find(SocketAddr::is_ipv4)
         .expect("an ipv4 socket")
         .port();
-    let addr = NodeAddr::new(endpoint.node_id())
-        .with_direct_addresses([SocketAddr::from((Ipv4Addr::LOCALHOST, port))]);
+    let addr =
+        NodeAddr::new(endpoint.id()).with_ip_addr(SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
     let router = Router::builder(endpoint).accept(TIER_ALPN, handler).spawn();
     Mounted { router, addr }
 }

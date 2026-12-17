@@ -14,7 +14,10 @@
 //! Handshake handling applies the real production `verify_handshake_request`
 //! function and writes into the real `peer_identity_bindings` projection table.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "Each integration binary imports this shared swarm harness and exercises a different subset of its operations"
+)]
 
 use elohim_storage::db::models::NewPeerIdentityBindingRow;
 use elohim_storage::db::DbPool;
@@ -71,7 +74,6 @@ type AnnounceMap = HashMap<request_response::OutboundRequestId, AnnounceTx>;
 // Command channel — test thread → driver task.
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::large_enum_variant)]
 enum Command {
     Dial(Multiaddr, oneshot::Sender<Result<(), String>>),
     FetchAtom(
@@ -89,7 +91,7 @@ enum Command {
         Vec<u8>,
         oneshot::Sender<Result<AnnouncedAck, String>>,
     ),
-    IngestLocal(elohim_epr::Epr, oneshot::Sender<()>),
+    IngestLocal(Box<elohim_epr::Epr>, oneshot::Sender<()>),
     HasConnection(PeerId, oneshot::Sender<bool>),
 }
 
@@ -279,7 +281,6 @@ async fn run_driver(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn handle_command(
     cmd: Command,
     swarm: &mut libp2p::Swarm<HarnessBehaviour>,
@@ -319,7 +320,7 @@ fn handle_command(
         }
         Command::IngestLocal(epr, reply) => {
             if let Ok(mut conn) = pool.get() {
-                let _ = ingest(&mut conn, epr);
+                let _ = ingest(&mut conn, *epr);
             }
             let _ = reply.send(());
         }
@@ -329,7 +330,10 @@ fn handle_command(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The swarm driver dispatches a single event to separately borrowed request maps and peer state"
+)]
 fn handle_event(
     event: SwarmEvent<HarnessBehaviourEvent>,
     swarm: &mut libp2p::Swarm<HarnessBehaviour>,
@@ -799,7 +803,7 @@ impl TestNode {
     pub async fn ingest_local(&self, epr: elohim_epr::Epr) {
         let (tx, rx) = oneshot::channel();
         self.cmd_tx
-            .send(Command::IngestLocal(epr, tx))
+            .send(Command::IngestLocal(Box::new(epr), tx))
             .await
             .expect("send ingest command");
         rx.await.expect("ingest response");

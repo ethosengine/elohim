@@ -668,8 +668,7 @@ async fn a_malformed_policy_reload_revokes_reach_serving_too() {
     std::fs::write(&policy, &valid).expect("write policy");
     let port = free_port();
     let daemon = start_holder_with(&p, &side, port, Some(policy.clone())).await;
-    let to_a = NodeAddr::new(daemon.node_id())
-        .with_direct_addresses([std::net::SocketAddr::V4(local(port))]);
+    let to_a = NodeAddr::new(daemon.node_id()).with_ip_addr(std::net::SocketAddr::V4(local(port)));
     let b = client(&load_key(p.key_dir_b.path())).await;
     served_bytes(
         until_served(&b, &to_a, manifest_of(&floor)).await,
@@ -762,8 +761,7 @@ async fn a_daemon_without_a_policy_serves_no_artifact_by_reach() {
     })
     .await
     .expect("A starts");
-    let to_a = NodeAddr::new(daemon.node_id())
-        .with_direct_addresses([std::net::SocketAddr::V4(local(port))]);
+    let to_a = NodeAddr::new(daemon.node_id()).with_ip_addr(std::net::SocketAddr::V4(local(port)));
     let b = client(&load_key(p.key_dir_b.path())).await;
     // Unindexed, a record is refused with no label; indexed, it is refused naming its method.
     // It is never served.

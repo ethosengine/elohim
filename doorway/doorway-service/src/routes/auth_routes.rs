@@ -5875,7 +5875,10 @@ async fn handle_exchange_session(
 // Helper Functions
 // =============================================================================
 
-#[allow(clippy::result_large_err)]
+#[expect(
+    clippy::result_large_err,
+    reason = "Auth and key-binding routes share the same ready-to-send configuration error response"
+)]
 pub(crate) fn get_jwt_validator(state: &AppState) -> Result<JwtValidator, Response<BoxBody>> {
     // Keyed on JWT_SECRET presence, never dev_mode (JwtValidator::from_config).
     // A configured-but-invalid secret is a config error; absence falls back to

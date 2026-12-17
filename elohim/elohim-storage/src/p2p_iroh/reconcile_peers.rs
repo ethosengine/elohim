@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use iroh::NodeAddr;
+use iroh::EndpointAddr as NodeAddr;
 
 use crate::p2p::reconcile_peers::{ReconcilePeer, ReconcilePeers};
 use crate::p2p::FederationError;
@@ -29,7 +29,7 @@ impl IrohReconcilePeers {
         let Some(leg) = iroh_fetch_leg() else {
             return Vec::new();
         };
-        let me = leg.endpoint().node_id();
+        let me = leg.endpoint().id();
         label_entries(leg.book().snapshot(Some(&me)))
     }
 }
@@ -44,7 +44,7 @@ pub(crate) fn label_entries(entries: Vec<IrohPeerEntry>) -> Vec<(String, NodeAdd
                 .libp2p_peer_id
                 .clone()
                 .or(e.agent_cid.clone())
-                .unwrap_or_else(|| e.addr.node_id.to_string());
+                .unwrap_or_else(|| e.addr.id.to_string());
             (label, e.addr)
         })
         .collect()
@@ -56,7 +56,7 @@ pub(crate) fn label_entries(entries: Vec<IrohPeerEntry>) -> Vec<(String, NodeAdd
 pub(crate) fn find_addr(peers: Vec<(String, NodeAddr)>, peer_id: &str) -> Option<NodeAddr> {
     peers
         .into_iter()
-        .find(|(label, addr)| label == peer_id || addr.node_id.to_string() == peer_id)
+        .find(|(label, addr)| label == peer_id || addr.id.to_string() == peer_id)
         .map(|(_, addr)| addr)
 }
 
@@ -105,8 +105,7 @@ mod tests {
     use iroh::SecretKey;
 
     fn entry(libp2p: Option<&str>, agent: Option<&str>) -> IrohPeerEntry {
-        let mut rng = rand::rngs::OsRng;
-        let key = SecretKey::generate(&mut rng);
+        let key = SecretKey::generate();
         IrohPeerEntry {
             addr: NodeAddr::new(key.public()),
             agent_cid: agent.map(str::to_string),
@@ -123,7 +122,7 @@ mod tests {
             entry(None, Some("uhCAkagent-only")),
             entry(None, None),
         ];
-        let node_only = entries[2].addr.node_id.to_string();
+        let node_only = entries[2].addr.id.to_string();
         let labels: Vec<String> = label_entries(entries).into_iter().map(|(l, _)| l).collect();
         assert_eq!(
             labels,
@@ -138,11 +137,11 @@ mod tests {
     #[test]
     fn find_addr_resolves_by_label_or_node_id_and_refuses_strangers() {
         let entries = vec![entry(Some("12D3KooWdual"), None), entry(None, None)];
-        let by_node = entries[1].addr.node_id;
+        let by_node = entries[1].addr.id;
         let peers = label_entries(entries);
         assert!(find_addr(peers.clone(), "12D3KooWdual").is_some());
         assert_eq!(
-            find_addr(peers.clone(), &by_node.to_string()).map(|a| a.node_id),
+            find_addr(peers.clone(), &by_node.to_string()).map(|a| a.id),
             Some(by_node)
         );
         assert!(find_addr(peers, "nobody").is_none());

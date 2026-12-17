@@ -4920,14 +4920,14 @@ impl HttpServer {
             let iroh_book_peers: Vec<String> = if handle.is_none() {
                 crate::p2p_iroh::iroh_fetch_leg()
                     .map(|leg| {
-                        let me = leg.endpoint().node_id();
+                        let me = leg.endpoint().id();
                         leg.book()
                             .snapshot(Some(&me))
                             .into_iter()
                             .map(|e| {
                                 e.libp2p_peer_id
                                     .or(e.agent_cid)
-                                    .unwrap_or_else(|| e.addr.node_id.to_string())
+                                    .unwrap_or_else(|| e.addr.id.to_string())
                             })
                             .collect()
                     })
@@ -5291,7 +5291,7 @@ impl HttpServer {
             .into_iter()
             .map(|entry| {
                 serde_json::json!({
-                    "nodeId": entry.addr.node_id.to_string(),
+                    "nodeId": entry.addr.id.to_string(),
                     // Honest absence: old peers and manifests without the
                     // advisory extension remain explicitly unknown.
                     "userAgent": entry.user_agent,
@@ -16915,15 +16915,17 @@ impl HttpServer {
 
             db::observation_sessions::append_entry(
                 &mut conn,
-                session_id,
-                &entry.origin,
-                &entry.category,
-                &entry.severity,
-                entry.method.as_deref(),
-                entry.path.as_deref(),
-                entry.status_code,
-                &entry.message,
-                context_str.as_deref(),
+                db::models::NewObservationEntry {
+                    session_id,
+                    origin: &entry.origin,
+                    category: &entry.category,
+                    severity: &entry.severity,
+                    method: entry.method.as_deref(),
+                    path: entry.path.as_deref(),
+                    status_code: entry.status_code,
+                    message: &entry.message,
+                    context_json: context_str.as_deref(),
+                },
             )
             .map_err(|e| StorageError::Internal(format!("Append entry failed: {}", e)))?;
         }
@@ -17155,15 +17157,17 @@ impl HttpServer {
 
         let _ = db::observation_sessions::append_entry(
             &mut conn,
-            session_id,
-            "elohim-storage",
-            category,
-            severity,
-            Some(method),
-            Some(path),
-            Some(status_code as i32),
-            &message,
-            None,
+            db::models::NewObservationEntry {
+                session_id,
+                origin: "elohim-storage",
+                category,
+                severity,
+                method: Some(method),
+                path: Some(path),
+                status_code: Some(status_code as i32),
+                message: &message,
+                context_json: None,
+            },
         );
     }
 
@@ -20969,7 +20973,7 @@ mod tests {
         user_agent: Option<&str>,
     ) -> crate::p2p_iroh::IrohPeerEntry {
         crate::p2p_iroh::IrohPeerEntry {
-            addr: iroh::NodeAddr::new(key.public()),
+            addr: iroh::EndpointAddr::new(key.public()),
             agent_cid: None,
             libp2p_peer_id: None,
             user_agent: user_agent.map(str::to_string),
@@ -20981,9 +20985,8 @@ mod tests {
     #[test]
     fn p2p_status_overlay_renders_observed_iroh_user_agents() {
         let book = crate::p2p_iroh::IrohPeerBook::new();
-        let mut rng = rand::rngs::OsRng;
-        let known = iroh::SecretKey::generate(&mut rng);
-        let unknown = iroh::SecretKey::generate(&mut rng);
+        let known = iroh::SecretKey::generate();
+        let unknown = iroh::SecretKey::generate();
         assert!(book.upsert(observed_iroh_peer(&known, Some("elohim-storage/1.2.3+abc"))));
         assert!(book.upsert(observed_iroh_peer(&unknown, None)));
 

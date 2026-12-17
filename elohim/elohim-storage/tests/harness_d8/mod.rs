@@ -34,7 +34,10 @@
 //! See individual `// HARNESS-LIMITATION:` comments inline for gaps between
 //! what this harness exercises and what full production wiring would provide.
 
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "Each D8 integration binary imports this shared driver and uses a distinct subset of peer operations"
+)]
 
 use elohim_storage::db::DbPool;
 use elohim_storage::p2p::identity_handshake::{IdentityHandshakeCodec, IdentityHandshakeProtocol};
@@ -73,7 +76,6 @@ pub struct D8Behaviour {
 // Commands from test thread → driver
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::large_enum_variant)]
 enum D8Command {
     Dial(Multiaddr, oneshot::Sender<Result<(), String>>),
     HasConnection(PeerId, oneshot::Sender<bool>),
@@ -422,7 +424,10 @@ fn handle_p2p_command(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The driver routes a single swarm event across independent Kademlia, EPR and gossip channels"
+)]
 fn handle_d8_event(
     event: SwarmEvent<D8BehaviourEvent>,
     swarm: &mut libp2p::Swarm<D8Behaviour>,

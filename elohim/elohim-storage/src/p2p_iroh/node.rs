@@ -14,7 +14,7 @@ use anyhow::Result;
 use bytes::Bytes;
 use iroh::{
     protocol::{DynProtocolHandler, Router, RouterBuilder},
-    Endpoint, NodeAddr, NodeId, Watcher,
+    Endpoint, EndpointAddr as NodeAddr, EndpointId as NodeId, Watcher,
 };
 use iroh_blobs::{BlobsProtocol, Hash};
 use tracing::info;
@@ -52,7 +52,6 @@ impl IrohNode {
     /// Build endpoint + store, mount `BlobsProtocol` under `iroh_blobs::ALPN`,
     /// and spawn the accept loop. Caller is responsible for shutting down
     /// via [`IrohNode::shutdown`] on graceful exit.
-    #[allow(clippy::result_large_err)]
     pub async fn start(config: IrohConfig) -> Result<Self, IrohNodeError> {
         Self::start_with_protocols(config, Vec::new()).await
     }
@@ -61,7 +60,6 @@ impl IrohNode {
     /// handler in `extra_protocols` on the shared `Router`. Phase 3+ uses
     /// this to layer sync / EPR / shard / view-fed / identity protocols
     /// alongside iroh-blobs without forking this aggregate.
-    #[allow(clippy::result_large_err)]
     pub async fn start_with_protocols(
         config: IrohConfig,
         extra_protocols: Vec<AlpnRegistration>,
@@ -70,7 +68,7 @@ impl IrohNode {
         let store = IrohBlobStore::load(&config.blobs_dir).await?;
         let gossip = IrohGossip::new(endpoint.clone());
 
-        let blobs_protocol = BlobsProtocol::new(store.inner(), endpoint.clone(), None);
+        let blobs_protocol = BlobsProtocol::new(store.inner(), None);
         let mut builder: RouterBuilder = RouterBuilder::new(endpoint.clone())
             .accept(iroh_blobs::ALPN, blobs_protocol)
             .accept(iroh_gossip::ALPN, gossip.inner().clone());
@@ -84,7 +82,7 @@ impl IrohNode {
 
         info!(
             target: "elohim_storage::p2p_iroh",
-            node_id = %endpoint.node_id(),
+            node_id = %endpoint.id(),
             relays = config.use_n0_relays,
             blobs_dir = %config.blobs_dir.display(),
             extra_alpns = extra_count,
@@ -99,16 +97,21 @@ impl IrohNode {
         })
     }
 
-    /// This node's [`iroh::NodeId`] (derived from the persisted secret key).
+    /// This node's [`iroh::EndpointId`] (derived from the persisted secret key).
     pub fn node_id(&self) -> NodeId {
-        self.endpoint.node_id()
+        self.endpoint.id()
     }
 
     /// Wait for the endpoint's `NodeAddr` to be initialized and return it.
     /// On loopback (relays disabled) this is essentially immediate; with
     /// relays it waits for the relay home address to resolve.
     pub async fn node_addr(&self) -> Result<NodeAddr> {
-        let addr = self.endpoint.node_addr().initialized().await;
+        let addr = self
+            .endpoint
+            .watch_addr()
+            .map(|a| (!a.addrs.is_empty()).then_some(a))
+            .initialized()
+            .await;
         Ok(addr)
     }
 
@@ -175,7 +178,7 @@ impl IrohNode {
     pub async fn shutdown(self) -> Result<()> {
         info!(
             target: "elohim_storage::p2p_iroh",
-            node_id = %self.endpoint.node_id(),
+            node_id = %self.endpoint.id(),
             "iroh node shutting down"
         );
         self.router
@@ -341,10 +344,16 @@ pub fn iroh_fetch_leg() -> Option<&'static IrohFetchLeg> {
 #[derive(Debug, thiserror::Error)]
 pub enum IrohNodeError {
     #[error("endpoint build failed: {0}")]
-    Endpoint(#[from] BuildEndpointError),
+    Endpoint(#[source] Box<BuildEndpointError>),
 
     #[error("blob store load failed: {0}")]
     Store(#[from] anyhow::Error),
+}
+
+impl From<BuildEndpointError> for IrohNodeError {
+    fn from(error: BuildEndpointError) -> Self {
+        Self::Endpoint(Box::new(error))
+    }
 }
 
 #[cfg(test)]

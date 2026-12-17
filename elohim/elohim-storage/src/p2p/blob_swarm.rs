@@ -560,7 +560,7 @@ pub fn plan_race_legs(iroh_targets: usize, libp2p_candidates: usize) -> RaceLegs
 #[derive(Debug, Clone, PartialEq)]
 pub struct FetchCandidate {
     pub peer_id: String,
-    pub iroh_addr: Option<iroh::NodeAddr>,
+    pub iroh_addr: Option<iroh::EndpointAddr>,
 }
 
 /// Attach an iroh dial target to each candidate the book can resolve.
@@ -586,7 +586,7 @@ pub fn enrich_candidates(
                     entry.libp2p_peer_id.as_deref() == Some(peer_id.as_str())
                         || entry.agent_cid.as_deref() == Some(peer_id.as_str())
                         // pure-iroh fallback candidates are labelled by node id
-                        || entry.addr.node_id.to_string() == *peer_id
+                        || entry.addr.id.to_string() == *peer_id
                 })
                 .map(|entry| entry.addr.clone());
             FetchCandidate {
@@ -673,7 +673,7 @@ async fn race_both_planes(
     // iroh reachability is INDEPENDENT of libp2p connectedness: a peer we are
     // not libp2p-connected to may still be dialable over QUIC. So enrich over
     // the full candidate list, not the connected subset.
-    let iroh_targets: Vec<(String, iroh::NodeAddr)> =
+    let iroh_targets: Vec<(String, iroh::EndpointAddr)> =
         enrich_candidates(&candidates, &leg.book().snapshot(None))
             .into_iter()
             .filter_map(|c| c.iroh_addr.map(|addr| (c.peer_id, addr)))
@@ -1109,7 +1109,7 @@ mod tests {
     mod iroh_leg {
         use super::*;
         use crate::p2p_iroh::IrohPeerEntry;
-        use iroh::{NodeAddr, SecretKey};
+        use iroh::{EndpointAddr as NodeAddr, SecretKey};
 
         fn entry(
             key: &SecretKey,
@@ -1117,11 +1117,7 @@ mod tests {
             libp2p_peer_id: Option<&str>,
         ) -> IrohPeerEntry {
             IrohPeerEntry {
-                addr: NodeAddr::new(key.public()).with_direct_addresses([(
-                    [127, 0, 0, 1],
-                    4433u16,
-                )
-                    .into()]),
+                addr: NodeAddr::new(key.public()).with_ip_addr(([127, 0, 0, 1], 4433u16).into()),
                 agent_cid: agent_cid.map(|s| s.to_string()),
                 libp2p_peer_id: libp2p_peer_id.map(|s| s.to_string()),
                 user_agent: None,
@@ -1133,8 +1129,7 @@ mod tests {
         /// dialable iroh address. Book MISS → libp2p-only candidate.
         #[test]
         fn enrich_attaches_iroh_addr_only_for_peers_the_book_knows() {
-            let mut rng = rand::rngs::OsRng;
-            let key = SecretKey::generate(&mut rng);
+            let key = SecretKey::generate();
             let book = vec![entry(&key, Some("agent-a"), Some("12D3KooWpeerA"))];
 
             let enriched = enrich_candidates(
@@ -1144,7 +1139,7 @@ mod tests {
 
             assert_eq!(enriched.len(), 2);
             assert_eq!(
-                enriched[0].iroh_addr.as_ref().map(|a| a.node_id),
+                enriched[0].iroh_addr.as_ref().map(|a| a.id),
                 Some(key.public()),
                 "book hit must carry the iroh dial target"
             );
@@ -1161,13 +1156,12 @@ mod tests {
         /// uniformly keyed by libp2p PeerId); the book resolves either hint.
         #[test]
         fn enrich_matches_by_agent_cid_when_no_libp2p_hint_is_bound() {
-            let mut rng = rand::rngs::OsRng;
-            let key = SecretKey::generate(&mut rng);
+            let key = SecretKey::generate();
             let book = vec![entry(&key, Some("agent-jessica"), None)];
 
             let enriched = enrich_candidates(&["agent-jessica".to_string()], &book);
             assert_eq!(
-                enriched[0].iroh_addr.as_ref().map(|a| a.node_id),
+                enriched[0].iroh_addr.as_ref().map(|a| a.id),
                 Some(key.public())
             );
         }

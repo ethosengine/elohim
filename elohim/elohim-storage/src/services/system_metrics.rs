@@ -74,6 +74,7 @@ pub fn filesystem_capacity_bytes(path: &Path) -> Option<u64> {
 /// We compile-gate the conversion so callers always get bytes back.
 /// Returns `None` on syscall failure.
 pub fn process_memory_bytes() -> Option<u64> {
+    // SAFETY: rusage contains integer counters and timevals, all valid at zero.
     let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
     // SAFETY: getrusage with RUSAGE_SELF and a valid &mut rusage is sound.
     let rc = unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
@@ -99,6 +100,7 @@ pub fn process_memory_bytes() -> Option<u64> {
 pub fn total_memory_bytes() -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
+        // SAFETY: Linux sysinfo contains only integers and byte arrays, all valid at zero.
         let mut info: libc::sysinfo = unsafe { std::mem::zeroed() };
         // SAFETY: sysinfo with a valid &mut sysinfo is sound on Linux.
         let rc = unsafe { libc::sysinfo(&mut info) };

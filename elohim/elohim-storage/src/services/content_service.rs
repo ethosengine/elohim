@@ -326,7 +326,6 @@ impl ContentService {
     ///
     /// Passes `require_provenance: false`. The external HTTP boundary
     /// (`handle_db_content_list`) does NOT route through this method.
-    #[allow(dead_code)]
     pub fn list(
         &self,
         query: &content_diesel::ContentQuery,
@@ -341,7 +340,6 @@ impl ContentService {
     }
 
     /// Get content by tag — INTERNAL use only.
-    #[allow(dead_code)]
     pub fn get_by_tag(
         &self,
         tag: &str,
@@ -352,7 +350,6 @@ impl ContentService {
     }
 
     /// Search content by text — INTERNAL use only.
-    #[allow(dead_code)]
     pub fn search(
         &self,
         query: &str,
@@ -1216,7 +1213,10 @@ impl ContentService {
 /// the committed reach. Mirrored after (as it used to be, in a second
 /// transaction), a reach-narrowing PATCH left the atom's authored edges at the
 /// OLD, wider reach: an edge more open than the atom that authored it.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The local commit applies its anchor, election, content patch and edge reach in one transaction"
+)]
 pub(crate) fn project_own_commit(
     conn: &mut diesel::SqliteConnection,
     ctx: &AppContext,

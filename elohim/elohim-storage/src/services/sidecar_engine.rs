@@ -34,8 +34,8 @@ struct SidecarInvokeRequest {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SidecarResponse {
-    #[allow(dead_code)]
-    request_id: String,
+    #[serde(rename = "requestId")]
+    _request_id: String,
     status: String, // "fulfilled" | "declined" | "deferred" | "escalated"
     constitutional_reasoning: Option<ConstitutionalReasoningResponse>,
     payload: Option<Value>,
@@ -48,15 +48,6 @@ struct ConstitutionalReasoningResponse {
     primary_principle: String,
     interpretation: String,
     confidence: f64,
-}
-
-#[allow(dead_code)] // Used when is_available() gets a real health check
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SidecarHealthResponse {
-    status: String,
-    #[allow(dead_code)]
-    budget_remaining: Option<i32>,
 }
 
 // ---------------------------------------------------------------------------
@@ -253,7 +244,7 @@ mod tests {
     #[test]
     fn translate_fulfilled_response() {
         let resp = SidecarResponse {
-            request_id: "req-1".into(),
+            _request_id: "req-1".into(),
             status: "fulfilled".into(),
             constitutional_reasoning: Some(ConstitutionalReasoningResponse {
                 primary_principle: "stewardship".into(),
@@ -274,7 +265,7 @@ mod tests {
     #[test]
     fn translate_declined_response() {
         let resp = SidecarResponse {
-            request_id: "req-2".into(),
+            _request_id: "req-2".into(),
             status: "declined".into(),
             constitutional_reasoning: Some(ConstitutionalReasoningResponse {
                 primary_principle: "harm-prevention".into(),
@@ -298,7 +289,7 @@ mod tests {
     #[test]
     fn translate_reach_adjustment() {
         let resp = SidecarResponse {
-            request_id: "req-3".into(),
+            _request_id: "req-3".into(),
             status: "fulfilled".into(),
             constitutional_reasoning: Some(ConstitutionalReasoningResponse {
                 primary_principle: "proportionality".into(),
@@ -324,7 +315,7 @@ mod tests {
     #[test]
     fn translate_escalated_response() {
         let resp = SidecarResponse {
-            request_id: "req-4".into(),
+            _request_id: "req-4".into(),
             status: "escalated".into(),
             constitutional_reasoning: None,
             payload: Some(serde_json::json!({
@@ -345,7 +336,7 @@ mod tests {
     #[test]
     fn translate_fulfilled_with_pause_prompt() {
         let resp = SidecarResponse {
-            request_id: "req-5".into(),
+            _request_id: "req-5".into(),
             status: "fulfilled".into(),
             constitutional_reasoning: Some(ConstitutionalReasoningResponse {
                 primary_principle: "consent".into(),
@@ -370,7 +361,7 @@ mod tests {
     #[test]
     fn translate_unknown_status_is_error() {
         let resp = SidecarResponse {
-            request_id: "req-6".into(),
+            _request_id: "req-6".into(),
             status: "unknown-status".into(),
             constitutional_reasoning: None,
             payload: None,

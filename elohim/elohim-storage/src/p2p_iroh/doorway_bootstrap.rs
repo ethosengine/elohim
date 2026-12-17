@@ -460,9 +460,9 @@ mod tests {
         assert_eq!(out.accepted, 1);
         assert_eq!(out.rejected, 0);
         assert_eq!(book.len(), 1);
-        let node_id: iroh::NodeId = ann.iroh_node_id.parse().unwrap();
+        let node_id: iroh::EndpointId = ann.iroh_node_id.parse().unwrap();
         assert_eq!(
-            book.get(&node_id).unwrap().addr.direct_addresses.len(),
+            book.get(&node_id).unwrap().addr.ip_addrs().count(),
             1,
             "the dial target must come from the announcement"
         );
@@ -528,12 +528,12 @@ mod tests {
         assert_eq!(out.accepted, 0);
         assert_eq!(out.stale, 1, "an older announcement is stale, not rejected");
 
-        let node_id: iroh::NodeId = fresh.iroh_node_id.parse().unwrap();
+        let node_id: iroh::EndpointId = fresh.iroh_node_id.parse().unwrap();
         let held = book.get(&node_id).unwrap();
         assert!(
             held.addr
-                .direct_addresses
-                .contains(&([127, 0, 0, 1], 4100u16).into()),
+                .ip_addrs()
+                .any(|a| *a == ([127, 0, 0, 1], 4100u16).into()),
             "the fresher announcement's address must survive the replay"
         );
         assert_eq!(held.announced_at_ms, 500);
@@ -543,8 +543,7 @@ mod tests {
     #[test]
     fn our_own_manifest_is_skipped() {
         let book = IrohPeerBook::new();
-        let mut rng = rand::rngs::OsRng;
-        let key = SecretKey::generate(&mut rng);
+        let key = SecretKey::generate();
         let ann = signed(&key.to_bytes(), 4300, 100);
         let out = verify_and_upsert(&book, Some(&ann.iroh_node_id), vec![as_json(&ann)]);
         assert_eq!(out.own, 1);
@@ -651,7 +650,7 @@ mod tests {
             1,
             "the boot seed must fill the book well inside the 60 s grace"
         );
-        let node_id: iroh::NodeId = ann.iroh_node_id.parse().unwrap();
+        let node_id: iroh::EndpointId = ann.iroh_node_id.parse().unwrap();
         assert!(
             book.get(&node_id).is_some(),
             "the seeded peer is the board's announcer"
@@ -762,7 +761,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let late_node_id: iroh::NodeId = late_joiner.iroh_node_id.parse().unwrap();
+        let late_node_id: iroh::EndpointId = late_joiner.iroh_node_id.parse().unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
         while book.get(&late_node_id).is_none() && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(10)).await;

@@ -10,11 +10,11 @@
 //!   2. Build TWO iroh Endpoints, both configured with discovery_resolvers
 //!      pointing ONLY at the in-process server (no n0 entry).
 //!   3. Endpoint A publishes its NodeAddr to the resolver via
-//!      iroh::discovery::pkarr::PkarrPublisher (driven automatically).
+//!      iroh::address_lookup::pkarr::PkarrPublisher (driven automatically).
 //!   4. Endpoint B resolves Endpoint A's NodeId via PkarrResolver.
 //!   5. Assert: in-process server saw the PUT + at least one GET.
 //!      n0 was NOT contacted because n0 is not in the discovery list and
-//!      iroh's ConcurrentDiscovery only iterates the registered providers.
+//!      iroh's AddressLookupServices only iterates the registered providers.
 //!
 //! Uses raw hyper (1.x) for the in-process relay rather than axum, because
 //! axum 0.8 transitively requires serde >= 1.0.220 which conflicts with
@@ -171,29 +171,35 @@ async fn iroh_resolves_via_self_hosted_pkarr_only() {
     let ep_a = build_endpoint(&make_cfg(dir_a.path())).await.unwrap();
     let ep_b = build_endpoint(&make_cfg(dir_b.path())).await.unwrap();
 
-    // Force A to publish: PkarrPublisher publishes when the endpoint's
-    // direct addresses are populated. Calling node_addr().initialized()
-    // (via .await on the future) triggers that.
+    // The publisher needs at least one direct address.
     use iroh::Watcher;
-    let _addr_a = ep_a.node_addr().initialized().await;
+    ep_a.watch_addr()
+        .map(|a| (!a.addrs.is_empty()).then_some(a))
+        .initialized()
+        .await;
 
     // Allow the publish to flush.
     tokio::time::sleep(Duration::from_secs(2)).await;
 
     // B resolves A's NodeId via the configured discovery surface.
-    let node_id_a = ep_a.node_id();
-    let resolved = ep_b.discovery().expect("discovery configured");
-    let mut stream = resolved
-        .resolve(node_id_a)
-        .expect("resolver returns stream");
+    let node_id_a = ep_a.id();
+    let resolved = ep_b.address_lookup().expect("discovery configured");
+    let mut stream = resolved.resolve(node_id_a);
     use n0_future::StreamExt;
     let item = tokio::time::timeout(Duration::from_secs(10), stream.next())
         .await
         .expect("resolve within 10s")
         .expect("got item")
+        .expect("lookup succeeded")
         .expect("not an error");
 
-    assert_eq!(item.node_info().node_id, node_id_a);
+    assert_eq!(item.endpoint_id(), node_id_a);
+    assert!(
+        item.endpoint_info()
+            .ip_addrs()
+            .any(|ip| ep_a.addr().ip_addrs().any(|local| local == ip)),
+        "the relay-free endpoint must publish a dialable address"
+    );
 
     // Critical: assertions for the gate.
     let put_count = metrics.puts.load(Ordering::SeqCst);
@@ -208,7 +214,7 @@ async fn iroh_resolves_via_self_hosted_pkarr_only() {
     );
 
     // n0 was NOT queried — proven structurally because n0 is not in the
-    // discovery_resolvers list. iroh's ConcurrentDiscovery only iterates
+    // discovery_resolvers list. iroh's AddressLookupServices only iterates
     // the providers we registered. The PUT/GET counters above prove the
     // self-hosted relay is the path that was used; no other resolver
     // could have served the request.

@@ -42,7 +42,7 @@ use anyhow::Result;
 use iroh::{
     endpoint::Connection,
     protocol::{AcceptError, ProtocolHandler},
-    Endpoint, NodeAddr,
+    Endpoint, EndpointAddr as NodeAddr,
 };
 
 use super::codec::{read_frame_default, write_frame};
@@ -76,7 +76,7 @@ pub trait SyncBackend: Send + Sync + 'static {
     /// [`super::SyncManagerBackend`] overrides it. `None` means the connection
     /// had no verifiable peer identity, which degrades to exactly the old
     /// behaviour: ack, and let the round carry it.
-    async fn handle_from(&self, peer: Option<iroh::NodeId>, req: SyncRequest) -> SyncResponse {
+    async fn handle_from(&self, peer: Option<iroh::EndpointId>, req: SyncRequest) -> SyncResponse {
         let _ = peer;
         self.handle(req).await
     }
@@ -107,7 +107,7 @@ impl ProtocolHandler for IrohSyncProtocol {
         // QUIC gives us the peer's node id from its self-signed certificate —
         // the announce arm needs it to pull back at whoever rang the doorbell.
         // Resolved once per connection, not per stream.
-        let peer = connection.remote_node_id().ok();
+        let peer = Some(connection.remote_id());
         loop {
             let (mut send, mut recv) = match connection.accept_bi().await {
                 Ok(streams) => streams,

@@ -29,12 +29,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
-use iroh::{Endpoint, NodeId};
-use iroh_gossip::{
-    api::{GossipReceiver, GossipSender},
-    net::Gossip,
-    proto::TopicId,
-};
+use iroh::{Endpoint, EndpointId as NodeId};
+use iroh_gossip::{Gossip, GossipReceiver, GossipSender, TopicId};
 
 /// Wrapper around [`Gossip`] that exposes the elohim topic-naming
 /// convention (string → BLAKE3 → `TopicId`) and the subscribe / broadcast
@@ -42,6 +38,7 @@ use iroh_gossip::{
 #[derive(Clone, Debug)]
 pub struct IrohGossip {
     inner: Gossip,
+    pub(crate) lookup: iroh::address_lookup::MemoryLookup,
 }
 
 impl IrohGossip {
@@ -50,8 +47,12 @@ impl IrohGossip {
     /// [`crate::p2p_iroh::IrohNode::start_with_protocols`] under
     /// [`iroh_gossip::ALPN`].
     pub fn new(endpoint: Endpoint) -> Self {
+        let lookup = iroh::address_lookup::MemoryLookup::new();
+        if let Ok(services) = endpoint.address_lookup() {
+            services.add(lookup.clone());
+        }
         let inner = Gossip::builder().spawn(endpoint);
-        Self { inner }
+        Self { inner, lookup }
     }
 
     /// Borrow the inner [`Gossip`] handle (for Router registration or
@@ -98,7 +99,7 @@ impl IrohGossip {
 }
 
 /// Re-export so callers don't need to depend on iroh-gossip directly.
-pub use iroh_gossip::api::Event as GossipEvent;
+pub use iroh_gossip::Event as GossipEvent;
 
 use crate::services::gossip_flood::{GossipPublisher, PublishError};
 
@@ -258,7 +259,7 @@ mod tests {
         let name = "elohim/inventory/blob/2";
         let expected: [u8; 32] = *blake3::hash(name.as_bytes()).as_bytes();
         let topic = IrohGossip::topic_id_for(name);
-        // TopicId in iroh-gossip 0.92 wraps a 32-byte array; AsRef<[u8]>
+        // TopicId in iroh-gossip wraps a 32-byte array; AsRef<[u8]>
         // gives us the canonical comparison surface without committing to
         // a specific From/Into impl that may shift across versions.
         assert_eq!(topic.as_bytes(), &expected);

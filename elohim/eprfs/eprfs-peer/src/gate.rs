@@ -4,7 +4,7 @@
 use std::sync::{Arc, RwLock};
 
 use eprfs_core::{BlobCid, KeyCustody, ReachGate, ReachReason, ReachRefusal, Requester};
-use iroh::NodeId;
+use iroh::EndpointId as NodeId;
 
 use crate::admission::Admission;
 use crate::serve_decision::{

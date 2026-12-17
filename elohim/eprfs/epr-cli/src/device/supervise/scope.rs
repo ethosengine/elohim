@@ -588,9 +588,9 @@ fn stop_started(child: &mut Child, grace: Duration) {
 /// (`/proc/<pid>/stat` field 2); `None` while it runs. Never reaps.
 fn exited_as(pid: u32) -> Option<String> {
     let id = libc::id_t::try_from(pid).ok()?;
-    // SAFETY: an all-zero siginfo_t is valid; waitid writes it and nothing else, and WNOWAIT
-    // leaves the child unreaped for `Child::wait`.
+    // SAFETY: an all-zero siginfo_t is valid and indicates no exit yet.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: info is writable for the call and WNOWAIT leaves the child for Child::wait.
     let waited = unsafe {
         libc::waitid(
             libc::P_PID,

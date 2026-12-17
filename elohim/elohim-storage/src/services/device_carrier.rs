@@ -299,7 +299,10 @@ fn steady_micros() -> Option<i64> {
             return None;
         }
         // The field types differ by platform.
-        #[allow(clippy::unnecessary_cast)]
+        #[allow(
+            clippy::unnecessary_cast,
+            reason = "time_t and c_long widths vary across supported targets and the calculation must be in i64"
+        )]
         Some(
             (at.tv_sec as i64)
                 .saturating_mul(1_000_000)
@@ -1548,7 +1551,10 @@ struct AnswerInput {
 /// `POST /auth/consent/pending/decide`: decide one waiting ask, and when it
 /// is agreed, agree through the agree path and hand the code back over the
 /// carrier to the peer that brought the ask.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The HTTP entry point receives controller capabilities separately from the signed-in session and request body"
+)]
 pub async fn decide_pending(
     store: &MemoryStore,
     cell: Option<&dyn ControllerCell>,
@@ -1576,7 +1582,10 @@ pub async fn decide_pending(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The fallible consent handler borrows the same capabilities and session inputs as the public entry point"
+)]
 async fn decide_inner(
     store: &MemoryStore,
     cell: Option<&dyn ControllerCell>,

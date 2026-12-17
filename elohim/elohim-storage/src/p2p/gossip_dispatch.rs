@@ -1502,9 +1502,9 @@ mod tests {
         let still = book.get(&ann.iroh_node_id.parse().unwrap()).unwrap();
         assert!(still
             .addr
-            .direct_addresses
-            .contains(&"127.0.0.1:10703".parse().unwrap()));
-        assert_eq!(still.addr.direct_addresses.len(), 1);
+            .ip_addrs()
+            .any(|a| *a == "127.0.0.1:10703".parse().unwrap()));
+        assert_eq!(still.addr.ip_addrs().count(), 1);
     }
 
     /// A transport identity (libp2p PeerId) and its signer for `secret`.

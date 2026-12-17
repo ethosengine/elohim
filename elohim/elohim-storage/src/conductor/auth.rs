@@ -55,9 +55,6 @@ const MINT_AND_CONSUME_EXPIRY_SECS: i64 = 300;
 pub struct AuthToken {
     /// The raw token bytes from the conductor
     bytes: Vec<u8>,
-    /// When this token expires (if known)
-    #[allow(dead_code)]
-    expires_at: Option<std::time::Instant>,
 }
 
 impl AuthToken {
@@ -111,13 +108,7 @@ impl AuthToken {
 
         info!("Auth token obtained successfully");
 
-        Ok(Self {
-            bytes: token_bytes,
-            expires_at: Some(
-                std::time::Instant::now()
-                    + Duration::from_secs(MINT_AND_CONSUME_EXPIRY_SECS as u64),
-            ),
-        })
+        Ok(Self { bytes: token_bytes })
     }
 
     /// Authenticate a transport connection using this token.
@@ -173,12 +164,6 @@ impl AuthToken {
                 Ok(())
             }
         }
-    }
-
-    /// Get the raw token bytes (for debugging/logging only).
-    #[allow(dead_code)]
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes
     }
 }
 

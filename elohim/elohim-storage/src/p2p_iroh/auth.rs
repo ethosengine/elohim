@@ -24,7 +24,7 @@ use anyhow::Result;
 use iroh::{
     endpoint::Connection,
     protocol::{AcceptError, ProtocolHandler},
-    Endpoint, NodeAddr,
+    Endpoint, EndpointAddr as NodeAddr,
 };
 
 use super::codec::{read_frame, write_frame};

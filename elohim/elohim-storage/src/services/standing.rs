@@ -192,7 +192,10 @@ mod tests {
         assert_eq!(s.with_lift(None), s);
     }
 
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "Verify the deprecated entry point keeps returning Unknown for callers during migration"
+    )]
     #[test]
     fn placeholder_evaluator_returns_unknown() {
         let pk = [0u8; 32];

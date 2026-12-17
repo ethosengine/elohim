@@ -44,7 +44,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use iroh::{NodeAddr, NodeId};
+use iroh::{EndpointAddr as NodeAddr, EndpointId as NodeId};
 
 use crate::p2p::recovery_invitation::RECOVERY_INVITATION_TOPIC;
 use crate::p2p::{P2PHandle, RECOVERY_REVOCATION_TOPIC};
@@ -255,10 +255,6 @@ impl MultiStackFixture {
         //   (b) subscribe to recovery topics with the other nodes as bootstrap
         //       peers so iroh-gossip builds the overlay.
         //
-        // Pattern mirrors `iroh_gossip_parity.rs:59-71`:
-        //   endpoint.add_node_addr(peer_addr)?;
-        //   gossip.subscribe(topic, vec![peer_node_id]).await?;
-
         // Collect (NodeId, NodeAddr) for every iroh-capable node.
         let iroh_id_addrs: Vec<(NodeId, NodeAddr)> = nodes
             .iter()
@@ -279,7 +275,10 @@ impl MultiStackFixture {
                 let mut other_ids = Vec::new();
                 for (peer_id, peer_addr) in &iroh_id_addrs {
                     if *peer_id != self_id {
-                        iroh_node.endpoint().add_node_addr(peer_addr.clone())?;
+                        iroh_node
+                            .gossip()
+                            .lookup
+                            .set_endpoint_info(peer_addr.clone());
                         other_ids.push(*peer_id);
                     }
                 }

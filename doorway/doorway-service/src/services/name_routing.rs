@@ -1326,7 +1326,10 @@ pub struct HolderReply {
 // scope for a two-field addition. `Served` is already the rare, terminal-hop
 // case (one per relay attempt, never hot-looped), so the extra stack bytes
 // are not a real cost.
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Only the terminal hop carries the served response and boxing it would allocate on every successful relay"
+)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum RelayVerdict {
     /// A holder answered. Caller serves these bytes and stamps

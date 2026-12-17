@@ -202,7 +202,6 @@ pub fn pantry_key(path: &str, query: Option<&str>) -> String {
 /// `stock_predicate_refuses_reach_gated_bodies`,
 /// `stock_predicate_refuses_floor_classes`, `stock_predicate_accepts_the_
 /// public_knowledge_case`.
-#[allow(clippy::too_many_arguments)]
 pub fn should_stock(
     method: &Method,
     status: u16,

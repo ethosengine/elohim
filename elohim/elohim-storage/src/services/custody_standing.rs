@@ -93,7 +93,7 @@ type CustodyBlobProjectionRow = (String, Option<String>, String, String, Option<
 
 /// The transport identity a shard request arrived under.
 ///
-/// Deliberately holds STRINGS, not `libp2p::PeerId` / `iroh::NodeId`: this
+/// Deliberately holds STRINGS, not `libp2p::PeerId` / `iroh::EndpointId`: this
 /// module lives under `services/` (not feature-gated on `p2p` / `p2p-iroh`),
 /// and the identity namespaces are never string-compared across each other —
 /// each variant is resolved through its OWN projection

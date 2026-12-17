@@ -33,11 +33,10 @@ async fn daemon_fetches_only_input_document_and_filters_unadmitted_holders() {
             vec![],
         )
         .await;
-    let addr =
-        NodeAddr::new(a_daemon.node_id()).with_direct_addresses([std::net::SocketAddr::from((
-            std::net::Ipv4Addr::LOCALHOST,
-            a_port,
-        ))]);
+    let addr = NodeAddr::new(a_daemon.node_id()).with_ip_addr(std::net::SocketAddr::from((
+        std::net::Ipv4Addr::LOCALHOST,
+        a_port,
+    )));
     let c_side = Side::new(&t.rows);
     let c_daemon = c_side
         .start(

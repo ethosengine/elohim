@@ -2493,7 +2493,10 @@ impl CanonicalOrdering {
 /// struct literal somewhere else. Hiding them behind a builder is how a heal
 /// path quietly acquires `Declare` semantics. Same `#[allow]` the crate already
 /// uses for `rea_commitment_service`, `economic_events`, and `api::mod`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Preserve the public stamp API for existing callers while the transaction uses HeadStamp"
+)]
 pub fn stamp_declared_head_mode(
     conn: &mut SqliteConnection,
     ctx: &AppContext,
@@ -2508,11 +2511,13 @@ pub fn stamp_declared_head_mode(
         conn,
         ctx,
         id,
-        head_action_hash,
-        declared_at,
-        patch,
-        mode,
-        canonical_ordering,
+        HeadStamp {
+            head_action_hash,
+            declared_at,
+            patch,
+            mode,
+            canonical_ordering,
+        },
         AnchorWitness::None,
     )
 }
@@ -2584,28 +2589,34 @@ pub fn stamp_own_conductor_canonical_head(
         conn,
         ctx,
         id,
-        head_action_hash,
-        declared_at,
-        patch,
-        StampMode::HealCanonical,
-        canonical_ordering,
+        HeadStamp {
+            head_action_hash,
+            declared_at,
+            patch,
+            mode: StampMode::HealCanonical,
+            canonical_ordering,
+        },
         AnchorWitness::OwnConductorCanonical,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn stamp_declared_head_witnessed(
-    conn: &mut SqliteConnection,
-    ctx: &AppContext,
-    id: &str,
-    head_action_hash: &str,
+struct HeadStamp<'a> {
+    head_action_hash: &'a str,
     declared_at: Option<i64>,
     patch: Option<ContentProjectionPatch>,
     mode: StampMode,
     canonical_ordering: Option<CanonicalOrdering>,
+}
+
+fn stamp_declared_head_witnessed(
+    conn: &mut SqliteConnection,
+    ctx: &AppContext,
+    id: &str,
+    stamp: HeadStamp<'_>,
     witness: AnchorWitness,
 ) -> Result<StampOutcome, StorageError> {
-    let carries_pointer = patch.as_ref().is_some_and(|p| p.blob_cid.is_some());
+    let head_action_hash = stamp.head_action_hash;
+    let carries_pointer = stamp.patch.as_ref().is_some_and(|p| p.blob_cid.is_some());
     let (outcome, widened, ordering_changed) = super::read_then_write_transaction(conn, |conn| {
         // The anchor BEFORE the stamp — read inside the transaction, so the
         // "did the hash change?" test below cannot race another writer.
@@ -2617,16 +2628,7 @@ fn stamp_declared_head_witnessed(
             .optional()
             .map_err(|e| StorageError::Internal(format!("Stamp anchor lookup: {e}")))?
             .flatten();
-        let stamped = stamp_declared_head_mode_transaction(
-            conn,
-            ctx,
-            id,
-            head_action_hash,
-            declared_at,
-            patch,
-            mode,
-            canonical_ordering,
-        )?;
+        let stamped = stamp_declared_head_mode_transaction(conn, ctx, id, stamp)?;
         let ordering_changed = stamped.0 == StampOutcome::Refreshed && stamped.2;
         if matches!(stamped.0, StampOutcome::Stamped | StampOutcome::Refreshed) {
             match witness {
@@ -2688,31 +2690,23 @@ pub fn bump_pointer_generation() {
     POINTER_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn stamp_declared_head_mode_transaction(
     conn: &mut SqliteConnection,
     ctx: &AppContext,
     id: &str,
-    head_action_hash: &str,
-    declared_at: Option<i64>,
-    patch: Option<ContentProjectionPatch>,
-    mode: StampMode,
-    canonical_ordering: Option<CanonicalOrdering>,
+    stamp: HeadStamp<'_>,
 ) -> Result<(StampOutcome, bool, bool), StorageError> {
     use diesel::dsl::sql;
     use diesel::sql_types::Text;
 
-    #[allow(clippy::type_complexity)]
-    let existing: Option<(
-        Option<String>,
-        Option<i64>,
-        Option<i64>,
-        Option<i32>,
-        Option<String>,
-        String,
-        Option<String>,
-        Option<String>,
-    )> = content::table
+    let HeadStamp {
+        head_action_hash,
+        declared_at,
+        patch,
+        mode,
+        canonical_ordering,
+    } = stamp;
+    let existing = content::table
         .filter(content::h_app_id.eq(&ctx.h_app_id))
         .filter(content::id.eq(id))
         .select((
@@ -2725,7 +2719,16 @@ fn stamp_declared_head_mode_transaction(
             content::blob_cid,
             content::metadata_json,
         ))
-        .first(conn)
+        .first::<(
+            Option<String>,
+            Option<i64>,
+            Option<i64>,
+            Option<i32>,
+            Option<String>,
+            String,
+            Option<String>,
+            Option<String>,
+        )>(conn)
         .optional()
         .map_err(|e| StorageError::Internal(format!("Stamp declared head lookup: {e}")))?;
 
@@ -3067,13 +3070,7 @@ pub fn heal_election_columns(
     let outcome = crate::db::read_then_write_transaction(
         conn,
         |conn| -> Result<ElectionColumnHeal, StorageError> {
-            #[allow(clippy::type_complexity)]
-            let existing: Option<(
-                Option<String>,
-                Option<i64>,
-                Option<i32>,
-                Option<String>,
-            )> = content::table
+            let existing = content::table
                 .filter(content::h_app_id.eq(&ctx.h_app_id))
                 .filter(content::id.eq(id))
                 .select((
@@ -3082,7 +3079,7 @@ pub fn heal_election_columns(
                     content::canonical_earned,
                     content::canonical_link_hash,
                 ))
-                .first(conn)
+                .first::<(Option<String>, Option<i64>, Option<i32>, Option<String>)>(conn)
                 .optional()
                 .map_err(|e| StorageError::Internal(format!("Election heal lookup: {e}")))?;
             let Some((declared, stored_at, stored_earned, stored_link)) = existing else {

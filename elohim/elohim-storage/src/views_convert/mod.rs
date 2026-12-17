@@ -13,9 +13,3 @@ pub mod lamad;
 pub mod qahal;
 pub mod shared;
 pub mod shefa;
-
-// shared::* is empty by design today (kept as a stub for future cross-domain helpers).
-// Re-export still preserved so consumers can `use crate::views_convert::shared::*;` later
-// without diff churn — allow keeps clippy -D warnings happy under WASM rustflags.
-#[allow(unused_imports)]
-pub use shared::*;

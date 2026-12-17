@@ -592,17 +592,9 @@ mod tests {
         crate::test_util::test_pool()
     }
 
-    /// Serializes tests that call `discover_household_pairs` and then assert on
-    /// the process-global `IDENTITY_FILL_DISCOVERED_CIDS` gauge it sets — without
-    /// this, parallel test threads racing the same gauge would make the
-    /// assertions flaky. Poisoning (a prior panic while holding the lock) is
-    /// tolerated so one failing test never cascades into spurious failures.
-    static DISCOVERED_CIDS_GAUGE_TEST_LOCK: Mutex<()> = Mutex::new(());
-    fn lock_discovered_cids_gauge() -> std::sync::MutexGuard<'static, ()> {
-        DISCOVERED_CIDS_GAUGE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-    }
+    // Gauge values are shared by all test runtimes. Wait without blocking a worker.
+    static DISCOVERED_CIDS_GAUGE_TEST_LOCK: tokio::sync::Mutex<()> =
+        tokio::sync::Mutex::const_new(());
 
     /// Seed a slug-keyed human (imagodei scope — the production shape). `None`
     /// key = the NULL-fill shape; `None` household = no household stamp.
@@ -954,10 +946,9 @@ mod tests {
     /// downstream fill has keyed rows to lay — the join lights.
     // The guard serializes the process-global gauge for the entire async test.
     // It intentionally spans `.await`; releasing it earlier reintroduces flakes.
-    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn discovery_fills_from_source_chain_when_projection_empty() {
-        let _guard = lock_discovered_cids_gauge();
+        let _guard = DISCOVERED_CIDS_GAUGE_TEST_LOCK.lock().await;
         let p = pool();
         let ctx = AppContext::default_lamad();
 
@@ -1009,10 +1000,9 @@ mod tests {
     /// households' members surface.
     // The guard serializes the process-global gauge for the entire async test.
     // It intentionally spans `.await`; releasing it earlier reintroduces flakes.
-    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn discovery_unions_projection_and_source_chain_deduped() {
-        let _guard = lock_discovered_cids_gauge();
+        let _guard = DISCOVERED_CIDS_GAUGE_TEST_LOCK.lock().await;
         use crate::db::collectives::{create_collective, CreateCollectiveInput};
         use crate::db::diesel_schema::collectives;
         use crate::db::models::governance_layers;
@@ -1116,10 +1106,9 @@ mod tests {
     /// value — but the gauge is the durable, scrapeable twin of that warn).
     // The guard serializes the process-global gauge for the entire async test.
     // It intentionally spans `.await`; releasing it earlier reintroduces flakes.
-    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn discovery_sets_zero_gauge_when_union_is_empty() {
-        let _guard = lock_discovered_cids_gauge();
+        let _guard = DISCOVERED_CIDS_GAUGE_TEST_LOCK.lock().await;
         crate::metrics::register_all(); // idempotent (Once-guarded)
         let p = pool();
         let ctx = AppContext::default_lamad();
@@ -1145,10 +1134,9 @@ mod tests {
     /// zero members" from "found nothing at all."
     // The guard serializes the process-global gauge for the entire async test.
     // It intentionally spans `.await`; releasing it earlier reintroduces flakes.
-    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn discovery_sets_gauge_to_union_size_when_cids_found() {
-        let _guard = lock_discovered_cids_gauge();
+        let _guard = DISCOVERED_CIDS_GAUGE_TEST_LOCK.lock().await;
         crate::metrics::register_all(); // idempotent (Once-guarded)
         let p = pool();
         let ctx = AppContext::default_lamad();
@@ -1202,10 +1190,9 @@ mod tests {
     /// it, in the SAME pass that lights the membership pairs.
     // The guard serializes the process-global gauge for the entire async test.
     // It intentionally spans `.await`; releasing it earlier reintroduces flakes.
-    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn discovery_gap_fills_local_collectives_row_via_membership_join() {
-        let _guard = lock_discovered_cids_gauge();
+        let _guard = DISCOVERED_CIDS_GAUGE_TEST_LOCK.lock().await;
         let p = pool();
         let ctx = AppContext::default_lamad();
 
@@ -1288,10 +1275,9 @@ mod tests {
     /// would have (wrongly, in production) stamped this.
     // The guard serializes the process-global gauge for the entire async test.
     // It intentionally spans `.await`; releasing it earlier reintroduces flakes.
-    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn discovery_does_not_stamp_when_no_member_resolves_a_slug() {
-        let _guard = lock_discovered_cids_gauge();
+        let _guard = DISCOVERED_CIDS_GAUGE_TEST_LOCK.lock().await;
         let p = pool();
         let ctx = AppContext::default_lamad();
 
@@ -1334,10 +1320,9 @@ mod tests {
     /// stamp just because its own read disagrees.
     // The guard serializes the process-global gauge for the entire async test.
     // It intentionally spans `.await`; releasing it earlier reintroduces flakes.
-    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn discovery_never_overwrites_an_already_anchored_collectives_row() {
-        let _guard = lock_discovered_cids_gauge();
+        let _guard = DISCOVERED_CIDS_GAUGE_TEST_LOCK.lock().await;
         let p = pool();
         let ctx = AppContext::default_lamad();
 

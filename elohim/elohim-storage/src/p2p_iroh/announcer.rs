@@ -67,13 +67,9 @@ pub fn build_announcement(
     inputs: &AnnouncerInputs,
     now_ms: i64,
 ) -> Option<TransportManifestAnnouncement> {
-    let addr = inputs.endpoint.node_addr().get()?;
-    let direct: Vec<String> = addr
-        .direct_addresses
-        .iter()
-        .map(|a| a.to_string())
-        .collect();
-    let relay = addr.relay_url.as_ref().map(|r| r.to_string());
+    let addr = inputs.endpoint.addr();
+    let direct: Vec<String> = addr.ip_addrs().map(|a| a.to_string()).collect();
+    let relay = addr.relay_urls().next().map(|r| r.to_string());
     if direct.is_empty() && relay.is_none() {
         return None;
     }
@@ -102,11 +98,15 @@ pub fn spawn_transport_manifest_announcer(
     tokio::spawn(async move {
         // First address — on loopback this is immediate; with a relay it waits
         // for the home relay to resolve.
-        let first = inputs.endpoint.node_addr().initialized().await;
+        let first = inputs
+            .endpoint
+            .watch_addr()
+            .map(|a| (!a.addrs.is_empty()).then_some(a))
+            .initialized()
+            .await;
         info!(
-            node = %first.node_id,
-            direct = ?first.direct_addresses,
-            relay = ?first.relay_url,
+            node = %first.id,
+            addresses = ?first.addrs,
             interval_secs = interval.as_secs(),
             "transport manifest announcer: endpoint addressed — announcing"
         );
@@ -206,7 +206,7 @@ mod tests {
         assert_eq!(topic, TRANSPORT_MANIFEST_TOPIC);
         let ann = TransportManifestAnnouncement::from_bytes(&bytes).unwrap();
         assert_eq!(ann.verify(), Ok(()));
-        assert_eq!(ann.iroh_node_id, endpoint.node_id().to_string());
+        assert_eq!(ann.iroh_node_id, endpoint.id().to_string());
         assert!(!ann.iroh_direct_addrs.is_empty());
         assert_eq!(ann.agent_cid.as_deref(), Some("uhCAktest"));
         assert_eq!(

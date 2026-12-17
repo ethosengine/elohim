@@ -45,9 +45,8 @@ struct RawConstitutionalRatios {
     // `collective` is always recomputed as the residual (100 − commons − dwelling
     // − free) so the tiers sum to 100 even when the manifest's collective_pct
     // disagrees. Kept as a field to document the manifest contract.
-    #[serde(default = "default_collective")]
-    #[allow(dead_code)]
-    collective_pct: u8,
+    #[serde(default = "default_collective", rename = "collective_pct")]
+    _collective_pct: u8,
     #[serde(default = "default_free")]
     free_pct: u8,
 }
@@ -102,7 +101,7 @@ fn load_from_manifest() -> EffectiveRatiosWithProvenance {
         .unwrap_or(RawConstitutionalRatios {
             commons_pct: default_commons(),
             dwelling_pct: default_dwelling(),
-            collective_pct: default_collective(),
+            _collective_pct: default_collective(),
             free_pct: default_free(),
         });
     let commons = raw

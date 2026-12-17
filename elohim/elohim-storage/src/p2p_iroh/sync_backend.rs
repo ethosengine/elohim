@@ -19,7 +19,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use iroh::{Endpoint, NodeAddr, NodeId};
+use iroh::{Endpoint, EndpointAddr as NodeAddr, EndpointId as NodeId};
 use sha2::{Digest, Sha256};
 use tracing::{debug, info, warn};
 
@@ -287,7 +287,7 @@ async fn pull_announced_doc(
     h_app_id: &str,
     doc_id: &str,
 ) {
-    let peer_id = addr.node_id;
+    let peer_id = addr.id;
     let have_heads = sync_manager
         .get_heads(h_app_id, doc_id)
         .await

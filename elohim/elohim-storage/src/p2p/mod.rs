@@ -10301,7 +10301,7 @@ impl P2PNode {
         #[cfg(feature = "p2p-iroh")]
         let targets: Vec<AcquisitionTarget> = {
             let entries = crate::p2p_iroh::iroh_fetch_leg()
-                .map(|leg| leg.book().snapshot(Some(&leg.endpoint().node_id())))
+                .map(|leg| leg.book().snapshot(Some(&leg.endpoint().id())))
                 .unwrap_or_default();
             acquisition_dispatch::plan_acquisition_targets_selected(
                 &peers,
@@ -11483,7 +11483,7 @@ pub(crate) enum PullKind {
 }
 
 #[cfg(feature = "p2p-iroh")]
-type IrohPushAddr = iroh::NodeAddr;
+type IrohPushAddr = iroh::EndpointAddr;
 #[cfg(not(feature = "p2p-iroh"))]
 type IrohPushAddr = ();
 
@@ -11512,7 +11512,7 @@ fn iroh_push_addr_for(_agent_cid: &str, _libp2p_id: Option<&str>) -> Option<Iroh
 /// `ShardService` responder (`PushAck`).
 #[cfg(feature = "p2p-iroh")]
 async fn push_shard_over_iroh(
-    addr: iroh::NodeAddr,
+    addr: iroh::EndpointAddr,
     cid: &ByteCid,
     data: Vec<u8>,
     h_app_id: &str,
@@ -11551,7 +11551,7 @@ pub(crate) async fn acquire_over_iroh(
     ctx: AcquisitionIngestCtx,
     content_id: String,
     label: String,
-    addr: iroh::NodeAddr,
+    addr: iroh::EndpointAddr,
     kind: PullKind,
 ) {
     use crate::p2p_iroh::IrohShardClient;
@@ -11640,7 +11640,7 @@ pub(crate) async fn acquire_over_iroh(
         false,
     );
     debug!(id = %content_id, peer = %label, transport = "iroh", "Received content record from peer");
-    let sender = crate::services::custody_standing::Requester::iroh(addr.node_id.to_string());
+    let sender = crate::services::custody_standing::Requester::iroh(addr.id.to_string());
     if let StoredRecord::Stored {
         blob_cid: Some(hash),
     } = store_acquired_record(&ctx, sender, *record).await

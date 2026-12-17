@@ -279,7 +279,6 @@ impl SoakContext {
     /// [`crate::services::boot_registration`] is private, and the value it
     /// resolved is already on this node's `stewarded_nodes` row. Callers that
     /// have neither pass `0` — the field is a diversity hint, never a gate.
-    #[allow(clippy::too_many_arguments)]
     pub fn from_runtime(
         config: &crate::config::Config,
         channel_id: impl Into<String>,
@@ -725,12 +724,12 @@ pub async fn author_soak_attestation(
 /// `issue_attestation`, so a re-authored copy cannot appear here.
 #[derive(Debug, Clone, Deserialize)]
 struct SubjectAttestationWire {
-    #[allow(dead_code)]
-    cid: String,
-    #[allow(dead_code)]
-    attestation_kind: String,
-    #[allow(dead_code)]
-    subject_cid: String,
+    #[serde(rename = "cid")]
+    _cid: String,
+    #[serde(rename = "attestation_kind")]
+    _attestation_kind: String,
+    #[serde(rename = "subject_cid")]
+    _subject_cid: String,
     issuer_cid: String,
 }
 

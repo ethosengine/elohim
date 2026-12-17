@@ -20,7 +20,7 @@ use elohim_epr_rea::model::canonical_bytes;
 use elohim_epr_rea::{atom_cid, FlowEvent, FlowRecord, FlowStore, SidecarFlowStore};
 use eprfs_core::{BlobCid, TreeEntry, TreeEntryKind, TreeLimits, TreePath, View};
 use iroh::endpoint::{Connection, VarInt};
-use iroh::{Endpoint, NodeAddr};
+use iroh::{Endpoint, EndpointAddr as NodeAddr};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 

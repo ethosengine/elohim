@@ -147,9 +147,8 @@ async fn handle_create_collective(
     req: Request<Incoming>,
     hc_registry: Option<&Arc<HcClientRegistry>>,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let svc = match require_qahal_service(hc_registry) {
-        Ok(s) => s,
-        Err(resp) => return Ok(resp),
+    let Some(svc) = qahal_service(hc_registry) else {
+        return Ok(response_503_imagodei_bridge_offline());
     };
     let input: CreateCollabCollectiveInputView = parse_body(req).await?;
     match svc.create_collective(input).await {
@@ -163,9 +162,8 @@ async fn handle_get_collective(
     cid: &str,
     hc_registry: Option<&Arc<HcClientRegistry>>,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let svc = match require_qahal_service(hc_registry) {
-        Ok(s) => s,
-        Err(resp) => return Ok(resp),
+    let Some(svc) = qahal_service(hc_registry) else {
+        return Ok(response_503_imagodei_bridge_offline());
     };
     match svc.fetch_collective(cid).await {
         Ok(view) => Ok(response::ok(&view)),
@@ -179,9 +177,8 @@ async fn handle_create_collab_agreement(
     req: Request<Incoming>,
     hc_registry: Option<&Arc<HcClientRegistry>>,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let svc = match require_qahal_service(hc_registry) {
-        Ok(s) => s,
-        Err(resp) => return Ok(resp),
+    let Some(svc) = qahal_service(hc_registry) else {
+        return Ok(response_503_imagodei_bridge_offline());
     };
     let input: CreateCollabAgreementInputView = parse_body(req).await?;
     match svc.create_collab_agreement(input).await {
@@ -200,9 +197,8 @@ async fn handle_attest_collab_agreement(
     path_cid: &str,
     hc_registry: Option<&Arc<HcClientRegistry>>,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let svc = match require_qahal_service(hc_registry) {
-        Ok(s) => s,
-        Err(resp) => return Ok(resp),
+    let Some(svc) = qahal_service(hc_registry) else {
+        return Ok(response_503_imagodei_bridge_offline());
     };
     let input: AttestCollabAgreementInputView = parse_body(req).await?;
 
@@ -226,9 +222,8 @@ async fn handle_get_collab(
     cid: &str,
     hc_registry: Option<&Arc<HcClientRegistry>>,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let svc = match require_qahal_service(hc_registry) {
-        Ok(s) => s,
-        Err(resp) => return Ok(resp),
+    let Some(svc) = qahal_service(hc_registry) else {
+        return Ok(response_503_imagodei_bridge_offline());
     };
     match svc.fetch_collab_qahal(cid).await {
         Ok(view) => Ok(response::ok(&view)),
@@ -248,9 +243,8 @@ async fn handle_withdraw_membership(
     path_cid: &str,
     hc_registry: Option<&Arc<HcClientRegistry>>,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let svc = match require_qahal_service(hc_registry) {
-        Ok(s) => s,
-        Err(resp) => return Ok(resp),
+    let Some(svc) = qahal_service(hc_registry) else {
+        return Ok(response_503_imagodei_bridge_offline());
     };
     let input: WithdrawMembershipInputView = parse_body(req).await?;
 
@@ -273,29 +267,9 @@ async fn handle_withdraw_membership(
 // Helper — resolve QahalService from registry
 // =============================================================================
 
-/// Resolve a `QahalService` from the HcClientRegistry's imagodei slot.
-///
-/// Returns `Ok(QahalService)` when the imagodei HcClient is wired in.
-/// Returns `Err(Response<...>)` containing a `503 IMAGODEI_BRIDGE_OFFLINE`
-/// response when the registry or imagodei slot is absent — same machine-readable
-/// contract as `api/account.rs`.
-///
-/// Note: We return `Ok(QahalService { … })` on each call rather than holding
-/// a cached `Arc<QahalService>` in `Services`.  The `HcClient` it wraps is
-/// already behind an `Arc`, so no extra allocation cost is incurred in practice.
-#[allow(clippy::result_large_err)]
-fn require_qahal_service(
-    hc_registry: Option<&Arc<HcClientRegistry>>,
-) -> Result<QahalService, Response<Full<Bytes>>> {
-    let registry = match hc_registry {
-        Some(r) => r,
-        None => return Err(response_503_imagodei_bridge_offline()),
-    };
-    let hc = match registry.imagodei_client() {
-        Some(h) => h,
-        None => return Err(response_503_imagodei_bridge_offline()),
-    };
-    Ok(QahalService::new(hc))
+/// The caller chooses the route-specific offline response.
+pub(super) fn qahal_service(registry: Option<&Arc<HcClientRegistry>>) -> Option<QahalService> {
+    registry?.imagodei_client().map(QahalService::new)
 }
 
 /// 503 response body for the IMAGODEI_BRIDGE_OFFLINE contract.

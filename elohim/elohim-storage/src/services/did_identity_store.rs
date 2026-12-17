@@ -182,8 +182,8 @@ impl DidIdentityStore {
             })?;
         #[derive(serde::Deserialize)]
         struct NativeHuman {
-            #[allow(dead_code)]
-            action_hash: holochain_types::prelude::ActionHash,
+            #[serde(rename = "action_hash")]
+            _action_hash: holochain_types::prelude::ActionHash,
         }
         let human: Option<NativeHuman> =
             rmp_serde::from_slice(&result).map_err(|e| ElohimStoreError::Backend(e.to_string()))?;

@@ -30,7 +30,7 @@ use anyhow::Result;
 use iroh::{
     endpoint::Connection,
     protocol::{AcceptError, ProtocolHandler},
-    Endpoint, NodeAddr,
+    Endpoint, EndpointAddr as NodeAddr,
 };
 
 use super::codec::{read_frame_cbor_default, read_frame_default, write_frame, write_frame_cbor};

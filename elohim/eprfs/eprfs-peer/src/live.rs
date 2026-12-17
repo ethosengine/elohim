@@ -8,7 +8,7 @@ use elohim_live_session::{
 use iroh::{
     endpoint::Connection,
     protocol::{AcceptError, ProtocolHandler},
-    Endpoint, NodeId,
+    Endpoint, EndpointId as NodeId,
 };
 use placement_core::live::{select, Host, RelayBudget, DEFAULT_REPLICAS};
 use std::{
@@ -90,7 +90,7 @@ pub(crate) struct Protocol {
 
 impl ProtocolHandler for Protocol {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
-        let remote = connection.remote_node_id()?;
+        let remote = connection.remote_id();
         let Ok(_permit) = self.slots.try_acquire() else {
             return Ok(());
         };

@@ -256,11 +256,10 @@ within a single mode.
 
 ## Pinning
 
-`iroh = "=0.92"` + `iroh-blobs = "=0.94"` + `iroh-gossip = "=0.92"`
-(all pulled with stable ed25519-dalek 2.2 + curve25519-dalek 4.1;
-iroh-blobs 0.95+ moves to a broken pre-release crypto path). Coexists
-with current `holochain_client 0.9.0-dev.5` — no holochain bump
-required. See plan for the version-walk rationale.
+Storage and EPRFS use iroh 1.7.0 and iroh-gossip 0.103.0. Storage also
+uses iroh-blobs 0.105.0. The storage workspace lowers the gossip crate's
+Serde minimum to match Holochain. See [the patch notes](../../../../vendor/SECURITY.md)
+for the upstream checksum and removal condition.
 
 ## Phase 11 cutover prerequisites
 

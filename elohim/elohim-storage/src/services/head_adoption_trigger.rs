@@ -1404,7 +1404,10 @@ async fn offer_retained_head_hints(
 
 /// The drain loop proper. Returns rather than exiting the task, so the
 /// supervisor above can tell an orderly end from a panic.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The worker owns the receiver and shutdown signal and borrows no handles from the spawning task"
+)]
 async fn worker_loop(
     rx: &mut mpsc::Receiver<HeadAdoptionTrigger>,
     gate: &Arc<TriggerGate>,
@@ -1583,7 +1586,10 @@ impl TriggerIo for HcIo {
 
 /// One trigger, start to finish. Separated from the loop so the shutdown/select
 /// plumbing stays readable and the body is directly exercisable.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tests inject trigger IO independently of the worker queue, retry gate and both refusal caches"
+)]
 async fn process_trigger(
     trigger: &HeadAdoptionTrigger,
     io: Option<&dyn TriggerIo>,
@@ -1954,7 +1960,6 @@ where
 /// The courier step of the not-yet-walkable arm. `None` when it did not run:
 /// carry-the-election is off, the node's peer plane is not wired yet, or the doc
 /// names no head.
-#[allow(clippy::too_many_arguments)]
 async fn try_courier(
     trigger: &HeadAdoptionTrigger,
     hc: &Arc<HcClient>,
@@ -4341,7 +4346,6 @@ mod tests {
 /// Hosting has the same bounded queue/claim as its public bundle head. A partial
 /// native reconstruction schedules one existing rung even when the head itself
 /// is already current; exhausted work remains for the ordinary reconcile sweep.
-#[allow(clippy::too_many_arguments)]
 async fn finish_hosting_or_retry(
     trigger: &HeadAdoptionTrigger,
     hc: &Arc<HcClient>,

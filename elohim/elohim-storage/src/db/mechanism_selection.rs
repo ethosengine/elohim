@@ -174,7 +174,8 @@ pub struct MechanismSelectionRow {
 }
 
 #[derive(Insertable, AsChangeset, Debug, Clone)]
-#[diesel(table_name = mechanism_selection)]
+// A projection replaces the whole row. A closed proposal must clear its stored fields.
+#[diesel(table_name = mechanism_selection, treat_none_as_null = true)]
 pub struct UpsertMechanismSelection<'a> {
     pub entity_type: &'a str,
     pub entity_id: &'a str,
@@ -224,11 +225,6 @@ struct GovernanceStateSlim {
 struct ProposalSlim {
     id: String,
     voting_mechanism: String,
-    // Queried for symmetry with the proposals table shape but not yet consumed
-    // by the mechanism-derivation logic. Retain the field so the row decodes
-    // against the live schema; mark unread to satisfy clippy.
-    #[allow(dead_code)]
-    status: String,
 }
 
 /// Compute the MechanismSelectionView for (entity_type, entity_id).
@@ -277,46 +273,26 @@ pub fn project_mechanism_selection(
         })?
         .map(|voting_state| GovernanceStateSlim { voting_state });
 
-    // Rule 1: No governance state, or votingState in settled_states → level 0
-    if let Some(ref state) = gov_state {
-        if ladder
-            .settled_states
-            .iter()
-            .any(|s| s == &state.voting_state)
-        {
-            return upsert_and_return(
-                conn,
-                entity_type,
-                entity_id,
-                0,
-                "none",
-                "angular",
-                true,
-                false,
-                false,
-                None,
-                None,
-                policy_cid,
-                &now,
-            );
-        }
-    } else {
-        // No governance state at all → level 0 (untracked content)
-        return upsert_and_return(
-            conn,
-            entity_type,
-            entity_id,
-            0,
-            "none",
-            "angular",
-            true,
-            false,
-            false,
-            None,
-            None,
-            policy_cid,
-            &now,
-        );
+    // Rule 1: missing and settled states both restrict interaction to the context menu.
+    let base = UpsertMechanismSelection {
+        entity_type,
+        entity_id,
+        level: 0,
+        mechanism: "none",
+        render_target: "angular",
+        context_menu_only: 1,
+        allow_reactions: 0,
+        allow_graduated_feedback: 0,
+        active_proposal_id: None,
+        active_proposal_mechanism: None,
+        policy_manifest_cid: policy_cid,
+        computed_at: &now,
+    };
+    if gov_state
+        .as_ref()
+        .is_none_or(|state| ladder.settled_states.contains(&state.voting_state))
+    {
+        return upsert_and_return(conn, base);
     }
 
     // 3. Check for an active Proposal on this entity (content_id = entity_id).
@@ -327,19 +303,10 @@ pub fn project_mechanism_selection(
         .filter(proposals::status.ne("withdrawn"))
         .filter(proposals::status.ne("superseded"))
         .filter(proposals::status.ne("closed"))
-        .select((
-            proposals::id,
-            proposals::voting_mechanism,
-            proposals::status,
-        ))
-        .first::<(String, String, String)>(conn)
+        .select((proposals::id, proposals::voting_mechanism))
+        .first::<ProposalSlim>(conn)
         .optional()
-        .map_err(|e| StorageError::Database(format!("mechanism_selection proposal load: {e}")))?
-        .map(|(id, voting_mechanism, status)| ProposalSlim {
-            id,
-            voting_mechanism,
-            status,
-        });
+        .map_err(|e| StorageError::Database(format!("mechanism_selection proposal load: {e}")))?;
 
     // Rule 2: Active proposal → level from mechanism_level_map (3–7), renderTarget = "psephos"
     if let Some(ref proposal) = active_proposal {
@@ -350,18 +317,17 @@ pub fn project_mechanism_selection(
             .unwrap_or_else(|| default_mechanism_level(&proposal.voting_mechanism));
         return upsert_and_return(
             conn,
-            entity_type,
-            entity_id,
-            level,
-            &proposal.voting_mechanism.clone(),
-            "psephos",
-            false,
-            true,
-            true,
-            Some(proposal.id.as_str()),
-            Some(proposal.voting_mechanism.as_str()),
-            policy_cid,
-            &now,
+            UpsertMechanismSelection {
+                level,
+                mechanism: &proposal.voting_mechanism,
+                render_target: "psephos",
+                context_menu_only: 0,
+                allow_reactions: 1,
+                allow_graduated_feedback: 1,
+                active_proposal_id: Some(&proposal.id),
+                active_proposal_mechanism: Some(&proposal.voting_mechanism),
+                ..base
+            },
         );
     }
 
@@ -379,83 +345,35 @@ pub fn project_mechanism_selection(
             })?
     };
 
-    // Rule 3: Content type in feedback_inviting_content_types → level 2 (graduated feedback)
-    if let Some(ref ct) = content_type {
-        if ladder.feedback_inviting_types.iter().any(|t| t == ct) {
-            return upsert_and_return(
-                conn,
-                entity_type,
-                entity_id,
-                2,
-                "graduated-feedback",
-                "angular",
-                false,
-                true,
-                true,
-                None,
-                None,
-                policy_cid,
-                &now,
-            );
-        }
-    }
-
-    // Rule 4: Default level (usually 1 = reactions only)
-    let level = ladder.default_level_no_proposal;
-    let mechanism = if level <= 1 {
-        "reactions"
+    let level = if content_type
+        .as_ref()
+        .is_some_and(|ct| ladder.feedback_inviting_types.contains(ct))
+    {
+        2
     } else {
-        "graduated-feedback"
+        ladder.default_level_no_proposal
     };
     upsert_and_return(
         conn,
-        entity_type,
-        entity_id,
-        level,
-        mechanism,
-        "angular",
-        false,
-        level >= 1,
-        level >= 2,
-        None,
-        None,
-        policy_cid,
-        &now,
+        UpsertMechanismSelection {
+            level,
+            mechanism: if level <= 1 {
+                "reactions"
+            } else {
+                "graduated-feedback"
+            },
+            context_menu_only: 0,
+            allow_reactions: i32::from(level >= 1),
+            allow_graduated_feedback: i32::from(level >= 2),
+            ..base
+        },
     )
 }
 
-/// Upsert a mechanism_selection row and return the view.
-#[allow(clippy::too_many_arguments)]
 fn upsert_and_return(
     conn: &mut SqliteConnection,
-    entity_type: &str,
-    entity_id: &str,
-    level: i32,
-    mechanism: &str,
-    render_target: &str,
-    context_menu_only: bool,
-    allow_reactions: bool,
-    allow_graduated_feedback: bool,
-    active_proposal_id: Option<&str>,
-    active_proposal_mechanism: Option<&str>,
-    policy_manifest_cid: Option<&str>,
-    computed_at: &str,
+    row: UpsertMechanismSelection<'_>,
 ) -> Result<MechanismSelectionView, StorageError> {
-    let row = UpsertMechanismSelection {
-        entity_type,
-        entity_id,
-        level,
-        mechanism,
-        render_target,
-        context_menu_only: context_menu_only as i32,
-        allow_reactions: allow_reactions as i32,
-        allow_graduated_feedback: allow_graduated_feedback as i32,
-        active_proposal_id,
-        active_proposal_mechanism,
-        policy_manifest_cid,
-        computed_at,
-    };
-
     diesel::insert_into(mechanism_selection::table)
         .values(&row)
         .on_conflict((
@@ -468,18 +386,18 @@ fn upsert_and_return(
         .map_err(|e| StorageError::Database(format!("mechanism_selection upsert: {e}")))?;
 
     Ok(MechanismSelectionView {
-        entity_type: entity_type.to_string(),
-        entity_id: entity_id.to_string(),
-        level,
-        mechanism: mechanism.to_string(),
-        render_target: render_target.to_string(),
-        context_menu_only,
-        allow_reactions,
-        allow_graduated_feedback,
-        active_proposal_id: active_proposal_id.map(String::from),
-        active_proposal_mechanism: active_proposal_mechanism.map(String::from),
-        policy_manifest_cid: policy_manifest_cid.map(String::from),
-        computed_at: computed_at.to_string(),
+        entity_type: row.entity_type.to_string(),
+        entity_id: row.entity_id.to_string(),
+        level: row.level,
+        mechanism: row.mechanism.to_string(),
+        render_target: row.render_target.to_string(),
+        context_menu_only: row.context_menu_only == 1,
+        allow_reactions: row.allow_reactions == 1,
+        allow_graduated_feedback: row.allow_graduated_feedback == 1,
+        active_proposal_id: row.active_proposal_id.map(String::from),
+        active_proposal_mechanism: row.active_proposal_mechanism.map(String::from),
+        policy_manifest_cid: row.policy_manifest_cid.map(String::from),
+        computed_at: row.computed_at.to_string(),
     })
 }
 
@@ -534,6 +452,47 @@ pub fn reproject_all_mechanism_selections(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_tracks_governance_and_active_proposals() {
+        let pool = crate::test_util::test_pool();
+        let mut conn = pool.get().unwrap();
+        let untracked = project_mechanism_selection(&mut conn, "content", "one").unwrap();
+        assert!(untracked.context_menu_only);
+        assert!(!untracked.allow_reactions);
+
+        diesel::sql_query("INSERT INTO governance_states (id, entity_type, entity_id, voting_state, created_at, updated_at)
+            VALUES ('g1', 'content', 'one', 'open', datetime('now'), datetime('now'))")
+            .execute(&mut conn).unwrap();
+        let tracked = project_mechanism_selection(&mut conn, "content", "one").unwrap();
+        assert_eq!(tracked.mechanism, "reactions");
+        assert!(tracked.allow_reactions);
+        assert!(!tracked.allow_graduated_feedback);
+
+        diesel::sql_query("INSERT INTO proposals (id, content_id, proposer_presence_id, title, body, voting_mechanism, created_at, updated_at)
+            VALUES ('p1', 'one', 'steward', 'Motion', 'Vote', 'approval', datetime('now'), datetime('now'))")
+            .execute(&mut conn).unwrap();
+        let voting = project_mechanism_selection(&mut conn, "content", "one").unwrap();
+        assert_eq!(voting.render_target, "psephos");
+        assert_eq!(voting.active_proposal_id.as_deref(), Some("p1"));
+        let stored = fetch_mechanism_selection(&mut conn, "content", "one")
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.mechanism, "approval");
+        assert_eq!(stored.level, voting.level);
+
+        diesel::update(proposals::table.find("p1"))
+            .set(proposals::status.eq("closed"))
+            .execute(&mut conn)
+            .unwrap();
+        let closed = project_mechanism_selection(&mut conn, "content", "one").unwrap();
+        assert_eq!(closed.mechanism, "reactions");
+        let stored = fetch_mechanism_selection(&mut conn, "content", "one")
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.active_proposal_id, None);
+        assert_eq!(stored.active_proposal_mechanism, None);
+    }
 
     #[test]
     fn default_ladder_has_two_settled_states() {

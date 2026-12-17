@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use iroh::{Endpoint, NodeAddr};
+use iroh::{Endpoint, EndpointAddr as NodeAddr};
 use tracing::{debug, info, warn};
 
 use super::{IrohPeerBook, IrohSyncClient};
@@ -66,7 +66,7 @@ pub async fn run_iroh_sync_round(
     head_adoption: Option<&TriggerGate>,
 ) {
     crate::metrics::inc_iroh_sync_round();
-    let peers = peer_book.snapshot(Some(&endpoint.node_id()));
+    let peers = peer_book.snapshot(Some(&endpoint.id()));
     debug!(peer_count = peers.len(), "iroh sync round started");
 
     let client = IrohSyncClient::new(endpoint);
@@ -82,7 +82,7 @@ async fn sync_peer(
     db_pool: Option<&DbPool>,
     head_adoption: Option<&TriggerGate>,
 ) {
-    let peer_id = peer.node_id;
+    let peer_id = peer.id;
     let mut offset = 0;
 
     loop {
@@ -219,12 +219,12 @@ async fn sync_document(
             }
             SyncResponse::Error { message } => {
                 crate::metrics::inc_iroh_sync_request("sync_changes", "error_response");
-                warn!(peer = %peer.node_id, doc_id = %remote.doc_id, error = %message, "iroh sync changes rejected by peer");
+                warn!(peer = %peer.id, doc_id = %remote.doc_id, error = %message, "iroh sync changes rejected by peer");
                 return SettleOutcome::Other;
             }
             other => {
                 crate::metrics::inc_iroh_sync_request("sync_changes", "error_response");
-                warn!(peer = %peer.node_id, doc_id = %remote.doc_id, response = ?other, "iroh sync changes returned an unexpected response");
+                warn!(peer = %peer.id, doc_id = %remote.doc_id, response = ?other, "iroh sync changes returned an unexpected response");
                 return SettleOutcome::Other;
             }
         };
@@ -232,7 +232,7 @@ async fn sync_document(
 
         if changes.is_empty() {
             if has_more {
-                warn!(peer = %peer.node_id, doc_id = %remote.doc_id, "iroh sync peer claimed more changes after an empty page");
+                warn!(peer = %peer.id, doc_id = %remote.doc_id, "iroh sync peer claimed more changes after an empty page");
             }
             return SettleOutcome::Ok;
         }
@@ -256,7 +256,7 @@ async fn sync_document(
                     sync_manager,
                     db_pool,
                     &remote.doc_id,
-                    Some(peer.node_id),
+                    Some(peer.id),
                     head_adoption,
                 )
                 .await
@@ -266,10 +266,10 @@ async fn sync_document(
                         origin_timestamps,
                     );
                 }
-                info!(peer = %peer.node_id, doc_id = %remote.doc_id, changes = change_count, "iroh sync changes applied");
+                info!(peer = %peer.id, doc_id = %remote.doc_id, changes = change_count, "iroh sync changes applied");
             }
             Err(error) => {
-                warn!(peer = %peer.node_id, doc_id = %remote.doc_id, error = %error, "iroh sync failed to apply changes");
+                warn!(peer = %peer.id, doc_id = %remote.doc_id, error = %error, "iroh sync failed to apply changes");
                 return SettleOutcome::Other;
             }
         }
@@ -278,7 +278,7 @@ async fn sync_document(
             return SettleOutcome::Ok;
         }
         if page + 1 == MAX_CHANGE_PAGES_PER_DOCUMENT {
-            warn!(peer = %peer.node_id, doc_id = %remote.doc_id, pages = MAX_CHANGE_PAGES_PER_DOCUMENT, "iroh sync change-page ceiling reached");
+            warn!(peer = %peer.id, doc_id = %remote.doc_id, pages = MAX_CHANGE_PAGES_PER_DOCUMENT, "iroh sync change-page ceiling reached");
         }
     }
     // Page ceiling reached without converging — the slot frees, the doc is not
@@ -299,7 +299,7 @@ async fn request(
             // anyhow, so the bounded truthful label here is request_failed.
             // `dial_failed` remains reserved for a future typed client error.
             crate::metrics::inc_iroh_sync_request(kind, "request_failed");
-            warn!(peer = %peer.node_id, request_kind = kind, error = %error, "iroh sync request failed");
+            warn!(peer = %peer.id, request_kind = kind, error = %error, "iroh sync request failed");
             None
         }
     }
@@ -326,7 +326,7 @@ pub(crate) async fn reverse_project(
     sync_manager: &SyncManager,
     db_pool: Option<&DbPool>,
     doc_id: &str,
-    peer: Option<iroh::NodeId>,
+    peer: Option<iroh::EndpointId>,
     head_adoption: Option<&TriggerGate>,
 ) -> bool {
     if !doc_id.starts_with("node:") {
@@ -392,8 +392,8 @@ mod tests {
         )
     }
 
-    fn a_peer() -> iroh::NodeId {
-        iroh::SecretKey::generate(&mut rand::rngs::OsRng).public()
+    fn a_peer() -> iroh::EndpointId {
+        iroh::SecretKey::generate().public()
     }
 
     fn put(doc: &mut automerge::Automerge, key: &str, value: &str) -> Vec<String> {

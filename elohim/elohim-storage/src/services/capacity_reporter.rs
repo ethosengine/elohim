@@ -444,20 +444,10 @@ mod tests {
     use crate::db::local_sessions::{create_session, CreateLocalSessionInput};
     use crate::test_util::test_pool;
     use std::fs;
-    use std::sync::Mutex;
     use tempfile::TempDir;
 
-    /// Serializes the `run_report_once` tests that assert on the process-global
-    /// `ELOHIM_CUSTODIAN_*_BYTES` gauges immediately after setting them — without
-    /// this, the two tests below (and, in principle, any other test touching the
-    /// same gauges) could race each other in parallel test threads. Poisoning
-    /// (a prior panic while holding the lock) is tolerated.
-    static CUSTODIAN_GAUGE_TEST_LOCK: Mutex<()> = Mutex::new(());
-    fn lock_custodian_gauges() -> std::sync::MutexGuard<'static, ()> {
-        CUSTODIAN_GAUGE_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-    }
+    // Gauge values are shared by all test runtimes. Wait without blocking a worker.
+    static CUSTODIAN_GAUGE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn measurement(used: u64, free: u64, total: u64, stewarded: u64) -> CapacityMeasurement {
         CapacityMeasurement {
@@ -612,10 +602,9 @@ mod tests {
 
     // The guard serializes process-global gauges for the entire async test. It
     // intentionally spans `.await`; releasing it earlier reintroduces flakes.
-    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn run_report_once_upserts_and_sets_gauges_when_identity_resolves() {
-        let _guard = lock_custodian_gauges();
+        let _guard = CUSTODIAN_GAUGE_TEST_LOCK.lock().await;
         crate::metrics::register_all(); // idempotent (Once-guarded)
         let pool = test_pool();
         let tmp = TempDir::new().unwrap();
@@ -657,10 +646,9 @@ mod tests {
 
     // The guard serializes process-global gauges for the entire async test. It
     // intentionally spans `.await`; releasing it earlier reintroduces flakes.
-    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn run_report_once_skips_upsert_but_still_sets_gauges_when_no_identity_resolves() {
-        let _guard = lock_custodian_gauges();
+        let _guard = CUSTODIAN_GAUGE_TEST_LOCK.lock().await;
         crate::metrics::register_all(); // idempotent (Once-guarded)
         let pool = test_pool();
         let tmp = TempDir::new().unwrap();

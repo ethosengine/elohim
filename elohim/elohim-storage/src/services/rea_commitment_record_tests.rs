@@ -527,10 +527,8 @@ async fn explicit_refresh_wrong_id_refuses_before_record_read() {
         "own-provide",
         None,
         std::future::ready(Ok(Some(observed))),
-        |_| {
-            panic!("wrong undertaking must not invoke exact-record reader");
-            #[allow(unreachable_code)]
-            std::future::ready(Ok(None))
+        |_| -> std::future::Ready<Result<Option<CarriedRecordWire>, StorageError>> {
+            panic!("wrong undertaking must not invoke exact-record reader")
         },
     )
     .await;

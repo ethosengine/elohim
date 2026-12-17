@@ -22,7 +22,7 @@ use anyhow::Result;
 use iroh::{
     endpoint::Connection,
     protocol::{AcceptError, ProtocolHandler},
-    Endpoint, NodeAddr,
+    Endpoint, EndpointAddr as NodeAddr,
 };
 
 use super::codec::{read_frame, write_frame_bounded};
@@ -66,15 +66,8 @@ impl std::fmt::Debug for IrohShardProtocol {
 
 impl ProtocolHandler for IrohShardProtocol {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
-        // Resolved ONCE per connection: the remote `NodeId` is a property of the
-        // QUIC connection, not of a stream. A connection that cannot name its
-        // peer yields `Requester::iroh("")`, which resolves to no agent and so
-        // fails closed on every private row.
-        let requester = connection
-            .remote_node_id()
-            .ok()
-            .map(|node_id| Requester::iroh(node_id.to_string()))
-            .unwrap_or_else(|| Requester::iroh(String::new()));
+        // The authenticated endpoint identity applies to every stream on this connection.
+        let requester = Requester::iroh(connection.remote_id().to_string());
         loop {
             let (mut send, mut recv) = match connection.accept_bi().await {
                 Ok(streams) => streams,

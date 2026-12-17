@@ -380,7 +380,6 @@ pub struct ResourceUsageView {
 }
 
 /// Shefa compute contribution (placeholder for future)
-#[allow(dead_code)]
 pub struct ShefaView {
     pub cpu_hours: String,
     pub storage: String,

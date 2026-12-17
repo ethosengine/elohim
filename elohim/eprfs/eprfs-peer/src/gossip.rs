@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use iroh::endpoint::{Connection, VarInt};
 use iroh::protocol::{AcceptError, ProtocolHandler};
-use iroh_gossip::net::Gossip;
+use iroh_gossip::Gossip;
 
 use crate::connections::{ConnectionBook, NOT_ADMITTED};
 use crate::gate::SharedAdmission;
@@ -52,7 +52,7 @@ impl GatedGossip {
 impl ProtocolHandler for GatedGossip {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         // The handshake proved the peer holds this node id's key. Fail closed on a poisoned lock.
-        let remote = connection.remote_node_id()?;
+        let remote = connection.remote_id();
         // Booked under the same read of admission that admitted it, so a reload (which takes the
         // write lock, then closes what the book holds) cannot slip between the two.
         let admitted = match self.admission.read() {

@@ -74,7 +74,10 @@ pub enum ReachLevel {
 
 impl ReachLevel {
     /// Parse from string
-    #[allow(clippy::should_implement_trait)]
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "This public parser is infallible and maps unknown legacy labels to Commons"
+    )]
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "private" => ReachLevel::Private,

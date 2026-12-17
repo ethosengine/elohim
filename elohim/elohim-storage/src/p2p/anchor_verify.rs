@@ -252,7 +252,10 @@ pub async fn run_pass_from(
 }
 
 /// The pass itself, with its memory, ladder and clock injected.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The verification pass accepts an independent cursor, clock, retry ladder and budget for deterministic tests"
+)]
 pub async fn run_pass_with(
     resolver: &dyn HeadBatchResolver,
     pool: &DbPool,
