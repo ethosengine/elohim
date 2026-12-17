@@ -113,10 +113,10 @@ habits:
       - "a2o @concern:household-follows-head (genesis/a2o/features/devflow/epr-follows-its-head.feature — Act I host, the binary class of this invariant: a device that missed a landing heals at its next session, a session keeps its pinned CID, a failed health check or a dirty build never becomes the head, and moving back is a revert. Spec genesis/docs/superpowers/specs/2026-10-23-household-follows-latest-design.md, slices 1–2 = epr plus brit following its attested gitlink pin on one workspace)"
       - "a2o @device-declared-target (genesis/a2o/features/devflow/device-declared-target.feature, @concern:dataplane-convergence) — offline private declaration, projection replay, pinned-session notice and committed-base recovery; slice M"
     evidence: >
-      DELTA 2026-12-16 (session envelope). A restarted Codex session could not publish because its exited owner still had a PID. A zombie leader with workers still blocks succession. After the last worker exits, collection seals the old generation once. All 21 envelope and 18 CLI tests passed. On Ethosengine, targeted retirement closed generation 2 with a verified release and generation 3 produced measured trailers.
-    evidence-fingerprint: sha256:12e9009fc89a517e
-    evidence-bytes: 285174
-    evidence-entries: 187
+      DELTA 2026-12-17 (status unchanged). Resuming all three household peers exposed the redb v2 reader removal in iroh-blobs 0.105. The startup upgrade reopened copies of all three metadata files twice, preserved a tagged test row and left a rejected savepoint fixture byte-identical. Live household delivery still needs a fresh run.
+    evidence-fingerprint: sha256:c64694c00a0c673c
+    evidence-bytes: 285505
+    evidence-entries: 188
     guard: >
       Regression risk = the fleet-safety invariants in sync/projector.rs
       (empty-never-projects, reconcile-offers/events-assert, broadcast-tier reach
