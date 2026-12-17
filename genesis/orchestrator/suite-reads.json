@@ -100,6 +100,7 @@
       {"file": "pipeline-registry.test.mjs", "reads": ["**/build-manifest.json", "**/justfile", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
       {"file": "pipeline-budget.test.mjs", "reads": ["**/Jenkinsfile", "**/Jenkinsfile-elohim-edgenode", "**/build-manifest.json", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
       {"file": "delivery-series.test.mjs", "reads": [".claude/epr-meta/measures.yaml"]},
+      {"file": "sprint-delivery.test.mjs", "reads": []},
       {"file": "pipeline-results.test.mjs", "reads": []},
       {"file": "timer-dispatch.test.mjs", "tree": "git cat-file, merge-base and diff over the real repository history"},
       {"file": "record-pipeline-verdicts.test.mjs", "reads": []},
