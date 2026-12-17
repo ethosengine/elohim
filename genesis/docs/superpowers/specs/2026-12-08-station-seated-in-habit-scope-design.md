@@ -19,8 +19,8 @@ graduation-trigger: >-
   station walks claim, fulfil, verdict, appointment and acceptance to an established acceptance.
 cites:
   - genesis/data/timeline/backlog/plan-ledger-drift-station-records-orphan-on-every-edit.md
-  - "unattended-gate-carry-plan | Unattended gate carry under a steward grant | sha256:b8228ab515606cb9 | path: genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md"
-  - "native-dev-tooling-over-peers-plan | Native developer CI/CD over peers | sha256:f9d7a53f95ee998e | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
+  - "unattended-gate-carry-plan | Unattended gate carry under a steward grant | sha256:137c1dcf008e8ba7 | path: genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md"
+  - "native-dev-tooling-over-peers-plan | Native developer CI/CD over peers | sha256:de27b42b3bc23f8d | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
   - "epr-rea-valueflow-fabric | EPR-REA ValueFlow Fabric | sha256:daeaea269b8ba814 | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
 ---
 

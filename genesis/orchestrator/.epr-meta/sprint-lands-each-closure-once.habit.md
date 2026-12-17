@@ -350,3 +350,5 @@ DELTA 2026-12-17 (F5, RED preserved). At d9c89b778 Ethosengine and Shem built th
 DELTA 2026-12-17 (K7, RED preserved). Ethosengine verified AlmaLinux's signed v2 GCC 14.4.1 and binutils 2.41-63 packages against Shem's six reported executable hashes including unzip from its own package. With GCC 14.3.1 and 14.4.1 the local 99-line input documents differed only on the five compiler rows. Both PIE modes ran and 203 artifact tests passed. Sibling production and reciprocal draws still require separate live evidence.
 
 DELTA 2026-12-17 (K7, RED preserved). On 05a0f3c85 Ethosengine and Shem produced 534,401,048 and 534,586,400 bytes with distinct keys under one family. Both local repeats hit. Both published notes matched their custody records. The two sibling draws await compatible daemons and the fresh F1r landing awaits integration.
+
+DELTA 2026-12-17 (F1 ticked; status unchanged, RED preserved). On the 2026-12-11 staged recovery above, which a Shem reviewer read as met as STAGED, after the steward ruled on 2026-12-17 that closing finished work is an integrator decision. Rows 251 and 252 stay open.

@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-17 (CD-no-fingerprint, shadow only). At d9c89b778 a single Brit invocation replaced 22 in the report. Three runs each returned byte-identical JSON, with median elapsed time 9.55 s before and 9.04 s after. Six focused tests passed, including reordered output and fallback after a partial or duplicate response. No gate was enrolled.
-    evidence-fingerprint: sha256:484686a2e29ab058
-    evidence-bytes: 65305
-    evidence-entries: 75
+      DELTA 2026-12-17b (CD-read-selects and CD-no-fingerprint ticked on their Verify lines; status unchanged). The 2026-12-02 shadow replay named eprfs for the `cecab9d08` diff. On Shem at `bf312d5139` all 22 inputs-only gates printed a key, an undeclared file moved none, and one changed declared input per gate moved its own key in 22 of 22. `GATE_READ_SELECT` stays off and no gate is enrolled. Receipt: genesis/a2o/reports/recovery/cd-no-fingerprint-mutation-20261217/.
+    evidence-fingerprint: sha256:2bd5db2b12a07f07
+    evidence-bytes: 65775
+    evidence-entries: 76
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-17 (K7, RED preserved). On 05a0f3c85 Ethosengine and Shem produced 534,401,048 and 534,586,400 bytes with distinct keys under one family. Both local repeats hit. Both published notes matched their custody records. The two sibling draws await compatible daemons and the fresh F1r landing awaits integration.
-    evidence-fingerprint: sha256:9f9030dc7e3cbffa
-    evidence-bytes: 129388
-    evidence-entries: 162
+      DELTA 2026-12-17 (F1 ticked; status unchanged, RED preserved). On the 2026-12-11 staged recovery above, which a Shem reviewer read as met as STAGED, after the steward ruled on 2026-12-17 that closing finished work is an integrator decision. Rows 251 and 252 stay open.
+    evidence-fingerprint: sha256:19763e0712d1190b
+    evidence-bytes: 129658
+    evidence-entries: 163
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
