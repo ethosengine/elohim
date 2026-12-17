@@ -216,6 +216,43 @@ mod tests {
     }
 
     #[test]
+    fn operator_projection_preserves_the_doorway_scope_and_every_deputy_capability() {
+        let pool = crate::test_util::test_pool();
+        let ctx = AppContext::default_lamad();
+        let mut c = wire("deputy", "created");
+        c.resource_classified_as_json = r#"["doorway-observe","topology.read"]"#.into();
+        c.in_scope_of_json = r#"["doorway:apex-elohim-host"]"#.into();
+        let scalar = crate::rea_projection::project_typed_commitment(&c);
+        assert_eq!(
+            scalar.resource_classified_as.as_deref(),
+            Some("doorway-observe")
+        );
+        assert_eq!(
+            scalar.in_scope_of.as_deref(),
+            Some("doorway:apex-elohim-host")
+        );
+
+        c.action = rea_commitments::OPERATE_DOORWAY_ACTION.into();
+        let input = crate::rea_projection::project_typed_commitment(&c);
+        let mut conn = pool.get().expect("connection");
+        apply(&mut conn, &ctx, None, input, "uhCkk-root", &c.state, false).expect("project");
+        let row = rea_commitments::get_commitment(&mut conn, &ctx, &c.id)
+            .expect("query")
+            .expect("projected operator");
+        assert_eq!(
+            row.in_scope_of,
+            Some(rea_commitments::doorway_scope("apex-elohim-host"))
+        );
+        let view = crate::views::ReaCommitmentView::from(row);
+        assert_eq!(
+            view.resource_classified_as.unwrap(),
+            ["doorway-observe", "topology.read"]
+        );
+        assert_eq!(view.in_scope_of.unwrap(), ["doorway:apex-elohim-host"]);
+        assert_eq!(view.dht_anchor_hash.as_deref(), Some("uhCkk-root"));
+    }
+
+    #[test]
     fn the_regression_guard_fires_only_on_proven_backwards_motion() {
         // The live shape: a cancelled hosting contract against a conductor that
         // still answers `active`.

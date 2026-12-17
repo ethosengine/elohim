@@ -2139,7 +2139,6 @@ mod provide_reach_tests {
     /// Insert a commitment row with explicit control over state + classification —
     /// `create_commitment` always forces state="proposed", which these tests
     /// need to bypass to exercise the active-state filter.
-    #[allow(clippy::too_many_arguments)]
     fn insert(
         conn: &mut SqliteConnection,
         ctx: &AppContext,

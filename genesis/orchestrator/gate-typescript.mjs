@@ -22,7 +22,7 @@ const modules = {
   [epr]: [...tools, '@ipld/dag-cbor', '@noble/ed25519', '@noble/hashes', 'multiformats', 'vitest'],
   [fs]: [...tools, '@elohim/epr', '@noble/hashes', 'multiformats'],
   [sdk]: [...tools, '@elohim/epr', '@elohim/eprfs', '@automerge/automerge', 'multiformats', 'zod'],
-  [seed]: [...tools, '@elohim/storage-client', '@holochain/client', '@noble/hashes', 'multiformats',
+  [seed]: [...tools, '@elohim/storage-client', '@holochain/client', '@msgpack/msgpack', '@noble/hashes', 'multiformats',
     'ws', 'yaml', '@types/ws', 'playwright', 'tsx', 'vitest'],
 };
 export const tsLauncher = 'genesis/orchestrator/gate-typescript.mjs';
@@ -32,7 +32,7 @@ export const tsGates = [
     packages: 'f41c56102af7df9e0a1f9e84aa510311965c28804378693bc2ae194bd478e6e9' },
   { project: 'genesis', file: seed + '/justfile', recipe: 'gate', dir: seed, kind: 'just',
     manifest: 'genesis/build-manifest.json', line: 'node ../orchestrator/gate-typescript.mjs genesis',
-    packages: 'ec8b38426ceb5394e0972bf15c733e6388e1d9bd22a3503b4e92c17ff1833994' },
+    packages: '7d2d8f14b3bc3c2d5440e2d47c169fa82be06b49332da9191146f7e4497e2ee5' },
 ];
 
 export function checkTsAncestors(dir) {

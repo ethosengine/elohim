@@ -12,14 +12,14 @@
  *   - elohim/elohim-storage/src/db/rea_commitments.rs (OPERATE_DOORWAY_ACTION)
  *   - genesis/docs/plans/2026-05-19-doorway-stewardship-chain-design.md
  *
- * Sister to seed-commitments.ts (custody-blob) — same POST endpoint, different
- * action discriminator. Same idempotency story: id is content-addressed over
- * (operator_agent_key, action, scope), re-runs collapse to 409.
+ * The id is content-addressed over (operator_agent_key, action, scope).
+ * Alpha uses the coordinator's idempotent create and checks the original issuer.
  *
  * Matthew is primary on household A and alpha; Adam is primary on apex,
  * with Matthew holding enumerated deputy capabilities there.
  *
- * Required: OPERATOR_STEWARD_STORAGE_URL names Matthew's conductor-backed
+ * Alpha CI authors through the verified steward cell and reads back from its storage peer.
+ * Outside that lane, OPERATOR_STEWARD_STORAGE_URL names Matthew's conductor-backed
  * storage. DOORWAY_URL names the doorway used to verify operator logins.
  * DOORWAY_ID selects household A (same default as hc-mesh.sh: alpha-elohim-host).
  * OPERATOR_BINDINGS_JSON optionally supplies a different binding set.
@@ -49,7 +49,7 @@ export interface OperatorBinding {
   testNetSteward?: string;
 }
 
-interface CommitmentBody {
+export interface CommitmentBody {
   id: string;
   action: string;
   provider: string;
@@ -329,6 +329,17 @@ export async function seedConfiguredOperatorBindings(
   doorwayUrl: string,
   bindings: OperatorBinding[] = defaultM5Bindings(),
 ): Promise<void> {
+  if (process.env.OPERATOR_STEWARD_FROM_PEERS === 'true') {
+    if (doorwayUrl !== 'https://doorway-alpha.elohim.host') {
+      throw new Error('OPERATOR_STEWARD_PEERS_ALPHA_ONLY');
+    }
+    const { stewardPeers, authorThroughSteward } = await import('./alpha-operator-bindings.js');
+    const peers = stewardPeers(STEWARD_HUMAN_ID, process.env);
+    const storage = createOperatorBindingClient(peers.storage, process.env.OPERATOR_STEWARD_STORAGE_API_KEY);
+    const keys = await operatorAgentKeysFromLogin(doorwayUrl, bindings.map(b => b.operatorHumanId));
+    const bodies = bindings.map(b => buildOperatorCommitmentBody(b, keys.get(b.operatorHumanId)));
+    return authorThroughSteward(STEWARD_HUMAN_ID, peers.conductor, bodies, storage);
+  }
   const client = createStewardOperatorBindingClient();
   const keys = await operatorAgentKeysFromLogin(
     doorwayUrl,

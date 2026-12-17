@@ -38,3 +38,5 @@ federation refreshes have no handler-level authorization (Codex census, CONFIRME
 ingress reachability PLAUSIBLE); the remaining admin checks read a scalar Mongo permission level;
 the operate-doorway resolver has no production caller and the commitment it reads is written
 diesel-direct, so it is not yet a network record.
+
+DELTA 2026-12-17 — Alpha CI selects Matthew by peer name, verifies the installed bootstrap steward and checks the authored record against storage. Genesis passed 768 tests (9 skipped) and the storage regression preserved both deputy capabilities and the doorway scope. Live issuance and dashboard standing remain unverified.

@@ -21,7 +21,7 @@
  * CONDUCTOR_CONNECT_TIMEOUT_MS (default 10000). Admin port = app port - 1.
  */
 
-import { AdminWebsocket, AppWebsocket, encodeHashToBase64 } from '@holochain/client';
+import { type AppInfo, AdminWebsocket, AppWebsocket, encodeHashToBase64 } from '@holochain/client';
 import { selectSeedCell } from './cell-target.js';
 import {
   conductorUrlForHuman,
@@ -86,7 +86,12 @@ function adminUrlFor(appUrl: string): URL {
 }
 
 /** The real reader: AppInfo.agent_pub_key over admin, then get_my_human over app. */
-export const readStewardCell: ConductorReader = async (appUrl, appIdPrefix, timeoutMs) => {
+export async function withStewardCell<T>(
+  appUrl: string,
+  appIdPrefix: string,
+  timeoutMs: number,
+  use: (reading: StewardCellReading, app: AppInfo, admin: AdminWebsocket, socket: AppWebsocket) => Promise<T>,
+): Promise<T | null> {
   const adminUrl = adminUrlFor(appUrl);
   const adminWs = await withTimeout(
     AdminWebsocket.connect({ url: adminUrl, wsClientOptions: { origin: 'http://localhost' } }),
@@ -115,7 +120,8 @@ export const readStewardCell: ConductorReader = async (appUrl, appIdPrefix, time
       timeoutMs,
       `get_my_human ${appUrl}`,
     );
-    return { agentPubKey, embodiedHumanId: extractHumanId(human) ?? null };
+    const reading = { agentPubKey, embodiedHumanId: extractHumanId(human) ?? null };
+    return await use(reading, app, adminWs, appWs);
   } finally {
     if (appWs) {
       await Promise.resolve((appWs.client as unknown as { close(): unknown }).close()).catch(
@@ -124,7 +130,10 @@ export const readStewardCell: ConductorReader = async (appUrl, appIdPrefix, time
     }
     await adminWs.client.close().catch(() => undefined);
   }
-};
+}
+
+export const readStewardCell: ConductorReader = (appUrl, appIdPrefix, timeoutMs) =>
+  withStewardCell(appUrl, appIdPrefix, timeoutMs, async reading => reading);
 
 export function createNodeIdentityResolver(
   opts: NodeIdentityResolverOptions = {},

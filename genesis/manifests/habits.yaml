@@ -1358,15 +1358,10 @@ habits:
     checks:
       - "a2o @concern:operator-dashboard-under-standing (genesis/a2o/features/doorway/operator-standing.feature — @act:i; authority is the household lane: `just test mesh features/doorway/operator-standing.feature`; the two @act:ii scenarios (Adam on alpha-B, Matthew as deputy) need the alpha fleet)"
     evidence: >
-      DELTA 2026-10-16b (story authored, status unchanged RED): genesis/a2o/features/doorway/operator-standing.feature,
-      two tagged Rules (Act I household, 13 pickles; Act II alpha fleet, 2). Blind-reader loop, 10 fresh readers,
-      per-round correctness/interpretability/preference: 1/4/2 READY, 0/6/3 REVISE, 0/5/3, 1/3/1, 1/4/3, 1/3/2 (real
-      defect: feature-level @act:i leaked onto Act II pickles; fixed with tagged Rule blocks), 1/4/3, 0/2/2, 0/4/2,
-      0/4/3, all READY after round 2. Every correctness and interpretability finding through round 10 was resolved in
-      the text; the loop was stopped by the operator's deferral of further rounds, not by a clean reader.
-    evidence-fingerprint: sha256:8132c2a5c24dfdeb
-    evidence-bytes: 1253
-    evidence-entries: 2
+      DELTA 2026-12-17 — Alpha CI selects Matthew by peer name, verifies the installed bootstrap steward and checks the authored record against storage. Genesis passed 768 tests (9 skipped) and the storage regression preserved both deputy capabilities and the doorway scope. Live issuance and dashboard standing remain unverified.
+    evidence-fingerprint: sha256:77032bb072968190
+    evidence-bytes: 1581
+    evidence-entries: 3
     refs:
       - "doorway/doorway-service/src/auth/operator.rs (capability resolver, no production caller yet) · src/server/http.rs op_gate_capability (the per-request gate pattern to reuse)"
       - "elohim/elohim-storage/src/db/rea_commitments.rs find_active_operator_binding · src/services/rea_commitment_service.rs (operate-doorway is diesel-direct today, not conductor-notarized)"

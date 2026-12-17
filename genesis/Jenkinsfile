@@ -923,6 +923,17 @@ def resolveE2eAdminKey() {
     return key
 }
 
+def seedOperatorBindings(String doorwayHost) {
+    // Read deployments at the workspace root. Verify Peer Mesh set PEER_STORAGE_URLS.
+    def operatorEnv = doorwayHost == 'https://doorway-alpha.elohim.host' ?
+        ["CONDUCTOR_URLS=${getConductorAppUrls()}", 'OPERATOR_STEWARD_FROM_PEERS=true'] : []
+    withEnv(operatorEnv) {
+        dir('genesis/seeder') {
+            sh "bash '${env.WORKSPACE}/genesis/scripts/ci/seed-operator-bindings.sh' '${doorwayHost}'"
+        }
+    }
+}
+
 /**
  * Seed Stewardship Allocations — affinity-based content→steward allocations
  * (genesis/seeder/src/seed-stewardship.ts; manifesto Part IV-C: content is
@@ -2063,9 +2074,7 @@ Seed IDs: ${params.SEED_IDS ?: '(all)'}
                         // bash in scripts/ci to stay under the Jenkinsfile CPS method limit.
                         sh "bash '${env.WORKSPACE}/genesis/scripts/ci/wait-storage-ready.sh' '${doorwayHost}'"
                         catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE') {
-                            dir('genesis/seeder') {
-                                sh "bash '${env.WORKSPACE}/genesis/scripts/ci/seed-operator-bindings.sh' '${doorwayHost}'"
-                            }
+                            seedOperatorBindings(doorwayHost)
                         }
                     }
                 }

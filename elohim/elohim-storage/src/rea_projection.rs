@@ -620,8 +620,18 @@ pub(crate) fn project_typed_commitment(c: &shefa_types::Commitment) -> CreateRea
 /// [`crate::db::rea_commitments::DEFAULT_COMMITMENT_STATE`]. An EMPTY string is
 /// an omission, not a state — both wire sources default the field to `""`.
 pub fn project_commitment_from_wire(fields: &CommitmentWireFields<'_>) -> CreateReaCommitmentInput {
-    let classified = first_or_none(parse_json_strings(fields.resource_classified_as_json));
-    let in_scope_of = first_or_none(parse_json_strings(fields.in_scope_of_json));
+    // Doorway bindings store JSON lists. Taking the first item drops deputy
+    // capabilities and breaks the exact JSON scope used by doorway_scope().
+    let project_list = |raw: Option<&str>| {
+        let values = parse_json_strings(raw);
+        if fields.action == crate::db::rea_commitments::OPERATE_DOORWAY_ACTION {
+            serde_json::to_string(&values).ok()
+        } else {
+            first_or_none(values)
+        }
+    };
+    let classified = project_list(fields.resource_classified_as_json);
+    let in_scope_of = project_list(fields.in_scope_of_json);
     let state = fields
         .state
         .map(str::trim)
