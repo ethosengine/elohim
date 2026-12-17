@@ -225,7 +225,7 @@ State (2026-11-14, lane K tick): slices 1 and 2 met. The sysroot derivation is r
 
 - [ ] **K7 — re-run the artifact-store sprint's owed receipts (F1r sibling reuse, the F2r fetch half) on the new key, reuse by family between devices with different compilers (H13)** (serves sprint-lands-each-closure-once)
 
-State (2026-12-17). K7 stays open. [Ethosengine's local checks](../sprints/2026-11-07-artifact-store/STATE.md#2026-12-17--k7-local-evidence-on-ethosengine) cover the storage oracle and emulated admission. Only one compiler profile is verified. F2r requires two fresh family draws with accepted membership. The historical G1 result remains separate from F1r's fresh hooked reuse and linked Use.
+State (2026-12-17). K7 stays open. [Both native compiler profiles](../sprints/2026-11-07-artifact-store/STATE.md#2026-12-17--k7-native-storage-on-the-shared-floor) were verified on the shared v2 floor. The input documents differ only in five compiler rows. F2r needs accepted membership and two fresh method-only transfers. Keep conformance copies outside the ordinary cache and require positive transfer bytes on each draw. F1r still needs fresh hooked reuse with a Use linked to the sibling Produce. Historical G1 does not close this run.
 
 State (2026-11-14, lane K tick): not met. The F2r fetch half has figures on the new key, but they are filed only in the steward's overnight notes. ethosengine to shem: doorway 227 MB in 5.3 s, 0 wasted. shem to ethosengine: doorway 227 MB in 2.9 s and storage 542 MB in 7.3 s, 0 wasted. Keys differ per host (H13). That is reuse by output CID, not by family, and it is not yet in the artifact-store evidence. The F1r half is G1, which has no receipt yet.
 

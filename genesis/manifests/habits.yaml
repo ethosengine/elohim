@@ -2847,10 +2847,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-17 (K7, RED preserved). Ethosengine verified AlmaLinux's signed v2 GCC 14.4.1 and binutils 2.41-63 packages against Shem's six reported executable hashes including unzip from its own package. With GCC 14.3.1 and 14.4.1 the local 99-line input documents differed only on the five compiler rows. Both PIE modes ran and 203 artifact tests passed. Sibling production and reciprocal draws still require separate live evidence.
-    evidence-fingerprint: sha256:40bf0264f56418b0
-    evidence-bytes: 128182
-    evidence-entries: 159
+      DELTA 2026-12-17 (K7, RED preserved). On 05a0f3c85 Ethosengine and Shem produced 534,401,048 and 534,586,400 bytes with distinct keys under one family. Both local repeats hit. Both published notes matched their custody records. The two sibling draws await compatible daemons and the fresh F1r landing awaits integration.
+    evidence-fingerprint: sha256:85c34a16870fc90b
+    evidence-bytes: 128504
+    evidence-entries: 160
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

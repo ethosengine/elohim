@@ -293,3 +293,77 @@ copy but had no registry entry. The holder query found only Ethosengine for
 EPR and no holder for the other outputs. Two changelog projections agreed on
 one historical native-delivery fulfilment. F5 still needs release-specific
 fulfilments and custody evidence for all four tools.
+
+## 2026-12-17 — K7 native storage on the shared floor
+
+Both devices reported clean commit `05a0f3c85e0d48575e1d845f1ebfea9c26062385` and
+method `bafyreigm4ydddlivkbnuznu5zfasz5ldqcgwqigvo5oywludmd3lcqnjcm` before either build.
+Shem and Ethosengine independently reconstructed each other's input SHA256
+(Berth #8521–8522). Of 99 rows, only gcc, cc1, collect2, link-driver and
+link-driver:target differed. Replacing libctf in a private tool copy caused
+a refusal before compilation.
+
+| Device | Native input | Key |
+|---|---|---|
+| Ethosengine | `bafkr4idgomygugbv262jkwbtnjpjf2jplfdqdkgihkhkg2uzrqbxhnmm24` | `bafyreihfwyghwlailcehzrhxhi3qj6or23yfa7e6gretanchnqgpnp5rfe` |
+| Shem | `bafkr4igu3xct7a33r5zgh2p4nk7orar52wyhizlrdaszbcdqp2llfxom2q` | `bafyreieu55vgw6ufvj5yiqxv3komdehvjli7qexjkuqx55n2h5prci5rwy` |
+
+Family `bafyreibruapv2pordcf5if6nyeb6gtazptn7fdsxxqory6udbcxfsqyf6q`.
+The Ethosengine build took 1,256,279 ms. It recorded 534,401,048 bytes
+at self reach, with crossing enabled. The repeat reported local selection
+and the same key, manifest and output.
+
+| Ethosengine record | CID |
+|---|---|
+| Produce | `bafyreia4fkkld4xhbd6qet2v66ji5melxkdnklagrwbnrjs6i3mm5oesga` |
+| Output | `bafkr4ifxjyvy44b4cyr63scvlqfrj2k24j5azpibkg36xqkzjku3sgw3vy` |
+| Manifest | `bafyreif4s43vhydyrld22fjymtn3wcn7nlvd7bd6d2tapsb3543eeuqx3u` |
+| Requirements | `bafkr4ieww7wnyjfhkl4aepxft7az7vufsloexde3td37ls4ft64swt2t2u` |
+| Build note | `bafyreidaxjfu7wbolepthk4bielrmxxifi3ajdp2b7vojsl5nxxhdjnjgq` |
+| Local Use | `bafyreiewohyoztgsmzj63jvk6ikskxrqqkilfr5thnckugcydfg5yigh7a` |
+
+Ethosengine rehashed the executable and ran the pinned health, missing blob,
+binary write/read and restart checks. Under QEMU Nehalem with the K6 root,
+Ark admitted those bytes against the native record. The incompatible ISA
+file produced a diagnostic refusal. Shem saw the remote holder and checked
+the published note in an isolated repository (#8531, #8536). These checks
+establish neither a signed two-member set nor a sibling draw.
+
+Shem reported a successful cold build and local repeat in #8543.
+Ethosengine read the folded `peer artifacts` row and both published
+`mesh-build:elohim-storage` notes in separate empty repositories. Each
+note matched the recorded Brit agent ID, method, input key, output and
+success flag. The producer DIDs come from the custody records. Both records
+name the same family and requirements. Shem recorded 534,586,400 bytes
+and a build duration of 3,961,435 ms.
+
+| Shem record | CID |
+|---|---|
+| Produce reported by Shem | `bafyreih6ow4daabvtlzprh6346nw3imom4wvh46nkm63v7s7rezs2kmi74` |
+| Output | `bafkr4ic4abcvuh5lwhdambcgjsyzley3lcrqzvas32p56lgfpylgkbf7y4` |
+| Manifest | `bafyreidml6bozatgjzpqjvrrclju7gy5upxk6h27qfvw6dhzo5uxmvtbo4` |
+| Requirements | `bafkr4ieww7wnyjfhkl4aepxft7az7vufsloexde3td37ls4ft64swt2t2u` |
+| Build note | `bafyreiflzawbegnlovqjtoihivmh5322w37o6zfiplgjfuiqjfl43jldpq` |
+| Local Use reported by Shem (#8545) | `bafyreie77sh2q2cu6url7ab22sxxatwg7sdpqw7xrbzlp476xfv7xve6ti` |
+
+**Resume at the producer revision.** Conformance compares the head as well
+as the key. For the retained builds keep the clean 05a0f3c85 checkout.
+A reviewed copy of the updated storage script at
+`genesis/local-dev/verify-storage.sh` in that checkout reproduced the entire
+original `--inputs-only` receipt with the conformance-copy CLI on Ethosengine.
+Take `genesis/orchestrator/storage-produce.sh` from the reviewed verification
+change (Ethosengine 220b5ce47, SHA256
+`1a200dd0ef9b4901137c38d14c5f34fc664db6d9ab5a07bb4a94abc1e3ef5574`). Copy those bytes to the private path
+above. From the producer checkout root with the production exports restored,
+run `bash genesis/local-dev/verify-storage.sh --inputs-only` and compare the
+entire receipt before requesting a copy. With no arguments the script requests
+production. Use isolated notes repositories.
+Brit 0.3.23 refused a fetch that renamed the device ref, so the verification
+used a Git fetch into each empty repository. No shared notes moved.
+
+Both running peers predated variant support. Wait for compatible supervised
+peers before the isolated conformance copies, signed membership and fresh
+draws. The two local Uses do not count. The first hooked landing attempt
+stopped on an unreviewed unzip before transmission. F1r still needs the
+separate verification change after the governance changes, its actual
+sibling reuse line, the linked Use and lease settlement.
