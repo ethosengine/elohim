@@ -147,7 +147,7 @@ the lock diff are unchanged before committing this one.
 
 ## Current decision
 
-**2026-12-17, candidate 56d17dc561.** The authenticated open-alert read returned
+**2026-12-17, candidate 55d4f1949f.** The authenticated open-alert read returned
 408 GitHub numbers across both ecosystems. The harvester grouped them into 374
 advisory, package, ecosystem and manifest combinations. The two Vite alerts
 share a fingerprint, so verification compared each GitHub range separately
@@ -163,7 +163,7 @@ compiler-cli resolve to 22.2.7. The patched Angular build tool stays at 22.1.0.
 Drop each override when its parent accepts the fixed release directly.
 
 The frozen install and the storage-client-ts, elohim-library and elohim-app
-gates passed. Lamad passed 2,808 tests after cf8553d49d removed an unused
+gates passed. Lamad passed 2,808 tests after c09115cc50 removed an unused
 animation import. The core and Qahal browser suites passed. Imagodei had the
 same 29 named browser failures on the baseline and candidate. The MCP build
 and stdio validation smoke passed with canonical relationship names such as
