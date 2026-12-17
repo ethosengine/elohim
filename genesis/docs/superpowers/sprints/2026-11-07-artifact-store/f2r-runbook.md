@@ -187,6 +187,27 @@ repeat the request. Keep the Python diagnostic independent. For K7, compare
 the input CIDs before requesting a sibling variant. A shared target alone
 cannot authorize a draw across different compiler inputs.
 
+## K7 peer preparation and recovery
+
+On each device, record the serving checkout, loaded policy and running
+release with `epr device status` and `epr bin status --tool epr --json`.
+Keep the exact current release and its dependencies available for rollback.
+Compare each candidate against its own signed source, custody, build inputs
+and host requirements. Require independent verification of both releases,
+including tier copy isolation, variant membership and installation refusal
+tests. A CLI build on the coordinator alone gives no peer readiness.
+
+Before **each** transition, obtain an explicit quiet window from Shem and
+the current device-ark lease holder. Drain active requests. Use the existing
+supervised release procedure one device at a time. Recheck the running CID,
+loaded policy, peer exchange and installation scope before continuing.
+If the candidate fails, pause all draws. Within the authorized recovery
+window, revert with `epr bin land --tool epr "$PREVIOUS" --expect "$CANDIDATE" --revert`
+using the recorded release CIDs. A revert does not restart children. Have
+the lease holder run `epr device supervise` and verify the restored serving
+CID, policy and exchange. If the compare fails, reconcile the intervening
+change with the holder. Never overwrite a later release.
+
 ## K7 verification across distinct compiler profiles
 
 Use the same reviewed EPR build for the client and the serving daemon. Check
@@ -225,6 +246,12 @@ contains `method.json`, `key.json` and `input.lines`. Compare the head and metho
 in the key receipts and diff the two input files. This mode stops before
 `artifact put`. A floor refusal means the comparison is incomplete.
 
+For the retained `05a0f3c85` builds use the [pinned script and original
+checkout](STATE.md#2026-12-17--k7-native-storage-on-the-shared-floor)
+for every storage command below. Substitute `bash genesis/local-dev/verify-storage.sh`
+for `genesis/orchestrator/storage-produce.sh`. Run the receipt checker by
+absolute path from the reviewed sprint checkout.
+
 After both devices produce on that revision, retain the independently
 verified test copies in a separate conformance directory. Use an isolated
 notes checkout with the sibling's device-specific build notes available to
@@ -249,11 +276,11 @@ genesis/orchestrator/storage-produce.sh --conform "$LOCAL_BINARY" "$SIBLING_BINA
 genesis/orchestrator/storage-produce.sh --draw "$work/storage" > "$work/draw.json"
 python3 -B genesis/docs/superpowers/sprints/2026-11-07-artifact-store/f2r_preflight.py draw "$work/draw.json" --requested "$LOCAL_KEY" \
   --produced "$SIBLING_KEY" --family "$FAMILY" --peer "$SIBLING_DID" \
-  --output "$OUTPUT" --manifest "$MANIFEST" --membership "$work/verified-references.json"
+  --output "$OUTPUT" --manifest "$MANIFEST" --membership "$work/verified-references.json" --copy "$work/copy.json"
 ```
 
-Supply `variantSet`, `suite`, `proof`, `produce`, `requires`, `buildNote`, `use`
-and `bytes` from the independently checked signed set, native events and
+Supply `variantSet`, `suite`, `proof`, `produce`, `requires`, `buildNote`, `use`,
+`copyUse`, `producerBuildMs` and `bytes` from the independently checked signed set, native events and
 producer records. The checker compares references. It does not authenticate
 a signature. Verify the Use against the local log and the selected key,
 manifest and output, and retain the process trace showing no Cargo invocation

@@ -82,7 +82,7 @@ fn read_request(input: impl Read) -> FlowResult<Request> {
 /// its output is the tree of the exact result bytes; it does not judge what the result says. The
 /// gate's own consumer makes this reading before it asks for a draw, and the verb makes it again
 /// so a caller that skipped it cannot record a `Use` of a partial, failed or foreign-commit result.
-fn drawable(produced_commit: &str, verified: &VerifiedDerivation) -> Result<(), String> {
+pub(crate) fn drawable(produced_commit: &str, verified: &VerifiedDerivation) -> Result<(), String> {
     if verified.basis != "computed" {
         return Err(format!(
             "produce-basis: basis {} is not computed",
@@ -118,7 +118,7 @@ fn drawable(produced_commit: &str, verified: &VerifiedDerivation) -> Result<(), 
 
 /// The producer's wall seconds: the record's quantity, which must be a finite, non-negative
 /// `wall-s` count equal to the `env:seconds` the same record states.
-fn wall_seconds(quantity: &Magnitude, stated: f64) -> Result<f64, String> {
+pub(crate) fn wall_seconds(quantity: &Magnitude, stated: f64) -> Result<f64, String> {
     match quantity {
         Magnitude::Count { value, unit }
             if unit == "wall-s" && value.is_finite() && *value >= 0.0 =>

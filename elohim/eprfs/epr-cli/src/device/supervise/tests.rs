@@ -2918,18 +2918,23 @@ fn the_recorded_ark_is_reused_only_while_it_is_executable() {
 }
 
 /// K: a recorded pid that is alive at its recorded start tick but does not run this data
-/// root's ark (here our own `sleep`, recorded with `sleep` as its ark so the exe matches and
+/// root's ark (here a shell waiting on stdin, recorded as its ark so the exe matches and
 /// only the arguments do not) is not a running ark, and a stop refuses it in one line naming
 /// the pid and what it runs, signalling nothing.
 #[test]
 fn a_record_whose_pid_is_not_this_ark_is_never_signalled() {
     let dir = tempfile::tempdir().unwrap();
-    let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+    // On hosts with a coreutils shebang, /bin/sleep and /proc/<pid>/exe differ.
+    let mut other = Command::new("/bin/sh")
+        .args(["-c", "read line"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
     let started = Started {
         pid: other.id(),
         start_ticks: proc_stat(other.id()).unwrap().1,
         manifest_cid: "bafy".into(),
-        ark: fs::canonicalize("/bin/sleep").unwrap(),
+        ark: fs::canonicalize("/bin/sh").unwrap(),
         started_at_epoch_ms: epoch_ms(),
         ..Started::default()
     };
@@ -2953,7 +2958,10 @@ fn a_record_whose_pid_is_not_this_ark_is_never_signalled() {
         refused.starts_with(&format!("REFUSED: pid {} recorded in ", started.pid)),
         "{refused}"
     );
-    assert!(refused.contains("sleep 60"), "{refused}");
+    assert!(
+        refused.contains(&format!("runs {} -c read line,", started.ark.display())),
+        "{refused}"
+    );
     assert!(refused.contains("nothing was signalled"), "{refused}");
     assert_eq!(refused.lines().count(), 1, "{refused}");
 }

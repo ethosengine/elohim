@@ -346,3 +346,9 @@ DELTA 2026-12-17 (F5, RED preserved). At d9c89b778 Ethosengine and Shem built th
 DELTA 2026-12-17 (K7, RED preserved). Ethosengine verified AlmaLinux's signed v2 GCC 14.4.1 and binutils 2.41-63 packages against Shem's six reported executable hashes including unzip from its own package. With GCC 14.3.1 and 14.4.1 the local 99-line input documents differed only on the five compiler rows. Both PIE modes ran and 203 artifact tests passed. Sibling production and reciprocal draws still require separate live evidence.
 
 DELTA 2026-12-17 (K7, RED preserved). On 05a0f3c85 Ethosengine and Shem produced 534,401,048 and 534,586,400 bytes with distinct keys under one family. Both local repeats hit. Both published notes matched their custody records. The two sibling draws await compatible daemons and the fresh F1r landing awaits integration.
+
+DELTA 2026-12-17 (K7, RED preserved). The integrated diagnostic CLI reproduced the retained 05a0f3c85 Ethosengine input receipt. Ark admitted the recorded bytes under Nehalem and refused the incompatible diagnostic. The local oracle passed. Both sibling draws and the F1r landing remain open. See the artifact-store STATE rehearsal.
+
+DELTA 2026-12-17 (red retained). A sprint read of the main ledger from the linked checkout exposed six sibling gate outputs and no measured local draws. Bound peer testimony now prompts coordination even after an active claim expires. K7-runtime precedes K7-conformance and K7-draw, with K7-F1r tracking fresh reuse independently of the historical G1 receipt.
+
+DELTA 2026-12-17 (red retained). The 53 peer head and lease fixtures passed including reconnect and stale cleanup. The carrier grant verified and the answerer was eligible. No open miss was offered. F4 still needs an unattended draw and linked reuse.

@@ -1868,22 +1868,45 @@ fn a_concurrent_pair_is_settled_the_same_way_on_both_devices() {
 #[test]
 fn two_overrides_taken_while_the_link_was_down_are_settled_by_the_tie_break() {
     let h = household();
-    let a = vec![
+    let mut a = vec![
         claim_ttl("claude-1", T0 + 0.2, 60),
         override_of("claude-1", T0 + 0.2, T0 + 10.2, &h.b.did),
         renew("claude-1", T0 + 0.2, T0 + 250.0, 60),
     ];
-    let b = vec![
+    let mut b = vec![
         claim_ttl("codex-1", T0 + 0.7, 60),
         override_of("codex-1", T0 + 0.7, T0 + 10.7, &h.a.did),
         renew("codex-1", T0 + 0.7, T0 + 250.0, 60),
     ];
     // Exactly one holds once both have folded the other's override: the earlier claim.
     assert_eq!(
-        concurrent_with_last_seen(&h, a, b, ms(T0 + 300.0), ms(T0)),
+        concurrent_with_last_seen(&h, a.clone(), b.clone(), ms(T0 + 300.0), ms(T0)),
         [
             Some(effective("claude-1")),
             Some(held(&h.a.did, "claude-1", T0 + 0.2, true))
+        ]
+    );
+
+    // Reconstruct both views from history after reconnect. Each session has released
+    // its old attempt. A delayed cleanup for the losing attempt cannot release the
+    // new landing generation even after the worktree has gone.
+    let cleanup = |session, generation: f64, at| {
+        record(
+            "release",
+            session,
+            at,
+            &[("claimed_at", format!("{generation:.3}"))],
+        )
+    };
+    a.push(cleanup("claude-1", T0 + 0.2, T0 + 301.0));
+    b.push(cleanup("codex-1", T0 + 0.7, T0 + 301.0));
+    b.push(claim_ttl("codex-1", T0 + 302.0, 60));
+    b.push(cleanup("codex-1", T0 + 0.7, T0 + 303.0));
+    assert_eq!(
+        concurrent(&h, a, b, ms(T0 + 304.0)),
+        [
+            Some(held(&h.b.did, "codex-1", T0 + 302.0, false)),
+            Some(effective("codex-1")),
         ]
     );
 }

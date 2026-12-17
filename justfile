@@ -612,6 +612,7 @@ status view="all":
     }
     case "{{ view }}" in
       runtime) runtime ;;
+      sprint) "${EPR_BIN:-epr}" flow stations --sprint --root "{{ root }}"; exec node "{{ root }}/genesis/orchestrator/sprint-delivery.mjs" ;;
       habits) python3 "{{ root }}/.claude/scripts/habits-status.py" --full ;;
       saga) python3 "{{ root }}/.claude/scripts/saga-status.py" ;;
       ci) node "{{ root }}/genesis/orchestrator/preview.mjs" origin/dev ;;
@@ -635,7 +636,7 @@ status view="all":
       # REFUSED naming its fix; exit 1 on any REFUSED. Spec: elohim/lvi/docs/specs/2026-10-10-workspace-arrival-as-declared-device.md
       device) exec "${EPR_BIN:-epr}" device status --root "{{ root }}" ;;
       all) runtime; python3 "{{ root }}/genesis/agentic/bin/ram-guard" status --brief || true; "${EPR_BIN:-epr}" device status --root "{{ root }}" || true; python3 "{{ root }}/.claude/scripts/habits-status.py" ;;
-      *) echo "status view must be all|runtime|habits|saga|ci|seed|ram|gates|device" >&2; exit 2 ;;
+      *) echo "status view must be all|runtime|habits|sprint|saga|ci|seed|ram|gates|device" >&2; exit 2 ;;
     esac
 
 # Generate or verify derived interfaces. Safe default: verify.

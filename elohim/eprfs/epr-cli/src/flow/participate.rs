@@ -338,7 +338,8 @@ pub fn participate_with(
         }
     }
 
-    let labels = read_labels(&canonical_root);
+    let ledger = super::sprint::ledger_root(&canonical_root)?;
+    let labels = read_labels(&ledger);
     let repo_scope = super::repository_scope(&canonical_root).ok();
 
     // The one declaration lookup: a station nobody has claimed has no stored record, so only the
@@ -346,7 +347,7 @@ pub fn participate_with(
     // path, so it needs neither the flow log nor the label map to be listed.
     let declared = super::stations::declared(&canonical_root);
     let mut contacts = BTreeMap::new();
-    let flows = read_flows(&canonical_root, &declared, &mut contacts);
+    let flows = read_flows(&ledger, &declared, &mut contacts);
 
     // Flow-backed sources.
     match &flows {
@@ -1163,6 +1164,33 @@ fn landing_intents(ctx: &FlowCtx<'_>) -> (Vec<Item>, Vec<Excluded>) {
     let mut seen = HashSet::new();
     let mut items = Vec::new();
     let (mut tally, mut order) = (BTreeMap::new(), Vec::new());
+    if ctx.scope.dir.is_empty() {
+        for request in super::misses::verification_requests(ctx.resolver.root, ctx.records)
+            .into_iter()
+            .filter(|r| r.pending)
+        {
+            let miss = request.miss;
+            let mut serves = vec![miss.intent, miss.commit, miss.closure];
+            serves.extend(request.stations.into_iter().map(|s| s.address));
+            items.push(ctx.base.item(Parts(
+                format!("{}:{}", miss.event, miss.project),
+                format!(
+                    "verification requested for {} by {}",
+                    miss.project,
+                    miss.announcer.as_deref().unwrap_or("this device")
+                ),
+                Known::Known(serves),
+                Roles {
+                    stewards: no_link("steward", "miss"),
+                    gifters: no_link("gifter", "miss"),
+                    receivers: no_link("receiver", "miss"),
+                },
+                Known::unknown("a gate estimate is not a saving"),
+                vec![],
+                "inspect epr peer intents --misses --json before offering verification".into(),
+            )));
+        }
+    }
     for (cid, record) in ctx.records {
         let FlowRecord::Intent(intent) = record else {
             continue;

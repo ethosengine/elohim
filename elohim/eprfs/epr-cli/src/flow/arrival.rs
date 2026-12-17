@@ -126,6 +126,8 @@ pub struct Pass {
     /// The devices station records have folded from, as their short did:key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folded_from: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_verification: Vec<String>,
 }
 
 impl Pass {
@@ -149,6 +151,7 @@ impl Pass {
             alternatives: Vec::new(),
             ledger_end: 0,
             folded_from: Vec::new(),
+            pending_verification: Vec::new(),
         }
     }
 
@@ -207,6 +210,12 @@ pub fn pass_with(root: &Path, at: u64, crossed: &CrossedReader<'_>) -> Pass {
     let records = super::station_crossing::local_records(all_records.clone());
     let mut out = Pass::empty(at);
     out.ledger_end = ledger_end;
+    out.pending_verification = super::misses::verification_requests(root, &records)
+        .into_iter()
+        .filter(|r| r.pending)
+        .map(|r| format!("{} {} {}", r.miss.project, r.miss.commit, r.miss.event))
+        .take(LISTED)
+        .collect();
     out.folded_from = folded_from(&all_records);
     let active: Vec<&registers::HabitEntry> = register.iter().filter(|h| h.active).collect();
     out.unclaimed.active_habits = active.iter().map(|h| h.id.clone()).collect();
@@ -607,6 +616,11 @@ pub fn render_with(
             .or_default()
             .insert(claim.address.as_str());
     }
+    for request in &pass.pending_verification {
+        lines.push(format!(
+            "  verification pending at headline: {request} (check --sprint)"
+        ));
+    }
     lines.push(unclaimed_line(&pass.unclaimed));
     for (device, addresses) in &elsewhere {
         lines.push(format!(
@@ -722,11 +736,15 @@ pub fn arrival(root: &Path, session: &str) -> Vec<String> {
     };
     let mut file = file;
     let at = now();
+    let mut stale = false;
     let mut contacts = BTreeSet::new();
     if let Some(Ok(bytes)) = &mut file {
         if let Ok(mut pass) = serde_json::from_slice::<Pass>(bytes) {
+            let end = super::station_crossing::ledger_len(root);
+            stale = pass.version == VERSION
+                && pass.unavailable.is_none()
+                && (pass.ledger_end != end || at.abs_diff(pass.at) > 900);
             if !pass.crossed_claims.is_empty() {
-                let end = super::station_crossing::ledger_len(root);
                 // Never walk all declarations or decode a long ledger on the two-second path.
                 let unchanged = unchanged_claims(root, pass.ledger_end, end);
                 let rows: Vec<_> = pass
@@ -774,13 +792,17 @@ pub fn arrival(root: &Path, session: &str) -> Vec<String> {
             }
         }
     }
-    render_with(file, session, &generation, at, &|claim| {
+    let mut lines = render_with(file, session, &generation, at, &|claim| {
         contacts.contains(&(
             claim.address.clone(),
             claim.device.clone(),
             claim.store.clone(),
         ))
-    })
+    });
+    if stale {
+        lines.push("  stale briefing · refresh with epr flow stations --arrival --refresh · live work via epr flow stations --sprint".into());
+    }
+    lines
 }
 
 /// A read-only snapshot. Session labels only come from our own ledger. A peer provider
@@ -791,6 +813,9 @@ fn presence(root: &Path, on: Option<&str>, json: bool) -> FlowResult<ExitCode> {
     if let Some(issue) = &declared.read_issue {
         return Err(super::FlowError::Unavailable(issue.clone()));
     }
+    let ledger = super::sprint::ledger_root(root)?;
+    let root = ledger.as_path();
+    let activity = super::presence::activity();
     let log = match std::fs::read_to_string(root.join(super::participate::FLOW_LOG_REL)) {
         Ok(log) => log,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -814,9 +839,17 @@ fn presence(root: &Path, on: Option<&str>, json: bool) -> FlowResult<ExitCode> {
             reconciliation::newest_commitment_among(&records, &intents).map(|cid| cid.to_string());
         local.push((&station.address, session, commitment));
     }
+    let status = |session: &Option<String>| {
+        activity.as_ref().map_or("unknown", |a| {
+            session
+                .as_ref()
+                .and_then(|id| a.get(id))
+                .map_or("unobserved", String::as_str)
+        })
+    };
     if json {
         let claims: Vec<_> = local.iter().map(|(address, session, commitment)| {
-            serde_json::json!({"address": address, "session": session, "commitment": commitment})
+            serde_json::json!({"address": address, "session": session, "activity": status(session), "commitment": commitment})
         }).collect();
         println!(
             "{}",
@@ -828,8 +861,9 @@ fn presence(root: &Path, on: Option<&str>, json: bool) -> FlowResult<ExitCode> {
     } else {
         for (address, session, _) in &local {
             println!(
-                "{address} claimed here by session {}",
-                session.as_deref().unwrap_or("unknown")
+                "{address} claimed here by session {} ({})",
+                session.as_deref().unwrap_or("unknown"),
+                status(session)
             );
         }
         for peer in &peers {
@@ -854,11 +888,19 @@ fn presence(root: &Path, on: Option<&str>, json: bool) -> FlowResult<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `epr flow stations --arrival [--session <id>] [--root DIR]`: the arriving session's stations,
+/// `epr flow stations --arrival [--refresh] [--session <id>] [--root DIR]`: the arriving session's stations,
 /// selected from the rows the SessionStart headline pass wrote ([`arrival`]). A few lines and exit
 /// 0 once a session is named: an absent or unreadable pass is said in one line, never an error.
 pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, rest) = super::parse_global(args)?;
+    if rest.first().is_some_and(|a| a == "--sprint") && !super::wants_help(&rest) {
+        if rest.len() != 1 {
+            return Err(super::FlowError::InvalidArguments(
+                "expected --sprint [--json] [--root DIR]".into(),
+            ));
+        }
+        return super::sprint::run(&opts.root, opts.json);
+    }
     if !super::wants_help(&rest) && rest.iter().any(|a| a == "--presence") {
         let on = super::take_opt(&rest, "--on")?;
         if rest.len() != if on.is_some() { 3 } else { 1 }
@@ -872,7 +914,7 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
     }
     if super::wants_help(&rest) || !rest.iter().any(|a| a == "--arrival") {
         println!(
-            "usage: epr flow stations --presence [--on habit/station] [--json] [--root DIR]\n  epr flow stations --arrival [--session <id>] [--root DIR]\n  \
+            "usage: epr flow stations --sprint [--json] [--root DIR]\n  epr flow stations --presence [--on habit/station] [--json] [--root DIR]\n  epr flow stations --arrival [--refresh] [--session <id>] [--root DIR]\n  \
              The stations this session holds, its predecessor's (not inherited), and the next \
              unclaimed station under an active habit, as of the last SessionStart headline pass \
              on this device."
@@ -882,7 +924,7 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let mut words = rest.iter();
     while let Some(word) = words.next() {
         match word.as_str() {
-            "--arrival" => {}
+            "--arrival" | "--refresh" => {}
             "--session" => {
                 words.next();
             }
@@ -900,7 +942,14 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
             crate::session_envelope::current_id().map_err(super::FlowError::InvalidArguments)?
         }
     };
-    for line in arrival(&opts.root, &session) {
+    let ledger = super::sprint::ledger_root(&opts.root)?;
+    if ledger != opts.root {
+        println!("stations: device briefing from {}", ledger.display());
+    }
+    if rest.iter().any(|a| a == "--refresh") {
+        pass_and_write(&ledger);
+    }
+    for line in arrival(&ledger, &session) {
         println!("{line}");
     }
     Ok(ExitCode::SUCCESS)

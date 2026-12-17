@@ -269,14 +269,14 @@ pub fn claim_station(commitment: &Commitment) -> Option<(String, Cid)> {
 /// A running read of a store's station records in ledger order: which commitments are station
 /// claims, and the newest fulfilment of each so far.
 #[derive(Default)]
-struct Reader {
+pub(super) struct Reader {
     claims: HashMap<Cid, (String, Cid)>,
     fulfilled: HashMap<Cid, Cid>,
 }
 
 impl Reader {
     /// The station record `(cid, record)` is, if it is one, given the records before it.
-    fn read(&mut self, cid: &Cid, record: &FlowRecord) -> Option<StationRecord> {
+    pub(super) fn read(&mut self, cid: &Cid, record: &FlowRecord) -> Option<StationRecord> {
         match record {
             FlowRecord::Commitment(c) => {
                 let (address, intent) = claim_station(c)?;

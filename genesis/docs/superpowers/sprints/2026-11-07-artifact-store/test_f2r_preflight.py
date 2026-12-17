@@ -53,11 +53,25 @@ class Floor(unittest.TestCase):
                     requires="requirements", buildNote="build", use="use", bytes=9)
         expected = dict(requested="a", produced="b", family="family", peer="peer",
                         output="output", manifest="manifest", membership=refs)
-        authority = dict(kind="variant", keyCid="b", requestedKey="a", variantSet="set", output="output")
+        authority = dict(kind="variant", produce="produce", keyCid="b", requestedKey="a", variantSet="set", output="output")
         receipt = dict(**refs, keyCid="b", requestedKey="a", producer="peer", family="family",
                        fetchedFrom=["peer"], output="output", manifest="manifest", ark="permit",
                        authority=authority, bytesFetched=6, bytesCached=3, producerBuildMs=7, seconds=1)
         check_draw(receipt, **expected)
+        copy = dict(conformanceCopy=True, authority=dict(kind="output", cid="output"),
+                    output="output", manifest="manifest", fetchedFrom=["peer"],
+                    installed="/conform", use="copy-use")
+        pair = {**expected, "membership": dict(**refs, copyUse="copy-use", producerBuildMs=7)}
+        draw = dict(receipt, installed="/draw")
+        check_draw(draw, **pair, copy=copy)
+        for change in [dict(conformanceCopy=True), dict(installed="/conform"), dict(producerBuildMs=8),
+                       dict(authority={**authority, "produce": "other"})]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check_draw({**draw, **change}, **pair, copy=copy)
+        for change in [dict(conformanceCopy=False), dict(installed=1), dict(use="use"), dict(output="changed"),
+                       dict(fetchedFrom=["other"]), dict(authority=authority)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check_draw(draw, **pair, copy={**copy, **change})
         for field in refs.keys() - {"bytes"}:
             with self.subTest(field=field), self.assertRaises(ValueError):
                 check_draw({**receipt, field: "changed"}, **expected)

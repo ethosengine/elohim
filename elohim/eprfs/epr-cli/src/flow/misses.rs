@@ -300,6 +300,21 @@ pub(super) fn open_misses_with(
     me: Option<&str>,
     reposts: Reposts,
 ) -> Vec<OpenMiss> {
+    fold_requests(records, admits, me, reposts, |_, _| {})
+        .into_iter()
+        .filter_map(|(miss, open)| open.then_some(miss))
+        .collect()
+}
+
+// The same lifecycle serves the carrier and the historical station read. A verdict closes
+// a request, including a red verdict. It does not establish reuse or acceptance.
+fn fold_requests(
+    records: &[(Cid, FlowRecord)],
+    admits: &dyn Fn(&str) -> bool,
+    me: Option<&str>,
+    reposts: Reposts,
+    mut on_verdict: impl FnMut(&(String, String), &Cid),
+) -> Vec<(OpenMiss, bool)> {
     let mut misses = BTreeMap::<MissKey, OpenMiss>::new();
     let mut seen_events = BTreeSet::new();
     let mut verdicts = BTreeSet::<(String, String)>::new();
@@ -331,7 +346,9 @@ pub(super) fn open_misses_with(
                     let env = event_env(event);
                     if let (Some(project), Some(closure)) = (env.get("project"), env.get("closure"))
                     {
-                        verdicts.insert(((*project).to_string(), (*closure).to_string()));
+                        let key = ((*project).to_string(), (*closure).to_string());
+                        on_verdict(&key, cid);
+                        verdicts.insert(key);
                     }
                     continue;
                 }
@@ -386,14 +403,130 @@ pub(super) fn open_misses_with(
     }
 
     let superseded = live_superseded(&intents, &settled);
-    misses.retain(|(announcer, intent, project, closure), miss| {
-        !verdicts.contains(&(project.clone(), closure.clone()))
-            && !settled.contains(&(announcer.clone(), intent.clone()))
-            && !superseded.contains(&(announcer.clone(), intent.clone()))
-            && !settled_changes.contains(&(announcer.clone(), miss.change.clone()))
-            && !changed_intents.contains(&(announcer.clone(), intent.clone()))
+    misses
+        .into_iter()
+        .map(|((announcer, intent, project, closure), miss)| {
+            let open = !verdicts.contains(&(project, closure))
+                && !settled.contains(&(announcer.clone(), intent.clone()))
+                && !superseded.contains(&(announcer.clone(), intent.clone()))
+                && !settled_changes.contains(&(announcer.clone(), miss.change.clone()))
+                && !changed_intents.contains(&(announcer, intent));
+            (miss, open)
+        })
+        .collect()
+}
+
+/// Attribution from the report on this device. Abbreviated hashes, coincident times and
+/// session names cannot bind a request to a station.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct StationEvidence {
+    pub address: String,
+    pub commitment: String,
+    pub fulfillment: String,
+}
+
+pub(crate) fn station_evidence(
+    records: &[(Cid, FlowRecord)],
+) -> BTreeMap<String, Vec<StationEvidence>> {
+    let mut index = BTreeMap::<String, Vec<StationEvidence>>::new();
+    let mut reader = super::station_crossing::Reader::default();
+    for (cid, record) in records {
+        let Some(link) = reader.read(cid, record) else {
+            continue;
+        };
+        let FlowRecord::Event(event) = record else {
+            continue;
+        };
+        if link.kind != "fulfil" {
+            continue;
+        }
+        for commit in event
+            .classified_as
+            .iter()
+            .filter_map(|s| s.strip_prefix("commit:"))
+            .filter(|s| is_full_object_id(s))
+        {
+            let row = StationEvidence {
+                address: link.address.clone(),
+                commitment: link.commitment.to_string(),
+                fulfillment: cid.to_string(),
+            };
+            let links = index.entry(commit.to_owned()).or_default();
+            if !links.contains(&row) {
+                links.push(row);
+            }
+        }
+    }
+    index
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VerificationRequest {
+    pub miss: OpenMiss,
+    pub pending: bool,
+    pub stations: Vec<StationEvidence>,
+    /// Observed verdict event CIDs. Only gate admission can authorize reuse.
+    pub verdicts: Vec<String>,
+}
+
+/// Derive from ledger bytes even when no requesting process or worktree survives.
+pub fn verification_requests(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+) -> Vec<VerificationRequest> {
+    #[cfg(feature = "peer")]
+    let fold = super::carry::DeviceFold::read(root);
+    #[cfg(feature = "peer")]
+    let (me, admits) = (fold.me.as_deref(), |device: &str| fold.admits(device));
+    #[cfg(not(feature = "peer"))]
+    let (me, admits) = (None, |_: &str| false);
+    let probe = OnceCell::new();
+    requests_with(
+        records,
+        &admits,
+        me,
+        &|miss| probe.get_or_init(|| landing_probe(root))(miss),
+        super::arrival::now(),
+    )
+}
+
+fn requests_with(
+    records: &[(Cid, FlowRecord)],
+    admits: &dyn Fn(&str) -> bool,
+    me: Option<&str>,
+    landed: &dyn Fn(&OpenMiss) -> Landing,
+    now: u64,
+) -> Vec<VerificationRequest> {
+    let mut events = BTreeMap::<_, BTreeSet<String>>::new();
+    let rows = fold_requests(records, admits, me, Reposts::UpdateEstimates, |key, cid| {
+        events
+            .entry(key.clone())
+            .or_default()
+            .insert(cid.to_string());
     });
-    misses.into_values().collect()
+    if rows.is_empty() {
+        return vec![];
+    }
+    let stations = station_evidence(records);
+    rows.into_iter()
+        .map(|(miss, open)| {
+            let pending = open
+                && !offerable_misses(vec![miss.clone()], landed, now)
+                    .0
+                    .is_empty();
+            VerificationRequest {
+                pending,
+                stations: stations.get(&miss.commit).cloned().unwrap_or_default(),
+                verdicts: events
+                    .get(&(miss.project.clone(), miss.closure.clone()))
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+                    .collect(),
+                miss,
+            }
+        })
+        .collect()
 }
 
 /// Partition open misses into offers and settlements visible only to this read.
@@ -776,6 +909,73 @@ mod tests {
 
         assert_eq!(offered, vec![miss]);
         assert!(settled.is_empty());
+    }
+
+    #[test]
+    fn durable_request_replays_after_session_exit_and_retains_its_report_and_verdict() {
+        use elohim_epr_rea::{Commitment, CommitmentState, ResourceSpec};
+        let (intent, _) = crate::flow::stations::intent_for("delivery", "verify").unwrap();
+        let claim = cid("claim");
+        let mut report = event("report", "done", cid("evidence"), &[], None);
+        if let FlowRecord::Event(e) = &mut report {
+            e.classified_as = vec![
+                "report:DONE".into(),
+                "delivery/verify".into(),
+                format!("commit:{COMMIT}"),
+            ];
+            e.action = ReaVerb::Produce;
+            e.fulfills.push(claim);
+        }
+        let posting = misses(
+            cid("landing"),
+            "eprfs=abcdef",
+            None,
+            Some("200"),
+            "100",
+            Some(SIBLING),
+        );
+        let mut records = vec![
+            (
+                claim,
+                FlowRecord::Commitment(Commitment {
+                    action: ReaVerb::Produce,
+                    provider: AgentRef("agent:prior".into()),
+                    receiver: AgentRef("repo:test".into()),
+                    resource_spec: ResourceSpec {
+                        classified_as: vec!["gap:claimed".into(), "delivery/verify".into()],
+                        quantity: None,
+                    },
+                    in_scope_of: intent,
+                    valid_from: None,
+                    valid_until: None,
+                    state: CommitmentState::Active,
+                    satisfies: vec![intent],
+                    bound: None,
+                }),
+            ),
+            (cid("report"), report),
+            (cid("posting"), posting.clone()),
+            (cid("posting"), posting),
+        ];
+        let read = |records: &[(Cid, FlowRecord)], now| {
+            requests_with(records, &admitted, Some(ME), &|_| Landing::Unknown, now)
+        };
+        let rows = read(&records, 150);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].pending);
+        assert_eq!(rows[0].stations[0].commitment, claim.to_string());
+        assert_eq!(rows[0].stations[0].fulfillment, cid("report").to_string());
+        assert!(!read(&records, 200)[0].pending);
+        assert!(
+            requests_with(&records, &|_| false, Some(ME), &|_| Landing::Unknown, 150).is_empty()
+        );
+        records.push((cid("wrong"), verdict("eprfs", "other", "true", None)));
+        assert!(read(&records, 150)[0].pending);
+        records.push((cid("red"), verdict("eprfs", "abcdef", "false", None)));
+        let history = read(&records, 150);
+        assert!(!history[0].pending);
+        assert_eq!(history[0].verdicts, vec![cid("red").to_string()]);
+        assert_eq!(history[0].stations, rows[0].stations);
     }
 
     #[test]

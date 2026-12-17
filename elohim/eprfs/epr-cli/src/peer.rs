@@ -2971,6 +2971,8 @@ struct CarriedBy {
 struct OpenMissOutput {
     #[serde(flatten)]
     miss: OpenMiss,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stations: Vec<crate::flow::misses::StationEvidence>,
     carried_by: Vec<CarriedBy>,
     /// This device's own declines of this miss, one per grant it was declined under.
     declined: Vec<DeclinedBy>,
@@ -3129,9 +3131,15 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
             BTreeSet::new()
         };
     let (misses, settled_misses) = offerable_misses(open, &landing, now / 1000);
+    let links = (!misses.is_empty()).then(|| crate::flow::misses::station_evidence(&records));
     let misses = misses
         .into_iter()
         .map(|miss| OpenMissOutput {
+            stations: links
+                .as_ref()
+                .and_then(|index| index.get(&miss.commit))
+                .cloned()
+                .unwrap_or_default(),
             carried_by: carried_by(&miss, &carries, me.as_deref()),
             declined: own_declines(&records, &miss.event, &miss.project, &miss.closure)
                 .into_iter()

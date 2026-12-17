@@ -51,7 +51,7 @@ pub struct Disclosure {
     incomplete: bool,
 }
 
-fn raw(root: &Path, brief: bool) -> FlowResult<(Vec<(Cid, FlowRecord)>, u64)> {
+pub(super) fn raw(root: &Path, brief: bool) -> FlowResult<(Vec<(Cid, FlowRecord)>, u64)> {
     let text = match std::fs::read_to_string(root.join(super::participate::FLOW_LOG_REL)) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -238,4 +238,9 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Live generation labels only. Missing Berth coverage never releases a commitment.
+pub(super) fn activity() -> Option<BTreeMap<String, String>> {
+    contacts().map(|rows| rows.into_iter().map(|c| (c.session, c.activity)).collect())
 }

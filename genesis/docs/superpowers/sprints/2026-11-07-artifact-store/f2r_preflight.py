@@ -36,12 +36,30 @@ def below(root, path):
     return resolved
 
 
-def check_draw(draw, *, requested, produced, family, peer, output, manifest, membership=None):
+def check_draw(draw, *, requested, produced, family, peer, output, manifest, membership=None, copy=None):
     """Check a family selection against the other device's independently supplied record."""
+    require(isinstance(draw, dict), "draw receipt required")
+    require(membership is None or isinstance(membership, dict), "invalid membership")
     require(requested and produced and requested != produced, "distinct keys required")
     require(family and draw.get("family") == family and draw.get("requestedKey") == requested,
             "missing or different family selection")
+    require("conformanceCopy" not in draw, "a conformance copy cannot count as a draw")
     authority = draw.get("authority", {})
+    require(isinstance(authority, dict), "invalid authority")
+    if copy is not None:
+        require(membership is not None, "copy requires independently verified membership")
+        require(isinstance(copy, dict) and copy.get("conformanceCopy") is True
+                and copy.get("authority") == {"kind": "output", "cid": output}
+                and copy.get("output") == output and copy.get("manifest") == manifest
+                and copy.get("fetchedFrom") == [peer], "wrong conformance copy")
+        require(isinstance(copy.get("use"), str) and copy["use"] and copy["use"] == membership.get("copyUse")
+                and copy["use"] != draw.get("use"), "missing or replayed conformance Use")
+        require(all(isinstance(r.get("installed"), str) and r["installed"] for r in (copy, draw))
+                and copy["installed"] != draw["installed"], "distinct destinations required")
+        require(type(membership.get("producerBuildMs")) is int
+                and membership["producerBuildMs"] == draw.get("producerBuildMs"),
+                "duration differs from signed build")
+
     if membership is None:
         require(authority.get("kind") == "derivation", "derivation required")
     else:
@@ -52,11 +70,13 @@ def check_draw(draw, *, requested, produced, family, peer, output, manifest, mem
             require(isinstance(membership.get(field), str) and membership[field]
                     and draw.get(field) == membership[field], "missing or different " + field)
         require(authority.get("variantSet") == membership["variantSet"], "different authority set")
+        require(authority.get("produce") == membership["produce"], "different authority Produce")
         require(draw.get("ark") == "permit", "missing Ark admission")
         for field in ("bytesFetched", "bytesCached", "producerBuildMs"):
             require(type(draw.get(field)) is int and draw[field] >= 0, "invalid " + field)
         require(draw["bytesFetched"] > 0 and draw["producerBuildMs"] > 0, "no transfer or build duration")
-        require(draw["bytesFetched"] + draw["bytesCached"] == membership.get("bytes"), "size mismatch")
+        require(type(membership.get("bytes")) is int
+                and draw["bytesFetched"] + draw["bytesCached"] == membership["bytes"], "size mismatch")
         require(type(draw.get("seconds")) in (float, int) and 0 <= draw["seconds"] < float("inf"),
                 "missing elapsed time")
     require(draw["keyCid"] == produced and draw["authority"]["keyCid"] == produced,
@@ -135,6 +155,7 @@ if __name__ == "__main__":
     for name in ("requested", "produced", "family", "peer", "output", "manifest"):
         verify.add_argument("--" + name, required=True)
     verify.add_argument("--membership", type=Path, help="independently verified K7 references")
+    verify.add_argument("--copy", type=Path, help="check the preceding isolated conformance copy")
     build = sub.add_parser("probe", help="check the shared compiler and link inputs")
     build.add_argument("--compiler", type=Path, required=True)
     build.add_argument("--floor", type=Path, required=True)
@@ -145,7 +166,8 @@ if __name__ == "__main__":
             draw = json.loads(args.receipt.read_text())
             check_draw(draw, requested=args.requested, produced=args.produced, family=args.family,
                        peer=args.peer, output=args.output, manifest=args.manifest,
-                       membership=json.loads(args.membership.read_text()) if args.membership else None)
+                       membership=json.loads(args.membership.read_text()) if args.membership else None,
+                       copy=json.loads(args.copy.read_text()) if args.copy else None)
             report = {"selection": "family", "key": draw["keyCid"], "output": draw["output"],
                       "scope": "selection only, verify Ark admission and native Use separately"}
         else:

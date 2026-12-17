@@ -499,6 +499,45 @@ pub(super) fn receipt(
     ))
 }
 
+/// Resolve a completed draw against the same locally signed set the installer checked.
+/// A retired or replaced pin leaves its duration unmeasured.
+pub(crate) fn draw_duration(
+    event: &FlowEvent,
+    requested: &str,
+    set: &str,
+    producer_key: &str,
+    produce: &str,
+) -> Option<f64> {
+    let requested = BlobCid::parse(requested).ok()?;
+    let signed = load(&requested).ok()?;
+    signed_draw_duration(&signed, event, &requested, set, producer_key, produce)
+}
+
+fn signed_draw_duration(
+    signed: &Signed,
+    event: &FlowEvent,
+    requested: &BlobCid,
+    set: &str,
+    producer_key: &str,
+    produce: &str,
+) -> Option<f64> {
+    let device = &event.provider.0;
+    let member = &signed.set.members[1];
+    if event.action != ReaVerb::Use
+        || event.provider != event.receiver
+        || event.classified_as.first()?.as_str() != "custody-blob"
+        || !event.classified_as.contains(&format!("produce:{produce}"))
+        || signed.verify(device, requested).ok()?.to_string() != set
+        || member.produce != produce
+        || member.output.as_cid() != &event.resource
+        || key_cid(&member.key).ok()?.to_string() != producer_key
+        || event.classified_as.get(1)? != &member.manifest.to_string()
+    {
+        return None;
+    }
+    Some(member.build_ms as f64 / 1000.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,6 +693,29 @@ mod tests {
             serde_json::from_slice(&serde_json::to_vec(&signed).unwrap()).unwrap();
         assert_eq!(signed.verify(&device, &requested), Ok(cid.clone()));
         assert_eq!(signed.verify(&device, &cid), Err(FetchGap::NotInSet));
+        let member = &signed.set.members[1];
+        let key = key_cid(&member.key).unwrap().to_string();
+        let mut draw = member.proof.clone();
+        draw.action = ReaVerb::Use;
+        draw.receiver = draw.provider.clone();
+        draw.classified_as = vec![
+            "custody-blob".into(),
+            member.manifest.to_string(),
+            format!("produce:{}", member.produce),
+        ];
+        let duration = |event: &FlowEvent| {
+            signed_draw_duration(
+                &signed,
+                event,
+                &requested,
+                &cid.to_string(),
+                &key,
+                &member.produce,
+            )
+        };
+        assert_eq!(duration(&draw), Some(0.001));
+        draw.resource = *signed.set.members[0].output.as_cid();
+        assert_eq!(duration(&draw), None);
         signed.set.members[1].proof.action = ReaVerb::Dismiss;
         assert_eq!(
             signed.verify(&device, &requested),
