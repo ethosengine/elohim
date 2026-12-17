@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-17 (CD-no-fingerprint, shadow only). At d9c89b778 a single Brit invocation replaced 22 in the report. Three runs each returned byte-identical JSON, with median elapsed time 9.55 s before and 9.04 s after. Six focused tests passed, including reordered output and fallback after a partial or duplicate response. No gate was enrolled.
-    evidence-fingerprint: sha256:484686a2e29ab058
-    evidence-bytes: 65305
-    evidence-entries: 75
+      DELTA 2026-12-17 (CD-ci-stage-selection, first rung: shadow only, status unchanged). The orchestrator's Rust Style Gate stage now prints `rust-style selection shadow: would-skip|would-run|unmeasured (…)` before its paid run and `agree|DISAGREE (…)` after it (`rust-style-ci-shadow.sh`, called by `rust-style-ci.sh`). The declared paths are read from the `rust-style` gate project's `inputs` in whichever tracked build-manifest.json declares it, with CI's glob reading; a missing or out-of-clone baseline, an unreadable manifest or any shadow error is `unmeasured` and counts as would-run. The paid run is the old script run as a child and its exit status is returned unchanged. Evidence: `node --test rust-style-ci-shadow.test.mjs` 21 pass 0 fail, each scenario comparing the stage's status with the old body's for paid statuses 0 and 1, and two mutations (exit forced to 0; only `.rs` counted) each turned it red. Not yet: any orchestrator run printing the line, and the ten runs the station counts. Undeclared reads the stage also has (gate-steps.sh, cargo-lint.mjs, the Jenkinsfile's rust image) can produce a DISAGREE line; that is what the ten runs are for.
+    evidence-fingerprint: sha256:365d7805bb1940d8
+    evidence-bytes: 66473
+    evidence-entries: 76
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
