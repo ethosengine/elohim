@@ -2847,10 +2847,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-17 (F5, RED preserved). At d9c89b778 Ethosengine and Shem built the same EPR byte CID bafkr4icg5xh6axjmqdb3t55rlxgs7gao7qpoo37bpjx24iudwmntp62zye. Matching the source checkout path alone reproduced Shem's output with the original Cargo slot. The earlier a0bec2549 layout difference and release custody remain open. See the artifact-store sprint STATE.md and Berth #8510–8513.
-    evidence-fingerprint: sha256:e8b3c2754d49195e
-    evidence-bytes: 127457
-    evidence-entries: 157
+      DELTA 2026-12-17 (K7, RED preserved). Ethosengine verified AlmaLinux's signed v2 GCC 14.4.1 and binutils 2.41-63 packages against Shem's six reported executable hashes including unzip from its own package. With GCC 14.3.1 and 14.4.1 the local 99-line input documents differed only on the five compiler rows. Both PIE modes ran and 203 artifact tests passed. Sibling production and reciprocal draws still require separate live evidence.
+    evidence-fingerprint: sha256:b3bac37428847090
+    evidence-bytes: 127894
+    evidence-entries: 158
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

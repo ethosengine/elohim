@@ -2471,6 +2471,7 @@ impl Run {
                     } => vec![
                         format!("variant-set:{variant_set}"),
                         format!("produce:{produce}"),
+                        format!("env:produce={produce}"),
                         format!("requested-key:{requested_key}"),
                         format!("producer-key:{key_cid}"),
                     ],

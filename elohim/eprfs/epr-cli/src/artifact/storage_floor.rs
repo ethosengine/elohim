@@ -18,11 +18,13 @@ struct Policy {
     toolchain: String,
     sysroot: String,
     tools: BTreeMap<String, String>,
+    v2_binutils: BTreeMap<String, String>,
     compiler_profiles: Vec<BTreeMap<String, String>>,
     flags: Vec<String>,
     floor_loads: BTreeSet<PathBuf>,
 }
 pub(super) struct Floor {
+    binutils: Option<tempfile::TempDir>,
     root: PathBuf,
     pub(super) gcc: PathBuf,
     rust: PathBuf,
@@ -97,6 +99,30 @@ pub(super) fn match_profile(
     }
     Ok(())
 }
+// Only copied, verified files enter the GCC search prefix and loader path.
+// Never expose the package directory (which may also contain cc1, specs or plugins).
+fn stage_binutils(
+    source: &Path,
+    cache: &Path,
+    pins: &BTreeMap<String, String>,
+) -> ArtifactResult<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::Builder::new()
+        .prefix("binutils-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(cache)?;
+    for (name, digest) in pins {
+        let bytes = fs::read(source.join(name))?;
+        if format!("{:x}", Sha256::digest(&bytes)) != *digest {
+            return Err(gap(format!("substituted {name}")));
+        }
+        let path = dir.path().join(name);
+        fs::write(&path, bytes)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o500))?;
+    }
+    Ok(dir)
+}
+
 impl Floor {
     pub(super) fn load(d: &MethodDescriptor) -> ArtifactResult<Self> {
         let policy: Policy = serde_json::from_str(POLICY)?;
@@ -146,7 +172,17 @@ impl Floor {
         }
         let root = sysroot::materialize(&archive, &local("EPR_STORAGE_CACHE")?)?;
         let gcc = local("EPR_STORAGE_GCC")?;
+        let binutils = if std::env::var_os("EPR_STORAGE_BINUTILS").is_some() {
+            Some(stage_binutils(
+                &local("EPR_STORAGE_BINUTILS")?,
+                &local("EPR_STORAGE_CACHE")?,
+                &policy.v2_binutils,
+            )?)
+        } else {
+            None
+        };
         Ok(Self {
+            binutils,
             root,
             gcc,
             policy,
@@ -154,11 +190,21 @@ impl Floor {
         })
     }
     fn flags(&self, root: &str) -> Vec<String> {
-        self.policy
+        let mut flags: Vec<_> = self
+            .policy
             .flags
             .iter()
             .map(|f| f.replace("$SYSROOT", root))
-            .collect()
+            .collect();
+        if let Some(dir) = &self.binutils {
+            let prefix = if root == "$SYSROOT" {
+                "$BINUTILS"
+            } else {
+                dir.path().to_str().expect("validated cache path")
+            };
+            flags.push(format!("-B{prefix}/"));
+        }
+        flags
     }
     fn rust(&self, root: &str) -> String {
         format!(
@@ -198,7 +244,15 @@ impl Floor {
             }
             return Ok(cid);
         }
-        if self.policy.tools.get(name) != Some(&format!("{:x}", Sha256::digest(&bytes))) {
+        let pins = if let Some(dir) = &self.binutils {
+            if path != dir.path().join(name) {
+                return Err(gap(format!("unexpected binutils path for {name}")));
+            }
+            &self.policy.v2_binutils
+        } else {
+            &self.policy.tools
+        };
+        if pins.get(name) != Some(&format!("{:x}", Sha256::digest(&bytes))) {
             return Err(gap(format!("substituted {name}")));
         }
         Ok(BlobCid::compute_bytes(&bytes))
@@ -212,7 +266,14 @@ impl Floor {
         for name in ["cc1", "collect2", "as", "ld", "ld.bfd"] {
             let p = self.query(&format!("-print-prog-name={name}"))?;
             let exe = resolve_tool(&p.to_string_lossy(), PATH).ok_or_else(|| gap(name))?;
-            let cid = self.check_tool(name.trim_end_matches(".bfd"), &exe)?;
+            let cid = self.check_tool(
+                if self.binutils.is_some() {
+                    name
+                } else {
+                    name.trim_end_matches(".bfd")
+                },
+                &exe,
+            )?;
             lines.push_str(&format!("tool:{name}\t/{name}\t{cid}\n"));
         }
         let mut defaults = String::new();
@@ -428,6 +489,9 @@ pub(super) fn build(options: &Options, d: &MethodDescriptor) -> ArtifactResult<O
     let mut cmd = Command::new(floor.rust.join("bin/cargo"));
     eprintln!("storage floor: isolated build in {}", target.display());
     cmd.env_clear();
+    if let Some(dir) = &floor.binutils {
+        cmd.env("LD_LIBRARY_PATH", dir.path());
+    }
     for key in ["HOME", "RUSTUP_HOME", "CARGO_HOME"] {
         cmd.env(key, std::env::var_os(key).ok_or_else(|| gap(key))?);
     }
@@ -618,11 +682,41 @@ mod tests {
 
     fn fixture(base: &Path) -> Floor {
         Floor {
+            binutils: None,
             root: base.join("root"),
             gcc: base.join("gcc"),
             rust: base.join("rust"),
             policy: serde_json::from_str(POLICY).unwrap(),
         }
+    }
+
+    #[test]
+    fn staged_binutils_are_pinned_isolated_and_location_independent() {
+        let source = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut floor = fixture(cache.path());
+        let tool = source.path().join("as");
+        fs::write(&tool, b"verified").unwrap();
+        fs::write(source.path().join("specs"), b"untrusted").unwrap();
+        let pins = BTreeMap::from([(
+            "as".to_string(),
+            format!("{:x}", Sha256::digest(b"verified")),
+        )]);
+        let dir = stage_binutils(source.path(), cache.path(), &pins).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            dir.path().metadata().unwrap().permissions().mode() & 0o077,
+            0
+        );
+        assert!(!dir.path().join("specs").exists());
+        fs::write(&tool, b"changed").unwrap();
+        assert_eq!(fs::read(dir.path().join("as")).unwrap(), b"verified");
+        assert!(stage_binutils(source.path(), cache.path(), &pins).is_err());
+        let host = floor.flags("$SYSROOT");
+        floor.binutils = Some(dir);
+        assert_ne!(host, floor.flags("$SYSROOT"));
+        assert!(floor.rust("$SYSROOT").ends_with("-B$BINUTILS/"));
+        assert!(floor.check_tool("as", &tool).is_err());
     }
 
     #[test]

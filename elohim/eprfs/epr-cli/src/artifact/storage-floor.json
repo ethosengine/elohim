@@ -40,6 +40,21 @@
       "collect2": "bafkr4ighcljhizfq4af2ftuxk556owc5q5ff5l3xhxp2o7sn7olmrv2ecy",
       "link-driver": "bafkr4idnt3xz4hpnhw2q7ecysby5dpzy2raabxrrzryy52p6i37wjkaeba",
       "link-driver:target": "bafkr4iecgjqi6cz35jfpdnuh73axg5al4rslcws2kogcwcq2ytgitcqjbm"
+    },
+    {
+      "gcc": "bafkr4idakukj5i3ernxvhkelfpl5w4yok5jlfygsyy4w5i5qgcs6agzpki",
+      "cc1": "bafkr4ihtj72mgf2ivb5ng3urbuwluwsuxmyjib2jc2jv5kdpy4woszbpyq",
+      "collect2": "bafkr4ieqcnbjgdvccocews23d3ruwuq7plr5akox3ywkn6qustsrpno3fe",
+      "link-driver": "bafkr4ih5eev7z4i3lthhj6kucude5bsfu64lrcz7niafio4ftmzaxmqblu",
+      "link-driver:target": "bafkr4iagfb67lwnvzt477xfx7egthizuesf7ektrhk6o6klurrsmpgavnm"
     }
-  ]
+  ],
+  "v2Binutils": {
+    "as": "4916e75a2ef66e3d348f0e03ac7fd8ee8e53aada6f16bd9a417cc1354ee6a19e",
+    "ld": "03917c73c654929157f9c4b247c1d3987e97254d1beed41795b8aff1370049b7",
+    "ld.bfd": "03917c73c654929157f9c4b247c1d3987e97254d1beed41795b8aff1370049b7",
+    "libbfd-2.41-63.el10.alma.1.so": "76f53f09d649577356a93a4160c8ebaad7c8962a691e76eb96b26ac211de56a9",
+    "libctf.so.0": "764c275404f2e17ae42cc68a4a6b4fa4a5795ed27d680ff33a5dc5afee4c6101",
+    "libsframe.so.1": "25dae8883eab5f68889ed099bf759898c7cc132a56c0abb1edeef1f0ab27135f"
+  }
 }

@@ -17,7 +17,11 @@ policy=elohim/eprfs/epr-cli/src/artifact/storage-floor.json
 floor=$(node -p "require('./$policy').sysroot")
 rust='--cfg getrandom_backend="custom"'
 storage_artifact() {
-  env -i HOME="$HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" XDG_DATA_HOME="$XDG_DATA_HOME" \
+  local -a private_tools=()
+  if [[ -v EPR_STORAGE_BINUTILS ]]; then
+    private_tools=("EPR_STORAGE_BINUTILS=$EPR_STORAGE_BINUTILS")
+  fi
+  env -i "${private_tools[@]}" HOME="$HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" XDG_DATA_HOME="$XDG_DATA_HOME" \
     XDG_CACHE_HOME="$XDG_CACHE_HOME" RUSTUP_HOME="$RUSTUP_HOME" CARGO_HOME="$CARGO_HOME" \
     PATH=/opt/rust/cargo/bin:/usr/local/bin:/usr/bin:/bin \
     RUSTUP_TOOLCHAIN=1.100.0 LIBCLANG_PATH=/usr/lib64 RUSTFLAGS="$rust" CARGO_TARGET_DIR="$slot" \

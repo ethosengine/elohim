@@ -197,10 +197,27 @@ of the build or conformance claims. Keep the tests at self reach.
 The policy pins BLAKE3 byte CIDs for a complete compiler profile (gcc, cc1,
 collect2, version and target macros). The assembler and linker retain their
 SHA-256 pins. Verify each profile against the signed distribution and actual
-native input lines before adding it. Only the previous Ethosengine profile
-is currently pinned. Changing the policy changes the recipe line on both
-devices. Recompute both clean inputs after any change. Stop unless the only
+native input lines before adding it. The approved AlmaLinux x86_64_v2 GCC profiles
+are 14.3.1-4.4.el10.alma.2 and 14.4.1-5.el10_3.alma.3. Keep each device's
+actual GCC. Changing the policy changes the recipe line on both devices. Recompute both clean inputs after any change. Stop unless the only
 differences are pinned compiler rows and at least one executable differs.
+
+For a shared v2 assembler and linker, use the same signed
+`binutils-2.41-63.el10.alma.1.x86_64_v2.rpm` on both devices. Verify the
+RPM signature against AlmaLinux key `EE6DB7B98F5BF5EDD9DA0DE5DEE5C11CC2A1E572`
+and SHA-256 `8ebe266002df27ea80291732b2225bbb8588f86f623eddda1d5ababa85b6b99f`.
+Extract privately. With `rpm_root` pointing at the extracted tree, run in Bash
+
+```bash
+export EPR_STORAGE_BINUTILS="$(mktemp -d "$EPR_STORAGE_CACHE/tools.XXXXXXXX")"
+cp -L "$rpm_root"/usr/bin/{as,ld.bfd} "$EPR_STORAGE_BINUTILS/"
+cp "$EPR_STORAGE_BINUTILS/ld.bfd" "$EPR_STORAGE_BINUTILS/ld"
+cp -L "$rpm_root"/usr/lib64/{libbfd-2.41-63.el10.alma.1.so,libctf.so.0,libsframe.so.1} "$EPR_STORAGE_BINUTILS/"
+```
+
+EPR stages only these six verified files. Keep the export for every key,
+build, conformance and draw. With the variable unset, the existing host
+binutils pins apply. The two modes produce distinct input documents.
 
 Before either build, run `genesis/orchestrator/storage-produce.sh --inputs-only`
 on each clean checkout with the exports above. The printed request directory
