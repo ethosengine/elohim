@@ -354,3 +354,5 @@ DELTA 2026-12-17 (red retained). A sprint read of the main ledger from the linke
 DELTA 2026-12-17 (red retained). The 53 peer head and lease fixtures passed including reconnect and stale cleanup. The carrier grant verified and the answerer was eligible. No open miss was offered. F4 still needs an unattended draw and linked reuse.
 
 DELTA 2026-12-17 (red retained). Ethosengine fetched and independently rehashed Shem's 8ff4a965 EPR and launcher, 222816712 bytes in total. All 21 landing-intent tests passed including exact-commit references and idempotent replay. F5 still needs the remaining tools and release fulfilments. Neither fetch was a method-only storage draw.
+
+DELTA 2026-12-17 (red retained). Opt-in station and inbox waits, opportunity discovery and Jenkins waits passed 27 focused checks. Codex queued one notice for dev #2700 UNSTABLE. Idle resume, an actual peer handoff and gate reuse remain unproven.
