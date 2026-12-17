@@ -29,10 +29,10 @@ export const tsLauncher = 'genesis/orchestrator/gate-typescript.mjs';
 export const tsGates = [
   { project: 'epr-ts', file: 'justfile', recipe: '_gate-epr-ts', dir: epr, kind: 'root-just',
     manifest: 'elohim/epr/build-manifest.json', line: 'node genesis/orchestrator/gate-typescript.mjs epr-ts',
-    packages: '28c043f1915af3d39fc24d5ce8a17ee8504e49c057ebee5eaab19e0863469491' },
+    packages: 'f41c56102af7df9e0a1f9e84aa510311965c28804378693bc2ae194bd478e6e9' },
   { project: 'genesis', file: seed + '/justfile', recipe: 'gate', dir: seed, kind: 'just',
     manifest: 'genesis/build-manifest.json', line: 'node ../orchestrator/gate-typescript.mjs genesis',
-    packages: '9693a2f685c0cc21e79f6ee1b8cb0dce8f0e8a9ea98161fa7066b5ba6df030a0' },
+    packages: 'ec8b38426ceb5394e0972bf15c733e6388e1d9bd22a3503b4e92c17ff1833994' },
 ];
 
 export function checkTsAncestors(dir) {
