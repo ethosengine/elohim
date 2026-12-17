@@ -2628,15 +2628,15 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
         .ok_or_else(|| {
             PeerCliError::InvalidArguments(format!("--closure needs a value\n{}", usage()))
         })?;
-    let rows: Vec<GateVerdict> =
+    let mut rows: Vec<GateVerdict> =
         sibling_verdicts(&options.root, options.handle.as_deref(), project, closure)?
             .into_iter()
             .map(|(_, row)| row)
             .collect();
-    let mut rows = rows;
-    if !rows.is_empty() {
+    // Preserve the entire historical wire shape, even in a mixed response.
+    if options.json && rows.iter().any(|row| row.host_class.is_some()) {
         let class = gate_class::local();
-        for row in &mut rows {
+        for row in rows.iter_mut().filter(|row| row.host_class.is_some()) {
             row.consumer_class.clone_from(&class);
         }
     }

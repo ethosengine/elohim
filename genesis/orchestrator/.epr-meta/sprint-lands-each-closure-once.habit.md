@@ -364,3 +364,5 @@ DELTA 2026-12-17 (F3b-exec-root). At 74116c678 all 25 gate_reuse projects were a
 DELTA 2026-12-17 (G2). Native host fixtures exposed only proven v2 and v3 bundle names. The sibling reuse fixture retained its decision and signer text with unmeasured historical classes. A live two-class reuse is outstanding.
 
 DELTA 2026-12-17 (F4-ask and K7-F1r, open). The signed fixture joined the miss, Produce, Use and settlement and measured 252.564 producer seconds. The 041deead demonstration has a Produce here and no qualifying settlement. The device channel excludes gate-use@1. Neither the historical demonstration nor a missing Use proves the new landing. All 38 sprint tests passed including one-shot evidence, partial reads and cancellation.
+
+DELTA 2026-12-17 (G2 compatibility). The full gate caught an extra consumerClass on two historical JSON fixtures. Both original peer_verdicts tests and the new mixed-class case passed after limiting consumerClass to rows with a recognized producer class.

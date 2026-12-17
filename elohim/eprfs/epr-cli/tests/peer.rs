@@ -1588,6 +1588,41 @@ fn peer_leases_never_observes_release_without_replacement_claim_batch() {
 }
 
 #[test]
+fn peer_verdicts_pairs_only_recognized_producer_classes() {
+    let (_keys, a, b) = household();
+    let records = ["x86-64-v2", "private", ""].map(|class| {
+        let mut e = gate_verdict_record("eprfs", "key", class, true, Some(&a.key.did_key()));
+        if !class.is_empty() {
+            e.classified_as.push(format!("env:hostClass={class}"));
+        }
+        e
+    });
+    append(b.checkout.path(), records);
+    let out = b.epr(&[
+        "peer",
+        "verdicts",
+        "--project",
+        "eprfs",
+        "--closure",
+        "key",
+        "--json",
+        "--root",
+        b.root(),
+    ]);
+    assert!(out.status.success());
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["hostClass"], "x86-64-v2");
+    assert!(matches!(
+        rows[0]["consumerClass"].as_str(),
+        None | Some("x86-64-v2" | "x86-64-v2,x86-64-v3")
+    ));
+    for row in &rows[1..] {
+        assert!(row.get("hostClass").is_none() && row.get("consumerClass").is_none());
+    }
+}
+
+#[test]
 fn peer_verdicts_reads_only_matching_folded_admitted_siblings() {
     let (keys, a, b) = household();
     let a_did = a.key.did_key();
