@@ -8,7 +8,7 @@ serves: [materialize-what-is-read, measure-runs-on-a-peer, push-gate-pays-once, 
 refines:
   - genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md
 cites:
-  - "native-dev-tooling-over-peers-plan | Sets the original acceptance conditions for projected source, peer execution and reach across principals. | sha256:1455a29677956d18 | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
+  - "native-dev-tooling-over-peers-plan | Sets the original acceptance conditions for projected source, peer execution and reach across principals. | sha256:f9d7a53f95ee998e | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
   - "placement-contract-interfaces-design | Defines the view and Hydrator interfaces the mounted source review must evaluate. | sha256:de0208f9b6e426db | path: genesis/docs/superpowers/specs/2026-10-20-placement-contract-interfaces-design.md"
   - "brit-native-source-loop-2026-11-02 | Supplies the eager native execution baseline for the cold build comparison. | sha256:96c63c3e32cf7bba | path: genesis/docs/superpowers/plans/2026-11-02-brit-native-source-loop.md"
   - "verdict-is-an-attestation-on-an-artifact-design | Separates producer standing and admission from output verification in the cache rehearsal. | sha256:b4b0ee6c8912fcb2 | path: genesis/docs/superpowers/specs/2026-11-24-verdict-is-an-attestation-on-an-artifact-design.md"

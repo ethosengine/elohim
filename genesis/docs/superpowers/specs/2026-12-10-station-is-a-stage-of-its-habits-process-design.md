@@ -26,7 +26,7 @@ cites:
   - "station-seated-in-habit-scope-design | The first slice this design refines: it gave a station its address and wording digest and left the plan as the place of declaration | sha256:45ab4c0e24d49622 | path: genesis/docs/superpowers/specs/2026-12-08-station-seated-in-habit-scope-design.md"
   - "epr-rea-valueflow-fabric | Defines the three planes and the ProcessSpec, stage and edge model that a habit's stations are declared on here | sha256:daeaea269b8ba814 | path: genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md"
   - "unattended-gate-carry-plan | One of the two plans whose named stations are adopted into habit stations files; its F3 rename of 2026-12-10 is the case that showed a rename has no record | sha256:b8228ab515606cb9 | path: genesis/docs/superpowers/plans/2026-12-02-unattended-gate-carry-plan.md"
-  - "native-dev-tooling-over-peers-plan | The parent plan whose 33 named stations are adopted into habit stations files, and whose open station Flow-root bounds which tree a reader can trust | sha256:1455a29677956d18 | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
+  - "native-dev-tooling-over-peers-plan | The parent plan whose 33 named stations are adopted into habit stations files, and whose open station Flow-root bounds which tree a reader can trust | sha256:f9d7a53f95ee998e | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
   - genesis/data/timeline/backlog/plan-ledger-drift-station-records-orphan-on-every-edit.md
 ---
 

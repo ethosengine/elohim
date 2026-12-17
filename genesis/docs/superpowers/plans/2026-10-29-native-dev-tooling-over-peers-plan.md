@@ -813,7 +813,7 @@ F6-probe's first refusal: `epr identity standing` needs a running storage node. 
 
 Four stations named by the F4-ask Verify of 2026-11-23 (appended; the order above is unchanged):
 
-- [ ] **F4-ask-unattended — a device takes a posted miss with no session being told** (serves sprint-lands-each-closure-once)
+- [x] **F4-ask-unattended — a device takes a posted miss with no session being told** (serves sprint-lands-each-closure-once)
 
 The Verify's step "with no note sent" was not met: the integrator sent a cue note, and nothing on a device acts on a folded miss without a session at its inbox.
 
@@ -836,6 +836,8 @@ Station F4-node-carries (not started; after the two-device proof of F4-ask-unatt
 Station F4-portal-consent (not started; the steward's ruling of 2026-11-27 ~22:20Z, "go with option 2 then", in ethosengine session `d6cfb7e1-ee3c-4e45-bfb2-ae04ec4b50a3`). The native carrier ships first on a same-device covenant clause asked through the main conversation, whose residual (a false quote is attributable to the session that recorded it, not caught) he accepted as bounded; this station replaces that with his approval in the consent portal (`crates/consent-grant`): a presence factor only he can give for a `carry.grant` act and no `--yes` approval for it, a field the consent record's address covers binding it to the grant Commitment, the signer resolved against his identity's controllers, a node that approves for the real steward on each device, every portal upgraded before the act is asked (an Edge roll), and a brit release. The carrier page lists each with its evidence. Verify: a grant whose consent record is missing, does not match the Commitment, or is signed by a key that is not one of his controllers carries nothing, on any device.
 
 The [unattended carry plan](2026-12-02-unattended-gate-carry-plan.md) tracks the seven implementation steps for this Verify.
+
+State, 2026-12-16: the Verify is met, and the station is ticked on it. Shem's hand-over of `self/shem-f4-1216` at `041deead4731` posted one `eprfs-live-corpus` miss. Ethosengine's watcher found it and proposed the carry (Berth #8943); a live session there acknowledged 21 s later (#8946), as the 2026-11-27 ruling asks of a carrier. No note from Shem naming the ref or the miss to Ethosengine was found in Shem's ledger. The gate passed in 337 s, and Shem's log shows `independence: sibling, basis: Computed` with Use `bafyreiaivf4erv3d5ocr6mobsfytvh7lsjignmcisty5qdyqgxwdzargfu`. Two limits: the reuse was a gate run on Shem, not a dev landing of that head, so F4-ask, which asks for one landing, stays open; and with no session answering nothing is carried, which is how the run of 2026-12-15 ended. Receipts: `genesis/a2o/reports/recovery/shem-f4-1216/` on Shem. Acceptance is the steward's.
 
 - [ ] **Crossing-drop-seen — an event a receiver's allow-list refuses is counted and shown on both ends, and is not lost** (serves devices-share-one-berth)
 
