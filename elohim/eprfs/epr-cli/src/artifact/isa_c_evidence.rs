@@ -318,14 +318,6 @@ pub(super) const EXCEPTIONS: &[Exception] = &[
                  crate chooses each path at run time by CPUID.",
     },
     Exception {
-        package: "stacker",
-        version: "0.1.25",
-        kind: ExceptionKind::CompilesNothing,
-        sources: &[],
-        reason: "stacker's build.rs runs cc only for src/arch/windows.c when the target is \
-                 Windows, so it compiles nothing on a declared Linux target.",
-    },
-    Exception {
         package: "generator",
         version: "0.8.11",
         kind: ExceptionKind::CompilesNothing,

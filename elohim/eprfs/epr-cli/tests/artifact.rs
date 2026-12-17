@@ -750,7 +750,7 @@ enum Messages {
 fn script_id(package: &str) -> String {
     let version = match package {
         "blake3" => "1.8.5",
-        "stacker" => "0.1.25",
+        "generator" => "0.8.11",
         _ => "1.0.0",
     };
     format!("registry+https://github.com/rust-lang/crates.io-index#{package}@{version}")
@@ -1040,7 +1040,7 @@ fn a_declared_target_realized_in_its_c_is_recorded_with_one_isa_c_slot() {
 
 /// Ruling 1(e, f): bin-launch is marked by the same rule from its own build messages; a build
 /// whose only cc-built crates are named exceptions (blake3's CPUID-dispatched assembly, a
-/// stacker that compiles nothing) and whose other scripts compile nothing is recorded.
+/// generator that compiles nothing) and whose other scripts compile nothing is recorded.
 #[test]
 fn a_declared_target_whose_build_compiles_only_exception_crates_is_recorded() {
     let blake3 = script(
@@ -1050,8 +1050,8 @@ fn a_declared_target_whose_build_compiles_only_exception_crates_is_recorded() {
             "c/blake3_avx512_x86-64_unix.S",
         )],
     );
-    let stacker = BuildScript {
-        package: "stacker",
+    let generator = BuildScript {
+        package: "generator",
         running: Vec::new(),
         objects: &[],
     };
@@ -1062,7 +1062,7 @@ fn a_declared_target_whose_build_compiles_only_exception_crates_is_recorded() {
     };
     let (out, produces) = declared_put(
         &DECLARED_X86_64,
-        &Messages::Of(vec![blake3, stacker, serde]),
+        &Messages::Of(vec![blake3, generator, serde]),
     );
     assert!(out.status.success(), "{}", text(&out));
     assert_eq!(isa_c_slots(&produces[0]), ["env:isa-c=x86-64"]);

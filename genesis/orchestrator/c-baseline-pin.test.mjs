@@ -514,13 +514,7 @@ export const CC_BUILT_IN_EPR = {
     reason: 'rusqlite "bundled" compiles sqlite3.c in one command carrying the declared -march, which put reads; the ' +
       'exercise also runs a SQLite round trip',
   },
-  psm: {
-    kind: JUDGED,
-    reason: 'on x86_64 Linux its build.rs compiles src/arch/x86_64.s (-xassembler-with-cpp) in one command carrying ' +
-      'the declared -march, which put reads; it is not a crate that compiles nothing',
-  },
   blake3: { kind: EXCEPTED },
-  stacker: { kind: EXCEPTED },
   generator: { kind: EXCEPTED },
   'iana-time-zone-haiku': { kind: EXCEPTED },
 };
@@ -609,18 +603,6 @@ export const EXCEPTION_HOLDS = {
         problems.push('src/platform.rs no longer chooses the AVX-512 path by a run-time CPUID check');
       }
       return problems;
-    },
-  },
-  stacker: {
-    checksum: '707f49d46706bacf8a2b00d51dace3f9de527c13eec3778f570c411f89e69967',
-    builtHere: true, // in the real build, its build.rs runs and cc compiles nothing (cc-built crate in the epr closure)
-    kind: 'CompilesNothing',
-    holds: ({ read }) => {
-      const build = read('build.rs');
-      const guarded = build.match(/if target\.contains\("windows"\) \{([\s\S]*?)\n {4}\}/)?.[1] ?? '';
-      const files = [...build.matchAll(/\.file\(/g)].length;
-      return files > 0 && [...guarded.matchAll(/\.file\(/g)].length === files && /\.compile\(/.test(guarded)
-        ? [] : ['build.rs runs cc outside its Windows branch'];
     },
   },
   generator: {
@@ -938,10 +920,6 @@ test('fixture: an absent source passes for builtHere false and fails for builtHe
 });
 
 test('fixture: an exception check names a build.rs that no longer says what its reason says', () => {
-  const stacker = EXCEPTION_HOLDS.stacker.holds;
-  const guarded = 'fn main() {\n    let mut cfg = cc::Build::new();\n    if target.contains("windows") {\n        cfg.file("src/arch/windows.c");\n        cfg.compile("libstacker.a");\n    }\n}\n';
-  assert.deepEqual(stacker({ read: () => guarded }), []);
-  assert.ok(stacker({ read: () => `${guarded}fn extra() { cc::Build::new().file("x.c").compile("x"); }\n` }).length > 0);
   const generator = EXCEPTION_HOLDS.generator.holds;
   const ppc = 'fn main() {\n    let external_assembly_required = target_arch == "powerpc64";\n    if external_assembly_required {\n        cc::Build::new().file("a.S").compile("a");\n    }\n}\n';
   assert.deepEqual(generator({ read: () => ppc }), []);

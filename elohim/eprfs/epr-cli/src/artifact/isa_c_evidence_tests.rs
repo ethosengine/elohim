@@ -9,7 +9,6 @@ const BYTES: &[u8] = b"\x7fELF the bin these messages built";
 fn version(package: &str) -> &'static str {
     match package {
         "blake3" => "1.8.5",
-        "stacker" => "0.1.25",
         "generator" => "0.8.11",
         "iana-time-zone-haiku" => "0.1.2",
         _ => "1.0.0",
@@ -474,8 +473,8 @@ fn an_exception_crate_passes_on_its_own_terms_and_no_further() {
 #[test]
 fn bin_launch_with_only_exception_crates_passes() {
     let notes = Build::new("bin-launch")
-        .script("stacker", &[], &[], true)
-        .script("generator", &[], &[], false)
+        .script("generator", &[], &[], true)
+        .script("iana-time-zone-haiku", &[], &[], false)
         .script(
             "blake3",
             &[&compile(
@@ -487,20 +486,23 @@ fn bin_launch_with_only_exception_crates_passes() {
         )
         .judge("bin-launch", BYTES)
         .unwrap();
-    assert!(has(&notes, "stacker excepted (0 compile(s))"), "{notes:?}");
-    assert!(has(&notes, "generator excepted"), "{notes:?}");
+    assert!(
+        has(&notes, "generator excepted (0 compile(s))"),
+        "{notes:?}"
+    );
+    assert!(has(&notes, "iana-time-zone-haiku excepted"), "{notes:?}");
     // A "compiles nothing" crate that compiled something does not hold its exception.
     let found = Build::new("bin-launch")
         .script(
-            "stacker",
-            &[&compile(MARCH, "src/arch/windows.c")],
+            "generator",
+            &[&compile(MARCH, "src/arch/powerpc64.S")],
             &["x.o"],
             true,
         )
         .judge("bin-launch", BYTES)
         .unwrap_err();
     assert!(
-        has(&found, "stacker's exception says it compiles nothing"),
+        has(&found, "generator's exception says it compiles nothing"),
         "{found:?}"
     );
 }

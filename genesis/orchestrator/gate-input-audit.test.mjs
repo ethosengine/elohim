@@ -664,9 +664,12 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // through epr-cli. Removing just those reads reproduces both digests at 27ef96794.
   // 2026-12-17: both bridges embed storage_conformance.py through epr-cli.
   // Removing only that path restores the two digests at e746eb04d.
+  // The network upgrade adds the iroh-gossip and swapvec READMEs to both nodes,
+  // plus five embedded holochain_metrics JSON files to storage. Removing only
+  // those vendor reads restores both pins at c3ef1baefd.
   const expected = new Map([
-    ['elohim-storage', '421012254a3c81a5c081c5922a6db8aa19841c35dbc0dbaae7b5540d1c0afd81'],
-    ['steward-node', '7e4c870facb242e53c75183384baa0649aa6ffc952af12eb0f070ff2386af571'],
+    ['elohim-storage', '150b352d60a5074db3026f0858799024c245523a00519c7bbab237af40b62192'],
+    ['steward-node', 'fdcca772b017218c3844469fe9caaecef8f8ea839a60c99acf4f2ab90ed5698c'],
     ['elohim-ark', '9391ec9f8eebaacca2cfad5c23e7e0e3af6a0d3d3fc6ae60d6763dc1b7b5d9fd'],
     ['cargo-bridge', '8aebb2835639f9c3b2d0a8b90d8d9d8db56f6d04b550fb470c43f6451a796c82'],
     ['jenkins-bridge', 'ab93a9f12b91f1d117e4420c3ec3b7c2db9c47c52bb9391df60cb11c2bbc04f4'],
