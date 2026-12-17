@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-17 (status unchanged). The sprint read joins local gate Use records to the original signed Produce and checks the matching device, output, project, closure, commit and wall seconds. Storage time comes from a matching signed variant pin and excludes conformance copies. The signed gate fixture counted 252.564 producer seconds once despite a duplicate and refused a changed quantity. The delivery, delivery-series and landing-base tests passed 68/68. The recipe selection shadow on this sprint showed 16 projects today and 12 under recipe selection. This difference earns no savings. No fresh sibling landing is claimed.
-    evidence-fingerprint: sha256:019ca544d10560b0
-    evidence-bytes: 65940
-    evidence-entries: 76
+      DELTA 2026-12-17 (Ethosengine, status unchanged). The build-forecast host scenario passed all four steps. A live advisory read named 16 projects and computed declared-input fingerprints for agentic-tools, agentic-shift and memory-ceremony. Crate mutation fixtures bind three workspace phases and exclude incomplete runs. Signed shadow steps remain opt-in and confer no reuse.
+    evidence-fingerprint: sha256:7404e98128e68dbe
+    evidence-bytes: 66317
+    evidence-entries: 77
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
@@ -2842,10 +2842,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-17 (red retained). Opt-in station and inbox waits, opportunity discovery and Jenkins waits passed 27 focused checks. Codex queued one notice for dev #2700 UNSTABLE. Idle resume, an actual peer handoff and gate reuse remain unproven.
-    evidence-fingerprint: sha256:aaa86c8d90ce9368
-    evidence-bytes: 130038
-    evidence-entries: 165
+      DELTA 2026-12-17 (Ethosengine, K7 offline only). The retained f060583d5 peer fetch test binary passed 29/29 including resumed transfers, corrupt chunks and cold conformance copies. Six offline preflight tests passed including reciprocal key reversal and four distinct Uses. Live draw and activation remain open.
+    evidence-fingerprint: sha256:9c790816636cbfc3
+    evidence-bytes: 130351
+    evidence-entries: 166
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

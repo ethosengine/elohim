@@ -19,7 +19,7 @@ import { filterChanged } from './ci-ignore.mjs';
 import { COST_FIELDS, classifyFailure, recordCycle, subjectFor } from './gate-cycle.mjs';
 import { CI_BRANCH_PATTERN, costOf, deferDecision, formatExpectation, readCycleUnion } from './gate-cost.mjs';
 import {
-  ageOf, attestedOutputParses, buildRefBinOf, computedBinding, deviceRoot, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
+  ageOf, attestedOutputParses, buildRefBinOf, computedBinding, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
   selfAgentId, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
   deviceEprRow,
 } from './gate-evidence.mjs';
@@ -41,7 +41,7 @@ import { CLAIMED_EXIT_CODE, runAttested } from './gate-attest.mjs';
 import { affectedPackages, loadMetadata, metadataToolchain } from './cargo-affected.mjs';
 import { declaredReadSelection, DEVICE_EPR_MARKER, isReadPattern, SUITE_READ_LISTS, readSet } from './gate-input-audit.mjs';
 import { DEVICE_EPR_READS_ENV, storeOf } from './device-epr.mjs';
-import { crateKeys, EPRFS_RECIPE_STEP_COVERAGE } from './crate-keys.mjs';
+import { crateAttestations, crateKeys, EPRFS_RECIPE_STEP_COVERAGE } from './crate-keys.mjs';
 import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, outlook, resolveSession, selfOwner, stopRequested } from './gate-live.mjs';
 import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
 import { prepareTask, readTaskStatus, sourceViewMode, taskAnswer, taskEnabled } from './gate-task.mjs';
@@ -1389,6 +1389,7 @@ export function emitStepReadings(project, reading, text, {
   for (const row of crateRows) {
     emitGateReading(row, { env, collector });
   }
+  return crateRows;
 }
 
 /** Best-effort by contract: one bounded native call, one warning, no changed gate status. */
@@ -1492,6 +1493,10 @@ function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, rea
   // Deliberately coarse: the project key already treats any root justfile edit as recipe identity,
   // so every crate step does too rather than attempting to parse one recipe's command body.
   const recipeDigest = digestObjects([
+    project.manifestPath || 'elohim/eprfs/build-manifest.json',
+    'genesis/orchestrator/gate-eprfs.sh',
+    'genesis/orchestrator/crate-keys.mjs',
+    'genesis/orchestrator/gate-runner.mjs',
     'justfile',
     'genesis/orchestrator/gate-steps.sh',
     'genesis/orchestrator/cargo-lint.mjs',
@@ -2017,12 +2022,13 @@ export function runProject(project, printOnly, namesOnly, {
     repositoryListing = [...new Set(String(result.stdout || '').split('\0').filter(Boolean))];
     return repositoryListing;
   };
+  let unresolvedCrateReads = false;
   const memberReads = dir => {
     shadowBudget.check('read set');
     if (!readsCache.has(dir)) {
-      const reads = readsOf
-        ? readsOf(dir)
-        : readSet({ root, project, sources: [`${dir}/**`], listFiles: listRepository }).paths;
+      const audit = readsOf ? null : readSet({ root, project, sources: [`${dir}/**`], listFiles: listRepository });
+      if (audit?.unresolved.length) unresolvedCrateReads = true;
+      const reads = readsOf ? readsOf(dir) : audit.paths;
       shadowBudget.check('read set');
       readsCache.set(dir, reads);
     }
@@ -2729,7 +2735,7 @@ export function runProject(project, printOnly, namesOnly, {
       dropCrateShadow(project.name, error, crateShadowState, write);
     }
   }
-  emitStepReadings(project.name, reading, stepTimes, {
+  const crateRows = emitStepReadings(project.name, reading, stepTimes, {
     env, collector: readingCollector, crateContext, crateShadowState, write,
   });
   shadowBudget.end();
@@ -2809,6 +2815,24 @@ export function runProject(project, printOnly, namesOnly, {
     if (!put.keptGreen) write(`[gate] ${project.name} evidence: ${note}\n`);
     if (put.status === 0 && !put.keptGreen) {
       evidenceCid = String(put.stdout || '').trim().split('\n').pop() || null;
+      if (project.name === 'eprfs' && env.GATE_CRATE_ATTEST === 'shadow' && status === 0 && put.builtAt) {
+        try {
+          const candidates = crateAttestations(crateRows, narrowMetadata);
+          if (!candidates.length || unresolvedCrateReads || childEnv.GATE_CARGO_PACKAGES || evidence.dirty !== false ||
+              revParse('HEAD') !== gateCommit || dirtyPaths(project, { root, spawn, commit: gateCommit })?.length !== 0) {
+            throw new Error('incomplete workspace coverage, unresolved reads or dirty inputs');
+          }
+          for (const { name, key } of candidates) {
+            const receipt = recordEvidence({ ...project, name }, key, {
+              root, spawn, env, warn, commit: gateCommit, buildRefBin: evidence.buildRefBin,
+              nativeKey: evidence.nativeKey, cargoEnv: cargoEnvOf(childEnv), dirty: false, success: true, seconds: 0,
+            });
+            write(`[gate] ${name} ${key} ${receipt.builtAt ? 'verified' : 'unconfirmed'}\n`);
+          }
+        } catch (error) {
+          write(`[gate] eprfs crate attestations unavailable (${oneLine(error.message)})\n`);
+        }
+      }
       const computed = answer?.answered;
       const record = computed?.record;
       const native = status === 0 && suiteNamed && task?.nativeRun && computed?.hit === false
@@ -2828,6 +2852,7 @@ export function runProject(project, printOnly, namesOnly, {
   const signals = { ...(tapped?.signals || {}), signal: result.signal, firstRedSeconds: tapped?.firstRedSeconds ?? undefined, cost };
   if (recordCycleTime) recordCycle(project, executionSeconds, status, cycleEnv, cycleDeps, signals);
   liveEvent(env, { kind: 'gate-verdict', project: project.name, verdict: {
+    reuseReason: env.GATE_EVIDENCE === 'reuse' ? oneLine(decision.why) : 'reuse disabled',
     exit: status, seconds: Math.round(executionSeconds), failure_class: classifyFailure(status, signals) ?? null,
     failures: tapped?.failures ?? null, overflow: tapped?.overflow || undefined, evidence: evidenceCid || undefined,
   }, ...(task ? {

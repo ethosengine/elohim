@@ -35,12 +35,27 @@ export function devices(status, room) {
 export function gates(runs) {
   const running = [];
   const reused = [];
+  const executions = [];
   for (const { events, outcome } of runs) {
     const open = events.find(e => e.kind === 'run-open');
     if (!open) continue;
     const active = new Set();
+    const afterFailure = new Set();
+    let red = false;
     for (const e of events) {
-      if (e.kind === 'gate-start') active.add(e.project);
+      if (e.kind === 'gate-start') {
+        active.add(e.project);
+        if (red) afterFailure.add(e.project);
+      }
+      if (e.kind === 'failure') red = true;
+      if (e.kind === 'gate-verdict' && Number.isInteger(e.verdict?.exit)) {
+        if (e.verdict.exit !== 0) red = true;
+        if (!e.verdict.reused && !e.verdict.deferred && Number.isFinite(e.verdict.seconds) && e.verdict.seconds >= 0) {
+          executions.push({ project: e.project, commit: open.candidate?.sha, run: open.run,
+            seconds: e.verdict.seconds, reason: e.verdict.reuseReason ?? null, exit: e.verdict.exit,
+            afterFailure: afterFailure.has(e.project), failureClass: e.verdict.failure_class ?? null });
+        }
+      }
       if (['gate-verdict', 'gate-stopped', 'not-run'].includes(e.kind)) active.delete(e.project);
       if (e.kind === 'gate-verdict' && e.verdict?.reused === true && e.verdict.exit === 0) {
         reused.push({ project: e.project, at: e.at, run: open.run });
@@ -50,7 +65,7 @@ export function gates(runs) {
       for (const project of active) running.push({ project, owner: open.session, run: open.run });
     }
   }
-  return { runs: runs.length, running, reused };
+  return { runs: runs.length, running, reused, executions: executions.reverse() };
 }
 
 export function settlements(log) {
@@ -79,13 +94,14 @@ function observe(read) {
   try { return read(); } catch { return null; }
 }
 
-export function snapshot(log) {
+export function snapshot(log, includeMoorings = false) {
   const main = mainCheckout(root) ?? root;
   const status = berth('status');
   const dir = join(main, '.eprfs/status/gate-live/runs');
   const runs = observe(() => readdirSync(dir).filter(name => name.endsWith('.jsonl')).sort().slice(-20)
     .map(name => readRun(join(dir, name))));
   return {
+    ...(includeMoorings ? { moorings: status?.moorings } : {}),
     devices: devices(status, berth('room', 'cargo')),
     unavailable: status?.unavailable ?? ['berth status'],
     gates: runs && gates(runs),

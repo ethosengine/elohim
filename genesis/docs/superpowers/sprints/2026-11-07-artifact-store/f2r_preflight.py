@@ -85,6 +85,27 @@ def check_draw(draw, *, requested, produced, family, peer, output, manifest, mem
     require(peer and isinstance(draw["fetchedFrom"], list) and peer in draw["fetchedFrom"], "missing sibling source")
 
 
+def check_pair(first, second):
+    """Each leg includes independent expectations, the isolated copy and the final draw."""
+    for leg in (first, second):
+        require(isinstance(leg, dict) and isinstance(leg.get("expected"), dict)
+                and isinstance(leg.get("copy"), dict), "missing independent references or copy")
+        expected = leg["expected"]
+        require(isinstance(expected.get("membership"), dict), "verified membership required")
+        check_draw(leg["draw"], copy=leg["copy"], **expected)
+    a, b = first["expected"], second["expected"]
+    require(a["requested"] == b["produced"] and b["requested"] == a["produced"],
+            "draws are not reciprocal")
+    require(a["family"] == b["family"] and a["membership"]["suite"] == b["membership"]["suite"],
+            "different family or suite")
+    require(a["peer"] != b["peer"] and a["membership"]["produce"] != b["membership"]["produce"],
+            "distinct producers required")
+    require(len({leg[kind]["use"] for leg in (first, second) for kind in ("copy", "draw")}) == 4,
+            "replayed Use")
+    return {"scope": "reference comparison only", "bytesFetched": sum(
+        leg["draw"]["bytesFetched"] for leg in (first, second))}
+
+
 def probe(compiler, floor, diff):
     require(floor["output"] == FLOOR, "wrong sysroot CID")
     root = Path(floor["root"]).resolve(strict=True)
@@ -156,13 +177,17 @@ if __name__ == "__main__":
         verify.add_argument("--" + name, required=True)
     verify.add_argument("--membership", type=Path, help="independently verified K7 references")
     verify.add_argument("--copy", type=Path, help="check the preceding isolated conformance copy")
+    pair = sub.add_parser("pair", help="compare two independently verified reciprocal K7 legs")
+    pair.add_argument("legs", nargs=2, type=Path)
     build = sub.add_parser("probe", help="check the shared compiler and link inputs")
     build.add_argument("--compiler", type=Path, required=True)
     build.add_argument("--floor", type=Path, required=True)
     build.add_argument("--diff", type=Path, required=True)
     args = parser.parse_args()
     try:
-        if args.action == "draw":
+        if args.action == "pair":
+            report = check_pair(*(json.loads(path.read_text()) for path in args.legs))
+        elif args.action == "draw":
             draw = json.loads(args.receipt.read_text())
             check_draw(draw, requested=args.requested, produced=args.produced, family=args.family,
                        peer=args.peer, output=args.output, manifest=args.manifest,

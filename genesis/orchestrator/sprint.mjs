@@ -6,16 +6,18 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { snapshot, render } from './sprint-delivery.mjs';
 import { opportunities } from './sprint-opportunities.mjs';
+import { predict, fresh, completePrediction } from './sprint-forecast.mjs';
 import { collaboration } from './sprint-alerts.mjs';
 import { invokingThread, notify, wait } from './sprint-wait.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const epr = process.env.EPR_BIN || 'epr';
 const run = promisify(execFile);
-const usage = `sprint [status|alerts|opportunities|watch] [--json]
+const usage = `sprint [status|alerts|opportunities|forecast|watch] [--json]
 sprint wait jenkins JOB [NUMBER|latest|next]
 sprint wait inbox
 sprint wait stations
+sprint wait forecast
 Wait options: --timeout SECONDS (default 14400), --notify codex, --json
 Use a background command in Claude. Codex notifications target only CODEX_THREAD_ID.
 Each wait exits on one result. Exit 124 means timeout. A Jenkins failure is a result.
@@ -33,9 +35,16 @@ async function readStations(signal, json) {
   return data;
 }
 
-async function observe(signal, previous) {
-  const sprint = await readStations(signal, true);
-  const delivery = snapshot();
+async function observe(signal, previous, mode) {
+  let sprint;
+  try { sprint = await readStations(signal, true); }
+  catch (error) {
+    signal.throwIfAborted();
+    if (mode !== 'forecast') throw error;
+    const delivery = snapshot(undefined, true);
+    return { delivery, builds: { items: [] }, unavailable: ['station ledger (check EPR_BIN)', 'peer intents'] };
+  }
+  const delivery = snapshot(undefined, mode.includes('forecast'));
   const previousPending = new Set(previous?.builds.items.filter(item => !item.historical).map(item => item.id));
   const builds = await opportunities({ sprint, delivery, root, epr, signal, previousPending });
   signal.throwIfAborted();
@@ -56,20 +65,21 @@ function show(event, json) {
 }
 
 // A wait ignores the initial backlog. Keep the last complete snapshot through a failed read.
-export async function monitor(mode, signal, emit, read = observe, pause = sleep) {
+export async function monitor(mode, signal, emit, read = observe, pause = sleep, project = predict) {
   let previous;
+  let lastComplete;
   let warning = '';
   for (;;) {
     signal.throwIfAborted();
     const started = Date.now();
     let view;
-    try { view = await read(signal, previous); }
+    try { view = await read(signal, previous, mode); }
     catch {
       signal.throwIfAborted();
       if (!previous) throw new Error('Station read failed. Check EPR_BIN and the device ledger.');
     }
     const unavailable = view?.unavailable ?? ['station ledger'];
-    const next = unavailable.join(', ');
+    let next = unavailable.join(', ');
     // Keep known requests through a partial read. An unrelated missing source (for
     // example a historical verdict lookup) must never suppress a fresh request.
     if (view && previous && unavailable.length) {
@@ -82,6 +92,16 @@ export async function monitor(mode, signal, emit, read = observe, pause = sleep)
       });
       view.builds = { ...view.builds, items: [...rows, ...old.values()] };
     }
+    if (view && mode.includes('forecast')) {
+      view.forecast = project(root, view);
+      if (mode === 'forecast') return view.forecast;
+      next = view.forecast.unavailable.join(', ');
+      if (previous) {
+        const added = fresh(previous.forecast, view.forecast, lastComplete ?? null);
+        if (added.length) return { kind: 'forecast', items: added, unavailable: view.forecast.unavailable };
+      }
+      if (completePrediction(view.forecast)) lastComplete = view.forecast;
+    }
     const { items, changes } = view ? collaboration(view.sprint, view.builds, previous) : { items: [], changes: [] };
     if (mode === 'alerts' || mode === 'opportunities') {
       return { kind: mode, items: mode === 'alerts' ? items : view.builds.items, unavailable };
@@ -92,7 +112,7 @@ export async function monitor(mode, signal, emit, read = observe, pause = sleep)
         delivery: deliveryChanged ? view.delivery : undefined,
         summary: next ? 'Partial visibility' : warning ? 'Visibility restored' : previous ? 'Changes' : 'Current alerts' });
     }
-    if (mode === 'wait' && next !== warning) console.error(next ? 'Partial visibility · ' + next : 'Visibility restored');
+    if (mode.startsWith('wait') && next !== warning) console.error(next ? 'Partial visibility · ' + next : 'Visibility restored');
     if (mode === 'wait' && changes.length) return { kind: 'stations', items: changes, unavailable };
     if (view) previous = view;
     warning = next;
@@ -115,7 +135,7 @@ async function main() {
       return console.log(values.json ? JSON.stringify(data) : data);
     } catch { throw new Error('Station read unavailable. Select a sprint-capable EPR_BIN.'); }
   }
-  if (['alerts', 'opportunities', 'watch'].includes(mode)) {
+  if (['alerts', 'opportunities', 'forecast', 'watch'].includes(mode)) {
     const event = await monitor(mode, new AbortController().signal, emit);
     return emit(event);
   }
@@ -130,7 +150,7 @@ async function main() {
   const timeout = setTimeout(() => controller.abort(new Error('timeout')), seconds * 1000);
   const signal = controller.signal;
   try {
-    const event = await wait(args, { root, epr, signal }, () => monitor('wait', signal, emit));
+    const event = await wait(args, { root, epr, signal }, source => monitor(source === 'forecast' ? 'wait-forecast' : 'wait', signal, emit));
     signal.throwIfAborted();
     clearTimeout(timeout);
     emit(event);

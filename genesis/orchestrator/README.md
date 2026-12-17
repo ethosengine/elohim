@@ -587,3 +587,36 @@ orchestrator dispatch except an `[edge:validate-only]` run, because the
 orchestrator sends `FORCE_BUILD`, so a push that selects edge rolls alpha's
 peer pods. The comment above `VERSION_ENDPOINTS` in the orchestrator
 Jenkinsfile records production as paused.
+
+## Forecast a distributed build
+
+Run `just status sprint forecast` or add `--json`. The forecast combines the
+local origin/dev comparison, working changes and live local write declarations
+with gate history and native verification requests. A possible duplicate is
+a project overlap. Check the exact commit and closure before acting. Remote
+capacity stays unknown when the only signal is head exchange. For agentic-tools, agentic-shift and memory-ceremony, compare
+`items[].inputs.digest` for the same project across devices. A matching digest
+covers declared inputs at HEAD only. To compare two pending requests, match
+`project`, `commit` and `closure` in `items[].pending[]`. For example, two
+EPRFS requests for the same commit with different closure hashes need separate
+verification. The forecast cannot skip a gate.
+Historical producer seconds and time spent after a failure are observations.
+Neither establishes time saved by this change.
+
+For a single wakeup use `just status sprint wait forecast` in the background.
+Add `--notify codex` to queue a fixed notice in the invoking thread. The wait
+ignores its starting backlog, then reports a newly available verification
+request or a newly predicted gate estimated at ten minutes or more. Use
+`--timeout 3600` for a one-hour limit. If the installed CLI predates sprint
+reads, set EPR_BIN to the absolute path of a verified candidate. A one-shot
+forecast can still show local work with the station ledger unavailable.
+
+Run `GATE_CRATE_ATTEST=shadow just gate eprfs` on a clean commit to inspect
+per-crate evidence. The runner signs separate shadow steps only after full
+workspace success. Check each logged step using
+`brit-build-ref --repo . build get --step gate:eprfs-crate-shadow-CRATE --commit SHA`
+with the full commit ID. Compare inputsHash with the reported key and verify
+the local signer by comparing agentId with the result of
+`brit-build-ref --repo . signer --json` on the producing device. A missing or
+mismatched signer leaves the result unconfirmed. Zero seconds means no independently measured crate duration.
+Leave GATE_NARROW in shadow. Unset GATE_CRATE_ATTEST to stop writing shadow notes.

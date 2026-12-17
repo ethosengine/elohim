@@ -288,3 +288,20 @@ during fetch. Keep the producer's signed build duration as the estimate of
 compilation avoided. Repeat Ark admission under emulation and preserve the
 refusal for the incompatible output. A cached-only draw or a direct output
 request cannot count as a fresh reciprocal transfer.
+
+## Offline recovery and reciprocal comparison
+
+Run `python3 -B -m unittest test_f2r_preflight` in this directory. The fixture
+rejects incomplete transfers and a reused event before accepting recovered
+receipts. The native peer fetch tests exercise cancellation, corrupt chunks,
+resumption and cold conformance copies in isolated stores.
+
+After independent verification on both devices, prepare one JSON file per
+direction containing `expected` (the six draw arguments and `membership`
+from verified references), `copy` and `draw` (the original JSON receipts).
+Run `python3 -B f2r_preflight.py pair ethos.json shem.json`. This checks the
+reversed keys, distinct producers, common suite and family, four separate Uses
+and actual transferred bytes. A comparison alone cannot establish live reuse.
+On interruption retain the failure, discard the incomplete comparison and
+rerun the missing leg against the same pinned inputs. Keep ordinary caches
+cold through conformance. If input keys or policy change, restart verification.

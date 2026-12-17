@@ -81,7 +81,7 @@
   },
   "groups": [
     { "runner": "node", "files": [
-      {"file": "devfile.test.mjs", "tree": "the hand-over trace saw unfenced child in the repository: /bin/bash --noprofile --norc; not yet retried in the view"},
+      {"file": "devfile.test.mjs", "reads": ["devfile.base.yaml", "devfile.yaml", "devfile_x86_v2.yaml"]},
       {"file": "serving-receipt.test.mjs", "tree": "git ls-tree and git status over real-repo subtrees, and for-each-ref over refs/notes/brit/validate: a ref read no key covers"},
       {"file": "prepush-berth.test.mjs", "reads": [".husky/pre-push.bash"]},
       {"file": "lint-jenkinsfiles-fast.test.mjs", "reads": ["genesis/orchestrator/scripts/lint-jenkinsfiles-fast.sh", ".claude/hooks/jenkinsfile-method-size.py"]},
@@ -101,6 +101,7 @@
       {"file": "pipeline-budget.test.mjs", "reads": ["**/Jenkinsfile", "**/Jenkinsfile-elohim-edgenode", "**/build-manifest.json", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
       {"file": "delivery-series.test.mjs", "reads": [".claude/epr-meta/measures.yaml"]},
       {"file": "sprint-alerts.test.mjs", "reads": []},
+      {"file": "sprint-forecast.test.mjs", "reads": []},
       {"file": "sprint-delivery.test.mjs", "reads": []},
       {"file": "sprint-jenkins.test.mjs", "reads": []},
       {"file": "sprint-opportunities.test.mjs", "reads": []},

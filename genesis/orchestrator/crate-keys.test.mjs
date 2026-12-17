@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { crateKeys, EPRFS_RECIPE_STEP_COVERAGE } from './crate-keys.mjs';
+import { crateAttestations, crateKeys, EPRFS_RECIPE_STEP_COVERAGE } from './crate-keys.mjs';
 
 function metadata(order = ['leaf', 'mid', 'top', 'unrelated']) {
   const deps = { leaf: [], mid: ['leaf'], top: ['mid'], unrelated: [] };
@@ -179,4 +179,33 @@ describe('per-crate verdict keys', () => {
     const after = keys({ recipeDigest: 'recipe-b' });
     for (const name of Object.keys(before)) assert.notEqual(after[name], before[name], name);
   });
+});
+
+test('crate attestations require full green coverage and bind all three phase keys', () => {
+  const make = trees => ['fmt','lint','test'].flatMap(phase => {
+    const parent = 'eprfs:' + phase;
+    return Object.entries(keys({ step: parent, trees })).map(([name,key]) =>
+      ({ parent, step: parent + ':' + name, status: 'green', synthesized: false, outcome: 'ran', key }));
+  });
+  const rows = make();
+  const first = crateAttestations(rows, metadata());
+  assert.equal(first.length, 4);
+  const next = crateAttestations(make({ mid: 'mid-b' }), metadata());
+  assert.deepEqual(first.filter((r,i) => r.key !== next[i].key).map(r => r.name),
+    ['eprfs-crate-shadow-mid','eprfs-crate-shadow-top']);
+  for (const bad of [rows.slice(1), [...rows.slice(1), rows[1]], [{ ...rows[0], status: 'red' }, ...rows.slice(1)],
+    [{ ...rows[0], synthesized: true }, ...rows.slice(1)]]) assert.deepEqual(crateAttestations(bad, metadata()), []);
+});
+
+test('path dependency identity survives a change of checkout', () => {
+  function at(root) {
+    const data = metadata();
+    data.workspace_root = root + '/ws';
+    const id = 'path+file://' + root + '/dep#1';
+    data.packages.push({ id, name: 'dep', version: '1', source: null, manifest_path: root + '/dep/Cargo.toml' });
+    data.resolve.nodes.push({ id, deps: [] });
+    data.resolve.nodes[0].deps.push({ pkg: id });
+    return keys({ metadata: data, trees: { dep: 'same-tree' } });
+  }
+  assert.deepEqual(at('/station-one'), at('/station-two'));
 });
