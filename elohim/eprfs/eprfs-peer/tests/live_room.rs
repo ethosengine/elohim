@@ -229,7 +229,7 @@ async fn relay_round_trip(suspended: bool) {
     let relay = if suspended {
         Machine::new("Suspended", 56)
     } else {
-        Machine::new("Host", 55)
+        Machine::new("RoundTripHost", 55)
     };
     let reader = Machine::new("Reader", 66);
     relay.suspended.store(suspended, Ordering::Relaxed);
