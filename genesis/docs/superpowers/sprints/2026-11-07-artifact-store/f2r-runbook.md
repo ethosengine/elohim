@@ -202,6 +202,12 @@ is currently pinned. Changing the policy changes the recipe line on both
 devices. Recompute both clean inputs after any change. Stop unless the only
 differences are pinned compiler rows and at least one executable differs.
 
+Before either build, run `genesis/orchestrator/storage-produce.sh --inputs-only`
+on each clean checkout with the exports above. The printed request directory
+contains `method.json`, `key.json` and `input.lines`. Compare the head and method
+in the key receipts and diff the two input files. This mode stops before
+`artifact put`. A floor refusal means the comparison is incomplete.
+
 After both devices produce on that revision, retain the independently
 verified test copies in a separate conformance directory. Use an isolated
 notes checkout with the sibling's device-specific build notes available to

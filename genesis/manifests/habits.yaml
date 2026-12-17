@@ -2540,10 +2540,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-13 (row 263, fence shadow). The regression reproduced a judge refusal for .agents/skills/deliver/SKILL.md. All 432 focused tests passed after the shadow began checking regular documents against the declared gate and step inputs, project directory, recipe and audited reads. With the 294 reads of eprfs-live-corpus the shadow excluded that file and kept genesis/docs/input.md, CLAUDE.md and the Rust style guide fenced. Missing coverage, link modes and judge imports still refuse. Admission and the closure key are unchanged.
-    evidence-fingerprint: sha256:653f9f69dd03cc35
-    evidence-bytes: 8560
-    evidence-entries: 18
+      DELTA 2026-12-17 (K7, unwired). On d9c89b778 the storage script’s --inputs-only mode reproduced the 99-line native input byte for byte without a put. Shem reported the same K6 sysroot and method but different assembler and linker hashes. The floor refused before production. The sibling orchestrator reuse on that commit lacked a signed Produce, leaving both receipts open.
+    evidence-fingerprint: sha256:e81e5f01df4607ce
+    evidence-bytes: 8937
+    evidence-entries: 19
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
