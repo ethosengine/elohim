@@ -103,3 +103,56 @@ test('a new technical review wakes a contributor even while the station stays in
   assert.equal(delta(review([]), review(['changes-requested']))[0].kind, 'review');
   assert.deepEqual(delta(review(['changes-requested']), review(['changes-requested'])), []);
 });
+
+test('review receipts survive reconnects, partial visibility and cancellation', async t => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const ledgerRoot = mkdtempSync(tmpdir() + '/sprint-notice-');
+  t.after(() => rmSync(ledgerRoot, { recursive: true }));
+  const receipt = 'b' + 'a'.repeat(58);
+  const ready = view({ action: 'review', waitingOn: [], contributions: [
+    { latest: true, evidence: { fulfillments: [receipt] } },
+  ] });
+  ready.sprint.ledgerRoot = ledgerRoot;
+  const controller = new AbortController();
+  const read = async () => ready;
+  const result = await monitor('wait-evidence', controller.signal, null, read);
+  assert.equal(result.items[0].address, row.address);
+  let sent = 0;
+  await notify('01234567-1234-1234-1234-123456789abc', result, async (_, args) => {
+    sent++;
+    assert.match(args.join(' '), /h\/work with receipt b[a]+/);
+    return {};
+  });
+  assert.equal(sent, 1);
+  let reads = 0;
+  await assert.rejects(monitor('wait-evidence', controller.signal, null, async () => {
+    reads++;
+    if (reads === 1) throw new Error('partial');
+    return ready;
+  }, async () => { if (reads === 2) controller.abort(); }), /abort/i);
+  assert.equal(reads, 2);
+  await assert.rejects(monitor('wait-evidence', AbortSignal.timeout(5), null, read), /abort/i);
+});
+
+test('a verified landing cannot skip prerequisites or close a station', async () => {
+  const { evidence } = await import('./sprint-alerts.mjs');
+  const address = 'sprint-lands-each-closure-once/K7-F1r';
+  const data = view({ address });
+  data.sprint.landings = [{ stations: [{ address }], state: 'verified-sibling-reuse', use: 'use' }];
+  assert.equal(evidence(data).items[0].ready, false);
+  Object.assign(data.sprint.stations[0], { action: 'available', waitingOn: [] });
+  assert.equal(evidence(data).items[0].ready, true);
+  assert.equal(data.sprint.stations[0].action, 'available');
+  data.sprint.landings[0].state = 'awaiting-landing';
+  assert.equal(evidence(data).items[0].ready, false);
+});
+
+test('bound current peer reports prompt review without granting local acceptance', async () => {
+  const { evidence } = await import('./sprint-alerts.mjs');
+  const data = view({ action: 'coordinate', waitingOn: [], peerReviews: ['receipt'] });
+  assert.equal(evidence(data).items[0].ready, true);
+  assert.deepEqual(evidence(data).items[0].receipts, ['receipt']);
+  data.sprint.stations[0].action = 'revalidate';
+  assert.equal(evidence(data).items[0].ready, false);
+});

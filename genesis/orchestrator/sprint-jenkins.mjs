@@ -87,3 +87,15 @@ export async function waitJenkins({ job, build, signal = AbortSignal.timeout(4 *
     await pause(delay, undefined, { signal });
   }
 }
+
+// A successful build alone is not a recovery receipt. Read its bounded summary.
+export async function recovery(signal, request = fetch) {
+  const path = jobPath('elohim-edge/dev');
+  const info = await metadata(path + '/lastCompletedBuild/api/json?tree=number,result', signal, request, false);
+  if (!positive(info.number)) throw new Error('Missing edge build');
+  if (info.result !== 'SUCCESS') return null;
+  const artifact = path + '/' + info.number + '/artifact/rollout-evidence/recovery-' + info.number + '/summary.json';
+  const row = await metadata(artifact, signal, request, true);
+  return row && positive(row.changed) && row.changed === row.measured
+    ? { build: info.number, changed: row.changed, artifact } : null;
+}

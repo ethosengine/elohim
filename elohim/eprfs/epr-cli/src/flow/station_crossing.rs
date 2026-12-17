@@ -1494,8 +1494,35 @@ pub(super) fn readings_and_reports(
     records: &[(Cid, FlowRecord)],
     declared: &stations::Declared,
 ) -> (Vec<CrossedReading>, super::misses::Reports) {
+    sprint_reports(root, records, declared, &mut BTreeMap::new())
+}
+
+// The callback only sees complete, joined, single-device prefixes. Historical
+// reports remain available for request links, but never wake a reviewer.
+pub(super) fn sprint_reports(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    declared: &stations::Declared,
+    ready: &mut BTreeMap<String, Vec<String>>,
+) -> (Vec<CrossedReading>, super::misses::Reports) {
     let mut reports = super::misses::Reports::default();
     let readings = read_chains(root, records, declared, &mut |address, chain| {
+        let state = replay(chain);
+        if state.verdicts.is_empty()
+            && state.acceptance.is_none()
+            && declared.stations.iter().any(|s| {
+                s.address == address
+                    && !s.wording.is_empty()
+                    && state.wording.as_ref() == Some(&s.wording)
+            })
+        {
+            if let Some(id) = state.review_receipt {
+                ready
+                    .entry(address.to_owned())
+                    .or_default()
+                    .push(id.to_string());
+            }
+        }
         collect_reports(&mut reports, address, chain);
     });
     (readings, reports)
@@ -1814,6 +1841,7 @@ struct State {
     provider: Option<String>,
     claimed: bool,
     fulfilled: bool,
+    review_receipt: Option<Cid>,
     verdicts: Vec<String>,
     appointed: bool,
     acceptance: Option<String>,
@@ -1890,7 +1918,10 @@ fn replay(prefix: &[Crossed]) -> State {
             continue;
         }
         match crossed.kind.as_str() {
-            "fulfil" => state.fulfilled = true,
+            "fulfil" => {
+                state.fulfilled = true;
+                state.review_receipt = Some(crossed.record);
+            }
             "verdict" => state
                 .verdicts
                 .push(crossed.verdict.clone().unwrap_or_default()),

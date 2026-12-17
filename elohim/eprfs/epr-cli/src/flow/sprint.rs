@@ -39,11 +39,16 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
     stations::require_complete(&declared)?;
     let habits = registers::read_habits(root)?;
     let (raw, end) = presence::raw(&ledger, false)?;
-    let (peers, reports) = crossing::readings_and_reports(&ledger, &raw, &declared);
+    let mut peer_reviews = std::collections::BTreeMap::new();
+    let (peers, reports) = crossing::sprint_reports(&ledger, &raw, &declared, &mut peer_reviews);
     let fresh = crossing::fresh_claims(&ledger, &peers, end, arrival::now());
     let records = crossing::local_records(raw);
     let requests = misses::requests_with_reports(&ledger, &records, || reports);
     let draws = super::sprint_draws::summary(&ledger, &records);
+    #[cfg(feature = "peer")]
+    let landings = super::sprint_draws::landings(&records, &requests);
+    #[cfg(not(feature = "peer"))]
+    let landings = json!([]);
     let activity = presence::activity();
     let plate = super::scope::Plate::load(root);
     let mut rows = Vec::new();
@@ -92,7 +97,12 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
         let contacts: Vec<_> = peers.iter().filter(|p| p.address == s.address).collect();
         let active = habits.iter().any(|h| h.id == s.habit && h.active);
         if !active
-            && s.habit != "sprint-lands-each-closure-once"
+            && !matches!(
+                s.habit.as_str(),
+                "sprint-lands-each-closure-once"
+                    | "push-gate-pays-once"
+                    | "push-delivers-within-budget"
+            )
             && claims.is_empty()
             && contacts.is_empty()
         {
@@ -182,12 +192,12 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
             }
             highlights.push((priority, line));
         }
-        rows.push(json!({"address":s.address,"title":s.title,"path":s.path,"line":s.line,"activeHabit":active,"state":state,"action":next,"waitingOn":waiting,"contributions":history,"freshClaim":fresh.contains(&s.address),"peers":contacts}));
+        rows.push(json!({"address":s.address,"peerReviews":peer_reviews.get(&s.address),"title":s.title,"verify":s.declaration.as_ref().and_then(|d|d.verify.as_deref()),"path":s.path,"line":s.line,"activeHabit":active,"state":state,"action":next,"waitingOn":waiting,"contributions":history,"freshClaim":fresh.contains(&s.address),"peers":contacts}));
     }
     if as_json {
         println!(
             "{}",
-            json!({"version":"station-sprint@1","root":root,"ledgerRoot":ledger,"counts":counts,"stations":rows,"verificationRequests":requests,"draws":draws})
+            json!({"version":"station-sprint@1","root":root,"ledgerRoot":ledger,"counts":counts,"stations":rows,"verificationRequests":requests,"draws":draws,"landings":landings})
         );
     } else {
         println!(

@@ -104,3 +104,12 @@ test('shutdown interrupts both an in-flight request and a backoff without anothe
       { name: 'AbortError' });
   }
 });
+
+test('only a complete recovery archive for a successful build is evidence', async () => {
+  const { recovery } = await import('./sprint-jenkins.mjs');
+  for (const measured of [0, 1, 2]) {
+    const row = await recovery(new AbortController().signal, async url =>
+      Response.json(url.endsWith('summary.json') ? { changed: 2, measured } : done));
+    assert.equal(row?.build ?? null, measured === 2 ? 17 : null);
+  }
+});

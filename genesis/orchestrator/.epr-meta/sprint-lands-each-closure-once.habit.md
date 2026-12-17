@@ -362,3 +362,5 @@ DELTA 2026-12-17 (Ethosengine, K7 offline only). The retained f060583d5 peer fet
 DELTA 2026-12-17 (F3b-exec-root). At 74116c678 all 25 gate_reuse projects were among the 29 complete inventories for 62 local gates. All four machinery checks passed, including the watcher floor. Ethosengine recorded fulfillment bafyreiam2dfvl2blgz5h7tvfvjdwwt7ebb4qpksw4n7rjfwgyf5ijabtg4 against its main checkout. Integrated review and acceptance remain open.
 
 DELTA 2026-12-17 (G2). Native host fixtures exposed only proven v2 and v3 bundle names. The sibling reuse fixture retained its decision and signer text with unmeasured historical classes. A live two-class reuse is outstanding.
+
+DELTA 2026-12-17 (F4-ask and K7-F1r, open). The signed fixture joined the miss, Produce, Use and settlement and measured 252.564 producer seconds. The 041deead demonstration has a Produce here and no qualifying settlement. The device channel excludes gate-use@1. Neither the historical demonstration nor a missing Use proves the new landing. All 38 sprint tests passed including one-shot evidence, partial reads and cancellation.

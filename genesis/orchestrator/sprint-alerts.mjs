@@ -64,3 +64,39 @@ export function collaboration(sprint, builds, previous) {
   }
   return { items, changes };
 }
+
+// Project receipts independently of activity. An estimate, a peer claim or an
+// unrelated green build cannot make a station ready.
+export function evidence({ sprint, unavailable, recovery }) {
+  const items = [];
+  for (const station of sprint.stations) {
+    const { address, action, waitingOn } = station;
+    if (action === 'accepted') continue;
+    const latest = station.contributions.find(c => c.latest);
+    const peerReviews = station.peerReviews ?? [];
+    const receipts = [...new Set([...(latest?.evidence?.fulfillments ?? []), ...peerReviews])];
+    const linked = address === 'sprint-lands-each-closure-once/F4-ask' ||
+      address === 'sprint-lands-each-closure-once/K7-F1r';
+    const landings = (sprint.landings ?? []).filter(row =>
+      row.stations.some(s => s.address === address) || (linked && row.state === 'verified-sibling-reuse'));
+    const verified = landings.filter(r => r.state === 'verified-sibling-reuse');
+    const roll = address === 'push-delivers-within-budget/K3' && recovery;
+    if (roll) receipts.push('elohim-edge/dev#' + roll.build);
+    if (linked) receipts.push(...verified.map(r => r.use));
+    const localReview = action === 'review' && !latest?.evidence?.technical_reviews?.length;
+    const candidate = (peerReviews.length || roll || (linked && verified.length)) &&
+      ['available', 'claimed', 'coordinate'].includes(action);
+    const ready = !waitingOn.length && receipts.length > 0 && (localReview || Boolean(candidate));
+    const responsibility = waitingOn.length ? 'Waiting on ' + waitingOn.join(', ') :
+      ready ? 'Technical review required. Acceptance remains separate.' :
+        action === 'review' ? 'Check review outcome and acceptance' : action;
+    const requirement = station.verify || station.title;
+    items.push({ kind: 'evidence', address, requirement, receipts, ready, responsibility, landings,
+      peers: station.peers.filter(p => p.bound), recovery: roll || undefined,
+      summary: [address, responsibility, requirement, ...receipts,
+        ...landings.map(r => [r.state, r.project, r.commit, r.closure, r.produce, r.use, r.settlement,
+          r.producerSeconds == null ? 'producer time unmeasured' : r.producerSeconds + ' producer seconds',
+          'savings unmeasured'].filter(Boolean).join(' '))].join(' · ') });
+  }
+  return { kind: 'evidence', items, unavailable, landings: sprint.landings ?? [] };
+}

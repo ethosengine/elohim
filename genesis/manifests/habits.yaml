@@ -2842,10 +2842,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-17 (G2). Native host fixtures exposed only proven v2 and v3 bundle names. The sibling reuse fixture retained its decision and signer text with unmeasured historical classes. A live two-class reuse is outstanding.
-    evidence-fingerprint: sha256:5724f6837cd06d8e
-    evidence-bytes: 130942
-    evidence-entries: 168
+      DELTA 2026-12-17 (F4-ask and K7-F1r, open). The signed fixture joined the miss, Produce, Use and settlement and measured 252.564 producer seconds. The 041deead demonstration has a Produce here and no qualifying settlement. The device channel excludes gate-use@1. Neither the historical demonstration nor a missing Use proves the new landing. All 38 sprint tests passed including one-shot evidence, partial reads and cancellation.
+    evidence-fingerprint: sha256:fb9c1100ec2eec82
+    evidence-bytes: 131373
+    evidence-entries: 169
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

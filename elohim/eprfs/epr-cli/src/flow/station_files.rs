@@ -101,6 +101,9 @@ pub struct RemovedReading {
 /// What a stations file says of one of its live stations, beyond the first slice's fields.
 #[derive(Debug, Clone, Serialize)]
 pub struct FileStation {
+    /// Verification paragraph for the sprint evidence view.
+    #[serde(skip)]
+    pub verify: Option<String>,
     pub atom: String,
     /// The revision the declaration was read from, or `uncommitted`.
     pub revision: String,
@@ -439,6 +442,7 @@ pub fn stations_of(
                 .as_ref()
                 .is_some_and(|c| c.station(&declared.name).is_some());
             let extra = FileStation {
+                verify: declared.verify.clone(),
                 atom: file.atom.clone(),
                 revision: file.revision.clone(),
                 uncommitted: !in_head,

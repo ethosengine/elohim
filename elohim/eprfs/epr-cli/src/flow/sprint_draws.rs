@@ -8,7 +8,7 @@ pub(super) fn summary(
 }
 
 #[cfg(feature = "peer")]
-pub(super) use measured::summary;
+pub(super) use measured::{landings, summary};
 
 #[cfg(feature = "peer")]
 mod measured {
@@ -23,6 +23,10 @@ mod measured {
     use serde_json::{json, Value};
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::Path;
+
+    #[path = "correlation.rs"]
+    mod correlation;
+    pub(in crate::flow) use correlation::landings;
 
     fn gate_seconds(draw: &FlowEvent, source: &FlowEvent) -> Option<f64> {
         let seconds = one_slot(source, "env:seconds=")?.parse().ok()?;
