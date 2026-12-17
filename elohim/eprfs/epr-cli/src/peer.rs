@@ -1236,13 +1236,13 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
     let chain_root = device.lineage.chain_root.clone();
     let peer_dir = device.peer_dir.clone();
     runtime.block_on(async move {
-        #[cfg(unix)]
-        let mut daemon = match live {
-            Some(options) => PeerDaemon::start_live(config, options).await?,
-            None => PeerDaemon::start(config).await?,
-        };
-        #[cfg(not(unix))]
-        let mut daemon = PeerDaemon::start(config).await?;
+        let mut daemon = PeerDaemon::start_with_variants(
+            config,
+            crate::artifact::variants::check_request,
+            #[cfg(unix)]
+            live,
+        )
+        .await?;
         #[cfg(feature = "feedback-readings")]
         let feedback = feedback_policy.map(|policy| {
             tokio::spawn(crate::feedback::summary::serve(

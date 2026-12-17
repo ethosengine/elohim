@@ -48,6 +48,24 @@ class Floor(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sysroot CID"):
             probe(None, {"output": "different"}, {})
 
+    def test_variant_draw_requires_independent_evidence(self):
+        refs = dict(variantSet="set", suite="suite", proof="affirm", produce="produce",
+                    requires="requirements", buildNote="build", use="use", bytes=9)
+        expected = dict(requested="a", produced="b", family="family", peer="peer",
+                        output="output", manifest="manifest", membership=refs)
+        authority = dict(kind="variant", keyCid="b", requestedKey="a", variantSet="set", output="output")
+        receipt = dict(**refs, keyCid="b", requestedKey="a", producer="peer", family="family",
+                       fetchedFrom=["peer"], output="output", manifest="manifest", ark="permit",
+                       authority=authority, bytesFetched=6, bytesCached=3, producerBuildMs=7, seconds=1)
+        check_draw(receipt, **expected)
+        for field in refs.keys() - {"bytes"}:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                check_draw({**receipt, field: "changed"}, **expected)
+        for change in [dict(bytesFetched=0), dict(bytesCached=2), dict(ark="deny"),
+                       dict(authority={**authority, "variantSet": "wrong"}), dict(seconds=None)]:
+            with self.assertRaises(ValueError):
+                check_draw({**receipt, **change}, **expected)
+
     def test_reciprocal_selection(self):
         for local, remote in [("ethos", "shem"), ("shem", "ethos")]:
             expected = dict(requested=local, produced=remote, family="shared", peer=remote, output="out", manifest="m")

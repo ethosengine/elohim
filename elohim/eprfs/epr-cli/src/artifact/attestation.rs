@@ -150,16 +150,7 @@ fn inspect_commit(
     let Ok(body) = serde_json::from_str::<serde_json::Value>(&stdout) else {
         return Ok(held_newer(&stderr).map_or(Standing::Open, Standing::Newer));
     };
-    let cid_matches = |field: &str, cid: &BlobCid| {
-        body[field] == cid.to_string() || body[field] == serde_json::json!(cid.as_cid().to_bytes())
-    };
-    if body["stepName"] == step
-        && body["inputsHash"] == key.key_cid.to_string()
-        && body["agentId"] == agent
-        && body["success"] == true
-        && cid_matches("outputCid", output)
-        && cid_matches("manifestCid", &key.method)
-    {
+    if binds(&body, step, &key.key_cid, &key.method, output, agent) {
         return Ok(Standing::Same);
     }
     match body["epoch"].as_u64() {
@@ -206,6 +197,62 @@ pub(super) fn publish(
         return Err(newer.refusal(step, &key.head));
     }
     Err(brit_failed(args, &put))
+}
+
+fn binds(
+    body: &serde_json::Value,
+    step: &str,
+    key_cid: &BlobCid,
+    method: &BlobCid,
+    output: &BlobCid,
+    agent: &str,
+) -> bool {
+    let cid_matches = |field: &str, cid: &BlobCid| {
+        body[field] == cid.to_string() || body[field] == serde_json::json!(cid.as_cid().to_bytes())
+    };
+    body["stepName"] == step
+        && body["inputsHash"] == key_cid.to_string()
+        && body["agentId"] == agent
+        && body["success"] == true
+        && cid_matches("outputCid", output)
+        && cid_matches("manifestCid", method)
+}
+
+pub(super) fn storage_note(
+    repo: &Path,
+    row: &peer::SiblingArtifact,
+    output: &BlobCid,
+) -> ArtifactResult<(String, u64)> {
+    let step = "mesh-build:elohim-storage";
+    let body: serde_json::Value = serde_json::from_str(&brit(
+        repo,
+        &["build", "get", "--step", step, "--commit", &row.commit],
+    )?)?;
+    let key = inputs::recorded_key(row)?;
+    let agent = row
+        .agent_id
+        .as_deref()
+        .ok_or_else(|| unrecorded("missing agent"))?;
+    if !binds(
+        &body,
+        step,
+        &key_cid(&key).map_err(unrecorded)?,
+        &key.method,
+        output,
+        agent,
+    ) {
+        return Err(unrecorded("unverified storage build"));
+    }
+    let note = body["cid"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| unrecorded("no build note CID"))?;
+    Ok((
+        note,
+        body["buildDurationMs"]
+            .as_u64()
+            .ok_or_else(|| unrecorded("missing build duration"))?,
+    ))
 }
 
 #[cfg(test)]

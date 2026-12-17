@@ -146,7 +146,7 @@ fn local_key(subject: &str, options: &Options) -> ArtifactResult<DerivationKey> 
     }
 }
 
-fn read_document(options: &Options, input: &BlobCid) -> ArtifactResult<String> {
+pub(super) fn read_document(options: &Options, input: &BlobCid) -> ArtifactResult<String> {
     let path = peer::payload_store_dir(&peer::Options {
         root: options.repo.clone(),
         payload_store: options.payload_store.clone(),

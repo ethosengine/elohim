@@ -66,6 +66,7 @@ mod reach;
 mod requires;
 mod storage_floor;
 mod storage_make;
+pub(crate) mod variants;
 pub(crate) use requires::inline_doc as requires_inline_doc;
 #[cfg(test)]
 use requires::read_requires;
@@ -124,6 +125,7 @@ pub fn usage() -> String {
      (the mesh-build method descriptor; target names: arch, isa, os, libc, cflags, sysroot)\n  \
      | key --method FILE [--repo ROOT] [--print input|key|lines] [--json] \
      (compute the derivation key at HEAD. Use --print lines for the exact input document before a build. A dirty view exits 3 and emits no lines)\n  \
+     | conform LOCAL_BINARY SIBLING_BINARY SIBLING_NOTES_REPO --method FILE [--repo ROOT] [--handle H]\n  \
      | put --method FILE --input CID [--bytes PATH] --project P [--commit SHA] [--duration-ms N] \
      [--build-messages FILE] \
      [--requires FILE.json] [--repository NAME] [--cross] [--release CID --release-bin NAME] \
@@ -177,6 +179,9 @@ pub fn run(args: &[String]) -> ArtifactResult<ExitCode> {
     if matches!(verb, Some("--help" | "-h" | "help")) {
         println!("{}", usage());
         return Ok(ExitCode::SUCCESS);
+    }
+    if verb == Some("conform") {
+        return variants::run(&args[1..]);
     }
     if verb == Some("inputs") {
         return inputs::run(&args[1..]);
@@ -1954,12 +1959,14 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
         .map_err(|e| ArtifactError::Gap(format!("fetch gap: no-record: {e}")))?;
     let records = custody::records(&found);
     let exact = match &authority {
-        FetchAuthority::Derivation { key_cid, .. } => resolve_holders(
-            key_cid,
-            &records,
-            &found.device,
-            options.expect_output.as_ref(),
-        ),
+        FetchAuthority::Variant { key_cid, .. } | FetchAuthority::Derivation { key_cid, .. } => {
+            resolve_holders(
+                key_cid,
+                &records,
+                &found.device,
+                options.expect_output.as_ref(),
+            )
+        }
         FetchAuthority::Output { cid } => resolve_output_holders(cid, &records, &found.device),
     };
     let mut family_deadline = None;
@@ -2022,6 +2029,7 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
         stall_s: stall,
         total_s: total,
     };
+    let variant_receipt = variants::receipt(&authority, &found.device)?;
     let queue = fetch_queue_dir(&peer_dir);
     ensure_queue_dir(&queue)?;
     let stem = request.stem();
@@ -2050,12 +2058,16 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
             fetched_from,
             chunks_fetched,
             chunks_resumed,
+            bytes_fetched,
+            use_record,
             wasted,
             seconds,
             manifest,
             ..
         } => {
-            if let FetchAuthority::Derivation { key_cid, .. } = &authority {
+            if let FetchAuthority::Derivation { key_cid, .. }
+            | FetchAuthority::Variant { key_cid, .. } = &authority
+            {
                 custody::record_divergence(&found.served_root, &found.device, key_cid, &selection)?;
             }
             if options.quiet {
@@ -2087,9 +2099,18 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
                     "fetchedFrom": fetched_from,
                     "chunksFetched": chunks_fetched,
                     "chunksResumed": chunks_resumed,
+                    "bytesFetched": bytes_fetched,
+                    "use": use_record,
                     "wasted": wasted,
                     "seconds": seconds,
                 });
+                if let Some(serde_json::Value::Object(fields)) = variant_receipt {
+                    receipt["bytesCached"] =
+                        serde_json::json!(dest.metadata()?.len().saturating_sub(bytes_fetched));
+                    for (name, value) in fields {
+                        receipt[name] = value;
+                    }
+                }
                 if let Some((family, requested_key)) = family_draw {
                     receipt["family"] = serde_json::json!(family);
                     receipt["requestedKey"] = serde_json::json!(requested_key);

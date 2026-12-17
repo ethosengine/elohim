@@ -186,3 +186,45 @@ moved source closure invalidates the attempt. Correct the named input and
 repeat the request. Keep the Python diagnostic independent. For K7, compare
 the input CIDs before requesting a sibling variant. A shared target alone
 cannot authorize a draw across different compiler inputs.
+
+## K7 verification across distinct compiler profiles
+
+Use the same reviewed EPR build for the client and the serving daemon. Check
+`just status device`, the active lease, the roster and the live mesh-build
+serving and disclosure grants on both devices. A peer head alone proves none
+of the build or conformance claims. Keep the tests at self reach.
+
+The policy pins BLAKE3 byte CIDs for a complete compiler profile (gcc, cc1,
+collect2, version and target macros). The assembler and linker retain their
+SHA-256 pins. Verify each profile against the signed distribution and actual
+native input lines before adding it. Only the previous Ethosengine profile
+is currently pinned. Changing the policy changes the recipe line on both
+devices. Recompute both clean inputs after any change. Stop unless the only
+differences are pinned compiler rows and at least one executable differs.
+
+After both devices produce on that revision, retain the independently
+verified test copies in a separate conformance directory. Use an isolated
+notes checkout with the sibling's device-specific build notes available to
+`brit-build-ref build get`. Never overwrite shared notes. In the same scrubbed
+storage environment used to compute the method, run the following on each
+device. The conformance step executes both verified binaries locally.
+The final destination must be fresh and inside the daemon's install scope.
+
+```bash
+epr artifact conform "$LOCAL_BINARY" "$SIBLING_BINARY" "$SIBLING_NOTES_REPO" \
+  --method "$METHOD" > "$work/conformance.json"
+epr artifact fetch --method "$METHOD" --dest "$work/storage" --json > "$work/draw.json"
+python3 -B f2r_preflight.py draw "$work/draw.json" --requested "$LOCAL_KEY" \
+  --produced "$SIBLING_KEY" --family "$FAMILY" --peer "$SIBLING_DID" \
+  --output "$OUTPUT" --manifest "$MANIFEST" --membership "$work/verified-references.json"
+```
+
+Supply `variantSet`, `suite`, `proof`, `produce`, `requires`, `buildNote`, `use`
+and `bytes` from the independently checked signed set, native events and
+producer records. The checker compares references. It does not authenticate
+a signature. Verify the Use against the local log and the selected key,
+manifest and output, and retain the process trace showing no Cargo invocation
+during fetch. Keep the producer's signed build duration as the estimate of
+compilation avoided. Repeat Ark admission under emulation and preserve the
+refusal for the incompatible output. A cached-only draw or a direct output
+request cannot count as a fresh reciprocal transfer.

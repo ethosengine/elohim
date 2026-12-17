@@ -19,7 +19,7 @@
 //! 4. **Manifest last.** The manifest is stored only once every chunk is held, so a held manifest
 //!    always means a complete set of chunks was once here.
 //! 5. **Install read.** [`install_fetched`] streams the artifact out of the local store with
-//!    [`stream_local_blob_with`], whose whole-blob verify is the install read and whose one `Use`
+//!    [`crate::stream_local_blob_with`], whose whole-blob verify is the install read and whose one `Use`
 //!    event records the draw (`draw:hit`, `copy:self`, `basis:sibling`, `fetched-from:<did>`,
 //!    `wasted:<n>`); only a verified stream is renamed into place.
 //!
@@ -63,7 +63,7 @@ pub(crate) use inputs::{fetch_key_document, put_key_document};
 
 use crate::daemon::RetryBackoff;
 use crate::error::PeerError;
-use crate::local_blob::{stream_local_blob_with, LocalBlobContext};
+use crate::local_blob::LocalBlobContext;
 use crate::tier::{tier_request_counted, TierAnswer, TierRequest, FRAME_DEADLINE, TIER_ALPN};
 
 /// The crossing measure an artifact's custody Produce carries, so it reaches the person's other
@@ -198,6 +198,14 @@ pub struct FetchedArtifact {
     rename_all_fields = "camelCase"
 )]
 pub enum FetchGap {
+    /// The output or holder is absent from the pinned variant set.
+    NotInSet,
+    /// This device has no verified acceptance for this suite and requested key.
+    SetNotAccepted,
+    /// A member lacks a sufficient conformance result.
+    AttestationInsufficient,
+    /// Ark did not admit the recorded requirements on this host.
+    IncompatibleRequirements { reason: String },
     /// No admitted sibling has recorded a build for this key.
     NoRecord,
     /// The sibling has not completed its first artifact-index rebuild yet.
@@ -243,6 +251,10 @@ impl FetchGap {
     /// The gap's name, as the CLI prints it before its reason.
     pub fn kind(&self) -> &'static str {
         match self {
+            FetchGap::NotInSet => "not-in-set",
+            FetchGap::SetNotAccepted => "set-not-accepted",
+            FetchGap::AttestationInsufficient => "attestation-insufficient",
+            FetchGap::IncompatibleRequirements { .. } => "incompatible-requirements",
             FetchGap::NoRecord => "no-record",
             FetchGap::IndexWarming => "index-warming",
             FetchGap::Mismatch { .. } => "mismatch",
@@ -266,6 +278,12 @@ impl FetchGap {
 impl fmt::Display for FetchGap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            FetchGap::NotInSet => f.write_str("the member does not match the pinned set"),
+            FetchGap::SetNotAccepted => f.write_str("no accepted set for this key and suite"),
+            FetchGap::AttestationInsufficient => {
+                f.write_str("missing or invalid conformance evidence")
+            }
+            FetchGap::IncompatibleRequirements { reason } => f.write_str(reason),
             FetchGap::NoRecord => f.write_str(
                 "no admitted sibling device has recorded a build for this key; build here",
             ),
@@ -1306,7 +1324,7 @@ fn identity(meta: &std::fs::Metadata) -> (u64, u64) {
 }
 
 /// The install read (design §3.b.3): stream the fetched artifact out of `store` into `dest` through
-/// [`stream_local_blob_with`], whose incremental whole-blob verify against the record's output is
+/// [`crate::stream_local_blob_with`], whose incremental whole-blob verify against the record's output is
 /// what admits the bytes, and whose one `Use` event records the draw: `draw:hit`, `copy:self`,
 /// `basis:sibling`, `fetched-from:<did>` (one per device that served), `wasted:<n>`.
 ///
@@ -1330,6 +1348,23 @@ pub async fn install_fetched<S, F>(
     context: &LocalBlobContext,
     dest: &Path,
 ) -> Result<(), FetchGap>
+where
+    S: EprfsStorage + ?Sized,
+    F: FlowStore + ?Sized,
+{
+    install_with_receipt(store, flow, fetched, context, dest, Vec::new())
+        .await
+        .map(|_| ())
+}
+
+pub(crate) async fn install_with_receipt<S, F>(
+    store: &S,
+    flow: &mut F,
+    fetched: &FetchedArtifact,
+    context: &LocalBlobContext,
+    dest: &Path,
+    extra: Vec<String>,
+) -> Result<cid::Cid, FetchGap>
 where
     S: EprfsStorage + ?Sized,
     F: FlowStore + ?Sized,
@@ -1370,7 +1405,8 @@ where
             .map(|device| format!("fetched-from:{device}")),
     );
     slots.push(format!("wasted:{}", fetched.wasted));
-    let draw = stream_local_blob_with(
+    slots.extend(extra);
+    let draw = crate::local_blob::stream_with_receipt(
         store,
         flow,
         &fetched.manifest_cid,
@@ -1379,9 +1415,9 @@ where
         slots,
     )
     .await;
-    match draw {
-        Ok(TierBlobStreamDraw::Completed { .. }) => {}
-        Ok(TierBlobStreamDraw::Miss { .. } | TierBlobStreamDraw::Unavailable { .. }) => {
+    let receipt = match draw {
+        Ok((TierBlobStreamDraw::Completed { .. }, cid)) => cid,
+        Ok((TierBlobStreamDraw::Miss { .. } | TierBlobStreamDraw::Unavailable { .. }, _)) => {
             return Err(FetchGap::IntegrityFailed {
                 cid: fetched.manifest_cid.clone(),
             })
@@ -1391,7 +1427,7 @@ where
                 reason: e.to_string(),
             })
         }
-    }
+    };
     let file = sink.file.into_inner().map_err(|e| local(e.into_error()))?;
     file.set_permissions(std::fs::Permissions::from_mode(0o755))
         .map_err(local)?;
@@ -1413,7 +1449,7 @@ where
         .and_then(|dir| dir.sync_all())
         .map_err(local)?;
     drop(staging);
-    Ok(())
+    Ok(receipt)
 }
 
 /// Where a daemon may install a fetched artifact (design §3.b.2, review H5): under one of
@@ -1675,6 +1711,15 @@ pub fn resolve_output_holders(
     deny_unknown_fields
 )]
 pub enum FetchAuthority {
+    /// A locally accepted storage set. The producer key remains the transport key.
+    Variant {
+        key: Box<DerivationKey>,
+        key_cid: BlobCid,
+        requested_key: BlobCid,
+        variant_set: BlobCid,
+        produce: String,
+        output: BlobCid,
+    },
     Derivation {
         key: DerivationKey,
         key_cid: BlobCid,
@@ -1688,7 +1733,7 @@ impl FetchAuthority {
     /// Identity used in the private queue's filename.
     pub fn cid(&self) -> &BlobCid {
         match self {
-            Self::Derivation { key_cid, .. } => key_cid,
+            Self::Variant { key_cid, .. } | Self::Derivation { key_cid, .. } => key_cid,
             Self::Output { cid } => cid,
         }
     }
@@ -1696,6 +1741,7 @@ impl FetchAuthority {
     /// The computed key, only for derivation authority.
     pub fn key(&self) -> Option<&DerivationKey> {
         match self {
+            Self::Variant { key, .. } => Some(key.as_ref()),
             Self::Derivation { key, .. } => Some(key),
             Self::Output { .. } => None,
         }
@@ -1708,6 +1754,15 @@ impl FetchAuthority {
     pub fn validate(&self, output: &BlobCid) -> Result<(), FetchGap> {
         let valid = match self {
             Self::Derivation { key, key_cid: cid } => key_cid(key).ok().as_ref() == Some(cid),
+            Self::Variant {
+                key,
+                key_cid: cid,
+                output: pinned,
+                requested_key,
+                ..
+            } => {
+                pinned == output && requested_key != cid && key_cid(key).ok().as_ref() == Some(cid)
+            }
             Self::Output { cid } => cid == output,
         };
         if valid {
@@ -1838,6 +1893,8 @@ pub enum FetchDone {
         chunks_fetched: usize,
         chunks_resumed: usize,
         bytes_fetched: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        use_record: Option<String>,
         wasted: u64,
         seconds: f64,
     },
@@ -1869,6 +1926,7 @@ impl FetchDone {
             chunks_fetched: fetched.chunks_fetched,
             chunks_resumed: fetched.chunks_resumed,
             bytes_fetched: fetched.bytes_fetched,
+            use_record: None,
             wasted: fetched.wasted,
             seconds: fetched.elapsed.as_secs_f64(),
         }

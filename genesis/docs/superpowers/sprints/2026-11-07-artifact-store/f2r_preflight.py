@@ -36,12 +36,29 @@ def below(root, path):
     return resolved
 
 
-def check_draw(draw, *, requested, produced, family, peer, output, manifest):
+def check_draw(draw, *, requested, produced, family, peer, output, manifest, membership=None):
     """Check a family selection against the other device's independently supplied record."""
     require(requested and produced and requested != produced, "distinct keys required")
     require(family and draw.get("family") == family and draw.get("requestedKey") == requested,
             "missing or different family selection")
-    require(draw.get("authority", {}).get("kind") == "derivation", "derivation required")
+    authority = draw.get("authority", {})
+    if membership is None:
+        require(authority.get("kind") == "derivation", "derivation required")
+    else:
+        require(authority.get("kind") == "variant" and authority.get("requestedKey") == requested
+                and authority.get("output") == output, "variant authority required")
+        require(draw.get("producer") == peer and draw.get("fetchedFrom") == [peer], "wrong producer")
+        for field in ("variantSet", "suite", "proof", "produce", "requires", "buildNote", "use"):
+            require(isinstance(membership.get(field), str) and membership[field]
+                    and draw.get(field) == membership[field], "missing or different " + field)
+        require(authority.get("variantSet") == membership["variantSet"], "different authority set")
+        require(draw.get("ark") == "permit", "missing Ark admission")
+        for field in ("bytesFetched", "bytesCached", "producerBuildMs"):
+            require(type(draw.get(field)) is int and draw[field] >= 0, "invalid " + field)
+        require(draw["bytesFetched"] > 0 and draw["producerBuildMs"] > 0, "no transfer or build duration")
+        require(draw["bytesFetched"] + draw["bytesCached"] == membership.get("bytes"), "size mismatch")
+        require(type(draw.get("seconds")) in (float, int) and 0 <= draw["seconds"] < float("inf"),
+                "missing elapsed time")
     require(draw["keyCid"] == produced and draw["authority"]["keyCid"] == produced,
             "unexpected producer key")
     require(output and draw["output"] == output and manifest and draw["manifest"] == manifest, "unexpected artifact")
@@ -117,6 +134,7 @@ if __name__ == "__main__":
     verify.add_argument("receipt", type=Path)
     for name in ("requested", "produced", "family", "peer", "output", "manifest"):
         verify.add_argument("--" + name, required=True)
+    verify.add_argument("--membership", type=Path, help="independently verified K7 references")
     build = sub.add_parser("probe", help="check the shared compiler and link inputs")
     build.add_argument("--compiler", type=Path, required=True)
     build.add_argument("--floor", type=Path, required=True)
@@ -126,7 +144,8 @@ if __name__ == "__main__":
         if args.action == "draw":
             draw = json.loads(args.receipt.read_text())
             check_draw(draw, requested=args.requested, produced=args.produced, family=args.family,
-                       peer=args.peer, output=args.output, manifest=args.manifest)
+                       peer=args.peer, output=args.output, manifest=args.manifest,
+                       membership=json.loads(args.membership.read_text()) if args.membership else None)
             report = {"selection": "family", "key": draw["keyCid"], "output": draw["output"],
                       "scope": "selection only, verify Ark admission and native Use separately"}
         else:
