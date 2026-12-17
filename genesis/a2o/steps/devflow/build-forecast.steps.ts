@@ -3,17 +3,22 @@ import { resolve } from 'node:path';
 
 import { Given, Then, When } from '@cucumber/cucumber';
 
-type View = { items: { actionable: boolean }[] };
-type ForecastWorld = {
+interface View {
+  items: { actionable: boolean }[];
+}
+interface ForecastWorld {
   make: (seconds?: number) => View;
   changes: (previous: View, current: View) => { kind: string }[];
   initial: View;
   current: View;
-};
+}
 
 Given('my build forecast has no pending work', async function (this: ForecastWorld) {
   const modulePath = resolve('../orchestrator/sprint-forecast.mjs');
-  const { forecast, fresh } = await import(modulePath);
+  const { forecast, fresh } = (await import(modulePath)) as {
+    forecast: (input: unknown) => View;
+    fresh: ForecastWorld['changes'];
+  };
   this.changes = fresh;
   this.make = seconds =>
     forecast({
