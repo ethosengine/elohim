@@ -939,7 +939,7 @@ async fn gossipsub_identity_binding_propagates_to_peer_db() {
     }
 
     // Pump A briefly to allow gossipsub subscription exchange to complete.
-    // Retry publish until it succeeds (returns Err(InsufficientPeers) when
+    // Retry publish until it succeeds (returns Err(NoPeersSubscribedToTopic) when
     // B hasn't yet propagated its subscription to A's gossipsub view).
     let publish_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
@@ -948,7 +948,7 @@ async fn gossipsub_identity_binding_propagates_to_peer_db() {
             .publish(topic.clone(), payload_bytes.clone())
         {
             Ok(_) => break,
-            Err(gossipsub::PublishError::InsufficientPeers) => {
+            Err(gossipsub::PublishError::NoPeersSubscribedToTopic) => {
                 // Subscription exchange not complete yet — pump and retry.
                 if tokio::time::Instant::now() >= publish_deadline {
                     panic!("timed out waiting for B's subscription to propagate to A");

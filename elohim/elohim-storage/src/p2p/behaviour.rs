@@ -199,7 +199,7 @@ pub enum ElohimStorageBehaviourEvent {
     /// DCUtR event (direct connection upgrade after relay)
     Dcutr(dcutr::Event),
     /// Identify event (peer protocol information)
-    Identify(identify::Event),
+    Identify(Box<identify::Event>),
     /// AutoNAT event (NAT status changes)
     AutoNat(autonat::Event),
     /// Ping event (RTT measurement)
@@ -362,7 +362,7 @@ impl From<dcutr::Event> for ElohimStorageBehaviourEvent {
 
 impl From<identify::Event> for ElohimStorageBehaviourEvent {
     fn from(event: identify::Event) -> Self {
-        Self::Identify(event)
+        Self::Identify(Box::new(event))
     }
 }
 

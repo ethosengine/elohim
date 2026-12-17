@@ -494,13 +494,13 @@ fn handle_d8_event(
         }
         // EprAtom request-response: handle incoming Fetch (P3.4 — serve atom from local DB)
         SwarmEvent::Behaviour(D8BehaviourEvent::EprAtom(request_response::Event::Message {
-            peer: _,
             message:
                 request_response::Message::Request {
                     request: EprAtomRequest::Fetch { cid },
                     channel,
                     ..
                 },
+            ..
         })) => {
             let response = match db_pool.get() {
                 Ok(mut conn) => {
@@ -523,7 +523,6 @@ fn handle_d8_event(
         }
         // EprAtom request-response: handle IntegrityNotify
         SwarmEvent::Behaviour(D8BehaviourEvent::EprAtom(request_response::Event::Message {
-            peer: _,
             message:
                 request_response::Message::Request {
                     request:
@@ -534,6 +533,7 @@ fn handle_d8_event(
                     channel,
                     ..
                 },
+            ..
         })) => {
             let _ = integrity_fwd.try_send((kind.clone(), payload_bytes));
             let _ = swarm.behaviour_mut().epr_atom.send_response(

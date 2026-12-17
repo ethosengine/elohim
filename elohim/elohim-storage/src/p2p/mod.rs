@@ -8131,60 +8131,55 @@ impl P2PNode {
             }
 
             // === NAT traversal events ===
-            behaviour::ElohimStorageBehaviourEvent::Identify(identify::Event::Received {
-                peer_id,
-                info,
-                ..
-            }) => {
-                info!(
-                    peer = %peer_id,
-                    agent = %info.agent_version,
-                    protocols = ?info.protocols.len(),
-                    "Identify: received peer info"
-                );
-                let http_port = parse_http_port_from_agent_version(&info.agent_version)
-                    .unwrap_or(DEFAULT_HTTP_PORT);
-                let capabilities = parse_capabilities_from_agent_version(&info.agent_version);
-                // Cache identify info for /p2p/peers endpoint
-                self.identify_cache.insert(
-                    peer_id.to_string(),
-                    CachedIdentifyInfo {
-                        agent_version: info.agent_version.clone(),
-                        protocols: info.protocols.iter().map(|p| p.to_string()).collect(),
-                        listen_addrs: info.listen_addrs.iter().map(|a| a.to_string()).collect(),
-                        http_port,
-                        capabilities: capabilities.clone(),
-                    },
-                );
-                // mDNS discovery (which populates `delivery_peers`) can fire
-                // before this Identify handshake completes and default the
-                // row to `DEFAULT_HTTP_PORT` / the discovery-floor
-                // capabilities — refresh both now that the peer has declared
-                // its real port and what it can serve.
-                if let Some(mut p) = self.delivery_peers.get_mut(&peer_id.to_string()) {
-                    p.http_port = http_port;
-                    if let Some(ref caps) = capabilities {
-                        p.apply_capabilities(caps);
+            behaviour::ElohimStorageBehaviourEvent::Identify(event) => match *event {
+                identify::Event::Received { peer_id, info, .. } => {
+                    info!(
+                        peer = %peer_id,
+                        agent = %info.agent_version,
+                        protocols = ?info.protocols.len(),
+                        "Identify: received peer info"
+                    );
+                    let http_port = parse_http_port_from_agent_version(&info.agent_version)
+                        .unwrap_or(DEFAULT_HTTP_PORT);
+                    let capabilities = parse_capabilities_from_agent_version(&info.agent_version);
+                    // Cache identify info for /p2p/peers endpoint
+                    self.identify_cache.insert(
+                        peer_id.to_string(),
+                        CachedIdentifyInfo {
+                            agent_version: info.agent_version.clone(),
+                            protocols: info.protocols.iter().map(|p| p.to_string()).collect(),
+                            listen_addrs: info.listen_addrs.iter().map(|a| a.to_string()).collect(),
+                            http_port,
+                            capabilities: capabilities.clone(),
+                        },
+                    );
+                    // mDNS discovery (which populates `delivery_peers`) can fire
+                    // before this Identify handshake completes and default the
+                    // row to `DEFAULT_HTTP_PORT` / the discovery-floor
+                    // capabilities — refresh both now that the peer has declared
+                    // its real port and what it can serve.
+                    if let Some(mut p) = self.delivery_peers.get_mut(&peer_id.to_string()) {
+                        p.http_port = http_port;
+                        if let Some(ref caps) = capabilities {
+                            p.apply_capabilities(caps);
+                        }
+                    }
+                    if let Some(mut m) = self.peer_metrics.get_mut(&peer_id.to_string()) {
+                        m.last_seen_ms = now_unix_ms();
+                    }
+                    // Add observed addresses to Kademlia for better routing
+                    let mut swarm = self.swarm.write().await;
+                    for addr in info.listen_addrs {
+                        swarm.behaviour_mut().kademlia.add_address(&peer_id, addr);
                     }
                 }
-                if let Some(mut m) = self.peer_metrics.get_mut(&peer_id.to_string()) {
-                    m.last_seen_ms = now_unix_ms();
+                identify::Event::Sent { peer_id, .. } => {
+                    debug!(peer = %peer_id, "Identify: sent our info to peer");
                 }
-                // Add observed addresses to Kademlia for better routing
-                let mut swarm = self.swarm.write().await;
-                for addr in info.listen_addrs {
-                    swarm.behaviour_mut().kademlia.add_address(&peer_id, addr);
+                event => {
+                    debug!(event = ?event, "Identify event");
                 }
-            }
-            behaviour::ElohimStorageBehaviourEvent::Identify(identify::Event::Sent {
-                peer_id,
-                ..
-            }) => {
-                debug!(peer = %peer_id, "Identify: sent our info to peer");
-            }
-            behaviour::ElohimStorageBehaviourEvent::Identify(event) => {
-                debug!(event = ?event, "Identify event");
-            }
+            },
 
             behaviour::ElohimStorageBehaviourEvent::AutoNat(autonat::Event::StatusChanged {
                 old,
