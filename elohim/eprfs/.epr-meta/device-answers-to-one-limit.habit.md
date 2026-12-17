@@ -84,3 +84,5 @@ DELTA 2026-12-16 (isolated pilot, still unwired). All 15 standing-presence scena
 DELTA 2026-12-16 (reader authorization, still unwired). Six live-room tests and two standing CLI tests passed. A roster peer outside the room saw no relayed or direct focus. Adding that peer as a reader invalidated the host's previous offer and gave the reader no hosting rights. Live rollout remains unverified.
 
 DELTA 2026-12-16 (reader story). The first isolated reader flagged two ambiguous terms. The revised scenario names permission and station signals. A fresh a2o-story review returned READY with zero findings. This is a text review only.
+
+DELTA 2026-12-17 UTC (isolated pilot, still unwired). On 8b4ce38e8 the gate and a four-thread repeat each counted two releases for one sender. The roster exclusion fixture reused the relay fixture’s host DID and shared its device budget. With distinct fixture DIDs the six live_room tests passed three consecutive four-thread runs, including the exact single release and reader withdrawal assertions. The sizing experiment stayed ignored. No live host terms changed.

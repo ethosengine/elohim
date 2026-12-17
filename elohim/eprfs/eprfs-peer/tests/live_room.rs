@@ -545,10 +545,12 @@ async fn surviving_relay_then_direct_then_restored() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_roster_device_outside_the_room_cannot_read_or_publish() {
-    let source = Machine::new("Source", 11);
-    let relay = Machine::new("Host", 22);
-    let reader = Machine::new("Reader", 33);
-    let excluded = Machine::new("Guest", 44);
+    // The fixture name determines the DID. Concurrent rooms with the same
+    // host DID share the device budget and its cumulative release count.
+    let source = Machine::new("RosterSource", 11);
+    let relay = Machine::new("RosterHost", 22);
+    let reader = Machine::new("RosterReader", 33);
+    let excluded = Machine::new("RosterGuest", 44);
     let members = [&source, &relay, &reader, &excluded];
     let room = &members[..3];
     let hosts = [ReaderHost {

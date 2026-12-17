@@ -1827,10 +1827,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-16 (reader story). The first isolated reader flagged two ambiguous terms. The revised scenario names permission and station signals. A fresh a2o-story review returned READY with zero findings. This is a text review only.
-    evidence-fingerprint: sha256:ac04eeb515d78169
-    evidence-bytes: 27149
-    evidence-entries: 28
+      DELTA 2026-12-17 UTC (isolated pilot, still unwired). On 8b4ce38e8 the gate and a four-thread repeat each counted two releases for one sender. The roster exclusion fixture reused the relay fixture’s host DID and shared its device budget. With distinct fixture DIDs the six live_room tests passed three consecutive four-thread runs, including the exact single release and reader withdrawal assertions. The sizing experiment stayed ignored. No live host terms changed.
+    evidence-fingerprint: sha256:69c3d3fb86c07b47
+    evidence-bytes: 27619
+    evidence-entries: 29
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then
