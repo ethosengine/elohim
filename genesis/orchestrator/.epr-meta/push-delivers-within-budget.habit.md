@@ -159,3 +159,5 @@ DELTA 2026-12-17 (red retained). Through #2699 the ten work-bearing runs deliver
 DELTA 2026-12-17 (red retained). A bounded metadata wait observed #2700 UNSTABLE. The ten-run ledger through #2700 showed 9 delivered, 9 timed and p90 210.6 minutes. The wait records no delivery verdict.
 
 DELTA 2026-12-17 (K3, red retained). Mock capture measured 7m12s. Eleven receipt checks passed, with further checks for stale pods, interrupted captures and a role without recovery. Jenkins collects changed peers after sequencing. The first authorized live roll remains outstanding.
+
+DELTA 2026-12-18 (red retained). Orchestrator #2701 lost its HTTP/2 stream at 15% of checkout and launched no jobs. The local Groovy fixture passed first success, one HTTP/1.1 retry with the original SCM and baseline variables, and repeated failure. Live recovery is unverified.

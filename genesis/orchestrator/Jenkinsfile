@@ -142,6 +142,25 @@ def getHealthEndpoints() {
     return endpoints
 }
 
+// #2701 lost the GitHub HTTP/2 stream partway through the shallow fetch.
+// Retry only checkout. Keep the plugin's branch, credentials and baseline variables.
+def checkoutCandidate(Map config) {
+    int attempt = 0
+    return retry(2) {
+        attempt++
+        if (attempt == 1) {
+            return checkout(config)
+        }
+        echo 'Retrying candidate checkout once over HTTP/1.1'
+        // Append to any inherited Git configuration. Never replace credential settings.
+        int index = (env.GIT_CONFIG_COUNT ?: '0').toInteger()
+        return withEnv(["GIT_CONFIG_COUNT=${index + 1}", "GIT_CONFIG_KEY_${index}=http.version",
+                        "GIT_CONFIG_VALUE_${index}=HTTP/1.1"]) {
+            checkout(config)
+        }
+    }
+}
+
 def getGitCommitHash() {
     return sh(script: 'git rev-parse HEAD | cut -c1-8', returnStdout: true).trim()
 }
@@ -2618,7 +2637,7 @@ spec:
                         // A manual checkout returns the Git plugin's variables instead of
                         // exporting them. The style ratchet's integration baseline is kept
                         // under its own name so the changeset baseline chain is unchanged.
-                        def scmVars = checkout([
+                        def scmVars = checkoutCandidate([
                             $class: 'GitSCM',
                             branches: [[name: "*/${env.SOURCE_BRANCH}"]],
                             extensions: [

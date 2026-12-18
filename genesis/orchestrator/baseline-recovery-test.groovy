@@ -5,7 +5,7 @@ import groovy.json.JsonSlurper
 import org.codehaus.groovy.runtime.InvokerHelper
 
 def source = new File('Jenkinsfile').text
-def methods = ['loadPipelineBaselines', 'analyzeChangeset', 'commitPresent', 'archivePipelineBaselines',
+def methods = ['checkoutCandidate', 'loadPipelineBaselines', 'analyzeChangeset', 'commitPresent', 'archivePipelineBaselines',
                'autoModeAnalyze', 'applyAlreadyBuiltFilter'].collect { name ->
     def match = source =~ /(?ms)^(?:boolean|def) ${name}\([^\n]*\).*?^\}/
     assert match.find(): "missing Jenkinsfile method ${name}"
@@ -173,3 +173,37 @@ try { missingObject.script.autoModeAnalyze(); assert false } catch (IllegalState
 }
 println 'PASS: recovered dev #2541 through absent #2542 and sparse #2543; verified history, overrides, bootstrap and checkpoint writes.'
 
+
+// Exercise the checkout boundary without contacting a remote.
+assert source.contains('def scmVars = checkoutCandidate([')
+[0, 1, 2].each { failures ->
+    def attempts = [], overrides = []
+    def config = [branches: [[name: '*/dev']]]
+    def vars = [GIT_PREVIOUS_SUCCESSFUL_COMMIT: base]
+    def binding = new Binding([env: [GIT_CONFIG_COUNT: '1']])
+    binding.setVariable('retry', { int count, Closure body ->
+        assert count == 2
+        try { body() } catch (IOException ignored) { body() }
+    })
+    binding.setVariable('echo', { message -> })
+    binding.setVariable('withEnv', { List values, Closure body ->
+        overrides.addAll(values.collect { it.toString() })
+        body()
+    })
+    binding.setVariable('checkout', { Map input ->
+        assert input == config
+        attempts << overrides.size()
+        if (attempts.size() <= failures) throw new IOException('early EOF')
+        vars
+    })
+    def candidate = InvokerHelper.createScript(scriptClass, binding)
+    try {
+        assert candidate.checkoutCandidate(config) == vars
+        assert failures < 2
+    } catch (IOException failure) {
+        assert failures == 2 && failure.message == 'early EOF'
+    }
+    assert attempts == (failures == 0 ? [0] : [0, 3])
+    if (failures) assert overrides == ['GIT_CONFIG_COUNT=2', 'GIT_CONFIG_KEY_1=http.version', 'GIT_CONFIG_VALUE_1=HTTP/1.1']
+}
+println 'PASS: checkout preserves baseline variables, retries once with HTTP/1.1 and propagates repeated failure.'
