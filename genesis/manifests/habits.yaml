@@ -2535,10 +2535,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-18 (F6-standing, unwired, station stays open). A Claude-family review of the standing read (`2026-12-18-standing-read-claude-ruling-review.md`) found S4 and S5 unsound as written: a sponsored runner counted once as its sponsor, and a member read as an agent key so that one human's two devices count twice. The steward ruled on its eleven questions the same day: ten yes, the principal-key record held until F6 is designed. The 2026-11-22 design is not yet edited to match. Backlog row 265 opened: release promotion excludes the builder by a manifest field whose only check is that it is not empty. A reading; no test or gate ran.
-    evidence-fingerprint: sha256:3408aeda6bc81023
-    evidence-bytes: 10697
-    evidence-entries: 24
+      DELTA 2026-12-18 (CD-key-moves integration, unwired). Reviewed the new landing-reexec test’s two fixture reads within genesis/orchestrator and refreshed the named suite and bootstrap hashes. All 343 focused tests passed with re-execution still opt-in.
+    evidence-fingerprint: sha256:7abd5f032e0594cd
+    evidence-bytes: 10952
+    evidence-entries: 25
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
