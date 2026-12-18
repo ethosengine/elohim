@@ -299,9 +299,10 @@ promotion to zero qualifying voices. Switching the default to S2 is the steward'
 
 ## 4. P2P design gate
 
-- **Class.** The standing proof is no entity. It is a set of addresses inside the graduation
-  act's payload, which D5 already rules as one notarized attestation (A, on the DNA). The signer
-  binding of link a is a private roster row (B), like `PeerEndpoint`, and travels by git.
+- **Class.** The space holds the bounded bundle of signed records described in S6 at its own
+  reach. Only its digest goes into the public graduation act, which D5 rules as one notarized
+  attestation (A, on the DNA). The signer binding of link a is a private roster row (B), like
+  `PeerEndpoint`, and travels by git.
 - **Existing entry types.** `Membership`, `Collective`, the `binds-identity` commitment and the
   `AgentKeyToHuman` link exist. This design adds no entry type. It adds validation on three DNAs:
   elohim (the act), imagodei (sponsor authorship on `Membership`) and mishpat (authenticating
@@ -316,8 +317,10 @@ promotion to zero qualifying voices. Switching the default to S2 is the steward'
 
 ## 5. What must be true in code before the first graduation
 
-1. A roster row binds a brit clone's signer to a device, and `epr peer verdicts` and the gate's
-   sibling reuse refuse a record whose signer has none. (Native; no DNA move.)
+1. Counting requires a roster row signed by the brit clone's signer and the device key.
+   Without it, the signer resolves to `unbound-signer` and contributes zero voices. A
+   `channel-claim` remains usable for reuse between the same steward's devices under S3.
+   This native check requires no DNA change.
 2. `resolve` and `count` exist with the closed reason list, and `tally` counts through them by a
    resolver seam that lands in shadow (§3). Test, against a fake resolver: three keys of one human
    yield one voice. (Station F6-k1; no DNA move; needs no answer to question 3.)
