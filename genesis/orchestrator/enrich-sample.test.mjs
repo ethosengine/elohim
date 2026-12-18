@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { runEnrichSample } from './enrich-sample.mjs';
+import { runEnrichSample, SAMPLE_NICE, SAMPLE_POOL_FAMILY } from './enrich-sample.mjs';
 import { gateEvidence } from './gate-evidence.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
 
@@ -13,6 +13,9 @@ const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const VERDICT = `bafyrei${'a'.repeat(52)}`;
 const JUST_OID = '1'.repeat(40);
 const RUNNER_OID = '2'.repeat(40);
+
+// The sampled gate is `nice -n 19 just gate <project>`.
+const isGate = call => call.command === SAMPLE_NICE[0] && call.args[SAMPLE_NICE.length - 1] === 'just';
 
 function fixture(t, {
   gateStatus = 0,
@@ -25,6 +28,8 @@ function fixture(t, {
   pnpmStatus = 0,
   gateTimeout = false,
   gateThrows = false,
+  namedCommit = COMMIT,
+  verdictCommit = null,
 } = {}) {
   const root = mkdtempSync(resolve(tmpdir(), 'enrich-sample-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -34,7 +39,7 @@ function fixture(t, {
     const call = { command, args, options };
     calls.push(call);
     if (command === 'pgrep') return { status: 1 };
-    if (command === 'just') {
+    if (isGate(call)) {
       if (gateThrows) throw new TypeError('gate exploded\nwith a second line');
       now += 4_500;
       if (gateTimeout) return { status: null, error: { code: 'ETIMEDOUT', message: 'timed out' } };
@@ -58,7 +63,7 @@ function fixture(t, {
         verdict: VERDICT,
         project: 'orchestrator',
         closure: 'closure-a',
-        commit: COMMIT,
+        commit: namedCommit,
         device: 'did:key:fixture',
       }) };
     }
@@ -76,9 +81,10 @@ function fixture(t, {
     calls,
     run: (extraEnv = {}) => runEnrichSample({
       project: 'orchestrator', commit: COMMIT, closure: 'closure-a',
-      ...(fromDevice ? { from_device: fromDevice } : {}), root,
+      ...(fromDevice ? { from_device: fromDevice } : {}),
+      ...(verdictCommit ? { verdict_commit: verdictCommit } : {}), root,
     }, {
-      env: { EPR_BIN: 'fixture-epr', ...extraEnv }, spawn, clock: () => now, sleep: async ms => { now += ms; },
+      env: { EPR_BIN: 'fixture-epr', GATE_REEXEC_CANDIDATES: '/landing/reexec/run.jsonl', ...extraEnv }, spawn, clock: () => now, sleep: async ms => { now += ms; },
     }),
   };
 }
@@ -99,7 +105,7 @@ describe('detached enrichment sample', () => {
       assert.equal(result.outcome, outcome);
       assert.equal(result.seconds, '4.5');
       const resolved = resolveCall(sample.calls);
-      const gateIndex = sample.calls.findIndex(call => call.command === 'just');
+      const gateIndex = sample.calls.findIndex(isGate);
       assert.ok(sample.calls.indexOf(resolved) < gateIndex, 'the immutable verdict is named before execution');
       const call = enrichCall(sample.calls);
       assert.ok(call, 'the native enrichment writer is called');
@@ -114,8 +120,38 @@ describe('detached enrichment sample', () => {
       assert.equal(just.options.env.GATE_EVIDENCE, 'off');
       assert.equal(just.options.env.GATE_TASK, 'off');
       assert.equal(just.options.env.GATE_READING, 'off');
+      assert.deepEqual(just.args, [...SAMPLE_NICE.slice(1), 'just', 'gate', 'orchestrator']);
+      assert.equal(just.options.env.CARGO_TARGET_POOL_FAMILY, SAMPLE_POOL_FAMILY);
+      assert.equal('GATE_REEXEC_CANDIDATES' in just.options.env, false);
     });
   }
+
+  test('a landing re-executes on the landed commit a verdict executed at another commit of the same closure', async t => {
+    const executedAt = 'f'.repeat(40);
+    const sample = fixture(t, { gateStatus: 3, namedCommit: executedAt, verdictCommit: executedAt });
+    const result = await sample.run();
+    assert.equal(result.outcome, 'red', result.reason);
+    const call = enrichCall(sample.calls);
+    assert.equal(call.args[call.args.indexOf('--verdict') + 1], VERDICT);
+    assert.equal(call.args[call.args.indexOf('--method') + 1],
+      `justfile:${JUST_OID},gate-runner:${RUNNER_OID},at:${COMMIT}`, 'the method says where it re-executed');
+    assert.match(readFileSync(result.logPath, 'utf8'), new RegExp(`verdict-commit=${executedAt}`));
+  });
+
+  test('without --verdict-commit a verdict executed at another commit is not comparable', async t => {
+    const sample = fixture(t, { namedCommit: 'f'.repeat(40) });
+    const result = await sample.run();
+    assert.equal(result.outcome, 'not-comparable');
+    assert.equal(result.reason, 'verdict lookup did not name the requested project, closure, and commit');
+    assert.equal(sample.calls.some(isGate), false, 'nothing ran');
+  });
+
+  test('a named --verdict-commit the lookup does not match runs nothing', async t => {
+    const sample = fixture(t, { verdictCommit: 'e'.repeat(40) });
+    const result = await sample.run();
+    assert.equal(result.outcome, 'not-comparable');
+    assert.equal(sample.calls.some(isGate), false);
+  });
 
   test('a sibling source is used only to resolve the immutable verdict', async t => {
     const sibling = 'did:key:sibling';
@@ -276,7 +312,7 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
     const result = await sample.run({ GATE_ENRICH_SAMPLE_TIMEOUT_SECONDS: '30' });
     assert.equal(result.outcome, 'not-comparable');
     assert.equal(result.reason, 'timeout');
-    const gate = sample.calls.find(call => call.command === 'just');
+    const gate = sample.calls.find(isGate);
     assert.equal(gate.options.killSignal, 'SIGKILL');
     assert.ok(gate.options.timeout <= 27_000, 'the final slice remains for record and cleanup');
     const call = enrichCall(sample.calls);

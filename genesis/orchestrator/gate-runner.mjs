@@ -1236,10 +1236,55 @@ export function gateReadingRunId(env = process.env) {
   return live ? basename(live).replace(/\.jsonl$/, '') : invocationReadingRunId;
 }
 
-/** Start at most one detached enrichment sample for a gate-runner invocation. */
-export function startEnrichSample({ project, gateCommit, closure, decision, root, env, write }, {
-  spawn = spawnProcess, markers = invocationEnrichSamples, resolveRoot = value => value,
+/**
+ * The candidate row a reused project offers for re-execution after its landing (CD-key-moves):
+ * the project, the commit this run gated (the one that lands), the closure the reuse was keyed
+ * on, the commit the reused verdict was executed at, and the device whose verdict stood in when it
+ * was a sibling's. Pure.
+ */
+export function reexecCandidate({ project, gateCommit, closure, decision }) {
+  const sibling = decision?.independence === 'sibling';
+  return {
+    v: 1,
+    project: oneLine(project?.name),
+    commit: oneLine(gateCommit),
+    closure: oneLine(closure),
+    verdictCommit: oneLine(decision?.row?.commit),
+    fromDevice: sibling ? oneLine(decision.row.device) || null : null,
+  };
+}
+
+/**
+ * Under a push to dev the hook names GATE_REEXEC_CANDIDATES, and each reused project appends its
+ * candidate there instead of starting anything. The landing agent picks one after the settle
+ * (landing-reexec.mjs). One short line per call: concurrent appends do not interleave. A failure
+ * prints one line and changes nothing else.
+ */
+export function offerReexecCandidate({ project, gateCommit, closure, decision, path, write }, {
+  append = appendFileSync,
 } = {}) {
+  try {
+    append(path, `${JSON.stringify(reexecCandidate({ project, gateCommit, closure, decision }))}\n`, { mode: 0o600 });
+    return true;
+  } catch (error) {
+    write(`[gate] ${project.name} reexec: candidate not offered (${oneLine(error?.message || error)})\n`);
+    return false;
+  }
+}
+
+/**
+ * Start at most one detached enrichment sample for a gate-runner invocation. Under a push that
+ * names GATE_REEXEC_CANDIDATES the reused project is only offered as a candidate and nothing
+ * starts here: the sample runs after the landing settles, never inside the hook.
+ */
+export function startEnrichSample({ project, gateCommit, closure, decision, root, env, write }, {
+  spawn = spawnProcess, markers = invocationEnrichSamples, resolveRoot = value => value, append = appendFileSync,
+} = {}) {
+  const candidates = oneLine(env.GATE_REEXEC_CANDIDATES);
+  if (candidates) {
+    offerReexecCandidate({ project, gateCommit, closure, decision, path: candidates, write }, { append });
+    return false;
+  }
   if (env.GATE_ENRICH_SAMPLE !== 'on') return false;
   const runId = gateReadingRunId(env) || invocationReadingRunId || `gate-runner-process-${process.pid}`;
   if (markers.has(runId)) return false;
@@ -1640,7 +1685,7 @@ export function runProject(project, printOnly, namesOnly, {
   const recordCycleTime = recording && !carried;
   // A peer needs the verdict and its live log. Telemetry in the temporary carry
   // checkout disappears, and the cycle recorder would update the main checkout's findings.
-  if (carried) env = { ...env, GATE_READING: 'off', GATE_ENRICH_SAMPLE: 'off' };
+  if (carried) env = { ...env, GATE_READING: 'off', GATE_ENRICH_SAMPLE: 'off', GATE_REEXEC_CANDIDATES: '' };
   if (!recording) {
     env = { ...env };
     delete env.GATE_LIVE_RUN;

@@ -212,6 +212,97 @@ test("settle_records_did_not_land_when_origin_rejects", async (t) => {
   });
   assert.match(line, /did-not-land/);
 });
+// CD-key-moves: the re-execution of one reused verdict starts only after the settle line of a
+// landing on dev, detached, and writes to reexec.log, never to settle.log.
+function reexecFixture(t) {
+  const fx = fixture(t);
+  writeFileSync(
+    join(fx.repo, "genesis/orchestrator/landing-reexec.mjs"),
+    `import {appendFileSync, existsSync, readFileSync} from "node:fs";
+const at = process.argv.indexOf("--candidates") + 1;
+const text = existsSync(process.argv[at]) ? readFileSync(process.argv[at], "utf8") : "missing";
+appendFileSync(${JSON.stringify(join(fx.dir, "reexec-args.log"))}, Date.now() + " " + process.argv.slice(2).join(" ") + " CANDIDATES=" + text.trim() + "\\n");
+console.log("[reexec] stub");
+`,
+  );
+  // Where the hook puts it: <git-common-dir>/landing/reexec/<run id>.jsonl.
+  const candidates = join(fx.repo, ".git/landing/reexec/pre-push-fixture.jsonl");
+  mkdirSync(join(fx.repo, ".git/landing/reexec"), { recursive: true });
+  writeFileSync(candidates, '{"v":1}\n');
+  return { ...fx, candidates, args: join(fx.dir, "reexec-args.log") };
+}
+test("reexec_starts_after_the_landed_settle_line_and_never_writes_settle_log", async (t) => {
+  const fx = reexecFixture(t),
+    r = push(fx, undefined, { GATE_REEXEC_CANDIDATES: fx.candidates });
+  assert.equal(r.status, 0, r.out);
+  const settle = join(fx.repo, ".git/landing/settle.log");
+  const called = await poll(
+    () => existsSync(fx.args) && readFileSync(fx.args, "utf8").trim(),
+  );
+  const landed = sha(fx.repo);
+  assert.match(
+    called,
+    new RegExp(
+      `--candidates ${fx.candidates} --landed ${landed} --root .* --result landed --target dev CANDIDATES=\\{"v":1\\}$`,
+    ),
+  );
+  const log = readFileSync(settle, "utf8").trim().split("\n");
+  assert.match(log.at(-1), /settle .* landed dev=/, "the settle line stays last");
+  assert.ok(!log.some((l) => l.includes("[reexec]")));
+  assert.ok(
+    Number(called.split(" ")[0]) >= r.ended,
+    "the re-execution starts only after the push has returned",
+  );
+  await poll(
+    () =>
+      existsSync(join(fx.repo, ".git/landing/reexec.log")) &&
+      readFileSync(join(fx.repo, ".git/landing/reexec.log"), "utf8").includes(
+        "[reexec] stub",
+      ),
+  );
+});
+for (const [name, env] of [
+  ["a_rejected_push", {}],
+  ["GATE_REEXEC_off", { GATE_REEXEC: "off" }],
+]) {
+  test(`reexec_after_${name}_drops_the_candidates_and_starts_nothing`, async (t) => {
+    const fx = reexecFixture(t);
+    if (name === "a_rejected_push") {
+      const p = join(fx.origin, "hooks/pre-receive");
+      writeFileSync(p, "#!/bin/sh\nexit 1\n");
+      chmodSync(p, 0o755);
+    }
+    push(fx, undefined, { GATE_REEXEC_CANDIDATES: fx.candidates, ...env });
+    await poll(() => {
+      const q = join(fx.repo, ".git/landing/settle.log");
+      return existsSync(q) && /settle /.test(readFileSync(q, "utf8"));
+    });
+    await poll(() => !existsSync(fx.candidates));
+    assert.equal(existsSync(fx.args), false, "no re-execution was started");
+  });
+}
+test("reexec_candidates_are_named_only_for_a_push_to_dev_before_any_gate_runs", (t) => {
+  const OFFER = slice(
+    "# CD-key-moves: on a push to dev, each gate",
+    "export GATE_REEXEC_CANDIDATES",
+  );
+  assert.ok(
+    HOOK.indexOf(OFFER) < HOOK.indexOf("GATE_RUN_KIND=pre-push RUST_STYLE_SHADOW_V2=0 node genesis/orchestrator/gate-runner.mjs"),
+    "the file is named before the project gates run",
+  );
+  const fx = fixture(t);
+  const run = (env) =>
+    cmd(
+      "bash",
+      ["-c", `${OFFER}export GATE_REEXEC_CANDIDATES\nprintf '%s' "$GATE_REEXEC_CANDIDATES"`],
+      { cwd: fx.repo, env: { GATE_READING_RUN_ID: "pre-push-run", ...env } },
+    ).stdout;
+  const named = run({ LIVE_DEV_SHA: "a".repeat(40) });
+  assert.equal(named, join(fx.repo, ".git/landing/reexec/pre-push-run.jsonl"));
+  assert.ok(existsSync(join(fx.repo, ".git/landing/reexec")));
+  assert.equal(run({ LIVE_DEV_SHA: "" }), "", "a push not to dev offers nothing");
+  assert.equal(run({ LIVE_DEV_SHA: "a".repeat(40), GATE_REEXEC: "off" }), "");
+});
 test("moved_base_rebases_in_place_regates_and_refuses", async (t) => {
   const fx = fixture(t),
     newTip = advance(fx),

@@ -1001,6 +1001,25 @@ phase_l_agent_override_wait() {
   done
 }
 
+# CD-key-moves: after the settle line is written, hand this push's reuse candidates to one detached
+# re-execution (genesis/orchestrator/landing-reexec.mjs) when the push landed on dev; otherwise drop
+# them. Nothing waits on it and it holds no lease. Its one answer goes to <landing>/reexec.log,
+# replaced each landing, never to settle.log, whose last line stays the settle line.
+phase_l_reexec_after() { # settle result
+  [ -n "${GATE_REEXEC_CANDIDATES:-}" ] || return 0
+  if [ "$1" != landed ] || [ "$PHASE_L_TARGET" != dev ] || [ "${GATE_REEXEC:-on}" = off ]; then
+    rm -f -- "$GATE_REEXEC_CANDIDATES"
+    return 0
+  fi
+  local log detach=()
+  log="$(dirname "$(dirname "$GATE_REEXEC_CANDIDATES")")/reexec.log"
+  command -v setsid >/dev/null 2>&1 && detach=(setsid)
+  "${detach[@]}" node "$HOOK_WORK_TREE/genesis/orchestrator/landing-reexec.mjs" \
+    --candidates "$GATE_REEXEC_CANDIDATES" --landed "$PHASE_L_SHA" --root "$HOOK_WORK_TREE" \
+    --result "$1" --target "$PHASE_L_TARGET" </dev/null >"$log" 2>&1 &
+  return 0
+}
+
 phase_l_agent_end() { # what happened, optional confirmed landing; runs once
   local out released=ok held_s released_at
   [ -z "$PHASE_L_ENDED" ] || return 0
@@ -1017,6 +1036,7 @@ phase_l_agent_end() { # what happened, optional confirmed landing; runs once
   [ "${2:-}" != landed ] || phase_l_record_landed_intent
   printf '%s %s held=%ss released=%s\n' "$(phase_l_rfc3339 "$released_at")" "$1" \
     "$held_s" "$released"
+  phase_l_reexec_after "${2:-}"
   # Before a hand-over the hook still reads the verdict from this directory and removes it itself.
   [ -z "$PHASE_L_SHA" ] || rm -rf "$PHASE_L_AGENT_DIR"
   [ -z "$PHASE_L_WATCHDOG" ] || kill "$PHASE_L_WATCHDOG" 2>/dev/null
@@ -1550,6 +1570,7 @@ phase_l_observe_kept_intent() {
     fi
     if phase_l_agent_read_remote "$tries" && phase_l_agent_landed "$PHASE_L_REMOTE_SHA"; then
       phase_l_record_landed_intent
+      phase_l_reexec_after landed
       return
     fi
     [ -z "$PHASE_L_PUSH_PID" ] || break
@@ -1828,6 +1849,19 @@ if [ -n "$GATE_LIVE_RUN" ]; then
   echo "  End the running gate now (it records no evidence): node genesis/orchestrator/gate-live.mjs stop --now --run $GATE_LIVE_RUN"
   echo ""
 fi
+
+# CD-key-moves: on a push to dev, each gate whose verdict is reused appends itself to this scratch
+# file (gate-runner.mjs offerReexecCandidate) and starts nothing. After a `landed` settle line the
+# landing agent hands the file to genesis/orchestrator/landing-reexec.mjs (phase_l_reexec_after),
+# which re-executes one of them and removes it. GATE_REEXEC=off offers and starts nothing.
+GATE_REEXEC_CANDIDATES=""
+if [ -n "$LIVE_DEV_SHA" ] && [ "${GATE_REEXEC:-on}" != off ]; then
+  reexec_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/landing/reexec"
+  if [ "$reexec_dir" != /landing/reexec ] && mkdir -p "$reexec_dir" 2>/dev/null; then
+    GATE_REEXEC_CANDIDATES="$reexec_dir/$GATE_READING_RUN_ID.jsonl"
+  fi
+fi
+export GATE_REEXEC_CANDIDATES
 # ── Live run open
 
 # A red from a check is recorded and live at once; whether the push then stops is the

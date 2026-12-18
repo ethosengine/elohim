@@ -64,11 +64,45 @@ ordered DNA → edge → app → Genesis. Step dependencies can make downstream 
 stale in Jenkins; the pipeline-level `cascades` field is retained as registry
 metadata and does not itself expand the selected set.
 
-### Local gate knobs
+## Local gate knobs
+
+Jenkins is not the only place gates run. Before a push to `dev` reaches the
+forge, the repository's pre-push hook (`.husky/pre-push.bash`) runs the local
+gate for each project the push changes, through `gate-runner.mjs`. These two
+knobs act on that local side only; they change nothing the orchestrator
+dispatches.
+
+Both concern gate reuse. With `GATE_EVIDENCE=reuse` (the pre-push default), a
+gate whose input closure matches an earlier green verdict is not run again: that
+verdict is reused. The input closure, or key, is a fingerprint of everything the
+gate reads: its declared inputs, its manifest and recipe, the Rust compiler
+version and the submodule pins. The knobs below re-run a reused gate afterwards,
+to check that its key really captured what the gate depends on. The full set of
+local gate knobs is in the root `CLAUDE.md`.
 
 - `GATE_ENRICH_SAMPLE=on|off` (default `off`) starts one detached re-execution of
-  the first reused project in a gate-runner invocation and records its result as
-  verdict enrichment. The sample never delays a push and changes no gate decision.
+  the first reused project in a standalone gate-runner invocation and records
+  whether the reused verdict still holds. The sample never
+  delays a push and changes no gate decision. Under a push to dev it starts
+  nothing: see `GATE_REEXEC`.
+- `GATE_REEXEC=on|off` (default `on`) re-executes one reused verdict after each
+  landing on dev. During the push, each reused gate appends a candidate to a
+  scratch file, `<git-common-dir>/landing/reexec/<run id>.jsonl`, where
+  `<git-common-dir>` is the main checkout's `.git` directory. The hook ends by
+  starting a background process that waits for the transfer to finish and then
+  appends one line to `<git-common-dir>/landing/settle.log`; a line
+  `settle … landed …` means the push reached `dev`. Only then does that process
+  start `landing-reexec.mjs`. The script picks the reused verdict executed the
+  most commits before the landed commit (ties: project, closure, this device's
+  own verdict before a sibling device's). It skips if a cargo, rustc, gate or
+  sample process is running. Otherwise it re-runs that gate's recipe on the
+  landed commit through `enrich-sample.mjs`, at `nice -n 19`, with every sample
+  building in one shared Cargo target directory. It records the
+  comparison in this device's flow store with `epr flow enrich`. A red
+  re-execution of a reused green is a finding on that gate's key: the gate's
+  next `GATE_GRADE` line for that key lists it under disagreements. The script
+  writes its one line to `<git-common-dir>/landing/reexec.log`. It decides
+  nothing about any landing. `off` offers and starts nothing.
 
 ## Pipeline configuration
 

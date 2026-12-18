@@ -10,6 +10,12 @@ import { fileURLToPath } from 'node:url';
 
 const SAMPLE_PREFIX = 'enrich-sample-';
 const DEFAULT_DEADLINE_SECONDS = 3600;
+// Every sample builds in this one cargo pool family. A detached worktree would otherwise name a
+// fresh family after its own directory, and each sample would leave a cold slot behind.
+export const SAMPLE_POOL_FAMILY = 'enrich-sample';
+// The sampled gate runs at the lowest CPU priority, so a push that starts beside it is not slowed
+// by it more than the scheduler must.
+export const SAMPLE_NICE = ['nice', '-n', '19'];
 
 function oneLine(value, flag) {
   const text = String(value ?? '').trim();
@@ -21,11 +27,11 @@ export function parseArgs(argv) {
   const values = {};
   for (let index = 0; index < argv.length; index += 2) {
     const flag = argv[index];
-    if (!['--project', '--commit', '--closure', '--from-device', '--root'].includes(flag)) {
+    if (!['--project', '--commit', '--closure', '--from-device', '--verdict-commit', '--root'].includes(flag)) {
       throw new Error(`unknown argument ${flag || '(empty)'}`);
     }
     if (index + 1 >= argv.length) throw new Error(`${flag} needs a value`);
-    values[flag.slice(2).replace('-', '_')] = oneLine(argv[index + 1], flag);
+    values[flag.slice(2).replaceAll('-', '_')] = oneLine(argv[index + 1], flag);
   }
   for (const flag of ['project', 'commit', 'closure', 'root']) {
     if (!values[flag]) throw new Error(`--${flag} is required`);
@@ -88,6 +94,10 @@ export async function runEnrichSample(options, {
   const commit = oneLine(options.commit, '--commit');
   const closure = oneLine(options.closure, '--closure');
   const fromDevice = options.from_device ? oneLine(options.from_device, '--from-device') : null;
+  // The commit the reused verdict was executed at. A landing re-executes the reused verdict on the
+  // commit that landed, which shares the verdict's closure and may be another commit; without this
+  // flag the verdict must have been executed at the commit sampled, as before.
+  const verdictCommit = options.verdict_commit ? oneLine(options.verdict_commit, '--verdict-commit') : commit;
   const commit12 = safePart(commit.slice(0, 12));
   const projectPart = safePart(project);
   const timeoutMs = deadlineMilliseconds(env);
@@ -150,7 +160,7 @@ export async function runEnrichSample(options, {
   let gateSeconds = null;
   let enriched = false;
   try {
-    line(`sample project=${project} commit=${commit} closure=${closure}${fromDevice ? ` from-device=${fromDevice}` : ''}`);
+    line(`sample project=${project} commit=${commit} closure=${closure}${verdictCommit === commit ? '' : ` verdict-commit=${verdictCommit}`}${fromDevice ? ` from-device=${fromDevice}` : ''}`);
 
     // A crashed sampler owns only these two prefixes. Age is judged against this sample's one
     // declared deadline, so a still-live sample is never swept early.
@@ -186,7 +196,7 @@ export async function runEnrichSample(options, {
     requireSuccess(resolved, 'verdict lookup');
     try { named = JSON.parse(String(resolved.stdout || '')); }
     catch { throw new SampleNotComparable('verdict lookup returned invalid JSON'); }
-    if (named.project !== project || named.closure !== closure || named.commit !== commit || !named.verdict) {
+    if (named.project !== project || named.closure !== closure || named.commit !== verdictCommit || !named.verdict) {
       throw new SampleNotComparable('verdict lookup did not name the requested project, closure, and commit');
     }
     line(`named verdict=${named.verdict} closure=${named.closure}`);
@@ -200,6 +210,8 @@ export async function runEnrichSample(options, {
     });
     requireSuccess(runnerOid, 'gate-runner method lookup');
     method = `justfile:${String(justOid.stdout).trim()},gate-runner:${String(runnerOid.stdout).trim()}`;
+    // The record copies the verdict's own commit; a re-execution on another commit says where.
+    if (commit !== named.commit) method += `,at:${commit}`;
 
     while (true) {
       const cargo = run('pgrep', ['-x', 'cargo'], { stdio: 'ignore' });
@@ -226,10 +238,14 @@ export async function runEnrichSample(options, {
 
     const resultPath = join(scratchPath, 'gate-result.json');
     const gateStarted = clock();
-    const gate = run('just', ['gate', project], {
+    const gateEnv = { ...env };
+    // A sample is never a push: it offers no landing candidate of its own.
+    delete gateEnv.GATE_REEXEC_CANDIDATES;
+    const gate = run(SAMPLE_NICE[0], [...SAMPLE_NICE.slice(1), 'just', 'gate', project], {
       cwd: samplePath,
       env: {
-        ...env,
+        ...gateEnv,
+        CARGO_TARGET_POOL_FAMILY: SAMPLE_POOL_FAMILY,
         GATE_RECORD: 'off',
         GATE_EVIDENCE: 'off',
         GATE_ENRICH_SAMPLE: 'off',
