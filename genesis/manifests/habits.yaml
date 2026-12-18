@@ -2535,10 +2535,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-17 (K7, unwired). All five f2r_preflight tests passed, including checks for a replayed copy Use, substituted Produce, reused destination and altered build duration. Live signature verification and reciprocal draws remain open.
-    evidence-fingerprint: sha256:f3ba8caf722add93
-    evidence-bytes: 10051
-    evidence-entries: 23
+      DELTA 2026-12-18 (F6-standing, unwired, station stays open). A Claude-family review of the standing read (`2026-12-18-standing-read-claude-ruling-review.md`) found S4 and S5 unsound as written: a sponsored runner counted once as its sponsor, and a member read as an agent key so that one human's two devices count twice. The steward ruled on its eleven questions the same day: ten yes, the principal-key record held until F6 is designed. The 2026-11-22 design is not yet edited to match. Backlog row 265 opened: release promotion excludes the builder by a manifest field whose only check is that it is not empty. A reading; no test or gate ran.
+    evidence-fingerprint: sha256:3408aeda6bc81023
+    evidence-bytes: 10697
+    evidence-entries: 24
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-18 (CD-key-moves, test half only, station stays open). Two tests now cover every project in `pool-policy.json` `gate_reuse`, on the real key (`gateKeyMaterial` under `gateChildEnv`), each change a commit written beside HEAD with no ref and no checkout touched. `gate-key-moves-input.test.mjs` changes one manifest-step input and one gate-declared input per gate and requires the key to move; an undeclared file must leave every path-keyed key unchanged. `gate-key-moves-read.test.mjs` changes one read outside the gate's declared inputs and own directory and requires the key to move through its `reads` row. Each carries a fixture gate whose key ignores the change and is reported as not moved, which is the station's Verify for the read half. Findings: the `eprfs` reuse key does not move for its gate-declared inputs `elohim/Cargo.lock` and `elohim/ark/cli/**` (pinned in the test as a known finding, which turns red when fixed; `reusableHit`'s selector check is what still stops a stale reuse, by reading, not run); `seam-contracts`, `consent-grant`, `elohim-error` and `elohim-settings` are enrolled and have no reuse key, so nothing is reused on them; eight shared inputs of `orchestrator` leave its suite key unchanged and move `orchestrator-tree`'s, seen in a one-off sweep. Evidence, Shem, on the combined branch over c3ef1baefd: `node --test` on both files, `suite-list`, `suite-inventory` and `rust-style-ci-shadow` each exit 0 (input half 191 s, read half 140 s). Not built: the re-execution of one reused verdict per dev landing, which is the other half of the station. Not run: `just gate orchestrator` or `orchestrator-tree` (the GATE line for this path reads ambiguous), any second device.
-    evidence-fingerprint: sha256:6f5d94a8f8383b74
-    evidence-bytes: 70912
-    evidence-entries: 83
+      DELTA 2026-12-18 (CD-key-moves, re-execution half built and off, station stays open; Fence-scope ruled, build deferred). `landing-reexec.mjs` re-runs one reused verdict after a `landed` settle line on dev: the hook names a candidates file before the gates, each reused gate appends itself and starts nothing, and after the landing the script takes the verdict executed the most commits before the landed commit, skips when cargo, rustc, a gate or a sample is running, and records the comparison as the existing `attestation-enrichment@1` record. A red is a log line and a disagreement on the next `GATE_GRADE` line for that key; it vetoes no reuse. `GATE_REEXEC` is `off` unless set to `on`, by the steward's ruling of 2026-12-18, so the station's promise of one re-execution per landing is not kept on any device yet. Evidence is node tests over fixtures and temporary repositories (`landing-reexec`, `enrich-sample`, `prepush-landing`, `gate-bootstrap-inventory`, `suite-list`: 93 of 93, exit 0, on the branch before it was moved onto f17745609c). No real re-execution has run. Fence-scope: the steward ruled on the per-gate design (`2026-12-18-fence-scope-per-gate-rule-design.md`), eight of nine questions yes, the verb question held; the build waits until the long gates write signed verdict rows, and the shadow still decides nothing.
+    evidence-fingerprint: sha256:d817433df5fa3aad
+    evidence-bytes: 72254
+    evidence-entries: 84
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-17 (F1, status unchanged, RED preserved). The 2026-12-11 staged recovery is the evidence F1 owed, and a Shem reviewer read it as met as STAGED. The box stays open until a session on Ethosengine, where the receipt is, records the fulfilment. The steward ruled on 2026-12-17 that closing finished work is an integrator decision.
-    evidence-fingerprint: sha256:e15d549de7d09ac7
-    evidence-bytes: 132855
-    evidence-entries: 173
+      DELTA 2026-12-18 (C, status unchanged, RED preserved, station stays open). The adversarial review of 2026-12-17 read Station C as not safe to close on three failures. One is fixed here: a sibling derivation row from a format this reader does not know ended the search for a green; `gate-evidence.mjs` `heldDerivation()` now reads such a row as absent and keeps looking, and a red result on it still vetoes, by the steward's ruling of 2026-12-18. `gate-evidence.test.mjs` 183 of 183, exit 0, with a test that failed before the change. Still open: the nested-unknown-field refusal and the converted-note guard tests in Rust (written on branch `swarm2-c-fixes-1218`, never compiled, and they need an `eprfs-core` version bump), and the brit lease fix offered to Ethosengine. C needs a fresh adversarial review after all three.
+    evidence-fingerprint: sha256:3844f883931cc8bd
+    evidence-bytes: 133680
+    evidence-entries: 174
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
