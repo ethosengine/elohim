@@ -1868,7 +1868,7 @@ impl AdoptionController {
                         return CheckOutcome::Checked {
                             head: Some(resolved),
                             verdict: Verdict::Refused { refusal },
-                            attestations,
+                            attestations: attestations.map(Box::new),
                         }
                     }
                 }
@@ -2033,7 +2033,7 @@ impl AdoptionController {
         CheckOutcome::Checked {
             head: Some(resolved),
             verdict,
-            attestations,
+            attestations: attestations.map(Box::new),
         }
     }
 }
@@ -2049,8 +2049,10 @@ enum CheckOutcome {
         /// The threshold evidence this check actually read, or `None` when it
         /// never reached that arm — reported on `/admin/adoption` regardless
         /// of whether it was ENFORCED (only `HeadTier::Earned`/`None` enforce
-        /// it; a `Staging` head's evidence here is soak progress).
-        attestations: Option<release_attestation::QualifyingEvidence>,
+        /// it; a `Staging` head's evidence here is soak progress). Boxed: the
+        /// evidence carries its standing shadow, and an unboxed copy would make
+        /// every `Skipped` outcome as large as a checked one.
+        attestations: Option<Box<release_attestation::QualifyingEvidence>>,
     },
 }
 
@@ -2082,7 +2084,7 @@ fn outcome_transition(
             head,
             verdict,
             attestations,
-        } => Some((head, verdict, attestations)),
+        } => Some((head, verdict, attestations.map(|evidence| *evidence))),
     }
 }
 

@@ -449,6 +449,14 @@ impl AdoptionDiscipline {
     pub fn excluded_agents(&self) -> &[String] {
         &self.excluded_agents
     }
+    /// The release's builder as a signer. C1 excludes the builder's PRINCIPAL,
+    /// so every key that resolves to the builder is excluded, not only this
+    /// one. Today the key is the manifest's `provenance.builderAgent`; the
+    /// builder read from the release record's own signer is backlog row 265.
+    pub fn builder(&self) -> Signer {
+        // `for_release` puts the builder first, and nothing removes it.
+        Signer::HolochainAgent(self.excluded_agents.first().cloned().unwrap_or_default())
+    }
     fn excludes(&self, agent: &str) -> bool {
         self.excluded_agents.iter().any(|a| a == agent)
     }
@@ -486,18 +494,295 @@ pub struct QualifyingEvidence {
     pub unresolved: u32,
     /// The threshold this evidence was measured against.
     pub threshold: u32,
+    /// Passing attestations whose signer did not resolve to a principal, by
+    /// [`Uncounted`] reason. Each counts zero under its own reason (S2). Not a
+    /// substrate gap, so it does not make the count degraded.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub uncounted: BTreeMap<String, u32>,
+    /// Set when the whole count was refused: the builder's own principal did
+    /// not resolve (S9), so nobody can be excluded and nothing may count. A
+    /// refused count never meets a threshold, even a threshold of zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+    /// The label of the [`StandingResolver`] that produced `qualifying`.
+    #[serde(default)]
+    pub resolver: String,
+    /// What a second resolver would have counted from the same records. It
+    /// decides nothing; it shows the gap before anyone switches resolvers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standing_shadow: Option<StandingShadow>,
+}
+
+/// A shadow reading of the same records through another resolver. It never
+/// feeds [`QualifyingEvidence::threshold_met`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StandingShadow {
+    /// The shadow resolver's label.
+    pub resolver: String,
+    /// Distinct principals the shadow resolver would have counted.
+    pub qualifying: u32,
+    /// Records the shadow resolver excluded as the builder's.
+    pub builder_excluded: u32,
+    /// Records the shadow resolver could not count, by reason.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub uncounted: BTreeMap<String, u32>,
+    /// The shadow resolver's refusal of the whole count, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 impl QualifyingEvidence {
     /// Whether promotion is earned. Deliberately a method and not a stored
     /// field: the comparison is the controller's decision, not the reader's.
+    /// A refused count (an unresolved builder) is never met.
     pub fn threshold_met(&self) -> bool {
-        self.qualifying >= self.threshold
+        self.refused.is_none() && self.qualifying >= self.threshold
     }
     /// True when the count is provably incomplete — the honest signal that a
     /// "not enough evidence" verdict may be a substrate problem, not a real one.
     pub fn is_degraded(&self) -> bool {
         self.provenance_mismatched > 0 || self.unresolved > 0
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Counting principals, not agent keys (station F6-k1)
+// ---------------------------------------------------------------------------
+//
+// One human with two devices and an agent holds three Holochain agent keys.
+// Counted by key, that human is three voices toward a promotion threshold.
+// The count therefore keys voices on the PRINCIPAL a signer resolves to, read
+// through a [`StandingResolver`]. The interface is section 5 of
+// `genesis/docs/superpowers/specs/2026-12-18-standing-read-claude-ruling-review.md`,
+// as ruled by the steward on 2026-12-18 (rulings S2, S5, S9; question 5).
+//
+// No agent-to-principal read exists yet. A resolver that resolves nothing
+// would turn every promotion into `qualifying = 0`, so the reader runs in
+// SHADOW: the deciding resolver is [`EachSignerIsItsOwnPrincipal`], which
+// reproduces the agent-key count exactly, and [`NoStandingRead`] reports what
+// S2 would count beside it. Switching the deciding resolver is the steward's
+// word.
+
+/// The space a release promotion's standing is read in. Ruling 1 fixes the
+/// space by the release channel's declared `adoptionDiscipline`, never by the
+/// act; until that block names a space, the reader names the discipline.
+pub const RELEASE_PROMOTION_SPACE: &str = "release-channel:adoption-discipline";
+
+/// Which namespace a signer is in. Never compared across variants by string.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Signer {
+    /// `ed01…` multikey hex, as `epr peer verdicts` prints it.
+    BritKey(String),
+    /// `did:key:…`.
+    Device(String),
+    /// `uhCAk…`, as the attestation link walk yields it.
+    HolochainAgent(String),
+}
+
+impl Signer {
+    /// The namespace tag and the key, kept apart so no caller compares keys
+    /// across namespaces.
+    fn parts(&self) -> (&'static str, &str) {
+        match self {
+            Signer::BritKey(k) => ("brit", k),
+            Signer::Device(k) => ("device", k),
+            Signer::HolochainAgent(k) => ("agent", k),
+        }
+    }
+}
+
+/// The principal a signer counts as: a chain root (native) or an identity root
+/// (DNA).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Principal(pub String);
+
+/// Why one record counts zero. Each is a per-record reason, never a refusal of
+/// the whole count (that is [`CountRefusal`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Uncounted {
+    UnboundSigner,
+    DeviceNotInRoster,
+    Contested,
+    NoAgentBinding,
+    NotAMember,
+    UnauthenticatedMembership,
+    SpaceMismatch,
+    Withdrawn,
+    AgentKind,
+    GrantInvalid,
+    SponsoredRunner,
+}
+
+impl Uncounted {
+    /// The reason as the standing-read design spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Uncounted::UnboundSigner => "unbound-signer",
+            Uncounted::DeviceNotInRoster => "device-not-in-roster",
+            Uncounted::Contested => "contested",
+            Uncounted::NoAgentBinding => "no-agent-binding",
+            Uncounted::NotAMember => "not-a-member",
+            Uncounted::UnauthenticatedMembership => "unauthenticated-membership",
+            Uncounted::SpaceMismatch => "space-mismatch",
+            Uncounted::Withdrawn => "withdrawn",
+            Uncounted::AgentKind => "agent-kind",
+            Uncounted::GrantInvalid => "grant-invalid",
+            Uncounted::SponsoredRunner => "sponsored-runner",
+        }
+    }
+}
+
+/// What one signer resolves to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resolution {
+    /// Counts as `principal`. `represents` names the principals it acts for
+    /// under cited grants (S9): a builder excludes all of them.
+    Counted {
+        principal: Principal,
+        represents: Vec<Principal>,
+    },
+    /// Counts zero, for this reason.
+    Uncounted(Uncounted),
+}
+
+/// Reads which principal a signer counts as.
+pub trait StandingResolver {
+    /// Pure over the resolver's own snapshot; `space` and `head` name what it
+    /// read.
+    fn resolve(&self, signer: &Signer, space: &str, head: &str) -> Resolution;
+
+    /// A name for the reading, carried on every count it produces, so that a
+    /// default implementor is always labelled as what it is.
+    fn label(&self) -> &'static str;
+}
+
+/// Refusals that apply to the whole count, kept apart from per-record reasons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CountRefusal {
+    /// The builder's own principal did not resolve, so no record can be shown
+    /// not to be the builder's (S9).
+    BuilderUnresolved(Uncounted),
+    /// The witness could not certify the closure it read (S7). This reader is
+    /// not a witness and never returns it.
+    NoCertifiedClosure,
+}
+
+impl CountRefusal {
+    /// The refusal as one stable line.
+    pub fn reason(&self) -> String {
+        match self {
+            CountRefusal::BuilderUnresolved(u) => format!("builder-unresolved:{}", u.as_str()),
+            CountRefusal::NoCertifiedClosure => "no-certified-closure".to_string(),
+        }
+    }
+}
+
+/// What a count found. A caller may not drop `uncounted`: it is what makes a
+/// short count legible.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Count<R> {
+    /// Distinct principals that count. This set's size is the number of voices.
+    pub principals: std::collections::BTreeSet<Principal>,
+    /// Each counted record with the principal it counted as, in input order.
+    pub counted: Vec<(R, Principal)>,
+    /// Each record that counts zero, with its reason.
+    pub uncounted: Vec<(R, Uncounted)>,
+    /// Records that resolve to the builder's principal, to a principal the
+    /// builder represents, or to a signer acting for the builder.
+    pub builder_excluded: Vec<R>,
+}
+
+/// Count the distinct principals behind `records`, excluding the builder's.
+///
+/// Records are collapsed by principal, so one human's several keys are one
+/// voice and a signer that appears twice is one voice. An unresolved signer
+/// counts zero under its own reason (S2). An unresolved builder refuses the
+/// whole count (S9). Pure: no conductor, no store, no clock.
+pub fn count<R: Clone>(
+    records: &[(R, Signer)],
+    space: &str,
+    head: &str,
+    builder: &Signer,
+    resolver: &dyn StandingResolver,
+) -> Result<Count<R>, CountRefusal> {
+    let (builder_principal, builder_represents) = match resolver.resolve(builder, space, head) {
+        Resolution::Counted {
+            principal,
+            represents,
+        } => (principal, represents),
+        Resolution::Uncounted(reason) => return Err(CountRefusal::BuilderUnresolved(reason)),
+    };
+    let mut excluded: std::collections::BTreeSet<Principal> =
+        builder_represents.into_iter().collect();
+    excluded.insert(builder_principal.clone());
+
+    let mut out = Count {
+        principals: std::collections::BTreeSet::new(),
+        counted: Vec::new(),
+        uncounted: Vec::new(),
+        builder_excluded: Vec::new(),
+    };
+    for (record, signer) in records {
+        match resolver.resolve(signer, space, head) {
+            Resolution::Uncounted(reason) => out.uncounted.push((record.clone(), reason)),
+            Resolution::Counted {
+                principal,
+                represents,
+            } => {
+                if excluded.contains(&principal) || represents.contains(&builder_principal) {
+                    out.builder_excluded.push(record.clone());
+                } else {
+                    out.principals.insert(principal.clone());
+                    out.counted.push((record.clone(), principal));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Today's count, labelled as such: every signer is its own principal, so one
+/// human's several agent keys still count as several voices. It reproduces the
+/// agent-key count this reader made before principals existed, and it decides
+/// promotion until the steward switches resolvers. An empty key is unbound.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EachSignerIsItsOwnPrincipal;
+
+impl StandingResolver for EachSignerIsItsOwnPrincipal {
+    fn resolve(&self, signer: &Signer, _space: &str, _head: &str) -> Resolution {
+        let (namespace, key) = signer.parts();
+        if key.trim().is_empty() {
+            return Resolution::Uncounted(Uncounted::UnboundSigner);
+        }
+        Resolution::Counted {
+            principal: Principal(format!("{namespace}:{key}")),
+            represents: Vec::new(),
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        "each-signer-is-its-own-principal"
+    }
+}
+
+/// S2 on a node that has no agent-to-principal read: nothing is shown to be a
+/// principal, so every signer counts zero and the builder cannot be resolved.
+/// The shadow beside today's count; it decides nothing.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoStandingRead;
+
+impl StandingResolver for NoStandingRead {
+    fn resolve(&self, signer: &Signer, _space: &str, _head: &str) -> Resolution {
+        Resolution::Uncounted(match signer {
+            Signer::BritKey(_) => Uncounted::UnboundSigner,
+            Signer::Device(_) => Uncounted::DeviceNotInRoster,
+            Signer::HolochainAgent(_) => Uncounted::NoAgentBinding,
+        })
+    }
+
+    fn label(&self) -> &'static str {
+        "s2-no-standing-read"
     }
 }
 
@@ -847,24 +1132,86 @@ impl ResolvedEntry {
     }
 }
 
+/// One resolver's reading of the passing records: the principal count and its
+/// accounting.
+#[derive(Debug, Default)]
+struct PrincipalReading {
+    qualifying: u32,
+    by_archetype: BTreeMap<String, u32>,
+    builder_excluded: u32,
+    uncounted: BTreeMap<String, u32>,
+    refused: Option<String>,
+}
+
+/// Read the passing records `(archetype, signer)` through `resolver`. One voice
+/// per principal; a principal's archetype is that of its first counted record,
+/// so the diversity axis counts voices too.
+fn read_principals(
+    records: &[(String, Signer)],
+    release_cid: &str,
+    builder: &Signer,
+    resolver: &dyn StandingResolver,
+) -> PrincipalReading {
+    let found = match count(
+        records,
+        RELEASE_PROMOTION_SPACE,
+        release_cid,
+        builder,
+        resolver,
+    ) {
+        Ok(found) => found,
+        Err(refusal) => {
+            return PrincipalReading {
+                refused: Some(refusal.reason()),
+                ..Default::default()
+            }
+        }
+    };
+    let mut archetype_of: BTreeMap<&Principal, &str> = BTreeMap::new();
+    for (archetype, principal) in &found.counted {
+        archetype_of.entry(principal).or_insert(archetype.as_str());
+    }
+    let mut by_archetype = BTreeMap::new();
+    for archetype in archetype_of.values() {
+        *by_archetype.entry((*archetype).to_string()).or_insert(0) += 1;
+    }
+    let mut uncounted = BTreeMap::new();
+    for (_, reason) in &found.uncounted {
+        *uncounted.entry(reason.as_str().to_string()).or_insert(0) += 1;
+    }
+    PrincipalReading {
+        qualifying: u32::try_from(found.principals.len()).unwrap_or(u32::MAX),
+        by_archetype,
+        builder_excluded: u32::try_from(found.builder_excluded.len()).unwrap_or(u32::MAX),
+        uncounted,
+        refused: None,
+    }
+}
+
 /// Fold classified verdicts into the evidence report. PURE. One qualifying
-/// voice per agent: a peer that attests twice does not become two peers.
-fn tally(verdicts: Vec<Verdict>, threshold: u32) -> QualifyingEvidence {
+/// voice per PRINCIPAL, as `resolver` reads it: a peer that attests twice does
+/// not become two peers, and (once a resolver can read standing) one human's
+/// several keys do not become several voices. `shadow`, when given, reads the
+/// same records through a second resolver and decides nothing.
+fn tally(
+    verdicts: Vec<Verdict>,
+    threshold: u32,
+    release_cid: &str,
+    builder: &Signer,
+    resolver: &dyn StandingResolver,
+    shadow: Option<&dyn StandingResolver>,
+) -> QualifyingEvidence {
     let mut ev = QualifyingEvidence {
         threshold,
+        resolver: resolver.label().to_string(),
         ..Default::default()
     };
-    let mut counted: Vec<String> = Vec::new();
+    let mut passing: Vec<(String, Signer)> = Vec::new();
     for v in verdicts {
         ev.total += 1;
         match v {
             Verdict::Qualifies { agent, archetype } => {
-                if counted.contains(&agent) {
-                    continue;
-                }
-                counted.push(agent);
-                ev.qualifying += 1;
-                *ev.by_archetype.entry(archetype).or_insert(0) += 1;
+                passing.push((archetype, Signer::HolochainAgent(agent)));
             }
             Verdict::Excluded => ev.builder_excluded += 1,
             Verdict::Failed => ev.failed += 1,
@@ -877,6 +1224,22 @@ fn tally(verdicts: Vec<Verdict>, threshold: u32) -> QualifyingEvidence {
             }
         }
     }
+    let reading = read_principals(&passing, release_cid, builder, resolver);
+    ev.qualifying = reading.qualifying;
+    ev.by_archetype = reading.by_archetype;
+    ev.builder_excluded += reading.builder_excluded;
+    ev.uncounted = reading.uncounted;
+    ev.refused = reading.refused;
+    ev.standing_shadow = shadow.map(|shadow| {
+        let read = read_principals(&passing, release_cid, builder, shadow);
+        StandingShadow {
+            resolver: shadow.label().to_string(),
+            qualifying: read.qualifying,
+            builder_excluded: read.builder_excluded,
+            uncounted: read.uncounted,
+            refused: read.refused,
+        }
+    });
     ev
 }
 
@@ -981,7 +1344,18 @@ pub async fn count_qualifying_attestations(
         verdicts.push(classify(issuer, resolved.as_ref(), release_cid, discipline));
     }
 
-    let evidence = tally(verdicts, discipline.attestation_threshold);
+    // SHADOW (F6-k1, ruling question 5): today's count decides; S2's reading
+    // rides beside it until a real agent-to-principal read exists and the
+    // steward switches.
+    let evidence = tally(
+        verdicts,
+        discipline.attestation_threshold,
+        release_cid,
+        &discipline.builder(),
+        &EachSignerIsItsOwnPrincipal,
+        Some(&NoStandingRead),
+    );
+    let shadow = evidence.standing_shadow.as_ref();
     tracing::info!(
         release_cid = %release_cid,
         qualifying = evidence.qualifying,
@@ -991,6 +1365,11 @@ pub async fn count_qualifying_attestations(
         provenance_mismatched = evidence.provenance_mismatched,
         threshold = evidence.threshold,
         met = evidence.threshold_met(),
+        resolver = %evidence.resolver,
+        refused = ?evidence.refused,
+        shadow_resolver = ?shadow.map(|s| s.resolver.as_str()),
+        shadow_qualifying = ?shadow.map(|s| s.qualifying),
+        shadow_refused = ?shadow.and_then(|s| s.refused.as_deref()),
         "release attestation threshold measured"
     );
     Ok(evidence)
@@ -1327,7 +1706,7 @@ mod tests {
 
     #[test]
     fn two_peers_meet_a_threshold_of_two_and_the_builder_is_excluded() {
-        let ev = tally(
+        let ev = today(
             vec![
                 Verdict::Qualifies {
                     agent: "a".into(),
@@ -1352,7 +1731,7 @@ mod tests {
 
     #[test]
     fn one_peer_attesting_twice_is_still_one_voice() {
-        let ev = tally(
+        let ev = today(
             vec![
                 Verdict::Qualifies {
                     agent: "a".into(),
@@ -1372,7 +1751,7 @@ mod tests {
 
     #[test]
     fn a_degraded_count_is_flagged_so_it_is_never_read_as_a_real_deficit() {
-        let ev = tally(vec![Verdict::ProvenanceMismatch, Verdict::Unresolved], 2);
+        let ev = today(vec![Verdict::ProvenanceMismatch, Verdict::Unresolved], 2);
         assert_eq!(ev.qualifying, 0);
         assert_eq!(ev.provenance_mismatched, 1);
         assert_eq!(ev.unresolved, 1);
@@ -1382,7 +1761,7 @@ mod tests {
 
     #[test]
     fn non_release_rows_do_not_inflate_the_total() {
-        let ev = tally(
+        let ev = today(
             vec![
                 Verdict::Qualifies {
                     agent: "a".into(),
@@ -1395,5 +1774,372 @@ mod tests {
         assert_eq!(ev.total, 1);
         assert_eq!(ev.qualifying, 1);
         assert!(ev.threshold_met());
+    }
+
+    // ---- F6-k1: one human counts as one voice ----------------------------
+
+    const RELEASE: &str = "release-abc";
+    const BUILDER_KEY: &str = "uhCAkBuilder";
+
+    /// Today's deciding count, as `count_qualifying_attestations` runs it.
+    fn today(verdicts: Vec<Verdict>, threshold: u32) -> QualifyingEvidence {
+        tally(
+            verdicts,
+            threshold,
+            RELEASE,
+            &Signer::HolochainAgent(BUILDER_KEY.into()),
+            &EachSignerIsItsOwnPrincipal,
+            None,
+        )
+    }
+
+    /// The fake resolver section 5 of the 2026-12-18 review names: a map from
+    /// a namespaced signer to what it resolves to. Anything absent has no
+    /// agent binding, so it counts zero (S2).
+    struct FakeStanding(BTreeMap<String, Resolution>);
+
+    impl StandingResolver for FakeStanding {
+        fn resolve(&self, signer: &Signer, _space: &str, _head: &str) -> Resolution {
+            let (namespace, key) = signer.parts();
+            self.0
+                .get(&format!("{namespace}:{key}"))
+                .cloned()
+                .unwrap_or(Resolution::Uncounted(Uncounted::NoAgentBinding))
+        }
+        fn label(&self) -> &'static str {
+            "fake-standing"
+        }
+    }
+
+    fn agent(key: &str) -> Signer {
+        Signer::HolochainAgent(key.to_string())
+    }
+
+    fn principal(name: &str) -> Principal {
+        Principal(name.to_string())
+    }
+
+    fn counted(name: &str) -> Resolution {
+        Resolution::Counted {
+            principal: principal(name),
+            represents: Vec::new(),
+        }
+    }
+
+    /// matthew holds three agent keys (two devices and an agent) and the
+    /// builder is someone else.
+    fn standing(entries: &[(&str, Resolution)]) -> FakeStanding {
+        let mut map = BTreeMap::new();
+        map.insert(format!("agent:{BUILDER_KEY}"), counted("human:builder"));
+        for (key, resolution) in entries {
+            map.insert(format!("agent:{key}"), resolution.clone());
+        }
+        FakeStanding(map)
+    }
+
+    fn passes(keys: &[&str]) -> Vec<Verdict> {
+        keys.iter()
+            .map(|key| Verdict::Qualifies {
+                agent: key.to_string(),
+                archetype: format!("archetype-of-{key}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn three_agent_keys_bound_to_one_human_yield_one_qualifying_voice() {
+        let resolver = standing(&[
+            ("uhCAkLaptop", counted("human:matthew")),
+            ("uhCAkPhone", counted("human:matthew")),
+            ("uhCAkAgent", counted("human:matthew")),
+        ]);
+        let records: Vec<(u8, Signer)> = vec![
+            (1, agent("uhCAkLaptop")),
+            (2, agent("uhCAkPhone")),
+            (3, agent("uhCAkAgent")),
+        ];
+        let found = count(
+            &records,
+            RELEASE_PROMOTION_SPACE,
+            RELEASE,
+            &agent(BUILDER_KEY),
+            &resolver,
+        )
+        .expect("the builder resolves");
+        assert_eq!(found.principals.len(), 1, "one human is one voice");
+        assert_eq!(found.counted.len(), 3, "every record is still accounted");
+        assert!(found.uncounted.is_empty());
+        assert!(found.builder_excluded.is_empty());
+
+        // Through the reader's own fold, a threshold of two is not met by one
+        // human, and the diversity axis counts that human once.
+        let ev = tally(
+            passes(&["uhCAkLaptop", "uhCAkPhone", "uhCAkAgent"]),
+            2,
+            RELEASE,
+            &agent(BUILDER_KEY),
+            &resolver,
+            None,
+        );
+        assert_eq!(ev.qualifying, 1);
+        assert_eq!(ev.by_archetype.values().sum::<u32>(), 1);
+        assert!(!ev.threshold_met());
+
+        // The case this station exists for: today's count reads three voices.
+        let ev = today(passes(&["uhCAkLaptop", "uhCAkPhone", "uhCAkAgent"]), 2);
+        assert_eq!(ev.qualifying, 3, "each agent key is its own principal");
+        assert!(ev.threshold_met());
+    }
+
+    #[test]
+    fn two_humans_are_two_voices_and_never_collapse_by_count() {
+        let resolver = standing(&[
+            ("uhCAkMatthew", counted("human:matthew")),
+            ("uhCAkJessica", counted("human:jessica")),
+        ]);
+        let ev = tally(
+            passes(&["uhCAkMatthew", "uhCAkJessica"]),
+            2,
+            RELEASE,
+            &agent(BUILDER_KEY),
+            &resolver,
+            None,
+        );
+        assert_eq!(ev.qualifying, 2);
+        assert!(ev.threshold_met());
+    }
+
+    #[test]
+    fn two_humans_read_as_one_principal_count_once_and_only_lower_the_count() {
+        // A shared device bound to one handle, or a forged link from a victim's
+        // agent to another human: the read collapses two people into one. S2
+        // accepts that under-count; it must never become an over-count.
+        let resolver = standing(&[
+            ("uhCAkFamilyLaptop", counted("human:matthew")),
+            ("uhCAkVictim", counted("human:matthew")),
+        ]);
+        let ev = tally(
+            passes(&["uhCAkFamilyLaptop", "uhCAkVictim"]),
+            2,
+            RELEASE,
+            &agent(BUILDER_KEY),
+            &resolver,
+            None,
+        );
+        assert_eq!(ev.qualifying, 1);
+        assert!(!ev.threshold_met());
+    }
+
+    #[test]
+    fn the_builders_principal_excludes_every_key_it_holds() {
+        let resolver = FakeStanding(BTreeMap::from([
+            (
+                "agent:uhCAkBuildLaptop".to_string(),
+                counted("human:builder"),
+            ),
+            (
+                "agent:uhCAkBuildPhone".to_string(),
+                counted("human:builder"),
+            ),
+            (
+                "agent:uhCAkBuildAgent".to_string(),
+                counted("human:builder"),
+            ),
+            ("agent:uhCAkPeer".to_string(), counted("human:peer")),
+        ]));
+        let records: Vec<(&str, Signer)> = vec![
+            ("phone", agent("uhCAkBuildPhone")),
+            ("agent", agent("uhCAkBuildAgent")),
+            ("peer", agent("uhCAkPeer")),
+        ];
+        let found = count(
+            &records,
+            RELEASE_PROMOTION_SPACE,
+            RELEASE,
+            &agent("uhCAkBuildLaptop"),
+            &resolver,
+        )
+        .expect("the builder resolves");
+        assert_eq!(found.builder_excluded, vec!["phone", "agent"]);
+        assert_eq!(
+            found.principals,
+            std::collections::BTreeSet::from([principal("human:peer")])
+        );
+    }
+
+    #[test]
+    fn a_signer_acting_for_the_builder_and_whoever_the_builder_represents_are_excluded() {
+        let resolver = FakeStanding(BTreeMap::from([
+            (
+                format!("agent:{BUILDER_KEY}"),
+                Resolution::Counted {
+                    principal: principal("human:builder"),
+                    represents: vec![principal("collective:builders-coop")],
+                },
+            ),
+            (
+                // A runner the builder sponsors, acting under the builder's grant.
+                "agent:uhCAkRunner".to_string(),
+                Resolution::Counted {
+                    principal: principal("runner:ci"),
+                    represents: vec![principal("human:builder")],
+                },
+            ),
+            (
+                "agent:uhCAkCoop".to_string(),
+                counted("collective:builders-coop"),
+            ),
+            ("agent:uhCAkPeer".to_string(), counted("human:peer")),
+        ]));
+        let ev = tally(
+            passes(&["uhCAkRunner", "uhCAkCoop", "uhCAkPeer"]),
+            1,
+            RELEASE,
+            &agent(BUILDER_KEY),
+            &resolver,
+            None,
+        );
+        assert_eq!(ev.qualifying, 1, "only the independent peer counts");
+        assert_eq!(ev.builder_excluded, 2);
+    }
+
+    #[test]
+    fn an_unresolved_builder_refuses_the_promotion_whatever_the_threshold() {
+        let resolver = FakeStanding(BTreeMap::from([(
+            "agent:uhCAkPeer".to_string(),
+            counted("human:peer"),
+        )]));
+        let records: Vec<(u8, Signer)> = vec![(1, agent("uhCAkPeer"))];
+        assert_eq!(
+            count(
+                &records,
+                RELEASE_PROMOTION_SPACE,
+                RELEASE,
+                &agent(BUILDER_KEY),
+                &resolver,
+            ),
+            Err(CountRefusal::BuilderUnresolved(Uncounted::NoAgentBinding))
+        );
+        for threshold in [0, 1] {
+            let ev = tally(
+                passes(&["uhCAkPeer"]),
+                threshold,
+                RELEASE,
+                &agent(BUILDER_KEY),
+                &resolver,
+                None,
+            );
+            assert_eq!(ev.qualifying, 0);
+            assert_eq!(
+                ev.refused.as_deref(),
+                Some("builder-unresolved:no-agent-binding")
+            );
+            assert!(!ev.threshold_met(), "threshold {threshold}");
+        }
+    }
+
+    #[test]
+    fn an_unresolved_attester_counts_zero_under_its_own_reason() {
+        let resolver = standing(&[
+            ("uhCAkPeer", counted("human:peer")),
+            ("uhCAkRevoked", Resolution::Uncounted(Uncounted::Contested)),
+            (
+                "uhCAkJenkins",
+                Resolution::Uncounted(Uncounted::SponsoredRunner),
+            ),
+        ]);
+        let ev = tally(
+            passes(&["uhCAkPeer", "uhCAkRevoked", "uhCAkJenkins", "uhCAkStranger"]),
+            2,
+            RELEASE,
+            &agent(BUILDER_KEY),
+            &resolver,
+            None,
+        );
+        assert_eq!(ev.qualifying, 1);
+        assert_eq!(ev.uncounted["contested"], 1);
+        assert_eq!(ev.uncounted["sponsored-runner"], 1);
+        assert_eq!(ev.uncounted["no-agent-binding"], 1);
+        assert!(ev.refused.is_none());
+        assert!(
+            !ev.is_degraded(),
+            "a standing deficit is not a substrate gap"
+        );
+        assert!(!ev.threshold_met());
+    }
+
+    #[test]
+    fn todays_resolver_never_compares_keys_across_namespaces() {
+        let same = "z6MkSameBytes";
+        let records: Vec<(u8, Signer)> = vec![
+            (1, Signer::BritKey(same.into())),
+            (2, Signer::Device(same.into())),
+            (3, Signer::HolochainAgent(same.into())),
+        ];
+        let found = count(
+            &records,
+            RELEASE_PROMOTION_SPACE,
+            RELEASE,
+            &Signer::Device(same.into()),
+            &EachSignerIsItsOwnPrincipal,
+        )
+        .expect("a non-empty key resolves");
+        assert_eq!(found.builder_excluded, vec![2]);
+        assert_eq!(found.principals.len(), 2);
+    }
+
+    #[test]
+    fn todays_resolver_refuses_an_empty_builder_key() {
+        let ev = tally(
+            passes(&["uhCAkPeer"]),
+            1,
+            RELEASE,
+            &agent(" "),
+            &EachSignerIsItsOwnPrincipal,
+            None,
+        );
+        assert_eq!(
+            ev.refused.as_deref(),
+            Some("builder-unresolved:unbound-signer")
+        );
+        assert!(!ev.threshold_met());
+    }
+
+    #[test]
+    fn the_shadow_reports_the_s2_count_and_decides_nothing() {
+        let ev = tally(
+            passes(&["uhCAkPeerA", "uhCAkPeerB"]),
+            2,
+            RELEASE,
+            &agent(BUILDER_KEY),
+            &EachSignerIsItsOwnPrincipal,
+            Some(&NoStandingRead),
+        );
+        assert_eq!(ev.resolver, "each-signer-is-its-own-principal");
+        assert_eq!(ev.qualifying, 2);
+        assert!(ev.threshold_met(), "today's count still decides");
+        let shadow = ev.standing_shadow.expect("shadow read");
+        assert_eq!(shadow.resolver, "s2-no-standing-read");
+        assert_eq!(shadow.qualifying, 0);
+        assert_eq!(
+            shadow.refused.as_deref(),
+            Some("builder-unresolved:no-agent-binding")
+        );
+    }
+
+    #[test]
+    fn the_discipline_names_its_builder_as_a_holochain_signer() {
+        assert_eq!(discipline(2, BUILDER_KEY).builder(), agent(BUILDER_KEY));
+    }
+
+    #[test]
+    fn evidence_without_the_new_fields_still_deserialises() {
+        let ev: QualifyingEvidence = serde_json::from_str(
+            r#"{"qualifying":2,"total":2,"byArchetype":{},"builderExcluded":0,"failed":0,
+                "provenanceMismatched":0,"unresolved":0,"threshold":2}"#,
+        )
+        .expect("older evidence");
+        assert!(ev.threshold_met());
+        assert!(ev.standing_shadow.is_none());
     }
 }

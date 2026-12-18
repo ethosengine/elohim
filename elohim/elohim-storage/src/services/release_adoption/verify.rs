@@ -1430,6 +1430,16 @@ pub fn verify_threshold(
             ),
         ));
     }
+    if let Some(refused) = evidence.refused.as_deref() {
+        return Err(refuse(
+            RefusalReason::ThresholdUnmet,
+            format!(
+                "the attestation count was refused ({refused}): no record can be shown not to \
+                 be the builder's, so nothing counts toward the {} required",
+                evidence.threshold
+            ),
+        ));
+    }
     if !evidence.threshold_met() {
         return Err(refuse(
             RefusalReason::ThresholdUnmet,
@@ -3562,6 +3572,19 @@ mod tests {
             ..Default::default()
         };
         verify_threshold(&manifest, Some(&met)).expect("met is met");
+
+        // An unresolved builder refuses the whole count (F6-k1, S9): never a
+        // pass, even where the counted number would meet the threshold.
+        let refused = QualifyingEvidence {
+            qualifying: 2,
+            threshold: 2,
+            total: 2,
+            refused: Some("builder-unresolved:no-agent-binding".to_string()),
+            ..Default::default()
+        };
+        let refusal =
+            verify_threshold(&manifest, Some(&refused)).expect_err("a refused count never passes");
+        assert_eq!(refusal.reason_code(), RefusalReason::ThresholdUnmet);
     }
 
     #[test]
