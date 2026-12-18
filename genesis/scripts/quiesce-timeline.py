@@ -33,6 +33,11 @@ has had:
     too strict" invites shaving 8% off the threshold, which changes nothing:
     the next reachable value down is 300s, a full poll cheaper, and it would
     admit the 5-interval runs the 300s sweep cadence is meant to exclude.
+  * first-converged — first_converged_s: the first poll at which every leg held
+    (verdict PASS), measured from the gate's `starting` line. time_to_verdict_s and
+    best_window_s are FLOORED by the sustain window (the gate cannot say
+    A-QUIESCED sooner), so they measure the gate, not the fleet; this one can
+    show a faster fleet. Poll-quantised; 0 = already converged at gate entry.
   * reset ledger — how many times the sustain window opened and reset, and WHICH
     leg reset it. This is the gate's composition residual: a run blocked by
     A-content-503 is a doorway availability story; one blocked by A-not-quiesced
@@ -71,6 +76,8 @@ LINE = re.compile(
 SUSTAINED = re.compile(r"sustained (?P<s>\d+)s")
 ELAPSED = re.compile(r"elapsed (?P<s>\d+)s")
 REASONS = re.compile(r"—\s*(?:resetting sustain window\s*)?\((?P<r>[^)]*)\)")
+# The gate's one-time `starting — deadline=…` line; carries the gate's start time.
+STARTING = re.compile(r"fleet-quiesce\[(?P<ts>[0-9T:\-]+Z)\]:\s+starting\b")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 # Jenkins' own last word. Line-anchored — see result_from_console().
 FINISHED = re.compile(r"^Finished:\s*(?P<r>[A-Z_]+)\s*$", re.M)
@@ -149,6 +156,13 @@ def parse_quiesce(
     ran for many minutes, and the fleet kept moving. Weigh `observed_at` against
     now before treating a recorded PASS as current state. Evidence about a
     moment, never a live status.
+
+    `time_to_verdict_s` is gate wall time to verdict, first poll to last, floored
+    by the sustain window; so is `best_window_s`. `first_converged_s` (with _at,
+    _poll, _ref) is the additive reading of the first PASS poll: seconds from the
+    start of the gate run containing it (`_ref` "gate_start"), or from the first
+    poll when that `starting` line fell outside the tail ("first_poll"). All four
+    are None, never 0, when no poll passed or a stamp does not parse.
     """
     polls = []
     for line in text.splitlines():
@@ -179,6 +193,30 @@ def parse_quiesce(
                     key = re.sub(r"\(.*", "", leg)
                     legs[key] = legs.get(key, 0) + 1
 
+    starts = []
+    for line in text.splitlines():
+        sm = STARTING.search(ANSI.sub("", line))
+        if sm:
+            starts.append(sm.group("ts"))
+    first_idx = next((i for i, (_t, v, _b) in enumerate(polls) if v == "PASS"), None)
+    first_converged = {"first_converged_s": None, "first_converged_at": None,
+                       "first_converged_poll": None, "first_converged_ref": None}
+    if first_idx is not None:
+        first_ts = polls[first_idx][0]
+        # Same fixed ISO format, so string comparison orders correctly. Use the
+        # start of the run that contains the first PASS.
+        prior = [t for t in starts if t <= first_ts]
+        ref_ts, ref = (prior[-1], "gate_start") if prior else (polls[0][0], "first_poll")
+        try:
+            first_converged = {
+                "first_converged_s": max(0, int((parse_ts(first_ts) - parse_ts(ref_ts)).total_seconds())),
+                "first_converged_at": first_ts,
+                "first_converged_poll": first_idx + 1,
+                "first_converged_ref": ref,
+            }
+        except Exception:
+            pass  # unparseable stamp: all four stay None, never a confident 0
+
     try:
         span = int((parse_ts(polls[-1][0]) - parse_ts(polls[0][0])).total_seconds())
     except Exception:
@@ -196,6 +234,7 @@ def parse_quiesce(
         "time_to_verdict_s": span,
         "best_window_s": best,
         "resets": resets,
+        **first_converged,
         "blocking_legs": dict(sorted(legs.items(), key=lambda kv: -kv[1])),
         "verdict_trustworthy": not interrupted,
     }
@@ -229,7 +268,7 @@ def render(rs: list[dict]):
     whichever writer ran last decides whether the reader crashes.
     """
     hdr = (f"{'build':>7}{'outcome':>14}{'polls':>7}{'to-verdict':>12}"
-           f"{'best-window':>13}{'resets':>8}  blocking legs (count)")
+           f"{'first-ok':>10}{'best-window':>13}{'resets':>8}  blocking legs (count)")
     print(hdr)
     print("-" * (len(hdr) + 18))
     for r in rs:
@@ -237,12 +276,14 @@ def render(rs: list[dict]):
         legs = ", ".join(f"{k}×{n}" for k, n in list(r["blocking_legs"].items())[:3]) or "—"
         span = r.get("time_to_verdict_s")
         span_s = f"{span:>11}s" if span is not None else f"{'—':>12}"
+        fc = r.get("first_converged_s")
+        fc_s = f"{fc:>9}s" if fc is not None else f"{'—':>10}"
         record_id = r.get("build") or r.get("source")
         label_suffix = ""
         if r.get("labels"):
             label_suffix = " " + " ".join(f"{k}={v}" for k, v in r["labels"].items())
         print(f"{record_id:>7}{v:>14}{r['polls']:>7}"
-              f"{span_s}{r['best_window_s']:>12}s{r['resets']:>8}  {legs}{label_suffix}")
+              f"{span_s}{fc_s}{r['best_window_s']:>12}s{r['resets']:>8}  {legs}{label_suffix}")
 
     measured = [r for r in rs if r.get("outcome") == "measured"]
     missed = [r for r in rs if r.get("outcome") == "no_measure"]
@@ -251,6 +292,11 @@ def render(rs: list[dict]):
     times = [r["time_to_verdict_s"] for r in measured if r.get("time_to_verdict_s") is not None]
     print(f"\nmeasured {len(measured)}/{len(rs)} runs"
           + (f" — time-to-quiesce: min {min(times)}s / max {max(times)}s" if times else ""))
+
+    fcs = [r["first_converged_s"] for r in measured if r.get("first_converged_s") is not None]
+    if fcs:
+        print(f"  first-converged: min {min(fcs)}s / max {max(fcs)}s "
+              "(poll-quantised; 0 = already converged at gate entry)")
 
     # Interrupted runs are excluded from EVERY statistic above and below. A build
     # killed mid-gate by abort-previous has a real elapsed and real poll count,
