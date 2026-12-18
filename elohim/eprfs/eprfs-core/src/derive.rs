@@ -209,8 +209,18 @@ pub fn project_view(
 }
 
 /// What a derivation key's input is. `Raw` is a CID that is not a tree root (a wasm module).
+///
+/// D7: a key beside `form` and `cid` is refused, `ext` included. The record's namespaces for
+/// additions are the body's own `ext` and the key's; this nested shape has none, so an older reader
+/// never drops a field a newer writer put here (station C adversarial review 2026-12-17, F1).
+/// serde supports `deny_unknown_fields` on an adjacently tagged enum.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", tag = "form", content = "cid")]
+#[serde(
+    rename_all = "kebab-case",
+    tag = "form",
+    content = "cid",
+    deny_unknown_fields
+)]
 pub enum KeyInput {
     Projected(ProjectedRoot),
     Raw(BlobCid),
@@ -258,7 +268,10 @@ impl<'de> Deserialize<'de> for DerivationKey {
 
 /// What the WRITER observed (C3). Agreement is not a recorded basis: the reader computes it from
 /// distinct authenticated records with equal outputs and judges independence from its own roster.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Serialized internally tagged (`{"basis": "computed"}`); decoded by the hand-written
+/// [`Deserialize`] below, which refuses a field a known basis does not declare.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(
     rename_all = "kebab-case",
     rename_all_fields = "camelCase",
@@ -276,9 +289,118 @@ pub enum DerivationBasis {
         against: String,
         matched: bool,
     },
-    /// A newer basis; a trust policy never accepts it (C11).
-    #[serde(other)]
+    /// A newer basis; a trust policy never accepts it (C11). Decoded from any `basis` value this
+    /// reader does not know, whatever fields come with it.
     Unknown,
+}
+
+const COMPUTED_FIELDS: &[&str] = &["basis"];
+const UNDER_GRANT_FIELDS: &[&str] = &["basis", "grant"];
+const RECOMPUTED_FIELDS: &[&str] = &["basis", "checked", "against", "matched"];
+
+/// D7 for the basis: a known basis with a field it does not declare is refused, `ext` included.
+///
+/// Hand-written because the derived decoder cannot refuse it. serde decodes an internally tagged
+/// unit variant (`Computed`) with `InternallyTaggedUnitVisitor`, which skips every field beside the
+/// tag even under `deny_unknown_fields`, so `{"basis": "computed", "scope": "household-only"}` read
+/// as plain `Computed` and an older reader dropped the narrowing field (station C adversarial
+/// review 2026-12-17, F1). A `basis` this reader does not know still decodes as
+/// [`DerivationBasis::Unknown`] with its fields skipped, as `#[serde(other)]` did; a known field
+/// name carrying the wrong type is refused there too, which is no less closed than `Unknown`.
+impl<'de> Deserialize<'de> for DerivationBasis {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        deserializer.deserialize_map(DerivationBasisVisitor)
+    }
+}
+
+struct DerivationBasisVisitor;
+
+/// Read the value for `name` into `slot`; a second occurrence of `name` is refused.
+fn fill_once<'de, T: Deserialize<'de>, A: serde::de::MapAccess<'de>>(
+    map: &mut A,
+    slot: &mut Option<T>,
+    name: &'static str,
+) -> std::result::Result<(), A::Error> {
+    if slot.is_some() {
+        return Err(<A::Error as serde::de::Error>::duplicate_field(name));
+    }
+    *slot = Some(map.next_value()?);
+    Ok(())
+}
+
+impl<'de> serde::de::Visitor<'de> for DerivationBasisVisitor {
+    type Value = DerivationBasis;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a derivation basis: a map tagged by `basis`")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(
+        self,
+        mut map: A,
+    ) -> std::result::Result<DerivationBasis, A::Error> {
+        let missing = |name: &'static str| <A::Error as serde::de::Error>::missing_field(name);
+        let unknown = |name: &str, declared: &'static [&'static str]| {
+            <A::Error as serde::de::Error>::unknown_field(name, declared)
+        };
+        let mut basis: Option<String> = None;
+        let mut grant: Option<String> = None;
+        let mut checked: Option<BlobCid> = None;
+        let mut against: Option<String> = None;
+        let mut matched: Option<bool> = None;
+        let mut other: Option<String> = None;
+        while let Some(name) = map.next_key::<String>()? {
+            match name.as_str() {
+                "basis" => fill_once(&mut map, &mut basis, "basis")?,
+                "grant" => fill_once(&mut map, &mut grant, "grant")?,
+                "checked" => fill_once(&mut map, &mut checked, "checked")?,
+                "against" => fill_once(&mut map, &mut against, "against")?,
+                "matched" => fill_once(&mut map, &mut matched, "matched")?,
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                    if other.is_none() {
+                        other = Some(name);
+                    }
+                }
+            }
+        }
+        let basis = basis.ok_or_else(|| missing("basis"))?;
+        let present = [
+            ("grant", grant.is_some()),
+            ("checked", checked.is_some()),
+            ("against", against.is_some()),
+            ("matched", matched.is_some()),
+        ];
+        // The first field the named basis does not declare, if any.
+        let stray = |declared: &[&str]| -> Option<String> {
+            present
+                .iter()
+                .find(|(name, is)| *is && !declared.contains(name))
+                .map(|(name, _)| (*name).to_owned())
+                .or_else(|| other.clone())
+        };
+        match basis.as_str() {
+            "computed" => match stray(COMPUTED_FIELDS) {
+                Some(name) => Err(unknown(&name, COMPUTED_FIELDS)),
+                None => Ok(DerivationBasis::Computed),
+            },
+            "under-grant" => match stray(UNDER_GRANT_FIELDS) {
+                Some(name) => Err(unknown(&name, UNDER_GRANT_FIELDS)),
+                None => Ok(DerivationBasis::UnderGrant {
+                    grant: grant.ok_or_else(|| missing("grant"))?,
+                }),
+            },
+            "recomputed" => match stray(RECOMPUTED_FIELDS) {
+                Some(name) => Err(unknown(&name, RECOMPUTED_FIELDS)),
+                None => Ok(DerivationBasis::Recomputed {
+                    checked: checked.ok_or_else(|| missing("checked"))?,
+                    against: against.ok_or_else(|| missing("against"))?,
+                    matched: matched.ok_or_else(|| missing("matched"))?,
+                }),
+            },
+            _ => Ok(DerivationBasis::Unknown),
+        }
+    }
 }
 
 /// Authenticates `computed_by` (C3, C16): a signature by that agent over the record's canonical
@@ -1052,6 +1174,150 @@ mod tests {
         );
         value["restriction"] = serde_json::json!("household-only");
         assert!(serde_json::from_value::<DerivationKey>(value).is_err());
+    }
+
+    fn projected_record(basis: DerivationBasis) -> DerivationRecord {
+        let mut projected = record(basis);
+        projected.key.input = KeyInput::Projected(ProjectedRoot(BlobCid::compute(b"root")));
+        projected
+    }
+
+    #[test]
+    fn every_known_basis_round_trips_in_json_dag_cbor_and_the_signed_body() {
+        for basis in [
+            DerivationBasis::Computed,
+            DerivationBasis::UnderGrant { grant: "g1".into() },
+            DerivationBasis::Recomputed {
+                checked: BlobCid::compute_raw(b"other"),
+                against: "uhCAkother".into(),
+                matched: false,
+            },
+            DerivationBasis::Unknown,
+        ] {
+            let json = serde_json::to_value(&basis).unwrap();
+            assert_eq!(
+                serde_json::from_value::<DerivationBasis>(json).unwrap(),
+                basis
+            );
+            let cbor = serde_ipld_dagcbor::to_vec(&basis).unwrap();
+            assert_eq!(
+                serde_ipld_dagcbor::from_slice::<DerivationBasis>(&cbor).unwrap(),
+                basis
+            );
+            for expected in [record(basis.clone()), projected_record(basis.clone())] {
+                let body = expected.canonical_body().unwrap();
+                let retained =
+                    DerivationRecord::decode_known_epoch(&body, expected.witness.clone()).unwrap();
+                assert_eq!(retained.record(), &expected);
+            }
+        }
+    }
+
+    /// Station C adversarial review 2026-12-17, F1: serde's derived decoder read
+    /// `{"basis": "computed", "scope": …}` as plain `Computed`.
+    #[test]
+    fn a_known_basis_refuses_a_field_it_does_not_declare() {
+        let checked = serde_json::to_value(BlobCid::compute_raw(b"other")).unwrap();
+        let refused = [
+            serde_json::json!({"basis": "computed", "scope": "household-only"}),
+            serde_json::json!({"basis": "computed", "ext": {"newWriter": true}}),
+            serde_json::json!({"basis": "computed", "grant": "g1"}),
+            serde_json::json!({"basis": "under-grant", "grant": "g1", "scope": "household-only"}),
+            serde_json::json!({"basis": "under-grant", "grant": "g1", "matched": true}),
+            serde_json::json!({
+                "basis": "recomputed", "checked": checked, "against": "uhCAkother",
+                "matched": true, "scope": "household-only"
+            }),
+            serde_json::json!({"basis": "under-grant"}),
+            serde_json::json!({"basis": "recomputed", "checked": checked, "against": "a"}),
+            serde_json::json!({"scope": "household-only"}),
+        ];
+        for value in refused {
+            assert!(
+                serde_json::from_value::<DerivationBasis>(value.clone()).is_err(),
+                "json {value}"
+            );
+            let cbor = serde_ipld_dagcbor::to_vec(&value).unwrap();
+            assert!(
+                serde_ipld_dagcbor::from_slice::<DerivationBasis>(&cbor).is_err(),
+                "dag-cbor {value}"
+            );
+        }
+        let scoped = serde_json::json!({"basis": "computed", "scope": "household-only"});
+        let error = serde_json::from_value::<DerivationBasis>(scoped)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("unknown field `scope`"), "{error}");
+    }
+
+    #[test]
+    fn key_input_refuses_any_key_beside_form_and_cid() {
+        for input in [
+            KeyInput::Raw(BlobCid::compute_raw(b"wasm")),
+            KeyInput::Projected(ProjectedRoot(BlobCid::compute(b"root"))),
+        ] {
+            let value = serde_json::to_value(&input).unwrap();
+            assert_eq!(
+                serde_json::from_value::<KeyInput>(value.clone()).unwrap(),
+                input
+            );
+            for extra in ["scope", "ext"] {
+                let mut widened = value.clone();
+                widened[extra] = serde_json::json!("household-only");
+                assert!(
+                    serde_json::from_value::<KeyInput>(widened.clone()).is_err(),
+                    "json {extra}"
+                );
+                let cbor = serde_ipld_dagcbor::to_vec(&widened).unwrap();
+                assert!(
+                    serde_ipld_dagcbor::from_slice::<KeyInput>(&cbor).is_err(),
+                    "dag-cbor {extra}"
+                );
+            }
+        }
+    }
+
+    /// D7's second case on the signed body, one level down: an unknown field inside `basis` or
+    /// `key.input` refuses the record as one at the top level does. The key's own `ext`
+    /// namespace (the one nested namespace the record declares) still passes, bytes retained.
+    #[test]
+    fn known_epoch_decoder_refuses_a_nested_unknown_field_and_keeps_the_key_ext() {
+        for expected in [
+            record(DerivationBasis::Computed),
+            projected_record(DerivationBasis::Computed),
+        ] {
+            let mut base = serde_json::to_value(&expected).unwrap();
+            base.as_object_mut().unwrap().remove("witness");
+            let widened = |path: [&str; 2], field: &str| {
+                let mut value = base.clone();
+                value[path[0]][path[1]][field] = serde_json::json!("household-only");
+                value
+            };
+            let mut basis_scope = base.clone();
+            basis_scope["basis"]["scope"] = serde_json::json!("household-only");
+            let mut basis_ext = base.clone();
+            basis_ext["basis"]["ext"] = serde_json::json!({"newWriter": true});
+            for (name, value) in [
+                ("basis.scope", basis_scope),
+                ("basis.ext", basis_ext),
+                ("key.input.scope", widened(["key", "input"], "scope")),
+                ("key.input.ext", widened(["key", "input"], "ext")),
+            ] {
+                let body = serde_ipld_dagcbor::to_vec(&value).unwrap();
+                assert!(
+                    DerivationRecord::decode_known_epoch(&body, expected.witness.clone()).is_err(),
+                    "{name}"
+                );
+            }
+
+            let mut key_ext = base.clone();
+            key_ext["key"]["ext"] = serde_json::json!({"newWriter": {"opaque": [0, 255]}});
+            let body = serde_ipld_dagcbor::to_vec(&key_ext).unwrap();
+            let retained =
+                DerivationRecord::decode_known_epoch(&body, expected.witness.clone()).unwrap();
+            assert_eq!(retained.record(), &expected);
+            assert_eq!(retained.body(), body);
+        }
     }
 
     #[test]
