@@ -722,7 +722,7 @@ dependencies = [
 
 [[package]]
 name = "eprfs-core"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "async-trait",
  "bytes",
@@ -745,7 +745,7 @@ dependencies = [
 
 [[package]]
 name = "eprfs-meta"
-version = "0.3.10"
+version = "0.3.11"
 dependencies = [
  "eprfs-core",
  "serde",
