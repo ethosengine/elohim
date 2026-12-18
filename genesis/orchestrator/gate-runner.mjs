@@ -47,6 +47,7 @@ import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from
 import { prepareTask, readTaskStatus, sourceViewMode, taskAnswer, taskEnabled } from './gate-task.mjs';
 import { SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
 import { ENVELOPE_LISTS, ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, TREE_ENV_MARKER, gateEnvelope } from './suite-env.mjs';
+import { STYLE_ONCE_ENV, readStyleResult, styleComparisonKey, writeStyleResult } from './gate-rust-style-once.mjs';
 
 // GATE_ROOT lets a fixture repository drive the CLI (the a2o pin-attestation story).
 const ROOT = process.env.GATE_ROOT
@@ -782,7 +783,11 @@ export const GATE_SLOT_BUSY_EXIT = 73;
  * returns the classifyFailure signals on fd 3. `tap: false` (or GATE_TAP=off) runs the
  * command directly, as an injected spawn in a fixture does.
  */
-function gateSpawn(project, command, argv, options, { spawn, env, tap }) {
+function gateSpawn(project, command, argv, options, { spawn, env, tap, capture = false }) {
+  // `capture` holds the command's stdout and stderr (still through the tap) for the caller to print
+  // and keep: the shared Rust style comparison (gate-rust-style-once.mjs) is shown again to later gates.
+  const outputs = capture ? ['pipe', 'pipe'] : ['inherit', 'inherit'];
+  if (capture) options = { ...options, stdio: ['inherit', ...outputs], maxBuffer: 64 * 1024 * 1024 };
   // A cargo-slot holder is owned by the tap even when live failure tapping is disabled. Bypassing
   // it would run the recipe without the lock. Injected-spawn fixtures (`tap: false`) remain direct.
   if (!tap || (env.GATE_TAP === 'off' && !options.env?.GATE_SLOT_LOCK_PATH)) {
@@ -790,7 +795,7 @@ function gateSpawn(project, command, argv, options, { spawn, env, tap }) {
   }
   const live = env.GATE_LIVE_RUN ? ['--run', env.GATE_LIVE_RUN] : [];
   const result = spawn(process.execPath, [TAP, '--project', project.name, '--dir', project.dir, ...live, '--', command, ...argv],
-    { ...options, stdio: ['inherit', 'inherit', 'inherit', 'pipe'] });
+    { ...options, stdio: ['inherit', ...outputs, 'pipe'] });
   let tapped = null;
   try { tapped = JSON.parse(String(result.output?.[3] || '').trim().split('\n').pop()); } catch { /* no summary */ }
   return { result, tapped };
@@ -2027,10 +2032,55 @@ export function runProject(project, printOnly, namesOnly, {
     if (env.GATE_COMMIT) styleArgs.push('--head', env.GATE_COMMIT);
     const styleEnv = gateChildEnv(project, env, root);
     const styleObserved = eprObservation({ env: styleEnv });
-    const { result: styleRun, tapped: styleTapped } = gateSpawn(project, 'bash', styleArgs, {
-      cwd: root, stdio: 'inherit', env: { ...styleEnv, [DEVICE_EPR_READS_ENV]: styleObserved.path },
-    }, { spawn, env, tap });
-    const styleRed = eprObservationRed(project, styleObserved.collect(), { material: null, root, commit: env.GATE_COMMIT || 'HEAD', spawn, env });
+    // CD-rust-style-once: within one run (STYLE_ONCE_ENV, one directory per push or `just gate`) the
+    // comparison for one baseline, tree, scope and checker is computed once and read by later gates.
+    // A result that is missing or does not match its key is computed here, never passed.
+    const onceDir = env[STYLE_ONCE_ENV] || null;
+    const once = onceDir
+      ? styleComparisonKey({ root, env, childEnv: styleEnv, scope: project.dir, args: styleArgs.slice(1), spawn })
+      : null;
+    const onceName = once?.key
+      ? `${once.id.slice(0, 12)} (baseline ${once.key.base.slice(0, 12)}, tree ${once.key.tree.slice(0, 12)}, scope ${once.key.scope})`
+      : '';
+    const shared = once?.key ? readStyleResult(onceDir, once) : null;
+    let styleRun, styleTapped = null, observed;
+    if (shared) {
+      write(`[gate] ${project.name} rust-style: read comparison ${onceName} computed by ${shared.computedBy} in this run; not rescanned\n`);
+      write(shared.stdout);
+      warn(shared.stderr);
+      // The reads were the comparison's; which of them count is this gate's own store and declaration.
+      styleObserved.collect(); // removes its unused record; its `own` was resolved from this gate's env
+      observed = { reads: shared.observation.reads, own: styleObserved.own ?? null };
+      styleRun = { status: shared.status };
+    } else {
+      const capture = Boolean(once?.key);
+      ({ result: styleRun, tapped: styleTapped } = gateSpawn(project, 'bash', styleArgs, {
+        cwd: root, stdio: 'inherit', env: { ...styleEnv, [DEVICE_EPR_READS_ENV]: styleObserved.path },
+      }, { spawn, env, tap, capture }));
+      if (capture) {
+        write(String(styleRun.stdout ?? ''));
+        warn(String(styleRun.stderr ?? ''));
+      }
+      observed = styleObserved.collect();
+      if (once && !styleTapped?.stopped) {
+        let why = once.why;
+        if (capture) {
+          // The key is read again after the scan, so a baseline or tree that moved during it is not
+          // written under the name it had before.
+          const after = styleComparisonKey({ root, env, childEnv: styleEnv, scope: project.dir, args: styleArgs.slice(1), spawn });
+          if (after.id !== once.id) why = after.key ? 'its baseline or tree moved during the scan' : after.why;
+          else if (styleRun.signal || !writeStyleResult(onceDir, once, {
+            status: styleRun.status, observation: observed, stdout: String(styleRun.stdout ?? ''),
+            stderr: String(styleRun.stderr ?? ''), computedBy: project.name,
+          })) why = 'only a measured green or red with a readable observation is shared';
+          else why = null;
+        }
+        write(why
+          ? `[gate] ${project.name} rust-style: comparison not shared (${why})\n`
+          : `[gate] ${project.name} rust-style: computed comparison ${onceName}; later cargo gates of this run with this scope read it\n`);
+      }
+    }
+    const styleRed = eprObservationRed(project, observed, { material: null, root, commit: env.GATE_COMMIT || 'HEAD', spawn, env });
     if (styleRed) write(`[gate] ${project.name} rust-style RED: ${styleRed}\n`);
     const style = styleRed ? { ...styleRun, status: styleRun.status || 1 } : styleRun;
     if (styleTapped?.stopped) return stoppedGate(styleTapped.stopped, 'rust-style');
@@ -3165,6 +3215,16 @@ if (isMain) {
       process.once('uncaughtException', error => { console.error(error); closeRun(ownRun, 'failed'); process.exit(1); });
       process.stdout.write(`[gate] live failures: node genesis/orchestrator/gate-live.mjs follow --run ${ownRun}\n`);
     } catch { ownRun = null; }
+  }
+  // CD-rust-style-once: the gates of this run share their scoped Rust style comparisons through one
+  // directory (gate-rust-style-once.mjs). A pre-push hands its own to every runner it starts; otherwise
+  // this process makes one, removed when it exits. Without one, every gate computes, as before.
+  if (!process.env[STYLE_ONCE_ENV]) {
+    try {
+      const styleDir = mkdtempSync(join(realpathSync(tmpdir()), 'gate-style-once-'));
+      process.env[STYLE_ONCE_ENV] = styleDir;
+      process.once('exit', () => { try { rmSync(styleDir, { recursive: true, force: true }); } catch { /* scratch */ } });
+    } catch { /* no sharing */ }
   }
   const policy = onRedPolicy({ root: ROOT });
   let failed = 0;

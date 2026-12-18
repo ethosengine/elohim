@@ -2174,6 +2174,18 @@ GATE_COMMIT="${DEV_LOCAL_SHA:-$LAST_LOCAL_SHA}"
 export GATE_COMMIT
 # R-I: every gate may stand on this workspace's own green evidence for the same closure.
 export GATE_EVIDENCE="${GATE_EVIDENCE:-reuse}"
+# CD-rust-style-once: one directory for this push, in which each cargo gate's scoped Rust style
+# comparison is kept under its baseline, tree, scope and checker (genesis/orchestrator/gate-rust-style-once.mjs),
+# so the gate runners this hook starts read one comparison instead of rescanning. No scratch: every
+# gate computes, as before.
+GATE_RUST_STYLE_ONCE_DIR=$(mktemp -d 2>/dev/null || true)
+if [ -n "$GATE_RUST_STYLE_ONCE_DIR" ]; then
+  export GATE_RUST_STYLE_ONCE_DIR
+  gate_remove_style_once() { rm -rf -- "$GATE_RUST_STYLE_ONCE_DIR"; }
+  HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_style_once"
+else
+  unset GATE_RUST_STYLE_ONCE_DIR
+fi
 GATE_PUSH_TARGETS="${PUSH_TARGETS# }"
 GATE_PUSH_BRANCHES=""
 for GATE_PUSH_TARGET in $GATE_PUSH_TARGETS; do
