@@ -820,6 +820,12 @@ async function authorVersionFromManifest(
     }
   }
 
+  // Bind the packager's local default to the agent signing this version.
+  // Never overwrite an explicit claim from a different builder.
+  const localBuilder = `${process.env['USER'] ?? 'unknown'}@${process.env['HOSTNAME'] ?? 'unknown'}`;
+  if (manifest.provenance?.builderAgent === localBuilder) {
+    manifest.provenance.builderAgent = conn.agent;
+  }
   const releaseMetadata = {
     kind: 'release-manifest',
     publishedAt: new Date().toISOString(),

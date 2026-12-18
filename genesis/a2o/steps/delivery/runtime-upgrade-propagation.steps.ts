@@ -857,8 +857,8 @@ async function currentHeadCidFor(
   return cid;
 }
 
-async function putBlobRaw(baseUrl: string, cid: string, bytes: Buffer): Promise<number> {
-  const { statusCode } = await request(`${baseUrl}/blob/${cid}`, {
+async function putBlobRaw(baseUrl: string, bytes: Buffer): Promise<number> {
+  const { statusCode } = await request(`${baseUrl}/blob/${mintByteCid(bytes)}`, {
     method: 'PUT',
     headers: {
       'content-type': 'application/octet-stream',
@@ -1472,9 +1472,8 @@ async function runOneTeardown(
   );
 
   const baselineBytes = readFileSync(BASELINE_HAPP);
-  const baselineSha256 = createHash('sha256').update(baselineBytes).digest('hex');
   for (const peer of group.peers.filter(name => name !== repPeer)) {
-    const putStatus = await putBlobRaw(resolveUrl(peer), baselineSha256, baselineBytes);
+    const putStatus = await putBlobRaw(resolveUrl(peer), baselineBytes);
     assert.ok(
       putStatus === 200 || putStatus === 201,
       `PUT teardown-target blob to ${peer} returned ${putStatus}`
@@ -1677,7 +1676,7 @@ async function ensureStaged(world: E2EWorld): Promise<void> {
   assert.ok(existsSync(MANIFEST_PATH), `manifest was not written to ${MANIFEST_PATH}`);
 
   for (const peer of PEER_NAMES.filter(name => name !== 'matthew')) {
-    const putStatus = await putBlobRaw(peerUrl(world, peer), c.candidateSha256, c.candidateBytes);
+    const putStatus = await putBlobRaw(peerUrl(world, peer), c.candidateBytes);
     assert.ok(putStatus === 200 || putStatus === 201, `PUT blob to ${peer} returned ${putStatus}`);
   }
 
@@ -2085,9 +2084,8 @@ async function ensureReverted(world: E2EWorld): Promise<void> {
     );
 
     const baselineBytes = readFileSync(BASELINE_HAPP);
-    const baselineSha256 = createHash('sha256').update(baselineBytes).digest('hex');
     for (const peer of PEER_NAMES.filter(name => name !== 'matthew')) {
-      const putStatus = await putBlobRaw(peerUrl(world, peer), baselineSha256, baselineBytes);
+      const putStatus = await putBlobRaw(peerUrl(world, peer), baselineBytes);
       assert.ok(
         putStatus === 200 || putStatus === 201,
         `PUT revert-target blob to ${peer} returned ${putStatus}`
@@ -2718,7 +2716,7 @@ async function ensureSecondPublished(world: E2EWorld): Promise<void> {
   const sha256 = c.secondCandidateSha256;
   assert.ok(bytes && sha256, 'no second-candidate bytes recorded');
   for (const peer of PEER_NAMES.filter(name => name !== 'matthew')) {
-    const putStatus = await putBlobRaw(peerUrl(world, peer), mintByteCid(bytes), bytes);
+    const putStatus = await putBlobRaw(peerUrl(world, peer), bytes);
     assert.ok(
       putStatus === 200 || putStatus === 201,
       `PUT second-fix blob to ${peer} returned ${putStatus}`
