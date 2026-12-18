@@ -8,6 +8,14 @@ The two stacks are **mutually exclusive at runtime** but compile additively
 when both feature flags are set, so a single binary can host the parity-test
 harness used during cutover.
 
+The "Phase N" labels below are the steps of the build plan
+(`genesis/docs/superpowers/plans/2026-05-07-iroh-parallel-stack.md`), numbered in
+dependency order: each phase adds one wire plane or one cross-cutting piece. ALPN
+(Application-Layer Protocol Negotiation) is the TLS/QUIC label that names the
+protocol on a connection; each plane here has its own. `n0` is number 0, the
+company behind iroh, whose public relays and discovery service are iroh's
+defaults; pkarr is the signed-record DHT that iroh discovery publishes to.
+
 ## Architecture decision: cutover posture
 
 **Phase 11 backend wiring is gated by the architecture spec at**
@@ -50,7 +58,10 @@ When wiring a backend in Phase 11, the rule is:
 4. If libp2p-canonical: libp2p primary + iroh ALPN registered for hub-to-hub.
 5. NEVER hard-code transport choice or bypass the peer-map.
 
-## What works (Phases 1–10 complete — cutover-ready transport)
+## What works (Phases 1–10 and 12 complete — cutover-ready transport)
+
+Phase 12 was built before Phase 11 because it needs none of Phase 11's
+application-layer wiring.
 
 All wire-protocol planes for the iroh transport are stood up. Backend
 dispatch is supplied via trait objects; production daemon code wires
@@ -111,23 +122,13 @@ divergent message schemas.
   bridged libp2p `PeerId` ↔ iroh `NodeId` — **graduated to permanent schema
   in Phase 12** (see below).
 
-**Gossip dual-publish (Phase 12 cutover gate #4):**
-- `src/p2p_iroh/dual_publish/` — `DualGossipPublisher`, `IrohGossipPublisher`,
-  `TopicTransports` verdict table, and `classify_topic` routing function.
-- All publish call sites (inventory snapshot, identity-binding, recovery-invitation,
-  recovery-revocation, feedback-signal, EPR-atom-announce) route through
-  `DualGossipPublisher` which fans out byte-identical MessagePack payloads to both
-  `LibP2PGossipPublisher` and `IrohGossipPublisher` per the per-topic verdict table.
-- `IrohGossipPublisher::spawn` background task handles subscribe-on-demand so the
-  sync `GossipPublisher` trait contract is preserved.
-- `EprServiceBackend::handle(EprRequest::Announce)` now returns `accepted: true`
-  — the n0-mitigation gap is closed. Identity-binding gossip on the dual-publish
-  path provides the peer discovery semantics formerly blocked by the missing iroh
-  Kademlia `put_record` equivalent.
-- Topic-id derivation: `BLAKE3(topic_name)[..32]` via `IrohGossip::topic_id_for`.
-  Wire payloads unchanged — gossipsub and iroh-gossip differ only on transport and
-  topic-id encoding.
-- See `src/p2p_iroh/dual_publish/CATALOG.md` for the complete publisher catalog.
+**Gossip publishing (Phase 12 cutover gate #4):** publishers implement the
+`GossipPublisher` trait (`src/services/gossip_flood.rs`): `LibP2PGossipPublisher`
+(`src/p2p/adapters.rs`) and `IrohGossipPublisher` (`gossip.rs`). Payloads are the
+same MessagePack bytes on both; only the transport and the topic id differ. iroh
+topic ids are `BLAKE3(topic_name)[..32]` via `IrohGossip::topic_id_for`. Phase 12
+first routed every publish through a `DualGossipPublisher` in a `dual_publish/`
+module; that module no longer exists (checked 2026-12-18).
 
 **Peer transport manifest (Phase 12):**
 - `peer_transport_manifest` table (Diesel migration 2026-05-10-120000)
@@ -152,7 +153,7 @@ divergent message schemas.
   (cache hydrated from manifest at construction), `auth_backends::
   identity_handshake` (peer label from manifest agent_cid).
 
-**Test coverage:** 26 unit + 19 integration tests (parity tests for every
+**Test coverage (counted at Phase 12):** 26 unit + 19 integration tests (parity tests for every
 plane + 4 peer-map tests → Phase 12 acceptance: 5 back-compat + extended API
 tests in `iroh_peer_map`, 2 migration tests in `iroh_peer_transport_manifest_migration`,
 4 integration tests in `iroh_peer_transport_manifest`). Run via
@@ -188,7 +189,7 @@ and the comparison becomes throughput-bound.
 A coincident structural finding from the bench expansion: every Phase
 5–10 ALPN handler was originally one-stream-per-connection by design.
 Production unaffected (clients always open fresh QUIC connections), but
-the bench's stream-reuse pattern would silently hang. All 6 affected
+the bench's stream-reuse pattern would silently hang. All 7 affected
 handlers (sync, epr, epr-atom, shard, view-fed, identity-handshake,
 trust) now loop on `accept_bi`, breaking on connection-closed error.
 Existing parity tests still green; bench reuse + future Phase 11
@@ -233,12 +234,18 @@ connection pool both work.
 cd elohim/elohim-storage
 just build-iroh
 
-# run with iroh stack selected at runtime (libp2p stays untouched)
-ELOHIM_TRANSPORT_BACKEND=iroh just run
+# run with iroh stack selected at runtime (libp2p stays untouched):
+# start the binary `just build-iroh` built with this variable set
+ELOHIM_TRANSPORT_BACKEND=iroh <path-to-built>/elohim-storage
 
 # unit + integration tests
 just test-iroh
 ```
+
+The `just` recipes (`build-iroh`, `test-iroh`, `bench-*`) live in
+`elohim/elohim-storage/justfile`; `just` is the casey/just command runner. They
+need the repository's pinned Rust toolchain. Success is
+`test result: ok` for every test binary `just test-iroh` runs.
 
 ## Address format (cutover constraint)
 
@@ -310,14 +317,13 @@ store.remote().fetch(conn, hash).await?;
 `node_addr().initialized()`) so connection resolution doesn't need
 discovery.
 
-When/if Phases 4+ introduce iroh-discovery (DNS, pkarr-DHT, mDNS), the
-Downloader path becomes viable for swarm-style fetches that don't have
-addresses upfront. For Phase 2's targeted peer-to-peer transfers, explicit
-connection is the right shape.
+Phase 10 has since added n0 discovery, so the Downloader path is now possible
+for swarm-style fetches that have no addresses upfront. Nobody has re-measured
+it; for targeted peer-to-peer transfers, explicit connection stays the shape.
 
 ## Graduation gates
 
-### Phases 2 → 10 (transport scaffolding) — GREEN
+### Phases 2 → 10 (transport scaffolding) — GREEN locally, CI confirmation open
 
 - [x] `just build-iroh` clean
 - [x] `just test-iroh` green (26/26 unit + 19/19 integration when
@@ -359,7 +365,11 @@ rollback drill, column-drop migration.
 | `shard.rs` | Shard ALPN handler + client (Phase 7) |
 | `view_fed.rs` | View-federation ALPN handler + client (Phase 8) |
 | `auth.rs` | Identity-handshake + trust ALPN handlers + clients (Phase 9) |
-| `peer_map.rs` | Cross-stack `PeerId` ↔ `NodeId` bridge (Phase 10) |
+| `peer_map.rs` | Cross-stack `PeerId` ↔ `NodeId` bridge (Phase 10) and the `peer_transport_manifest` projection (Phase 12) |
+| `path_observer.rs` | Connection path, RTT and close-reason metrics (see Path observability) |
+
+The table names the transport core. The `*_backend.rs`, driver, announcer and
+bootstrap files carry their own module docs.
 
 Tests under `tests/`: `iroh_blob_roundtrip`, `iroh_node_lifecycle`,
 `iroh_custom_alpn_echo`, `iroh_gossip_parity`, `iroh_sync_parity`,
@@ -368,9 +378,10 @@ Tests under `tests/`: `iroh_blob_roundtrip`, `iroh_node_lifecycle`,
 
 ## Path observability
 
-`path_observer.rs` installs one `EndpointHooks` hook on the endpoint, so every
+`path_observer.rs` installs one iroh `EndpointHooks` hook on the endpoint, so every
 connection (dialed or accepted, every ALPN including iroh-blobs and gossip) is
-counted and followed until it closes. Series on `/metrics`:
+counted and followed until it closes. Series on the storage HTTP server's
+existing Prometheus text endpoint, `/metrics`:
 
 - `elohim_iroh_peer_path_selected{peer,kind}`: 1 for the peer's selected path kind
   (`direct`, `relay` or `other`), rolled up across that peer's connections (direct
@@ -388,6 +399,3 @@ estimate and can read 0 on loopback. iroh's own `Endpoint::metrics()` is not bri
 ## See also
 
 - Plan: `genesis/docs/superpowers/plans/2026-05-07-iroh-parallel-stack.md`
-- Memory: `project_iroh_parallel_stack_phase0_blocker.md`,
-  `feedback_cargo_resolution_vs_compilation.md`,
-  `feedback_subagent_dep_conflict_supervision.md`
