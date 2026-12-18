@@ -233,7 +233,7 @@ console.log("[reexec] stub");
 }
 test("reexec_starts_after_the_landed_settle_line_and_never_writes_settle_log", async (t) => {
   const fx = reexecFixture(t),
-    r = push(fx, undefined, { GATE_REEXEC_CANDIDATES: fx.candidates });
+    r = push(fx, undefined, { GATE_REEXEC_CANDIDATES: fx.candidates, GATE_REEXEC: "on" });
   assert.equal(r.status, 0, r.out);
   const settle = join(fx.repo, ".git/landing/settle.log");
   const called = await poll(
@@ -262,8 +262,9 @@ test("reexec_starts_after_the_landed_settle_line_and_never_writes_settle_log", a
   );
 });
 for (const [name, env] of [
-  ["a_rejected_push", {}],
+  ["a_rejected_push", { GATE_REEXEC: "on" }],
   ["GATE_REEXEC_off", { GATE_REEXEC: "off" }],
+  ["GATE_REEXEC_unset", {}],
 ]) {
   test(`reexec_after_${name}_drops_the_candidates_and_starts_nothing`, async (t) => {
     const fx = reexecFixture(t);
@@ -297,11 +298,12 @@ test("reexec_candidates_are_named_only_for_a_push_to_dev_before_any_gate_runs", 
       ["-c", `${OFFER}export GATE_REEXEC_CANDIDATES\nprintf '%s' "$GATE_REEXEC_CANDIDATES"`],
       { cwd: fx.repo, env: { GATE_READING_RUN_ID: "pre-push-run", ...env } },
     ).stdout;
-  const named = run({ LIVE_DEV_SHA: "a".repeat(40) });
+  const named = run({ LIVE_DEV_SHA: "a".repeat(40), GATE_REEXEC: "on" });
   assert.equal(named, join(fx.repo, ".git/landing/reexec/pre-push-run.jsonl"));
   assert.ok(existsSync(join(fx.repo, ".git/landing/reexec")));
-  assert.equal(run({ LIVE_DEV_SHA: "" }), "", "a push not to dev offers nothing");
+  assert.equal(run({ LIVE_DEV_SHA: "", GATE_REEXEC: "on" }), "", "a push not to dev offers nothing");
   assert.equal(run({ LIVE_DEV_SHA: "a".repeat(40), GATE_REEXEC: "off" }), "");
+  assert.equal(run({ LIVE_DEV_SHA: "a".repeat(40) }), "", "unset is off: nothing is offered");
 });
 test("moved_base_rebases_in_place_regates_and_refuses", async (t) => {
   const fx = fixture(t),

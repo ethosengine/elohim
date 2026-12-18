@@ -1007,7 +1007,7 @@ phase_l_agent_override_wait() {
 # replaced each landing, never to settle.log, whose last line stays the settle line.
 phase_l_reexec_after() { # settle result
   [ -n "${GATE_REEXEC_CANDIDATES:-}" ] || return 0
-  if [ "$1" != landed ] || [ "$PHASE_L_TARGET" != dev ] || [ "${GATE_REEXEC:-on}" = off ]; then
+  if [ "$1" != landed ] || [ "$PHASE_L_TARGET" != dev ] || [ "${GATE_REEXEC:-off}" != on ]; then
     rm -f -- "$GATE_REEXEC_CANDIDATES"
     return 0
   fi
@@ -1853,9 +1853,10 @@ fi
 # CD-key-moves: on a push to dev, each gate whose verdict is reused appends itself to this scratch
 # file (gate-runner.mjs offerReexecCandidate) and starts nothing. After a `landed` settle line the
 # landing agent hands the file to genesis/orchestrator/landing-reexec.mjs (phase_l_reexec_after),
-# which re-executes one of them and removes it. GATE_REEXEC=off offers and starts nothing.
+# which re-executes one of them and removes it. All of it only under GATE_REEXEC=on: the default,
+# off, offers and starts nothing.
 GATE_REEXEC_CANDIDATES=""
-if [ -n "$LIVE_DEV_SHA" ] && [ "${GATE_REEXEC:-on}" != off ]; then
+if [ -n "$LIVE_DEV_SHA" ] && [ "${GATE_REEXEC:-off}" = on ]; then
   reexec_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/landing/reexec"
   if [ "$reexec_dir" != /landing/reexec ] && mkdir -p "$reexec_dir" 2>/dev/null; then
     GATE_REEXEC_CANDIDATES="$reexec_dir/$GATE_READING_RUN_ID.jsonl"

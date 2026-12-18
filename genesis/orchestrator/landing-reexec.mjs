@@ -164,7 +164,7 @@ export async function runLandingReexec({ candidates, landed, root, result, targe
   try { text = readFileSync(candidates, 'utf8'); } catch { text = ''; }
   try { rmSync(candidates, { force: true }); } catch { /* the sweep removes it later */ }
 
-  if (env[REEXEC_KNOB] === 'off') return say('skipped', `skipped: ${REEXEC_KNOB}=off`);
+  if (env[REEXEC_KNOB] !== 'on') return say('skipped', `skipped: ${REEXEC_KNOB} is not on`);
   if (result !== 'landed' || target !== 'dev') {
     return say('skipped', `skipped: the push settled ${result || 'unknown'} on ${target || 'unknown'}, not landed on dev`);
   }

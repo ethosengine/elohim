@@ -83,10 +83,10 @@ local gate knobs is in the root `CLAUDE.md`.
 - `GATE_ENRICH_SAMPLE=on|off` (default `off`) starts one detached re-execution of
   the first reused project in a standalone gate-runner invocation and records
   whether the reused verdict still holds. The sample never
-  delays a push and changes no gate decision. Under a push to dev it starts
-  nothing: see `GATE_REEXEC`.
-- `GATE_REEXEC=on|off` (default `on`) re-executes one reused verdict after each
-  landing on dev. During the push, each reused gate appends a candidate to a
+  delays a push and changes no gate decision. Under a push to dev with
+  `GATE_REEXEC=on` it starts nothing: see `GATE_REEXEC`.
+- `GATE_REEXEC=on|off` (default `off`) re-executes one reused verdict after each
+  landing on dev when it is `on`. During the push, each reused gate appends a candidate to a
   scratch file, `<git-common-dir>/landing/reexec/<run id>.jsonl`, where
   `<git-common-dir>` is the main checkout's `.git` directory. The hook ends by
   starting a background process that waits for the transfer to finish and then
@@ -102,7 +102,9 @@ local gate knobs is in the root `CLAUDE.md`.
   re-execution of a reused green is a finding on that gate's key: the gate's
   next `GATE_GRADE` line for that key lists it under disagreements. The script
   writes its one line to `<git-common-dir>/landing/reexec.log`. It decides
-  nothing about any landing. `off` offers and starts nothing.
+  nothing about any landing. `off`, the default, offers and starts nothing: the
+  re-run is a real gate run that can take hours and holds a cargo seat, so a
+  device turns it on deliberately.
 
 ## Pipeline configuration
 

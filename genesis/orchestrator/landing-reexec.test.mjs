@@ -171,7 +171,7 @@ describe('one landing', () => {
     const run = (outcome, overrides = {}) => runLandingReexec({
       candidates, landed: LANDED, root, result: 'landed', target: 'dev', ...overrides,
     }, {
-      env: { GATE_REEXEC_CANDIDATES: candidates, ...(overrides.env || {}) },
+      env: { GATE_REEXEC_CANDIDATES: candidates, GATE_REEXEC: 'on', ...(overrides.env || {}) },
       spawn,
       sample: async (options, deps) => {
         samples.push({ options, env: deps.env });
@@ -184,6 +184,7 @@ describe('one landing', () => {
 
   for (const [why, overrides] of [
     ['the knob is off', { env: { GATE_REEXEC: 'off' } }],
+    ['the knob is unset', { env: { GATE_REEXEC: undefined } }],
     ['the push did not land', { result: 'did-not-land' }],
     ['the landing was not on dev', { target: 'main' }],
   ]) {
@@ -339,7 +340,7 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
     offer();
     eprCalls.length = 0;
     return runLandingReexec({ candidates, landed, root, result: 'landed', target: 'dev' }, {
-      env: { ...gateEnv, EPR_BIN: 'fixture-epr' },
+      env: { ...gateEnv, EPR_BIN: 'fixture-epr', GATE_REEXEC: 'on' },
       spawn,
       sample: (options, deps) => runEnrichSample(options, { ...deps, spawn }),
       write: text => lines.push(text),
