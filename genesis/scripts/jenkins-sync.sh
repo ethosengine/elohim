@@ -105,9 +105,11 @@ else
 fi
 
 # --- (b) mint/refresh commitments for every recipe (including resiliency-saga) ---------
-echo "  epr flow project"
+# --any-commit: a CI checkout is the built commit, which need not be the published head
+# (station ledgers-fold-once/Flow-root-head); the run names the commit it read.
+echo "  epr flow project --any-commit"
 RUSTFLAGS="" CARGO_TARGET_DIR="${CARGO_TARGET_DIR}" \
-    cargo run --manifest-path "${RECIPES_MANIFEST}" -q -p elohim-epr-cli -- flow project --root "${WORKSPACE}"
+    cargo run --manifest-path "${RECIPES_MANIFEST}" -q -p elohim-epr-cli -- flow project --any-commit --root "${WORKSPACE}"
 PROJECT_STATUS=$?
 if [ "${PROJECT_STATUS}" -ne 0 ]; then
     echo "  WARNING: epr flow project exited ${PROJECT_STATUS} — commitments may be stale"
