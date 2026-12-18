@@ -835,10 +835,10 @@ habits:
       - "a2o @concern:ledgers-fold-once (genesis/a2o/features/devflow/ledgers-fold-once.feature — four kinds of witness land as four folds on one store and the scoreboard derives from the report; @wip @act:host)"
       - "epr flow report --bound ledger-planes-ceiling@1 (hard 1 over ledger-planes@1: .claude/data/*.jsonl and the berth ledger parsed by a script other than their appender; today 7)"
     evidence: >
-      DELTA 2026-10-23 (RED preserved; first move landed, feat/workspaces-cooperate-as-devices, unlanded): berth now emits every ledger row as one dev-berth-events@1 fold (subject `.`, reason = kind, env = the row's fields); `python3 -m unittest genesis.agentic.berth_test` 46 ok; a live claim+release cargo on a temp BERTH_DIR landed `reason:claim` and `reason:release` folds in the worktree flows sidecar. The other six planes (harvesters, guards) still keep their own files, so ledger-planes@1 is unchanged.
-    evidence-fingerprint: sha256:328d23ae42aaf4a5
-    evidence-bytes: 2082
-    evidence-entries: 4
+      DELTA 2026-12-18 (RED preserved; Flow-root split, its first half built and unlanded). The steward ruled that `at the published head` means the same commit, that CI mints with `--any-commit`, and that retiring a removed station by a ruling is its own station; `Flow-root` is now `Flow-root-head` and `Flow-root-retire`. On branch `swarm3-flow-root-1218` (`04f97ecb04`, `b83e1722bd`) `epr flow project` reads HEAD against the device's published head (the epr tool's `source.publishedRef`, as `epr device status` reads it, as of the last fetch) and mints only at that commit with no uncommitted path the projector reads; otherwise it refuses with exit 3 and names both commits. `--dry-run` and `--any-commit` read any tree and name the commit. No record shape changed. Evidence: `cargo test -p elohim-epr-cli`, focused, four runs each EXIT=0 (`flow::published_head` 10 passed). Not run: the full crate suite, clippy, rust-style, the eprfs gate; the crate version is not bumped.
+    evidence-fingerprint: sha256:c8ba38bb9bb7dcec
+    evidence-bytes: 3058
+    evidence-entries: 5
     refs:
       - "canon: genesis/docs/content/elohim-protocol/observability/epic.md §7 (the fold is the dev system's one store), §13 ('.epr-meta is not the telemetry store')"
       - "the seven planes today: $CLAUDE_CONFIG_DIR/berth/ledger.jsonl; ram-guard and io-guard events.jsonl; .claude/data/{runtime-findings,ci-findings,quiesce-timeline,sovereignty-guard,governance-findings}.jsonl — each with its own cursor and closure rule; only dev-berth-held-by-measure@1 and sovereignty-landings reach the shared fold"
@@ -2535,10 +2535,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-18 (F6-k1, Ethosengine). At `d6b205993` the storage run passed in 2,093 s with 5,946 tests passed and 58 ignored (receipt `bafyreibvrmyi43ruenfk6byv7cneyowi2nzsxxihrkut52rlfou7hg6cmm`). Three keys bound to one human counted once with the fake resolver. The reanchor sweep left attestation rows for their issuer. The established household passed all 50 steps of app-delivery-refuses-fast (`sha256:f7b805c0cced9f12`) after the row 265 fixture missed the restart and second doorway update. Promotion still counts agent keys, with the standing result in shadow. The builder comes from the manifest pending row 265.
-    evidence-fingerprint: sha256:e48e9793ad9c13ba
-    evidence-bytes: 11578
-    evidence-entries: 26
+      DELTA 2026-12-18 (F6-standing design edited to the rulings and read once, unwired, station stays open). On branch `swarm3-f6-standing-1218` (`d6941b2cf1`, `8758eb9b52`) S1 to S7 and S9 of the 2026-11-22 standing-read design carry the steward's rulings of the day, S8 is unchanged, question 3 is written as held, and question 9 is in the softer reading he accepted: the builder is the signer of the release content record, a legacy `user@host` builder field is a diagnostic and still adopts, a conflicting agent key is refused (ruling recorded on the station; backlog row 265 implements it). One context-isolated reader found no contradiction between rulings; its six correctness findings and three of its legibility findings are answered in the text and two are left, named in the design's last paragraph. Not done: a review verdict by another session, so the station is not fulfilled.
+    evidence-fingerprint: sha256:ad2f72c55f0bdc9a
+    evidence-bytes: 12465
+    evidence-entries: 27
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-18 (CD-key-moves, re-execution half built and off, station stays open; Fence-scope ruled, build deferred). `landing-reexec.mjs` re-runs one reused verdict after a `landed` settle line on dev: the hook names a candidates file before the gates, each reused gate appends itself and starts nothing, and after the landing the script takes the verdict executed the most commits before the landed commit, skips when cargo, rustc, a gate or a sample is running, and records the comparison as the existing `attestation-enrichment@1` record. A red is a log line and a disagreement on the next `GATE_GRADE` line for that key; it vetoes no reuse. `GATE_REEXEC` is `off` unless set to `on`, by the steward's ruling of 2026-12-18, so the station's promise of one re-execution per landing is not kept on any device yet. Evidence is node tests over fixtures and temporary repositories (`landing-reexec`, `enrich-sample`, `prepush-landing`, `gate-bootstrap-inventory`, `suite-list`: 93 of 93, exit 0, on the branch before it was moved onto f17745609c). No real re-execution has run. Fence-scope: the steward ruled on the per-gate design (`2026-12-18-fence-scope-per-gate-rule-design.md`), eight of nine questions yes, the verb question held; the build waits until the long gates write signed verdict rows, and the shadow still decides nothing.
-    evidence-fingerprint: sha256:d817433df5fa3aad
-    evidence-bytes: 72254
-    evidence-entries: 84
+      DELTA 2026-12-18 (CD-rust-style-once built and unlanded, station stays open; CD-rust-style-scopes declared). On branch `swarm3-style-once-1218` (`9e5d250660`) a pre-push or a `just gate` batch makes one directory, `GATE_RUST_STYLE_ONCE_DIR`, and each scoped Rust style comparison is stored there once, keyed on baseline, tree, scope, checker sources and checker environment; a later gate with the same key replays it, red lines included, and a missing, corrupt or foreign file computes again. No gate key changes. The checker takes one scope per call, so gates with different scopes still scan once each; the steward ruled the same day that per-scope sharing is this station's delivery and that one scan serving every scope is the new station `CD-rust-style-scopes`. Evidence: `gate-rust-style-once`, `gate-bootstrap-inventory`, `suite-list`, `suite-inventory` and `prepush-landing` tests, 68 of 68, exit 0. Not shown: the station's Verify, which asks for a landing's own log and a run with the sharing off.
+    evidence-fingerprint: sha256:bc8fc86a90739472
+    evidence-bytes: 73263
+    evidence-entries: 85
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
