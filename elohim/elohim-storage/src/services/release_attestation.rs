@@ -455,12 +455,26 @@ impl AdoptionDiscipline {
     }
     /// The release's builder as a signer. C1 excludes the builder's PRINCIPAL,
     /// so every key that resolves to the builder is excluded, not only this
-    /// one. Today the key is the manifest's `provenance.builderAgent`; the
-    /// builder read from the release record's own signer is backlog row 265.
+    /// one. The signed release record supplies the key.
     pub fn builder(&self) -> Signer {
         // `for_release` puts the builder first, and nothing removes it.
         Signer::HolochainAgent(self.excluded_agents.first().cloned().unwrap_or_default())
     }
+
+    fn tally(&self, verdicts: Vec<Verdict>) -> QualifyingEvidence {
+        // SHADOW (F6-k1, ruling question 5): today's count decides; S2's reading
+        // rides beside it until a real agent-to-principal read exists and the
+        // steward switches.
+        tally(
+            verdicts,
+            self.attestation_threshold,
+            &self.release_cid,
+            &self.builder(),
+            &EachSignerIsItsOwnPrincipal,
+            Some(&NoStandingRead),
+        )
+    }
+
     fn excludes(&self, agent: &str) -> bool {
         self.excluded_agents.iter().any(|a| a == agent)
     }
@@ -1348,17 +1362,7 @@ pub async fn count_qualifying_attestations(
         verdicts.push(classify(issuer, resolved.as_ref(), release_cid, discipline));
     }
 
-    // SHADOW (F6-k1, ruling question 5): today's count decides; S2's reading
-    // rides beside it until a real agent-to-principal read exists and the
-    // steward switches.
-    let evidence = tally(
-        verdicts,
-        discipline.attestation_threshold,
-        release_cid,
-        &discipline.builder(),
-        &EachSignerIsItsOwnPrincipal,
-        Some(&NoStandingRead),
-    );
+    let evidence = discipline.tally(verdicts);
     let shadow = evidence.standing_shadow.as_ref();
     tracing::info!(
         release_cid = %release_cid,

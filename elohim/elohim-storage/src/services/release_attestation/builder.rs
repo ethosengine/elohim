@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn legacy_label_cannot_make_the_signer_independent() {
-        use super::super::{classify, tally, ResolvedEntry, SOAK_DISCRIMINATOR};
+        use super::super::{classify, ResolvedEntry, SOAK_DISCRIMINATOR};
         let (head, bytes) = fixture("user@host", false, false);
         let bound = discipline()
             .for_signed_release("channel", &head, &bytes)
@@ -163,17 +163,16 @@ mod tests {
                 &bound,
             )
         };
-        let short = tally(
-            vec![vote(&signer), vote("peer"), vote("peer")],
-            bound.attestation_threshold,
+        assert_eq!(
+            bound.builder(),
+            super::super::Signer::HolochainAgent(signer.clone())
         );
+        let short = bound.tally(vec![vote(&signer), vote("peer"), vote("peer")]);
         assert_eq!(short.builder_excluded, 1);
         assert!(!short.threshold_met());
-        assert!(tally(
-            vec![vote("peer"), vote("decoy")],
-            bound.attestation_threshold
-        )
-        .threshold_met());
+        assert!(bound
+            .tally(vec![vote("peer"), vote("decoy")])
+            .threshold_met());
     }
 
     #[test]
