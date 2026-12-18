@@ -491,3 +491,21 @@ Each question can be answered in one sentence. My recommendation follows each.
 - Brit at this worktree's pin. Its submodule is absent here, so `git_dir.rs` was read in the main
   checkout.
 - No test, gate, cargo build or mesh was run. This is a reading.
+
+## 8. Steward rulings, 2026-12-18
+
+Matthew ruled on the eleven questions of section 6 on 2026-12-18, in session d07191f5 on Shem. He was shown
+each question with the reviewer's recommendation and the session's own, and answered "Agreed.. carry on".
+The session's recommendation, which is what he agreed to:
+
+- Questions 1, 2 and 4 to 11: ruled yes, as recommended in section 6. Question 2 restates his standing ruling
+  that a sponsored runner counts zero.
+- Question 3 (which record is the one principal key, mishpat's `identity_root` or imagodei's
+  `AgentKeyToHuman`): held, not ruled. It commits a DNA choice and is decided when F6 proper is designed.
+  F6-k1 codes to the resolver interface of section 5 and needs neither answer.
+- Question 9 is also a gap in today's code and is opened as backlog row 265 of
+  `steward-device-arrival-open-items`.
+
+These rulings settle the review's questions. They do not amend the design of 2026-11-22: its S1 to S9 text
+still reads as it did, and the amendments of section 1 are owed as an edit to that design. Station
+F6-standing stays open until that edit is made and read.

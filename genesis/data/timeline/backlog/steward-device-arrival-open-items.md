@@ -4599,3 +4599,17 @@ No enforcement change is made by this row.
 After shem backfilled 355 station records, the Thinkpad reported 372 refusals and listed only 64. Of those, 63 were station records. The lease reader could not exclude a hidden refusal of the claim and returned unconfirmed in 3 to 5 seconds, before the 10-second timeout. The leaf later fell to 13 and d6b2091d landed. The 27-second observation was an idle reannouncement. Row 254 addresses absent acknowledgements and cannot establish what a truncated list omitted.
 
 Evidence from session 29e6dc65 in the device-local lane-claim-trace-29e6dc65.md, checked against eprfs-peer/src/head_table.rs and lease_view.rs. Reproduce with more than 64 unrelated refusals, then add a hidden lease refusal. The first case should permit confirmation given complete lease evidence, the second must refuse. See the December 14 peer presence draft for mixed versions and unclassified events.
+
+## Row 265 — release promotion excludes the builder by a field nothing binds to the build's signer (OPEN; owner: unassigned, build-earns-reach-by-attestation, 2026-12-18)
+
+Read, not run. `ChannelAdoptionDiscipline::for_release` excludes the builder's own attestation by the string in
+the manifest's `provenance.builderAgent` (`elohim/elohim-storage/src/services/release_attestation.rs:427-432`,
+called at `release_adoption/watch.rs:1221`). The only check on that field found in release adoption is that it
+is not empty (`release_adoption/verify.rs:433`). A builder can therefore name another agent there and have its
+own attestation counted toward the threshold. Found by the Claude-family review of the standing read
+(`genesis/docs/superpowers/specs/2026-12-18-standing-read-claude-ruling-review.md`, S9), and ruled by the
+steward the same day: the builder is read from the signed build record, not from this field.
+
+Not examined: whether a caller outside release adoption binds the field to a signature, and whether promotion
+by the attestation threshold runs anywhere live. Closes when the exclusion reads the signer of the build record
+and a test shows a manifest naming another agent still excludes its real builder.
