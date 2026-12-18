@@ -615,3 +615,7 @@ Reference lines to the stations that carry this design (story in `genesis/docs/s
 - [ ] **FB-9 — a red or green CI stage is recorded under the stage its pipeline declares** (serves pain-is-answered)
 
 - [ ] **FB-10 — a red or green gate step is recorded under its gate project and step** (serves private-feedback-loop)
+
+- [ ] **FB-hooks — an agent hook reports under its rule id through the producer call once per session, instead of printing lines that are counted nowhere** (serves private-feedback-loop)
+
+- [ ] **FB-app-errors — the app has a global error handler that records an uncaught error under the observation terms its domain manifests already declare** (serves private-feedback-loop)

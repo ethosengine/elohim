@@ -581,3 +581,5 @@ The crossing itself is built (`elohim/eprfs/epr-cli/src/flow/station_crossing.rs
 - [ ] **Tick-guard-refuse — the station tick guard refuses a ticked reference line that no fulfilment backs, once crossed station records have their live proof between the steward's devices** (serves acts-attributed-to-participants)
 
 - [ ] **Peer-claim — Fresh bound station claims leave unclaimed and next on every caught-up device without preventing a local claim** (serves agents-arrive-briefed)
+
+- [ ] **Cross-live-proof — a real station claimed on Shem or ethosengine reads claimed on that device on the other within one fold, and its fulfilment follows, with both devices on the landed dev and serve restarted** (serves agents-arrive-briefed)

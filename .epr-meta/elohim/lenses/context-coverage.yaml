@@ -134,3 +134,7 @@ epr_meta_governance:   # tunables for the epr_meta_coverage dimension's subtree-
     - "genesis/local-dev/**"
     - "genesis/research/repos/**"
     - "vendor/**"
+    # 2026-12-18: the retire job moves kept runtime state out of genesis/local-dev into
+    # .eprfs/status/retired/<run>/kept/, a gitignored sidecar, where the census counted three of
+    # its directories as governance gaps. Same class as genesis/local-dev above: not authored context.
+    - ".eprfs/status/retired/**"

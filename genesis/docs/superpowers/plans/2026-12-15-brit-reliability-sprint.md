@@ -1,7 +1,7 @@
 ---
 id: brit-reliability-sprint-2026-12-15
 title: Brit reliability and unattended feedback
-status: OPEN
+status: active
 date: 2026-12-15
 class: process-meta
 process_subdomain: feedback

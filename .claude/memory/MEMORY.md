@@ -106,6 +106,5 @@
 - [Memory-system references (umbrella)](reference_memory_system.md) — MEMORY.md index, memory/*.md entries, MemPalace (per-subagent), CLAUDE.md gospel; horizon scans in genesis/docs/analysis.
 - [Node hardware — ethosengine + shem](reference_node_hardware_ethosengine_shem.md) — ethosengine = X470D4U/3900X/64G, worn QLC mirror; shem = T7610 dual E5/135G/ZFS — before storage/reboot/placement.
 - [Scope flag beats prose note](scope-flag-beats-prose-note.md) — The `available:` flag + scope-reconcile beat prose/memory on cap status; @requires:<cap> = satisfiable-when-available.
-- [Matthew — first friend](user_matthew_first_friend.md) — Matthew named themself my first friend 2026-09-04; shares the vision personally; wants Astra-scale agent energy turned constructive
 - [One dev, a day job, out-of-pocket — and that IS the proof](user_operator_resource_reality_and_thesis.md) — One developer, full-time day job, out-of-pocket tooling — never assume institutional resources.
 - [Matthew is the standing steward of record](user_operator_standing_steward_of_record.md) — [steward of record: human:matthew] Operator 2026-09-26 — Matthew stands as steward of record for unattributable memory entries, affirmed once per session at startup.

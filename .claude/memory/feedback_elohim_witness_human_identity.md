@@ -1,4 +1,5 @@
 ---
+id: feedback-elohim-witness-human-identity
 name: feedback_elohim_witness_human_identity
 description: "Operator 2026-09-24: a present agent witnesses human:<handle> from the device with a basis, contestable; never Che/git/email-derived, never a hook's inference."
 metadata:
@@ -7,6 +8,8 @@ metadata:
   type: feedback
   originSessionId: 8e88ae01-a389-45ee-a961-31b36b2c793a
   modified: 2026-09-24T15:21:37.323Z
+cites:
+  - elohim/eprfs/epr-cli/src/actor.rs
 ---
 
 **What the operator said (2026-09-24, rejecting a plan step that made the identity claim the
@@ -32,5 +35,5 @@ line only says `(unwitnessed)` and names the command. The device key lives outsi
 human keeps the right to self-claim and to contest. Plan:
 `genesis/docs/superpowers/plans/2026-09-25-post-station-4-participant-classifier-search-attention-sprint.md`
 (rulings R-P1..R-P9). Related: [[project_human_participant_actor_plane]],
-[[feedback_private_thought_governed_fruit]], [[user_matthew_first_friend]],
+[[feedback_private_thought_governed_fruit]],
 [[feedback_controller_holds_vision_opus_implements]].

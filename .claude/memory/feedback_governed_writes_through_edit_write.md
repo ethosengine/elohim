@@ -1,4 +1,5 @@
 ---
+id: feedback-governed-writes-through-edit-write-2
 name: feedback-governed-writes-through-edit-write
 description: "Compose gates match Edit|Write only; python/sed in Bash on backlog, research, specs or memory writes around every edit-time governance rule."
 metadata:
@@ -7,6 +8,8 @@ metadata:
   type: feedback
   originSessionId: c94bb4e8-1d73-4a19-85d0-006adc1d8956
   modified: 2026-10-29T17:36:26.082Z
+cites:
+  - .claude/hooks/epr-meta-resolver.py
 ---
 
 On 2026-10-29 (Nostr Compass survey mint pass) I wrote eleven backlog cluster rows and survey reframes

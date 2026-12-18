@@ -1274,3 +1274,7 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
 The model is built (section 9's sites; stations files exist under each habit's `.epr-meta`). The one stage still owed by section 8's tick guard is its move from warn to refuse, declared below; the catch-up's open edges are rows of `genesis/data/timeline/backlog/plan-ledger-drift-catchup-followups.md`.
 
 - [ ] **Tick-guard-refuse — the station tick guard refuses a ticked reference line that no fulfilment backs, once crossed station records have their live proof between the steward's devices** (serves acts-attributed-to-participants)
+
+- [ ] **Plan-declared-retired — the plan-declared reading is removed from the station reader once epr flow context reports no plan-declared station on dev** (serves sprint-lands-each-closure-once)
+
+- [ ] **Red-episode-process — a habit's red episode reads as a Process of its habit's spec, with its episode commitment as the promise on the green stage** (serves sprint-lands-each-closure-once)

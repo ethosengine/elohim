@@ -1,6 +1,7 @@
 ---
 name: user-operator-standing-steward-of-record
 title: Matthew is the standing steward of record
+id: user-operator-standing-steward-of-record-2
 description: "Operator 2026-09-26 — Matthew stands as steward of record for unattributable memory entries, affirmed once per session at startup."
 metadata:
   node_type: memory
@@ -8,6 +9,9 @@ metadata:
   type: user
   originSessionId: 4750a644-a508-47ec-9220-8a193f383cf6
   modified: 2026-09-27T01:05:58.758Z
+cites:
+  - .claude/hooks/participant-standing.py
+  - elohim/eprfs/epr-cli/src/flow/memory/attribution.rs
 ---
 
 "I'm basically the steward of record pretty much all the time until another developer shows up..

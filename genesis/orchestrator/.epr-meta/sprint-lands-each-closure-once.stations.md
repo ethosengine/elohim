@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: sprint-lands-each-closure-once
-version: 5
+version: 9
 ---
 
 - **C** — brit signs `DerivationRecord` bodies and its notes carry them; a brit push keeps the fast-forward check under an explicit lease
@@ -151,3 +151,19 @@ version: 5
   After: K7-runtime
 
   Verify: Preserve historical G1. Require a new eligible commit, sibling independence in the push log, signed Use linked to Produce, and successful lane settlement.
+
+- **F4-portal-consent** — a carry grant is approved in the steward's consent portal with a presence factor only he can give, bound to the grant Commitment and signed by one of his identity's controllers, replacing the same-device covenant clause
+
+  Verify: a grant whose consent record is missing, does not match the Commitment, or is signed by a key that is not one of his controllers carries nothing, on any device
+
+- **F4-limits-answerable** — a runner acting under a grant declares its compute, its reach, and whose compute it is and who affords it, in ark's RuntimeManifest envelope, and a carry that exceeds that envelope is observed
+
+  Verify: a fixture carry that exceeds its runner's declared envelope is observed and recorded against the grant that authorised it; today nothing observes it (ark task.rs EffectiveTier::None)
+
+- **Plan-declared-retired** — the plan-declared reading is removed from the station reader once epr flow context reports no plan-declared station on dev
+
+  Verify: before the removal, epr flow context over every plan on dev lists no plan-declared line; after it, the reader has no plan-declared class
+
+- **Red-episode-process** — a habit's red episode reads as a Process of its habit's spec, with its episode commitment as the promise on the green stage
+
+  Verify: the episode commitment CIDs flow/habits.rs records are byte-identical before and after the join, shown before the join is built
