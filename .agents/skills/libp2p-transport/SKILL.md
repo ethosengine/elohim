@@ -1,6 +1,6 @@
 ---
 name: libp2p-transport
-description: Reference for libp2p swarm setup, transport configuration, and behaviour composition in steward/node and elohim-storage (both resolve libp2p 0.54.1). Use when someone asks "configure the swarm", "add a new behaviour", "set up transport", or debugs P2P connection issues.
+description: Reference for libp2p swarm setup, transport configuration, and behaviour composition in steward/node and elohim-storage (both resolve libp2p 0.57.1). Use when someone asks "configure the swarm", "add a new behaviour", "set up transport", or debugs P2P connection issues.
 metadata:
   runtime: antigravity
   sourceRuntime: claude
@@ -20,12 +20,12 @@ The Elohim Protocol uses libp2p for P2P networking in two crates — both on the
 
 | Crate | libp2p Version | Purpose |
 |-------|---------------|---------|
-| `elohim-node` | **0.54.1** (Cargo.lock verified 2026-06-11) | Always-on infrastructure runtime (family nodes) |
-| `elohim-storage` | **0.54.1** (Cargo.lock verified 2026-06-11) | Content storage sidecar |
+| `elohim-node` | **0.57.1** (Cargo.lock verified 2026-12-18) | Always-on infrastructure runtime (family nodes) |
+| `elohim-storage` | **0.57.1** (Cargo.lock verified 2026-12-18) | Content storage sidecar |
 
-> **Historical note:** An older "node 0.53 vs storage 0.54" split was documented here. The lockfiles falsify it — both crates have been on 0.54 since before the steward/ restructure. The `with_codec()` constructor was a pre-0.54 idiom; actual code uses `Behaviour::new()`.
+> **Historical note:** An older "node 0.53 vs storage 0.54" split was documented here. The lockfiles falsify it — both crates moved together, 0.54.1 to 0.57.1 on 2026-12-17. steward/node builds its request-response protocols with `Behaviour::new()`; elohim-storage uses `RequestResponse::with_codec()` for its custom codecs (`BlobCodec`, `ViewFederationCodec`).
 
-### Shared API Idioms (0.54.1)
+### Shared API Idioms (0.57.1)
 
 | Feature | Idiom |
 |---------|-------|
@@ -55,7 +55,7 @@ pub struct ElohimBehaviour {
 
 **Requires** `macros` and `ed25519` features in `Cargo.toml`:
 ```toml
-libp2p = { version = "0.54", features = [
+libp2p = { version = "0.57.1", features = [
     "tokio", "tcp", "quic", "noise", "yamux",
     "mdns", "kad", "identify", "relay", "dcutr",
     "request-response",
@@ -150,7 +150,7 @@ loop {
 
 ## Request-Response Setup
 
-### libp2p 0.54 (both crates)
+### libp2p 0.57 (both crates)
 
 ```rust
 use libp2p::{request_response, StreamProtocol};
@@ -159,12 +159,12 @@ let sync_protocol = StreamProtocol::new("/elohim/sync/1.0.0");
 let rr_config = request_response::Config::default()
     .with_request_timeout(Duration::from_secs(30));
 
-// 0.54: Use new() with (protocol, support) pairs
+// Default codec: new() with (protocol, support) pairs
 let rr = request_response::Behaviour::new(
     [(sync_protocol, request_response::ProtocolSupport::Full)],
     rr_config,
 );
-// Note: with_codec() was a pre-0.54 idiom — no longer used here.
+// A custom codec uses with_codec(codec, protocols, cfg), as elohim-storage does.
 ```
 
 ### Sending Requests
@@ -257,11 +257,11 @@ RUSTFLAGS='--cfg getrandom_backend="custom"' cargo build --release
 | `steward/node/src/p2p/mod.rs` | Module exports |
 | `steward/node/src/p2p/protocols.rs` | SyncCodec, protocol constants |
 | `steward/node/src/p2p/nat.rs` | NAT traversal (stub/TODO) |
-| `steward/node/Cargo.toml` | libp2p 0.54 features declaration (resolves 0.54.1) |
-| `elohim/elohim-storage/src/p2p/behaviour.rs` | Storage P2P behaviour (0.54) |
+| `steward/node/Cargo.toml` | libp2p 0.57.1 features declaration |
+| `elohim/elohim-storage/src/p2p/behaviour.rs` | Storage P2P behaviour (0.57) |
 | `elohim/holochain/docs/P2P-DATAPLANE.md` | Architecture design document |
 
 ## External References
 
-- libp2p 0.54.1 docs: `https://docs.rs/libp2p/0.54.1/libp2p/`
+- libp2p 0.57.1 docs: `https://docs.rs/libp2p/0.57.1/libp2p/`
 - libp2p concepts: `https://libp2p.io/concepts/transports/overview/`

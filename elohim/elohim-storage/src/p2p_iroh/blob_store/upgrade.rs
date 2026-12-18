@@ -1,5 +1,12 @@
 //! iroh-blobs 0.94 used redb v2. Its successor dropped the v2 reader.
 //! Upgrade only that format, before FsStore starts its metadata actor.
+//!
+//! The upgrade is one-way. The v2 metadata file is replaced in place and no
+//! copy is kept, so a peer rolled back to a binary built on iroh-blobs 0.94
+//! after this has run finds metadata its redb 2 reader cannot open. Before a
+//! fleet rollback across the 2026-12-17 iroh bump, copy each peer's iroh
+//! metadata file aside before the new binary first starts, or plan to resync
+//! that peer's blobs from its siblings.
 use std::{fs, path::Path};
 
 use anyhow::{ensure, Context, Result};
