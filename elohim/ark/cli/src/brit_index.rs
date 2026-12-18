@@ -1700,4 +1700,124 @@ mod tests {
         assert!(found.status.success(), "{}", stderr_of(&found));
         assert_eq!(String::from_utf8_lossy(&found.stdout).trim(), "[]");
     }
+
+    fn method_named(name: &str) -> MethodDescriptor {
+        MethodDescriptor {
+            name: name.into(),
+            tools: BTreeMap::new(),
+            flags: Vec::new(),
+            params: None,
+            exec: None,
+            step: Some("gate:x".into()),
+            embedder: None,
+            view: Vec::new(),
+            non_path_inputs: BTreeMap::new(),
+            deterministic: true,
+        }
+    }
+
+    /// An index opened on one closure and one method. It has no `brit-build-ref`, so anything
+    /// that reaches brit errors: an answer from it was given before brit was asked.
+    fn index_without_brit() -> BritIndex {
+        let root = serde_json::to_value(BlobCid::compute(b"projected")).unwrap();
+        BritIndex {
+            build_ref: None,
+            repo: PathBuf::from("/nonexistent"),
+            step: "gate:x".into(),
+            inputs_hash: "k".into(),
+            input: TreeView::new(BlobCid::compute(b"closure"), &eprfs_core::View::whole()),
+            projected: serde_json::from_value(root).unwrap(),
+            method: method_named("brit-gate"),
+            ctx: ctx(),
+            last: Mutex::new(None),
+        }
+    }
+
+    /// A green epoch-1 build note as brit's `find` returns it, with a real output CID.
+    fn converted_row() -> Row {
+        let mut converted = row("6d65", "2026-10-26T10:00:00Z", true, "aaaa1111");
+        let output = BlobCid::compute_raw(b"out").to_string();
+        converted.attestation.output_cid = cid::Cid::try_from(output.as_str()).unwrap().to_bytes();
+        converted
+    }
+
+    /// Station C adversarial review 2026-12-17, F4: the converted-note guards had no test. A
+    /// converted (unsigned) build note is keyed by its index, never by anything the note says.
+    #[test]
+    fn a_converted_note_carries_its_index_key_and_no_signature() {
+        let index = index_without_brit();
+        let record = index.record_of(&converted_row()).unwrap();
+        assert_eq!(record.key, index.key().unwrap());
+        assert_eq!(record.key.method, index.method.cid().unwrap());
+        assert_eq!(
+            record.key.input,
+            KeyInput::Projected(index.projected.clone())
+        );
+        assert_eq!(record.basis, DerivationBasis::Computed);
+        assert_eq!(record.computed_by, "6d65");
+        assert!(
+            matches!(record.witness, Witness::Attestation { .. }),
+            "a conversion carries a pointer to the note, never a signature"
+        );
+    }
+
+    /// F4: asked under another method or another input, the index answers not recorded with
+    /// its reason, before brit is read, so a converted note never stands for them.
+    #[test]
+    fn a_converted_note_never_answers_for_a_substituted_method_or_input() {
+        let index = index_without_brit();
+        let refused = |at: &TreeView, method: &MethodDescriptor, why: &str| {
+            let decided = index
+                .decide(at, method)
+                .expect("answered before brit is asked");
+            assert!(matches!(decided.lookup, DerivationLookup::NotRecorded));
+            assert_eq!(decided.why.as_deref(), Some(why));
+            assert!(decided.row.is_none());
+        };
+        refused(
+            &index.input,
+            &method_named("another-gate"),
+            "this index answers only the method it was opened for",
+        );
+        let mut nondeterministic = index.method.clone();
+        nondeterministic.deterministic = false;
+        refused(
+            &index.input,
+            &nondeterministic,
+            "this index answers only the method it was opened for",
+        );
+        let whole = eprfs_core::View::whole();
+        refused(
+            &TreeView::new(BlobCid::compute(b"another closure"), &whole),
+            &index.method,
+            "this index answers only the closure it was opened on",
+        );
+    }
+
+    /// F4: a record for another method, another input or another determinism than the index's
+    /// is refused before brit is read, so a converted note cannot be confirmed under them.
+    #[test]
+    fn a_record_for_a_substituted_method_input_or_determinism_is_refused_before_brit() {
+        let index = index_without_brit();
+        let honest = index.record_of(&converted_row()).unwrap();
+        let refused = |record: &DerivationRecord, why: &str| {
+            let error = futures::executor::block_on(index.record(record))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(why), "{error}");
+            assert!(
+                !error.contains("brit-build-ref not on"),
+                "reached brit: {error}"
+            );
+        };
+        let mut other_method = honest.clone();
+        other_method.key.method = method_named("another-gate").cid().unwrap();
+        refused(&other_method, "keyed for another closure");
+        let mut other_input = honest.clone();
+        other_input.key.input = KeyInput::Raw(BlobCid::compute_raw(b"another input"));
+        refused(&other_input, "keyed for another closure");
+        let mut other_determinism = honest;
+        other_determinism.deterministic = false;
+        refused(&other_determinism, "determinism is not its method's");
+    }
 }
