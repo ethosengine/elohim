@@ -5,7 +5,7 @@ A one-line planning feed for the session: delivery-scoreboard counts plus the
 single highest-leverage opportunity that could be caught in flight. It is
 LEGIBILITY, NOT A TRIGGER — the injected context explicitly instructs the
 session to keep the pilot's direction and only raise an item if it BLOCKS the
-pilot's subject. No network, local-file reads only, <1s, silent at stasis,
+pilot's subject. No network, local-file reads only, <1s (the slow placement count is cached and refreshed detached), silent at stasis,
 fail-silent always.
 """
 
@@ -96,7 +96,52 @@ def jsonl_count(rel, pred=lambda e: True):
     return n
 
 
-PLACEMENT_READ_S = 13
+_PLACEMENT_TTL = 600
+
+
+def _placement_cache_path():
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", PROJECT).strip("-")
+    return f"/tmp/claude-placement-claimed-{slug}.json"
+
+
+def _cached_claimed(binary):
+    """Last claimed-unverified count; kicks a detached refresh when absent or older than the TTL."""
+    cache = _placement_cache_path()
+    value, fresh = 0, False
+    try:
+        with open(cache, encoding="utf-8") as fh:
+            value = int(json.load(fh).get("claimed", 0))
+        fresh = os.path.getmtime(cache) > time.time() - _PLACEMENT_TTL
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    if not fresh:
+        try:
+            subprocess.Popen(
+                [sys.executable, os.path.abspath(__file__), "--refresh-placement", binary],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True, cwd=PROJECT,
+            )
+        except Exception:  # noqa: BLE001 — refresh is best-effort
+            pass
+    return value
+
+
+def refresh_placement(binary):
+    """Detached child: run the slow native read and write the count atomically."""
+    r = subprocess.run(
+        [binary, "flow", "report", "placement", "--json", "--root", PROJECT],
+        capture_output=True, text=True, timeout=120, cwd=PROJECT,
+    )
+    if r.returncode != 0 or not r.stdout.strip():
+        return
+    rows = json.loads(r.stdout).get("rows") or []
+    n = sum(1 for row in rows
+            if row.get("state") == "CLAIMED-ONLY" and str(row.get("position", "")).startswith("ACTIVE:"))
+    cache = _placement_cache_path()
+    tmp = f"{cache}.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"claimed": n}, fh)
+    os.replace(tmp, cache)
 
 
 def claimed_unverified():
@@ -123,23 +168,10 @@ def claimed_unverified():
         except Exception:  # noqa: BLE001 — resolution is best-effort
             binary = None
     if binary:
-        try:
-            r = subprocess.run(
-                [binary, "flow", "report", "placement", "--json", "--root", PROJECT],
-                # The hook's own budget is 15 s and the read takes ~12 s at idle: a
-                # longer cut let host load push the whole SessionStart hook past it
-                # (2026-12-18). Past the cut the count is unknown, so stay silent.
-                capture_output=True, text=True, timeout=PLACEMENT_READ_S, cwd=PROJECT,
-            )
-            if r.returncode == 0 and r.stdout.strip():
-                rows = json.loads(r.stdout).get("rows") or []
-                return sum(1 for row in rows
-                           if row.get("state") == "CLAIMED-ONLY"
-                           and str(row.get("position", "")).startswith("ACTIVE:"))
-        except subprocess.TimeoutExpired:
-            return 0  # the headline fallback would spend the rest of the budget
-        except Exception:  # noqa: BLE001 — native placement read is best-effort
-            pass
+        # `placement --json` costs 13-30 s cold, over this hook's 15 s budget (the 2026-12-18
+        # compact timeout). Serve the cached count (stale is fine for an advisory) and refresh
+        # it in a detached child, so the hook itself never waits on the native walk.
+        return _cached_claimed(binary)
     try:
         m = re.search(r"(\d+)\s+claimed-unverified", headline_text())
         return int(m.group(1)) if m else 0
@@ -222,7 +254,10 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        if len(sys.argv) == 3 and sys.argv[1] == "--refresh-placement":
+            refresh_placement(sys.argv[2])
+        else:
+            main()
     except BaseException:  # noqa: BLE001 — never break session start
         pass
     sys.exit(0)
