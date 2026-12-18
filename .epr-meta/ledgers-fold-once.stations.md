@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: ledgers-fold-once
-version: 1
+version: 2
 ---
 
 - **T1** — berth emits every record kind as one dev-berth-events@1 fold
@@ -20,7 +20,14 @@ version: 1
   `epr flow report --measure dev-berth-events@1`. Add a DELTA to `ledgers-fold-once.habit.md`;
   the status stays red.
 
-- **Flow-root** — `epr flow project` mints only from a tree at the device's published head, or says which commit it read
+- **Flow-root-head** — `epr flow project` mints only from a tree at the device's published head, or says which commit it read
 
-  Verify: a projection from a checkout whose HEAD is not on `origin/dev` refuses or records the
-  commit it read; a station removed from its document can be retired by a ruling.
+  Was: Flow-root
+
+  Verify: a projection from a checkout whose HEAD is not the commit `origin/dev` names refuses, or under an explicit flag mints and names the commit it read
+
+- **Flow-root-retire** — a station removed from its document can be retired by a ruling
+
+  Was: Flow-root
+
+  Verify: a station whose line was removed from its document is retired by a ruling, and its minted intent no longer reads as open work

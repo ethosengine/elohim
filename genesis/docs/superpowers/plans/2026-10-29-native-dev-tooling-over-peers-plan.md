@@ -561,7 +561,7 @@ claimable. F6 still waits on F6-standing, C and D.
 
 Two stations found while writing this section (2026-11-19):
 
-- [ ] **Flow-root — `epr flow project` mints only from a tree at the device's published head, or says which commit it read** (serves ledgers-fold-once)
+- [ ] **Flow-root-head — `epr flow project` mints only from a tree at the device's published head, or says which commit it read** (serves ledgers-fold-once)
 
 State: the projector reads the tree under `--root` and writes the store under the same root.
 The device's store belongs to the main checkout, which sprints do not fast-forward: on
@@ -571,6 +571,13 @@ The device's store belongs to the main checkout, which sprints do not fast-forwa
 withdrawn the same day and name no open work. A minted intent has no withdrawal: the only
 outflow from the commitment stock is fulfilment (`epr flow stocks` says so), which stood at
 1,500 minted against 57 fulfilled.
+
+Split from Flow-root on 2026-12-18 by the steward's ruling: at the published head means the same
+commit, and the retirement clause is the next station.
+
+- [ ] **Flow-root-retire — a station removed from its document can be retired by a ruling** (serves ledgers-fold-once)
+
+State: not built. Split from Flow-root on 2026-12-18; it comes after Flow-root-head.
 
 - [x] **Terminal-env — no session starts with `EPR_BIN` naming a build older than the device's head** (serves workspace-device-arrival)
 
