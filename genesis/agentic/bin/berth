@@ -3581,8 +3581,13 @@ class _SilenceWatch:
             wait_text = (time.strftime("%H:%MZ", time.gmtime(wait))
                          if isinstance(wait, (int, float)) and not isinstance(wait, bool)
                          and math.isfinite(wait) and wait >= 0 else "-")
+            stations = row.get("stations")
+            names = sorted({link["address"] for link in stations
+                            if isinstance(link, dict) and isinstance(link.get("address"), str)
+                            and GATE_ID.fullmatch(link["address"])}) if isinstance(stations, list) else []
+            station_text = f" for {', '.join(names[:3])}" if names else ""
             self.misses[identity] = "announced"
-            out.append(f"[berth] miss open: {project} at {commit[:12]} from {short} "
+            out.append(f"[berth] miss open: {project}{station_text} at {commit[:12]} from {short} "
                        f"(closure {closure[:12]}, p90 {p90_text}, wait-until {wait_text}) — run it: "
                        f"just gate {project} at that commit, or leave it")
         return out

@@ -49,6 +49,12 @@ const base = {
 
 export default function () {
   return {
+    'build-forecast': {
+      requireModule: ['tsx'],
+      require: ['steps/devflow/build-forecast.steps.ts'],
+      paths: ['features/devflow/build-forecast.feature'],
+      format: ['progress'],
+    },
     'standing-presence': {
       requireModule: ['tsx'],
       require: ['steps/compute/standing-presence.steps.ts'],

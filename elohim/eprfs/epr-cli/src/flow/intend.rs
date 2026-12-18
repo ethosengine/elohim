@@ -322,7 +322,13 @@ pub fn intend(root: &Path, request: &IntendRequest<'_>) -> FlowResult<IntendOutc
     }
 
     let mut store = LocalFlowStore::open(root)?.transaction()?;
-    let records = store.records()?;
+    let (records, station_refs) = if let IntendMode::Misses(req) = &request.mode {
+        let raw = store.records_for_crossing()?;
+        let refs = super::station_crossing::posting::fulfillments(&raw, req.commit);
+        (super::station_crossing::local_records(raw), refs)
+    } else {
+        (store.records()?, Vec::new())
+    };
     let common = EventCommon {
         provider: &provider,
         receiver: &receiver,
@@ -337,7 +343,7 @@ pub fn intend(root: &Path, request: &IntendRequest<'_>) -> FlowResult<IntendOutc
             None => raise(root, req, &records, &mut store, &common),
         },
         IntendMode::Verified(req) => verified(root, req, &records, &mut store, &common),
-        IntendMode::Misses(req) => misses(root, req, &records, &mut store, &common),
+        IntendMode::Misses(req) => misses(root, req, &records, &mut store, &common, &station_refs),
         IntendMode::Land(req) => land(root, req, &records, &mut store, &common),
         IntendMode::Withdraw(req) => withdraw(root, req, &records, &mut store, &common),
         IntendMode::Dismiss(req) => dismiss(root, req, &records, &mut store, &common),
@@ -838,6 +844,7 @@ fn misses(
     records: &[(Cid, FlowRecord)],
     store: &mut impl FlowStore,
     common: &EventCommon<'_>,
+    station_refs: &[String],
 ) -> FlowResult<IntendOutcome> {
     let intent = parse_cid(request.intent)?;
     validate_oid(request.commit, "--commit")?;
@@ -894,7 +901,25 @@ fn misses(
     if let Some(wait_until) = request.wait_until {
         env.insert("wait_until".to_string(), wait_until.to_string());
     }
+    // Reposts above retain their original CID even if a station has since crossed.
+    if !station_refs.is_empty() {
+        env.insert("station_fulfillments".into(), station_refs.join(","));
+    }
     let event = event_record("misses", ReaVerb::Cite, intent, vec![], env, common);
+    #[cfg(feature = "peer")]
+    let event = {
+        let mut event = event;
+        if let FlowRecord::Event(row) = &mut event {
+            if !station_refs.is_empty()
+                && elohim_epr_rea::model::canonical_bytes(row)?.len() > eprfs_peer::MAX_EVENT_BYTES
+            {
+                row.classified_as
+                    .retain(|slot| !slot.starts_with("env:station_fulfillments="));
+                eprintln!("station references omitted to fit the peer event limit");
+            }
+        }
+        event
+    };
     let event_cid = event.cid()?;
     let parsed = event_as_ref(&event)?;
     let outcome = outcome_from_event(OutcomeEvent {

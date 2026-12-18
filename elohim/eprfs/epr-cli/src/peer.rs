@@ -2454,6 +2454,10 @@ mod lease_line_tests {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GateVerdict {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    host_class: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    consumer_class: Option<String>,
     pub(crate) device: String,
     project: String,
     closure: String,
@@ -2487,6 +2491,8 @@ fn one_slot<'a>(event: &'a FlowEvent, prefix: &str) -> Option<&'a str> {
     let value = values.next()?;
     values.next().is_none().then_some(value)
 }
+
+pub(crate) mod gate_class;
 
 fn verdict_from_event(
     event: &FlowEvent,
@@ -2525,6 +2531,8 @@ fn verdict_from_event(
         verdict_derivation::DerivationClaim::Refused(cause) => (None, Some(cause)),
     };
     Some(GateVerdict {
+        host_class: once("hostClass").and_then(gate_class::reported),
+        consumer_class: None,
         device: device.to_string(),
         project: project.to_string(),
         closure: closure.to_string(),
@@ -2620,11 +2628,18 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
         .ok_or_else(|| {
             PeerCliError::InvalidArguments(format!("--closure needs a value\n{}", usage()))
         })?;
-    let rows: Vec<GateVerdict> =
+    let mut rows: Vec<GateVerdict> =
         sibling_verdicts(&options.root, options.handle.as_deref(), project, closure)?
             .into_iter()
             .map(|(_, row)| row)
             .collect();
+    // Preserve the entire historical wire shape, even in a mixed response.
+    if options.json && rows.iter().any(|row| row.host_class.is_some()) {
+        let class = gate_class::local();
+        for row in rows.iter_mut().filter(|row| row.host_class.is_some()) {
+            row.consumer_class.clone_from(&class);
+        }
+    }
     if options.json {
         println!("{}", serde_json::to_string_pretty(&rows)?);
     } else if rows.is_empty() {
@@ -2971,6 +2986,8 @@ struct CarriedBy {
 struct OpenMissOutput {
     #[serde(flatten)]
     miss: OpenMiss,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stations: Vec<crate::flow::misses::StationEvidence>,
     carried_by: Vec<CarriedBy>,
     /// This device's own declines of this miss, one per grant it was declined under.
     declined: Vec<DeclinedBy>,
@@ -3106,21 +3123,19 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
             )))
         }
     }
-    let store = crate::flow::ledger_view::LocalFlowStore::open(&root)
+    let snapshot = crate::flow::station_crossing::RequestSnapshot::read(&root)
         .map_err(|error| PeerCliError::Peer(PeerError::FlowStore(error)))?;
-    let records = store
-        .records()
-        .map_err(|error| PeerCliError::Peer(PeerError::FlowStore(error)))?;
+    let records = &snapshot.records;
     let admits = |writer: &str| {
         admission
             .as_ref()
             .is_some_and(|allowed| allowed.admits_device(writer))
     };
-    let carries = live_carries(&records, &admits, me.as_deref(), now / 1000);
+    let carries = live_carries(records, &admits, me.as_deref(), now / 1000);
     // One read of which integration refs are fetched serves the probe and the report below.
     let absent = absent_integration_refs(&root);
     let landing = landing_probe_with(&root, absent.clone());
-    let open = open_misses(&records, &admits, me.as_deref());
+    let open = open_misses(records, &admits, me.as_deref());
     // Landing cannot be checked at all only when no integration ref is fetched here.
     let missing_remote_refs: BTreeSet<String> =
         if !open.is_empty() && absent.len() == INTEGRATION_REFS.len() {
@@ -3129,11 +3144,16 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
             BTreeSet::new()
         };
     let (misses, settled_misses) = offerable_misses(open, &landing, now / 1000);
+    let links = (!misses.is_empty()).then(|| snapshot.links(&root));
     let misses = misses
         .into_iter()
         .map(|miss| OpenMissOutput {
+            stations: links
+                .as_ref()
+                .map(|index| index.for_miss(&miss))
+                .unwrap_or_default(),
             carried_by: carried_by(&miss, &carries, me.as_deref()),
-            declined: own_declines(&records, &miss.event, &miss.project, &miss.closure)
+            declined: own_declines(records, &miss.event, &miss.project, &miss.closure)
                 .into_iter()
                 .map(|decline| DeclinedBy {
                     grant: decline.grant,
@@ -3142,7 +3162,7 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
                 })
                 .collect(),
             sibling_declines: sibling_declines(
-                &records,
+                records,
                 &admits,
                 me.as_deref(),
                 &miss.event,
@@ -3171,7 +3191,7 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
         if slots.first().map(String::as_str) != Some(INTENT_TAG) {
             continue;
         }
-        let Some(row) = intent_from_atom(cid, slots, index, me.as_deref(), &records) else {
+        let Some(row) = intent_from_atom(cid, slots, index, me.as_deref(), records) else {
             continue;
         };
         rows.insert(
@@ -3181,7 +3201,7 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
     }
 
     let mut events = Vec::new();
-    for (_, record) in &records {
+    for (_, record) in records {
         let FlowRecord::Event(event) = record else {
             continue;
         };

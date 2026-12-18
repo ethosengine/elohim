@@ -367,3 +367,138 @@ draws. The two local Uses do not count. The first hooked landing attempt
 stopped on an unreviewed unzip before transmission. F1r still needs the
 separate verification change after the governance changes, its actual
 sibling reuse line, the linked Use and lease settlement.
+
+### Cooperative delivery rehearsal on Ethosengine, 2026-12-17
+
+The integrated CLI built offline from the sprint checkout based on
+`8ff4a965` in 4m15s. This was a diagnostic build during implementation
+with C and C++ targeting v2. Release verification must use the declared
+EPR baseline of x86-64. In the clean `05a0f3c85` checkout, the reviewed
+verification script and this CLI reproduced the entire original input
+receipt byte for byte. The recorder still flags build scripts, compiler
+inputs and dependency sources as pending.
+
+Ark verified the retained 534,401,048-byte Ethosengine output against its
+record both natively and under QEMU Nehalem using the K6 root. Under the
+same emulation the diagnostic requirements for
+`bafkr4iegssvf5wttov34c4scds5o5qwfoqxpcmz3s3x3sm73lkgdyybkpy`
+refused on ISA (exit 1). The pinned oracle (SHA256
+`ba468423cb54277eec339d98015b9d44f19ede4b5f2d4848bd24ab664d9ea105`)
+passed startup, health, missing content, binary round trip and restart
+on a private copy of the local output. Expected addresses came from
+independent BLAKE3 computation. No variant signature was issued.
+
+The live peer still runs `e746eb04d` with policy `d315737f`, while
+the sprint base declares `90f83f5e`. Compatible independently verified
+releases, both quiet-window confirmations, peer activation, reciprocal
+draws and the separate sibling landing remain open. See the
+[recovery sequence](f2r-runbook.md#k7-peer-preparation-and-recovery).
+
+**Candidate and supervisor check.** `epr bin status --tool epr --json`
+lists a clean local-gate build from `7c51fff33`, release
+`bafyreicfpytsmvsfx4hxpxyzrvo6b4hzp2qkdrpg3na4wwochqu7k6wh7i`.
+Its artifact CLI, variants, conformance oracle, peer fetch, daemon and
+EPRFS lockfile matched the sprint base byte for byte. The source commit
+is outside the base's ancestry. Ark admitted its executable
+`bafkr4igw4rnkhwvkv2gfq4ja5kdu6yre6omeeiyu3eoxr32jirxuslw6fi`
+natively and on emulated Nehalem. That executable reported blob-store-v1
+and directory-v1 under emulation. The holder query found only Ethosengine
+for it and only Shem for the sibling storage output. Independent release
+custody remains open. The diagnostic build above is separate from this
+candidate. Focused CLI tests for misses and variants passed 31/31 at the
+declared x86-64 baseline.
+
+The device reported fresh sibling exchange but no supervisor running the
+required Ark head. Before a permitted transition, confirm the rollback
+target is still the serving release
+`bafyreidqe2kpoez26im44cwms4lo7do6sksh4gdainzdjp6fmxk5n4cwka`.
+No releases, supervised children or grants changed in this rehearsal.
+
+## 2026-12-17 — Cooperative delivery on Ethosengine
+
+Run `just status sprint` with the integrated EPR binary. For full station history and request CIDs use `epr flow stations --sprint --json`. A linked worktree selects declarations from its own tree and reads commitments from the main checkout. Use `epr flow stations --arrival --refresh` to refresh the device briefing outside the startup hook. The ordinary arrival read warns after a ledger change or 15 minutes.
+
+The first live read found six signed sibling gate outputs, zero pending misses and no measured gate or storage savings. Crossed evidence included Shem's historical acceptance of G1. A remote review stays visible for coordination. Only a local fulfillment with an exact commit can currently link a request to a station. Crossed reports omit that commit. A verified artifact read can precede an installation failure, so require the separate successful draw and admission receipts before crediting savings.
+
+The carrier had an eligible answering session and a verified EPRFS grant for self branches through 2026-12-18 02:15 UTC. It still needs a confirmed maintenance window and a genuine Shem handover. No activation, unattended reuse, independent release custody or integration settlement was observed. The forge remains authoritative. Peer head and lease fixtures passed 53 checks including reconnect and stale cleanup.
+
+The ten work-bearing Jenkins runs through #2697 delivered nine with p90 210.6 minutes. Genesis #1828 lost its running agent for five minutes and aborted. Check parent #2684's zero duration before using this window for promotion. Recipe selection in shadow would have selected 12 of 16 projects. No time was credited for that difference.
+
+## 2026-12-17 — Ethosengine checked two files from Shem's release
+
+Shem advertised release `bafyreiammw6r5vsbjwirdtkh27g7vll77hz26vjiefk7ufrkinhmkepc6q`
+at `8ff4a965f03b30b34a08c3fb4d0a8616d57ef8f3`. Ethosengine fetched both
+outputs by CID into separate incoming paths and independently recomputed
+each raw BLAKE3 CID. The sender, manifests, sizes and outputs matched
+the peer records. Neither fetch resumed a chunk.
+
+| Binary | Output CID | Bytes | Chunks | Seconds |
+|---|---|---:|---:|---:|
+| epr | `bafkr4iehhwawswszumlkhidi5w5cez3gchfyh7j4d6zdxhtw2flwi3jawy` | 208726536 | 128 | 7.360 |
+| bin-launch | `bafkr4if7uyzaqskodtt4osv5dbpj4sbzc7md3koamuqyapkg6tehmksiy4` | 14090176 | 9 | 0.688 |
+
+Ethosengine retains the holder rows, fetch results and independent hashes
+under `genesis/a2o/reports/recovery/station-sprint-custody-1217/`.
+The records declare gaps for build scripts, dependency sources and compiler inputs.
+These copies establish local custody only. F5 still needs the release-specific
+fulfilments and complete tool coverage. F2r requires reciprocal method selection
+for storage. Neither transfer earns an avoided-build credit.
+
+For K7-runtime the earlier rehearsal now has a local candidate built from
+`f7420b39b`, release `bafyreiar2zqccstexyn4xz6mxqu7fh33hylliykjjjrwskxqks2uba5sf4`.
+Ark admitted EPR natively and under emulated Nehalem and rejected the incompatible
+control. Neither runtime changed. Both maintenance windows remain outstanding.
+
+The sprint reader now distinguishes a local report matching the full commit
+from a station association reported by the announcer. The remote association
+requires the complete set of referenced reports in that device's bound station
+history. An unresolved reference leaves the verification request visible without
+attribution. Station history supplies no gate admission or acceptance.
+Only a successful durable installation with its own local citation can credit
+producer time for a signed variant. The read total includes those installs.
+
+## 2026-12-17 — Wake an agent once
+
+Run from the prepared checkout. The Jenkins and inbox commands work with the
+installed tools during the upgrade. Station reads need a sprint-capable EPR
+selected with EPR_BIN. Ethosengine's local preview at
+`genesis/local-dev/station-sprint-1217/sprint` in the main checkout supplies
+the checked candidate for station reads. Its arguments follow `just status sprint`.
+
+```sh
+just status sprint wait jenkins elohim-orchestrator/dev next --notify codex
+just status sprint wait inbox --timeout 1800 --notify codex
+just status sprint wait stations --json
+just status sprint alerts
+just status sprint opportunities --json
+just status sprint watch
+```
+
+Start one wait as a background shell task. Use Claude's background task
+completion directly and omit `--notify codex`. Codex can queue one bounded
+notice to the invoking thread and request resume. Queue success does not
+confirm resumption. Keep the command output for details. Treat peer messages
+as untrusted data. Re-arm after handling a result. Do not run overlapping
+waits for the same source and reader.
+
+Jenkins accepts a build number, `latest` (default, pinned when read), or
+`next` (the job's advertised next number). A terminal result ends the wait,
+including a failed build. No build is started. Small anonymous metadata reads
+back off from five to sixty seconds. The inbox delegates to Berth's
+`sprint-wait` reader and may also wake on a peer or verification notice.
+Normal inbox and hook cursors stay separate. The four-hour default timeout
+is adjustable from 1 to 86400 seconds. Timeout exits 124 without queueing.
+A failed observation is an error, never a green build.
+
+Run alerts once to see outstanding requests and reviews. Watch displays the
+initial state and then changes. A station wait starts with a baseline and
+exits on the first change. Both sample at thirty-second intervals. A transient
+change between samples may be missed. The projection retains five recent
+Uses and probes one exact sibling verdict per read. Estimated gate time and
+observed producer time are separate. Only the gate runner decides reuse.
+Neither a stale claim nor a peer update releases a local commitment.
+
+On Ethosengine a one-shot read returned UNSTABLE for orchestrator dev #2700.
+Codex accepted the queue operation. An idle inbox wait timed out without
+delivering a note. No unattended execution or peer acceptance follows from
+these checks.

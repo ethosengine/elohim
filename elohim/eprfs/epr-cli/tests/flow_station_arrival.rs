@@ -504,3 +504,37 @@ fn presence_is_local_read_only_and_scoped_to_the_requested_station() {
     assert_eq!(other["localClaims"], serde_json::json!([]));
     assert_eq!(std::fs::read(log).unwrap(), before);
 }
+
+#[test]
+fn sprint_follows_a_claim_across_worktree_removal_and_refreshes_a_stale_pass() {
+    let fx = Fixture::new();
+    fx.headline();
+    fx.claim("in-flight/A");
+    assert!(fx.arrival(SESSION).contains("stale briefing"));
+    let linked = fx.temporary.path().join("linked");
+    let path = linked.to_str().unwrap();
+    let fixture_command = git;
+    fixture_command(&fx.root, &["worktree", "add", "-q", "--detach", path]);
+    let view = fx.ok(&["flow", "stations", "--sprint", "--json", "--root", path]);
+    let rows = view["stations"].as_array().unwrap();
+    let a = rows.iter().find(|r| r["address"] == "in-flight/A").unwrap();
+    assert_eq!(a["action"], "claimed");
+    assert_eq!(a["contributions"][0]["session"], SESSION);
+    assert!(rows.iter().any(|r| r["action"] == "available"));
+    let fresh = fx.text(&[
+        "flow",
+        "stations",
+        "--arrival",
+        "--session",
+        SESSION,
+        "--refresh",
+        "--root",
+        path,
+    ]);
+    assert!(
+        fresh.contains("yours:") && !fresh.contains("stale briefing"),
+        "{fresh}"
+    );
+    fixture_command(&fx.root, &["worktree", "remove", path]);
+    assert!(fx.arrival(SESSION).contains("in-flight/A"));
+}

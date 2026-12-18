@@ -101,6 +101,12 @@ pub struct LocalFlowTransaction {
 }
 
 impl LocalFlowTransaction {
+    /// The same locked snapshot, for station crossing to check which records have
+    /// already been enveloped before a landing request references their CIDs.
+    pub(super) fn records_for_crossing(&self) -> Result<Vec<(Cid, FlowRecord)>> {
+        self.raw.records()
+    }
+
     /// Feedback evidence read under this transaction's lock (see
     /// [`SidecarFlowTransaction::feedback_records`]).
     ///

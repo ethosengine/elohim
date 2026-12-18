@@ -3507,7 +3507,7 @@ test('grade shadow: it reuses the sibling read the reuse decision made and adds 
   const on = run(scene);
   assert.equal(off.eprPeerReads, 1, 'the reuse decision reads the sibling verdicts once');
   assert.equal(on.eprPeerReads, 1, 'the shadow adds no second flow-store reader');
-  assert.match(on.gradeLines[0], /own: green; independent, signature-checked: 0 \(no reader checks a sibling's signature yet\); sibling claims, signature unchecked: 1 \(sibling z6MkpZRhMw…0001 green\)/);
+  assert.match(on.gradeLines[0], /own: green; independent, signature-checked: 0 \(device-bound computed results only\); sibling claims, signature unchecked: 1 \(sibling z6MkpZRhMw…0001 green\)/);
   const reportOnly = run({ siblings: [{ success: true }] });
   assert.equal(reportOnly.eprPeerReads, 1, 'with no reuse asked the shadow makes the one bounded read itself');
 });
@@ -3516,7 +3516,7 @@ test('grade shadow: the runner says own apart, siblings as unchecked claims, a c
   const { run } = gradeFixture(t);
   const twice = run({ evidence: 'reuse', local: [{ success: true }, { success: true, builtAt: '2026-11-24T00:00:00Z' }],
     siblings: [{ success: true }, { success: true }], ci: { success: true, inputsHash: 't'.repeat(40), agentId: 'a'.repeat(64) } });
-  assert.match(twice.gradeLines[0], /class a library crate; executions for this closure: own: green; independent, signature-checked: 0 \(no reader checks a sibling's signature yet\); sibling claims, signature unchecked: 1 \(sibling z6MkpZRhMw…0001 green\); carrier: jenkins green at this commit \(keyed on the commit tree, not this closure\)/);
+  assert.match(twice.gradeLines[0], /class a library crate; executions for this closure: own: green; independent, signature-checked: 0 \(device-bound computed results only\); sibling claims, signature unchecked: 1 \(sibling z6MkpZRhMw…0001 green\); carrier: jenkins green at this commit \(keyed on the commit tree, not this closure\)/);
   assert.match(twice.gradeLines[0], /disagreements: none; would suffice: unexamined: the crate's own key/);
   assert.doesNotMatch(twice.gradeLines[0], /would suffice: yes/);
   assert.equal(twice.gradeRows[0].step, 'fixture:grade:library-crate:n0c1:na');
@@ -4036,4 +4036,16 @@ test('orchestrator-tree: the real key is the same with EPR_FOLLOW_SIBLING and PN
   assert.ok(row, 'the key carries the envelope row');
   assert.ok(Object.values(row.tools).every(id => id.store || id.version), 'each declared tool enters by identity');
   assert.doesNotMatch(JSON.stringify(row), new RegExp(`${home}|${process.env.HOME || '/nonexistent-home'}`));
+});
+
+test('reuse reports only proven producer and consumer bundles, including older rows', async () => {
+  const { reuseClasses } = await import('./gate-runner.mjs');
+  const v2 = 'x86-64-v2', v3 = v2 + ',x86-64-v3';
+  for (const consumerClass of [v2, v3]) {
+    assert.equal(reuseClasses({ hostClass: v2, consumerClass }),
+      'producer class ' + v2 + ', consumer class ' + consumerClass);
+  }
+  for (const row of [{}, { hostClass: 'private', consumerClass: 'private' }]) {
+    assert.equal(reuseClasses(row), 'producer class unmeasured, consumer class unmeasured');
+  }
 });

@@ -70,12 +70,12 @@
     },
     "genesis/agentic/bin/berth": {
       "mode": "100755",
-      "sha256": "ab410c249126e2bd84da462d69a9356261b0c1060ba230d7c0d28ba4988898d7",
+      "sha256": "1dcbd90615b256b71004284b0b2e5ca833a1116451d3224fd604d4f80396d077",
       "site": "ordinary local session and observation adapters; shift proxy out of scope"
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "084cf05f8e1e18014e3d5840222a76c91c62b179d5d36c9cc37625747e29404f",
+      "sha256": "ffaf7aa55b8957de48a7058a752dd66a695385859f78ca097eaa95bc78c40cf2",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -115,7 +115,7 @@
     },
     "genesis/orchestrator/crate-keys.mjs": {
       "mode": "100644",
-      "sha256": "6d5b10f8ef3f483e43bd66efa0a28c1f0640874b5a62eefd144e5e280deb6465",
+      "sha256": "a291d8fb095397ab2b4b81c8603a76a7a5b1e6a1561b1c039eef3c3e6d175fd2",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/device-epr.mjs": {
@@ -195,7 +195,7 @@
     },
     "genesis/orchestrator/gate-grade.mjs": {
       "mode": "100644",
-      "sha256": "c5292a09602af2270e8db16ca5102aa9bb4fda2bb193f73ddc90260cc2d7f9ce",
+      "sha256": "9a25b4954ea998dd7d9eb424c0992f125f7c01e3f202ecf0908eb8da831ab9cd",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grant.mjs": {
@@ -250,7 +250,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "f4819d2b601510871c8f9be21cdb2fa0b0a1f130226c82e054e6ba52fc1248bd",
+      "sha256": "13f2385d36aee8f82836864fb6b73c362f1b754e8a3ff0988d1a55539e479937",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -260,7 +260,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "2395f0091ec7bb380396be6a94c167b875dfdc79606be288de68452af7802ce3",
+      "sha256": "5af19bcc4d4d79a3c7bca5a5a93fe7bee3ae6e6b97c22f1946bf04906ced156c",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-source-state.mjs": {

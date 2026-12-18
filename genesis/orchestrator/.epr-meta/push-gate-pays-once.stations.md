@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: push-gate-pays-once
-version: 1
+version: 2
 ---
 
 - **A** — eprfs-core slice 4 is what the gate keys on: a component's view can be asked for by its `.epr-meta` root, and ark's closure-metadata projection is retired
@@ -90,6 +90,8 @@ version: 1
 
 - **Attest-crate-eprfs** — eprfs records a verdict per crate, keyed on the crate's own closure, so that `GATE_NARROW=on` has somewhere honest to record
 
+  After: Attest-crate-shadow
+
   Verify: in shadow, for a commit that changes one eprfs crate, the per-crate keys of crates outside
   its reverse dependencies are unchanged and those inside move; a mutation of one crate's path
   dependency moves that crate's key. After the ruling and review: a landing that changes one crate
@@ -112,3 +114,11 @@ version: 1
 
   Verify: in shadow, for each gate taken, its row in a re-run of the tree-scope computation reads
   paths, not tree, and a documentation-only commit outside its reads leaves its key unchanged.
+
+- **Attest-crate-shadow** — Sign each fully covered EPRFS crate under a separate shadow step after the workspace passes
+
+  Verify: Run a clean full EPRFS gate with GATE_CRATE_ATTEST=shadow and verify each reported key with brit-build-ref. Check a path dependency mutation, a moved checkout and an incomplete step set. The workspace gate decision stays identical.
+
+- **Forecast-work** — Expose upcoming gate costs, overlapping builds and new requests before a push
+
+  Verify: Run the build-forecast host scenario and the sprint forecast tests. An agent gets one notice for newly predicted long work or a newly available request. A stale peer, missing capacity or a changed estimate grants no execution.

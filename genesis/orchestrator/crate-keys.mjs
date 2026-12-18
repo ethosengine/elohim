@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { dirname } from 'node:path';
+import { dirname, relative } from 'node:path';
 
 // Mirrors the eprfs gate's steps (genesis/orchestrator/gate-eprfs.sh, the root justfile's `_gate-eprfs`). Only Cargo workspace-wide steps can
 // honestly attribute their closure key to every member; the other steps cover different tools.
@@ -96,6 +96,11 @@ export function crateKeys({
           features: [...(node.features || [])].sort(),
         };
         if (pkg.source == null) {
+          // Cargo path IDs contain the absolute checkout. Bind the same package
+          // by its relative manifest location on each admitted device.
+          if (metadata.workspace_root) {
+            dependency.id = JSON.stringify([pkg.name, pkg.version, relative(metadata.workspace_root, pkg.manifest_path)]);
+          }
           const tree = treeOf(dirname(pkg.manifest_path));
           if (!tree) throw new Error(`tree absent for non-member path dependency ${pkg.name}`);
           dependency.tree = tree;
@@ -105,7 +110,7 @@ export function crateKeys({
       for (const dep of node.deps || []) walk(dep.pkg);
     };
     walk(id);
-    return digest(reached.sort((a, b) => a.id.localeCompare(b.id)));
+    return digest(reached.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   };
   const keyOf = id => {
     const node = nodes.get(id) || { deps: [] };
@@ -130,4 +135,29 @@ export function crateKeys({
   return Object.fromEntries([...packages.values()]
     .sort((a, b) => a.name.localeCompare(b.name))
     .map(pkg => [pkg.name, keyOf(pkg.id)]));
+}
+
+// A separate Brit step per crate. No workspace lookup uses this namespace.
+// Bind all workspace-wide phases together. A partial or failed run says nothing
+// about any crate. Time belongs to the workspace and is never multiplied here.
+export function crateAttestations(rows, metadata) {
+  if (!rows?.length || !metadata?.workspace_members?.length) return [];
+  const phases = Object.keys(EPRFS_RECIPE_STEP_COVERAGE).filter(k => EPRFS_RECIPE_STEP_COVERAGE[k]);
+  const names = metadata.packages.filter(p => metadata.workspace_members.includes(p.id)).map(p => p.name);
+  if (new Set(names).size !== metadata.workspace_members.length || names.length !== metadata.workspace_members.length ||
+      rows.length !== phases.length * names.length) return [];
+  const byStep = new Map(rows.map(r => [r.step, r]));
+  const result = [];
+  for (const name of names.sort()) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(name)) return [];
+    const keys = {};
+    for (const phase of phases) {
+      const row = byStep.get('eprfs:' + phase + ':' + name);
+      if (row?.status !== 'green' || row.parent !== 'eprfs:' + phase ||
+          row.synthesized !== false || row.outcome !== 'ran' || !/^[a-f0-9]{64}$/.test(row.key)) return [];
+      keys[phase] = row.key;
+    }
+    result.push({ name: 'eprfs-crate-shadow-' + name, key: digest({ version: 1, name, keys }) });
+  }
+  return result;
 }

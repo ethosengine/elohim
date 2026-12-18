@@ -3134,13 +3134,14 @@ class BerthInboxTest(unittest.TestCase):
                  "p90S": p90, "waitUntil": wait, "at": 1000}
                 for project, closure, p90, wait in (
                     ("storage", "b" * 64, 90, 3660), ("eprfs", "c" * 64, 601, 3720))]
+        rows[0]["stations"] = [{"address": "delivery/verify"}, {"address": "invalid\nmessage"}]
         answer = subprocess.CompletedProcess([], 0, json.dumps(rows), "")
         with mock.patch.object(_NS["_SilenceWatch"], "_miss_lines", _real_miss_lines), \
                 mock.patch.object(self.berth, "epr_bin", return_value="/stub/epr"), \
                 mock.patch("subprocess.run", return_value=answer) as run:
             lines, _ = self.follow_through([not_a_device(), not_a_device()], "--reader", "misses")
             self.assertEqual(lines, [
-                "[berth] miss open: storage at aaaaaaaaaaaa from z6MkOtherD… "
+                "[berth] miss open: storage for delivery/verify at aaaaaaaaaaaa from z6MkOtherD… "
                 "(closure bbbbbbbbbbbb, p90 90s, wait-until 01:01Z) — run it: "
                 "just gate storage at that commit, or leave it",
                 "[berth] miss open: eprfs at aaaaaaaaaaaa from z6MkOtherD… "

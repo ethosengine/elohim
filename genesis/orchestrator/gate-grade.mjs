@@ -8,8 +8,7 @@
 //   - own: this device's execution, from a note `brit-build-ref build find` verified and this
 //     workspace's key signed. It is printed apart. It is not an independent execution.
 //   - independent, signature-checked: another admitted device's green whose own signature this
-//     device checked. No reader checks a sibling verdict's brit signature today, so this is 0,
-//     and the line says so. Nothing here invents that check.
+//     device checked and bound to the current execution. Each device counts at most once.
 //   - sibling claims, signature unchecked: a `gate-verdict@1` row from `epr peer verdicts`, which
 //     admits the sending device by the roster. It is a claim: counted on its own, one per device,
 //     and it never contributes to sufficiency.
@@ -141,7 +140,7 @@ const closureOf = record => (typeof record === 'string' && record.length > 0 ? r
  */
 export function countExecutions({
   project, key, selfId = null, local = [], unverifiable = [], misplaced = [], siblings = [], enrichments = [], carriers = [],
-  unread = [],
+  unread = [], checkedSibling = () => false,
 }) {
   const devices = new Map(); // device id -> { who, green, red, own }
   const ignored = [];
@@ -186,7 +185,9 @@ export function countExecutions({
     if (closure !== key || row.project !== project) { ignored.push(`a sibling verdict for another closure or project (${row.project || '?'} ${short(closure)})`); continue; }
     if (typeof row.device !== 'string' || !row.device.startsWith('did:key:')) { ignored.push('a sibling verdict naming no device key'); continue; }
     if (typeof row.success !== 'boolean') { ignored.push(`a sibling verdict from ${shortDevice(row.device)} with no verdict`); continue; }
-    verdict(device(row.device, `sibling ${shortDevice(row.device)}`), row.success, null);
+    const entry = device(row.device, `sibling ${shortDevice(row.device)}`);
+    verdict(entry, row.success, null);
+    if (row.success && checkedSibling(row)) entry.checked = true;
   }
   for (const row of enrichments) {
     if (row?.kind !== 're-executed') { ignored.push(`an enrichment of kind ${row?.kind || 'unknown'}`); continue; }
@@ -210,13 +211,13 @@ export function countExecutions({
   }
 
   const own = devices.get('self') || null;
-  const claims = [...devices.values()].filter(entry => entry.green && !entry.own);
+  const greens = [...devices.values()].filter(entry => entry.green && !entry.own);
+  const claims = greens.filter(entry => !entry.checked);
   return {
     // This device's own execution: said apart, never an independent execution.
     own: own ? (own.red ? (own.green ? 'green and red' : 'red') : 'green') : 'none',
     ownGreen: Boolean(own?.green),
-    // Another device's green whose signature this device checked. No such check exists today.
-    independent: 0,
+    independent: greens.length - claims.length,
     // Roster-admitted sibling greens whose brit signature was not checked: claims.
     claims: claims.length,
     by: claims.map(entry => `${entry.who} green`),
@@ -245,6 +246,7 @@ export function wouldSuffice(cls, tally) {
   if (cls === 'library-crate') return { suffice: 'unexamined', why: 'the crate\'s own key (the row reads a green at that key; only the project key was read)' };
   if (cls === 'serving-path') return { suffice: 'unexamined', why: 'the household witness the row requires at dev and main' };
   if (tally.ownGreen) return { suffice: 'yes', why: 'row: this device\'s own green for this key' };
+  if (tally.independent > 0) return { suffice: 'yes', why: 'signature-checked independent execution' };
   if (tally.claims > 0) return no('a sibling\'s claim is signature-unchecked and does not count; no signature-checked independent execution and no own green');
   return no(tally.carried.length > 0
     ? 'a carrier\'s result counts 0 executions and is not yet eligible to stand alone'
@@ -256,7 +258,7 @@ export function gradeLine(project, { change, tally, would }, today) {
   const parts = [];
   parts.push(change.cls ? `class ${change.label}` : `class: undetermined (${change.why})`);
   parts.push(`executions for this closure: own: ${tally.own}`
-    + `; independent, signature-checked: ${tally.independent} (no reader checks a sibling's signature yet)`
+    + `; independent, signature-checked: ${tally.independent} (device-bound computed results only)`
     + `; sibling claims, signature unchecked: ${tally.claims}${tally.by.length ? ` (${tally.by.join(', ')})` : ''}`
     + `; carrier: ${tally.carried.length ? tally.carried.join(', ') : 'none'}`);
   if (tally.ignored.length) parts.push(`not counted: ${tally.ignored.join(', ')}`);

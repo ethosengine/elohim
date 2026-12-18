@@ -600,7 +600,8 @@ look kind="page" target="":
     esac
 
 # Show the runtime, habits, saga, CI preview, seed, or RAM-guard state.
-status view="all":
+[positional-arguments]
+status view="all" *args:
     #!/usr/bin/env bash
     set -euo pipefail
     runtime() {
@@ -610,8 +611,9 @@ status view="all":
       done
       "{{ app_dir }}/scripts/hc-mesh.sh" status 2>/dev/null || true
     }
-    case "{{ view }}" in
+    case "$1" in
       runtime) runtime ;;
+      sprint) shift; exec node "{{ root }}/genesis/orchestrator/sprint.mjs" "$@" ;;
       habits) python3 "{{ root }}/.claude/scripts/habits-status.py" --full ;;
       saga) python3 "{{ root }}/.claude/scripts/saga-status.py" ;;
       ci) node "{{ root }}/genesis/orchestrator/preview.mjs" origin/dev ;;
@@ -635,7 +637,7 @@ status view="all":
       # REFUSED naming its fix; exit 1 on any REFUSED. Spec: elohim/lvi/docs/specs/2026-10-10-workspace-arrival-as-declared-device.md
       device) exec "${EPR_BIN:-epr}" device status --root "{{ root }}" ;;
       all) runtime; python3 "{{ root }}/genesis/agentic/bin/ram-guard" status --brief || true; "${EPR_BIN:-epr}" device status --root "{{ root }}" || true; python3 "{{ root }}/.claude/scripts/habits-status.py" ;;
-      *) echo "status view must be all|runtime|habits|saga|ci|seed|ram|gates|device" >&2; exit 2 ;;
+      *) echo "status view must be all|runtime|habits|sprint|saga|ci|seed|ram|gates|device" >&2; exit 2 ;;
     esac
 
 # Generate or verify derived interfaces. Safe default: verify.

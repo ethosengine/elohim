@@ -338,7 +338,8 @@ pub fn participate_with(
         }
     }
 
-    let labels = read_labels(&canonical_root);
+    let ledger = super::sprint::ledger_root(&canonical_root)?;
+    let labels = read_labels(&ledger);
     let repo_scope = super::repository_scope(&canonical_root).ok();
 
     // The one declaration lookup: a station nobody has claimed has no stored record, so only the
@@ -346,7 +347,8 @@ pub fn participate_with(
     // path, so it needs neither the flow log nor the label map to be listed.
     let declared = super::stations::declared(&canonical_root);
     let mut contacts = BTreeMap::new();
-    let flows = read_flows(&canonical_root, &declared, &mut contacts);
+    let mut reports = super::misses::Reports::default();
+    let flows = read_flows(&ledger, &declared, &mut contacts, &mut reports);
 
     // Flow-backed sources.
     match &flows {
@@ -469,7 +471,10 @@ pub fn participate_with(
                 )),
             };
             labelled(COMMITMENTS, path_bearing.then(|| commitments(&ctx)));
-            labelled(LANDING_INTENTS, Some(landing_intents(&ctx)));
+            labelled(
+                LANDING_INTENTS,
+                Some(landing_intents(&ctx, &ledger, reports)),
+            );
             labelled(NOTES, Some(notes(&ctx)));
         }
     }
@@ -651,6 +656,7 @@ fn read_flows(
     root: &Path,
     declared: &super::stations::Declared,
     contacts: &mut BTreeMap<String, String>,
+    reports: &mut super::misses::Reports,
 ) -> FlowSnapshot {
     let text = match std::fs::read_to_string(root.join(FLOW_LOG_REL)) {
         Ok(text) => text,
@@ -670,8 +676,11 @@ fn read_flows(
     };
     let raw = super::ledger_view::decode_for_crossing(complete)
         .map_err(|error| format!("{FLOW_LOG_REL} could not be decoded: {error}"))?;
-    // Resolve only contact hints from transport, then discard it before any local replay.
-    let rows = super::station_crossing::readings(root, &raw, declared);
+    // Resolve contact hints and attribution before discarding transport for local replay.
+    let (rows, linked) = super::station_crossing::readings_and_reports(root, &raw, declared);
+    if partial.is_none() && declared.read_issue.is_none() {
+        *reports = linked;
+    }
     let fresh = super::station_crossing::fresh_claims(
         root,
         &rows,
@@ -1159,10 +1168,46 @@ fn commitments(ctx: &FlowCtx<'_>) -> (Vec<Item>, Vec<Excluded>) {
 
 /// Landing intents (P6): live until landed, withdrawn, dismissed or superseded. They are scoped
 /// to the repository, so they are in scope only when the directory is the root.
-fn landing_intents(ctx: &FlowCtx<'_>) -> (Vec<Item>, Vec<Excluded>) {
+fn landing_intents(
+    ctx: &FlowCtx<'_>,
+    ledger: &Path,
+    reports: super::misses::Reports,
+) -> (Vec<Item>, Vec<Excluded>) {
     let mut seen = HashSet::new();
     let mut items = Vec::new();
     let (mut tally, mut order) = (BTreeMap::new(), Vec::new());
+    if ctx.scope.dir.is_empty() {
+        for request in super::misses::requests_with_reports(ledger, ctx.records, || reports)
+            .into_iter()
+            .filter(|r| r.pending)
+        {
+            let miss = request.miss;
+            let mut serves = vec![miss.intent, miss.commit, miss.closure];
+            let source = if miss.announcer.is_some() && !request.stations.is_empty() {
+                " (stations reported by requester)"
+            } else {
+                ""
+            };
+            serves.extend(request.stations.into_iter().map(|s| s.address));
+            items.push(ctx.base.item(Parts(
+                format!("{}:{}", miss.event, miss.project),
+                format!(
+                    "verification requested for {} by {}{source}",
+                    miss.project,
+                    miss.announcer.as_deref().unwrap_or("this device")
+                ),
+                Known::Known(serves),
+                Roles {
+                    stewards: no_link("steward", "miss"),
+                    gifters: no_link("gifter", "miss"),
+                    receivers: no_link("receiver", "miss"),
+                },
+                Known::unknown("a gate estimate is not a saving"),
+                vec![],
+                "inspect epr peer intents --misses --json before offering verification".into(),
+            )));
+        }
+    }
     for (cid, record) in ctx.records {
         let FlowRecord::Intent(intent) = record else {
             continue;

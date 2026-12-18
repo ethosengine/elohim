@@ -78,3 +78,5 @@ DELTA 2026-12-17 (K7, unwired). On d9c89b778 the storage script’s --inputs-onl
 DELTA 2026-12-17 (Shem). The installed AlmaLinux 10 x86_64_v2 unzip 6.0-69.el10 matched the signed RPM bytes. The Genesis view distinguishes all three reviewed digests and rejects unknown builds. Both focused gate-recipe-key tests passed.
 
 DELTA 2026-12-17 (K7, unwired). In 17 storage wrapper checks, conform and method-only draw preserved the scrubbed tool environment and propagated refusal 3 without calling put. Only the no-argument request produced in the fixture. Live sibling draws remain open.
+
+DELTA 2026-12-17 (K7, unwired). All five f2r_preflight tests passed, including checks for a replayed copy Use, substituted Produce, reused destination and altered build duration. Live signature verification and reciprocal draws remain open.

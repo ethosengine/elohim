@@ -3441,6 +3441,14 @@ class CarryWatchTest(CarryWatchFixture):
     def declined_reset(self):
         Path(self.root, W["DECLINE_LEDGER"]).unlink(missing_ok=True)
 
+    def test_no_moored_answerer_is_visible_and_never_takes_a_seat(self):
+        self.moorings = []
+        _code, lines = self.run_watch()
+        self.assertTrue(any("no proposal delivered to a moored answerer" in line for line in lines))
+        self.assert_declined("unanswered", lines)
+        self.assertEqual(self.observed, [("carry-unanswered@1", self.misses[0]["event"])])
+        self.assertEqual((self.proposals(), self.granted_claims(), self.seats()), ([], [], []))
+
     def test_p7_unanswered_declines_and_observes_once(self):
         self.acks = {}
         code, lines = self.run_watch()

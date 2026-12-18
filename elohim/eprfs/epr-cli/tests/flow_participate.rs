@@ -408,6 +408,53 @@ fn participate_against_no_stores_leaves_the_directory_byte_identical() {
 }
 
 #[test]
+fn a_new_worktree_reads_the_main_verification_request_after_the_first_worktree_is_gone() {
+    let dir = fixture(false);
+    let root = dir.path();
+    let temp = TempDir::new().unwrap();
+    let first = temp.path().join("first");
+    let next = temp.path().join("next");
+    git(
+        root,
+        &["worktree", "add", "--detach", first.to_str().unwrap()],
+    );
+    let scope = repository_scope(root).unwrap();
+    let mut store = SidecarFlowStore::open(root).unwrap();
+    let ask = store
+        .append(event(
+            scope,
+            scope,
+            "dev-landing",
+            &[
+                "dev-landing:misses",
+                "Ifixture",
+                "reason:misses",
+                "measure:dev-landing@1",
+                "value:1",
+                "env:change=Ifixture",
+                "env:ref=refs/heads/self/work",
+                "env:commit=0123456789abcdef0123456789abcdef01234567",
+                "env:miss=eprfs=abcdef",
+            ],
+            vec![],
+        ))
+        .unwrap();
+    let read = |path: &Path| {
+        let result = participate::participate_with(path, ".", LIMIT, &probes(root)).unwrap();
+        let json = as_json(&result);
+        group(&json, "landing intents")[0].clone()
+    };
+    let before = read(&first);
+    assert!(before.to_string().contains(&ask.to_string()));
+    git(root, &["worktree", "remove", first.to_str().unwrap()]);
+    git(
+        root,
+        &["worktree", "add", "--detach", next.to_str().unwrap()],
+    );
+    assert_eq!(before, read(&next));
+}
+
+#[test]
 fn participate_against_a_populated_fixture_changes_nothing() {
     let dir = fixture(true);
     let config = TempDir::new().unwrap();

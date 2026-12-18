@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from f2r_storage import read_map
-from f2r_preflight import below, check_draw, check_tool, probe
+from f2r_preflight import below, check_draw, check_pair, check_tool, probe
 
 
 class Floor(unittest.TestCase):
@@ -53,11 +53,25 @@ class Floor(unittest.TestCase):
                     requires="requirements", buildNote="build", use="use", bytes=9)
         expected = dict(requested="a", produced="b", family="family", peer="peer",
                         output="output", manifest="manifest", membership=refs)
-        authority = dict(kind="variant", keyCid="b", requestedKey="a", variantSet="set", output="output")
+        authority = dict(kind="variant", produce="produce", keyCid="b", requestedKey="a", variantSet="set", output="output")
         receipt = dict(**refs, keyCid="b", requestedKey="a", producer="peer", family="family",
                        fetchedFrom=["peer"], output="output", manifest="manifest", ark="permit",
                        authority=authority, bytesFetched=6, bytesCached=3, producerBuildMs=7, seconds=1)
         check_draw(receipt, **expected)
+        copy = dict(conformanceCopy=True, authority=dict(kind="output", cid="output"),
+                    output="output", manifest="manifest", fetchedFrom=["peer"],
+                    installed="/conform", use="copy-use")
+        pair = {**expected, "membership": dict(**refs, copyUse="copy-use", producerBuildMs=7)}
+        draw = dict(receipt, installed="/draw")
+        check_draw(draw, **pair, copy=copy)
+        for change in [dict(conformanceCopy=True), dict(installed="/conform"), dict(producerBuildMs=8),
+                       dict(authority={**authority, "produce": "other"})]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check_draw({**draw, **change}, **pair, copy=copy)
+        for change in [dict(conformanceCopy=False), dict(installed=1), dict(use="use"), dict(output="changed"),
+                       dict(fetchedFrom=["other"]), dict(authority=authority)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check_draw(draw, **pair, copy={**copy, **change})
         for field in refs.keys() - {"bytes"}:
             with self.subTest(field=field), self.assertRaises(ValueError):
                 check_draw({**receipt, field: "changed"}, **expected)
@@ -65,6 +79,34 @@ class Floor(unittest.TestCase):
                        dict(authority={**authority, "variantSet": "wrong"}), dict(seconds=None)]:
             with self.assertRaises(ValueError):
                 check_draw({**receipt, **change}, **expected)
+
+    def test_interrupted_reciprocal_pair_needs_recovery_and_four_distinct_uses(self):
+        def leg(local, peer):
+            refs = dict(variantSet="set", suite="suite", proof="affirm", produce="produce-" + peer,
+                        requires="requirements", buildNote="build-" + peer, use="draw-" + local,
+                        copyUse="copy-" + local, bytes=9, producerBuildMs=7)
+            expected = dict(requested=local, produced=peer, family="family", peer=peer,
+                            output="output", manifest="manifest", membership=refs)
+            copy = dict(conformanceCopy=True, authority=dict(kind="output", cid="output"),
+                        output="output", manifest="manifest", fetchedFrom=[peer],
+                        installed="/conform", use=refs["copyUse"])
+            authority = dict(kind="variant", produce=refs["produce"], keyCid=peer,
+                             requestedKey=local, variantSet="set", output="output")
+            draw = dict(**refs, keyCid=peer, requestedKey=local, producer=peer, family="family",
+                        fetchedFrom=[peer], output="output", manifest="manifest", ark="permit",
+                        authority=authority, bytesFetched=6, bytesCached=3, seconds=1, installed="/draw")
+            return dict(expected=expected, copy=copy, draw=draw)
+
+        a, b = leg("a", "b"), leg("b", "a")
+        for change in [dict(bytesFetched=5), dict(ark="deny"), dict(output="corrupt"), dict(use=None)]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check_pair(a, {**b, "draw": {**b["draw"], **change}})
+        self.assertEqual(check_pair(a, b)["bytesFetched"], 12)
+        with self.assertRaisesRegex(ValueError, "reciprocal"):
+            check_pair(a, leg("b", "c"))
+        b["copy"]["use"] = b["expected"]["membership"]["copyUse"] = a["draw"]["use"]
+        with self.assertRaisesRegex(ValueError, "replayed"):
+            check_pair(a, b)
 
     def test_reciprocal_selection(self):
         for local, remote in [("ethos", "shem"), ("shem", "ethos")]:

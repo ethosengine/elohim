@@ -350,3 +350,23 @@ DELTA 2026-12-17 (F5, RED preserved). At d9c89b778 Ethosengine and Shem built th
 DELTA 2026-12-17 (K7, RED preserved). Ethosengine verified AlmaLinux's signed v2 GCC 14.4.1 and binutils 2.41-63 packages against Shem's six reported executable hashes including unzip from its own package. With GCC 14.3.1 and 14.4.1 the local 99-line input documents differed only on the five compiler rows. Both PIE modes ran and 203 artifact tests passed. Sibling production and reciprocal draws still require separate live evidence.
 
 DELTA 2026-12-17 (K7, RED preserved). On 05a0f3c85 Ethosengine and Shem produced 534,401,048 and 534,586,400 bytes with distinct keys under one family. Both local repeats hit. Both published notes matched their custody records. The two sibling draws await compatible daemons and the fresh F1r landing awaits integration.
+
+DELTA 2026-12-17 (K7, RED preserved). The integrated diagnostic CLI reproduced the retained 05a0f3c85 Ethosengine input receipt. Ark admitted the recorded bytes under Nehalem and refused the incompatible diagnostic. The local oracle passed. Both sibling draws and the F1r landing remain open. See the artifact-store STATE rehearsal.
+
+DELTA 2026-12-17 (red retained). A sprint read of the main ledger from the linked checkout exposed six sibling gate outputs and no measured local draws. Bound peer testimony now prompts coordination even after an active claim expires. K7-runtime precedes K7-conformance and K7-draw, with K7-F1r tracking fresh reuse independently of the historical G1 receipt.
+
+DELTA 2026-12-17 (red retained). The 53 peer head and lease fixtures passed including reconnect and stale cleanup. The carrier grant verified and the answerer was eligible. No open miss was offered. F4 still needs an unattended draw and linked reuse.
+
+DELTA 2026-12-17 (red retained). Ethosengine fetched and independently rehashed Shem's 8ff4a965 EPR and launcher, 222816712 bytes in total. All 21 landing-intent tests passed including exact-commit references and idempotent replay. F5 still needs the remaining tools and release fulfilments. Neither fetch was a method-only storage draw.
+
+DELTA 2026-12-17 (red retained). Opt-in station and inbox waits, opportunity discovery and Jenkins waits passed 27 focused checks. Codex queued one notice for dev #2700 UNSTABLE. Idle resume, an actual peer handoff and gate reuse remain unproven.
+
+DELTA 2026-12-17 (Ethosengine, K7 offline only). The retained f060583d5 peer fetch test binary passed 29/29 including resumed transfers, corrupt chunks and cold conformance copies. Six offline preflight tests passed including reciprocal key reversal and four distinct Uses. Live draw and activation remain open.
+
+DELTA 2026-12-17 (F3b-exec-root). At 74116c678 all 25 gate_reuse projects were among the 29 complete inventories for 62 local gates. All four machinery checks passed, including the watcher floor. Ethosengine recorded fulfillment bafyreiam2dfvl2blgz5h7tvfvjdwwt7ebb4qpksw4n7rjfwgyf5ijabtg4 against its main checkout. Integrated review and acceptance remain open.
+
+DELTA 2026-12-17 (G2). Native host fixtures exposed only proven v2 and v3 bundle names. The sibling reuse fixture retained its decision and signer text with unmeasured historical classes. A live two-class reuse is outstanding.
+
+DELTA 2026-12-17 (F4-ask and K7-F1r, open). The signed fixture joined the miss, Produce, Use and settlement and measured 252.564 producer seconds. The 041deead demonstration has a Produce here and no qualifying settlement. The device channel excludes gate-use@1. Neither the historical demonstration nor a missing Use proves the new landing. All 38 sprint tests passed including one-shot evidence, partial reads and cancellation.
+
+DELTA 2026-12-17 (G2 compatibility). The full gate caught an extra consumerClass on two historical JSON fixtures. Both original peer_verdicts tests and the new mixed-class case passed after limiting consumerClass to rows with a recognized producer class.

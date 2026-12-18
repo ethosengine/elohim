@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: sprint-lands-each-closure-once
-version: 1
+version: 5
 ---
 
 - **C** — brit signs `DerivationRecord` bodies and its notes carry them; a brit push keeps the fast-forward check under an explicit lease
@@ -129,3 +129,25 @@ version: 1
 - **F3-exec-root** — Give the gates worth carrying execution-root coverage: extract the long gates’ recipes into audited committed scripts with exact bindings and lookup contracts, add cargo-bootstrap support, start with `eprfs`, without loosening the inventory to accept what it cannot account for. Met when a real second-device `eprfs` miss is carried green with start and end checks and reused on the lander.
 
 - **F3b-exec-root** — Give the remaining long gates the same execution-root coverage as `eprfs`: an audited inventory for each, in the form F3-exec-root set. Three inventories are complete. Split from F3-exec-root (then named F3) on 2026-12-06, when F3 was ticked on its own “Met means” sentence.
+
+- **K7-runtime** — Verify and activate compatible peer releases on both devices in confirmed quiet windows
+
+  Verify: Record release and rollback CIDs, custody, supervisor readiness and fresh head exchange on Ethosengine and Shem.
+
+- **K7-conformance** — Judge both retained storage outputs against the pinned suite on isolated copies
+
+  After: K7-runtime
+
+  Verify: Verify signed membership for the two distinct producer keys and confirm both ordinary caches remain cold.
+
+- **K7-draw** — Fetch storage by method in both directions without compilation
+
+  After: K7-conformance
+
+  Verify: Run the reciprocal receipt checker, including membership, linked Uses, transferred bytes and the v2 admission and v3 refusal probes.
+
+- **K7-F1r** — Reuse a fresh Ethosengine gate during a hooked Shem landing after governance lands
+
+  After: K7-runtime
+
+  Verify: Preserve historical G1. Require a new eligible commit, sibling independence in the push log, signed Use linked to Produce, and successful lane settlement.

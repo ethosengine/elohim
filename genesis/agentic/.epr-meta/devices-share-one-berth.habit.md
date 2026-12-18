@@ -101,3 +101,5 @@ DELTA 2026-12-15 (status unchanged) — ThinkPad matched 13 Shem and 51 Ethoseng
 DELTA 2026-12-15 (status unchanged, isolated evidence) — Lane-revision passed the ten-step drain scenario, two successive signed fixture changes and 88 Berth claim tests. Landing-coordination passed four queue tests. No device has voted on the live change in this pass.
 
 DELTA 2026-12-15 (status unchanged) — Refuse active roles from an unversioned lease reader or one omitting the refusal list. All 89 Berth claim tests and five queue tests pass. Legacy all-peer confirmation still applies before a vote.
+
+DELTA 2026-12-17 (status unchanged) — Berth names linked stations on gate requests and the watcher reports an undelivered proposal before declining. All 175 CarryWatchTest and BerthInboxTest cases passed. Live unattended carry still needs a fresh grant and eligible answerer.

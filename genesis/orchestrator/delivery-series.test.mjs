@@ -77,6 +77,23 @@ test('verdict: the 09-19..09-22 series is outside bounds; a delivering series is
   assert.equal(verdict(healthy), 0);
 });
 
+test('missing parent time preserves delivery but cannot establish the latency bound', () => {
+  for (const durationMs of [0, null, undefined, -1, Infinity, NaN]) {
+    const run = classifyRun(
+      { number: 2684, result: 'FAILURE', durationMs },
+      null,
+      { executionOrder: ['elohim'], results: { elohim: { result: 'UNSTABLE' } } }
+    );
+    assert.equal(run.minutes, null);
+    const summary = summarize([run, delivered(2), delivered(1)]);
+    assert.equal(summary.delivered, 3);
+    assert.equal(summary.timedDeliveries, 2);
+    assert.equal(summary.p50DeliveredMin, 40);
+    assert.equal(verdict(summary), 2);
+    assert.equal(verdict(summarize([run, run1891, run1891])), 1);
+  }
+});
+
 test('too little evidence is never read as health', () => {
   assert.equal(verdict(summarize([delivered(1)], { window: 10 })), 2);
   assert.equal(verdict(summarize([null, null], { window: 10 })), 2);

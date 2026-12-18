@@ -4172,6 +4172,7 @@ class CarryWatch:
             if code == 0 and match:
                 sent[session] = int(match.group(1))
         if not sent:
+            self.say(carry_line(miss, "no proposal delivered to a moored answerer"))
             return None
         eligible = {}
         deadline = time.time() + ACK_WINDOW_S

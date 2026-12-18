@@ -381,6 +381,13 @@ impl Observation {
         if let Some(unit) = &self.unit {
             slots.push(format!("{UNIT_SLOT_PREFIX}{unit}"));
         }
+        #[cfg(feature = "peer")]
+        if self.measure.id == "gate-verdict"
+            && self.measure.version == 1
+            && !self.env.contains_key("hostClass")
+        {
+            crate::peer::gate_class::append(&mut slots);
+        }
         for (key, value) in &self.env {
             slots.push(format!("{ENV_SLOT_PREFIX}{key}={value}"));
         }
