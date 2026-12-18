@@ -60,12 +60,14 @@ pub mod inventory_gossip;
 pub mod inventory_recon; // negentropy-v1 range reconciliation over sorted byte CIDs
 pub mod inventory_reorder; // receive-side reorder window for paged inventory refreshes
 pub mod kad_store;
+pub mod libp2p_metrics; // libp2p-metrics bridge into crate::metrics::gather_text()
 pub mod observation_gossip;
 pub mod participations_reconcile; // cross-peer membership arm of the projection reconcile
 pub mod private_receive; // station 3b receiver-side pre-authorization: keep a private record only with standing
 pub mod projection_ack_handler; // Phase 4 T4 — ack-projection side-projection writer
 pub mod projection_reconcile; // P1 reconciliation stream — REA commitments converge from own conductor
 pub mod reach_authorization;
+pub mod reachability; // evidence-only NAT status from AutoNAT v2 probe verdicts
 pub mod recon_limit; // per-peer inbound limit on the recon responder
 pub mod recon_wire; // libp2p framing of /elohim/inventory-recon/1.0.0
 pub mod reconcile_peers; // transport-neutral peer source for the reconcile arms (libp2p | iroh)
@@ -113,7 +115,7 @@ use libp2p::{
     autonat, dcutr, identify, kad, mdns,
     multiaddr::Protocol,
     noise, ping, relay, request_response,
-    swarm::{Swarm, SwarmEvent},
+    swarm::{DialError, ListenError, Swarm, SwarmEvent},
     tcp, yamux, Multiaddr, PeerId, SwarmBuilder,
 };
 use serde::Serialize;
@@ -714,6 +716,11 @@ pub struct P2PConfig {
     pub ping_interval_secs: u64,
     /// libp2p ping timeout (seconds); see `ping_interval_secs`.
     pub ping_timeout_secs: u64,
+    /// Swarm connection ceilings (`P2P_MAX_*`); bootstrap peers with `/p2p/` bypass them.
+    pub connection_limits: ConnectionCeilings,
+    /// Serve AutoNAT v2 dial-backs for other peers (`P2P_AUTONAT_SERVER`, default
+    /// on). The v2 server dials any address a client submits, with no IP filter.
+    pub autonat_server: bool,
 }
 
 impl Default for P2PConfig {
@@ -753,6 +760,8 @@ impl Default for P2PConfig {
             serves_extracted: false,
             ping_interval_secs: DEFAULT_PING_INTERVAL_SECS,
             ping_timeout_secs: DEFAULT_PING_TIMEOUT_SECS,
+            connection_limits: ConnectionCeilings::default(),
+            autonat_server: true,
         }
     }
 }
@@ -760,6 +769,101 @@ impl Default for P2PConfig {
 /// libp2p's own ping defaults, restated so the config knob has a named floor.
 pub const DEFAULT_PING_INTERVAL_SECS: u64 = 15;
 pub const DEFAULT_PING_TIMEOUT_SECS: u64 = 20;
+
+/// Connection-ceiling defaults. Unmeasured: derived from ~7 peers per household or
+/// alpha at ~1 connection per pair (2 during a crossing dial), plus doorway, relay
+/// circuits and transient kad/mDNS dials. Idle connections count for the 300 s
+/// idle timeout.
+pub const DEFAULT_MAX_PENDING_INCOMING: u32 = 32;
+pub const DEFAULT_MAX_PENDING_OUTGOING: u32 = 32;
+pub const DEFAULT_MAX_ESTABLISHED_INCOMING: u32 = 96;
+pub const DEFAULT_MAX_ESTABLISHED_OUTGOING: u32 = 64;
+pub const DEFAULT_MAX_ESTABLISHED: u32 = 128;
+pub const DEFAULT_MAX_ESTABLISHED_PER_PEER: u32 = 4;
+
+/// Swarm-level connection ceilings. `None` is unlimited; the CLI/env spelling `0`
+/// maps to `None`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectionCeilings {
+    pub max_pending_incoming: Option<u32>,
+    pub max_pending_outgoing: Option<u32>,
+    pub max_established_incoming: Option<u32>,
+    pub max_established_outgoing: Option<u32>,
+    pub max_established: Option<u32>,
+    pub max_established_per_peer: Option<u32>,
+}
+
+impl Default for ConnectionCeilings {
+    fn default() -> Self {
+        Self {
+            max_pending_incoming: Some(DEFAULT_MAX_PENDING_INCOMING),
+            max_pending_outgoing: Some(DEFAULT_MAX_PENDING_OUTGOING),
+            max_established_incoming: Some(DEFAULT_MAX_ESTABLISHED_INCOMING),
+            max_established_outgoing: Some(DEFAULT_MAX_ESTABLISHED_OUTGOING),
+            max_established: Some(DEFAULT_MAX_ESTABLISHED),
+            max_established_per_peer: Some(DEFAULT_MAX_ESTABLISHED_PER_PEER),
+        }
+    }
+}
+
+impl ConnectionCeilings {
+    /// Build from the raw knob values, where `0` means unlimited.
+    pub fn from_raw(
+        pending_incoming: u32,
+        pending_outgoing: u32,
+        established_incoming: u32,
+        established_outgoing: u32,
+        established: u32,
+        per_peer: u32,
+    ) -> Self {
+        let limit = |v: u32| if v == 0 { None } else { Some(v) };
+        Self {
+            max_pending_incoming: limit(pending_incoming),
+            max_pending_outgoing: limit(pending_outgoing),
+            max_established_incoming: limit(established_incoming),
+            max_established_outgoing: limit(established_outgoing),
+            max_established: limit(established),
+            max_established_per_peer: limit(per_peer),
+        }
+    }
+
+    /// Clamp contradictory settings, never fatally: a directional ceiling above the
+    /// total drops to the total, and a per-peer ceiling of 1 (which would refuse a
+    /// crossing dial) rises to 2. Returns the result and one note per correction.
+    pub fn validated(mut self) -> (Self, Vec<String>) {
+        let mut notes = Vec::new();
+        if let Some(total) = self.max_established {
+            for (name, slot) in [
+                ("incoming", &mut self.max_established_incoming),
+                ("outgoing", &mut self.max_established_outgoing),
+            ] {
+                match *slot {
+                    Some(v) if v > total => {
+                        notes.push(format!("established {name} {v} > total {total}; clamped"));
+                        *slot = Some(total);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if self.max_established_per_peer == Some(1) {
+            notes.push("per-peer 1 would refuse crossing dials; raised to 2".to_string());
+            self.max_established_per_peer = Some(2);
+        }
+        (self, notes)
+    }
+
+    /// The libp2p `ConnectionLimits` these ceilings describe.
+    pub fn to_limits(self) -> libp2p::connection_limits::ConnectionLimits {
+        libp2p::connection_limits::ConnectionLimits::default()
+            .with_max_pending_incoming(self.max_pending_incoming)
+            .with_max_pending_outgoing(self.max_pending_outgoing)
+            .with_max_established_incoming(self.max_established_incoming)
+            .with_max_established_outgoing(self.max_established_outgoing)
+            .with_max_established(self.max_established)
+            .with_max_established_per_peer(self.max_established_per_peer)
+    }
+}
 
 /// Cadence of the LAN re-dial arm: every tick, each mDNS-discovered peer that
 /// is neither connected nor being dialed is dialed again on its last-known
@@ -806,8 +910,9 @@ pub struct P2PNode {
     shutdown_tx: broadcast::Sender<()>,
     /// Status broadcast for HttpServer handle
     status_tx: tokio::sync::watch::Sender<P2PStatusInfo>,
-    /// Current NAT status (updated by autonat events)
-    nat_status: Arc<RwLock<String>>,
+    /// Per-address AutoNAT v2 verdicts behind `natStatus`. The guard is never
+    /// held across an await.
+    reachability: Arc<std::sync::Mutex<reachability::ReachabilityTracker>>,
     /// Active relay reservation count
     relay_reservations: Arc<std::sync::atomic::AtomicUsize>,
     /// Command channel receiver (consumed by run())
@@ -1105,6 +1210,85 @@ pub struct ReconciliationMetricsSnapshot {
     pub reconcile_passes_total: u64,
     pub kicks_fired_total: u64,
     pub placement_gaps_emitted_total: u64,
+}
+
+/// Feed the behaviour event to libp2p-metrics. Upstream has no recorder for mdns,
+/// relay client, autonat or request-response events, so those are not recorded.
+fn record_behaviour_event(ev: &behaviour::ElohimStorageBehaviourEvent) {
+    use behaviour::ElohimStorageBehaviourEvent as E;
+    match ev {
+        E::Kademlia(e) => libp2p_metrics::record(e),
+        E::Gossipsub(e) => libp2p_metrics::record(e),
+        E::Identify(e) => libp2p_metrics::record(&**e),
+        E::RelayServer(e) => libp2p_metrics::record(e),
+        E::Dcutr(e) => libp2p_metrics::record(e),
+        E::Ping(e) => libp2p_metrics::record(e),
+        _ => {}
+    }
+}
+
+/// Gossipsub `SlowPeer`: a peer's send queue overflowed within one heartbeat.
+/// Bounded at one log line per heartbeat per slow peer; no peer label on the counters.
+fn on_gossip_slow_peer(peer: PeerId, failed: &libp2p::gossipsub::FailedMessages) {
+    crate::metrics::record_gossip_slow_peer(failed.priority, failed.non_priority);
+    warn!(
+        peer = %peer,
+        priority = failed.priority,
+        non_priority = failed.non_priority,
+        "gossipsub: peer send queue full, messages dropped"
+    );
+}
+
+/// Mirror the tracker into the NAT-status and external-address gauges.
+fn publish_reachability(tracker: &reachability::ReachabilityTracker) {
+    crate::metrics::set_nat_status(tracker.status().as_str());
+    crate::metrics::set_external_addrs(tracker.confirmed_count(), tracker.failed_count());
+}
+
+/// Count and log a connection the swarm's connection ceilings refused. A denial by
+/// any other behaviour is ignored, as before. Logs at warn on the 1st and every
+/// 100th denial, debug otherwise.
+fn note_limit_denial(
+    direction: &'static str,
+    peer: Option<PeerId>,
+    cause: &libp2p::swarm::ConnectionDenied,
+) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static DENIALS: AtomicU64 = AtomicU64::new(0);
+    let Some(exceeded) = cause.downcast_ref::<libp2p::connection_limits::Exceeded>() else {
+        return;
+    };
+    let kind = limit_kind(&exceeded.to_string());
+    crate::metrics::inc_p2p_connection_denied(direction, kind);
+    let n = DENIALS.fetch_add(1, Ordering::Relaxed);
+    if n.is_multiple_of(100) {
+        warn!(peer = ?peer, direction, kind, limit = exceeded.limit(), total_denials = n + 1,
+            "connection denied by configured limit");
+    } else {
+        debug!(peer = ?peer, direction, kind, limit = exceeded.limit(),
+            "connection denied by configured limit");
+    }
+}
+
+/// Stable label for libp2p-connection-limits 0.7.0's `Exceeded` Display text (its
+/// `Kind` is private). The per-peer text also contains "established connections",
+/// so it is tested first.
+pub(crate) fn limit_kind(display: &str) -> &'static str {
+    if display.contains("pending incoming") {
+        "pending_incoming"
+    } else if display.contains("pending outgoing") {
+        "pending_outgoing"
+    } else if display.contains("established incoming") {
+        "established_incoming"
+    } else if display.contains("established outgoing") {
+        "established_outgoing"
+    } else if display.contains("per peer") {
+        "per_peer"
+    } else if display.contains("established connections") {
+        "total"
+    } else {
+        "other"
+    }
 }
 
 /// Current unix epoch in milliseconds.
@@ -3193,7 +3377,7 @@ impl P2PNode {
         let kad_db = sled_db.clone();
 
         // Build swarm with relay client transport for NAT traversal
-        let swarm = SwarmBuilder::with_existing_identity(keypair)
+        let builder = SwarmBuilder::with_existing_identity(keypair)
             .with_tokio()
             .with_tcp(
                 tcp::Config::default(),
@@ -3204,16 +3388,23 @@ impl P2PNode {
             .with_dns()
             .map_err(|e| StorageError::P2PNetwork(format!("DNS error: {}", e)))?
             .with_relay_client(noise::Config::new, yamux::Config::default)
-            .map_err(|e| StorageError::P2PNetwork(format!("Relay client error: {}", e)))?
-            .with_behaviour(|key, relay_client| {
-                ElohimStorageBehaviour::new(key.clone(), config.clone(), relay_client, kad_db)
-            })
-            .map_err(|e| StorageError::P2PNetwork(format!("Behaviour error: {}", e)))?
-            // 300s (was 60s): pod↔pod links idle between ~60s inventory cadences
-            // raced the 60s timeout (genesis #1119 partition class). Persistent
-            // peering redials dropped links; the longer timeout reduces flap.
-            .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(300)))
-            .build();
+            .map_err(|e| StorageError::P2PNetwork(format!("Relay client error: {}", e)))?;
+        // The bandwidth registry's own lock is held until the swarm is built (the
+        // builder's type borrows it); the guard is not Send, so it stays in this block.
+        let swarm = {
+            let mut bandwidth = libp2p_metrics::bandwidth_registry();
+            builder
+                .with_bandwidth_metrics(&mut bandwidth)
+                .with_behaviour(|key, relay_client| {
+                    ElohimStorageBehaviour::new(key.clone(), config.clone(), relay_client, kad_db)
+                })
+                .map_err(|e| StorageError::P2PNetwork(format!("Behaviour error: {}", e)))?
+                // 300s (was 60s): pod↔pod links idle between ~60s inventory cadences
+                // raced the 60s timeout (genesis #1119 partition class). Persistent
+                // peering redials dropped links; the longer timeout reduces flap.
+                .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(300)))
+                .build()
+        };
 
         // Initialize sync infrastructure (reuses same sled::Db handle)
         let doc_store = Arc::new(
@@ -3302,7 +3493,9 @@ impl P2PNode {
             sync_manager,
             shutdown_tx,
             status_tx,
-            nat_status: Arc::new(RwLock::new("unknown".to_string())),
+            reachability: Arc::new(std::sync::Mutex::new(
+                reachability::ReachabilityTracker::default(),
+            )),
             relay_reservations: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             command_rx: Arc::new(tokio::sync::Mutex::new(command_rx)),
             command_tx,
@@ -5943,6 +6136,7 @@ impl P2PNode {
 
     /// Handle a swarm event
     async fn handle_event(&self, event: SwarmEvent<behaviour::ElohimStorageBehaviourEvent>) {
+        libp2p_metrics::record_swarm_event(&event);
         match event {
             SwarmEvent::NewListenAddr { address, .. } => {
                 info!(address = %address, "Listening on");
@@ -6110,8 +6304,40 @@ impl P2PNode {
                 self.refresh_status().await;
             }
             SwarmEvent::Behaviour(event) => {
+                record_behaviour_event(&event);
                 self.handle_behaviour_event(event).await;
             }
+            SwarmEvent::NewExternalAddrCandidate { address } => {
+                debug!(address = %address, "External address candidate");
+            }
+            // Relay reservations also confirm (circuit) addresses, so this is not
+            // AutoNAT evidence; NAT status comes from the v2 client verdicts only.
+            SwarmEvent::ExternalAddrConfirmed { address } => {
+                info!(address = %address, "External address confirmed");
+            }
+            SwarmEvent::ExternalAddrExpired { address } => {
+                let changed = {
+                    let mut tracker = self.reachability.lock().unwrap_or_else(|e| e.into_inner());
+                    let old = tracker.status();
+                    tracker.address_expired(&address);
+                    publish_reachability(&tracker);
+                    old != tracker.status()
+                };
+                debug!(address = %address, "External address expired");
+                if changed {
+                    self.refresh_status().await;
+                }
+            }
+            SwarmEvent::IncomingConnectionError {
+                error: ListenError::Denied { cause },
+                peer_id,
+                ..
+            } => note_limit_denial("incoming", peer_id, &cause),
+            SwarmEvent::OutgoingConnectionError {
+                error: DialError::Denied { cause },
+                peer_id,
+                ..
+            } => note_limit_denial("outgoing", peer_id, &cause),
             _ => {}
         }
     }
@@ -8181,25 +8407,52 @@ impl P2PNode {
                 }
             },
 
-            behaviour::ElohimStorageBehaviourEvent::AutoNat(autonat::Event::StatusChanged {
-                old,
-                new,
+            behaviour::ElohimStorageBehaviourEvent::AutoNatClient(autonat::v2::client::Event {
+                tested_addr,
+                server,
+                result,
+                ..
             }) => {
-                let status_str = match &new {
-                    autonat::NatStatus::Public(_addr) => "public",
-                    autonat::NatStatus::Private => "private",
-                    autonat::NatStatus::Unknown => "unknown",
+                let verdict = match &result {
+                    Ok(()) => "confirmed",
+                    Err(_) => "unreachable",
                 };
-                info!(
-                    old = ?old,
-                    new = ?new,
-                    "AutoNAT: NAT status changed to {}",
-                    status_str
-                );
-                *self.nat_status.write().await = status_str.to_string();
+                crate::metrics::inc_autonat_probe("client", verdict);
+                let (old, new) = {
+                    let mut tracker = self.reachability.lock().unwrap_or_else(|e| e.into_inner());
+                    let old = tracker.status();
+                    match &result {
+                        Ok(()) => tracker.probe_confirmed(&tested_addr),
+                        Err(_) => tracker.probe_failed(&tested_addr),
+                    }
+                    publish_reachability(&tracker);
+                    (old, tracker.status())
+                };
+                match result {
+                    Ok(()) => {
+                        info!(addr = %tested_addr, server = %server, "AutoNAT v2: address reachable")
+                    }
+                    Err(e) => {
+                        debug!(addr = %tested_addr, server = %server, error = %e, "AutoNAT v2: address unreachable")
+                    }
+                }
+                if old != new {
+                    info!(
+                        old = old.as_str(),
+                        new = new.as_str(),
+                        "AutoNAT v2: NAT status changed"
+                    );
+                    self.refresh_status().await;
+                }
             }
-            behaviour::ElohimStorageBehaviourEvent::AutoNat(event) => {
-                debug!(event = ?event, "AutoNAT event");
+            behaviour::ElohimStorageBehaviourEvent::AutoNatServer(event) => {
+                let outcome = if event.result.is_ok() {
+                    "served"
+                } else {
+                    "error"
+                };
+                crate::metrics::inc_autonat_probe("server", outcome);
+                debug!(client = %event.client, addr = %event.tested_addr, outcome, "AutoNAT v2: served a dial-back request");
             }
 
             behaviour::ElohimStorageBehaviourEvent::Ping(ping::Event {
@@ -8330,6 +8583,10 @@ impl P2PNode {
                             &source,
                         );
                     }
+                    GossipsubEvent::SlowPeer {
+                        peer_id,
+                        failed_messages,
+                    } => on_gossip_slow_peer(peer_id, &failed_messages),
                     other => debug!(event = ?other, "Gossipsub event"),
                 }
             }
@@ -10455,7 +10712,13 @@ impl P2PNode {
         // Whole-store count. `count_documents("_all")` scanned the literal
         // "_all:" prefix and read 0 forever (2026-08-24, 5,356 docs on the fleet).
         let sync_documents = self.sync_manager.count_all().await.unwrap_or(0) as usize;
-        let nat_status = self.nat_status.read().await.clone();
+        let nat_status = self
+            .reachability
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .status()
+            .as_str()
+            .to_string();
         let relay_reservations = self
             .relay_reservations
             .load(std::sync::atomic::Ordering::Relaxed);
@@ -11704,4 +11967,175 @@ pub(crate) async fn acquire_over_iroh(
         }
     }
     ctx.replication_state.update_caught_up().await;
+}
+
+#[cfg(test)]
+mod libp2p_metrics_wiring_tests {
+    use super::*;
+
+    #[test]
+    fn on_gossip_slow_peer_counts() {
+        crate::metrics::register_all();
+        let events = crate::metrics::P2P_GOSSIP_SLOW_PEER_EVENTS.get();
+        let pri = crate::metrics::P2P_GOSSIP_FAILED_MESSAGES
+            .with_label_values(&["priority"])
+            .get();
+        let non = crate::metrics::P2P_GOSSIP_FAILED_MESSAGES
+            .with_label_values(&["non_priority"])
+            .get();
+        on_gossip_slow_peer(
+            PeerId::random(),
+            &libp2p::gossipsub::FailedMessages {
+                priority: 1,
+                non_priority: 2,
+            },
+        );
+        assert!(crate::metrics::P2P_GOSSIP_SLOW_PEER_EVENTS.get() > events);
+        assert!(
+            crate::metrics::P2P_GOSSIP_FAILED_MESSAGES
+                .with_label_values(&["priority"])
+                .get()
+                > pri
+        );
+        assert!(
+            crate::metrics::P2P_GOSSIP_FAILED_MESSAGES
+                .with_label_values(&["non_priority"])
+                .get()
+                >= non + 2
+        );
+    }
+}
+
+#[cfg(test)]
+mod connection_limits_tests {
+    use super::*;
+    use libp2p::connection_limits::{self, ConnectionLimits, Exceeded};
+    use std::time::Duration;
+
+    #[test]
+    fn ceilings_default_matches_documented_table() {
+        let c = ConnectionCeilings::default();
+        assert_eq!(c.max_pending_incoming, Some(32));
+        assert_eq!(c.max_pending_outgoing, Some(32));
+        assert_eq!(c.max_established_incoming, Some(96));
+        assert_eq!(c.max_established_outgoing, Some(64));
+        assert_eq!(c.max_established, Some(128));
+        assert_eq!(c.max_established_per_peer, Some(4));
+    }
+
+    #[test]
+    fn ceilings_from_raw_zero_is_unlimited() {
+        let none = ConnectionCeilings::from_raw(0, 0, 0, 0, 0, 0);
+        assert_eq!(
+            none,
+            ConnectionCeilings {
+                max_pending_incoming: None,
+                max_pending_outgoing: None,
+                max_established_incoming: None,
+                max_established_outgoing: None,
+                max_established: None,
+                max_established_per_peer: None,
+            }
+        );
+        let some = ConnectionCeilings::from_raw(1, 2, 3, 4, 5, 6);
+        assert_eq!(some.max_pending_incoming, Some(1));
+        assert_eq!(some.max_established_per_peer, Some(6));
+    }
+
+    #[test]
+    fn ceilings_validated_clamps_and_notes() {
+        let (c, notes) = ConnectionCeilings::default().validated();
+        assert_eq!(c, ConnectionCeilings::default());
+        assert!(notes.is_empty());
+
+        let (c, notes) = ConnectionCeilings::from_raw(32, 32, 200, 64, 128, 4).validated();
+        assert_eq!(c.max_established_incoming, Some(128));
+        assert_eq!(notes.len(), 1);
+
+        let (c, notes) = ConnectionCeilings::from_raw(32, 32, 96, 64, 128, 1).validated();
+        assert_eq!(c.max_established_per_peer, Some(2));
+        assert_eq!(notes.len(), 1);
+
+        let (c, notes) = ConnectionCeilings::from_raw(32, 32, 200, 64, 0, 4).validated();
+        assert_eq!(c.max_established_incoming, Some(200));
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn limit_kind_maps_every_upstream_text() {
+        let text = |n: u32, kind: &str| {
+            format!("connection limit exceeded: at most {n} {kind} are allowed")
+        };
+        let cases = [
+            ("pending incoming connections", "pending_incoming"),
+            ("pending outgoing connections", "pending_outgoing"),
+            ("established incoming connections", "established_incoming"),
+            ("established outgoing connections", "established_outgoing"),
+            ("established connections per peer", "per_peer"),
+            ("established connections", "total"),
+        ];
+        for (kind, label) in cases {
+            assert_eq!(limit_kind(&text(4, kind)), label, "{kind}");
+        }
+        assert_eq!(limit_kind("something else entirely"), "other");
+    }
+
+    fn limited_swarm(limits: ConnectionLimits) -> Swarm<connection_limits::Behaviour> {
+        SwarmBuilder::with_new_identity()
+            .with_tokio()
+            .with_tcp(
+                tcp::Config::default(),
+                noise::Config::new,
+                yamux::Config::default,
+            )
+            .expect("tcp transport")
+            .with_behaviour(|_| connection_limits::Behaviour::new(limits))
+            .expect("behaviour")
+            .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(60)))
+            .build()
+    }
+
+    #[tokio::test]
+    async fn connection_denied_downcasts_to_exceeded() {
+        let run = async {
+            let mut listener =
+                limited_swarm(ConnectionLimits::default().with_max_established_incoming(Some(1)));
+            listener
+                .listen_on("/ip4/127.0.0.1/tcp/0".parse().expect("multiaddr"))
+                .expect("listen");
+            let addr = loop {
+                if let SwarmEvent::NewListenAddr { address, .. } = listener.select_next_some().await
+                {
+                    break address;
+                }
+            };
+            let mut dialers = [
+                limited_swarm(ConnectionLimits::default()),
+                limited_swarm(ConnectionLimits::default()),
+            ];
+            for d in &mut dialers {
+                d.dial(addr.clone()).expect("dial");
+            }
+            let [mut a, mut b] = dialers;
+            loop {
+                tokio::select! {
+                    ev = listener.select_next_some() => {
+                        if let SwarmEvent::IncomingConnectionError {
+                            error: ListenError::Denied { cause }, ..
+                        } = ev {
+                            let exceeded = cause.downcast_ref::<Exceeded>().expect("Exceeded");
+                            assert_eq!(exceeded.limit(), 1);
+                            assert_eq!(limit_kind(&exceeded.to_string()), "established_incoming");
+                            break;
+                        }
+                    }
+                    _ = a.select_next_some() => {}
+                    _ = b.select_next_some() => {}
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), run)
+            .await
+            .expect("denial within 20 s");
+    }
 }

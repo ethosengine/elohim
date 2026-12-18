@@ -278,7 +278,7 @@ use libp2p::{
 - Same stack as Holochain (consistent ecosystem)
 - Already integrated in elohim-storage (needs activation)
 - Multi-transport: QUIC, WebRTC, TCP, UDP
-- NAT traversal: relay, DCUTR, AutoNAT
+- NAT traversal: relay, DCUTR, AutoNAT v2 (client always on; server toggled by `P2P_AUTONAT_SERVER`, default on). `natStatus` is evidence-only: `public` once a v2 server dialled an address back. On a LAN that means reachable from the prober, not from the internet.
 - Multi-language: Rust, Go, JS
 
 ### Bootstrap via Signal Server

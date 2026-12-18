@@ -4113,6 +4113,43 @@ pub fn register_all() {
         let _ = REGISTRY.register(Box::new(COORDINATOR_DISTINCT_SETS.clone()));
         let _ = REGISTRY.register(Box::new(COORDINATOR_APPS_ON_LINEAGE.clone()));
         let _ = REGISTRY.register(Box::new(COORDINATOR_LAST_PASS_TIMESTAMP_SECONDS.clone()));
+        let _ = REGISTRY.register(Box::new(P2P_GOSSIP_SLOW_PEER_EVENTS.clone()));
+        let _ = REGISTRY.register(Box::new(P2P_GOSSIP_FAILED_MESSAGES.clone()));
+        for queue in ["priority", "non_priority"] {
+            P2P_GOSSIP_FAILED_MESSAGES.with_label_values(&[queue]);
+        }
+        let _ = REGISTRY.register(Box::new(P2P_CONNECTIONS_DENIED.clone()));
+        let _ = REGISTRY.register(Box::new(P2P_AUTONAT_PROBES.clone()));
+        let _ = REGISTRY.register(Box::new(P2P_NAT_STATUS.clone()));
+        let _ = REGISTRY.register(Box::new(P2P_EXTERNAL_ADDRS.clone()));
+        for (role, result) in [
+            ("client", "confirmed"),
+            ("client", "unreachable"),
+            ("server", "served"),
+            ("server", "error"),
+        ] {
+            P2P_AUTONAT_PROBES.with_label_values(&[role, result]);
+        }
+        set_nat_status("unknown");
+        set_external_addrs(0, 0);
+        let _ = REGISTRY.register(Box::new(IROH_PEER_PATH_SELECTED.clone()));
+        let _ = REGISTRY.register(Box::new(IROH_PEER_PATH_RTT_SECONDS.clone()));
+        let _ = REGISTRY.register(Box::new(IROH_PEER_CONNECTIONS.clone()));
+        let _ = REGISTRY.register(Box::new(IROH_CONNECTIONS.clone()));
+        let _ = REGISTRY.register(Box::new(IROH_PATH_EVENTS.clone()));
+        let _ = REGISTRY.register(Box::new(IROH_PATH_SWITCHES.clone()));
+        let _ = REGISTRY.register(Box::new(IROH_CONNECTIONS_TOTAL.clone()));
+        let _ = REGISTRY.register(Box::new(IROH_CONNECTION_CLOSED.clone()));
+        let _ = REGISTRY.register(Box::new(IROH_PATH_OBSERVER_TRACKED.clone()));
+        for kind in IROH_PATH_KINDS {
+            IROH_CONNECTIONS.with_label_values(&[kind]).set(0);
+        }
+        for event in ["opened", "closed", "selected"] {
+            for kind in ["direct", "relay", "other"] {
+                IROH_PATH_EVENTS.with_label_values(&[event, kind]);
+            }
+        }
+        IROH_PATH_EVENTS.with_label_values(&["lagged", "none"]);
         for role in crate::happ_manager::EXPECTED_ROLES.iter().copied() {
             COORDINATOR_DISTINCT_SETS.with_label_values(&[role]).set(0);
         }
@@ -4675,10 +4712,165 @@ pub fn gather_text() -> String {
     if encoder.encode(&families, &mut buf).is_err() {
         return String::new();
     }
-    String::from_utf8(buf).unwrap_or_default()
+    let out = String::from_utf8(buf).unwrap_or_default();
+    // libp2p-metrics lives in a prometheus-client registry; this is the one place
+    // its text joins the body. HTTP handlers call only `gather_text()`.
+    #[cfg(feature = "p2p")]
+    let out = out + crate::p2p::libp2p_metrics::encode_text().as_str();
+    out
 }
 
 // ── Typed setters (callers never import `prometheus`) ──
+
+/// Record one gossipsub `SlowPeer` event: `priority` and `non_priority` messages
+/// were dropped from that peer's send queue during one heartbeat.
+pub fn record_gossip_slow_peer(priority: usize, non_priority: usize) {
+    P2P_GOSSIP_SLOW_PEER_EVENTS.inc();
+    P2P_GOSSIP_FAILED_MESSAGES
+        .with_label_values(&["priority"])
+        .inc_by(priority as u64);
+    P2P_GOSSIP_FAILED_MESSAGES
+        .with_label_values(&["non_priority"])
+        .inc_by(non_priority as u64);
+}
+
+/// Count one libp2p connection refused by the swarm's connection ceilings.
+/// `direction` is `incoming`|`outgoing`; `kind` comes from `p2p::limit_kind`.
+pub fn inc_p2p_connection_denied(direction: &str, kind: &str) {
+    P2P_CONNECTIONS_DENIED
+        .with_label_values(&[direction, kind])
+        .inc();
+}
+
+/// Count one AutoNAT v2 probe: client `confirmed`|`unreachable` (the dial-back
+/// verdict), server `served`|`error` (the serving outcome, not reachability).
+pub fn inc_autonat_probe(role: &str, result: &str) {
+    P2P_AUTONAT_PROBES.with_label_values(&[role, result]).inc();
+}
+
+/// One-hot NAT status: `unknown`|`public`|`private`.
+pub fn set_nat_status(status: &str) {
+    for s in ["unknown", "public", "private"] {
+        P2P_NAT_STATUS
+            .with_label_values(&[s])
+            .set(i64::from(s == status));
+    }
+}
+
+/// Counts of probe-confirmed and probe-failed external addresses.
+pub fn set_external_addrs(confirmed: usize, failed: usize) {
+    P2P_EXTERNAL_ADDRS
+        .with_label_values(&["confirmed"])
+        .set(i64::try_from(confirmed).unwrap_or(i64::MAX));
+    P2P_EXTERNAL_ADDRS
+        .with_label_values(&["failed"])
+        .set(i64::try_from(failed).unwrap_or(i64::MAX));
+}
+
+/// Selected-path kinds of an iroh connection (`none` until a path is selected).
+const IROH_PATH_KINDS: [&str; 4] = ["none", "direct", "relay", "other"];
+
+/// The peer -> kind last published by [`publish_iroh_paths`], so a peer that
+/// drops out of the sweep, or changes kind, has its old series removed.
+static IROH_PUBLISHED_PEERS: std::sync::Mutex<
+    Option<std::collections::HashMap<String, &'static str>>,
+> = std::sync::Mutex::new(None);
+
+/// Count one iroh handshake. `side` is `dialed`|`accepted`; `alpn_class` is bounded.
+pub fn inc_iroh_connection(side: &str, alpn_class: &str) {
+    IROH_CONNECTIONS_TOTAL
+        .with_label_values(&[side, alpn_class])
+        .inc();
+}
+
+/// A tracked iroh connection opened to `peer` with selected path `kind`.
+pub fn iroh_conn_open(peer: &str, kind: &str) {
+    IROH_PEER_CONNECTIONS.with_label_values(&[peer]).inc();
+    IROH_CONNECTIONS.with_label_values(&[kind]).inc();
+}
+
+/// A tracked iroh connection to `peer` closed. When the peer's count reaches 0
+/// its per-peer series are removed.
+pub fn iroh_conn_close(peer: &str, kind: &str, alpn_class: &str, reason: &str) {
+    IROH_CONNECTIONS.with_label_values(&[kind]).dec();
+    IROH_CONNECTION_CLOSED
+        .with_label_values(&[alpn_class, reason])
+        .inc();
+    let peer_conns = IROH_PEER_CONNECTIONS.with_label_values(&[peer]);
+    peer_conns.dec();
+    if peer_conns.get() <= 0 {
+        remove_iroh_peer_series(peer);
+    }
+}
+
+fn remove_iroh_peer_series(peer: &str) {
+    let _ = IROH_PEER_CONNECTIONS.remove_label_values(&[peer]);
+    for kind in IROH_PATH_KINDS {
+        let _ = IROH_PEER_PATH_SELECTED.remove_label_values(&[peer, kind]);
+        let _ = IROH_PEER_PATH_RTT_SECONDS.remove_label_values(&[peer, kind]);
+    }
+    if let Ok(mut published) = IROH_PUBLISHED_PEERS.lock() {
+        if let Some(map) = published.as_mut() {
+            map.remove(peer);
+        }
+    }
+}
+
+/// One iroh path event (`opened`|`closed`|`lagged`) on a path of `kind`.
+pub fn inc_iroh_path_event(event: &str, kind: &str) {
+    IROH_PATH_EVENTS.with_label_values(&[event, kind]).inc();
+}
+
+/// A connection's selected path moved from `from` to `to`.
+pub fn iroh_path_selected(from: &str, to: &str) {
+    IROH_PATH_EVENTS.with_label_values(&["selected", to]).inc();
+    IROH_PATH_SWITCHES.with_label_values(&[from, to]).inc();
+    if from != to {
+        IROH_CONNECTIONS.with_label_values(&[from]).dec();
+        IROH_CONNECTIONS.with_label_values(&[to]).inc();
+    }
+}
+
+/// Publish one sampler sweep: `(peer, kind, rtt_seconds)` per peer with a selected
+/// path. Peers absent from the sweep, and a peer's previous kind, lose their series.
+pub fn publish_iroh_paths(sweep: Vec<(String, &'static str, Option<f64>)>) {
+    let Ok(mut published) = IROH_PUBLISHED_PEERS.lock() else {
+        return;
+    };
+    let previous = published.take().unwrap_or_default();
+    let mut current = std::collections::HashMap::with_capacity(sweep.len());
+    for (peer, kind, rtt) in sweep {
+        if let Some(old) = previous.get(&peer).copied().filter(|old| *old != kind) {
+            let _ = IROH_PEER_PATH_RTT_SECONDS.remove_label_values(&[&peer, old]);
+        }
+        for k in ["direct", "relay", "other"] {
+            IROH_PEER_PATH_SELECTED
+                .with_label_values(&[&peer, k])
+                .set(i64::from(k == kind));
+        }
+        match rtt {
+            Some(secs) => IROH_PEER_PATH_RTT_SECONDS
+                .with_label_values(&[&peer, kind])
+                .set(secs),
+            None => {
+                let _ = IROH_PEER_PATH_RTT_SECONDS.remove_label_values(&[&peer, kind]);
+            }
+        }
+        current.insert(peer, kind);
+    }
+    for peer in previous.keys().filter(|p| !current.contains_key(*p)) {
+        for k in IROH_PATH_KINDS {
+            let _ = IROH_PEER_PATH_SELECTED.remove_label_values(&[peer, k]);
+            let _ = IROH_PEER_PATH_RTT_SECONDS.remove_label_values(&[peer, k]);
+        }
+    }
+    *published = Some(current);
+}
+
+/// Live connections in the iroh path observer's registry (leak detection).
+pub fn set_iroh_path_observer_tracked(n: i64) {
+    IROH_PATH_OBSERVER_TRACKED.set(n);
+}
 
 /// Set a process's RSS split + thread count (the memory-attribution sampler).
 pub fn set_proc_rss(proc_name: &str, rss_anon: u64, rss_file: u64, threads: u64) {
@@ -6427,6 +6619,151 @@ pub fn add_projection_miss_readmissions(stream: &str, rung: &str, count: usize) 
 // A separate block: the main `lazy_static!` above sits at the macro recursion
 // limit, so new statics land here.
 lazy_static! {
+    /// libp2p gossipsub `Event::SlowPeer` count: a peer's send queue overflowed
+    /// within one heartbeat. Pre-touched at registration so it reads as a measured zero.
+    pub static ref P2P_GOSSIP_SLOW_PEER_EVENTS: IntCounter = IntCounter::new(
+        "elohim_p2p_gossip_slow_peer_events_total",
+        "libp2p gossipsub Event::SlowPeer: a peer's send queue overflowed within one heartbeat.",
+    )
+    .unwrap();
+
+    /// AutoNAT v2 probes by role and result.
+    pub static ref P2P_AUTONAT_PROBES: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "elohim_p2p_autonat_probe_total",
+            "AutoNAT v2 probes: client confirmed|unreachable, server served|error.",
+        ),
+        &["role", "result"],
+    )
+    .unwrap();
+
+    /// One-hot NAT status from AutoNAT v2 probe evidence.
+    pub static ref P2P_NAT_STATUS: IntGaugeVec = IntGaugeVec::new(
+        Opts::new(
+            "elohim_p2p_nat_status",
+            "1 for the current NAT status (unknown|public|private) from AutoNAT v2 probe evidence.",
+        ),
+        &["status"],
+    )
+    .unwrap();
+
+    /// External addresses by AutoNAT v2 verdict (counts only, never addresses).
+    pub static ref P2P_EXTERNAL_ADDRS: IntGaugeVec = IntGaugeVec::new(
+        Opts::new(
+            "elohim_p2p_external_addrs",
+            "External addresses by AutoNAT v2 verdict (confirmed|failed).",
+        ),
+        &["state"],
+    )
+    .unwrap();
+
+    /// 1 for an iroh peer's selected path kind, 0 for the others, rolled up across
+    /// the peer's connections (direct beats relay beats other).
+    pub static ref IROH_PEER_PATH_SELECTED: IntGaugeVec = IntGaugeVec::new(
+        Opts::new(
+            "elohim_iroh_peer_path_selected",
+            "1 for the iroh peer's selected path kind (direct|relay|other), rolled up across its connections.",
+        ),
+        &["peer", "kind"],
+    )
+    .unwrap();
+
+    /// Smallest RTT of an iroh peer's selected paths (QUIC smoothed estimate).
+    pub static ref IROH_PEER_PATH_RTT_SECONDS: GaugeVec = GaugeVec::new(
+        Opts::new(
+            "elohim_iroh_peer_path_rtt_seconds",
+            "Smallest smoothed RTT of the iroh peer's selected paths, in seconds.",
+        ),
+        &["peer", "kind"],
+    )
+    .unwrap();
+
+    /// Live iroh connections per peer; removed when it reaches 0.
+    pub static ref IROH_PEER_CONNECTIONS: IntGaugeVec = IntGaugeVec::new(
+        Opts::new("elohim_iroh_peer_connections", "Live iroh connections to the peer."),
+        &["peer"],
+    )
+    .unwrap();
+
+    /// Live iroh connections by selected path kind, no peer label (the alerting series).
+    pub static ref IROH_CONNECTIONS: IntGaugeVec = IntGaugeVec::new(
+        Opts::new(
+            "elohim_iroh_connections",
+            "Live iroh connections by selected path kind (none|direct|relay|other).",
+        ),
+        &["kind"],
+    )
+    .unwrap();
+
+    /// iroh path events: opened|closed|selected (by path kind) and lagged (kind none).
+    pub static ref IROH_PATH_EVENTS: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "elohim_iroh_path_events_total",
+            "iroh path events (opened|closed|selected|lagged) by path kind.",
+        ),
+        &["event", "kind"],
+    )
+    .unwrap();
+
+    /// Selected-path switches of iroh connections; `from` is `none` on the first selection.
+    pub static ref IROH_PATH_SWITCHES: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "elohim_iroh_path_switches_total",
+            "Selected-path changes of iroh connections, from kind to kind.",
+        ),
+        &["from", "to"],
+    )
+    .unwrap();
+
+    /// iroh handshakes by side (dialed|accepted) and bounded ALPN class.
+    pub static ref IROH_CONNECTIONS_TOTAL: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "elohim_iroh_connections_total",
+            "iroh connections established, by side (dialed|accepted) and ALPN class.",
+        ),
+        &["side", "alpn_class"],
+    )
+    .unwrap();
+
+    /// iroh connections closed, by ALPN class and close reason.
+    pub static ref IROH_CONNECTION_CLOSED: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "elohim_iroh_connection_closed_total",
+            "iroh connections closed, by ALPN class and reason (app|timeout|reset|local|transport|other|unknown).",
+        ),
+        &["alpn_class", "reason"],
+    )
+    .unwrap();
+
+    /// Connections in the iroh path observer's registry (leak detection).
+    pub static ref IROH_PATH_OBSERVER_TRACKED: IntGauge = IntGauge::new(
+        "elohim_iroh_path_observer_tracked",
+        "Live iroh connections tracked by the path observer.",
+    )
+    .unwrap();
+
+    /// libp2p connections refused by the swarm connection ceilings (`P2P_MAX_*`),
+    /// by direction and limit kind.
+    pub static ref P2P_CONNECTIONS_DENIED: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "elohim_p2p_connections_denied_total",
+            "libp2p connections refused by the swarm connection-limits ceilings, by direction and limit kind.",
+        ),
+        &["direction", "kind"],
+    )
+    .unwrap();
+
+    /// Messages gossipsub failed to enqueue to a slow peer, by queue
+    /// (`priority`|`non_priority`). No peer label: cardinality is unbounded.
+    pub static ref P2P_GOSSIP_FAILED_MESSAGES: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "elohim_p2p_gossip_failed_messages_total",
+            "Messages gossipsub failed to enqueue to a slow peer (queue full), by queue.",
+        ),
+        &["queue"],
+    )
+    .unwrap();
+
     /// Outcomes of the ordered `ContentHeadDeclared` hydration worker
     /// (`rea_projection::handle_authenticated_content_head_signal_with_retry`).
     /// `outcome` is a closed set (see [`ContentHeadHydrationOutcome`]): a
@@ -7175,6 +7512,110 @@ mod tests {
             0,
             "unadjudicated divergence must still defeat convergence"
         );
+    }
+
+    #[test]
+    fn record_gossip_slow_peer_exports_counters() {
+        register_all();
+        let ev = P2P_GOSSIP_SLOW_PEER_EVENTS.get();
+        let pri = P2P_GOSSIP_FAILED_MESSAGES
+            .with_label_values(&["priority"])
+            .get();
+        let non = P2P_GOSSIP_FAILED_MESSAGES
+            .with_label_values(&["non_priority"])
+            .get();
+        record_gossip_slow_peer(3, 7);
+        assert!(P2P_GOSSIP_SLOW_PEER_EVENTS.get() > ev);
+        assert!(
+            P2P_GOSSIP_FAILED_MESSAGES
+                .with_label_values(&["priority"])
+                .get()
+                >= pri + 3
+        );
+        assert!(
+            P2P_GOSSIP_FAILED_MESSAGES
+                .with_label_values(&["non_priority"])
+                .get()
+                >= non + 7
+        );
+        let body = gather_text();
+        assert!(body.contains("elohim_p2p_gossip_slow_peer_events_total"));
+        assert!(body.contains("elohim_p2p_gossip_failed_messages_total{queue=\"priority\"}"));
+    }
+
+    #[test]
+    fn iroh_path_series_publish_and_remove() {
+        register_all();
+        let peer = "pathgauge-test-peer";
+        iroh_conn_open(peer, "none");
+        iroh_path_selected("none", "direct");
+        publish_iroh_paths(vec![(peer.to_string(), "direct", Some(0.002))]);
+        let body = gather_text();
+        assert!(body.contains(&format!(
+            "elohim_iroh_peer_path_selected{{kind=\"direct\",peer=\"{peer}\"}} 1"
+        )));
+        assert!(body.contains(&format!(
+            "elohim_iroh_peer_path_rtt_seconds{{kind=\"direct\",peer=\"{peer}\"}}"
+        )));
+        publish_iroh_paths(vec![(peer.to_string(), "relay", None)]);
+        let body = gather_text();
+        assert!(!body.contains(&format!(
+            "elohim_iroh_peer_path_rtt_seconds{{kind=\"direct\",peer=\"{peer}\"}}"
+        )));
+        iroh_conn_close(peer, "direct", "blobs", "local");
+        let body = gather_text();
+        assert!(!body.contains(&format!("peer=\"{peer}\"")), "{body}");
+        assert!(body.contains(
+            "elohim_iroh_connection_closed_total{alpn_class=\"blobs\",reason=\"local\"}"
+        ));
+        assert!(body.contains("elohim_iroh_path_events_total{event=\"lagged\",kind=\"none\"}"));
+    }
+
+    #[test]
+    fn autonat_series_pretouched_and_nat_status_one_hot() {
+        register_all();
+        let body = gather_text();
+        assert!(body.contains("elohim_p2p_autonat_probe_total{result=\"served\",role=\"server\"}"));
+        assert!(body.contains("elohim_p2p_external_addrs{state=\"confirmed\"}"));
+        set_nat_status("public");
+        let ones = ["unknown", "public", "private"]
+            .iter()
+            .filter(|s| P2P_NAT_STATUS.with_label_values(&[s]).get() == 1)
+            .count();
+        assert_eq!(ones, 1);
+        assert_eq!(P2P_NAT_STATUS.with_label_values(&["public"]).get(), 1);
+        set_nat_status("unknown");
+    }
+
+    #[test]
+    fn connection_denied_counter_is_labelled() {
+        register_all();
+        inc_p2p_connection_denied("incoming", "total");
+        assert!(gather_text().contains(
+            "elohim_p2p_connections_denied_total{direction=\"incoming\",kind=\"total\"}"
+        ));
+    }
+
+    #[cfg(feature = "p2p")]
+    #[test]
+    fn gather_text_includes_libp2p_section() {
+        register_all();
+        let body = gather_text();
+        assert!(body.contains("libp2p_swarm_dial_attempt_total"), "{body}");
+        let mut seen = std::collections::HashSet::new();
+        for line in body.lines().filter(|l| l.starts_with("# TYPE ")) {
+            let name = line.split_whitespace().nth(2).unwrap();
+            assert!(seen.insert(name.to_string()), "duplicate TYPE for {name}");
+        }
+        for line in body
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            assert!(
+                line.split_whitespace().count() >= 2,
+                "bad sample line: {line}"
+            );
+        }
     }
 
     #[test]

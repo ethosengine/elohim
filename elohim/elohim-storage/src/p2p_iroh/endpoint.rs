@@ -59,6 +59,15 @@ pub enum BuildEndpointError {
 /// An empty list means "no discovery" (peer addresses must be exchanged
 /// out-of-band via `MemoryLookup` — this is what tests do).
 pub async fn build_endpoint(config: &IrohConfig) -> Result<Endpoint, BuildEndpointError> {
+    build_endpoint_observed(config, &super::path_observer::IrohPathObserver::new()).await
+}
+
+/// [`build_endpoint`] with `obs`'s path hook installed, so every connection on
+/// the endpoint reports its selected path and close reason.
+pub async fn build_endpoint_observed(
+    config: &IrohConfig,
+    obs: &super::path_observer::IrohPathObserver,
+) -> Result<Endpoint, BuildEndpointError> {
     let secret = identity::load_or_generate(&config.secret_key_path)?;
 
     let relay_mode = match &config.relay_url {
@@ -77,7 +86,8 @@ pub async fn build_endpoint(config: &IrohConfig) -> Result<Endpoint, BuildEndpoi
 
     let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
         .secret_key(secret)
-        .relay_mode(relay_mode);
+        .relay_mode(relay_mode)
+        .hooks(obs.hook());
 
     for resolver in &config.discovery_resolvers {
         // Preserve the previous publication policy. A relay hides direct IPs,

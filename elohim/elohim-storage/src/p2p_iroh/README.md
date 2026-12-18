@@ -366,6 +366,25 @@ Tests under `tests/`: `iroh_blob_roundtrip`, `iroh_node_lifecycle`,
 `iroh_epr_parity`, `iroh_shard_parity`, `iroh_view_fed_parity`,
 `iroh_auth_parity`, `iroh_peer_map`.
 
+## Path observability
+
+`path_observer.rs` installs one `EndpointHooks` hook on the endpoint, so every
+connection (dialed or accepted, every ALPN including iroh-blobs and gossip) is
+counted and followed until it closes. Series on `/metrics`:
+
+- `elohim_iroh_peer_path_selected{peer,kind}`: 1 for the peer's selected path kind
+  (`direct`, `relay` or `other`), rolled up across that peer's connections (direct
+  beats relay); `elohim_iroh_peer_path_rtt_seconds{peer,kind}` is its smallest RTT.
+- `elohim_iroh_connections{kind}`: live connections by selected path, no peer label.
+  This is the one to alert on.
+- `elohim_iroh_connections_total{side,alpn_class}` and
+  `elohim_iroh_connection_closed_total{alpn_class,reason}`, plus path events and
+  switches.
+
+The per-peer gauges are a sample (`ELOHIM_IROH_PATH_SAMPLE_SECS`, default 15)
+and lag by one interval; the counters are immediate. RTT is QUIC's smoothed
+estimate and can read 0 on loopback. iroh's own `Endpoint::metrics()` is not bridged.
+
 ## See also
 
 - Plan: `genesis/docs/superpowers/plans/2026-05-07-iroh-parallel-stack.md`

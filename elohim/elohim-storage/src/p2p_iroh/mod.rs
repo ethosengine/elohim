@@ -36,6 +36,7 @@ pub mod multi_stack_fixture;
 mod node;
 pub mod observation_backend;
 pub mod parity_harness;
+pub mod path_observer;
 pub mod peer_book;
 pub mod peer_map;
 pub mod pull_core; // pure-iroh pull leg (replication gaps + pin acquisition + /p2p/status.pull)
@@ -63,7 +64,7 @@ pub use doorway_bootstrap::{
     doorway_base_url, spawn_doorway_bootstrap, verify_and_upsert, BootstrapOutcome,
     DoorwayBootstrapInputs,
 };
-pub use endpoint::{build_endpoint, BuildEndpointError};
+pub use endpoint::{build_endpoint, build_endpoint_observed, BuildEndpointError};
 pub use epr::{
     EprAtomBackend, EprBackend, IrohEprAtomClient, IrohEprAtomProtocol, IrohEprClient,
     IrohEprProtocol, EPR_ALPN, EPR_ATOM_ALPN,
@@ -78,6 +79,7 @@ pub use node::{
     fetch_blob_over_iroh, iroh_fetch_leg, register_iroh_fetch_leg, AlpnRegistration,
     IrohBlobFetchError, IrohFetchLeg, IrohNode,
 };
+pub use path_observer::{spawn_iroh_path_sampler, IrohPathObserver};
 pub use peer_book::{IrohPeerBook, IrohPeerEntry};
 pub use pull_core::{
     register_announce_row_fetch, IrohAnnounceRowFetch, IrohPullCore, IrohPullStatus,

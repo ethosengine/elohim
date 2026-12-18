@@ -401,7 +401,11 @@ libp2p = { version = "0.57.1", features = [
     "identify",         # Protocol identification
     "ed25519",          # Ed25519 key support
     "serde",            # Serialization for PeerId etc
+    "metrics",          # libp2p-metrics + gossipsub metrics (prometheus-client 0.25)
 ], optional = true }
+
+# Encodes libp2p-metrics' registry; must match the Registry type libp2p-metrics uses.
+prometheus-client = { version = "0.25", optional = true }
 
 # Futures for async traits (used by libp2p request-response)
 futures = { version = "0.3", optional = true }
@@ -425,7 +429,7 @@ lz4_flex = { version = "0.11.7", optional = true }
 default = ["p2p", "graph-native"]
 compression = ["lz4_flex"]
 graph-native = ["dep:cozo", "dep:async-graphql"]
-p2p = ["libp2p", "futures"]
+p2p = ["libp2p", "futures", "dep:prometheus-client"]
 p2p-iroh = ["dep:redb", "dep:redb2", "dep:tempfile", "iroh", "iroh-blobs", "iroh-gossip", "futures", "reqwest/stream"]
 ssr = ["dep:elohim-render", "reqwest/blocking"]
 

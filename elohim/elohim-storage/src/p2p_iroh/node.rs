@@ -46,6 +46,9 @@ pub struct IrohNode {
     router: Router,
     store: IrohBlobStore,
     gossip: IrohGossip,
+    path_observer: super::path_observer::IrohPathObserver,
+    sampler_stop: tokio::sync::watch::Sender<bool>,
+    sampler: tokio::task::JoinHandle<()>,
 }
 
 impl IrohNode {
@@ -65,7 +68,8 @@ impl IrohNode {
         extra_protocols: Vec<AlpnRegistration>,
     ) -> Result<Self, IrohNodeError> {
         let store = IrohBlobStore::load(&config.blobs_dir).await?;
-        let endpoint = super::endpoint::build_endpoint(&config).await?;
+        let path_observer = super::path_observer::IrohPathObserver::new();
+        let endpoint = super::endpoint::build_endpoint_observed(&config, &path_observer).await?;
         let gossip = IrohGossip::new(endpoint.clone());
 
         let blobs_protocol = BlobsProtocol::new(store.inner(), None);
@@ -79,6 +83,12 @@ impl IrohNode {
         }
 
         let router: Router = builder.spawn();
+        let (sampler_stop, sampler_rx) = tokio::sync::watch::channel(false);
+        let sampler = super::path_observer::spawn_iroh_path_sampler(
+            path_observer.clone(),
+            super::path_observer::sample_interval_from_env(),
+            sampler_rx,
+        );
 
         info!(
             target: "elohim_storage::p2p_iroh",
@@ -94,6 +104,9 @@ impl IrohNode {
             router,
             store,
             gossip,
+            path_observer,
+            sampler_stop,
+            sampler,
         })
     }
 
@@ -113,6 +126,11 @@ impl IrohNode {
             .initialized()
             .await;
         Ok(addr)
+    }
+
+    /// The registry of live connections behind the iroh path gauges.
+    pub fn path_observer(&self) -> &super::path_observer::IrohPathObserver {
+        &self.path_observer
     }
 
     /// Borrow the underlying `Endpoint` for advanced uses (Phase 3+ ALPN
@@ -181,6 +199,8 @@ impl IrohNode {
             node_id = %self.endpoint.id(),
             "iroh node shutting down"
         );
+        let _ = self.sampler_stop.send(true);
+        let _ = self.sampler.await;
         self.router
             .shutdown()
             .await

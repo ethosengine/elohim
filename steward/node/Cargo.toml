@@ -29,6 +29,7 @@ libp2p = { version = "0.57.1", features = [
     "ed25519",
     "autonat",
     "serde",
+    "metrics",
 ] }
 
 # Storage (elohim-storage as library for unified P2P)

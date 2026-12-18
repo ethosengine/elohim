@@ -1,13 +1,15 @@
 //! ElohimStorageBehaviour - Combined network behaviour for P2P shard and sync transfer
 
 use libp2p::{
-    autonat, dcutr, gossipsub, identify,
+    autonat, connection_limits, dcutr, gossipsub, identify,
     identity::Keypair,
     kad::{self, Behaviour as Kademlia},
-    mdns, ping, relay,
+    mdns,
+    multiaddr::Protocol,
+    ping, relay,
     request_response::{self, Behaviour as RequestResponse, ProtocolSupport},
     swarm::{behaviour::toggle::Toggle, NetworkBehaviour},
-    PeerId,
+    Multiaddr, PeerId,
 };
 
 use super::kad_store::SledRecordStore;
@@ -68,13 +70,18 @@ impl std::fmt::Display for RelayMode {
 }
 
 /// Combined network behaviour for elohim-storage.
-pub type ElohimStorageBehaviour = StorageProtocols<mdns::tokio::Behaviour, ping::Behaviour>;
+pub type ElohimStorageBehaviour =
+    StorageProtocols<connection_limits::Behaviour, mdns::tokio::Behaviour, ping::Behaviour>;
 
-/// Derive dispatch before specializing the two receive-only handlers. Otherwise
-/// libp2p-swarm-derive 0.36 emits unreachable calls for their Infallible inputs.
+/// Derive dispatch before specializing the three receive-only behaviours (limits,
+/// discovery, ping). Otherwise libp2p-swarm-derive 0.36 emits unreachable calls for
+/// their Infallible inputs.
 #[derive(NetworkBehaviour)]
 #[behaviour(to_swarm = "ElohimStorageBehaviourEvent")]
-pub struct StorageProtocols<Discovery, Ping> {
+pub struct StorageProtocols<Limits, Discovery, Ping> {
+    /// Admission ceilings (pending, established, per peer). First, so a denial
+    /// precedes every protocol handler.
+    pub connection_limits: Limits,
     /// Kademlia DHT for peer/content discovery (sled-backed for persistence)
     pub kademlia: Kademlia<SledRecordStore>,
     /// Request-response for shard transfer
@@ -129,8 +136,12 @@ pub struct StorageProtocols<Discovery, Ping> {
     pub dcutr: dcutr::Behaviour,
     /// Protocol identification (advertise supported protocols to peers)
     pub identify: identify::Behaviour,
-    /// Automatic NAT detection (probe peers to determine NAT status)
-    pub autonat: autonat::Behaviour,
+    /// AutoNAT v2 client: asks servers to dial back each external-address
+    /// candidate, so reachability rests on probe evidence per address.
+    pub autonat_client: autonat::v2::client::Behaviour,
+    /// AutoNAT v2 server (`P2P_AUTONAT_SERVER`): dials back addresses clients
+    /// submit. It has no IP-class filter, hence the knob.
+    pub autonat_server: Toggle<autonat::v2::server::Behaviour>,
     /// Ping protocol for RTT measurement
     pub ping: Ping,
     /// Gossipsub for pub/sub messaging (M3: recovery invitation broadcast)
@@ -200,8 +211,10 @@ pub enum ElohimStorageBehaviourEvent {
     Dcutr(dcutr::Event),
     /// Identify event (peer protocol information)
     Identify(Box<identify::Event>),
-    /// AutoNAT event (NAT status changes)
-    AutoNat(autonat::Event),
+    /// AutoNAT v2 client verdict on one tested address
+    AutoNatClient(autonat::v2::client::Event),
+    /// AutoNAT v2 server served one dial-back request
+    AutoNatServer(autonat::v2::server::Event),
     /// Ping event (RTT measurement)
     Ping(ping::Event),
     /// Gossipsub event (pub/sub messages)
@@ -366,9 +379,15 @@ impl From<identify::Event> for ElohimStorageBehaviourEvent {
     }
 }
 
-impl From<autonat::Event> for ElohimStorageBehaviourEvent {
-    fn from(event: autonat::Event) -> Self {
-        Self::AutoNat(event)
+impl From<autonat::v2::client::Event> for ElohimStorageBehaviourEvent {
+    fn from(event: autonat::v2::client::Event) -> Self {
+        Self::AutoNatClient(event)
+    }
+}
+
+impl From<autonat::v2::server::Event> for ElohimStorageBehaviourEvent {
+    fn from(event: autonat::v2::server::Event) -> Self {
+        Self::AutoNatServer(event)
     }
 }
 
@@ -538,13 +557,13 @@ impl ElohimStorageBehaviour {
                 )),
         );
 
-        // AutoNAT — probe peers to detect NAT status
-        let autonat = autonat::Behaviour::new(
-            peer_id,
-            autonat::Config {
-                boot_delay: Duration::from_secs(15),
-                ..Default::default()
-            },
+        // AutoNAT v2: the client probes each external-address candidate; the
+        // server (on by default, as v1 was) dials back for other peers.
+        let autonat_client = autonat::v2::client::Behaviour::default();
+        let autonat_server = Toggle::from(
+            config
+                .autonat_server
+                .then(autonat::v2::server::Behaviour::default),
         );
 
         // Ping cadence is a config knob (`P2P_PING_INTERVAL_SECS` /
@@ -565,11 +584,17 @@ impl ElohimStorageBehaviour {
             .validation_mode(gossipsub::ValidationMode::Strict)
             .build()
             .expect("valid gossipsub config");
-        let mut gossipsub = gossipsub::Behaviour::new(
+        let gossipsub_behaviour = gossipsub::Behaviour::new(
             gossipsub::MessageAuthenticity::Signed(keypair.clone()),
             gossipsub_config,
         )
         .expect("gossipsub behaviour init");
+        let mut gossipsub = super::libp2p_metrics::with_gossipsub_registry(|reg| {
+            gossipsub_behaviour.with_metrics(
+                reg.sub_registry_with_prefix("libp2p_gossipsub"),
+                gossipsub::MetricsConfig::default(),
+            )
+        });
         let recovery_topic = gossipsub::IdentTopic::new(RECOVERY_INVITATION_TOPIC);
         gossipsub
             .subscribe(&recovery_topic)
@@ -652,7 +677,17 @@ impl ElohimStorageBehaviour {
             let _ = gossipsub.subscribe(&obs_topic);
         }
 
+        let (ceilings, notes) = config.connection_limits.validated();
+        for note in notes {
+            tracing::warn!("p2p connection limits: {note}");
+        }
+        let mut connection_limits = connection_limits::Behaviour::new(ceilings.to_limits());
+        for peer in bootstrap_peer_ids(&config.bootstrap_nodes) {
+            connection_limits.bypass_peer_id(&peer);
+        }
+
         Self {
+            connection_limits,
             kademlia,
             shard_protocol,
             blob_protocol,
@@ -669,11 +704,35 @@ impl ElohimStorageBehaviour {
             relay_server,
             dcutr,
             identify,
-            autonat,
+            autonat_client,
+            autonat_server,
             ping,
             gossipsub,
         }
     }
+}
+
+/// `connection_limits::Behaviour::ToSwarm` is `Infallible`; the derive requires
+/// this conversion, which can never be called.
+impl From<std::convert::Infallible> for ElohimStorageBehaviourEvent {
+    fn from(event: std::convert::Infallible) -> Self {
+        match event {}
+    }
+}
+
+/// PeerIds named by `/p2p/<id>` in the bootstrap multiaddrs; unparseable entries
+/// are skipped. These peers bypass the connection ceilings.
+pub(crate) fn bootstrap_peer_ids(addrs: &[String]) -> Vec<PeerId> {
+    addrs
+        .iter()
+        .filter_map(|a| a.parse::<Multiaddr>().ok())
+        .filter_map(|m| {
+            m.iter().find_map(|p| match p {
+                Protocol::P2p(id) => Some(id),
+                _ => None,
+            })
+        })
+        .collect()
 }
 
 /// Transport-level request timeout for the view-federation behaviour.
@@ -691,6 +750,17 @@ pub(crate) fn view_federation_request_timeout(config: &P2PConfig) -> std::time::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bootstrap_peer_ids_extracts_p2p_component() {
+        let id = Keypair::generate_ed25519().public().to_peer_id();
+        let addrs = vec![
+            format!("/ip4/10.0.0.1/tcp/9876/p2p/{id}"),
+            "/ip4/10.0.0.2/tcp/9876".to_string(),
+            "not a multiaddr".to_string(),
+        ];
+        assert_eq!(bootstrap_peer_ids(&addrs), vec![id]);
+    }
 
     #[test]
     fn view_federation_timeout_tracks_general_and_is_not_the_old_3s_pin() {

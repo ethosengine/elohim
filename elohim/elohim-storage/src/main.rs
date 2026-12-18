@@ -241,6 +241,36 @@ struct Args {
     #[cfg(feature = "p2p")]
     announce_addrs: Vec<String>,
 
+    /// Max incoming connections still handshaking (0 = unlimited).
+    #[arg(long, env = "P2P_MAX_PENDING_INCOMING", default_value_t = elohim_storage::p2p::DEFAULT_MAX_PENDING_INCOMING)]
+    #[cfg(feature = "p2p")]
+    p2p_max_pending_incoming: u32,
+
+    /// Max outgoing dials still handshaking (0 = unlimited).
+    #[arg(long, env = "P2P_MAX_PENDING_OUTGOING", default_value_t = elohim_storage::p2p::DEFAULT_MAX_PENDING_OUTGOING)]
+    #[cfg(feature = "p2p")]
+    p2p_max_pending_outgoing: u32,
+
+    /// Max established incoming libp2p connections (0 = unlimited).
+    #[arg(long, env = "P2P_MAX_ESTABLISHED_INCOMING", default_value_t = elohim_storage::p2p::DEFAULT_MAX_ESTABLISHED_INCOMING)]
+    #[cfg(feature = "p2p")]
+    p2p_max_established_incoming: u32,
+
+    /// Max established outgoing libp2p connections (0 = unlimited).
+    #[arg(long, env = "P2P_MAX_ESTABLISHED_OUTGOING", default_value_t = elohim_storage::p2p::DEFAULT_MAX_ESTABLISHED_OUTGOING)]
+    #[cfg(feature = "p2p")]
+    p2p_max_established_outgoing: u32,
+
+    /// Max established libp2p connections in total (0 = unlimited).
+    #[arg(long, env = "P2P_MAX_ESTABLISHED", default_value_t = elohim_storage::p2p::DEFAULT_MAX_ESTABLISHED)]
+    #[cfg(feature = "p2p")]
+    p2p_max_established: u32,
+
+    /// Max established libp2p connections to one peer (0 = unlimited; 1 is raised to 2).
+    #[arg(long, env = "P2P_MAX_ESTABLISHED_PER_PEER", default_value_t = elohim_storage::p2p::DEFAULT_MAX_ESTABLISHED_PER_PEER)]
+    #[cfg(feature = "p2p")]
+    p2p_max_established_per_peer: u32,
+
     /// Path to peer-stewarded availability policy TOML file
     /// Overrides `peer_policy_path` from the storage config file.
     #[arg(long, env = "ELOHIM_STORAGE_PEER_POLICY_PATH")]
@@ -3459,12 +3489,28 @@ async fn async_main(
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
                 .unwrap_or(elohim_storage::p2p::DEFAULT_PING_INTERVAL_SECS),
+            autonat_server: !std::env::var("P2P_AUTONAT_SERVER").is_ok_and(|v| {
+                matches!(
+                    v.trim().to_ascii_lowercase().as_str(),
+                    "0" | "false" | "off" | "no"
+                )
+            }),
             ping_timeout_secs: std::env::var("P2P_PING_TIMEOUT_SECS")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
                 .unwrap_or(elohim_storage::p2p::DEFAULT_PING_TIMEOUT_SECS),
+            connection_limits: elohim_storage::p2p::ConnectionCeilings::from_raw(
+                args.p2p_max_pending_incoming,
+                args.p2p_max_pending_outgoing,
+                args.p2p_max_established_incoming,
+                args.p2p_max_established_outgoing,
+                args.p2p_max_established,
+                args.p2p_max_established_per_peer,
+            ),
             ..Default::default()
         };
+        // `P2PNode::new` moves the config; keep the validated ceilings for the startup log.
+        let connection_ceilings = p2p_config.connection_limits.validated().0;
 
         // Create P2P node with blob store access
         let mut p2p_node = P2PNode::new(identity, p2p_config, blob_store.clone()).await?;
@@ -3562,6 +3608,7 @@ async fn async_main(
         info!("P2P networking enabled");
         info!("  Peer ID: {}", p2p_node.peer_id());
         info!("  Relay mode: {}", relay_mode);
+        info!("  Connection limits: {:?}", connection_ceilings);
         info!(
             "  mDNS discovery: {}",
             if enable_mdns { "enabled" } else { "disabled" }

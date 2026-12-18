@@ -293,6 +293,9 @@ async fn main() -> anyhow::Result<()> {
         info!("Elohim invoke/health routes registered");
     }
 
+    // Prometheus text exposition (distinct from the JSON `/api/metrics` dashboard route).
+    app = app.route("/metrics", axum::routing::get(prometheus_metrics));
+
     // Bind to HTTP port
     let addr = SocketAddr::from(([0, 0, 0, 0], config.api.http_port));
     info!("Dashboard listening on http://{}", addr);
@@ -302,4 +305,42 @@ async fn main() -> anyhow::Result<()> {
     axum::serve(listener, app).await?;
 
     Ok(())
+}
+
+/// `GET /metrics`: Prometheus text. `gather_text()` already carries the libp2p
+/// section (storage feature `p2p`); appending it again would duplicate every TYPE
+/// line and break the scrape.
+async fn prometheus_metrics() -> impl axum::response::IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; version=0.0.4",
+        )],
+        elohim_storage::metrics::gather_text(),
+    )
+}
+
+#[cfg(test)]
+mod metrics_route_tests {
+    use super::*;
+    use axum::response::IntoResponse;
+
+    #[tokio::test]
+    async fn prometheus_metrics_serves_libp2p_once() {
+        let resp = prometheus_metrics().await.into_response();
+        assert_eq!(resp.status(), axum::http::StatusCode::OK);
+        assert_eq!(
+            resp.headers()[axum::http::header::CONTENT_TYPE],
+            "text/plain; version=0.0.4"
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(body.contains("libp2p_swarm_dial_attempt_total"), "{body}");
+        let mut seen = std::collections::HashSet::new();
+        for line in body.lines().filter(|l| l.starts_with("# TYPE ")) {
+            assert!(seen.insert(line.to_string()), "duplicate: {line}");
+        }
+    }
 }

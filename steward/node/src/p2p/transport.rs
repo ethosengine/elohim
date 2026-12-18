@@ -80,8 +80,10 @@ pub struct NodeProtocols<Discovery> {
     pub dcutr: dcutr::Behaviour,
     /// Protocol identification
     pub identify: libp2p::identify::Behaviour,
-    /// Automatic NAT detection
-    pub autonat: autonat::Behaviour,
+    /// AutoNAT v2 client: asks servers to dial back each external-address candidate
+    pub autonat_client: autonat::v2::client::Behaviour,
+    /// AutoNAT v2 server: dials back addresses other peers submit
+    pub autonat_server: autonat::v2::server::Behaviour,
 
     // --- Bitswap (optional) ---
     /// Block exchange protocol (gated by --enable-bitswap)
@@ -200,12 +202,26 @@ impl ElohimSwarm {
 impl ElohimSwarm {
     /// Run the swarm event loop, forwarding events to the coordinator.
     pub async fn run(mut self, event_tx: mpsc::Sender<SwarmEvent>) {
+        use elohim_storage::p2p::libp2p_metrics as lm;
         use libp2p::swarm::SwarmEvent as LibSwarmEvent;
 
         loop {
             let Some(event) = self.swarm.next().await else {
                 break;
             };
+
+            // libp2p-metrics has no recorder for relay client, autonat, mdns or
+            // request-response events; the rest are recorded before `match` moves it.
+            lm::record_swarm_event(&event);
+            if let LibSwarmEvent::Behaviour(b) = &event {
+                match b {
+                    ElohimBehaviourEvent::Kademlia(e) => lm::record(e),
+                    ElohimBehaviourEvent::Identify(e) => lm::record(e),
+                    ElohimBehaviourEvent::RelayServer(e) => lm::record(e),
+                    ElohimBehaviourEvent::Dcutr(e) => lm::record(e),
+                    _ => {}
+                }
+            }
 
             match event {
                 // mDNS discovery
@@ -360,9 +376,19 @@ impl ElohimSwarm {
                     debug!(?event, "DCUtR event");
                 }
 
-                // AutoNAT events
-                LibSwarmEvent::Behaviour(ElohimBehaviourEvent::Autonat(event)) => {
-                    debug!(?event, "AutoNAT event");
+                // AutoNAT v2 events
+                LibSwarmEvent::Behaviour(ElohimBehaviourEvent::AutonatClient(event)) => {
+                    match &event.result {
+                        Ok(()) => {
+                            info!(addr = %event.tested_addr, server = %event.server, "AutoNAT v2: address reachable")
+                        }
+                        Err(e) => {
+                            debug!(addr = %event.tested_addr, server = %event.server, error = %e, "AutoNAT v2: address unreachable")
+                        }
+                    }
+                }
+                LibSwarmEvent::Behaviour(ElohimBehaviourEvent::AutonatServer(event)) => {
+                    debug!(client = %event.client, addr = %event.tested_addr, ok = event.result.is_ok(), "AutoNAT v2: served a dial-back request");
                 }
 
                 // Connection events
@@ -410,6 +436,8 @@ pub fn build_swarm(
     let blob_store_clone = blob_store;
 
     // Build swarm with relay client support for NAT traversal
+    // The bandwidth claim borrows through the builder's type, so it lives until `build()`.
+    let mut bandwidth = elohim_storage::p2p::libp2p_metrics::bandwidth_registry();
     let swarm = SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
         .with_tcp(
@@ -421,6 +449,7 @@ pub fn build_swarm(
         .with_quic()
         .with_relay_client(noise::Config::new, yamux::Config::default)
         .context("relay client")?
+        .with_bandwidth_metrics(&mut bandwidth)
         .with_behaviour(|key, relay_client| {
             // --- Node protocols ---
             let doc_sync_config =
@@ -464,13 +493,9 @@ pub fn build_swarm(
                     .with_agent_version(format!("elohim-node/{}", env!("CARGO_PKG_VERSION"))),
             );
 
-            let autonat = autonat::Behaviour::new(
-                key.public().to_peer_id(),
-                autonat::Config {
-                    boot_delay: Duration::from_secs(15),
-                    ..Default::default()
-                },
-            );
+            // AutoNAT v2 (storage peers run v2 only since the v1 behaviour was removed).
+            let autonat_client = autonat::v2::client::Behaviour::default();
+            let autonat_server = autonat::v2::server::Behaviour::default();
 
             // --- Bitswap (optional) ---
             let bitswap = if bitswap_enabled {
@@ -499,7 +524,8 @@ pub fn build_swarm(
                 relay_server,
                 dcutr,
                 identify,
-                autonat,
+                autonat_client,
+                autonat_server,
                 bitswap,
             }
         })
