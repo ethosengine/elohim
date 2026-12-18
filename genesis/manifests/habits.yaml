@@ -835,10 +835,10 @@ habits:
       - "a2o @concern:ledgers-fold-once (genesis/a2o/features/devflow/ledgers-fold-once.feature — four kinds of witness land as four folds on one store and the scoreboard derives from the report; @wip @act:host)"
       - "epr flow report --bound ledger-planes-ceiling@1 (hard 1 over ledger-planes@1: .claude/data/*.jsonl and the berth ledger parsed by a script other than their appender; today 7)"
     evidence: >
-      DELTA 2026-12-18 (Flow-root-head). Ten published-head tests passed on Ethosengine, including refusal ahead and behind the published commit. The isolated session fixture now explicitly requests its local commit (18/18 passed). The observer checks (2/2) and eight active run-plane scenarios (60 steps) passed with both the candidate and the installed executable selected directly. The default launcher in a live Codex session refused two scratch discharges for checkout mismatch. No retirement ruling is inferred.
-    evidence-fingerprint: sha256:d6d6a40c2467c52c
-    evidence-bytes: 3571
-    evidence-entries: 6
+      DELTA 2026-12-18 (Flow-root-head, fixture correction). The installed CLI predates --any-commit and refused the session fixture in agentic-tools. The fixture now declares and sets its own published ref. The interrupted-close case passed with the installed and candidate binaries. The earlier explicit flag remains appropriate for isolated observer and run-plane repositories.
+    evidence-fingerprint: sha256:0f03351150d880bf
+    evidence-bytes: 3947
+    evidence-entries: 7
     refs:
       - "canon: genesis/docs/content/elohim-protocol/observability/epic.md §7 (the fold is the dev system's one store), §13 ('.epr-meta is not the telemetry store')"
       - "the seven planes today: $CLAUDE_CONFIG_DIR/berth/ledger.jsonl; ram-guard and io-guard events.jsonl; .claude/data/{runtime-findings,ci-findings,quiesce-timeline,sovereignty-guard,governance-findings}.jsonl — each with its own cursor and closure rule; only dev-berth-held-by-measure@1 and sovereignty-landings reach the shared fold"

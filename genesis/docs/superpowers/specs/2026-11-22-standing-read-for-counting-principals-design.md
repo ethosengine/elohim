@@ -17,8 +17,8 @@ graduation-trigger: >-
   reported `unbound-signer` and counted zero by `epr peer verdicts`. Receipts are attached to
   build-earns-reach-by-attestation, which then names its first check.
 cites:
-  - "native-dev-plane-one-derivation-earned-reach-design | One derivation, earned reach | sha256:024a89c3dba2699f | path: genesis/docs/superpowers/specs/2026-11-04-native-dev-plane-one-derivation-earned-reach-design.md"
-  - "native-dev-tooling-over-peers-plan | Native developer CI/CD over peers | sha256:69d20cd723005913 | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
+  - "native-dev-plane-one-derivation-earned-reach-design | One derivation, earned reach | sha256:0b02026af76a4c60 | path: genesis/docs/superpowers/specs/2026-11-04-native-dev-plane-one-derivation-earned-reach-design.md"
+  - "native-dev-tooling-over-peers-plan | Native developer CI/CD over peers | sha256:53f776dbb391476a | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
   - "claim-backed-credentials-and-contextual-authority-design | Claim-backed credentials and contextual authority | sha256:c16fffbadbe818e9 | path: genesis/docs/superpowers/specs/2026-09-30-claim-backed-credentials-and-contextual-authority-design.md"
   - "commons-pool-as-collective-party-design | A commons pool is a collective that is party to its members' commitments | sha256:803fa69bf3735eb9 | path: genesis/docs/superpowers/specs/2026-10-04-commons-pool-as-collective-party-design.md"
 ---

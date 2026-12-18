@@ -154,7 +154,10 @@ os.execv(sys.argv[1], sys.argv[1:])
             fields[0], fields[19] = 'S', '77'
             write(self.base / f'proc/{pid}/stat', f'{pid} ({runtime}) ' + ' '.join(fields))
             write(self.base / f'proc/{pid}/environ', '')
-        write(self.base / 'registry.json', json.dumps({'version': 1, 'tools': {'epr': {'bins': ['epr']}}}))
+        published = 'refs/remotes/origin/dev'
+        write(self.base / 'registry.json', json.dumps({'version': 1, 'tools': {
+            'epr': {'bins': ['epr'], 'source': {'publishedRef': [published]}},
+        }}))
         write(self.base / 'brit-stub', '#!/usr/bin/env python3\nimport json\nprint("[]")\n')
         (self.base / 'brit-stub').chmod(0o755)
         write(self.root / '.epr-meta/repository.yaml', 'version: 1\nagent: repo:fixture/envelope\n')
@@ -193,8 +196,9 @@ recipes:
         for runtime in RUNTIMES:
             self.run([binary(),'bin','pin','--tool','epr','--cid',cid,'--json'], runtime)
         # Unpinned context projection is set up before the launcher lazily opens an envelope.
-        # This isolated fixture has a local commit and no published integration ref.
-        self.run([binary(),'flow','project','--any-commit','--root',self.root,'--json'])
+        # Model a fetched head inside the fixture without contacting any remote.
+        self.run(['git', 'update-ref', published, 'HEAD'], native=False)
+        self.run([binary(),'flow','project','--root',self.root,'--json'])
 
     def runtime_child(self, session):
         # Claude assigns its id after exec: the runtime's exec environment is empty,

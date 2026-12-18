@@ -16,8 +16,8 @@ graduation-trigger: >-
   withdrawn.
 tags: [standing, reach, graduation, principals, review, integrity]
 cites:
-  - "standing-read-for-counting-principals-design | The standing read for counting | sha256:190e756d8446f1d8 | path: genesis/docs/superpowers/specs/2026-11-22-standing-read-for-counting-principals-design.md"
-  - "native-dev-tooling-over-peers-plan | Native developer CI/CD over peers | sha256:9e4f45138679bc29 | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
+  - "standing-read-for-counting-principals-design | The standing read for counting | sha256:29dbb3fb634c863e | path: genesis/docs/superpowers/specs/2026-11-22-standing-read-for-counting-principals-design.md"
+  - "native-dev-tooling-over-peers-plan | Native developer CI/CD over peers | sha256:53f776dbb391476a | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
   - "claim-backed-credentials-and-contextual-authority-design | Claim-backed credentials and contextual authority | sha256:c16fffbadbe818e9 | path: genesis/docs/superpowers/specs/2026-09-30-claim-backed-credentials-and-contextual-authority-design.md"
   - "verdict-is-an-attestation-on-an-artifact-design | A verdict is an attestation on an artifact | sha256:a462e54b6056be46 | path: genesis/docs/superpowers/specs/2026-11-24-verdict-is-an-attestation-on-an-artifact-design.md"
 ---
