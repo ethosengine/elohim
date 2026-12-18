@@ -96,6 +96,9 @@ def jsonl_count(rel, pred=lambda e: True):
     return n
 
 
+PLACEMENT_READ_S = 13
+
+
 def claimed_unverified():
     """The over-claim count: docs in an ACTIVE home whose status claims done with no verification.
 
@@ -123,13 +126,18 @@ def claimed_unverified():
         try:
             r = subprocess.run(
                 [binary, "flow", "report", "placement", "--json", "--root", PROJECT],
-                capture_output=True, text=True, timeout=30, cwd=PROJECT,
+                # The hook's own budget is 15 s and the read takes ~12 s at idle: a
+                # longer cut let host load push the whole SessionStart hook past it
+                # (2026-12-18). Past the cut the count is unknown, so stay silent.
+                capture_output=True, text=True, timeout=PLACEMENT_READ_S, cwd=PROJECT,
             )
             if r.returncode == 0 and r.stdout.strip():
                 rows = json.loads(r.stdout).get("rows") or []
                 return sum(1 for row in rows
                            if row.get("state") == "CLAIMED-ONLY"
                            and str(row.get("position", "")).startswith("ACTIVE:"))
+        except subprocess.TimeoutExpired:
+            return 0  # the headline fallback would spend the rest of the budget
         except Exception:  # noqa: BLE001 — native placement read is best-effort
             pass
     try:
