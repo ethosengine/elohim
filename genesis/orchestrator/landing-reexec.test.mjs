@@ -332,7 +332,14 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
       return { status: 0 };
     }
     if (command === 'pnpm') return { status: 0 };
-    if (command === 'git' && args.includes('submodule')) return { status: 0 };
+    if (command === 'git' && args.includes('submodule')) {
+      // The fixture has no submodules. Ask Git which checkout the update would use.
+      const top = spawnSync('git', ['-C', args[1], 'rev-parse', '--show-toplevel'], {
+        ...options, stdio: 'pipe', encoding: 'utf8',
+      });
+      assert.equal(top.stdout.trim(), args[1]);
+      return { status: 0 };
+    }
     return spawnSync(command, args, options);
   };
   const lines = [];
@@ -340,7 +347,11 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
     offer();
     eprCalls.length = 0;
     return runLandingReexec({ candidates, landed, root, result: 'landed', target: 'dev' }, {
-      env: { ...gateEnv, EPR_BIN: 'fixture-epr', GATE_REEXEC: 'on' },
+      env: {
+        ...gateEnv, EPR_BIN: 'fixture-epr', GATE_REEXEC: 'on',
+        GIT_DIR: join(root, '.git'), GIT_WORK_TREE: root,
+        GIT_INDEX_FILE: join(root, '.git', 'index'), GIT_PREFIX: 'hook/',
+      },
       spawn,
       sample: (options, deps) => runEnrichSample(options, { ...deps, spawn }),
       write: text => lines.push(text),

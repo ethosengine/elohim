@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-18 (CD-reading, Ethosengine). Matched ten dev settles from `ea39b3006bea` through `d9c89b7785a0` to the preceding full pre-push runs by time, excluding notes pushes. On those ten sets of gate-step rows, `epr flow report reading --json` counted 541 rows, named 43 distinct steps that ran with unchanged keys and found no step missing both a key and a reason. The device copy of the report and the ten run IDs are in `.worktrees/f6-k1/genesis/local-dev/f6-k1/ten/`. The time match is an inference.
-    evidence-fingerprint: sha256:bedce56421d773b0
-    evidence-bytes: 73774
-    evidence-entries: 86
+      DELTA 2026-12-18 (CD-key-moves, open). After dev 2e0d327bf69f the storage comparison recorded not-comparable at submodule setup (enrichment bafyreihx2ume7qdegovhhqz665ohaakfmobxjunsujuijvg3j25dbqlxzi). The landing hook pinned the sample to the wrong checkout. The sample now drops the four hook checkout variables. The detached-checkout regression failed before the change, then landing-reexec and enrich-sample passed 38/38. A live comparison remains due.
+    evidence-fingerprint: sha256:550bb840d5950107
+    evidence-bytes: 74232
+    evidence-entries: 87
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
