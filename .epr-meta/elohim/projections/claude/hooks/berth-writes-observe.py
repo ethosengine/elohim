@@ -73,8 +73,14 @@ def observe(payload):
     if not isinstance(path, str) or not path or '\0' in path:
         return
     path = os.path.abspath(os.path.join(str(ROOT), path))
-    # agent_id deliberately does not select a different owner or throttle state.
+    # Only repository paths are coordination signals. A write outside the
+    # checkout (memory, plans, scratch) has nothing to record, so it takes no
+    # lock and spawns no berth: under load that work alone overran the budget.
     state = state_path(session, 'main')
+    roots = {os.path.abspath(str(ROOT)), str(state.parents[3])}
+    if not any(path.startswith(root + os.sep) for root in roots):
+        return
+    # agent_id deliberately does not select a different owner or throttle state.
     state.parent.mkdir(parents=True, exist_ok=True)
     with state.with_suffix('.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

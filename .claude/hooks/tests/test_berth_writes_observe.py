@@ -75,6 +75,18 @@ class ObserveTests(unittest.TestCase):
         self.assertEqual(len(self.log.read_text().splitlines()), 1)
         self.assertIn('test.ipynb', self.log.read_text())
 
+    def test_path_outside_the_checkout_is_not_observed(self):
+        # Memory files, plans and scratch live outside the repository: no lock,
+        # no state and no berth call (the 2026-12-18 hook-timeout under load).
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        self.call(str(Path(outside.name) / 'memory.md'), tool='Write')
+        self.call(str(self.root) + '-sibling/x.md', tool='Write')
+        self.assertFalse(self.log.exists())
+        self.assertFalse((self.root / '.eprfs/status/berth-writes').exists())
+        self.call(str(self.root / 'src/inside.rs'))
+        self.assertIn('inside.rs', self.log.read_text())
+
     def test_linked_checkout_state_is_main_checkout_state(self):
         worktree = self.root / '.worktrees/one'
         worktree.mkdir(parents=True)
