@@ -197,7 +197,7 @@ impl Fixture {
         let key = tools.path().join("config/elohim/device/ed25519.seed");
         DeviceKey::load_or_generate(&key).unwrap();
         let fx = Self { repo, tools };
-        fx.ok(&["flow", "project", "--json"]);
+        fx.ok(&["flow", "project", "--any-commit", "--json"]);
         fx.ok(&[
             "actor",
             "claim",
@@ -280,7 +280,7 @@ impl Fixture {
         write(self.root(), path, text);
         git(self.root(), &["add", "-A"]);
         git(self.root(), &["commit", "-qm", &format!("edit {path}")]);
-        self.ok(&["flow", "project", "--json"]);
+        self.ok(&["flow", "project", "--any-commit", "--json"]);
     }
 
     fn ids(&self, text: &str) -> Vec<String> {
@@ -1275,7 +1275,7 @@ fn the_same_legacy_intent_in_two_archives_is_one_target() {
     write(elsewhere.root(), other, text);
     git(elsewhere.root(), &["add", "-A"]);
     git(elsewhere.root(), &["commit", "-qm", "archived"]);
-    elsewhere.ok(&["flow", "project", "--json"]);
+    elsewhere.ok(&["flow", "project", "--any-commit", "--json"]);
     let ledger = std::fs::read_to_string(elsewhere.root().join(LEDGER)).unwrap();
     let id = gaps::decompose(&gaps::slug_for(Path::new(other)), text, Vec::new()).items[0]
         .id
@@ -1741,7 +1741,7 @@ fn history_held_only_in_an_archive_is_reconstructed_from_there() {
     write(elsewhere.root(), other, text);
     git(elsewhere.root(), &["add", "-A"]);
     git(elsewhere.root(), &["commit", "-qm", "archived"]);
-    elsewhere.ok(&["flow", "project", "--json"]);
+    elsewhere.ok(&["flow", "project", "--any-commit", "--json"]);
     let id = gaps::decompose(&gaps::slug_for(Path::new(other)), text, Vec::new()).items[0]
         .id
         .clone();

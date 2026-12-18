@@ -122,7 +122,8 @@ recipes:
   git(['init', '-q']);
   git(['add', '.epr-meta', '.claude/epr-meta/recipes.yaml', scope, delivery]);
   git(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '-m', 'isolated fixture']);
-  command(root, ['flow', 'project']);
+  // An isolated fixture has no published head: mint from its one commit, which the run names.
+  command(root, ['flow', 'project', '--any-commit']);
   command(root, [
     'actor',
     'claim',

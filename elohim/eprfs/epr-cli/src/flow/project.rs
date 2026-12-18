@@ -49,11 +49,29 @@ pub struct ProjectSummary {
     pub unresolvable_cites: usize,
     pub sidecar: String,
     pub labels_path: String,
+    /// `true` when nothing was appended and `labels.json` was not written: the counts say what a
+    /// minting run would have appended.
+    pub dry_run: bool,
+    /// The commit the projection read and where it stands against the device's published head
+    /// (station `ledgers-fold-once/Flow-root`). Set by the verb; a library caller reads no head.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tree: Option<super::published_head::TreeRead>,
 }
 
 impl ProjectSummary {
     pub fn render(&self, _root: &Path) {
-        println!("epr flow project — {} recipe(s)", self.recipes);
+        println!(
+            "epr flow project — {} recipe(s){}",
+            self.recipes,
+            if self.dry_run {
+                " (dry run: nothing appended)"
+            } else {
+                ""
+            }
+        );
+        if let Some(tree) = &self.tree {
+            println!("  tree: {}", tree.describe());
+        }
         for kind in ["spec", "process", "event", "intent", "commitment"] {
             if let Some(c) = self.counts.get(kind) {
                 println!(
@@ -119,7 +137,22 @@ impl Derivation {
     }
 }
 
+/// Whether a projection appends what it derives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mint {
+    /// Append the new records and rewrite `labels.json`.
+    Append,
+    /// Derive and count against the store; append nothing and write nothing.
+    DryRun,
+}
+
+/// Derive and append. The verb decides first whether the tree may mint
+/// ([`super::published_head`]); this library call reads whatever tree is under `root`.
 pub fn project(root: &Path, recipes: &Path) -> FlowResult<ProjectSummary> {
+    project_with(root, recipes, Mint::Append)
+}
+
+pub fn project_with(root: &Path, recipes: &Path, mint: Mint) -> FlowResult<ProjectSummary> {
     let registry = Registry::load(recipes)?;
     let repository = super::repository_agent(root)?;
     let mut deriv = Derivation {
@@ -163,10 +196,21 @@ pub fn project(root: &Path, recipes: &Path) -> FlowResult<ProjectSummary> {
     // is edited.
     derive_backlog(root, &mut deriv)?;
 
-    // Dedupe against the existing sidecar, then append the new records.
-    let sidecar = LocalFlowStore::open(root)?;
-    let mut store = sidecar.transaction()?;
-    let recorded = store.records()?;
+    // Dedupe against the existing sidecar, then append the new records. A dry run reads the store
+    // without opening it for write, so it never creates a log or takes the append lock.
+    let dry_run = mint == Mint::DryRun;
+    let sidecar = (!dry_run || LocalFlowStore::probe(root)?)
+        .then(|| LocalFlowStore::open(root))
+        .transpose()?;
+    let mut store = match (&sidecar, dry_run) {
+        (Some(sidecar), false) => Some(sidecar.transaction()?),
+        _ => None,
+    };
+    let recorded = match (&store, &sidecar) {
+        (Some(store), _) => store.records()?,
+        (None, Some(sidecar)) => sidecar.records()?,
+        (None, None) => Vec::new(),
+    };
     let existing: HashSet<Cid> = recorded.iter().map(|(cid, _)| *cid).collect();
     let existing_events: HashSet<EventKey> = recorded
         .iter()
@@ -201,19 +245,25 @@ pub fn project(root: &Path, recipes: &Path) -> FlowResult<ProjectSummary> {
             deriv.labels.insert(k, v);
         }
     }
-    store.append_batch(to_append)?;
-
     // labels.json is an operational index — overwritten whole each run.
     let labels_path = root.join(".eprfs").join("status").join("labels.json");
-    std::fs::write(&labels_path, serde_json::to_string_pretty(&deriv.labels)?)?;
+    if let Some(store) = store.as_mut() {
+        store.append_batch(to_append)?;
+        std::fs::write(&labels_path, serde_json::to_string_pretty(&deriv.labels)?)?;
+    }
 
     Ok(ProjectSummary {
         recipes: registry.recipes.len(),
         resources_labeled: deriv.labels.len(),
         counts,
         unresolvable_cites: deriv.unresolvable,
-        sidecar: sidecar.log_path().display().to_string(),
+        sidecar: sidecar.as_ref().map_or_else(
+            || root.join(".eprfs/status/flows.jsonl").display().to_string(),
+            |sidecar| sidecar.log_path().display().to_string(),
+        ),
         labels_path: labels_path.display().to_string(),
+        dry_run,
+        tree: None,
     })
 }
 
@@ -406,14 +456,14 @@ fn derive_absorption(
 /// capability goes down), so the default would have made the outflow read near-zero while
 /// looking like it worked. Caught by the fixture below, which is why the fixture builds all
 /// three removal shapes instead of just a delete.
-const SEGMENT_WISE: glob::MatchOptions = glob::MatchOptions {
+pub(super) const SEGMENT_WISE: glob::MatchOptions = glob::MatchOptions {
     case_sensitive: true,
     require_literal_separator: true,
     require_literal_leading_dot: false,
 };
 
 /// Compiled `paths:` globs across every resource stage — "still on the plate".
-fn resource_stage_patterns(recipe: &Recipe) -> Vec<glob::Pattern> {
+pub(super) fn resource_stage_patterns(recipe: &Recipe) -> Vec<glob::Pattern> {
     let mut out = Vec::new();
     for stage_name in RESOURCE_STAGES {
         let Some(stage) = recipe.stage(stage_name) else {

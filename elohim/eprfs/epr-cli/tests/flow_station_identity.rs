@@ -100,7 +100,7 @@ impl Fixture {
         git(&root, &["add", "."]);
         git(&root, &["commit", "-qm", "fixture"]);
         let fixture = Self { temporary, root };
-        fixture.ok(&["flow", "project", "--json"]);
+        fixture.ok(&["flow", "project", "--any-commit", "--json"]);
         fixture.ok(&[
             "actor",
             "claim",
@@ -773,7 +773,7 @@ impl Fixture {
     fn edit(&self, path: &str, text: &str) {
         write(&self.root, path, text);
         self.commit_all(&format!("edit {path}"));
-        self.ok(&["flow", "project", "--json"]);
+        self.ok(&["flow", "project", "--any-commit", "--json"]);
     }
 }
 

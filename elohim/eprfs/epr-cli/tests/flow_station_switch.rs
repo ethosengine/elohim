@@ -2109,7 +2109,7 @@ fn the_projector_stages_a_spec_for_every_parsing_revision() {
             .filter(|(_, r)| matches!(r, FlowRecord::Spec(s) if s.id == "habit:alpha"))
             .count()
     };
-    fx.ok(&["flow", "project", "--json"]);
+    fx.ok(&["flow", "project", "--any-commit", "--json"]);
     assert_eq!(specs(&fx), 0);
     fx.put(FILE, &file(1, &station("A", "a")));
     fx.commit("v1");
@@ -2120,7 +2120,7 @@ fn the_projector_stages_a_spec_for_every_parsing_revision() {
         &file(2, &format!("{}{}", station("A", "a"), station("B", "b"))),
     );
     fx.commit("v2");
-    fx.ok(&["flow", "project", "--json"]);
+    fx.ok(&["flow", "project", "--any-commit", "--json"]);
     assert_eq!(
         specs(&fx),
         2,

@@ -39,6 +39,7 @@ pub mod participate;
 pub mod placement;
 pub mod presence;
 pub mod project;
+pub mod published_head;
 pub mod read;
 pub mod reading;
 pub mod reconciliation;
@@ -204,9 +205,21 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
             let (opts, rest) = parse_global(&args[1..])?;
             let mut recipes = default_recipes(&opts.root);
             let mut adopt: Option<PathBuf> = None;
+            let mut dry_run = false;
+            let mut any_commit = false;
             let mut i = 0;
             while i < rest.len() {
                 match rest[i].as_str() {
+                    "--dry-run" => {
+                        dry_run = true;
+                        i += 1;
+                    }
+                    // Mint from a tree that is not the published head. The summary names the
+                    // commit read, which is all the station asks of a run it does not refuse.
+                    "--any-commit" => {
+                        any_commit = true;
+                        i += 1;
+                    }
                     "--recipes" => {
                         let value = rest.get(i + 1).ok_or_else(|| {
                             FlowError::InvalidArguments("--recipes needs a path".into())
@@ -228,7 +241,15 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
                     other => {
                         return Err(FlowError::InvalidArguments(format!(
                             "unknown project argument `{other}`{}",
-                            flag_hint(other, &["--recipes", "--adopt-gap-items"])
+                            flag_hint(
+                                other,
+                                &[
+                                    "--recipes",
+                                    "--adopt-gap-items",
+                                    "--dry-run",
+                                    "--any-commit"
+                                ]
+                            )
                         )))
                     }
                 }
@@ -245,7 +266,39 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            let summary = project::project(&opts.root, &recipes)?;
+            // Station ledgers-fold-once/Flow-root: a minted intent has no withdrawal, so a tree
+            // that is not the device's published head (or carries uncommitted edits the projector
+            // reads) mints nothing unless told to; every run names the commit it read.
+            let mint = if dry_run {
+                project::Mint::DryRun
+            } else {
+                project::Mint::Append
+            };
+            let outcome = published_head::guarded_project(
+                &opts.root,
+                &recipes,
+                &crate::device::published_refs(),
+                mint,
+                any_commit,
+            )?;
+            let summary = match outcome {
+                published_head::Outcome::Ran(summary) => summary,
+                published_head::Outcome::Refused(tree) => {
+                    if opts.json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "refused": true,
+                                "reason": tree.refusal(),
+                                "tree": tree,
+                            }))?
+                        );
+                    } else {
+                        eprintln!("{}", tree.refusal());
+                    }
+                    return Ok(ExitCode::from(published_head::EXIT_REFUSED));
+                }
+            };
             if opts.json {
                 println!("{}", serde_json::to_string_pretty(&summary)?);
             } else {
