@@ -24,3 +24,9 @@ Before allocating a pod, the supervisor checks current grant standing, capacity 
 Extend the native `epr flow carry admit-verdict` source selector with a sponsored service key alongside own/device. Resolve it by grant and verified signer, never by hostname or a sibling roster entry. If authoritative grant standing is unreadable, decline reuse. Verify the record chain, scope, expiry and revocation at exit, expected execution root, exact key and commit, successful exit, and the requester's current reuse policy. A wrong closure, expired or revoked authority at execution, missing evidence, known red, or ordinary CI note leaves the requester owing the gate. Its decision reports `carrier: Jenkins; basis: under-grant; independence: none`. Track time and compute saved only when that decision actually displaces a local run. The requester's ruleset and recipe remain part of the closure, including for future non-Rust gates.
 
 This uses existing private requests, commitments and peer-verifiable evidence. The bridge's polling state can be rebuilt. No additional DHT entry, link, coordinator or per-run public head is needed. The first trial is shadow-only on an exact closure, with admission activation reserved to the steward.
+
+## Stations this design is carried by
+
+Reference line to the station whose shadow stage this design proposes (native-dev plan line 910; the unattended-carry plan, line 626, records the spec as rung 4's shadow stage). The two missing adapters (miss-feed export; signed return and import) are named here and not yet stations.
+
+- [ ] **CD-jenkins-shadow — beside a gate's real reuse decision the runner prints whether Jenkins holds a green for that exact closure, and admits nothing** (serves push-gate-pays-once)

@@ -573,3 +573,11 @@ The items below are what was asked.
   from before it, and a post-landing fulfilment of a pre-landing claim reads unjoined on a
   sibling. That will be the common case for weeks.
 - **The new policy key** `berth.channel.shaped` (§4).
+
+## Stations this design is carried by
+
+The crossing itself is built (`elohim/eprfs/epr-cli/src/flow/station_crossing.rs`). Section 11 defers the tick guard's `refuse` to the landing after the live proof; that is declared as a station. Peer-claim is the consumer that subtracts crossed claims from a sibling's unclaimed count, which this landing deliberately leaves at annotation (section 13). Rough edges of adoption are rows of `genesis/data/timeline/backlog/plan-ledger-drift-catchup-followups.md`.
+
+- [ ] **Tick-guard-refuse — the station tick guard refuses a ticked reference line that no fulfilment backs, once crossed station records have their live proof between the steward's devices** (serves acts-attributed-to-participants)
+
+- [ ] **Peer-claim — Fresh bound station claims leave unclaimed and next on every caught-up device without preventing a local claim** (serves agents-arrive-briefed)

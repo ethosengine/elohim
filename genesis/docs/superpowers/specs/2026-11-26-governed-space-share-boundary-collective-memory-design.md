@@ -544,3 +544,27 @@ What it still needs from him: his verdict on the draft, note by note or by group
 ## 16. Non-goals
 
 This document does not design: convergence of the content blob store, artifact tier and bin-store; custody temperatures and tier movement; erasure coding; encryption design; search between holders; the pool's economics; live co-editing; anything on the DHT.
+
+## Stations this design is carried by
+
+Reference lines to the stations declared for section 11 (their story and order live in `genesis/docs/superpowers/plans/2026-11-26-governed-space-collective-memory-plan.md`; the declarations are in the habits' stations files).
+
+- [ ] **GS-1 — the acts on a memory contribution (who contributed it, who reviewed it, what it supersedes) carry a measure and a kind, are carried between the steward's devices, and the memory index reads the acts carried from siblings** (serves acts-attributed-to-participants)
+
+- [ ] **GS-1b — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it** (serves agents-arrive-briefed)
+
+- [ ] **GS-2 — a memory ceremony records a tending attestation keyed on what it read, and a sibling device accepts that attestation in place of its own ceremony or says why it did not** (serves memory-tended-once)
+
+- [ ] **GS-3 — the count that says a memory tending is due is derived from records every holder has, and an accepted tending attestation resets it** (serves memory-tended-once)
+
+- [ ] **GS-4 — a space's boundary node is addressed by its content, holds the steward's consent clause for the kinds of record it covers, and each device reports the boundary version it has applied against the newest it holds** (serves devices-share-one-berth)
+
+- [ ] **GS-5 — memory contributions are held in the device payload store and fetched between the steward's devices, the working files are a projection each device renders, and git stops carrying memory** (serves workspace-device-arrival)
+
+- [ ] **GS-5b — the peer link's serving scope classifies a space's root, refuses a root outside the asking device's boundary, and spaces that share the same holders are announced under one head** (serves devices-share-one-berth)
+
+- [ ] **GS-6 — each act on a memory contribution is signed by the device that made it, and a receiving device checks that signature without trusting the device that relayed the record** (serves acts-attributed-to-participants)
+
+- [ ] **GS-7 — a test runs peer daemons under two different chain roots in one container, each admitting only its own devices** (serves devices-share-one-berth)
+
+- [ ] **GS-8 — a collective's space admits the devices of its current members, and a new member's agent arrives briefed from that space alone** (serves agents-arrive-briefed)

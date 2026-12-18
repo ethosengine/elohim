@@ -933,3 +933,15 @@ nothing.
    own short design. Needs slice 3. Status: not designed.
 
 Station F4-portal-consent rolls the fleet on its own.
+
+## Stations this design is carried by
+
+Reference lines to the stations that carry this design: the unattended carry it rules on (native-dev plan line 820, ruling at line 830) and the grant-bound carry pass and execution-root machinery its slices became (`2026-11-29-carry-watch-and-exec-root-machinery-design.md`).
+
+- [x] **F4-ask-unattended — a device takes a posted miss with no session being told** (serves sprint-lands-each-closure-once)
+
+- [x] **C1 — Give the watcher a grant-bound carry pass. Check grant validity and ref reachability, claim a berth seat, obtain a local agent’s reply, record a decline or stop once, drop inherited session and Git variables, and exclude the older watcher.** (serves sprint-lands-each-closure-once)
+
+- [x] **C2 — Declare `carry-unanswered@1` and `carry-grant-expired@1`. Expose both in the headline alongside `carry-grant-unverified@1`.** (serves sprint-lands-each-closure-once)
+
+- [x] **X2 — Identify the execution-root commit and compare both worktrees with it before and after a carried gate. Keep the candidate’s merge-base check and test that matching the execution root cannot excuse a governance change.** (serves sprint-lands-each-closure-once)

@@ -518,3 +518,11 @@ still adopt. A builder field that names an agent key which conflicts with the si
 Ethosengine's row 265 work implements this reading. Matthew accepted it the same day in session
 d07191f5 on Shem. It replaces the refusal proposed for S9 in section 1, under which any
 `builderAgent` that did not resolve to the signer's principal was refused.
+
+## Stations this design is carried by
+
+Reference lines to the stations this review serves: F6-standing (the redraft it reviews) and F6-k1 (section 5, what can be built now against a fake resolver); story in the native-dev plan, lines 548 and 741.
+
+- [ ] **F6-standing — the standing record and council roster are redrafted as a Claude-ruled integrity design** (serves build-earns-reach-by-attestation)
+
+- [ ] **F6-k1 — one human with two devices and an agent counts as one voice wherever attestations are counted toward reach** (serves build-earns-reach-by-attestation)
