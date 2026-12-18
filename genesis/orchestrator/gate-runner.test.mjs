@@ -4049,3 +4049,135 @@ test('reuse reports only proven producer and consumer bundles, including older r
     assert.equal(reuseClasses(row), 'producer class unmeasured, consumer class unmeasured');
   }
 });
+
+// CD-rust-style-once: within one run, the scoped Rust style comparison for one baseline, tree and
+// scope is computed once and read by every cargo gate (gate-rust-style-once.mjs holds the key and file).
+describe('CD-rust-style-once: one scoped style comparison per baseline, tree and scope in a run', () => {
+  const COMMIT = 'c'.repeat(40);
+  function styleFixture(t, { style = { status: 0, stdout: '[rust-style] PASS\n', stderr: '' }, shared = true } = {}) {
+    const root = realpathSync(mkdtempSync(resolve(tmpdir(), 'gate-style-once-root-')));
+    const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'gate-style-once-dir-')));
+    t.after(() => { rmSync(root, { recursive: true, force: true }); rmSync(dir, { recursive: true, force: true }); });
+    const bin = resolve(root, 'brit');
+    writeFileSync(bin, '', { mode: 0o755 });
+    const state = { base: 'b'.repeat(40), tree: 'e'.repeat(40), dirty: '', style };
+    const calls = [];
+    const spawn = (command, args, options = {}) => {
+      const ok = stdout => ({ status: 0, stdout, stderr: '' });
+      if (command === 'bash' && String(args[0]).endsWith('/rust-style.sh')) {
+        calls.push({ args, stdio: options.stdio });
+        return { ...state.style };
+      }
+      if (command === 'bash' && String(args[0]).endsWith('/run-local-gate.sh')) return ok('');
+      if (args[0] === 'merge-base') return ok(`${state.base}\n`);
+      if (args[0] === 'rev-parse' && String(args.at(-1)).endsWith('^{tree}')) return ok(`${state.tree}\n`);
+      if (args[0] === 'rev-parse') return ok(COMMIT);
+      if (args[0] === 'status') return ok(state.dirty);
+      if (args[0] === 'show') return ok(JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
+      if (args[0] === 'ls-tree') return ok('');
+      if (args[0] === 'grep') return { status: 1, stdout: '', stderr: '' };
+      if (args[1] === 'fingerprint') return ok(JSON.stringify({ fingerprints: [{ step: 'build', fingerprint: 'fp' }] }));
+      if (args[3] === 'find' || args[3] === 'get') return ok('[]');
+      return ok('');
+    };
+    const project = (name, dir = '.') => ({ name, dir, steps: ['build'], manifestPath: 'build-manifest.json',
+      run: { kind: 'just', recipe: 'gate', cargo: { targetDir: resolve(root, `slot-${name}`), rustflags: '' } } });
+    const run = (p, env = {}) => {
+      let output = '';
+      const status = runProject(p, false, false, { root, spawn,
+        env: { PATH: '', BRIT_BIN: bin, BRIT_BUILD_REF_BIN: bin, EPR_BIN: 'fixture-epr', GATE_COMMIT: COMMIT,
+          GATE_TASK: 'off', GATE_EVIDENCE: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off', GATE_DEFER: 'off',
+          ...(shared ? { GATE_RUST_STYLE_ONCE_DIR: dir } : {}), ...env },
+        write: line => { output += line; }, warn: line => { output += line; } });
+      return { status, output };
+    };
+    return { root, dir, state, calls, project, run };
+  }
+
+  test('two cargo gates with one scope scan once, and the second names the comparison it read', t => {
+    const f = styleFixture(t);
+    const alpha = f.run(f.project('alpha'));
+    const beta = f.run(f.project('beta'));
+    assert.equal(f.calls.length, 1, 'one scan for two gates');
+    assert.equal(alpha.status, 0, alpha.output);
+    assert.equal(beta.status, 0, beta.output);
+    assert.match(alpha.output, /\[gate\] alpha rust-style: computed comparison [0-9a-f]{12} \(baseline b{12}, tree e{12}, scope \.\)/);
+    assert.match(beta.output, /\[gate\] beta rust-style: read comparison [0-9a-f]{12} \(baseline b{12}, tree e{12}, scope \.\) computed by alpha in this run; not rescanned/);
+    assert.match(beta.output, /\[rust-style\] PASS/, 'the comparison\'s own output is shown to the reader');
+    assert.deepEqual(f.calls[0].stdio.slice(1, 3), ['pipe', 'pipe'], 'a shareable comparison is captured to be shown again');
+  });
+
+  test('a different baseline, tree or scope scans again', t => {
+    const f = styleFixture(t);
+    f.run(f.project('alpha'));
+    f.state.base = 'd'.repeat(40);
+    f.run(f.project('beta'));
+    assert.equal(f.calls.length, 2, 'another baseline');
+    f.state.tree = 'f'.repeat(40);
+    f.run(f.project('gamma'));
+    assert.equal(f.calls.length, 3, 'another tree');
+    f.run(f.project('delta', 'crates/delta'));
+    assert.equal(f.calls.length, 4, 'another scope');
+    assert.deepEqual(f.calls.at(-1).args.slice(1), ['--scope', 'crates/delta', '--head', COMMIT]);
+    f.run(f.project('epsilon', 'crates/delta'));
+    assert.equal(f.calls.length, 4, 'the same scope again is read');
+  });
+
+  test('a corrupted or foreign result file is ignored and the comparison recomputed', t => {
+    const f = styleFixture(t);
+    f.run(f.project('alpha'));
+    const [name] = readdirSync(f.dir);
+    const path = join(f.dir, name);
+    const good = JSON.parse(readFileSync(path, 'utf8'));
+    writeFileSync(path, '{"version":1,"status":0,');
+    const beta = f.run(f.project('beta'));
+    assert.equal(f.calls.length, 2, 'a corrupted file is recomputed');
+    assert.match(beta.output, /beta rust-style: computed comparison/);
+    writeFileSync(path, JSON.stringify({ ...good, key: { ...good.key, tree: 'f'.repeat(40) } }));
+    f.run(f.project('gamma'));
+    assert.equal(f.calls.length, 3, 'a record for another tree under this name is recomputed');
+    writeFileSync(path, JSON.stringify({ ...good, key: { ...good.key, root: '/elsewhere' } }));
+    f.run(f.project('delta'));
+    assert.equal(f.calls.length, 4, 'a record from another checkout is recomputed');
+  });
+
+  test('a red reaches every gate with its message, from one scan', t => {
+    const f = styleFixture(t, { style: { status: 1, stdout: '[rust-style] FAIL\n', stderr: '[rust-style] REFUSED crates/x/src/lib.rs: new finding\n' } });
+    const alpha = f.run(f.project('alpha'));
+    const beta = f.run(f.project('beta'));
+    assert.equal(f.calls.length, 1);
+    assert.equal(alpha.status, 1, alpha.output);
+    assert.equal(beta.status, 1, beta.output);
+    for (const { output } of [alpha, beta]) {
+      assert.match(output, /\[rust-style\] REFUSED crates\/x\/src\/lib\.rs: new finding/);
+      assert.match(output, /\[rust-style\] FAIL/);
+    }
+  });
+
+  test('an unmeasured comparison, a dirty working tree or no run directory computes per gate, as before', t => {
+    const unmeasured = styleFixture(t, { style: { status: 2, stdout: '', stderr: '[rust-style] UNMEASURED: x\n' } });
+    assert.equal(unmeasured.run(unmeasured.project('alpha')).status, 2);
+    assert.equal(unmeasured.run(unmeasured.project('beta')).status, 2);
+    assert.equal(unmeasured.calls.length, 2, 'exit 2 is never shared');
+    assert.deepEqual(readdirSync(unmeasured.dir), []);
+
+    const dirty = styleFixture(t);
+    dirty.state.dirty = ' M crates/x/src/lib.rs\0';
+    const first = dirty.run(dirty.project('alpha'), { GATE_COMMIT: '' });
+    dirty.run(dirty.project('beta'), { GATE_COMMIT: '' });
+    assert.equal(dirty.calls.length, 2, 'a dirty working tree is not shared');
+    assert.match(first.output, /alpha rust-style: comparison not shared \(the working tree has uncommitted changes/);
+    assert.equal(dirty.calls[0].stdio, 'inherit', 'an unshared comparison streams as before');
+
+    const clean = styleFixture(t);
+    clean.run(clean.project('alpha'), { GATE_COMMIT: '' });
+    clean.run(clean.project('beta'), { GATE_COMMIT: '' });
+    assert.equal(clean.calls.length, 1, 'a clean working tree is shared');
+
+    const none = styleFixture(t, { shared: false });
+    const alone = none.run(none.project('alpha'));
+    none.run(none.project('beta'));
+    assert.equal(none.calls.length, 2);
+    assert.doesNotMatch(alone.output, /comparison/, 'no run directory: today\'s behaviour and output');
+  });
+});

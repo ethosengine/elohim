@@ -123,6 +123,7 @@
       {"file": "gate-grade.test.mjs", "reads": []},
       {"file": "gate-fence-scope.test.mjs", "reads": []},
       {"file": "gate-cost.test.mjs", "reads": []},
+      {"file": "gate-rust-style-once.test.mjs", "reads": []},
       {"file": "rust-toolchain-pin.test.mjs", "reads": ["elohim/epr/flake.nix", "elohim/epr/rust-toolchain.toml", "genesis/agentic/pool-policy.json"]},
       {"file": "producer-declaration-schema.test.mjs", "reads": ["elohim/sdk/schemas/scripts/test-producer-declaration-schema.mjs", "elohim/sdk/schemas/tests/fixtures/producer-declaration", "elohim/sdk/schemas/v1/manifest/producer-declaration.schema.json"]},
       {"file": "reading-and-summary-stock.test.mjs", "reads": ["elohim/sdk/schemas/v1/manifest/producer-declaration.schema.json", "genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/fc4"]},
