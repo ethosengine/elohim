@@ -2535,10 +2535,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-18 (CD-key-moves integration, unwired). Reviewed the new landing-reexec test’s two fixture reads within genesis/orchestrator and refreshed the named suite and bootstrap hashes. All 343 focused tests passed with re-execution still opt-in.
-    evidence-fingerprint: sha256:7abd5f032e0594cd
-    evidence-bytes: 10952
-    evidence-entries: 25
+      DELTA 2026-12-18 (F6-k1, Ethosengine). At `d6b205993` the storage run passed in 2,093 s with 5,946 tests passed and 58 ignored (receipt `bafyreibvrmyi43ruenfk6byv7cneyowi2nzsxxihrkut52rlfou7hg6cmm`). Three keys bound to one human counted once with the fake resolver. The reanchor sweep left attestation rows for their issuer. The established household passed all 50 steps of app-delivery-refuses-fast (`sha256:f7b805c0cced9f12`) after the row 265 fixture missed the restart and second doorway update. Promotion still counts agent keys, with the standing result in shadow. The builder comes from the manifest pending row 265.
+    evidence-fingerprint: sha256:e48e9793ad9c13ba
+    evidence-bytes: 11578
+    evidence-entries: 26
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
