@@ -2536,8 +2536,8 @@ habits:
     checks: []
     evidence: >
       DELTA 2026-12-18 (F6-standing design edited to the rulings and read once, unwired, station stays open). On branch `swarm3-f6-standing-1218` (`d6941b2cf1`, `8758eb9b52`) S1 to S7 and S9 of the 2026-11-22 standing-read design carry the steward's rulings of the day, S8 is unchanged, question 3 is written as held, and question 9 is in the softer reading he accepted: the builder is the signer of the release content record, a legacy `user@host` builder field is a diagnostic and still adopts, a conflicting agent key is refused (ruling recorded on the station; backlog row 265 implements it). One context-isolated reader found no contradiction between rulings; its six correctness findings and three of its legibility findings are answered in the text and two are left, named in the design's last paragraph. Not done: a review verdict by another session, so the station is not fulfilled.
-    evidence-fingerprint: sha256:ad2f72c55f0bdc9a
-    evidence-bytes: 12465
+    evidence-fingerprint: sha256:8508b5e123e5ac57
+    evidence-bytes: 12519
     evidence-entries: 27
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-18 (CD-rust-style-once built and unlanded, station stays open; CD-rust-style-scopes declared). On branch `swarm3-style-once-1218` (`9e5d250660`) a pre-push or a `just gate` batch makes one directory, `GATE_RUST_STYLE_ONCE_DIR`, and each scoped Rust style comparison is stored there once, keyed on baseline, tree, scope, checker sources and checker environment; a later gate with the same key replays it, red lines included, and a missing, corrupt or foreign file computes again. No gate key changes. The checker takes one scope per call, so gates with different scopes still scan once each; the steward ruled the same day that per-scope sharing is this station's delivery and that one scan serving every scope is the new station `CD-rust-style-scopes`. Evidence: `gate-rust-style-once`, `gate-bootstrap-inventory`, `suite-list`, `suite-inventory` and `prepush-landing` tests, 68 of 68, exit 0. Not shown: the station's Verify, which asks for a landing's own log and a run with the sharing off.
-    evidence-fingerprint: sha256:bc8fc86a90739472
-    evidence-bytes: 73263
-    evidence-entries: 85
+      DELTA 2026-12-18 (CD-reading, Ethosengine). Matched ten dev settles from `ea39b3006bea` through `d9c89b7785a0` to the preceding full pre-push runs by time, excluding notes pushes. On those ten sets of gate-step rows, `epr flow report reading --json` counted 541 rows, named 43 distinct steps that ran with unchanged keys and found no step missing both a key and a reason. The device copy of the report and the ten run IDs are in `.worktrees/f6-k1/genesis/local-dev/f6-k1/ten/`. The time match is an inference.
+    evidence-fingerprint: sha256:bedce56421d773b0
+    evidence-bytes: 73774
+    evidence-entries: 86
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

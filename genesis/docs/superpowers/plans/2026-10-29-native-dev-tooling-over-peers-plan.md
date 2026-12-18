@@ -741,7 +741,7 @@ Current state: nothing reads an ask's time; the bound is the asker's own habit (
 
 Two stations found while reading the plan against the steward's reach reading (2026-11-22, §10):
 
-- [ ] **F6-k1 — one human with two devices and an agent counts as one voice wherever attestations are counted toward reach** (serves build-earns-reach-by-attestation)
+- [x] **F6-k1 — one human with two devices and an agent counts as one voice wherever attestations are counted toward reach** (serves build-earns-reach-by-attestation)
 
 D5 gates graduation on three integrity fixes. Two of them are in elohim-storage and need no DNA
 move: release promotion counts distinct agent strings, and reanchor backfill admits attestations.
