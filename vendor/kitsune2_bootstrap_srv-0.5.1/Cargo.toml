@@ -130,7 +130,7 @@ version = "1.0.0"
 optional = true
 
 [dependencies.iroh-relay]
-version = "1.0.0"
+version = "1.7.0"
 features = [
     "tls-aws-lc-rs",
     "server",
@@ -206,3 +206,9 @@ features = [
 
 [dependencies.ureq]
 version = "3.0"
+
+# The crates.io archive omits the upstream workspace's test dependencies.
+[dev-dependencies]
+iroh-dns = "1.7"
+iroh-relay = { version = "1.7", features = ["test-utils"] }
+kitsune2_test_utils = "=0.5.1"

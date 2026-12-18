@@ -123,7 +123,11 @@ pub async fn relay_handler(
     // unless the server echoes back one it recognises. Pick the newest
     // version both sides support and echo exactly that one, falling back to
     // V1 for clients that don't advertise a recognised version.
-    let protocol_version = negotiate_protocol_version(&parts.headers);
+    let relay_urls = parts
+        .extensions
+        .get::<iroh_relay::server::RelayUrls>()
+        .cloned();
+    let protocol_version = negotiate_protocol_version(&parts.headers, relay_urls.is_some());
     let ws = ws.protocols([protocol_version.to_str()]);
 
     ws.on_upgrade(move |socket| async move {
@@ -133,6 +137,7 @@ pub async fn relay_handler(
             client_auth_header,
             client_request_parts,
             protocol_version,
+            relay_urls,
         )
         .await
         {
@@ -173,7 +178,7 @@ pub async fn relay_handler(
 /// newest one we also support wins. Falls back to [`ProtocolVersion::V1`]
 /// when the header is missing or contains no recognised version, matching
 /// the server's historical V1-only behaviour for old clients.
-fn negotiate_protocol_version(headers: &HeaderMap) -> ProtocolVersion {
+fn negotiate_protocol_version(headers: &HeaderMap, url_bound: bool) -> ProtocolVersion {
     headers
         .get_all(axum::http::header::SEC_WEBSOCKET_PROTOCOL)
         .iter()
@@ -181,6 +186,7 @@ fn negotiate_protocol_version(headers: &HeaderMap) -> ProtocolVersion {
         .flat_map(|subprotocols| subprotocols.split(','))
         .map(str::trim)
         .filter_map(ProtocolVersion::match_from_str)
+        .filter(|v| *v <= ProtocolVersion::V2 || (url_bound && *v == ProtocolVersion::V3))
         .max()
         .unwrap_or(ProtocolVersion::V1)
 }
@@ -350,6 +356,7 @@ async fn handle_relay_websocket(
     client_auth_header: Option<http::HeaderValue>,
     request_parts: http::request::Parts,
     protocol_version: ProtocolVersion,
+    relay_urls: Option<iroh_relay::server::RelayUrls>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     trace!("Relay WebSocket connection established");
 
@@ -361,7 +368,14 @@ async fn handle_relay_websocket(
     const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
     let (endpoint_id, guard) = timeout(HANDSHAKE_TIMEOUT, async {
-        let authentication = handshake::serverside(&mut adapter, client_auth_header).await?;
+        let authentication = if protocol_version == ProtocolVersion::V3 {
+            let urls = relay_urls
+                .as_ref()
+                .ok_or("v3 requires a configured relay URL")?;
+            handshake::serverside_url_bound(&mut adapter, client_auth_header, urls).await?
+        } else {
+            handshake::serverside(&mut adapter, client_auth_header).await?
+        };
 
         debug!(?authentication.mechanism, "accept: verified authentication");
 
@@ -527,14 +541,27 @@ mod tests {
     }
 
     #[test]
+    fn v3_requires_a_url_bound_handshake() {
+        let headers = header_map(Some("iroh-relay-v3, iroh-relay-v2, iroh-relay-v1"));
+        assert_eq!(
+            negotiate_protocol_version(&headers, true),
+            ProtocolVersion::V3
+        );
+        assert_eq!(
+            negotiate_protocol_version(&headers, false),
+            ProtocolVersion::V2
+        );
+    }
+
+    #[test]
     fn negotiation_picks_newest_shared_version() {
         assert_eq!(
-            negotiate_protocol_version(&header_map(Some("iroh-relay-v2, iroh-relay-v1"))),
+            negotiate_protocol_version(&header_map(Some("iroh-relay-v2, iroh-relay-v1")), false),
             ProtocolVersion::V2
         );
         // Order in the client's list must not matter.
         assert_eq!(
-            negotiate_protocol_version(&header_map(Some("iroh-relay-v1,iroh-relay-v2"))),
+            negotiate_protocol_version(&header_map(Some("iroh-relay-v1,iroh-relay-v2")), false),
             ProtocolVersion::V2
         );
     }
@@ -552,13 +579,16 @@ mod tests {
             axum::http::header::SEC_WEBSOCKET_PROTOCOL,
             "iroh-relay-v2".parse().unwrap(),
         );
-        assert_eq!(negotiate_protocol_version(&headers), ProtocolVersion::V2);
+        assert_eq!(
+            negotiate_protocol_version(&headers, false),
+            ProtocolVersion::V2
+        );
     }
 
     #[test]
     fn negotiation_accepts_v1_only_client() {
         assert_eq!(
-            negotiate_protocol_version(&header_map(Some("iroh-relay-v1"))),
+            negotiate_protocol_version(&header_map(Some("iroh-relay-v1")), false),
             ProtocolVersion::V1
         );
     }
@@ -567,12 +597,12 @@ mod tests {
     fn negotiation_falls_back_to_v1() {
         // Missing header.
         assert_eq!(
-            negotiate_protocol_version(&header_map(None)),
+            negotiate_protocol_version(&header_map(None), false),
             ProtocolVersion::V1
         );
         // Unrecognised versions only.
         assert_eq!(
-            negotiate_protocol_version(&header_map(Some("iroh-relay-v99, bogus"))),
+            negotiate_protocol_version(&header_map(Some("iroh-relay-v99, bogus")), false),
             ProtocolVersion::V1
         );
     }
@@ -660,14 +690,13 @@ mod tests {
         let addr = listener.local_addr()?;
         info!("Axum relay server listening on {}", addr);
 
-        // Spawn the server
+        // Exercise URL binding with real clients. The client appends /relay.
+        let relay_url: RelayUrl = format!("http://{addr}").parse()?;
+        let urls = iroh_relay::server::RelayUrls::new([relay_url.clone()])?;
+        let app = app.layer(axum::Extension(urls));
         let server_handle = tokio::spawn(async move {
             axum::serve(listener, app).await.expect("server error");
         });
-
-        // Create relay URL pointing to our axum server
-        let relay_url = format!("http://{}/relay", addr);
-        let relay_url: RelayUrl = relay_url.parse()?;
 
         let tls_client_config =
             CaTlsConfig::default().client_config(iroh_relay::tls::default_provider())?;
@@ -781,7 +810,7 @@ mod tests {
             axum::serve(listener, app).await.expect("server error");
         });
 
-        let relay_url = format!("http://{}/relay", addr);
+        let relay_url = format!("http://{addr}");
         let relay_url: RelayUrl = relay_url.parse()?;
 
         let tls_client_config =

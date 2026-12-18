@@ -2683,10 +2683,10 @@ habits:
       - "ledger liveness (algedonic sensor, observation only): fold ci-harvest-cursor-lag@1 per job per its procedure in .claude/epr-meta/measures.yaml (Jenkins lastCompletedBuild minus .claude/data/ci-cursor.json); lens ci-harvest-cursor-lag-ceiling@1 reads red at 11 or more builds, where one harvest drops builds for good (`epr flow report --bound ci-harvest-cursor-lag-ceiling`)."
       - "a2o @concern:push-delivers-within-budget (genesis/a2o/features/dataplane/app-delivery-refuses-fast.feature — @act:i, four household stations: the not-ready window is answered in seconds; `just test mesh features/dataplane/app-delivery-refuses-fast.feature`)"
     evidence: >
-      DELTA 2026-12-18 (CI toolchain, status unchanged). EPRFS #347 passed 4039 of 4040 tests. The headless mesh lease fixture failed parsing the root justfile on just 1.28.0. The same fixture passed with the checksum-verified 1.58.0 binary and all ten toolchain and parity tests passed locally. Jenkins verification pending.
-    evidence-fingerprint: sha256:12cb4ac591fd3d22
-    evidence-bytes: 52154
-    evidence-entries: 54
+      DELTA 2026-12-18 (DNA #1569, status unchanged). The two-agent doorway test timed out before the Kitsune v3 relay URL binding and passed after it with the same 30-second propagation limit. All 67 embedded bootstrap library tests passed on a source copy. Full DNA rerun pending.
+    evidence-fingerprint: sha256:4f238bce93705efc
+    evidence-bytes: 52432
+    evidence-entries: 55
     refs:
       - "genesis/data/timeline/backlog/edge-quiesce-gate-timeout-aborts.md (the budget arithmetic, one layer down then up)"
       - "genesis/data/timeline/backlog/ci-edge-a2o-steps-glob-redeploys-fleet.md (no-op fleet rolls)"

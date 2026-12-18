@@ -31,6 +31,12 @@ The local patches apply only to the standalone native test workspace.
   0.11.15. Verify the Windows zero-arc tests before extending this change
   to another runtime. Remove the patch when Holochain accepts the fixed
   protocol library directly.
+- **Kitsune relay and iroh 1.7**. Sweettest's in-process rendezvous signs
+  against the loopback URL advertised by the listener. Protocol v3 requires
+  that binding. Listeners without a configured URL only negotiate v1 or v2.
+  The relay client appends its own path. Run the embedded relay tests and
+  the two-agent doorway test when updating this patch. Remove it when the
+  upstream server supports URL-bound negotiation in Sweettest.
 - **OpenTelemetry (#832)**. The embedded Kitsune library needs no standalone
   OTLP exporter. Its binary and exporter module require the optional otlp
   feature. Holochain uses SDK 0.31 for metrics alone. The affected propagation

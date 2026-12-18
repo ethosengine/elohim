@@ -577,18 +577,29 @@ fn tokio_thread(
                     }
                 };
 
-                match listener.local_addr() {
+                let bound = match listener.local_addr() {
                     Ok(addr) => {
                         tracing::info!("Bound with local address: {}", addr);
-                        addrs.push(addr)
+                        addr
                     },
                     Err(err) => {
                         let _ = ready.send(Err(err));
                         return;
                     }
-                }
+                };
 
                 let app = app.clone();
+                addrs.push(bound);
+                // SweetLocalRendezvous advertises this exact loopback socket.
+                // Never infer a signed relay identity from a client-supplied Host.
+                #[cfg(feature = "iroh-relay")]
+                let app = if bound.ip().is_loopback() && rustls_config.is_none() {
+                    let url = format!("http://{bound}").parse().expect("loopback relay URL");
+                    let urls = iroh_relay::server::RelayUrls::new([url]).expect("one HTTP relay URL");
+                    app.layer(axum::Extension(urls))
+                } else {
+                    app
+                };
                 let shutdown_handle = shutdown_handle.clone();
                 if let Some(tls_config) = &rustls_config {
                     // Wrap the TLS acceptor so a stalled client cannot hold a
