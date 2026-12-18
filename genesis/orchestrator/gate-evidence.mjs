@@ -1159,6 +1159,19 @@ export function typedCandidate(candidate) {
 }
 
 /**
+ * The cause when the native reader held a typed row's derivation instead of judging it, else null.
+ * `epr peer verdicts` holds a note whose epoch or signature scheme it does not know, and prints the
+ * row with `derivationRefused` starting `held: ` (elohim/eprfs/epr-cli/src/peer/verdict_derivation.rs,
+ * `verify`). Ruling D7 of the native-dev-plane design (2026-11-04, section 7) says of an unknown
+ * epoch: "treat it as absent for every decision". So a held row is never a hit, never read as a
+ * legacy row, and never a refusal that ends the sibling search.
+ */
+export function heldDerivation(candidate) {
+  const cause = candidate?.derivationRefused;
+  return typeof cause === 'string' && cause.startsWith('held: ') ? cause.slice('held: '.length) : null;
+}
+
+/**
  * Whether a typed sibling row stands in as a Computed verdict for THIS gate (station F1r, consumer
  * half). `epr peer verdicts` has already checked what the record proves by itself (the signed
  * note, its signer, the output tree made from the exact result bytes); this binds it to the gate:
@@ -1224,7 +1237,8 @@ export function ownDerivation(candidate, selfId) {
  * Sibling rows come in two kinds. A legacy row keeps the policy it had. A typed row (a Produce
  * with a signed derivation) is reused only when `bindDerivation(row)` answers `{ ok: true }`, and
  * the decision then says `basis: 'computed'`. A typed row the native reader refused is a miss for
- * the closure with its cause; one that is not bound to this gate is skipped with its cause, and so
+ * the closure with its cause; one it held (`heldDerivation`, D7) is absent, named only when nothing
+ * else answers; one that is not bound to this gate is skipped with its cause, and so
  * is one this workspace's own key signed (`ownDerivation`), before any binder is asked. None of
  * them is ever reused as if it were a legacy row.
  */
@@ -1279,8 +1293,12 @@ export function reusableHit(evidence, {
     return refuse('local attestation is red');
   }
   if (evidence.dirty !== false) return { reuse: false, why: evidence.dirty === true ? 'declared inputs dirty' : 'working tree state unknown' };
-  const refused = siblings.find(candidate => candidate.derivationRefused != null);
+  // A held row (D7: an unknown note epoch or scheme) is absent for this decision: it neither ends
+  // the search as a refusal nor stands as a hit. Its own red success slot was read above, under the
+  // ordering rule, because that slot is the verdict record's and not the held note's.
+  const refused = siblings.find(candidate => candidate.derivationRefused != null && heldDerivation(candidate) == null);
   if (refused) return refuse(`sibling derivation refused: ${refused.derivationRefused}`);
+  let held = null;
   // Sibling rows arrive in store order, not by commit. Each is judged on its own: a typed row
   // must be bound to this gate, and every row must pass the selector for its own commit. A row
   // refused there does not end the search, so a stale row read first cannot hide one at this
@@ -1299,6 +1317,11 @@ export function reusableHit(evidence, {
     return false;
   };
   for (const typed of siblings.filter(typedCandidate)) {
+    const heldWhy = heldDerivation(typed);
+    if (heldWhy != null) {
+      held ||= heldWhy;
+      continue;
+    }
     let bound;
     if (ownDerivation(typed, selfId)) {
       bound = { ok: false, why: 'the record is signed by this workspace\'s own key or names no signer, so it is not a sibling\'s execution' };
@@ -1319,7 +1342,8 @@ export function reusableHit(evidence, {
     if (stands(legacy)) return { reuse: true, row: legacy, independence: 'sibling' };
   }
   if (unselected != null) return refuse(unselected);
-  return refuse(`sibling computed verdict not bound to this gate: ${unbound}`);
+  if (unbound != null) return refuse(`sibling computed verdict not bound to this gate: ${unbound}`);
+  return refuse(`sibling derivation held: ${held}; this reader treats it as absent`);
 }
 
 /**

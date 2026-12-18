@@ -33,6 +33,7 @@ import {
   ownDerivation,
   emitGateUse,
   typedCandidate,
+  heldDerivation,
   closureKey,
   describeEvidence,
   deviceRoot,
@@ -1758,6 +1759,39 @@ test('a typed row the native reader refused is a miss with its cause, even besid
     ...reuseContext, candidates: [siblingGreen, refused], admitCandidate: () => true, selectorCheck: unexpectedSelector,
     bindDerivation: () => ({ ok: true }),
   }), { reuse: false, why: 'sibling derivation refused: output-not-result: the result bytes make tree x, signed y' });
+});
+
+test('a held typed row (unknown note epoch or scheme) is absent: never a hit, never ends the search (D7)', () => {
+  // Native-dev-plane design D7, unknown epoch: "verify, retain the bytes, name the record once, and
+  // treat it as absent for every decision". `epr peer verdicts` prints such a row with a cause that
+  // starts `held: ` (verdict_derivation.rs verify). Station C adversarial review 2026-12-17, F2.
+  const held = { ...siblingGreen, commit: 'heldcommit01', derivationRefused: 'held: note epoch 2 (this reader knows 1)' };
+  const context = { ...reuseContext, admitCandidate: () => true, bindDerivation: row => computedBinding(row, expectedPair) };
+  assert.equal(heldDerivation(held), 'note epoch 2 (this reader knows 1)');
+  assert.equal(heldDerivation({ ...held, derivationRefused: 'signature-invalid' }), null);
+  assert.equal(heldDerivation(typedGreen), null);
+  assert.equal(typedCandidate(held), true, 'a held row is still typed, so it is never read as a legacy row');
+  assert.deepEqual(reusableHit(typedSiblingEvidence, { ...context, candidates: [held, typedGreen] }),
+    { reuse: true, row: typedGreen, independence: 'sibling', basis: 'computed' }, 'a bound typed green read after it stands');
+  assert.deepEqual(reusableHit(typedSiblingEvidence, { ...context, candidates: [held, siblingGreen] }),
+    { reuse: true, row: siblingGreen, independence: 'sibling' }, 'a legacy green beside it stands');
+  assert.deepEqual(reusableHit(typedSiblingEvidence, {
+    ...context, selectorCheck: unexpectedSelector, candidates: [held],
+    bindDerivation: () => { throw new Error('a held row is never bound'); },
+  }), { reuse: false, why: 'sibling derivation held: note epoch 2 (this reader knows 1); this reader treats it as absent' },
+  'alone it is a miss that names it once, and it is never reused as a legacy success');
+  // An own green the selector accepts is reused whatever a held sibling row says.
+  assert.deepEqual(reusableHit({ ...cleanEvidence, key: 'closure', project: project.name }, {
+    ...context, candidates: [held],
+  }), { reuse: true, row: greenRow });
+  // A genuine refusal still ends the search: only `held: ` is absent.
+  const refused = { ...held, derivationRefused: 'signature-invalid' };
+  assert.deepEqual(reusableHit(typedSiblingEvidence, { ...context, selectorCheck: unexpectedSelector, candidates: [held, refused, typedGreen] }),
+    { reuse: false, why: 'sibling derivation refused: signature-invalid' });
+  // The verdict record's own red success slot is not the held note: the ordering rule (a red that
+  // the green does not supersede forces a local run, steward-space D5) still applies to it.
+  assert.deepEqual(reusableHit(typedSiblingEvidence, { ...context, selectorCheck: unexpectedSelector, candidates: [{ ...held, success: false }, typedGreen] }),
+    { reuse: false, why: 'sibling verdict is red' });
 });
 
 test('a typed row that is not bound is never reused as a legacy success', () => {
