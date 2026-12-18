@@ -509,3 +509,12 @@ The session's recommendation, which is what he agreed to:
 These rulings settle the review's questions. They do not amend the design of 2026-11-22: its S1 to S9 text
 still reads as it did, and the amendments of section 1 are owed as an edit to that design. Station
 F6-standing stays open until that edit is made and read.
+
+**Amendment, 2026-12-18 (question 9).** The steward amended the ruling on question 9 to a softer
+reading the same day. The builder is read from the signed record, namely the signer of the
+release's content record (the manifest author), and not from `provenance.builderAgent`. A legacy
+`user@host` builder field is a diagnostic only and does not refuse adoption, so existing manifests
+still adopt. A builder field that names an agent key which conflicts with the signer is refused.
+Ethosengine's row 265 work implements this reading. Matthew accepted it the same day in session
+d07191f5 on Shem. It replaces the refusal proposed for S9 in section 1, under which any
+`builderAgent` that did not resolve to the signer's principal was refused.

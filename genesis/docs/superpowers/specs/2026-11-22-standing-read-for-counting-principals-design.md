@@ -13,7 +13,7 @@ refines: native-dev-plane-one-derivation-earned-reach-design
 tags: [standing, reach, graduation, principals, roster, collective, mishpat, qahal, brit, integrity]
 graduation-trigger: >-
   A storage test in which three keys bound to one human yield one qualifying voice passes through
-  the native `resolve` and `count` of §3, and a record whose brit signer has no binding row is
+  `resolve` and `count` of §3, and a record whose brit signer has no binding row is
   reported `unbound-signer` and counted zero by `epr peer verdicts`. Receipts are attached to
   build-earns-reach-by-attestation, which then names its first check.
 cites:
@@ -30,6 +30,13 @@ plane design say that reach is earned by principals with standing and that gradu
 standing proof per counted principal. Neither can be built until something answers one question:
 **given a signature on a record, which principal does it count as, and is that principal distinct
 from the others already counted?**
+
+**Status, 2026-12-18.** Still a draft. Rulings S1 to S9 below carry the steward's rulings of
+2026-12-18 on the eleven questions of the Claude-family integrity review
+(`genesis/docs/superpowers/specs/2026-12-18-standing-read-claude-ruling-review.md`, §6, ruled in
+its §8). Ten were ruled yes and are written into the rulings, each marked where it amends them.
+Question 3, which DNA-side record is the one principal key for link c, is held and open (S3).
+Whether this edit settles station F6-standing is for the seat that reads it, not for this text.
 
 ## 1. Why this is a narrower design than the one that failed
 
@@ -56,42 +63,81 @@ toward a rung only as a member of the collective whose policy governs that rung,
 collective's own roster. No key, device, credential or attestation held by the principal confers
 it. This is the existing rule that a holon's authority comes only from its own roster
 (`arch-authority-in-integrity` backlog row 19), applied to counting. It keeps the authority with
-the network: nobody declares themselves a second principal.
+the network: nobody declares themselves a second principal. The act does not choose which space
+governs a rung. The result's own declaration does: the release channel's `adoptionDiscipline`, or
+the reach ladder of the artifact class. That declaration must exist before the act, and an act
+citing any other space is refused `space-mismatch`. (Amended 2026-12-18, review question 1:
+otherwise a builder could found a space, admit members into it and cite it as the rung's space.)
 
 **S2 — The default is "the same", and unknown counts zero.** Two signers are the same principal
 unless the read positively shows two distinct members. A signer that does not resolve counts as
-nothing and is reported as unresolved. The aim is that every failure of this read lowers k or
-leaves it unchanged, so an error can delay a graduation and cannot produce one. A validator cannot
-see every failure, so S6, S7 and S9 say which failures it catches, which the witness catches, and
-where an unresolved signer refuses the act outright because counting it as nothing would raise k.
+nothing and is reported as unresolved. "The same" holds at every link, not only at the member
+(S5). The bound this design aims to hold, and no code enforces yet, is that k does not exceed the
+number of distinct principals the read can tell apart. It is not that every failure lowers k: a
+stolen or wrongly claimed key can add the voice of a principal who gave none, at most once per
+principal (§6). (Restated 2026-12-18, review question 10.) Short of that, a failure of this read
+lowers k or leaves it unchanged, so an error can delay a graduation and cannot produce one. A
+validator cannot see every failure, so S6, S7 and S9 say which failures it catches, which the
+witness catches, and where an unresolved signer refuses the act outright because counting it as
+nothing would raise k.
 
 **S3 — A signer resolves through a chain of cross-signed bindings, and every link is checked.**
 
 | Link | From → to | Record | State on dev 6934782dc |
 |---|---|---|---|
-| a | record signer → device `did:key` | a signed roster row beside `PeerEndpoint`, which already binds an iroh NodeId to a device this way | Missing for brit: its signer is a separate key per clone (`brit-build-ref/src/git_dir.rs:35`) and no row binds it. Present for the iroh NodeId |
-| b | device → `human:<handle>` on one chain root | `ParticipantRow::{Genesis, Binding}`; read by `standing_human_pinned` (`elohim/epr-rea/src/participants.rs:1125`) | Built. Proves which handle a device speaks for. Proves nothing about distinctness |
-| c | handle and chain root → Holochain agent | mishpat's `binds-identity` commitment (`device_enrollment.rs:84`) and imagodei's `AgentKeyToHuman` link | Built in the coordinator. Not authenticated in an integrity zome |
+| a | record signer → device `did:key` | a roster row signed by both the device key and the clone key, in the two-halves shape of `Binding` (`sig_a`, `sig_b`, a nonce), read under `endpoint_admission`'s conflict rule. (`PeerEndpoint` is signed by the device alone and is not a precedent for the second signature.) A brit signer that `epr peer verdicts` reports as `channel-claim` has no link a and resolves `unbound-signer` | Missing for brit: its signer is a separate key per clone (`brit-build-ref/src/git_dir.rs:35`) and no row binds it. The iroh NodeId is bound by `PeerEndpoint`, signed by the device alone |
+| b | device → `human:<handle>` on one chain root | `ParticipantRow::{Genesis, Binding}`; read by `standing_human_pinned` (`elohim/epr-rea/src/participants.rs:1125`; at 1291 on dev c3ef1baefd) | Built. Proves which handle a device speaks for. Proves nothing about distinctness |
+| c | handle and chain root → Holochain agent | one DNA-side principal key, not yet chosen: mishpat's `DeviceBinding.intent.identity_root` under the `binds-identity` commitment (`device_enrollment.rs:84`), or imagodei's `AgentKeyToHuman` link to a `Human` entry. Held (question 3, below) | Both built in the coordinator. Neither authenticated in an integrity zome |
 | d | agent → member of the space | qahal `Membership{member_cid, member_kind, collective_cid, sponsor_cid, withdrawn_at}` (`qahal.rs:37`) | Built. No reader uses it for counting |
 
 Link a is the first refusal station F6-probe found. Of the two ways to close it, this design
 rules the binding row and not a change of signing key: brit keeps one key per clone, and a clone's
 key counts only while a row signed by both that key and the device key names it. A clone with no
-row signs records that are valid and count zero. A signer named by more than one unrevoked binding
-row resolves `contested` and counts zero. Records are deduplicated before principals are: one
-record counts once, whoever's proofs point at it.
+row signs records that are valid and count zero. A signer named by more than one binding row that
+is not effectively contested resolves `contested` and counts zero; the roster has no revocation
+row kind, and a device is retired by an effective `Contest` (participants.rs:80-92), so "not
+effectively contested" is the test. Records are deduplicated before principals are: one record
+counts once, whoever's proofs point at it.
+
+The `channel-claim` label is weaker than link a. `epr peer verdicts` prints it when a device's
+channel record names a brit signer in `env:agentId` (`epr-cli/src/peer/verdict_derivation.rs`);
+only the device signs that claim and the key does not, so one device can claim another's key.
+It is refused as link a for counting. It stays usable for reuse between one steward's own devices
+(`genesis/orchestrator/gate-evidence.mjs`), which counts nothing. (Amended 2026-12-18, review
+question 8; the table's link a row and the sentence on `contested` were corrected the same day
+from the review's §1, S3.)
+
+Link c is held. Question 3 of the review asks which DNA-side record is the one principal key:
+mishpat's `identity_root` or imagodei's `AgentKeyToHuman` to `Human`. The steward held it on
+2026-12-18 and did not rule it, because it commits a DNA choice; it is decided when F6 proper is
+designed. Until then the design names both and chooses neither. Station F6-k1 codes to the
+resolver interface of §3 and needs neither answer.
+
+`tally` reads the other direction. Its voices are Holochain agent keys (`uhCAk…`) from the
+`AttestationToSubject` link walk, and links a and b do not reach an agent key. So the storage count
+needs link c read backwards, from agent key to principal, which is a coordinator-side read of the
+conductor's DHT, not a roster read (§3).
 
 Links a and b are roster rows that travel by git, so no validator can fetch them by address. The
-act carries them inline, and a row left out (a `Contest`, a revocation) is invisible to the
-validator. S7 gives that check to the witness.
+act carries them inline, and a row left out (a `Contest`) is invisible to the validator. S7 gives
+that check to the witness.
 
 **S4 — Only `Person` and `Collective` members are counted.** A `Membership` whose `member_kind`
 is `ElohimAgent` never counts, and neither does any agent, device or runner acting under a grant.
-Their records resolve through the grant to the principal who issued it and count as that
-principal. The grant is a fifth cited link: authored by the issuer, scoped to the kind of work the
-record is, and current under S7. A record whose grant is absent, out of scope or not authored by
-the claimed issuer resolves `grant-invalid`. A CI runner is a sponsored service agent with no
-standing of its own; its record counts as its sponsor, once.
+A principal counts only through a record it signed itself. An agent working for a principal on
+that principal's own device signs with the device key (`participants.rs:858-860`: "A witness agent
+signs from the device key"), so its record resolves through links a and b as the principal's own
+record, with no grant needed. A grant that a record cites is a fifth cited link: authored by the
+issuer, scoped to the kind of work the record is, and current under S7. The existing shapes for it
+are mishpat's `delegates-compute` commitment and the native carry grant; `StewardshipGrant` scopes
+device capabilities and has no field for a kind of work. A record whose grant is absent, out of
+scope or not authored by the claimed issuer resolves `grant-invalid`. A sponsored runner or carrier
+acting under a grant counts zero: its record is evidence of a run and not a voice, and it does not
+stand in for its sponsor. `Uncounted` gains the reason `sponsored-runner`. A cited grant still
+names whom the actor represents, which S9's exclusion of the builder reads. (Amended 2026-12-18,
+review question 2, which restates the steward's standing ruling that a sponsored runner counts
+zero. The earlier text said a runner's record "counts as its sponsor, once", which would let a
+runner add its sponsor's voice without the sponsor acting.)
 
 A signer resolves to exactly one member of the space. A `Collective` member counts only through an
 act of its own steward under that collective's roster, never through any one of its members'
@@ -104,28 +150,52 @@ it. The witnessing body of S7 certifies the complete overlap closure for the cou
 validator applies the exclusions to that certified set, and an act without a certified closure is
 refused.
 
-**S5 — Distinctness is the space's admission and nothing else.** Two members are distinct because
-the space admitted two members, each by a sponsor who is already a member and who authored or
-countersigned the admission. Today `Membership` validation is pure data, requires a sponsor only
+**S5 — Distinctness needs the space's admission, and admission alone is not enough.** Two counted
+proofs are distinct principals only when the space admitted two members, each by a sponsor who is
+already a member and who authored or countersigned the admission, *and* the proofs name different
+chain roots at link b, different principal keys at link c (an identity root or a `Human`,
+whichever question 3 settles on), and neither key is superseded by the other under a
+`KeyRotation` or `DeviceIntent.supersedes` the act cites. Proofs that share any of
+these are one principal and count once. (Amended 2026-12-18, review question 4. The earlier
+heading, "Distinctness is the space's admission and nothing else", overruled S2: a `Person`
+member's `member_cid` is an agent key (`qahal_coordinator.rs:60-61, 79-80`), so one human with two
+devices, a rotated key or a re-enrolled device held two members and counted twice, which is the
+case F6-k1 exists to prevent.) Today `Membership` validation is pure data, requires a sponsor only
 for the `Steward` role and accepts the literal `founder` (`imagodei_integrity/src/qahal.rs:91`), so
 a membership naming a real member as sponsor can be authored by anyone; §5 item 3 is what makes
-this ruling true, and until it lands a membership resolves `unauthenticated-membership`. The read does not
-judge whether two members are two humans. That judgment is the space's, made at admission and
-open to challenge there. A space that wants more (a humanness attestation, a witness in person)
-states it in its own policy, and the graduation act checks the policy it cites.
+this ruling true, and until it lands a membership resolves `unauthenticated-membership`. Beyond
+the shared roots and lineage above, the read does not judge whether two members are two humans.
+That judgment is the space's, made at admission and open to challenge there; a person who founds
+a second chain root and a second identity root and is admitted twice still counts twice (§6). A
+space that wants more (a humanness attestation, a witness in person) states it in its own policy,
+and the graduation act checks the policy it cites.
 
 **S6 — A standing proof is a set of records a validator re-reads for authenticity, never an
 assertion.** For each counted principal the graduation act carries: the record's signer; links a
-and b inline; links c and d, any grant, and the `Membership` by address; and the `Collective` entry
-of the space, by address. An integrity validator re-derives the principal from them. It refuses
-the act when any link is not authentic, when a `Membership.collective_cid` is not the space the
-cited policy names, when two proofs resolve to one member, or when the builder's own signer does
-not resolve (S9).
+and b inline; links c and d, any grant, the `Membership` and the space's `Collective`, each as a
+signed record. These sit in a bounded proof bundle, and its digest is in the act. The act's
+validator lives on the elohim DNA and cannot fetch records held on imagodei or mishpat
+(`must_get_*` takes an address alone and reads the validating cell's own DHT), so it checks each
+record's author signature and the shape of the chain, and nothing about validity on that record's
+own DNA. The witness of S7 certifies that validity, and also currency. The validator re-derives
+the principal from the bundle. It refuses the act when any link is not authentic, when a
+`Membership.collective_cid` is not the space the result's prior declaration names (S1), when two
+proofs resolve to one principal (S5), or when the builder's own signer does not resolve (S9).
+(Amended 2026-12-18, review question 6: the act stays D5's kind on the elohim DNA rather than
+moving onto imagodei. The earlier text had links c and d fetched by address, which a validator on
+another DNA cannot do.)
+
+The bundle is held at the space's own reach, and only its digest rides on the public attestation.
+Each counted principal's own signed record is that principal's consent to be correlated in it: the
+bundle links a principal's brit key, device key, handle, agent key and membership, which is a
+correlation across namespaces and a disclosure of who belongs to the space. (Ruled 2026-12-18,
+review question 7.)
 
 The validator checks authenticity and nothing about currency. A withdrawal is an update on the
 `Membership` create (`qahal_coordinator.rs:716`), and an integrity zome has `must_get_*` only, so
-the create it fetches always reads as never withdrawn. The same holds for a superseded device
-binding and for a roster `Contest` the steward did not include. The acting steward chooses which
+the create it checks, fetched or carried in the bundle, always reads as never withdrawn. The same
+holds for a superseded device binding and for a roster `Contest` the steward did not include. The
+acting steward chooses which
 records to cite, so the validator alone would let the steward decide who counts.
 
 **S7 — Currency is the witness's alone, and a provisional act confers no reach.** The space's
@@ -136,10 +206,16 @@ the act is provisional, readers ignore it, and the result's reach is unchanged. 
 the acting steward's to choose. It is named by a witness policy the space authorised before the
 act; its signatures are authenticated; and its quorum is independent of the acting steward and of
 the builder, neither of whom counts toward it. An act witnessed by its own steward is
-unwitnessed. This is the
-operator's ruling of 2026-10-04, "final by witness", applied to one act. A member who withdraws later
-does not undo a graduation. A member shown to have been wrongly counted is a ground for the
-space to narrow the result's reach, which D5 already allows in that direction only.
+unwitnessed. The witness also certifies, for each counted principal, the complete set of agent
+keys, chain roots, rotations and re-enrolments the space holds for it. The validator applies the
+S5 collapse to that certified set, and an act without it is refused; otherwise a steward who left
+out a `KeyRotation` could make one human look like two. (Amended 2026-12-18, with review question
+4.) No space graduates anything until its witnessing body is named, and that does not block
+station F6-k1 (ruled 2026-12-18, review question 11; naming the body stays with the general
+redraft, §7). This is the operator's ruling of 2026-10-04, "final by witness", applied to one act.
+A member who withdraws later does not undo a graduation. A member shown to have been wrongly
+counted is a ground for the space to narrow the result's reach, which D5 already allows in that
+direction only.
 
 **S8 — One steward alone graduates nothing, and that is a correct answer.** With one roster and
 one human, every signer resolves to one principal and k = 1. Native reuse between that steward's
@@ -156,29 +232,55 @@ So the exclusion covers the builder's own authenticated identity and every princ
 represents under any grant cited in the act. `count` therefore takes the builder as an argument:
 `count(records, space, head, builder)`.
 
+The builder is read from the signed record, namely the signer of the release's content record
+(the manifest author), and not from `provenance.builderAgent`, a string whoever writes the
+manifest supplies and that release adoption checks only for being non-empty
+(`release_adoption/verify.rs:433`). A legacy `user@host` builder field is a diagnostic only and
+does not refuse adoption, so existing manifests still adopt. A builder field that names an agent
+key which conflicts with the signer is refused. (Ruled yes 2026-12-18 on review question 9, then
+amended by the steward the same day to this softer reading; see the review's §8. Ethosengine's
+work on backlog row 265 of `steward-device-arrival-open-items` implements it. Until it lands,
+today's release promotion excludes the builder by the unbound field, a residual named in §6.)
+
 ## 3. The read, as a contract
 
-One pure function, with two implementors as the plan's §9 requires:
+One pure function, with at least the two implementors the plan's §9 requires:
 
-`resolve(signer, space, roster_head) → Counted(member) | Uncounted(reason)`
+`resolve(signer, space, roster_head) → Counted(principal, represents) | Uncounted(reason)`
 
-`Uncounted` reasons are closed: `unbound-signer`, `device-not-in-roster`, `contested`,
-`no-agent-binding`, `not-a-member`, `unauthenticated-membership`, `space-mismatch`, `withdrawn`,
-`agent-kind`, `grant-invalid`, `builder`. `count(records, space, head)`
-returns the set of distinct members and the list of uncounted records with their reasons. A
-caller receives both and may not drop the second.
+`represents` lists the principals the signer acts for under grants the act cites (S9).
+
+`Uncounted` reasons are closed and per record: `unbound-signer`, `device-not-in-roster`,
+`contested`, `no-agent-binding`, `not-a-member`, `unauthenticated-membership`, `space-mismatch`,
+`withdrawn`, `agent-kind`, `grant-invalid`, `sponsored-runner`. Refusals of the whole act are kept
+apart from them: an unresolved builder (S9) and a missing certified closure (S4, S7) refuse the
+count and are not reasons on a record. `count(records, space, head, builder)` returns the set of
+distinct principals, the list of uncounted records with their reasons, and the records excluded as
+the builder's, or a refusal of the whole act. A caller receives all of them and may not drop the
+uncounted list. (Amended 2026-12-18: the earlier list carried `builder` as a per-record reason and
+the earlier signature had no builder, against S9; `sponsored-runner` comes from S4. The interface
+F6-k1 codes to is the one in §5 of the review.)
 
 - **Native implementor** (epr-rea, beside `standing_human_pinned`): links a and b only. It
-  answers "which handle", and with one roster it answers k = 1. It is what station F6-k1's tests
-  run against first.
+  answers "which handle", and with one roster it answers k = 1. Its signers are brit keys and
+  device keys, not Holochain agent keys.
+- **Storage implementor** (for `tally`): link c read backwards, from agent key to principal, a
+  coordinator-side read of the conductor's DHT (S3). It does not exist yet, and which record it
+  reads is question 3, held.
 - **DNA implementor**: links c and d, in the integrity validator of the graduation act. Nothing
   joins link b to link c today: the native side names `human:<handle>` and the DNA side an agent
   hash (§5 item 4). Native k = 1 therefore says nothing about the DNA side until that join exists.
-- **Fake** for tests: a table.
+- **Fake** for tests: a table. It is what station F6-k1's tests run against first.
 
 `tally` in `elohim-storage/src/services/release_attestation.rs` counts distinct issuer strings
-today. Under this design it counts `resolve` results, and `for_release`'s exclusion of the
-builder becomes exclusion of the builder's principal, refused under S9 when it does not resolve.
+today, and those strings are Holochain agent keys. Under this design it counts `resolve` results
+through a resolver seam, and `for_release`'s exclusion of the builder becomes exclusion of the
+builder's principal, refused under S9 when it does not resolve. Because no agent-to-principal read
+exists yet, F6-k1 lands that seam in shadow: the default resolver reproduces today's count, each
+agent its own principal, and is labelled so, while a shadow line reports the count S2 would give.
+A resolver that followed S2 by default today would resolve nothing and turn every release
+promotion to zero qualifying voices. Switching the default to S2 is the steward's word. (Ruled
+2026-12-18, review question 5.)
 
 ## 4. P2P design gate
 
@@ -186,8 +288,12 @@ builder becomes exclusion of the builder's principal, refused under S9 when it d
   act's payload, which D5 already rules as one notarized attestation (A, on the DNA). The signer
   binding of link a is a private roster row (B), like `PeerEndpoint`, and travels by git.
 - **Existing entry types.** `Membership`, `Collective`, the `binds-identity` commitment and the
-  `AgentKeyToHuman` link exist. This design adds no entry type. It adds validation, which is an
-  integrity change and moves the DNA hash, so it rides the batched DNA move D5 names.
+  `AgentKeyToHuman` link exist. This design adds no entry type. It adds validation on three DNAs:
+  elohim (the act), imagodei (sponsor authorship on `Membership`) and mishpat (authenticating
+  `binds-identity`). Each is an integrity change and moves that DNA's hash, so all three ride the
+  batched DNA move D5 names. (Corrected 2026-12-18 from the review's §4; the text said "the DNA
+  hash", in the singular.)
+- **Reach.** The proof bundle is held at the space's reach, with only its digest public (S6).
 - **Head-plane cost.** Zero new heads. One roster row per clone per device natively: tens a year.
 - **Identity.** A member is its `member_cid`. A signer binding is content-addressed over (device,
   signer key, both signatures).
@@ -197,16 +303,18 @@ builder becomes exclusion of the builder's principal, refused under S9 when it d
 
 1. A roster row binds a brit clone's signer to a device, and `epr peer verdicts` and the gate's
    sibling reuse refuse a record whose signer has none. (Native; no DNA move.)
-2. `resolve` and `count` exist natively with the closed reason list, and `tally` counts through
-   them. Test: three keys of one human yield one voice. (Station F6-k1; no DNA move.)
+2. `resolve` and `count` exist with the closed reason list, and `tally` counts through them by a
+   resolver seam that lands in shadow (§3). Test, against a fake resolver: three keys of one human
+   yield one voice. (Station F6-k1; no DNA move; needs no answer to question 3.)
 3. Links c and d are authenticated in an integrity zome. A `Membership` of any role is valid only
    when it is authored or countersigned by its sponsor's agent and cites the sponsor's own
    `Membership` by address; `founder` is accepted only from the author of the `Collective` entry.
-   An agent binding is valid only when the human's chain root signed it. (Batched DNA move.)
-5. A witnessing body is named for a space, and readers of reach ignore an unwitnessed act (S7).
+   An agent binding is valid only when the human's chain root signed it. Which record is the
+   agent binding is question 3, held until F6 proper is designed. (Batched DNA move.)
 4. `AgentRef` is documented as a Holochain agent hash (`epr-rea/src/model.rs:22`) and
    `standing_human` returns `human:<handle>` in it. One of the two is corrected before a
    validator compares them.
+5. A witnessing body is named for a space, and readers of reach ignore an unwitnessed act (S7).
 
 ## 6. What this design does not prevent
 
@@ -217,8 +325,15 @@ builder becomes exclusion of the builder's principal, refused under S9 when it d
 - **A captured sponsor chain.** Every member traces to the collective's founder. A founder who
   admits their own second identity first has seeded the roster. A space's charter is where a
   founding quorum is required; this read cannot see it.
-- **A stolen clone key before its binding is revoked.** Its records count as the device's
-  principal until the row is contested. It cannot raise k, by S2.
+- **A stolen clone key before its binding is contested.** Its records count as the device's
+  principal until the row is contested. It can add that principal's voice where the principal gave
+  none, at most once per principal. It cannot make k exceed the number of distinct principals.
+  (Restated 2026-12-18, review question 10; the text said "It cannot raise k, by S2", which was
+  wrong when the victim had not attested.)
+- **A builder named by an unbound field, today.** Until backlog row 265 lands the reading of S9,
+  release promotion excludes the builder by `provenance.builderAgent`, which nothing binds to the
+  build's signer, so a builder who names another agent there has their own attestation counted.
+  (Named 2026-12-18 with review question 9.)
 
 ## 7. Left to the general standing redraft
 
