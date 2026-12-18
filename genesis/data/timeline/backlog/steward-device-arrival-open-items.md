@@ -4649,3 +4649,33 @@ The rust-style, genesis-a2o and gherkin-prepush-lint recipes exited zero.
 Clean `just gate elohim-storage` at `340613f18` exited zero and recorded evidence
 `bafyreigpjpyxbua…` (5,936 passed, 58 ignored, no failures). The earlier run's
 submodule preflight refusal cleared after worktree preparation. Habit projection verified.
+
+## Row 266 — a gate killed by SIGKILL or power loss leaves an open run, and a carrier declines for up to six hours (OPEN; owner: unassigned; sprint-lands-each-closure-once, 2026-12-18)
+
+Named by the integrator's reader of slice 2a (`982f1830d`, landed in `59725bf2c`) and recorded in the carrier design
+(`genesis/docs/superpowers/specs/2026-11-27-carrier-acts-under-a-steward-grant-design.md:882-883`): a `just gate`
+killed by SIGKILL or power loss leaves an open run, and the carrier declines every carry for up to its 6-hour
+staleness window. The design defers the cure to "a gate-live change of its own"; no station or row held it until
+this one. Captured by the memory-stasis loop from the design's prose; not re-run against today's code.
+
+First act: on current dev, kill a gate mid-run and read whether the carrier still declines for the window. Closes
+when a run whose process is gone reads closed or stale at the next carry pass, and a test shows the next miss is
+carried.
+
+## Row 267 — slice 5's `carrier@<device>` berth address is undesigned, and may be superseded (OPEN, a question; owner: unassigned; sprint-lands-each-closure-once, 2026-12-18)
+
+The carrier design's slice 5 (`genesis/docs/superpowers/specs/2026-11-27-carrier-acts-under-a-steward-grant-design.md:930-932`)
+says routing a note to the acknowledged answering session needs its own short design (which session, when several
+are moored or none is); the carry-watch design asked the integrator the same (`2026-11-29-carry-watch-and-exec-root-machinery-design.md:319-320`).
+Since then `epr flow carry answerer --session S` exists and a carrier's proposal is answered by `carry-ack #<dseq>`
+from the session that received it (root `CLAUDE.md`, peer notes), which may already be that routing.
+
+First act: decide whether `carry answerer` and the `carry-ack` reply cover slice 5. If they do, write that outcome
+here with the evidence and close the row; if not, write the short design and declare its station.
+
+## Row 268 — no race test covers the shared-lock handoff between the two carry launch paths (OPEN; owner: unassigned; sprint-lands-each-closure-once, 2026-12-18)
+
+The carry-watch design's "Not checked" (`genesis/docs/superpowers/specs/2026-11-29-carry-watch-and-exec-root-machinery-design.md:325`):
+"The shared-lock handoff between the two launch paths still needs a race test." Station C1 excludes the older
+watcher while carry-watch runs; both `genesis/agentic/bin/held-tool-watch` and `epr flow carry watch` are on dev
+at this writing. Closes when a test starts both paths against one device lock and shows exactly one carries.

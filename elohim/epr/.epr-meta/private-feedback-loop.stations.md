@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: private-feedback-loop
-version: 4
+version: 6
 ---
 
 - **FC-1** — every primitive the contract uses names the one existing type or schema that defines it, or is marked new
@@ -119,3 +119,11 @@ version: 4
   After: BR1-land
 
   Verify: Verify the installed release, session pins, supervised peer and consent on each device. Preserve both queues and local stores before recovery and show a second drain adds zero. With no agent running on Shem, compare epr peer feedback --json on ThinkPad with the sender release and session count before and after a supervised restart and another exchange. Require one summary, zero private occurrences and an empty isolated receiver with consent disabled. Report Ethosengine separately.
+
+- **FB-hooks** — an agent hook reports under its rule id through the producer call once per session, instead of printing lines that are counted nowhere
+
+  Verify: a hook line repeated within one session is one observation under its rule id, and the hooks' decision log no longer holds one rule as thousands of separate rows (2,068 of 13,105 rows at the 2026-11-27 survey)
+
+- **FB-app-errors** — the app has a global error handler that records an uncaught error under the observation terms its domain manifests already declare
+
+  Verify: in the content viewer a held read, an outage and a missing item read as three distinct terms, not one Content not found

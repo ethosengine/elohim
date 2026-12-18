@@ -30,3 +30,11 @@ This uses existing private requests, commitments and peer-verifiable evidence. T
 Reference line to the station whose shadow stage this design proposes (native-dev plan line 910; the unattended-carry plan, line 626, records the spec as rung 4's shadow stage). The two missing adapters (miss-feed export; signed return and import) are named here and not yet stations.
 
 - [ ] **CD-jenkins-shadow — beside a gate's real reuse decision the runner prints whether Jenkins holds a green for that exact closure, and admits nothing** (serves push-gate-pays-once)
+
+- [ ] **Jenkins-miss-feed — an operator-side bridge outside any Jenkins build polls a read-only projection of a device's signed miss feed, and an unreachable feed or a busy runner costs the requester no wait** (serves push-gate-pays-once)
+
+- [ ] **Jenkins-carry-return — a sponsored runner's supervisor, holding the runner's own service key outside candidate jobs, runs a granted miss only on execution-root equality and returns the signed gate verdict and carrier evidence by content address into the requester's flow store** (serves push-gate-pays-once)
+
+- [ ] **Jenkins-carry-admit — epr flow carry admit-verdict admits a sponsored service key resolved by grant and verified signer, never by hostname or roster row, and reports carrier Jenkins, basis under-grant, independence none** (serves push-gate-pays-once)
+
+- [ ] **Jenkins-key-shadow — a shadow stage archives each Jenkins runner's gate-key material as build artifacts, so each field can be compared byte for byte with a device's** (serves push-gate-pays-once)

@@ -8,7 +8,6 @@ metadata:
   type: feedback
   originSessionId: bb6233b0-21d0-494c-8768-a211d858c47c
 cites:
-  - .claude/skills/brainstorm.md
   - .claude/commands/brainstorm.md
 ---
 

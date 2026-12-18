@@ -1,4 +1,5 @@
 ---
+id: feedback-controller-holds-vision-opus-implements
 name: feedback_controller_holds_vision_opus_implements
 description: "Operator 2026-09-23: on a multi-task plan the top model focuses on fidelity to the vision, design rulings and alignment review; Opus 5.5 absorbs every implementation task."
 metadata:
@@ -7,6 +8,9 @@ metadata:
   type: feedback
   originSessionId: 4264e76d-be32-47a9-939b-6b00665dcd45
   modified: 2026-09-24T17:30:00.000Z
+cites:
+  - .claude/skills/orchestrate/SKILL.md
+  - "native-delivery-sprint-plan | Native delivery sprint | sha256:60fd123c0a4543a2 | path: genesis/docs/superpowers/plans/2026-09-24-native-delivery-sprint-plan.md"
 ---
 
 Operator, 2026-09-23, while picking up the governed-discovery station-4 plan: "opus 5.5 is

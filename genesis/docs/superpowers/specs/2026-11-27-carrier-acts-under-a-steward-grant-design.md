@@ -945,3 +945,11 @@ Reference lines to the stations that carry this design: the unattended carry it 
 - [x] **C2 — Declare `carry-unanswered@1` and `carry-grant-expired@1`. Expose both in the headline alongside `carry-grant-unverified@1`.** (serves sprint-lands-each-closure-once)
 
 - [x] **X2 — Identify the execution-root commit and compare both worktrees with it before and after a carried gate. Keep the candidate’s merge-base check and test that matching the execution root cannot excuse a governance change.** (serves sprint-lands-each-closure-once)
+
+- [ ] **F4-ask — the ask to carry a gate is a record both devices read, raised before the gates, with a bound** (serves sprint-lands-each-closure-once)
+
+- [ ] **C3 — Enrol the watcher as a device-local supervised process, declared on the carrier and not in the base device manifest.** (serves sprint-lands-each-closure-once)
+
+- [ ] **F4-portal-consent — a carry grant is approved in the steward's consent portal with a presence factor only he can give, bound to the grant Commitment and signed by one of his identity's controllers, replacing the same-device covenant clause** (serves sprint-lands-each-closure-once)
+
+- [ ] **F4-limits-answerable — a runner acting under a grant declares its compute, its reach, and whose compute it is and who affords it, in ark's RuntimeManifest envelope, and a carry that exceeds that envelope is observed** (serves sprint-lands-each-closure-once)

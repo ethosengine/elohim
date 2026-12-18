@@ -7,7 +7,7 @@ description: "CI cache PVCs (nix/cargo/sweettest-target) are openebs-hostpath in
 type: project
 originSessionId: 91882765-aece-476c-a49a-85b618774d32
 cites:
-  - genesis/manifests/nix-cache-pvc.yaml
+  - genesis/orchestrator/manifests/ci-infra/nix-cache-pvc.yaml
   - elohim/holochain/Jenkinsfile
   - elohim/holochain/dna/Jenkinsfile
   - steward/device/Jenkinsfile

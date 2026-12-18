@@ -9,8 +9,9 @@ metadata:
   type: reference
   originSessionId: 81f8cba7-09d3-4cc0-83a9-af45293320fd
   modified: 2026-09-22T02:39:16.214Z
+# recall-contract.json lens_table.stated keys Codex model ids (gpt-5.6-sol); an id the CLI stops accepting drifts that table
 cites:
-  - .epr-meta/elohim/algorithms/recall-contract.json  # lens_table.stated keys Codex model ids (gpt-5.6-sol); an id the CLI stops accepting drifts that table
+  - .epr-meta/elohim/algorithms/recall-contract.json
 ---
 
 Codex CLI (`codex exec`, `CODEX_HOME=/projects/.codex-config`, config default `gpt-6-astra`, reasoning `medium`):

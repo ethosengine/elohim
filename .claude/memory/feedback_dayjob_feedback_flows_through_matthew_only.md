@@ -1,4 +1,5 @@
 ---
+id: feedback-dayjob-feedback-flows-through-matthew-only
 name: feedback_dayjob_feedback_flows_through_matthew_only
 description: Operator 2026-11-06 — the dayjob never submits MRs or feedback; Matthew carries the pain of using his own stewardship back in; cures built upstream on his own time
 metadata:
@@ -7,6 +8,9 @@ metadata:
   type: feedback
   originSessionId: 717c876b-7262-4b9c-9b81-0bf6fbc11cda
   modified: 2026-11-07T03:20:09.174Z
+cites:
+  - "licence-tiers-decision | Licence tiers | sha256:8fea0349c23e01e0 | path: genesis/docs/superpowers/specs/2026-11-06-licence-tiers-decision.md"
+  - EPR-LICENSE-1.0.md
 ---
 
 [steward of record: human:matthew] Operator ruling 2026-11-06, while weighing reuse of the protocol's tooling (epr, eprfs, a2o patterns, habit register) in an e2e verification project at their dayjob: "I will be the vehicle for escalating what pain I'm experiencing as a user of my own stewardship and I'll take that into elohim directly. My dayjob won't submit any direct MRs or feedback."

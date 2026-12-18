@@ -1,12 +1,16 @@
 ---
 name: project_rakia_as_artifact_store_custody_registry
 title: rakia = package manifest over the dataplane store
+id: project-rakia-as-artifact-store-custody-registry
 description: "2026-09-25: the p2p dataplane IS the store; rakia adds none — it is the package manifest giving blobs meaning over the storage SDK; latest = channel head."
 metadata:
   node_type: memory
   type: project
   originSessionId: 184fb351-36f9-402f-b933-974a3cf7b37c
   modified: 2026-09-25T15:10:32.013Z
+cites:
+  - elohim/rakia/README.md
+  - elohim/elohim-storage/src/blob_store.rs
 ---
 
 **Operator steering 2026-09-25 (compute-agreements sprint), corrected the same day:** rakia should fill the repository / registry (Nexus / Harbor) role — but *the store itself is not unbuilt*: the p2p dataplane supplies it (elohim-storage `BlobStore`, blob protocols over iroh/libp2p, `peer_blob_inventory`, `replicates-content` / `custody-blob` commitments, ≤1 MiB CIDv1 chunks). Rakia is the **installation / package manifest** that supplies meaning and relationships to particular blobs (this CID is `compute-executor` from step X, depends on Y, supersedes Z, pinned by channel `dev`), as a composition of the storage SDK. Seam: what you add is a manifest → **SDK seam** (seam map §3.5). Rakia = רָקִיעַ, the firmament: peers are stars, the build graph is their constellation, a blob at its CID is a star, a channel head is the course a dependency follows.

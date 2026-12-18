@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: push-gate-pays-once
-version: 3
+version: 7
 ---
 
 - **A** — eprfs-core slice 4 is what the gate keys on: a component's view can be asked for by its `.epr-meta` root, and ark's closure-metadata projection is retired
@@ -128,3 +128,23 @@ version: 3
   After: CD-rust-style-once
 
   Verify: one landing's log shows one scan of the tree for each baseline, every scoped comparison read from it, and the same verdicts as a run with the sharing off
+
+- **Jenkins-miss-feed** — an operator-side bridge outside any Jenkins build polls a read-only projection of a device's signed miss feed, and an unreachable feed or a busy runner costs the requester no wait
+
+  Verify: the bridge reads the same open misses epr peer intents --misses --json prints, and a requester whose feed is unreachable runs its gate locally with no added wait
+
+- **Jenkins-carry-return** — a sponsored runner's supervisor, holding the runner's own service key outside candidate jobs, runs a granted miss only on execution-root equality and returns the signed gate verdict and carrier evidence by content address into the requester's flow store
+
+  After: Jenkins-miss-feed
+
+  Verify: a returned record binds miss, claim, grant CID, service public key, project, commit, closure, execution root, exit and UTC exit time; a closure mismatch releases the claim before the recipe launches, and a decline leaves no failed verdict
+
+- **Jenkins-carry-admit** — epr flow carry admit-verdict admits a sponsored service key resolved by grant and verified signer, never by hostname or roster row, and reports carrier Jenkins, basis under-grant, independence none
+
+  After: Jenkins-carry-return
+
+  Verify: in a shadow-only trial on an exact closure, a wrong closure, an expired or revoked grant, missing evidence, a known red or an ordinary CI note each leaves the requester owing the gate
+
+- **Jenkins-key-shadow** — a shadow stage archives each Jenkins runner's gate-key material as build artifacts, so each field can be compared byte for byte with a device's
+
+  Verify: for one commit, the runner's archived key fields and a device's recorded key fields for eprfs and orchestrator are compared field by field and every difference is named

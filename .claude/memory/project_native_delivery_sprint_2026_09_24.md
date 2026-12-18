@@ -1,4 +1,5 @@
 ---
+id: project-native-delivery-sprint-2026-09-24
 name: project_native_delivery_sprint_2026_09_24
 description: "Plan path, the surprise-auditor routine id, the conductor pin HELD at 25dd2d0be, and the push blocker — bites when resuming the sprint or moving any pin."
 metadata:
@@ -7,6 +8,8 @@ metadata:
   type: project
   originSessionId: 9adf9f01-3f4d-4b27-8758-d78fda7cada3
   modified: 2026-09-25T13:05:05.436Z
+cites:
+  - "native-delivery-sprint-plan | Native delivery sprint | sha256:60fd123c0a4543a2 | path: genesis/docs/superpowers/plans/2026-09-24-native-delivery-sprint-plan.md"
 ---
 
 Plan (the managed home for everything else — lanes, Tasks checklists, rulings log):

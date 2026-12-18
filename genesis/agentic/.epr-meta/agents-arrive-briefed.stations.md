@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 6
+version: 8
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -39,3 +39,13 @@ version: 6
   After: Work-brief
 
   Verify: Check signed focus, replay, dual paths, isolated fixture circles, expiry, quota and direct fallback.
+
+- **Cross-live-proof** — a real station claimed on Shem or ethosengine reads claimed on that device on the other within one fold, and its fulfilment follows, with both devices on the landed dev and serve restarted
+
+  Verify: the crossing design's four live-proof steps: each serve start prints its statement and incarnation; epr peer status shows no withheld, missing-shape or unevented row; the claim reads on the other device within one fold; the fulfilment follows and the arrival line counts the station
+
+- **Tick-guard-refuse** — the tick guard refuses a typed tick with no fulfilment behind it, landed after the crossing live proof with root CLAUDE.md and agents-arrive-briefed section 1.4 corrected in the same landing
+
+  After: Cross-live-proof
+
+  Verify: a plan line ticked by hand with no fulfilment is refused, and a tick written by epr flow fulfill passes
