@@ -918,6 +918,10 @@ State: not built; adds no durable record. The Jenkins bridge emits unattested ob
 
 State: not built; changes no key. The scoped style call runs for every cargo gate other than rust-style at `genesis/orchestrator/gate-runner.mjs:615-626`, before the reuse decision at about `:734` (read on dev `2081b2532`), so a gate whose verdict is reused still pays the scan. Keyed reuse of the gate itself is a separate, integrity-class shadow plan in the design.
 
+- [ ] **CD-rust-style-scopes — one Rust style scan in a landing serves every scope a cargo gate asks for** (serves push-gate-pays-once)
+
+State: not built. Opened on 2026-12-18 by the steward's ruling on CD-rust-style-once: the checker takes one scope per call, so that station shares a comparison per baseline, tree and scope, and gates with different scopes still scan once each. Sharing one scan across scopes needs a change to the Rust checker.
+
 ## 9. Reconciliation 2026-11-21: the market reading
 
 The steward's picture, given on 2026-11-21: the integration pipeline should work like a market on

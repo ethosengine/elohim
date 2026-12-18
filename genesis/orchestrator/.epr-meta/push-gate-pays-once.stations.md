@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: push-gate-pays-once
-version: 2
+version: 3
 ---
 
 - **A** — eprfs-core slice 4 is what the gate keys on: a component's view can be asked for by its `.epr-meta` root, and ark's closure-metadata projection is retired
@@ -122,3 +122,9 @@ version: 2
 - **Forecast-work** — Expose upcoming gate costs, overlapping builds and new requests before a push
 
   Verify: Run the build-forecast host scenario and the sprint forecast tests. An agent gets one notice for newly predicted long work or a newly available request. A stale peer, missing capacity or a changed estimate grants no execution.
+
+- **CD-rust-style-scopes** — one Rust style scan in a landing serves every scope a cargo gate asks for
+
+  After: CD-rust-style-once
+
+  Verify: one landing's log shows one scan of the tree for each baseline, every scoped comparison read from it, and the same verdicts as a run with the sharing off
