@@ -66,6 +66,7 @@ recipes:
                 str(EPR),
                 "flow",
                 "project",
+                "--any-commit",
                 "--root",
                 str(self.root),
                 "--recipes",

@@ -137,6 +137,7 @@ function project(state: RunPlaneFixture): void {
     binary,
     'flow',
     'project',
+    '--any-commit',
     '--root',
     state.root,
     '--recipes',
@@ -668,7 +669,10 @@ Then('the reading counts that discharge exactly once as outflow', function () {
   const state = fixture(this);
   const m = measures(state);
   assert.equal(m.outflow, 1, 'one discharge, counted once');
-  assert.match(String(m.outflow_basis), /^1 consume events on commitment/);
+  assert.match(
+    String(m.outflow_basis),
+    /^1 commitment consumed by events witnessed in the flow log over /
+  );
   const stock = (state.reading!.json.stocks as JsonObject[])[0];
   assert.equal(stock.redundant_discharges, 0, 'no discharge was counted twice');
   assert.equal(stock.discharges_of_unheld, 0, 'the discharge named a promise the stock held');
@@ -680,7 +684,10 @@ Then('the reading does not count that discharge as inflow', function () {
   // One work item was minted inside the window. If the Produce-shaped fulfillment were folded
   // raw, this would read 2 — the sign inversion arriving through the data.
   assert.equal(m.inflow, 1, 'inflow counts the mint only');
-  assert.match(String(m.inflow_basis), /^1 produce events on commitment/);
+  assert.match(
+    String(m.inflow_basis),
+    /^1 commitment produced by events witnessed in the flow log over /
+  );
 });
 
 Then(
