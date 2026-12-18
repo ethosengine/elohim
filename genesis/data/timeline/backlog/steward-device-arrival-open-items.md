@@ -4617,3 +4617,31 @@ roster quorum of an evidence body, not the builder. Naming the record is this ro
 Not examined: whether a caller outside release adoption binds the field to a signature, and whether promotion
 by the attestation threshold runs anywhere live. Closes when the exclusion reads the signer of the build record
 and a test shows a manifest naming another agent still excludes its real builder.
+
+## Row 265, delta 1 (2026-12-18) — authenticated release builder (Ethosengine, Shem integrates)
+
+S9's authenticated manifest author is the available principal. In `release-ceremony.ts`,
+`authorVersionFromManifest` returns the signed Content update's action hash as the release CID.
+There is no binding here from a derivation-note signer to a conductor agent. The exclusion
+covers the agent key that signed the version. One human with two keys can still count twice
+until F6-k1. The later earned-head declarer can differ from the version signer.
+
+Storage change `f98d7d8a0` verifies the local record against the action, entry, author, channel
+and manifest bytes before counting. A conflicting Holochain key refuses as `builder`.
+Legacy user@host labels cannot supply the exclusion. Each budgeted read adds one local record
+lookup. The attestation ceiling and one-vote-per-agent rule are unchanged. Ceremony change
+`12c5606a8` binds the packager's local default to the publishing key and uses byte CIDs for
+the fixture's blob uploads (the old SHA-256 path returned HTTP 400).
+
+The isolated household probe `release-soak-probe-1797569793387` counted two independent agents
+and excluded one builder. In `sprint-report-household-20261218T045036Z-d9905ec0` stations 1–3
+passed. Matthew measured 1/1 on `uhCkkoEDs3IVhAO5i_watv4sEYEbHaopBPTsTHnbE7JBMNdbqqxpm`.
+Stations 4, 5 and 9 and teardown hit the earned-declaration mandate refusal. The fresh
+fixture has no enrolled human or device binding. The one-key ceremony also conflicts with
+Mishpat's separate-approver rule (arch-device-recognition-backlog, 2026-10-18).
+Live promotion stays open pending a bound fixture and a scoped declaration.
+
+The storage gate's default-feature test binary passed all 304 `services::release_` tests,
+including signed Update fixtures for conflicting and matching agent keys, legacy labels,
+revocation, signature tampering, missing evidence and action, channel or byte mismatches.
+The rust-style, genesis-a2o and gherkin-prepush-lint recipes exited zero.
