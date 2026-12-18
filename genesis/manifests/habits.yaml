@@ -835,10 +835,10 @@ habits:
       - "a2o @concern:ledgers-fold-once (genesis/a2o/features/devflow/ledgers-fold-once.feature — four kinds of witness land as four folds on one store and the scoreboard derives from the report; @wip @act:host)"
       - "epr flow report --bound ledger-planes-ceiling@1 (hard 1 over ledger-planes@1: .claude/data/*.jsonl and the berth ledger parsed by a script other than their appender; today 7)"
     evidence: >
-      DELTA 2026-12-18 (RED preserved; Flow-root split, its first half built and unlanded). The steward ruled that `at the published head` means the same commit, that CI mints with `--any-commit`, and that retiring a removed station by a ruling is its own station; `Flow-root` is now `Flow-root-head` and `Flow-root-retire`. On branch `swarm3-flow-root-1218` (`04f97ecb04`, `b83e1722bd`) `epr flow project` reads HEAD against the device's published head (the epr tool's `source.publishedRef`, as `epr device status` reads it, as of the last fetch) and mints only at that commit with no uncommitted path the projector reads; otherwise it refuses with exit 3 and names both commits. `--dry-run` and `--any-commit` read any tree and name the commit. No record shape changed. Evidence: `cargo test -p elohim-epr-cli`, focused, four runs each EXIT=0 (`flow::published_head` 10 passed). Not run: the full crate suite, clippy, rust-style, the eprfs gate; the crate version is not bumped.
-    evidence-fingerprint: sha256:c8ba38bb9bb7dcec
-    evidence-bytes: 3058
-    evidence-entries: 5
+      DELTA 2026-12-18 (Flow-root-head). Ten published-head tests passed on Ethosengine, including refusal ahead and behind the published commit. The isolated session fixture now explicitly requests its local commit (18/18 passed). The observer checks (2/2) and eight active run-plane scenarios (60 steps) passed with both the candidate and the installed executable selected directly. The default launcher in a live Codex session refused two scratch discharges for checkout mismatch. No retirement ruling is inferred.
+    evidence-fingerprint: sha256:d6d6a40c2467c52c
+    evidence-bytes: 3571
+    evidence-entries: 6
     refs:
       - "canon: genesis/docs/content/elohim-protocol/observability/epic.md §7 (the fold is the dev system's one store), §13 ('.epr-meta is not the telemetry store')"
       - "the seven planes today: $CLAUDE_CONFIG_DIR/berth/ledger.jsonl; ram-guard and io-guard events.jsonl; .claude/data/{runtime-findings,ci-findings,quiesce-timeline,sovereignty-guard,governance-findings}.jsonl — each with its own cursor and closure rule; only dev-berth-held-by-measure@1 and sovereignty-landings reach the shared fold"
@@ -2535,10 +2535,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-18 (F6-standing design edited to the rulings and read once, unwired, station stays open). On branch `swarm3-f6-standing-1218` (`d6941b2cf1`, `8758eb9b52`) S1 to S7 and S9 of the 2026-11-22 standing-read design carry the steward's rulings of the day, S8 is unchanged, question 3 is written as held, and question 9 is in the softer reading he accepted: the builder is the signer of the release content record, a legacy `user@host` builder field is a diagnostic and still adopts, a conflicting agent key is refused (ruling recorded on the station; backlog row 265 implements it). One context-isolated reader found no contradiction between rulings; its six correctness findings and three of its legibility findings are answered in the text and two are left, named in the design's last paragraph. Not done: a review verdict by another session, so the station is not fulfilled.
-    evidence-fingerprint: sha256:8508b5e123e5ac57
-    evidence-bytes: 12519
-    evidence-entries: 27
+      DELTA 2026-12-18 (F6-standing and row 265). The reviewed redraft landed in ec7a53431d3e with question 3 held. Storage gate at 59b00bc14 exited 0, including signer mismatch, forged or unbound records, legacy labels and three keys resolving to one voice. Household serving passed 4/4 with three peers (sha256:2ee26305c6b10fcd). This covers serving only. Release graduation still needs the mandate, a real resolver and the promotion space. No council or graduation was activated.
+    evidence-fingerprint: sha256:813718c42e5c49f7
+    evidence-bytes: 12997
+    evidence-entries: 28
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-18 (CD-key-moves, open). After dev 2e0d327bf69f the storage comparison recorded not-comparable at submodule setup (enrichment bafyreihx2ume7qdegovhhqz665ohaakfmobxjunsujuijvg3j25dbqlxzi). The landing hook pinned the sample to the wrong checkout. The sample now drops the four hook checkout variables. The detached-checkout regression failed before the change, then landing-reexec and enrich-sample passed 38/38. A live comparison remains due.
-    evidence-fingerprint: sha256:550bb840d5950107
-    evidence-bytes: 74232
-    evidence-entries: 87
+      DELTA 2026-12-18 (CD-reading and CD-rust-style-once). Shem reported 86 unchanged names and zero missing keys or reasons over ten runs (Berth #8852, peer testimony). The ec7a53431d3e landing recorded one comparison per scope on tree e14755ce0674 against 2e0d327bf69f. Both outputs matched the unshared runs byte for byte. Five runner tests include a same-scope second reader and red replay. The updated suite inventory passed 20/20 checks. Two live harnesses that blocked the fixture handover now pass (78 configuration checks and 46 matrix assertions). The post-landing sample on ec7a53431d3e still failed submodule setup before the detached checkout fix.
+    evidence-fingerprint: sha256:fde824ddec94bae9
+    evidence-bytes: 74889
+    evidence-entries: 88
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

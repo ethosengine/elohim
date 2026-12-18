@@ -541,7 +541,7 @@ checked by a verifier (R5), and is not built: the laptop still compiles from sou
 
 State, 2026-11-25: a third device (the laptop) fetched `epr` and `bin-launch` from a sibling's published release and ran them without building (backlog row 96; reported by the ThinkPad session, not re-run on shem). Open: a release states no payload format, and two producers' builds of the same sources differ in output CID.
 
-- [ ] **F6-standing — the standing record and council roster are redrafted as a Claude-ruled integrity design** (serves build-earns-reach-by-attestation)
+- [x] **F6-standing — the standing record and council roster are redrafted as a Claude-ruled integrity design** (serves build-earns-reach-by-attestation)
 
 State: drafted 2026-11-22 as a narrower design than the one that failed review: a standing read
 for counting only (`genesis/docs/superpowers/specs/2026-11-22-standing-read-for-counting-principals-design.md`,
@@ -876,7 +876,7 @@ the reading first, then the miss that left dev red, then repeated work, then sou
 marked integrity-class changes selection, a key or which work is skipped: its shadow may be built,
 and turning it on needs the steward's ruling and an adversarial review.
 
-- [ ] **CD-reading — every gate and pre-push leg writes one row per run (its key or the written reason it has none, whether the key changed since its last green, ran, reused or skipped, and its seconds), and a native report reads them** (serves push-gate-pays-once)
+- [x] **CD-reading — every gate and pre-push leg writes one row per run (its key or the written reason it has none, whether the key changed since its last green, ran, reused or skipped, and its seconds), and a native report reads them** (serves push-gate-pays-once)
 
 State, 2026-11-25: partly landed, still unticked. Each gate step writes one reading row with its own seconds (`9044d536`, `e0e9df7d`), the pre-push legs write one row each and a native report folds the three views (`4cc35831`), and readings live in one device store (`b29b8555`). The Verify (ten dev landings read on both devices) is not recorded. Before that: selection, closure validity and cost are three instruments that do not read each other; nothing reports a step that ran with an unchanged key or a step with no key and no reason. It decides nothing.
 
@@ -914,7 +914,7 @@ State: not built. The industry research found no source for either as a named pr
 
 State: not built; adds no durable record. The Jenkins bridge emits unattested observations and its offer claims and settles nothing. Before anything decides, the steward would rule: which sponsored service agent may carry which gates under whose grant; whether a verified under-grant verdict may stand in for local computation while counting as zero independent witnesses; and the wording `carrier: Jenkins; basis: under-grant; independence: none`.
 
-- [ ] **CD-rust-style-once — every cargo gate in a landing reads the same Rust style comparison, computed once for each baseline and tree** (serves push-gate-pays-once)
+- [x] **CD-rust-style-once — every cargo gate in a landing reads the same Rust style comparison, computed once for each baseline and tree** (serves push-gate-pays-once)
 
 State: not built; changes no key. The scoped style call runs for every cargo gate other than rust-style at `genesis/orchestrator/gate-runner.mjs:615-626`, before the reuse decision at about `:734` (read on dev `2081b2532`), so a gate whose verdict is reused still pays the scan. Keyed reuse of the gate itself is a separate, integrity-class shadow plan in the design.
 
