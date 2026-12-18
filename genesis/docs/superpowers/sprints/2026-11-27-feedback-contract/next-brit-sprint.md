@@ -9,7 +9,7 @@ serves: [private-feedback-loop]
 
 # Next Brit sprint
 
-**Resume at [BR1-land](#resume-at-br1-land).** The 0.3.24 integration landed. Edge validation remains open. See [Brit 0.4.0](#brit-040) for the Gitoxide upgrade and Nexus evidence.
+**Resume at [BR1-land](#br1-land-blocked-on-landing-page-rendering).** The 0.4.0 pin landed. Edge validation 2007 failed on both hosts. [Nextgen CI/CD](#nextgen-cicd-handoff) covers the independent Brit work.
 
 Matthew reported a full Brit feedback spool on Shem. On ThinkPad a fresh checkout with the repository’s feedback policies reproduced a refusal on the first capture. Initializing an isolated store with no legacy writers let the same capture succeed. That makes checkout readiness the first repair to test. A gap note records a missed observation. It cannot tell us which Brit operation failed or even whether one failed.
 
@@ -145,3 +145,39 @@ At `f52e76b39`, `just gate brit` read the successful check at `4ebfdbee52c4` and
 On 18 December the hooked push landed `61aeb5928e9e8794eefc2db74fbe89af26a0046d` on dev in 792 seconds of checks. The forge returned Brit `4ebfdbee52c4` and settlement reported `tool=brit` and `released=ok`. The device publisher found 24 refs current. The live corpus passed but recorded no reusable receipt because the source closure could not be verified after the gate. [Orchestrator 2704](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2704/console) passed with [EPRFS 349](https://jenkins.ethosengine.com/job/elohim-eprfs/job/dev/349/console) reporting 4,040 tests passed and three skipped. Jenkins skipped Edge on the unchanged inputs, so this handoff requests a dedicated Edge run.
 
 Resume BR1-land by matching the dispatch commit to the Edge build and its sibling validation. Verify the landing page renders through both hosts. Before BR2-live, follow the new tools in order. ThinkPad's installed EPR at `27ef96794` lacked feedback initialization. The gate-built EPR and released Brit 0.4.0 passed all 16 steps of the three isolated recovery scenarios. Preserve the live queues and stop old writers before migrating a legacy store. Confirm effective consent before counting any sibling summary.
+
+### BR1-land blocked on landing-page rendering
+
+On 18 December the dedicated request landed as `1acb65cde435143eee48684d002aeae7dae8178d`. The hooked Brit push confirmed the lane, settlement recorded `released=ok`, and ThinkPad published the live-corpus receipt with 23 device refs already current. [Orchestrator 2705](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2705/) and [Edge 2006](https://jenkins.ethosengine.com/job/elohim-edge/job/dev/2006/) were unstable. Doorway Clippy reported an unfulfilled `clippy::result_large_err` expectation at `src/routes/admin_users.rs:580`. Edge deployed the revision. Treat this lint finding separately from the runtime failure.
+
+[Validation 2007](https://jenkins.ethosengine.com/job/elohim-edge/job/dev/2007/console) checked out the same commit. Both hosts declared landing head `bafkr4ifkkngo6hhr7gfmo66olepfhtxgh6vrvaadv2r4kr6axsupsfuc4a` but returned `x-ssr-skipped: error-backoff`. At 19:02 UTC a fresh GET of both `https://doorway-alpha.elohim.host/` and `https://elohim.host/` returned HTTP 200 with `x-ssr-skipped: render-error`. The same symptom preceded the pin in validation 2005.
+
+Resume at **private-feedback-loop/BR1-land**. Obtain the Doorway operator's `doorway::ssr` render warning for `/` at that head, diagnose the renderer failure and require a passing deployment and sibling validation on the repaired revision. Keep BR2-live held. No household installation, live queue migration or consent change took place. The isolated 0.4.0 fixture distinguished bundle, format-patch, push.force-if-includes and unknown after two attempts each and retained no sentinel. This does not measure live sibling recovery.
+
+### Nextgen CI/CD handoff
+
+ThinkPad owns Brit station C and the Brit portions of F3-transport and F5. Shem owns the Ark conversion guard. Ethosengine coordinates integration. Keep the 0.4.0 pin separate from the candidates below.
+
+- **C**. Start with [da5165e32](https://github.com/ethosengine/brit/commit/da5165e32596439fb63f1fd2fbd93b4b316b813c) on `run-ci/thinkpad-brit-station-c` then review [79c577a5f](https://github.com/ethosengine/brit/commit/79c577a5f) and [candidate CI](https://github.com/ethosengine/brit/actions/runs/50380893373). Leases retain fast-forward checks even with force. Push checks branches and notes against stored commits without replacement refs or graph caches. The fixtures plant replacement refs with and without a graph missing the newest commit. Verified reads filter both step and input. A signature verifies the exact stdin bytes, including a non-minimal CBOR integer. Execution still needs independent evidence. On ThinkPad 103 targeted tests passed across both HTTP builds and the build-ref executable. The two 20 MiB commit cases and both timeout cases passed separately under `podman unshare`. Re-review with the Ark and gate-evidence changes before closing C.
+- **F3-transport**. `peer_lease_advances_once_with_the_forge_unavailable` used an unreachable origin and a disposable bare peer. The peer accepted one leased fast-forward and refused reuse of the old expected tip. Brit requires one existing branch under `refs/heads/` and a full expected object ID. Still needed are a peer endpoint for the signed dev head, receiver-side authorization and rollback protection, and a real offline landing with settlement.
+- **F5**. The candidate declares the archive encoding and normalizes archive metadata. Three tar targets and one ZIP replayed identically with changed mtimes, permissions and time zone. The EPR store's `payloadFormats` reader capability applies to EPR itself. The archive encoding makes no claim about reading an EPR store.
+- **C review follow-up**. Shem identified that a replacement ref disables the commit graph, masking a regression in the graph check. The new fixture removes an object covered by the graph and uses no replacement ref. It exercises branches and notes. Temporarily enabling the graph broke the test. With the guard restored, 20 lease and 24 hook tests passed. The force and missing-object cases check the refusal reason. Ark still owns the conversion and admission decision.
+- **F5 baseline**. For Linux x86-64 at 4ebfdbee5 the published 0.4.0 closure ingested as `bafyreicrg3zolfdqb2tqbzflb6aaoh3gto22ydlrsb5dfnblhqswj2vo7y`. A clean ThinkPad rebuild ingested as `bafyreiavgsdqx3o7qjjkt2uwc2puo6dydeqxxuyp7qx5d4g26a2jlhsrlq`. Every executable differed. Compiler paths and GCC versions differed too. This comparison cannot isolate the cause.
+- **F5 candidate**. At [0a5cdde9f](https://github.com/ethosengine/brit/commit/0a5cdde9f), run `bash scripts/ci/build-brit-linux.sh` in a clean checkout with a fresh pool target. Both Linux publishing paths now use this script. Two ThinkPad checkouts with separate targets, Rust 1.100.0 and GCC 13.4.0 produced identical SHA-256s below. Both isolated EPR stores reported `bafyreih4chf6man52zova6hvvf6ffmhwfwaf7klxret7w2slppdmru43cq`. Use the worktree submodule's actual Git directory for `BRIT_GIT_DIR` when ingesting. The default shared directory lacked the candidate. Brit status also failed on the disabled LFS fixture filter after restoring the pin. A Git index refresh cleared it.
+
+```text
+75861d34c1f6c0b537c7d5569b83fb03dc8a76d0c3a4f117c1dcf226a786bfff  brit
+4fce203e3743deb32419f6e6d2617fcd42402694330f0a41362d2678018ba9e6  brit-build-ref
+651823b18e140af3e3ddaac45586164a4a672908178c42930a3b7f7f5f80ffae  brit-rebase-retained
+8ac327c9855d65421746afbe426e60b6790d80ab8e7eec70dbd17012856e9207  brit-verify
+```
+
+Fable on Shem confirmed all three C review fixes by inspection. Joint review still needs the Ark guard and the gate reader. Track pack generation with in-range replacement refs and the possible legacy BuildNote commit binding separately. Shem rebuilt 0.4.0 with GCC 14.4.1 and reported SHA-256 `5088554e2984aa20218243d7d877e19e5d3e60dce3636be077ae00f63017a398` for brit. The candidate calls GCC 13 explicitly. A second producer with matching inputs remains necessary.
+
+Shem rebuilt the candidate with GCC 14.4.1 on Red Hat and the same Rust compiler. All four hashes differed. Its brit was 39,657,152 bytes versus 39,615,440 on ThinkPad. Repeat with the same compiler, linker, system libraries and build image on each device before counting independent reproduction. Keep F5 open.
+
+### Gix alignment after the pin
+
+[Rakia 0.1.3](https://github.com/ethosengine/rakia/actions/runs/50351275762) and [Brit 0.4.1](https://github.com/ethosengine/brit/actions/runs/50368815657) passed CI on main. Brit 806b77d8fde8 locks rakia-brit 0.1.3 and a single Gix 0.91.1. The 0.81 dependency is gone. The Nexus index contained all 74 expected versions and all 14 new archives matched their checksums. Leave the 0.4.0 deployment pin in place. Before a Rakia pin change, reconcile the executor schema test with the SDK move from sha256 to CID, reproduced on the original f2c0d3c0 pin too.
+
+[Linux build artifacts](https://github.com/ethosengine/brit/releases/tag/brit-build-806b77d8fde8) are available as a five-asset prerelease for this source commit. The public version tag remains brit-v0.4.0.

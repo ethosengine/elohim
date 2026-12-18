@@ -95,3 +95,5 @@ DELTA 2026-12-16 UTC (status unchanged) — BR1-gate passed both dispatch checks
 DELTA 2026-12-17 UTC (status unchanged) — BR1-land stopped before transmission on the first base change. All seven gates passed at c1c6a2c78 before dev advanced again. [Resume BR1-land above e746eb04d](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#resume-at-br1-land) and check the dedicated rollout before BR2-live.
 
 DELTA 2026-12-18 UTC (status unchanged) — [Brit 0.4.0](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#brit-040) published at 4ebfdbee52c4 with 74 Nexus versions, a clean install and three verified archives. Local pin f52e76b39 passed just gate brit. Resume BR1-land for Edge evidence before BR2-live. The Linux smoke run reported a recorder refusal.
+
+DELTA 2026-12-18 UTC (status unchanged) — [BR1-land](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#br1-land-blocked-on-landing-page-rendering) held at 1acb65cde. Edge 2006 deployed unstable and validation 2007 failed SSR on both hosts. Resume with the Doorway render warning before BR2-live.

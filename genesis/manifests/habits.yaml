@@ -1706,10 +1706,10 @@ habits:
       - "a2o @concern:runtime-upgrade-propagation (genesis/a2o/features/delivery/runtime-upgrade-propagation.feature — Stations 1-9 RUNNABLE on holochain 0.7 (it8/it9 2026-09-04, 9/9 twice; r12 2026-09-02 8/8 on 0.6): steps/delivery/runtime-upgrade-propagation.steps.ts composes the three drivers against the household mesh; the two constitutional scenarios stay scenario-level @wip / pending)"
       - "manual chain (mesh): genesis/a2o/scripts/epr-release-package.ts (T1) → release-ceremony.ts channel create / publish / promote / revert <manifest> (T2) → GET /admin/adoption on every peer (T3/T4) → release-attestation-probe.ts EXIT=0 (T5)"
     evidence: >
-      DELTA 2026-12-12 (native tooling F5). The witness codec reads the schema actions `work` and `deliver-service`, and the generated TypeScript binding exposes both. The flow store persisted and reopened the two actions with distinct CIDs and the same three wall-seconds in the regression fixture. Review tallies stay at zero for both actions. The fixture failed on the prior six-verb reader and passed with the extended vocabulary.
-    evidence-fingerprint: sha256:a7673fd8041a7b6f
-    evidence-bytes: 35254
-    evidence-entries: 26
+      DELTA 2026-12-18 (F5, status unchanged). Brit 0.4.0 differed from a local rebuild in all four Linux executables. At 0a5cdde9f two clean ThinkPad builds matched on four SHA-256s and the EPR closure CID. Independent reproduction remains open. See [Brit handoff](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#nextgen-cicd-handoff).
+    evidence-fingerprint: sha256:1b77876af1f874be
+    evidence-bytes: 35629
+    evidence-entries: 27
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-09-01-runtime-artifacts-elected-content-design.md (§5 verify floors, §10 receipt chain)"
       - "arc: genesis/data/timeline/backlog/upgrade-propagation-p2p-design-arc.md (cycle-time table)"
@@ -1765,10 +1765,10 @@ habits:
       - "cargo test -p elohim-epr-cli --test feedback (owning eprfs gate/pool environment)"
       - "cargo test -p elohim-epr-cli --test feedback_store_lives (owning eprfs gate/pool environment)"
     evidence: >
-      DELTA 2026-12-18 UTC (status unchanged) — [Brit 0.4.0](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#brit-040) published at 4ebfdbee52c4 with 74 Nexus versions, a clean install and three verified archives. Local pin f52e76b39 passed just gate brit. Resume BR1-land for Edge evidence before BR2-live. The Linux smoke run reported a recorder refusal.
-    evidence-fingerprint: sha256:24bcca1d9ed3f456
-    evidence-bytes: 34775
-    evidence-entries: 36
+      DELTA 2026-12-18 UTC (status unchanged) — [BR1-land](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#br1-land-blocked-on-landing-page-rendering) held at 1acb65cde. Edge 2006 deployed unstable and validation 2007 failed SSR on both hosts. Resume with the Doorway render warning before BR2-live.
+    evidence-fingerprint: sha256:2212f5a9c3204747
+    evidence-bytes: 35115
+    evidence-entries: 37
     guard: >
       An aggregate count is not a set of individually witnessed occurrences. A proposal,
       validation attestation, available release and experienced recovery are distinct acts.
@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-18 (C, status unchanged, RED preserved, station stays open). The adversarial review of 2026-12-17 read Station C as not safe to close on three failures. One is fixed here: a sibling derivation row from a format this reader does not know ended the search for a green; `gate-evidence.mjs` `heldDerivation()` now reads such a row as absent and keeps looking, and a red result on it still vetoes, by the steward's ruling of 2026-12-18. `gate-evidence.test.mjs` 183 of 183, exit 0, with a test that failed before the change. Still open: the nested-unknown-field refusal and the converted-note guard tests in Rust (branch `swarm2-c-rust-1218`, commit 8f5350bccb on f17745609c: focused tests exit 0, 13 in eprfs-core, 24 in ark, 17 in epr-cli, no gate run; they need an `eprfs-core` version bump and wait for a storage closure), and the brit lease fix offered to Ethosengine. C needs a fresh adversarial review after all three.
-    evidence-fingerprint: sha256:94eaca99532ef113
-    evidence-bytes: 133791
-    evidence-entries: 174
+      DELTA 2026-12-18 (C and F3, status unchanged). Brit da5165e32 and 79c577a5f keep lease ancestry checks independent of replacements and cached graph entries. A bare peer accepted one update and refused a stale retry with the forge unreachable. Signed offline settlement and joint Ark review remain open. See [Brit handoff](../../docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#nextgen-cicd-handoff).
+    evidence-fingerprint: sha256:d05c81a38c52173b
+    evidence-bytes: 134217
+    evidence-entries: 175
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
