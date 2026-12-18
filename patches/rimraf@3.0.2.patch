@@ -1,0 +1,37 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+deleted file mode 100644
+index f116f1414d76ddfe643ec9a55806ae4ac35c8f38..0000000000000000000000000000000000000000
+diff --git a/rimraf.js b/rimraf.js
+index 34da4171d755982aa94a42e316d24fbc3b8ff1dd..ebf59a83ff8aefdfbfb1d902fed5222aae0c4f10 100644
+--- a/rimraf.js
++++ b/rimraf.js
+@@ -1,12 +1,9 @@
+ const assert = require("assert")
+ const path = require("path")
+ const fs = require("fs")
++// Patched (Dependabot #1156): the glob 7 dependency is dropped. Every path is
++// removed literally, never expanded as a glob pattern.
+ let glob = undefined
+-try {
+-  glob = require("glob")
+-} catch (_err) {
+-  // treat glob as optional.
+-}
+ 
+ const defaultGlobOpts = {
+   nosort: true,
+@@ -35,13 +32,7 @@ const defaults = options => {
+ 
+   options.maxBusyTries = options.maxBusyTries || 3
+   options.emfileWait = options.emfileWait || 1000
+-  if (options.glob === false) {
+-    options.disableGlob = true
+-  }
+-  if (options.disableGlob !== true && glob === undefined) {
+-    throw Error('glob dependency not found, set `options.disableGlob = true` if intentional')
+-  }
+-  options.disableGlob = options.disableGlob || false
++  options.disableGlob = true
+   options.glob = options.glob || defaultGlobOpts
+ }
+ 
