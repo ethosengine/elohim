@@ -455,3 +455,18 @@ the inventory would show); the CI side; `gate-runner.test.mjs` was not run.
    the gate total beside it?** Recommended: yes. Cost if wrong: the station closes on refusals that
    prove nothing about admission, or stays open longer than needed if the steward prefers a gate
    count (for example, thirty admitted gate readings) over a landing count.
+
+## Steward rulings, 2026-12-18
+
+Matthew ruled on this design's nine questions on 2026-12-18, in session d07191f5 on Shem. He was shown each
+question with the author's recommendation and the session's own, and answered "Agreed.. carry on". The
+session's recommendation, which is what he agreed to:
+
+- Questions 1 to 6, 8 and 9: ruled yes, as this design recommends. Question 3 narrowly amends D5: under a
+  change to the crossing code, only signed rows read by a provenance-clean reader are admitted.
+- Question 7 (a new native verb, or a leg of `epr flow carry admit-verdict`): held, not ruled. It is decided
+  when the rule is built. The session leans to a leg of the existing admission check, so that one place
+  answers whether a green may stand in.
+- The build is deferred. By this design's own estimate the rule recovers almost nothing until the long gates
+  write signed verdict rows, which one gate does today. The shadow stays as it is and decides nothing. Station
+  Fence-scope stays open, waiting on signed rows for the long gates.
