@@ -179,6 +179,17 @@ const BUILTIN_SURFACE: &[BuiltinSurface] = &[
         cjs_primary: None,
     },
     BuiltinSurface {
+        // CJS-only. The bundled `ws` client does `require("querystring")` when its
+        // module initialises: an eval-time require this table must answer, or
+        // every render of `/` throws "unshimmed builtin" (the 2026-12-17 alpha
+        // SSR outage, bundle c3ef1bae). Bundled undici destructures `{ stringify }`
+        // from it. Neither calls a member during a single-shot render, so the
+        // members are loud stubs until a render path proves it needs one.
+        name: "querystring",
+        named: &["stringify", "parse", "escape", "unescape"],
+        cjs_primary: None,
+    },
+    BuiltinSurface {
         // The Node stream base classes the bundle EXTENDS at module-eval time
         // (`class Receiver extends require("stream").Writable`, etc. in `ws`,
         // multiformats, libp2p). Like `events.EventEmitter`, a loud-stub function
