@@ -692,7 +692,8 @@ decisionPoints:
       IntentAction or IncidentClose, which carry no unknown fallback. ChildState and Event are not serialized.
   - id: C7
     status: answered
-    justification: A child that required a tier and lost it is stopped and witnessed with the lowered enforcement
+    justification: >-
+      A child that required a tier and lost it is stopped and witnessed with the lowered enforcement
       and the withdrawal on its enforcement (Enforcement.withdrawn, the tier required, the tier held and why),
       never quietly kept and never restarted. refused_below stays the start-time refusal and is never set by a
       withdrawal; the Stop intent keeps its reason text, but nothing reads the fact from it. A passport that
@@ -747,7 +748,8 @@ decisionPoints:
     justification: Reads and writes only the child's own leaf on this device.
   - id: C4
     status: answered
-    justification: A put-back that fails or reads back wrong lowers that resource and says so; it is never
+    justification: >-
+      A put-back that fails or reads back wrong lowers that resource and says so; it is never
       reported as held. A look whose leaf read failed other than "not found" is unknown: it lowers nothing and
       withdraws nothing, is printed the first time for the child and counted at settle. The death-before-shutdown
       order of the supervision loop is unchanged; the look runs only after the death check returned nothing.
@@ -815,7 +817,8 @@ decisionPoints:
   sourceLocation:
     file: supervisor/src/enforce.rs
     modulePath: elohim_ark_supervisor::enforce
-  summary: At establish, under the berth's lock, reads the berth's private leaf ledger and, for each listed leaf
+  summary: >-
+    At establish, under the berth's lock, reads the berth's private leaf ledger and, for each listed leaf
     in a cgroup other than ark's own (the scope a dead ark of this berth ran in, told by device and inode, never
     by string), kills and removes it only when every proof holds together. the lock; the enclosure directory's
     path still naming the directory the lock was taken in, held open for the lock's life (otherwise nothing is
@@ -1079,7 +1082,8 @@ decisionPoints:
   concernIds:
   - id: C4
     status: answered
-    justification: A death that races the request is judged as a death; a request for a reaped pid is dropped.
+    justification: >-
+      A death that races the request is judged as a death; a request for a reaped pid is dropped.
       A passport that cannot be written when the shed is taken never loses it (Worker::update_passport_or_say):
       the child is still shed and witnessed with its record, and the error is printed.
   contractTests:
@@ -1103,7 +1107,8 @@ decisionPoints:
   sourceLocation:
     file: supervisor/src/supervisor.rs
     modulePath: elohim_ark_supervisor::supervisor
-  summary: The one place that reads memory pressure and plans sheds, a single ark-pressure thread started only
+  summary: >-
+    The one place that reads memory pressure and plans sheds, a single ark-pressure thread started only
     when the envelope declares a shed order. Per 2 s tick, one reading and one plan over every running child;
     it rechecks the running pid and stop state under the posting lock, posts at most one shed and clears both readings. The child's own thread takes the request after its death check and
     signals only a pid it spawned and has not reaped. A shed leaves the run's exit code as it would have been.

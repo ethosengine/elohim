@@ -55,6 +55,25 @@ def writes_for(writes_by_key: dict, key: str):
     return writes_by_key.get(key, [])
 
 
+_adapter = """
+    fn apply_env(&mut self) {
+        self.apply_settings(|key| std::env::var(key).ok());
+    }
+
+    fn apply_settings(&mut self, read: impl Fn(&str) -> Option<String>) {
+        if let Some(v) = read("ELOHIM_RELAY") {
+            self.relay = Some(v);
+        }
+    }
+
+    fn unrelated() { read("OTHER"); }
+"""
+check("Rust environment adapter scopes reads to the injected helper",
+      cp._rust_reads(_adapter) == [("ELOHIM_RELAY", 7, False)])
+check("A non-environment settings provider contributes no reads",
+      not cp._rust_reads(_adapter.replace("std::env::var", "lookup")))
+
+
 # ───────────────────────────── Rust reads ─────────────────────────────
 
 with tempfile.TemporaryDirectory() as td:

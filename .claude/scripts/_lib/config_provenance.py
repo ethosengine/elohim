@@ -208,8 +208,21 @@ def _rust_has_default(text: str, end: int) -> bool:
     return bool(_RUST_DEFAULT_CHAIN_RE.match(text[end:end + 80]))
 
 
+# Match a rustfmt-formatted settings helper immediately after its environment adapter.
+# Bound the search to that helper so unrelated read() calls do not become env reads.
+_RUST_ENV_HELPER_RE = re.compile(
+    r'(?m)^[ \t]*self\.(\w+)\(\|(\w+)\| (?:std::)?env::var\(\2\)\.ok\(\)\);\s*'
+    r'\}\s*^([ \t]*)fn \1\(&mut self, (\w+): impl Fn\(&str\) -> Option<String>\) \{'
+    r'([\s\S]*?)^\3\}'
+)
+
+
 def _rust_reads(text: str) -> list:
     out = []
+    for helper in _RUST_ENV_HELPER_RE.finditer(text):
+        literal = re.compile(r'(?<![\w.])' + helper[4] + r'\("([A-Za-z_][A-Za-z0-9_]*)"\)')
+        for m in literal.finditer(text, helper.start(5), helper.end(5)):
+            out.append((m[1], _line_of(text, m.start()), _rust_has_default(text, m.end())))
     for m in _RUST_VAR_RE.finditer(text):
         key = m.group(2)
         out.append((key, _line_of(text, m.start()), _rust_has_default(text, m.end())))
