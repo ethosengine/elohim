@@ -60,6 +60,19 @@ export function render(_url) {
     "require-net-shape:" +
       (typeof netCjs === "object" && typeof netCjs.createServer === "function"),
   );
+  // The bundled ws client requires querystring at module init (2026-12-17 alpha
+  // SSR outage): the require must resolve, and its members stay loud stubs.
+  const qsCjs = require("querystring");
+  let qsLoud = false;
+  try {
+    qsCjs.stringify({ a: 1 });
+  } catch (e) {
+    qsLoud = String(e && e.message).includes("querystring");
+  }
+  parts.push(
+    "require-querystring:" +
+      (typeof qsCjs === "object" && typeof qsCjs.stringify === "function" && qsLoud),
+  );
 
   // require("crypto") is served from the crypto shim's global registration and is
   // LITERALLY the same object as the ESM `import crypto from "node:crypto"` -- the

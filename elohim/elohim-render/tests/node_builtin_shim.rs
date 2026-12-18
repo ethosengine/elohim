@@ -171,6 +171,9 @@ async fn node_module_createrequire_links_and_resolves_cjs_builtins() {
     assert!(out.contains("require-loud:true"), "{out}");
     assert!(out.contains("require-events-ctor:true"), "{out}");
     assert!(out.contains("require-net-shape:true"), "{out}");
+    // The bundled ws client requires querystring at module init; an unshimmed
+    // id threw there and walled every render of `/` (2026-12-17 alpha outage).
+    assert!(out.contains("require-querystring:true"), "{out}");
 }
 
 /// Local-only harness: render the REAL deployed Angular server bundle end-to-end
