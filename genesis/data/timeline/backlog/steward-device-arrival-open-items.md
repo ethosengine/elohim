@@ -4645,3 +4645,7 @@ The storage gate's default-feature test binary passed all 304 `services::release
 including signed Update fixtures for conflicting and matching agent keys, legacy labels,
 revocation, signature tampering, missing evidence and action, channel or byte mismatches.
 The rust-style, genesis-a2o and gherkin-prepush-lint recipes exited zero.
+
+Clean `just gate elohim-storage` at `340613f18` exited zero and recorded evidence
+`bafyreigpjpyxbua…` (5,936 passed, 58 ignored, no failures). The earlier run's
+submodule preflight refusal cleared after worktree preparation. Habit projection verified.
