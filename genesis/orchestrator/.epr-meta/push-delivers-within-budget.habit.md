@@ -161,3 +161,5 @@ DELTA 2026-12-17 (red retained). A bounded metadata wait observed #2700 UNSTABLE
 DELTA 2026-12-17 (K3, red retained). Mock capture measured 7m12s. Eleven receipt checks passed, with further checks for stale pods, interrupted captures and a role without recovery. Jenkins collects changed peers after sequencing. The first authorized live roll remains outstanding.
 
 DELTA 2026-12-18 (red retained). Orchestrator #2701 lost its HTTP/2 stream at 15% of checkout and launched no jobs. The local Groovy fixture passed first success, one HTTP/1.1 retry with the original SCM and baseline variables, and repeated failure. Live recovery is unverified.
+
+DELTA 2026-12-18 (CI toolchain, status unchanged). EPRFS #347 passed 4039 of 4040 tests. The headless mesh lease fixture failed parsing the root justfile on just 1.28.0. The same fixture passed with the checksum-verified 1.58.0 binary and all ten toolchain and parity tests passed locally. Jenkins verification pending.

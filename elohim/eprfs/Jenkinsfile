@@ -146,6 +146,19 @@ spec:
                 set -euo pipefail
                 export RUSTFLAGS=""
                 export RUSTC_WRAPPER=""
+                # Session fixtures parse the root justfile. The borrowed shell has
+                # just 1.28, which rejects [positional-arguments] (dev #347).
+                just_version=1.58.0
+                just_sha=4a5cc2f53e6f0f8c59092a6cc38291eb729d46a7dd95d3ae582008881b84931d
+                just_dir=$(mktemp -d)
+                cleanup_just() { rm -rf -- "$just_dir"; }
+                trap cleanup_just EXIT
+                curl -fsSL --retry 3 --max-time 60 "https://github.com/casey/just/releases/download/$just_version/just-$just_version-x86_64-unknown-linux-musl.tar.gz" -o "$just_dir/just.tar.gz"
+                echo "$just_sha  $just_dir/just.tar.gz" | sha256sum -c -
+                tar -xzf "$just_dir/just.tar.gz" -C "$just_dir" just
+                export PATH="$just_dir:$PATH"
+                just --version | grep -Fx "just $just_version"
+                just --justfile "$WORKSPACE/justfile" --list >/dev/null
                 # The live-checkout tests (flow_gap_fallback, flow_cites) ask git about the
                 # workspace; checkout ran as a different UID, so without this git answers
                 # "dubious ownership" (exit 128) and the test reads it as an error.

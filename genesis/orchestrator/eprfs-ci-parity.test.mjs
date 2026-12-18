@@ -7,6 +7,7 @@
 // ("no dep-info at …/target/debug/epr.d") and held the orchestrator's baseline, while every
 // device gate stayed green. Found 2026-11-19 from the Jenkins log, two days later.
 // This file fails in seconds when the two recipes part again.
+import { PINNED_JUST } from './gate-recipe-key.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -118,4 +119,17 @@ test('the tests stage script stays one single-quoted bash string: no apostrophe 
   const close = body.indexOf("\n              '");
   assert.ok(close >= 0, 'the bash -c string closes on its own line');
   assert.equal(body.slice(0, close).indexOf("'"), -1, 'an apostrophe would end the bash -c string early');
+});
+
+test('session fixtures parse the root justfile with the admitted just before nextest', () => {
+  const stage = testsStage();
+  assert.equal('just ' + stage.match(/just_version=([0-9.]+)/)?.[1], PINNED_JUST);
+  const steps = ['sha256sum -c -', 'tar -xzf', 'export PATH="$just_dir:$PATH"',
+    'just --version | grep -Fx "just $just_version"', 'just --justfile "$WORKSPACE/justfile" --list', 'cargo nextest run'];
+  let previous = -1;
+  for (const step of steps) {
+    const index = stage.indexOf(step);
+    assert.ok(index > previous, `missing or out of order: ${step}`);
+    previous = index;
+  }
 });
