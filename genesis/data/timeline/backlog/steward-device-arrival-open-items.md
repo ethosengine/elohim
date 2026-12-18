@@ -4600,7 +4600,7 @@ After shem backfilled 355 station records, the Thinkpad reported 372 refusals an
 
 Evidence from session 29e6dc65 in the device-local lane-claim-trace-29e6dc65.md, checked against eprfs-peer/src/head_table.rs and lease_view.rs. Reproduce with more than 64 unrelated refusals, then add a hidden lease refusal. The first case should permit confirmation given complete lease evidence, the second must refuse. See the December 14 peer presence draft for mixed versions and unclassified events.
 
-## Row 265 — release promotion excludes the builder by a field nothing binds to the build's signer (OPEN; owner: unassigned, build-earns-reach-by-attestation, 2026-12-18)
+## Row 265 — release promotion excludes the builder by a field nothing binds to the build's signer (OPEN; owner: Ethosengine session 01a28766, claimed 2026-12-18, Shem integrates; build-earns-reach-by-attestation, 2026-12-18)
 
 Read, not run. `ChannelAdoptionDiscipline::for_release` excludes the builder's own attestation by the string in
 the manifest's `provenance.builderAgent` (`elohim/elohim-storage/src/services/release_attestation.rs:427-432`,
@@ -4609,6 +4609,10 @@ is not empty (`release_adoption/verify.rs:433`). A builder can therefore name an
 own attestation counted toward the threshold. Found by the Claude-family review of the standing read
 (`genesis/docs/superpowers/specs/2026-12-18-standing-read-claude-ruling-review.md`, S9), and ruled by the
 steward the same day: the builder is read from the signed build record, not from this field.
+
+Not named: which signed record supplies the builder. The review offers the derivation note's signer or the
+manifest's authenticated author and chooses neither; the `signers` of `release_adoption/mod.rs:406` are the
+roster quorum of an evidence body, not the builder. Naming the record is this row's first act.
 
 Not examined: whether a caller outside release adoption binds the field to a signature, and whether promotion
 by the attestation threshold runs anywhere live. Closes when the exclusion reads the signer of the build record
