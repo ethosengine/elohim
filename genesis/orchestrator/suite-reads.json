@@ -135,6 +135,7 @@
       {"file": "gate-oracle.test.mjs", "reads": []},
       {"file": "gate-impact.test.mjs", "reads": []},
       {"file": "gate-input-fingerprint.test.mjs", "tree": "reads every manifest's gate projects and the pool policy in this checkout, asks brit for a fingerprint over each inputs-only gate's declared inputs at HEAD, and writes then removes a scratch manifest under genesis/local-dev"},
+      {"file": "gate-key-moves-input.test.mjs", "tree": "computes every gate_reuse gate's real reuse key (gate-evidence.mjs) at this checkout's HEAD and at dangling commits it writes into this checkout's object store with git plumbing (one changed file each), reading every manifest, the pool policy, brit, rustc and epr; the native-closure gates are keyed in a shared clone it makes and removes under genesis/local-dev"},
       {"file": "gate-inputs.test.mjs", "reads": ["**/build-manifest.json", ".ci-ignore", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
       {"file": "gate-machinery-coverage.test.mjs", "tree": "reads every manifest-selected gate recipe and its inputs at the repository commit, including Git object stores and just"},
       {"file": "gate-bootstrap-inventory.test.mjs", "tree": "copies the production gate bootstrap and its committed inputs into temporary Git histories to check its lookup inventory"},
