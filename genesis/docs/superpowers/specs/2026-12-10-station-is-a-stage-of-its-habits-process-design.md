@@ -1268,3 +1268,9 @@ So the choice is cheap to revisit and nothing in §4 to §8 hangs on it.
   the last, and the third and fourth asked for sentences and not sections. The revision after
   the fourth read has not itself been read blind; the implementer's first act on a landing is to
   read the section it builds and report anything that still has to be guessed.
+
+## Stations this design is carried by
+
+The model is built (section 9's sites; stations files exist under each habit's `.epr-meta`). The one stage still owed by section 8's tick guard is its move from warn to refuse, declared below; the catch-up's open edges are rows of `genesis/data/timeline/backlog/plan-ledger-drift-catchup-followups.md`.
+
+- [ ] **Tick-guard-refuse — the station tick guard refuses a ticked reference line that no fulfilment backs, once crossed station records have their live proof between the steward's devices** (serves acts-attributed-to-participants)

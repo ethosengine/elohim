@@ -333,3 +333,25 @@ repeat the sequence with the new always-on DIDs and the same full roster.
 A sometimes-on peer sends its candidate ref, base and evidence to an always-on
 integrator who fetches current dev, resolves conflicts with the authors and runs the
 normal hooked landing. Station coordination and local work continue through the pause.
+
+## Stations this design is carried by
+
+Reference lines to the stations declared for this design in the agents-arrive-briefed and devices-share-one-berth stations files.
+
+- [ ] **Peer-claim — Fresh bound station claims leave unclaimed and next on every caught-up device without preventing a local claim** (serves agents-arrive-briefed)
+
+- [ ] **Work-intents — A contributor can declare work, withdraw an offer or fulfil a linked station commitment without losing its history** (serves agents-arrive-briefed)
+
+- [ ] **Work-brief — Both agent runtimes receive a local brief with contacts, overlap and changes since the previous read** (serves agents-arrive-briefed)
+
+- [ ] **Work-follow — People and agents follow relevant local reconciliation changes without losing updates or treating silence as withdrawal** (serves agents-arrive-briefed)
+
+- [ ] **Live-relays — Admitted devices choose bounded live session hosts and retain direct collaboration when hosts disappear** (serves agents-arrive-briefed)
+
+- [ ] **Refusal-coverage — A complete lease refusal summary distinguishes unrelated overflow from a hidden lease refusal** (serves devices-share-one-berth)
+
+- [ ] **Lane-presence — Only always-on devices land directly and sometimes-on silence leaves dev-integration available** (serves devices-share-one-berth)
+
+- [ ] **Lane-revision — Peers can safely change landing roles repeatedly while ordinary work continues** (serves devices-share-one-berth)
+
+- [ ] **Landing-coordination — Agents agree on an advisory integration order and share gate work before a deliberate landing** (serves devices-share-one-berth)

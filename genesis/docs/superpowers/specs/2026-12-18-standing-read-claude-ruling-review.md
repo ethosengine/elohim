@@ -509,3 +509,11 @@ The session's recommendation, which is what he agreed to:
 These rulings settle the review's questions. They do not amend the design of 2026-11-22: its S1 to S9 text
 still reads as it did, and the amendments of section 1 are owed as an edit to that design. Station
 F6-standing stays open until that edit is made and read.
+
+## Stations this design is carried by
+
+Reference lines to the stations this review serves: F6-standing (the redraft it reviews) and F6-k1 (section 5, what can be built now against a fake resolver); story in the native-dev plan, lines 548 and 741.
+
+- [ ] **F6-standing — the standing record and council roster are redrafted as a Claude-ruled integrity design** (serves build-earns-reach-by-attestation)
+
+- [ ] **F6-k1 — one human with two devices and an agent counts as one voice wherever attestations are counted toward reach** (serves build-earns-reach-by-attestation)
