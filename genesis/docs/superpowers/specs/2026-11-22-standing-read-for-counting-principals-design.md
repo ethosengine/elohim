@@ -54,7 +54,10 @@ Those stay with the general redraft, and §7 lists what this design leaves to it
 
 Terms used below: a **signer** is a key that signed a record. A **principal** is a person or a
 collective. A **space** is the collective whose policy governs a rung of reach. **k** is the
-number of distinct principals counted toward that rung.
+number of distinct principals counted toward that rung. A **rung** is one level of a result's
+reach ladder, and **reach** is how widely a result is adopted (D4 and D5 of the parent design).
+The **act** is the graduation act: the record that cites standing proofs and proposes a higher
+rung for one result.
 
 ## 2. Rulings
 
@@ -93,8 +96,8 @@ nothing would raise k.
 Link a is the first refusal station F6-probe found. Of the two ways to close it, this design
 rules the binding row and not a change of signing key: brit keeps one key per clone, and a clone's
 key counts only while a row signed by both that key and the device key names it. A clone with no
-row signs records that are valid and count zero. A signer named by more than one binding row that
-is not effectively contested resolves `contested` and counts zero; the roster has no revocation
+row signs records that are valid and count zero. A signer that is named by two or more binding rows,
+none of which is effectively contested, resolves `contested` and counts zero; the roster has no revocation
 row kind, and a device is retired by an effective `Contest` (participants.rs:80-92), so "not
 effectively contested" is the test. Records are deduplicated before principals are: one record
 counts once, whoever's proofs point at it.
@@ -141,7 +144,8 @@ runner add its sponsor's voice without the sponsor acting.)
 
 A signer resolves to exactly one member of the space. A `Collective` member counts only through an
 act of its own steward under that collective's roster, never through any one of its members'
-devices. A `Person` counted directly excludes every collective they belong to from the same
+devices. (How a steward's act for the collective is told from that steward acting for themselves
+is not encoded; it is open, §8, still open after round two.) A `Person` counted directly excludes every collective they belong to from the same
 count, and a collective counted excludes its members. The exclusion needs the whole overlap, and
 the acting steward cannot be trusted to cite it: a `Membership` is one edge and records nothing
 about completeness (`imagodei_integrity/src/qahal.rs:37`), so citing a person's membership in the
@@ -173,7 +177,7 @@ and the graduation act checks the policy it cites.
 **S6 — A standing proof is a set of records a validator re-reads for authenticity, never an
 assertion.** For each counted principal the graduation act carries: the record's signer; links a
 and b inline; links c and d, any grant, the `Membership` and the space's `Collective`, each as a
-signed record. These sit in a bounded proof bundle, and its digest is in the act. The act's
+signed record (which record link c is stays held, S3 and review question 3). These sit in a bounded proof bundle, and its digest is in the act. The act's
 validator lives on the elohim DNA and cannot fetch records held on imagodei or mishpat
 (`must_get_*` takes an address alone and reads the validating cell's own DHT), so it checks each
 record's author signature and the shape of the chain, and nothing about validity on that record's
@@ -210,7 +214,10 @@ unwitnessed. The witness also certifies, for each counted principal, the complet
 keys, chain roots, rotations and re-enrolments the space holds for it. The validator applies the
 S5 collapse to that certified set, and an act without it is refused; otherwise a steward who left
 out a `KeyRotation` could make one human look like two. (Amended 2026-12-18, with review question
-4.) No space graduates anything until its witnessing body is named, and that does not block
+4.) The witness's duties are therefore three, and a witness protocol built from this ruling
+alone must carry all of them: currency and completeness of the cited records; the certified key
+set the S5 collapse is applied to; and the certified person-and-collective overlap closure that S4
+requires. No space graduates anything until its witnessing body is named, and that does not block
 station F6-k1 (ruled 2026-12-18, review question 11; naming the body stays with the general
 redraft, §7). This is the operator's ruling of 2026-10-04, "final by witness", applied to one act.
 A member who withdraws later does not undo a graduation. A member shown to have been wrongly
@@ -250,6 +257,11 @@ One pure function, with at least the two implementors the plan's §9 requires:
 
 `represents` lists the principals the signer acts for under grants the act cites (S9).
 
+`roster_head` is the native implementor's source for links a and b. The storage and DNA
+implementors take the same signer and space and read their links from their own source: the
+conductor's DHT, and the act's proof bundle (S6). What the implementors share is the result type
+and its reasons, not the third argument.
+
 `Uncounted` reasons are closed and per record: `unbound-signer`, `device-not-in-roster`,
 `contested`, `no-agent-binding`, `not-a-member`, `unauthenticated-membership`, `space-mismatch`,
 `withdrawn`, `agent-kind`, `grant-invalid`, `sponsored-runner`. Refusals of the whole act are kept
@@ -257,7 +269,10 @@ apart from them: an unresolved builder (S9) and a missing certified closure (S4,
 count and are not reasons on a record. `count(records, space, head, builder)` returns the set of
 distinct principals, the list of uncounted records with their reasons, and the records excluded as
 the builder's, or a refusal of the whole act. A caller receives all of them and may not drop the
-uncounted list. (Amended 2026-12-18: the earlier list carried `builder` as a per-record reason and
+uncounted list. `withdrawn` can be produced only where the `Membership`
+update is readable, which is the storage implementor's DHT read. An act's validator checks the
+create, which always reads as never withdrawn (S6), so for an act withdrawal is the witness's
+check (S7). (Amended 2026-12-18: the earlier list carried `builder` as a per-record reason and
 the earlier signature had no builder, against S9; `sponsored-runner` comes from S4. The interface
 F6-k1 codes to is the one in §5 of the review.)
 
@@ -387,4 +402,15 @@ which S4 requires and does not encode. The earlier list follows as round one lef
 
 Still open after round one: whether a witnessing body can itself read
 currency completely; how a collective's steward act is told apart from that steward acting for
-themselves; and one review is not the two rounds the earlier design received.
+themselves; and one review is not the two rounds the earlier design received (round two has since been run,
+above).
+
+Blind read, 2026-12-18. After the rulings were written into S1 to S9, one context-isolated reader
+read this document alone. It found no contradiction between rulings and none between an amended
+ruling and its unamended remainder. Its six correctness findings are answered in the text: the
+witness's overlap-closure duty is now named in S7; the open collective-steward question is marked
+in S4; the contract says what `roster_head` is for and what the implementors share; S6 marks link
+c as held; `withdrawn` says who can produce it; and the stale round-one clause is marked. Three
+legibility findings are answered too: the `contested` sentence, the witness's duties in one place,
+and the terms rung, reach and act. Two are left: §5's items carry no stated dependency order for
+item 4, and the reason list does not map each reason to its implementor.
