@@ -133,7 +133,7 @@ function flow(state: RunPlaneFixture, args: string[]): JsonObject {
 }
 
 function project(state: RunPlaneFixture): void {
-  ok(state, [
+  const args = [
     binary,
     'flow',
     'project',
@@ -142,7 +142,17 @@ function project(state: RunPlaneFixture): void {
     state.root,
     '--recipes',
     join(state.root, RECIPES),
-  ]);
+  ];
+  // The installed CLI may predate the published-head guard. Never retry a refusal.
+  const result = run(state, args);
+  if (result.status === 2 && result.stderr.includes('unknown project argument `--any-commit`')) {
+    ok(
+      state,
+      args.filter(arg => arg !== '--any-commit')
+    );
+    return;
+  }
+  assert.equal(result.status, 0, result.stdout + result.stderr);
 }
 
 function storeBytes(state: RunPlaneFixture): string {

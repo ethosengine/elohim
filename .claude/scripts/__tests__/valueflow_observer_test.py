@@ -61,22 +61,21 @@ recipes:
         self._git("init", "-q")
         self._git("add", ".")
         self._git("commit", "-q", "-m", "observer fixture")
-        projected = subprocess.run(
-            [
-                str(EPR),
-                "flow",
-                "project",
-                "--any-commit",
-                "--root",
-                str(self.root),
-                "--recipes",
-                str(self.root / ".claude/epr-meta/recipes.yaml"),
-            ],
-            cwd=self.root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        args = [
+            str(EPR),
+            "flow",
+            "project",
+            "--any-commit",
+            "--root",
+            str(self.root),
+            "--recipes",
+            str(self.root / ".claude/epr-meta/recipes.yaml"),
+        ]
+        projected = subprocess.run(args, cwd=self.root, capture_output=True, text=True)
+        # The installed CLI may predate the published-head guard. Never retry a refusal.
+        if projected.returncode == 2 and "unknown project argument `--any-commit`" in projected.stderr:
+            args.remove("--any-commit")
+            projected = subprocess.run(args, cwd=self.root, capture_output=True, text=True)
         self.assertEqual(projected.returncode, 0, projected.stdout + projected.stderr)
 
     def tearDown(self) -> None:
