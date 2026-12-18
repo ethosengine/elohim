@@ -38,6 +38,17 @@ mod limits_view;
 pub(crate) mod supervise;
 pub use arrival::{status, Check, State};
 
+/// The remote-tracking refs this device declares as published (the epr tool's
+/// `source.publishedRef`), read as `epr device status` reads them. Empty when the registry cannot
+/// be found, which a caller reports as an unknown published head.
+pub(crate) fn published_refs() -> Vec<String> {
+    arrival::published_refs(
+        elohim_device_runtime::bin_store::Registry::discover()
+            .ok()
+            .as_ref(),
+    )
+}
+
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};

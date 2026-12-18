@@ -277,7 +277,7 @@ fn next_step(checks: &[Check]) -> Check {
 /// `source.publishedRef` (the refs `epr bin land` accepts as landed), narrowed to the ones a
 /// fetch writes. A local branch is never publication; only what the shared branch carried at the
 /// last fetch is.
-fn published_refs(registry: Option<&Registry>) -> Vec<String> {
+pub(super) fn published_refs(registry: Option<&Registry>) -> Vec<String> {
     registry
         .and_then(|registry| registry.tool("epr").ok())
         .and_then(|tool| tool.source["publishedRef"].as_array().cloned())

@@ -109,7 +109,7 @@ impl Fixture {
             root,
             owner,
         };
-        fixture.ok(&["flow", "project", "--json"]);
+        fixture.ok(&["flow", "project", "--any-commit", "--json"]);
         fixture.ok(&[
             "actor",
             "claim",

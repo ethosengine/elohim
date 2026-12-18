@@ -90,7 +90,7 @@ impl Fixture {
         git(&root, &["add", "."]);
         git(&root, &["commit", "-qm", "fixture"]);
         let fixture = Self { temporary, root };
-        fixture.ok(&["flow", "project", "--json"]);
+        fixture.ok(&["flow", "project", "--any-commit", "--json"]);
         fixture.ok(&[
             "actor",
             "claim",
