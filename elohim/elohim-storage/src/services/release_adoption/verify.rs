@@ -433,7 +433,7 @@ pub fn verify_shape(body: &serde_json::Value) -> Result<ReleaseManifest, Adoptio
     if manifest.provenance.builder_agent.trim().is_empty() {
         return Err(refuse(
             RefusalReason::ManifestSchemaInvalid,
-            "provenance.builderAgent must not be empty — C1 excludes by it",
+            "provenance.builderAgent must not be empty",
         ));
     }
     if manifest.provenance.toolchain.trim().is_empty() {
@@ -1403,8 +1403,8 @@ pub fn verify_path(
 /// consent.
 ///
 /// C1 is not re-derived here. The builder exclusion is a construction
-/// obligation on `AdoptionDiscipline` (only `ChannelAdoptionDiscipline::for_release`
-/// mints one, and it takes the builder), so by the time evidence exists the
+/// obligation on `AdoptionDiscipline` (only `ChannelAdoptionDiscipline::for_signed_release`
+/// mints one, from the authenticated version), so by the time evidence exists the
 /// builder's own attestation has already been excluded by type.
 pub fn verify_threshold(
     manifest: &ReleaseManifest,

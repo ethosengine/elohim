@@ -414,29 +414,33 @@ pub struct PathRef {
     pub commitment_cid: String,
 }
 
+mod builder;
+
 impl ChannelAdoptionDiscipline {
     /// **C1.** Bind this channel discipline to ONE release by naming that
-    /// release's builder agent (the manifest's `provenance.builderAgent`).
+    /// release's authenticated version signer.
     ///
     /// This is the only way to construct an [`AdoptionDiscipline`], and the
     /// reader takes nothing else — so the builder exclusion cannot be forgotten
     /// at a call site. A builder's own attestation never suffices to earn its
     /// release; making that a type obligation rather than a remembered step is
     /// the whole point.
-    pub fn for_release(&self, builder_agent: impl Into<String>) -> AdoptionDiscipline {
+    fn for_release(&self, release_cid: &str, builder_agent: String) -> AdoptionDiscipline {
         AdoptionDiscipline {
             soak_secs: self.soak_secs,
             attestation_threshold: self.attestation_threshold,
             canary_order: self.canary_order.clone(),
-            excluded_agents: vec![builder_agent.into()],
+            release_cid: release_cid.to_owned(),
+            excluded_agents: vec![builder_agent],
         }
     }
 }
 
 /// A channel discipline bound to one release. Construct via
-/// [`ChannelAdoptionDiscipline::for_release`].
+/// `ChannelAdoptionDiscipline::for_signed_release`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdoptionDiscipline {
+    release_cid: String,
     pub soak_secs: u64,
     pub attestation_threshold: u32,
     pub canary_order: Vec<String>,
@@ -1261,9 +1265,9 @@ fn tally(
 /// a reason to retry the sweep, never to promote.
 pub async fn count_qualifying_attestations(
     ctx: &ReleaseAttestationCtx,
-    release_cid: &str,
     discipline: &AdoptionDiscipline,
 ) -> Result<QualifyingEvidence, TypedRefusal> {
+    let release_cid = discipline.release_cid.as_str();
     if release_cid.trim().is_empty() {
         return Err(TypedRefusal::ReleaseCidEmpty);
     }
@@ -1409,7 +1413,7 @@ mod tests {
             canary_order: vec![],
             path: None,
         }
-        .for_release(builder)
+        .for_release("release-abc", builder.to_owned())
     }
 
     /// An entry as it would decode from a genuine attestation by `issuer`.

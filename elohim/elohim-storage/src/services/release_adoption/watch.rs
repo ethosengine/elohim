@@ -87,7 +87,8 @@ pub const SWEEP_INTERVAL_SECS: u64 = 60;
 /// with a hundred entries cannot turn one tick into a hundred zome calls.
 pub const MAX_CHANNELS_PER_SWEEP: usize = 8;
 
-/// Attestation threshold reads started per sweep. Each one is `1 + N` zome
+/// Attestation threshold reads started per sweep. Each uses one local record read plus
+/// the existing `1 + N` attestation
 /// calls (T5 bounds `N` itself), so this is the second factor in the sweep's
 /// conductor budget and is deliberately tighter than the channel cap: the
 /// cheap arms refuse first, so only channels that got all the way to the
@@ -1206,34 +1207,50 @@ impl AdoptionController {
 
     /// Read the attestation threshold for a release through T5's rail.
     ///
-    /// C1 is a type obligation here, not a remembered step: the only way to
-    /// build the `AdoptionDiscipline` this reader takes is
-    /// `ChannelAdoptionDiscipline::for_release(builder_agent)`, so the
-    /// builder's own attestation is excluded before the call is made.
+    /// One background read per budgeted threshold check. An absent or invalid
+    /// signed version leaves the threshold unchecked, including a zero quorum.
     async fn read_threshold(
         &self,
-        release_cid: &str,
+        channel: &str,
+        head: &ContentHeadWire,
         manifest: &super::ReleaseManifest,
-    ) -> Option<release_attestation::QualifyingEvidence> {
-        let hc = self.hc.as_ref()?;
-        let discipline = manifest
-            .adoption_discipline
-            .for_release(manifest.provenance.builder_agent.clone());
-        let ctx = ReleaseAttestationCtx::new(hc.clone());
-        match release_attestation::count_qualifying_attestations(&ctx, release_cid, &discipline)
+    ) -> Result<Option<release_attestation::QualifyingEvidence>, RefusalReason> {
+        let Some(hc) = self.hc.as_ref() else {
+            return Ok(None);
+        };
+        let release_cid = head.head_action_hash.0.as_str();
+        let Ok(Some(served)) =
+            crate::services::conductor_writes::call_get_record_for_action_classed(
+                hc,
+                release_cid,
+                AdmissionClass::Background,
+            )
             .await
-        {
-            Ok(evidence) => Some(evidence),
-            Err(e) => {
-                tracing::debug!(
-                    release_cid = %release_cid,
-                    error = %e,
-                    "release-adoption: attestation count unavailable — threshold_unchecked, \
-                     which is NOT a pass"
-                );
-                None
-            }
+        else {
+            return Ok(None);
+        };
+        if served.action_hash != release_cid {
+            return Ok(None);
         }
+        let discipline =
+            manifest
+                .adoption_discipline
+                .for_signed_release(channel, head, &served.record)?;
+        let ctx = ReleaseAttestationCtx::new(hc.clone());
+        Ok(
+            match release_attestation::count_qualifying_attestations(&ctx, &discipline).await {
+                Ok(evidence) => Some(evidence),
+                Err(e) => {
+                    tracing::debug!(
+                        release_cid = %release_cid,
+                        error = %e,
+                        "release-adoption: attestation count unavailable — threshold_unchecked, \
+                         which is NOT a pass"
+                    );
+                    None
+                }
+            },
+        )
     }
 
     /// One sweep over the followed channels. Returns how many channels were
@@ -1578,7 +1595,7 @@ impl AdoptionController {
         //
         // The task atom's contract is "re-sweep on a current head is
         // already_current, ZERO conductor calls beyond the resolve". That is
-        // only true if the check happens before the threshold read (1 + N zome
+        // only true if the check happens before the threshold read (2 + N zome
         // calls), before artifact staging, and before the vehicle. Putting it
         // after verify would still be idempotent in EFFECT while costing a full
         // sweep's evidence-gathering every minute, forever, on a converged
@@ -1842,7 +1859,25 @@ impl AdoptionController {
 
         let attestations = if *threshold_reads > 0 {
             *threshold_reads -= 1;
-            self.read_threshold(&release_cid, &manifest).await
+            match self
+                .read_threshold(&channel.channel_id, &head, &manifest)
+                .await
+            {
+                Ok(evidence) => evidence,
+                Err(RefusalReason::ThresholdUnchecked) => None,
+                Err(reason) => {
+                    return CheckOutcome::Checked {
+                        head: Some(resolved),
+                        verdict: Verdict::Refused {
+                            refusal: AdoptionRefusal::new(
+                                reason,
+                                "builderAgent conflicts with the signed release version",
+                            ),
+                        },
+                        attestations: None,
+                    }
+                }
+            }
         } else {
             // Out of budget this sweep. `threshold_unchecked` is the honest
             // answer and is explicitly NOT a pass, so deferring the read can

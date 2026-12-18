@@ -465,7 +465,7 @@ pub struct BuiltFrom {
 #[serde(rename_all = "camelCase")]
 pub struct Provenance {
     /// A builder's own attestation never suffices to EARN its release (C1).
-    /// This field is what the threshold arm excludes by.
+    /// Diagnostic label only. The signed version supplies the exclusion.
     pub builder_agent: String,
     pub toolchain: String,
     /// The artifact's OWN self-reported build info. Never the pin tag — the
@@ -769,6 +769,8 @@ pub enum RefusalReason {
     /// The L2 version chain could not be read, so the lineage hint establishes
     /// nothing in either direction (C5).
     LineageUnverifiable,
+    /// An explicit builder key conflicts with the version author.
+    Builder,
     /// The attestation threshold could not be read. **Not a pass** — the
     /// spec's explicit instruction for the pre-T5 world, kept as a live arm
     /// because a conductor that cannot answer must not be read as consent.
@@ -896,6 +898,7 @@ impl ReasonLabel for RefusalReason {
         RefusalReason::AdditiveFloorBroken,
         RefusalReason::LineageParentMismatch,
         RefusalReason::LineageUnverifiable,
+        RefusalReason::Builder,
         RefusalReason::ThresholdUnchecked,
         RefusalReason::ThresholdUnmet,
         RefusalReason::ThresholdEvidenceDegraded,
@@ -937,6 +940,7 @@ impl ReasonLabel for RefusalReason {
             RefusalReason::AdditiveFloorBroken => "additive_floor_broken",
             RefusalReason::LineageParentMismatch => "lineage_parent_mismatch",
             RefusalReason::LineageUnverifiable => "lineage_unverifiable",
+            RefusalReason::Builder => "builder",
             RefusalReason::ThresholdUnchecked => "threshold_unchecked",
             RefusalReason::ThresholdUnmet => "threshold_unmet",
             RefusalReason::ThresholdEvidenceDegraded => "threshold_evidence_degraded",
@@ -988,6 +992,7 @@ impl RefusalReason {
             | RefusalReason::AdditiveFloorBroken
             | RefusalReason::LineageParentMismatch
             | RefusalReason::LineageUnverifiable
+            | RefusalReason::Builder
             | RefusalReason::ThresholdUnchecked
             | RefusalReason::ThresholdUnmet
             | RefusalReason::ThresholdEvidenceDegraded
@@ -1254,6 +1259,7 @@ mod tests {
             "additive_floor_broken",
             "lineage_parent_mismatch",
             "lineage_unverifiable",
+            "builder",
             "threshold_unchecked",
             "threshold_unmet",
             "threshold_evidence_degraded",

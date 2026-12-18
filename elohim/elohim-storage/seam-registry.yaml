@@ -3051,10 +3051,9 @@ decisionPoints:
       - id: C1
         status: answered
         justification: >
-          Never re-derived here. The threshold arm can only be reached with an AdoptionDiscipline,
-          and the sole constructor of that type (ChannelAdoptionDiscipline::for_release) takes the
-          release's builderAgent — so the builder's own attestation is excluded by construction
-          before this function is called, not by a remembered WHERE clause.
+          ChannelAdoptionDiscipline::for_signed_release verifies the release version
+          signature and binds its author and action hash to the threshold read.
+          The manifest builderAgent label has no vote in that decision.
       - id: C2
         status: n-a
         justification: >
