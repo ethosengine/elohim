@@ -193,7 +193,8 @@ recipes:
         for runtime in RUNTIMES:
             self.run([binary(),'bin','pin','--tool','epr','--cid',cid,'--json'], runtime)
         # Unpinned context projection is set up before the launcher lazily opens an envelope.
-        self.run([binary(),'flow','project','--root',self.root,'--json'])
+        # This isolated fixture has a local commit and no published integration ref.
+        self.run([binary(),'flow','project','--any-commit','--root',self.root,'--json'])
 
     def runtime_child(self, session):
         # Claude assigns its id after exec: the runtime's exec environment is empty,
