@@ -2,6 +2,25 @@
 # The orchestrator runs this before it dispatches any downstream pipeline.
 set -euo pipefail
 style_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Selection shadow (station CD-ci-stage-selection, first rung): around the stage's own run, one
+# line says whether the declared closure would have selected it and one whether the paid result
+# agrees. It decides nothing: the paid run below is this script unchanged, run as a child, and
+# its exit status is returned whatever the shadow prints or returns. rust-style-ci-shadow.sh.
+if [[ $# -eq 0 && "${RUST_STYLE_CI_PAID:-0}" != 1 ]]; then
+  style_shadow_script="$style_root/genesis/orchestrator/rust-style-ci-shadow.sh"
+  style_shadow=unmeasured
+  if [[ -r "$style_shadow_script" ]]; then
+    style_shadow="$(bash "$style_shadow_script" before "$style_root" "${BASH_SOURCE[0]}" || true)"
+  else
+    echo 'rust-style selection shadow: unmeasured (rust-style-ci-shadow.sh is missing)' >&2
+  fi
+  style_paid_rc=0
+  RUST_STYLE_CI_PAID=1 bash "${BASH_SOURCE[0]}" || style_paid_rc=$?
+  if [[ -r "$style_shadow_script" ]]; then
+    bash "$style_shadow_script" after "${style_shadow:-unmeasured}" "$style_paid_rc" || true
+  fi
+  exit "$style_paid_rc"
+fi
 source "$style_root/genesis/orchestrator/rust-style-build-env.sh"
 rust_style_build_environment "$style_root" || exit $?
 cd "$style_root"
@@ -38,7 +57,9 @@ fi
 # commits behind). Deepen to full history before calling the object missing; the
 # comparison below walks baseline..HEAD, so the baseline alone is not enough.
 if ! git rev-parse --verify --quiet "$style_base^{commit}" >/dev/null; then
-  if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]]; then
+  # RUST_STYLE_CI_NO_FETCH=1 is the selection shadow's base read: it calls a baseline outside
+  # the clone unmeasured and leaves the fetch to the paid run.
+  if [[ "${RUST_STYLE_CI_NO_FETCH:-0}" != 1 && "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]]; then
     echo "Rust style: baseline $style_base is outside the shallow clone; fetching full history." >&2
     # No credential is bound in this stage: the forge serves this repository publicly,
     # as the build-plan stage's own unshallow fetch relies on. Bounded, so a slow link
