@@ -370,3 +370,5 @@ DELTA 2026-12-17 (G2). Native host fixtures exposed only proven v2 and v3 bundle
 DELTA 2026-12-17 (F4-ask and K7-F1r, open). The signed fixture joined the miss, Produce, Use and settlement and measured 252.564 producer seconds. The 041deead demonstration has a Produce here and no qualifying settlement. The device channel excludes gate-use@1. Neither the historical demonstration nor a missing Use proves the new landing. All 38 sprint tests passed including one-shot evidence, partial reads and cancellation.
 
 DELTA 2026-12-17 (G2 compatibility). The full gate caught an extra consumerClass on two historical JSON fixtures. Both original peer_verdicts tests and the new mixed-class case passed after limiting consumerClass to rows with a recognized producer class.
+
+DELTA 2026-12-17 (F1, status unchanged, RED preserved). The 2026-12-11 staged recovery is the evidence F1 owed, and a Shem reviewer read it as met as STAGED. The box stays open until a session on Ethosengine, where the receipt is, records the fulfilment. The steward ruled on 2026-12-17 that closing finished work is an integrator decision.

@@ -9,7 +9,7 @@ serves: [sprint-lands-each-closure-once]
 refines:
   - genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md
 cites:
-  - "native-dev-tooling-over-peers-plan | Parent station F4-ask-unattended sets the end-to-end proof for these seven implementation steps. | sha256:f9d7a53f95ee998e | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
+  - "native-dev-tooling-over-peers-plan | Parent station F4-ask-unattended sets the end-to-end proof for these seven implementation steps. | sha256:de27b42b3bc23f8d | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
   - "carry-watch-and-exec-root-machinery-design | Defines the carrier machinery, grant checks, gate evidence and rollout conditions for X1 through C3. | sha256:358c1779441266ff | path: genesis/docs/superpowers/specs/2026-11-29-carry-watch-and-exec-root-machinery-design.md"
 ---
 
@@ -1650,3 +1650,7 @@ The steward, at about 13:36Z, verbatim: "ok we need to apply any our our own too
   **Added (about 17:35Z):** `toolchain-sprint` (the peer session's worktree); `arrive-full`, which should be kept because it holds brit's retained rebase copy (row 5); and `docs-round-12` and `docs-round-13`, removable once landed.
 - Scratch scripts at `genesis/local-dev/carry-1203/scripts/` (`land.sh` and the message files); receipts under `genesis/local-dev/carry-1203/receipts/` and logs under `genesis/local-dev/carry-1203/logs/`.
 - After a restart: the workspace-restart conditions in `just status device`. Shem's main checkout is far behind dev, and fast-forwarding it is the steward's.
+
+## F1: evidence recorded, fulfilment owed on the carrier, 2026-12-17
+
+F1 owed one recorded unattended recovery by a carrier whose `epr` predates F1's follow form. Ethosengine recorded one on 2026-12-11 (staged back to the pre-F1 `epr` at 22:06:24Z, on the current release by 22:07:44Z with no hand step), and a reviewer on Shem read it as met as STAGED (note #7212). The box stays open: a box is ticked by `epr flow fulfill` from a registered session, and the receipt, `genesis/a2o/reports/recovery/f1-staged-recovery-20261211-b/`, is on the carrier, so the fulfilment is a session's on Ethosengine to record. The steward ruled on 2026-12-17 that closing finished work is an integrator decision. Limits that stay with it: the regression was staged, the release it took was already held, and backlog rows 251 and 252.

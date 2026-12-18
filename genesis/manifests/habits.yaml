@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-17 (Attest-grade and Attest-read-list, shadow). The last ten local pre-push runs through 20261217T223149 contained three reused gate rows and zero matching grade rows. Start a fresh ten-settled-landing window per device at integration. Count a reuse only with the same run, project and key and compare decisions with shadow off. All 16 grade tests passed. Eight image scripts moved the named suite digest individually, unrelated CI Markdown held it. The tree fallback remains.
-    evidence-fingerprint: sha256:e8684f22007aa3fd
-    evidence-bytes: 67553
-    evidence-entries: 80
+      DELTA 2026-12-17b (CD-read-selects and CD-no-fingerprint ticked on their Verify lines; status unchanged). The 2026-12-02 shadow replay named eprfs for the `cecab9d08` diff. On Shem at `bf312d5139` all 22 inputs-only gates printed a key, an undeclared file moved none, and one changed declared input per gate moved its own key in 22 of 22. `GATE_READ_SELECT` stays off and no gate is enrolled. Receipt: genesis/a2o/reports/recovery/cd-no-fingerprint-mutation-20261217/.
+    evidence-fingerprint: sha256:383bd88d2c6539af
+    evidence-bytes: 68023
+    evidence-entries: 81
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-17 (G2 compatibility). The full gate caught an extra consumerClass on two historical JSON fixtures. Both original peer_verdicts tests and the new mixed-class case passed after limiting consumerClass to rows with a recognized producer class.
-    evidence-fingerprint: sha256:0ff5d42515292e93
-    evidence-bytes: 132513
-    evidence-entries: 172
+      DELTA 2026-12-17 (F1, status unchanged, RED preserved). The 2026-12-11 staged recovery is the evidence F1 owed, and a Shem reviewer read it as met as STAGED. The box stays open until a session on Ethosengine, where the receipt is, records the fulfilment. The steward ruled on 2026-12-17 that closing finished work is an integrator decision.
+    evidence-fingerprint: sha256:e15d549de7d09ac7
+    evidence-bytes: 132855
+    evidence-entries: 173
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
