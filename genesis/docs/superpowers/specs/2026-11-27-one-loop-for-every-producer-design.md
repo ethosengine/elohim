@@ -561,3 +561,57 @@ A proposal for sequence, cheapest first among the things that hurt now on this d
 
 A logging framework; a metrics pipeline; a dashboard; parsing log text into events; replacing the
 fleet's monitoring stack, which the epic sequences on its own terms; any schema or code.
+
+## Stations this design is carried by
+
+Reference lines to the stations that carry this design (story in `genesis/docs/superpowers/plans/2026-11-27-feedback-loop-contract-plan.md`).
+
+- [ ] **FC-1 — every primitive the contract uses names the one existing type or schema that defines it, or is marked new** (serves private-feedback-loop)
+
+- [ ] **FC-2 — the declaration a producer ships has one schema in the SDK, and brit's shipped table validates against it unchanged** (serves private-feedback-loop)
+
+- [ ] **FC-3 — the one call that records an observation has one written interface and two carriers that agree field for field** (serves private-feedback-loop)
+
+- [ ] **FC-4 — the reading of a term and the summary that may leave a device are each one closed shape, shared by every consumer** (serves private-feedback-loop)
+
+- [ ] **FC-5 — each act on a term names the existing command or record that performs it and the authority it needs** (serves private-feedback-loop)
+
+- [ ] **FC-6 — a store's limits are one declared shape, and a native probe counts the stores no rule covers** (serves dev-system-equilibrium)
+
+- [ ] **FC-7 — what a producer must declare and call to be on the loop is one checklist, with brit as its worked example** (serves private-feedback-loop)
+
+- [ ] **FC-8 — a session that is about to create a log, an error list, a findings ledger or a store is pointed at the contract before it writes** (serves dev-system-equilibrium)
+
+- [ ] **FC-9 — the contract answers each line of the Observer Protocol's safeguards, or says why a line does not apply to tools** (serves private-feedback-loop)
+
+- [ ] **FC-10 — each of the five doors onto this ground names the others in one line** (serves private-feedback-loop)
+
+- [x] **FC-11 — what the store does for the judge is one executable model with scripted lives, written before its prose: what compaction writes and how it is read back, what the retire command does when an address is already held, and what a note drained twice becomes** (serves private-feedback-loop)
+
+- [x] **FC-12 — the author's closing record and fulfilment are scripted as lives in the store's model before either is built** (serves private-feedback-loop)
+
+- [ ] **FC-13 — the judge knows a closed report and a released tie, and computes what a summary carries, as lives of its model before any Rust** (serves private-feedback-loop)
+
+- [x] **FC-14 — an append refused for capacity is shown as the committed act it is, as lives of the store's model driven on the real store** (serves private-feedback-loop)
+
+- [ ] **FB-1 — capture records an observation under its declared term once per session, in the session's participant's name, and device status says when the recorder is down** (serves private-feedback-loop)
+
+- [ ] **FB-2 — the device reads the declarations of the producers it runs and gives each term one reading** (serves private-feedback-loop)
+
+- [ ] **FB-3 — a term whose burden crosses its declared bound is told to the device's steward at session start** (serves private-feedback-loop)
+
+- [ ] **FB-4a — a summary of a term is carried between the steward's own devices** (serves private-feedback-loop)
+
+- [ ] **FB-4b — a steward of a producer may ask who feels a term, and a household answers only what it chose to** (serves pain-is-answered)
+
+- [ ] **FB-5 — a release that cites a term lets the device drain that term's records to a citation and a sentence** (serves private-feedback-loop)
+
+- [ ] **FB-6 — a term proven gone leaves one note that names the release that fixed it, and a recurrence reopens it** (serves private-feedback-loop)
+
+- [ ] **FB-7 — the agent-side brit hook reads brit's declaration and keeps no list of its own** (serves private-feedback-loop)
+
+- [ ] **FB-8 — the acceptance suite's results are read against the habit register** (serves private-feedback-loop)
+
+- [ ] **FB-9 — a red or green CI stage is recorded under the stage its pipeline declares** (serves pain-is-answered)
+
+- [ ] **FB-10 — a red or green gate step is recorded under its gate project and step** (serves private-feedback-loop)

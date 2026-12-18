@@ -27,6 +27,11 @@ distills:
   - .claude/shifts/2026-10-23T15-20-integration-shakeout
   - .claude/shifts/2026-10-25T03-00-land-gate-evidence-reuse
   - .claude/shifts/2026-10-27T03-00-overnight-integration-pass
+  # Added 2026-12-18 (stasis round 1): four late-October shifts left past budget after this record.
+  - .claude/shifts/2026-10-24T-land-workspaces-cooperate-green
+  - .claude/shifts/2026-10-26T04-35-land-slice-m-household-receipt
+  - .claude/shifts/2026-10-27T03-10-devices-converse
+  - .claude/shifts/2026-10-29T03-55-closure-keyed-edge-build
 # Bidirectional: the canonical surface this record points back to (and which points here).
 canonical:
   - genesis/docs/shifts/JOURNAL-TEMPLATE.md     # where every "Observed anti-patterns" table is born
@@ -105,6 +110,15 @@ a whole-push toolchain export leaking into WASM gates (`manual-cargo-in-this-wor
 CI-green (`include_str!` target absent from the image stage; backlog
 `storage-image-include-targets-unchecked-locally`), and measurement-by-deploy (root `CLAUDE.md`).
 
+One shape surfaced only in the 10-27 devices-converse journal and is kept here because it has no other
+tracked home: **a declaration change splits the readers of one predicate.** Slice M changed which
+binaries an epr release must carry; a release built under the old declaration then failed the new
+launcher's `verified()` while the old reader still passed it, the bootstrap's early return used
+`verified()` rather than `admissible()`, and `epr device arrive` read "current" as verified and never
+rebuilt, so the device could not cure itself (fix 9d5e27da2 on `dev`). When a declaration changes, check
+every reader of the predicate it feeds, and prove a new binary passes its exec floor before restarting
+the daemon that is still serving on the old one.
+
 ---
 
 ## What each shift settled (one line, with its durable home)
@@ -126,6 +140,11 @@ CI-green (`include_str!` target absent from the image stage; backlog
 | 10-20 CI-runner story green | 4/5 scenarios stable; scenario 2 held on `@requires:compute-executor` | `rakia-executor-untracked-in-submodule-pin`, `alpha-doorways-record-no-hosting-promise`, `hosting-conductor-keystore-listing-overflows-lair-frame` |
 | 10-23 integration shakeout | the `[skip ci]` range walked after the baseline fix | `integration-sweep-2026-10-23` |
 | 10-25 gate evidence reuse | landed by deliberate bypass, with the WHY at the head (b2130d38b) | backlog `gate-merge-gradient-reading-2026-10-25`; memory `intentional-break-carries-its-why` |
+| 10-24 workspaces cooperate green | landed `ecfc49f75..f3cfe1288`; eprfs version collision cured by 0.3.0 | backlog `arch-workspace-discipline` rows 45, 48; `self-heal-alpha-ssr-post-bundle-swap-cold-fetch-stall` |
+| 10-26 slice M household receipt | r3 follow-ups landed (aadc7f8bb..19a8f0e05) | sprint `2026-10-26-restart-to-connected-handoff.md`; backlog `session-envelope-resume-after-restart`, `mesh-prologue-cast-and-env-gaps` |
 | 10-27 overnight integration pass | trains 2–4 landed; two ports deferred | `local-view-delivery-deferred-steward-closure-conflict`, `chrome-trust-edge-deferred-egress-census-site` |
+
+| 10-27 devices converse | first two-way device note and first device-to-device code handoff | the split-reader shape above; `berth inbox` (root `CLAUDE.md`), habit `devices-share-one-berth` |
+| 10-29 closure-keyed edge build | lane gamma landed; closure-keyed build proven on PR #217, measure unmoved at 50.6 min | sprint `2026-10-29-closure-keyed-landing-handoff.md` (also names the shift's measure script) |
 
 A seventeenth file, `2026-10-29-continuation.md`, was empty and carried nothing.
