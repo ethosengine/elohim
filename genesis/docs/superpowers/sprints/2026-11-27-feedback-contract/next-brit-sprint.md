@@ -9,7 +9,7 @@ serves: [private-feedback-loop]
 
 # Next Brit sprint
 
-**Resume at [BR1-land](#resume-at-br1-land).** The suite binding is repaired. Verify the landing and its own Edge runs before following the release.
+**Resume at [BR1-land](#resume-at-br1-land).** The 0.3.24 integration landed. Edge validation remains open. See [Brit 0.4.0](#brit-040) for the Gitoxide upgrade and Nexus evidence.
 
 Matthew reported a full Brit feedback spool on Shem. On ThinkPad a fresh checkout with the repository’s feedback policies reproduced a refusal on the first capture. Initializing an isolated store with no legacy writers let the same capture succeed. That makes checkout readiness the first repair to test. A gap note records a missed observation. It cannot tell us which Brit operation failed or even whether one failed.
 
@@ -107,6 +107,12 @@ On 16 December 2026 ThinkPad stopped before push on `4885420fa` in `.worktrees/t
 
 ## Resume at BR1-land
 
+Elohim dev contains `a2581a3ae5098ba088f78617cf31b453b9ea67b8` with the 0.3.24 gitlink. The push passed 25 hook gates and settled. ThinkPad published 24 device-scoped receipts. [Orchestrator 2693](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2693/console) could not connect its agents. [2701](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2701/console) failed fetching the repository with early EOF. Verify the relevant Edge deployment and validation against the landed revision before BR2-live.
+
+At 03:40 UTC on 18 December, ThinkPad's session still used Brit 0.3.20. The peer daemon and main checkout agreed on rules `d315737f` while dev declared `90f83f5e`. Recheck `just status device` from the intended checkout. Verify the two session pins, effective consent and sibling exchange before counting the first unattended Shem summary. Keep the device queues intact. See the [station checks](../../../../../elohim/epr/.epr-meta/private-feedback-loop.stations.md) for the restart and replay proof.
+
+### Earlier attempts
+
 **Latest attempt on d9c89b778.** In `.worktrees/thinkpad-reliability` read `genesis/local-dev/brit-0324-d9c89b778/results` and `push.log`, then verify the settlement and forge before restarting. The previous attempt at `b3ba438a1` passed 24 of 25 hook projects. Storage failed at `sled_reclaim.rs:1219` with a temporary database lock held during the simulated corruption test. The same test passed in isolation, and all 23 reclaim tests passed together. No storage assertions or locking rules changed. The earlier live-room failure reproduced twice with two tests sharing one fixture host DID. Three four-thread reruns and the EPRFS gate passed after separating the DIDs. The sibling independently named its round-trip host. This merge keeps both changes, starts the peer with the new storage variant verifier and retains the feature-gated feedback publisher. Confirm the new storage gate before publication.
 
 
@@ -120,6 +126,14 @@ ThinkPad merged dev `75dd60197` into `test/thinkpad-brit-integrate` in `.worktre
 
 Shem released the lane after landing the predecessor. Edge 1995 and validation 1996 cover that predecessor. Check the forge and the settlement log for the new tip, then its own Jenkins runs and device receipts. Continue with BR2-live in step 4 above. The release pin stays at 0.3.24.
 
-### Next release after 0.3.24
+### Brit 0.4.0
 
-Brit branch `tmp/gitoxide-20261216` in ThinkPad's `.worktrees/tmp-brit-gitoxide-20261216` holds local merge `ee935fd435b26a4dd6f1508ce23a0d1b17e6ffd9`. Its parents are Brit `c92bcf0ead83` and Gitoxide `110d3abace8d`, 562 upstream commits since the previous integration. See Brit's `.epr-meta/brit-native-daily-driver.habit.md` and the main checkout's `genesis/local-dev/brit-gitoxide-1216/`. Strict Clippy, formatting and 187 max-pure tests passed. All seven failing workspace targets passed on rerun. Repeat the full workspace on the final merge with the elohim registry index exported for nested Cargo invocations. Publication preflight stopped at the immutable gix-error 0.5.3 collision in three source files. Resolve that separate dependency sprint before publishing a new release. Leave the 0.3.24 pin on its original commit.
+[Gitoxide merge ee935fd43](https://github.com/ethosengine/brit/commit/ee935fd435b26a4dd6f1508ce23a0d1b17e6ffd9) integrated 562 upstream commits through `110d3abace8d`. Brit main and `brit-v0.4.0` point to `4ebfdbee52c4b5ca931e71483c84989cce98a099`. The 0.3.24 tag remains at `c92bcf0ead83`.
+
+[Main CI](https://github.com/ethosengine/brit/actions/runs/50201425318) qualified all 27 required jobs on the first attempt. [Nexus publication and isolated install](https://github.com/ethosengine/brit/actions/runs/50201425318/job/154866656285) passed. The index audit found all 74 packages. Use `gix-reqwest` 0.1.1 or later because Nexus discarded dependency aliases in 0.1.0. Brit now checks for renamed release dependencies before uploading. The [release workflow](https://github.com/ethosengine/brit/actions/runs/50218793170) owns the three binary archives.
+
+ThinkPad prepared Elohim gitlink commit `f52e76b39` on `tmp/thinkpad-brit-040` in `.worktrees/tmp-thinkpad-brit-040` above `d9905ec07`. Recheck the forge tip and selected gates before integration. The local evidence directory is `genesis/local-dev/brit-gitoxide-1216/` in the main checkout. Published packages alone do not establish device adoption.
+
+[Brit 0.4.0](https://github.com/ethosengine/brit/releases/tag/brit-v0.4.0) was published on 18 December at 04:36 UTC. ThinkPad verified the three SHA-256 sums, source commit, packaged binary hashes and lockfile hashes (CRLF on Windows). The downloaded Linux binary passed init, add, commit, show, status, combined merge paths on `a2581a3ae` and invalid pack rejection. The smoke run also reported `epr/recorder-unavailable:refused`. Inspect the active recorder and policy under BR2-live before claiming coverage. The scripts and results are in `verify040.py` and `smoke040.log` in the evidence directory.
+
+At `f52e76b39`, `just gate brit` read the successful check at `4ebfdbee52c4` and `epr ready --target origin/dev` passed. The deferred macOS job passed on retry. The pin remains local. Coordinate the landing lane and run the full hooked gate before advancing dev.

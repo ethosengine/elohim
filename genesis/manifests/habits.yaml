@@ -1765,10 +1765,10 @@ habits:
       - "cargo test -p elohim-epr-cli --test feedback (owning eprfs gate/pool environment)"
       - "cargo test -p elohim-epr-cli --test feedback_store_lives (owning eprfs gate/pool environment)"
     evidence: >
-      DELTA 2026-12-17 UTC (status unchanged) — BR1-land stopped before transmission on the first base change. All seven gates passed at c1c6a2c78 before dev advanced again. [Resume BR1-land above e746eb04d](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#resume-at-br1-land) and check the dedicated rollout before BR2-live.
-    evidence-fingerprint: sha256:2e5d9fbf6d6d3ee2
-    evidence-bytes: 34378
-    evidence-entries: 35
+      DELTA 2026-12-18 UTC (status unchanged) — [Brit 0.4.0](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#brit-040) published at 4ebfdbee52c4 with 74 Nexus versions, a clean install and three verified archives. Local pin f52e76b39 passed just gate brit. Resume BR1-land for Edge evidence before BR2-live. The Linux smoke run reported a recorder refusal.
+    evidence-fingerprint: sha256:24bcca1d9ed3f456
+    evidence-bytes: 34775
+    evidence-entries: 36
     guard: >
       An aggregate count is not a set of individually witnessed occurrences. A proposal,
       validation attestation, available release and experienced recovery are distinct acts.
