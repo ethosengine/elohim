@@ -835,10 +835,10 @@ habits:
       - "a2o @concern:ledgers-fold-once (genesis/a2o/features/devflow/ledgers-fold-once.feature — four kinds of witness land as four folds on one store and the scoreboard derives from the report; @wip @act:host)"
       - "epr flow report --bound ledger-planes-ceiling@1 (hard 1 over ledger-planes@1: .claude/data/*.jsonl and the berth ledger parsed by a script other than their appender; today 7)"
     evidence: >
-      DELTA 2026-12-18 (Flow-root-head, fixture correction). The installed CLI predates --any-commit and refused the session fixture in agentic-tools. The fixture now declares and sets its own published ref. The interrupted-close case passed with the installed and candidate binaries. The earlier explicit flag remains appropriate for isolated observer and run-plane repositories.
-    evidence-fingerprint: sha256:0f03351150d880bf
-    evidence-bytes: 3947
-    evidence-entries: 7
+      DELTA 2026-12-19 (Flow-root-head and Flow-root-retire, landed and reviewed, acceptance open). Both landed on dev at 19ce2f8be9aa from Shem. With the landed epr 0.3.3 on scratch fixtures, `epr flow project` refused ahead of and behind the published commit and under `--any-commit` named the commit it read; a retired station and one whose line was removed left the ranked open work and read as gone with their reason, and the claims they carried were named as open issues. Each station was fulfilled with concerns and approved by a reviewer in another session (verdicts bafyreidzvyrwzt… and bafyreierpz7lhf…). Acceptance waits on the steward: whether a `## Retired` entry is the ruling Flow-root-retire names, and who accepts. Follow-ups named by the review and not built: a plan-only station claimed before its line is removed has its claim named nowhere; `placement --ledger` counts no claim on a gone station; the commit a projection read is printed and not stored.
+    evidence-fingerprint: sha256:54b704b9cbbbe0ea
+    evidence-bytes: 4920
+    evidence-entries: 8
     refs:
       - "canon: genesis/docs/content/elohim-protocol/observability/epic.md §7 (the fold is the dev system's one store), §13 ('.epr-meta is not the telemetry store')"
       - "the seven planes today: $CLAUDE_CONFIG_DIR/berth/ledger.jsonl; ram-guard and io-guard events.jsonl; .claude/data/{runtime-findings,ci-findings,quiesce-timeline,sovereignty-guard,governance-findings}.jsonl — each with its own cursor and closure rule; only dev-berth-held-by-measure@1 and sovereignty-landings reach the shared fold"
@@ -2398,10 +2398,10 @@ habits:
       - "a2o @concern:devices-share-one-berth (genesis/a2o/features/devflow/devices-share-one-berth.feature, two devices in one container: a held claim refused naming the holder; a push stopped at its landing while the other device holds dev-integration, alpha-fleet or jenkins-dispatch; a silent device read as unconfirmed; an override in effect at once after a long silence that binds the returning device; concurrent claims settled once; a retired device's lease dropped without restart; @act:host; cd genesis/a2o && EPR_BIN=<the pinned epr, not the launcher> pnpm exec cucumber-js --profile devices-share-one-berth --tags '@concern:devices-share-one-berth and not @requires:shem and not @wip'. it selects all ten in-container scenarios)"
       - "a2o @concern:devices-share-one-berth and @requires:shem (the same feature's cross-workspace scenario: the held-claim refusal between the ethosengine and shem workspaces over their own link, no coordination record carried by git, a shared server or the operator; holder/contender halves selected by A2O_T8_ROLE, held when unset; green requires the joined real-workspace receipt)"
     evidence: >
-      DELTA 2026-12-19 (Crossing-drop-seen, fulfilled with concerns). At e05458011 the peer CLI test both_devices_report_a_refusal_then_recover_the_original_event_after_reload passed in the EPRFS suite and again in 6.14 s. Two device identities on loopback both reported one refused claim. After receiver reload and a different claim, the original CID folded without reposting and both warnings cleared. The three live ThinkPad refusals remain under unchanged policy. Independent verdict pending on commitment bafyreihu5tsos3dprx7h4h3s6ufyshxafs6un5dcju5m4pinpieoe2ivee.
-    evidence-fingerprint: sha256:a2ea1c3afd03bb71
-    evidence-bytes: 40165
-    evidence-entries: 52
+      DELTA 2026-12-19 (late acknowledgements from Shem under load; partly understood, not fixed). Four times in one day a sibling's lane claim or lane probe read Shem as exchanging without an acknowledgement inside `confirm_wait_s` (10 s). Three times `epr peer serve` had been restarted at normal priority while a gate loaded the device (load 15 to 17), twice by a session arrival after a landing released a new epr; set by hand to nice -10 and best-effort I/O level 0 it acknowledged in time again. The fourth time the daemon was still at nice -10 and the load was 21: Ethosengine's claim was refused two sequence numbers short after an all-green hook, and Shem was folding sibling heads 16 to 18 s apart. The cause is the time this device takes to fold and acknowledge under load; priority is one part of it. Which step takes the time is not established. Backlog `steward-device-arrival-open-items` row 254, delta 1, lists the cures to weigh.
+    evidence-fingerprint: sha256:d09ff5090650c446
+    evidence-bytes: 41107
+    evidence-entries: 53
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-23-workspaces-cooperate-as-devices-design.md §3.4 (steward-scoped resources, effectiveness, tie-break, refusal wording), §3.5 (pre-push claims dev-integration), §6 (this habit)"
       - "plan: genesis/docs/superpowers/plans/2026-10-23-workspaces-cooperate-as-devices-plan.md (T0 story and habit; T6 lease view; T7 pre-push and status; T8 the cross-workspace receipt that flips this green)"
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (CD-sample-session). Both missing-digest cases recorded not-comparable in the fixture. The restoration test declares its hook read. All 55 focused sampler and suite inventory tests passed.
-    evidence-fingerprint: sha256:4ea56865ee4367dc
-    evidence-bytes: 85217
-    evidence-entries: 110
+      DELTA 2026-12-19 (causes found on Shem's landing of 19ce2f8be9aa). The first push was refused by one test, `gate-runner.test.mjs:202`, because the read-select child it spawns ran under the gate's own load (an eprfs gate beside it, load about 16): inside the gate it took 13 s and printed no `eprfs`; alone, at the same commit and during the same push, it took 5 s and printed it. The test reads a selection that did not finish as a selection that chose nothing. The second push reused the greens the refused push had recorded and re-ran only `orchestrator-tree`, because its newest attestation was the red; it passed in 1,037 s against about 300 s unloaded. Two cargo gates side by side on this device had reddened a gate earlier in this sprint. The landing's `GATE_REEXEC=on` sample then re-executed eprfs unattended in 3,376 s and agreed with the reused green (bafyreiawts2mal…). Not fixed: the test's reading of an unfinished selection, and its owner.
+    evidence-fingerprint: sha256:cafe14dc3089f473
+    evidence-bytes: 86895
+    evidence-entries: 112
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
