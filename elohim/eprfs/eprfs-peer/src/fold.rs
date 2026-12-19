@@ -880,7 +880,8 @@ fn scan_folded<S: FlowStore + ?Sized>(
     let mut known = HashSet::new();
     for (_, event) in store.events().map_err(PeerError::FlowStore)? {
         if via_device(&event) == Some(device) {
-            let original = without_via(event);
+            let original =
+                without_via(event).ok_or_else(|| integrity("invalid fold provenance".into()))?;
             let cid = atom_cid(&original).map_err(PeerError::FlowStore)?;
             inspect(cid, &original);
             known.insert(cid);
@@ -1204,16 +1205,16 @@ fn with_via(event: &FlowEvent, device: &str) -> FlowEvent {
     folded
 }
 
-fn without_via(mut event: FlowEvent) -> FlowEvent {
-    // The fold appends provenance last. A subject beginning with via: is part of the CID.
-    if event
-        .classified_as
-        .last()
-        .is_some_and(|slot| slot.starts_with(VIA_SLOT))
-    {
-        event.classified_as.pop();
+/// Admission rejects events already carrying provenance. The fold appends one final slot.
+/// Reject ambiguous stored records and preserve tag and subject, even a subject named via:….
+pub(crate) fn without_via(mut event: FlowEvent) -> Option<FlowEvent> {
+    if via_device(&event).is_some() {
+        let last = event.classified_as.pop()?;
+        if !last.starts_with(VIA_SLOT) || via_device(&event).is_some() {
+            return None;
+        }
     }
-    event
+    Some(event)
 }
 
 fn integrity(reason: String) -> PeerError {

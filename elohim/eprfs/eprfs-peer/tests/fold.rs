@@ -1588,9 +1588,9 @@ async fn a_second_fold_uses_the_held_cid_index_without_a_store_parse() {
 async fn fold_records_via_device_provenance() {
     let h = household();
     let b = serve_b(&h).await;
-    let claim_cid = b
-        .checkout
-        .append(berth_event("claim", "alpha-fleet", "sb", "1.0"));
+    let mut claim = berth_event("claim", "alpha-fleet", "sb", "1.0");
+    claim.classified_as[1] = "via:subject".into();
+    let claim_cid = b.checkout.append(claim);
     let tree = b.project(&allow());
     let (a, connection) = connect_a(&h, &b).await;
     let a_checkout = Checkout::new();
@@ -1610,6 +1610,14 @@ async fn fold_records_via_device_provenance() {
 
     let (_, folded) = a_checkout.events().pop().expect("one folded event");
     assert_eq!(via_device(&folded), Some(h.b.did.as_str()));
+    assert_eq!(
+        eprfs_peer::LeaseEvent::from_event(&folded, 1).unwrap().cid,
+        claim_cid
+    );
+    let mut duplicate = folded.clone();
+    duplicate.classified_as.push(format!("via:{}", h.a.did));
+    assert!(eprfs_peer::LeaseEvent::from_event(&duplicate, 1).is_none());
+    assert!(!allow().admits(&duplicate));
     // The authoring record is kept whole: provider, actor claim and every berth field.
     let original = &fetched.events[0].event;
     assert_eq!(folded.provider, original.provider);

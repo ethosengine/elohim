@@ -2398,9 +2398,9 @@ habits:
       - "a2o @concern:devices-share-one-berth (genesis/a2o/features/devflow/devices-share-one-berth.feature, two devices in one container: a held claim refused naming the holder; a push stopped at its landing while the other device holds dev-integration, alpha-fleet or jenkins-dispatch; a silent device read as unconfirmed; an override in effect at once after a long silence that binds the returning device; concurrent claims settled once; a retired device's lease dropped without restart; @act:host; cd genesis/a2o && EPR_BIN=<the pinned epr, not the launcher> pnpm exec cucumber-js --profile devices-share-one-berth --tags '@concern:devices-share-one-berth and not @requires:shem and not @wip'. it selects all ten in-container scenarios)"
       - "a2o @concern:devices-share-one-berth and @requires:shem (the same feature's cross-workspace scenario: the held-claim refusal between the ethosengine and shem workspaces over their own link, no coordination record carried by git, a shared server or the operator; holder/contender halves selected by A2O_T8_ROLE, held when unset; green requires the joined real-workspace receipt)"
     evidence: >
-      DELTA 2026-12-19 (Crossing-drop-seen, open). Ethosengine 8cc1d6547 joined three ThinkPad refusals to its own feedback-claim@1/open events, with no unmatched or truncated entries. Four CLI tests passed. Two local daemon tests passed, including a sender seeing the refusal appear and clear after receiver policy reload without reposting the verdict. Live receiver confirmation and recovery remain open.
-    evidence-fingerprint: sha256:febd46aa8bf01e4f
-    evidence-bytes: 39541
+      DELTA 2026-12-19 (Crossing-drop-seen, open). Ethosengine 8cc1d6547 joined three ThinkPad refusals to its own feedback-claim@1/open events, with no unmatched or truncated entries. Four CLI tests passed. Two local daemon tests passed, including a sender seeing the refusal appear and clear after receiver policy reload without reposting the verdict. ThinkPad confirmed the same three refusals under d315737f (Berth #620). Live recovery awaits a policy refresh.
+    evidence-fingerprint: sha256:f99fae77a89be6f7
+    evidence-bytes: 39599
     evidence-entries: 51
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-23-workspaces-cooperate-as-devices-design.md §3.4 (steward-scoped resources, effectiveness, tie-break, refusal wording), §3.5 (pre-push claims dev-integration), §6 (this habit)"

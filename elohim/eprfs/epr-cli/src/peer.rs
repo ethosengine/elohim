@@ -1416,7 +1416,6 @@ fn serve_crossings(
     }
 }
 
-/// One admitted device as `status` reports it.
 /// A sibling's latest signed nack is a snapshot, not a cumulative counter.
 /// Quarantine and omitted CIDs cannot be attributed to an allow-list decision.
 #[derive(Debug, Default, Serialize)]
@@ -1459,6 +1458,7 @@ fn sent_drops(nack: &eprfs_peer::NackLeaf, events: &[(cid::Cid, FlowEvent)]) -> 
     }
 }
 
+/// One admitted device as `status` reports it.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DeviceStatus {
@@ -2578,7 +2578,7 @@ fn verdict_from_event(
     admission: &Admission,
     heads: &HeadTable,
 ) -> Option<GateVerdict> {
-    let device = via_device(event)?;
+    let device = one_slot(event, eprfs_peer::VIA_SLOT)?;
     if device == me || !admission.admits_device(device) {
         return None;
     }

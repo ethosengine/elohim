@@ -803,7 +803,10 @@ fn event_env(event: &FlowEvent) -> BTreeMap<&str, &str> {
 }
 
 pub(super) fn one_slot<'a>(event: &'a FlowEvent, prefix: &str) -> Option<&'a str> {
-    one_value(event.classified_as.iter().map(String::as_str), prefix)
+    one_value(
+        event.classified_as.iter().skip(2).map(String::as_str),
+        prefix,
+    )
 }
 
 fn one_value<'a>(values: impl Iterator<Item = &'a str>, prefix: &str) -> Option<&'a str> {
@@ -932,6 +935,18 @@ mod tests {
             ],
             via,
         )
+    }
+
+    #[test]
+    fn provenance_ignores_positional_subjects() {
+        let FlowRecord::Event(mut record) = verdict("gate", "key", "true", None) else {
+            unreachable!()
+        };
+        record.classified_as[1] = "via:subject".into();
+        assert!(!crate::flow::station_crossing::is_folded(&record));
+        record.classified_as.push(format!("via:{SIBLING}"));
+        assert_eq!(one_slot(&record, "via:"), Some(SIBLING));
+        assert_eq!(crate::flow::station_crossing::via(&record), Some(SIBLING));
     }
 
     fn admitted(_: &str) -> bool {
