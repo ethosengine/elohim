@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (CD-sample-session and CD-key-moves, settlement pending). At 97371f036f an empty Cargo cache missed chrono and forced the whole-tree fallback. Gate reuse now misses there and the populated cache restored bafkr4ibkpnuseexgl7aovdw5g6nibwqkvyzds4jap4idn6tg6kmtr6m5im. All four gates without step fingerprints remain ineligible. The expanded fixture retained both results and ordinary and worker children observed equal session inputs, with a genuine failure still red (45 detached tests and the landing hook fixture). Shem reported a5c2ab02e8ff orchestrator b344407aa6d3 non-comparable (#9138) and 97371f036f28 jenkins-bridge 5f1abb478fb6 agreeing with ff24c0f7a8 (#9140). The local peer fold confirms the original greens only. Prior reds stand.
-    evidence-fingerprint: sha256:a9c1cc0e5ef13ad5
-    evidence-bytes: 81179
-    evidence-entries: 100
+      DELTA 2026-12-19 (CD-ci-stage-selection remains open). The v2 advisory comparison hashes effective baseline and head input lists with tools and execution settings. All 51 focused tests passed. The #2698–2716 archive audit found no qualifying v2 runs. #2714–2716 each ran five stages and paid Rust successfully, but their v1 receipts omit tools and settings. #2716 repeats its own Rust source snapshot while #2715 starts from a different baseline. Keep the 15 path observations separate. Require ten verified executions, no incorrect skips and one justified Rust skip before acceptance.
+    evidence-fingerprint: sha256:75e8d4b8b7f1b781
+    evidence-bytes: 81770
+    evidence-entries: 101
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
