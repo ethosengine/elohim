@@ -497,7 +497,10 @@ pub fn reconcile_declared(
             row.remaining_action = if row.issues.is_empty() {
                 format!("none: {left}; its records read as history")
             } else {
-                format!("no new work: {left}; what its issues name stays open until it is ruled on")
+                format!(
+                    "no new work: {left}; what its issues name stays open until it is resolved \
+                     or ruled on"
+                )
             };
             assertions.push(row);
         }

@@ -1214,8 +1214,8 @@ decisionPoints:
       removed station`), asks for no work and
       is left out of the ACTIONABLE queue; nothing closes its claim or erases its records. A review
       or acceptance still owed on it (fulfilled unaccepted, changes requested, contested, revalidation
-      required) is named as an issue and stays open; whether leaving the process discharges it is not
-      ruled.
+      required) is named as an issue and stays open until it is resolved or ruled on; whether leaving
+      the process discharges it is not ruled.
   - id: C5
     status: partial
     justification: Pinned local evidence is re-derived on read. Experiential fitness remains the appointed
