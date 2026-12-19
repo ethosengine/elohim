@@ -378,3 +378,5 @@ DELTA 2026-12-18 (C, status unchanged, RED preserved, station stays open). The a
 DELTA 2026-12-18 (F3-transport, open). ThinkPad matched Shem advertisements #8966 and #8969 against the same private base 435e63d81489 and issued one request #607 for fixture-01 through fixture-10. Three client tests passed. Await receiver evidence. Objects were derived on both devices.
 
 DELTA 2026-12-19 (F3-transport, open). Shem #9002–9005 report ten private races, one winner each, shared start to winner 44–1159 ms with p90 54 ms. Signed control crossed devices. The data path was file-local and admission ran in the driver. A separate pre-receive test passed locally with a synthetic inbox.
+
+DELTA 2026-12-19 (private receiver enforcement). Shem #9012–9015 report 10/10 single winners with pre-receive checking the folded request, 236–277 ms, nearest-rank p90 264 ms. Forced replacements and replay refused. Each receive-pack was fresh. Device restart and peer pack transport remain open.
