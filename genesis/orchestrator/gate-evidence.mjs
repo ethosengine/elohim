@@ -34,6 +34,7 @@ import { spawnSync } from 'child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'crypto';
 import { accessSync, constants, readFileSync, statSync } from 'fs';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'path';
+import { ciGlobMatch } from './graph-walker.mjs';
 import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, declaresDeviceEpr, deviceEprReaders, globCovers, isReadPattern, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
 import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory, TREE_TSX_ENV, treeLoaderDigest } from './suite-inventory.mjs';
 import {
@@ -287,7 +288,10 @@ function stepInputs(project, root, commit, spawn) {
     const manifest = JSON.parse(gitRead(root, ['show', `${commit}:${path}`], spawn));
     const steps = project.steps.map(step => manifest.steps[step].inputs);
     const sources = steps.flatMap(inputs => inputs.sources);
-    return sources.every(source => typeof source === 'string') ? { sources, steps } : null;
+    const gate = manifest.gate?.projects?.[project.name]?.inputs;
+    const extra = [...(gate?.sources ?? []), ...(gate?.buildProcess ?? [])]
+      .filter(path => !path.startsWith('!') && !sources.some(source => globCovers(source, path)));
+    return sources.every(source => typeof source === 'string') ? { sources, steps, extra } : null;
   } catch {
     return null;
   }
@@ -304,7 +308,7 @@ function elapsedMs(clock, started) {
   return typeof elapsed === 'bigint' ? Number(elapsed) / 1_000_000 : Number(elapsed);
 }
 
-function readSetsAt(project, root, commit, sources, tree, spawn, variants, clock) {
+function readSetsAt(project, root, commit, sources, extra, tree, spawn, variants, clock) {
   const emptyTiming = () => ({ sharedMs: 0, variantMs: Object.fromEntries(variants.map(({ name }) => [name, 0])) });
   // A suite that declares its reads, and runs where only those bytes exist, keys on its list at the commit.
   const list = SUITE_READ_LISTS[project.name];
@@ -354,7 +358,18 @@ function readSetsAt(project, root, commit, sources, tree, spawn, variants, clock
         return contents.get(rel);
       },
     }, missing);
-    for (const { name, variant } of missing) readSets.set(keyOf(variant), audited.sets.get(name));
+    // A Cargo recipe can build tools outside its step (e.g. ARK_BIN for eprfs).
+    // Include the committed gate-only inputs in every read variant without widening CI dispatch.
+    const paths = extra.flatMap(glob => {
+      const path = glob.replace(/\/\*\*$/, '');
+      if (!path.includes('*') || isReadPattern(path)) return [path];
+      return [...files].filter(file => ciGlobMatch(file, glob));
+    });
+    for (const { name, variant } of missing) {
+      const read = audited.sets.get(name);
+      readSets.set(keyOf(variant), paths.length
+        ? { ...read, paths: [...new Set([...read.paths, ...paths])].sort() } : read);
+    }
     timing = audited.timing;
     timing.sharedMs += elapsedMs(clock, sharedStarted) - audited.timing.sharedMs
       - Object.values(audited.timing.variantMs).reduce((a, b) => a + b, 0);
@@ -1467,7 +1482,7 @@ export function gateKeyMaterials(project, {
       shared.rustc.set(rustcCacheKey, rustcHash(project, root, env, cargoEnv, spawn, execution));
     }
     return {
-      nativeKey: native?.key, fp, blob, recipe, runner, compilerTools, dirTree, sources, tree, steps: declared?.steps,
+      nativeKey: native?.key, fp, blob, recipe, runner, compilerTools, dirTree, sources, extra: declared?.extra.filter(path => path !== recipe.path) ?? [], tree, steps: declared?.steps,
       cargoConfig: manifestBlob(root, commit, '.cargo/config.toml', spawn),
       rustc: shared.rustc.get(rustcCacheKey),
       deviceEpr,
@@ -1489,7 +1504,7 @@ export function gateKeyMaterials(project, {
     }
   }
 
-  const audited = readSetsAt(project, root, commit, common.sources, common.tree, spawn, variants, clock);
+  const audited = readSetsAt(project, root, commit, common.sources, common.extra, common.tree, spawn, variants, clock);
   timing.readSetAuditSharedMs += audited.timing.sharedMs;
   for (const [name, ms] of Object.entries(audited.timing.variantMs)) timing.readSetAuditMs[name] += ms;
 
@@ -1591,7 +1606,9 @@ export function gateKeyMaterials(project, {
       closure: {
         project: project.name, key, material, britBin,
         fingerprints: suiteNamed ? [] : common.fp.fingerprints,
-        nativeKey: common.nativeKey, sources: common.sources, steps: common.steps, recipePath: common.recipe.path,
+        nativeKey: common.nativeKey,
+        // Include patterns themselves in the dirty check so a new, untracked match vetoes reuse.
+        sources: common.sources && [...common.sources, ...common.extra], steps: common.steps, recipePath: common.recipe.path,
         reads, scope,
         ...(suite ? { suite: { inventory: suite.inventory, packages: suite.packages, node: suite.node,
           commit: suite.commit, matcher: suite.matcher } } : {}),

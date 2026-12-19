@@ -103,3 +103,5 @@ DELTA 2026-12-15 (status unchanged, isolated evidence) — Lane-revision passed 
 DELTA 2026-12-15 (status unchanged) — Refuse active roles from an unversioned lease reader or one omitting the refusal list. All 89 Berth claim tests and five queue tests pass. Legacy all-peer confirmation still applies before a vote.
 
 DELTA 2026-12-17 (status unchanged) — Berth names linked stations on gate requests and the watcher reports an undelivered proposal before declining. All 175 CarryWatchTest and BerthInboxTest cases passed. Live unattended carry still needs a fresh grant and eligible answerer.
+
+DELTA 2026-12-19 (Crossing-drop-seen, open). Ethosengine 8cc1d6547 joined three ThinkPad refusals to its own feedback-claim@1/open events, with no unmatched or truncated entries. Four CLI tests passed. Two local daemon tests passed, including a sender seeing the refusal appear and clear after receiver policy reload without reposting the verdict. Live receiver confirmation and recovery remain open.
