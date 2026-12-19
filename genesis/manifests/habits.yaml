@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-19 (Codex idle resume, RED preserved, no station). On Shem, Codex 0.174.0 TUI without a daemon heard three berth notes from the coordinator: one at the next tool call, one through a stop held once with fixed text, and one by a resume queued after the stop with fixed text (genesis/local-dev/swarm-1219/codex-inbox/demo3). 70 hook tests and 14 sprint tests passed. Gate reds still do not reach Codex, and other devices have not run it.
-    evidence-fingerprint: sha256:8878541cf98bdf19
-    evidence-bytes: 135823
-    evidence-entries: 179
+      DELTA 2026-12-19 (Codex idle wake opt-in, RED preserved, no station). After the pre-landing review, the Codex idle wake arms its waiter only under BERTH_NOTE_WAKE=on; delivery at a tool call, at a turn start and through the stop held once stays on by default, and a Codex delivery now says whether a stop would arm the waiter. With the wake on, resumes have no bound yet; the bound and the default are for the steward to rule. On Shem 31 Codex and 45 Claude hook tests and 30 node tests passed.
+    evidence-fingerprint: sha256:f8610852c2aa228b
+    evidence-bytes: 136319
+    evidence-entries: 180
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
