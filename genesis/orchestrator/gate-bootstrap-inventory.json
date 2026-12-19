@@ -213,6 +213,11 @@
       "sha256": "92ccd0556ece3810e007cdd7040e59ba9553febc1f99a89e7046869fff683660",
       "site": "relative runtime import from the shared gate bootstrap"
     },
+    "genesis/orchestrator/gate-jenkins-shadow.mjs": {
+      "mode": "100644",
+      "sha256": "5c9765eec07d666e2ea5683c512726a6bdccc53ba4a2dd440351259574700c41",
+      "site": "literal live-stop and cost imports, and the default berth path at 860"
+    },
     "genesis/orchestrator/gate-live.mjs": {
       "mode": "100644",
       "sha256": "9d339cc8dd81a75252ca98069eded09f4eb6149b63716dca3cb3b0f3e1a8e9b0",
@@ -260,7 +265,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "a3682ac23445803f3faf2b1c4714aac26a2cc127348b462c2c5337e5e6f70d27",
+      "sha256": "923df9abfaaf467c6b045621af7ed9dc8e806f1b2a6035bd07322bd61ac27c24",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
