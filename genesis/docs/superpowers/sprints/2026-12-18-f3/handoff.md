@@ -143,3 +143,24 @@ The idle job denied Job/Build to anonymous. No status job was scheduled. Collect
 Run `python3 -B quarantine.py /absolute/path/to/brit` from this directory. The disposable receiver starts with only the base and tree. Published 0.4.2 refused the first leased update, kept the ref and left an incoming directory. The local 0.4.3 build from the changes in 83e7c2c1a passed three refusals and the subsequent acceptance. Brit's explicit_leases journey also checks a verbose post-receive hook. Fresh Shem authorization and release qualification remain outstanding.
 
 The v2 comparison review supersedes the historical 3/10 count above. Jenkins #2698–2713 had no comparison archive. #2714–2716 archived v1 hashes without the tool and settings inputs needed to independently reproduce them. The source snapshots alone rule out a skip on #2716. Its baseline and head both hash to e33bd8b7…, while #2715 compares 6d9565dc… to e33bd8b7…. Retain the 15 path observations separately. No older run counts for v2. The CI change at 017e99c7c can land independently. Collect ten qualifying natural runs including a justified Rust skip and check every paid outcome.
+
+### Brit 0.4.3 publication and receiver verification, December 19 UTC
+
+[The public release](https://github.com/ethosengine/brit/releases/tag/brit-v0.4.3) is annotated tag `7dd092eac35dcdb54249ea3416691d63fa8d398e` at `8cc1150df3fb1258eb226d420ed386d828ab90a1`. Main CI 50510715679 had refused the changed gix-fs 1.0.4 lockfile on 83e7c2c1. The correction restored three unrelated resolutions to 0.4.2. Only nine package versions moved. Candidate CI 50520997191, manual qualification 50520998649 and [main CI](https://github.com/ethosengine/brit/actions/runs/50531610642) passed, including Nexus and the isolated registry consumer on main. The read-only publisher then matched all 74 packages. A macOS dependency download timed out on the first tag run. [Attempt two](https://github.com/ethosengine/brit/actions/runs/50542395002/attempts/2) published all three targets together.
+
+ThinkPad downloaded all seven assets and checked archive contents, checksums, source and lock receipts. Linux passed the peer exercise, the quarantine test and isolated 0.4.2 to 0.4.3 upgrade and rollback. The four Linux executables matched both independent builds from `scripts/ci/build-brit-linux.sh` with Rust 1.100.0 and image `docker.io/library/rust@sha256:30a9c647e188457aac6e0bd3f9d73ae725dc3f36e57a2808ba3dde653c7c6db8`. Shem #9320 independently computed the same closure `bafyreid24duak6clfi3rdkvyfxfeydyq6eugzgvwan7zwwrvcjakvphsim`.
+
+| Linux executable | SHA-256 |
+|---|---|
+| brit | `a138b57bbf524bff926483ec158709ec26a09561837442bfccea123de3b59595` |
+| brit-verify | `f758aa5ffbbb8ed09c48eeb2043c6ccde4081737e59544051f31371d6ba58b57` |
+| brit-build-ref | `d937f127432b45a6dbd2cbfe7fa7c56ec6daafd95e784b2f56743f71fe178264` |
+| brit-rebase-retained | `2d2d24551842218f2f41b42fcabf9e64b36a0c04d8096355ae78619a07cf8bb5` |
+
+Shem #9321 used fresh advertisement #9280 and request #673 once. Ten private races passed, all twelve receiver refusals held, quarantine was empty, three restarts passed and four offline forge recoveries passed. The earlier #666 run measured zero incoming directories after each of seven hook refusals, versus seven left by 0.4.2. The stores were on one device. Cross-device pack transfer and production refs remain outside this evidence. Completed local receives allow two seconds for shutdown. A slow receiver can still reach that deadline.
+
+### Advisory comparison after landing 775fc562c89c
+
+Shem landed the three handoffs through 30af7566, e982eab3 and e98e9ce4. #2717 and #2718 still archived v1. The first five verified v2 successes are #2719, #2721, #2722, #2723 and #2724. All five stages ran on each. #2720 was unstable and excluded. #2721 correctly looked back to #2719 despite matching #2720. Only #2724 proposed skipping Rust, with the same input lists, tool identities and settings as #2723 and key `925d4a5ad63fd16f3b7bc99e2c5ec71b0c8f8677f41a98d33f2883286decab4c`. The paid check passed. Continue with natural builds. No skips are enforced.
+
+Recovery files on ThinkPad are under `.worktrees/ci-v2/genesis/a2o/reports/recovery/ci-v2/`. See published.log, published-closure.log, full-registry.log, shem2.json and paid-*.json. Run audit.py from that checkout after fetching dev. The audit checks the checkout and effective base, reconstructs both snapshots, verifies each key and predecessor, predicts before examining the paid result and checks all five decisions.
