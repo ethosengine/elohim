@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (causes found on Shem's landing of 19ce2f8be9aa). The first push was refused by one test, `gate-runner.test.mjs:202`, because the read-select child it spawns ran under the gate's own load (an eprfs gate beside it, load about 16): inside the gate it took 13 s and printed no `eprfs`; alone, at the same commit and during the same push, it took 5 s and printed it. The test reads a selection that did not finish as a selection that chose nothing. The second push reused the greens the refused push had recorded and re-ran only `orchestrator-tree`, because its newest attestation was the red; it passed in 1,037 s against about 300 s unloaded. Two cargo gates side by side on this device had reddened a gate earlier in this sprint. The landing's `GATE_REEXEC=on` sample then re-executed eprfs unattended in 3,376 s and agreed with the reused green (bafyreiawts2mal…). Not fixed: the test's reading of an unfinished selection, and its owner.
-    evidence-fingerprint: sha256:cafe14dc3089f473
-    evidence-bytes: 86895
-    evidence-entries: 112
+      DELTA 2026-12-19 (CD-key-moves, fulfilled on Ethosengine). At 48e38756ad50 all 25 input probes and 22 nonempty read probes moved. Both broken controls were caught. The steward accepts opt-in sampling for eligible landings on Ethosengine and Shem. The three unattended agreements, two preserved disagreements, Shem prerequisite acceptance and pending Rust authority decision are recorded in ci-qualification.md, ci-acceptance.md and ci-rust-style-decision.md. No default changed.
+    evidence-fingerprint: sha256:4129e68bec49aa47
+    evidence-bytes: 87375
+    evidence-entries: 113
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

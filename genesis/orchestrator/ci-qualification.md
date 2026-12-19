@@ -6,7 +6,7 @@ cites: []
 
 # CI qualification, 19 December 2026
 
-The three stations under `push-gate-pays-once` remain open. The qualification base is
+This report preserves the initial measurements and subsequent findings. The qualification base is
 `775fc562c89c`. ThinkPad retains the CI comparison series.
 
 ## CD-jenkins-shadow
@@ -71,9 +71,7 @@ The original finding remains visible. At `8e5daafd51cb` the automatic worker
 reported another sampler (PID 1396323). Only its later separate run was green.
 
 Shem also reported a jenkins-bridge agreement at 97371f036f28 in Berth #9148.
-That testimony remains separate from local measurements. The unattended comparison is below. Sampling stays opt-in pending a steward
-ruling. The local session's main checkout lacks CD-sample-session and the linked
-checkout refuses that envelope. Leave historical claims and reviews intact.
+That testimony remains separate from local measurements. The unattended comparison is below. The sampling ruling and Shem dependency review are recorded below.
 
 ## CD-rust-style-scopes
 
@@ -91,8 +89,7 @@ checks continue to decide reach. Sharing applies to the advisory preparation.
 The landing reports status parity. Byte parity comes from the standalone run.
 Shem reviewed the diff at e11af3512 in Berth #9301–9305. The review found no
 admission change and called for measured counts and explicit red evidence.
-The station needs a steward ruling on whether shadow sharing suffices or a
-separately authorized cutover before anyone claims full consolidation.
+See the [decision brief](ci-rust-style-decision.md) for the pending authority decision.
 Local recovery files are under `genesis/a2o/reports/recovery/ci-three/`.
 
 | Jenkins dev | Rust Style Gate | Selection | Paid result |
@@ -174,3 +171,28 @@ It checks owner availability at launch. The comparison covers the landing
 caller. Historical signer identity and continued owner liveness are separate.
 The fixture compares direct and restored gate child inputs, exercises both
 mismatches and a legacy lease owner, and retains the genuine red case.
+
+## CD-key-moves follow-up, 19 December
+
+The steward counts one opt-in comparison per eligible dev landing on Ethosengine and Shem. The default stays off. With `GATE_REEXEC=on`, a settled dev push with reusable candidates on an idle device selects the oldest execution. Skips and unavailable session comparisons supply no agreement. Steward ruling recorded on Ethosengine as `bafyreieutgwok65bpcvjbu2a7zzexs3qlexkm6rtqsdarkxiozxrcnauv4`.
+
+Shem reported CD-sample-session approved at `8cbe3cac4199` in #9400, review `bafyreihmgnjfrwnmpszhlcefgt4dtufugiaplnudeygmmjmwypdmi7bnh4`. Its acceptance is in the [device queue](ci-acceptance.md). The prerequisite is satisfied on Shem. At `3574d36d5f3c` the unattended Ethosengine run selected orchestrator from two candidates and agreed on key `894d8cbb3106` with the green at that commit, enrichment `bafyreigutb4tm5vimijt7n5nf33ybno3eqjmf62x66yswypymceey6i6yu`. Together with Doorway and the reported Shem EPRFS sample above this demonstrates both devices.
+
+### Disagreements retained across devices
+
+These extracts pair each Ethosengine ledger verdict (`success=true`) with its later enrichment (`outcome=red`). Another checkout can read the findings here without access to the private ledger. Neither later evidence nor the steward ruling reverses either red.
+
+| Project and original green | Red landing and closure | Original verdict and red enrichment |
+|---|---|---|
+| elohim-storage `59b00bc14` | `71f6f69c8` on `d4de1e352379` | `bafyreie7fnn3lbmd7mdae62eb6lfq5iegchdtpeff4d5zl6w2ule3t6tby` → `bafyreicyzo2uzpvoh67kphau3lsa27rzhhqbwtpgcuj7qhphxm4fwzwj7i` |
+| eprfs `da86a723973b` | `2aa890da075d` on `e6b5d74e090d` | `bafyreigzqsauw7pvt3zfhpouwskirabq22vjpibeamr5yfr4r7qfdtrcnq` → `bafyreicnmytlofjkgyepyucha4ve5lqq7onxv4e5phihlm4oyrp6bpkpoy` |
+
+Storage assumed a nice 19 parent could never spawn at 10. A disposable thread now probes permission. The focused test passed at normal priority and nice 19 with and without CAP_SYS_NICE. The nice 19 gate passed with 4,991 library tests and three ignored. At `72aa7df9c` the new key `408cc5e3b8db` agreed (`bafyreicrcw3kitbhdsifx4xpnpr4pok4dy4fzf2q6urhmrvtfv6gnph7ci`). For EPRFS see the owner isolation fix and 49-test replay above.
+
+### Revalidation for commitment bafyreigwuisg365a4exlq7xdukvdoreuwh6a5tlzisj6igifdpefjj3qjm
+
+The registered implementer renewed the claim for this session, preserving `bafyreighaopbv3hshjdgn5lmdn2ag2merufg4gdfs2jakmfx5j2hl7bemy`. The main ledger's declaration lacks the later After edge. The dev declaration requires CD-sample-session, satisfied above.
+
+With pinned submodules available and TMPDIR set to /var/tmp (the existing /tmp/.git invalidated the private-directory fixture), 157 tests passed across the mutation, bootstrap, declared-read audit, landing and hook suites. The first input run in this pass used `3574d36d5f3c`. The read run after fast-forward to `48e38756ad50` moved 22 sets with the same three empty sets and four landing-only exceptions listed above. Both deliberately broken keys were caught. The landing fixture restored nonempty caller ID and owner PID, rejected changed values, a dead owner and a legacy worker, detected a busy device and retained a real failure as red. All 28 enrichment tests passed separately, including missing candidate and result digests, cleanup on failure and stale scratch. The existing fixtures cover these failure modes. Local logs are under `genesis/a2o/reports/recovery/ci-fable-dec/`.
+
+At fixed base `48e38756ad50` the repeat passed 118/118, including bootstrap inventory, declared-read audit and all 25 input moves from 22 probe commits (68.5 s). The four projects without fingerprints still cannot reuse.

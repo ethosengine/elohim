@@ -934,13 +934,13 @@ digests: equal inputs are compared as before, and a worker session, a different 
 owner PID, a missing digest or an owner process that is not alive at launch each record
 `not-comparable` and never a green or a red. A genuine disagreement stays red. Delivered by
 Ethosengine (8610b3f48f8c, 20a8631503, 8cbe3cac4199); re-checked on Shem as a reconstruction and
-approved by a reviewer in another session; acceptance is open. Not covered, and said in
+approved by a reviewer in another session; Shem confirmed acceptance at 23:48 UTC. Not covered, and said in
 `genesis/orchestrator/ci-qualification.md`: an owner that exits during the sample, and a recycled
 PID. The mismatch is found only after the full gate run.
 
-- [ ] **CD-key-moves — for each enrolled gate a test mutates one declared input and one declared read and the key moves, and one reused verdict per dev landing is re-executed afterwards and compared** (serves push-gate-pays-once)
+- [x] **CD-key-moves — for each enrolled gate a test mutates one declared input and one declared read and the key moves, and one reused verdict per dev landing is re-executed afterwards and compared** (serves push-gate-pays-once)
 
-State: mutation tests and opt-in re-execution are running. The industry research found no source for either as a named practice; they are this plan's own soundness checks. The sample is the reused verdict whose last real execution is oldest, run after the landing, so the landing does not wait on it.
+State, 19 December 2026. Ethosengine fulfilled CD-key-moves under the steward’s ruling that opt-in sampling on Ethosengine and Shem satisfies the requirement for eligible landings. Sampling remains off by default. The [qualification report](../../../orchestrator/ci-qualification.md) records the 25 input moves, 22 read moves, the exceptions, both negative controls and the original disagreements. Shem confirmed acceptance of CD-sample-session at 23:48 UTC.
 
 - [ ] **CD-jenkins-shadow — beside a gate's real reuse decision the runner prints whether Jenkins holds a green for that exact closure, and admits nothing** (serves push-gate-pays-once)
 
@@ -952,7 +952,7 @@ State: not built; changes no key. The scoped style call runs for every cargo gat
 
 - [ ] **CD-rust-style-scopes — one Rust style scan in a landing serves every scope a cargo gate asks for** (serves push-gate-pays-once)
 
-State: not switched; the checker change exists in shadow. Opened on 2026-12-18 by the steward's ruling on CD-rust-style-once: the checker takes one scope per call, so that station shares a comparison per baseline, tree and scope, and gates with different scopes still scan once each. Correction 2026-12-19: the line here said sharing one scan across scopes "needs a change to the Rust checker"; that change is the shadow successor `epr-rust-style-v2` (`genesis/orchestrator/rust-style/shadow`, since 8472880ad4), whose cut-over conditions are in `genesis/orchestrator/rust-style/DISTRIBUTION.md`. Root-device parity on Shem at dev 1549d5a720 matched v1 on 28 of 28 scopes. Measured there, a landing that selects every cargo gate pays about 148 s of style scanning, of which about 100 s is the most this station can save. Still owed: Jenkins parity, an independent review, the companion checks (RS-SAF-01, RS-FMT-02) served from the same scan, and the switch. The numbers are in the habit atom's delta of 2026-12-19.
+See the [steward decision brief](../../../orchestrator/ci-rust-style-decision.md). State: not switched; the checker change exists in shadow. Opened on 2026-12-18 by the steward's ruling on CD-rust-style-once: the checker takes one scope per call, so that station shares a comparison per baseline, tree and scope, and gates with different scopes still scan once each. Correction 2026-12-19: the line here said sharing one scan across scopes "needs a change to the Rust checker"; that change is the shadow successor `epr-rust-style-v2` (`genesis/orchestrator/rust-style/shadow`, since 8472880ad4), whose cut-over conditions are in `genesis/orchestrator/rust-style/DISTRIBUTION.md`. Root-device parity on Shem at dev 1549d5a720 matched v1 on 28 of 28 scopes. Measured there, a landing that selects every cargo gate pays about 148 s of style scanning, of which about 100 s is the most this station can save. Still owed: Jenkins parity, an independent review, the companion checks (RS-SAF-01, RS-FMT-02) served from the same scan, and the switch. The numbers are in the habit atom's delta of 2026-12-19.
 
 ## 9. Reconciliation 2026-11-21: the market reading
 
