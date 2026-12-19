@@ -343,6 +343,8 @@ function admitGreen(project, evidence, decision, { root, env, spawn, own, enforc
   return refused;
 }
 
+const FULL_COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 /**
  * Reuse needs the dependency oracle for changes outside the attested closure too. `inputs` is the
  * input class the key being reused was computed under (gate-inputs.mjs), so selection and key agree;
@@ -353,7 +355,10 @@ export function reuseSelector(project, gateCommit, { root = ROOT, env = process.
     let diff;
     try {
       if (!commit) return { ok: false, message: 'attested commit unreadable' };
-      diff = spawn('git', ['diff', '--name-only', commit, gateCommit], { cwd: root, encoding: 'utf8' });
+      // The commit of a sibling's row is that device's word. Only a full commit ID is a revision
+      // here: a ref name would resolve on this device, and anything else is never handed to git.
+      if (!FULL_COMMIT_ID.test(String(commit))) return { ok: false, message: 'attested commit is not a full commit ID' };
+      diff = spawn('git', ['diff', '--name-only', '--end-of-options', commit, gateCommit], { cwd: root, encoding: 'utf8' });
       if (diff.status !== 0) return { ok: false, message: 'attested commit unreadable' };
     } catch {
       return { ok: false, message: 'attested commit unreadable' };

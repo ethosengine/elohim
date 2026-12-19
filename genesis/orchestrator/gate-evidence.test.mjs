@@ -1510,7 +1510,7 @@ test('selfAgentId runs the real signer streams through the pinned and the new br
 
 // A CIDv1 (dag-cbor 0x71, sha2-256 0x12, 32 bytes): the attested output a row must carry to be reused.
 const OUTPUT_CID = [1, 0x71, 0x12, 0x20, ...Array(32).fill(7)];
-const greenRow = { commit: 'aaaaaaaaa1', attestation: { success: true, agentId: publicKey, builtAt: '2026-10-24T12:00:00Z', outputCid: OUTPUT_CID } };
+const greenRow = { commit: `aaaaaaaaa1${'0'.repeat(30)}`, attestation: { success: true, agentId: publicKey, builtAt: '2026-10-24T12:00:00Z', outputCid: OUTPUT_CID } };
 // brit at 7e4a83115e: `signer --json` names the repository key; the pinned 76ba95d8a0 has no such subcommand.
 const signerReply = [isSigner, { status: 0, stdout: `{"agentId":"${publicKey}"}\n`, stderr: '' }];
 const OLD_BRIT_SIGNER = { status: 2, stdout: '', stderr: "error: unrecognized subcommand 'signer'\n\nUsage: brit-build-ref [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n" };
@@ -1519,7 +1519,7 @@ const reuseContext = { selfId: publicKey, enabled: true, mode: 'reuse', selector
 const unexpectedSelector = () => { throw new Error('selector must not be consulted'); };
 const siblingGreen = {
   source: 'sibling', device: 'did:key:z6Mksibling0001', project: project.name, closure: 'closure',
-  commit: 'siblings1', success: true, seconds: 12, at: '2026-10-24T12:00:00Z', headSeq: 7,
+  commit: `51b11d951${'0'.repeat(31)}`, success: true, seconds: 12, at: '2026-10-24T12:00:00Z', headSeq: 7,
 };
 
 test('reusableHit refuses report mode before all other checks', () => {
@@ -2651,6 +2651,7 @@ test('reuseSelector requires a readable diff and a real oracle answer when files
     gate: { projects: { fixture: { dir: '.', steps: ['build'], run: { kind: 'root-just', recipe: 'gate' } } } },
   }));
   const p = { name: 'fixture' };
+  const old = 'a'.repeat(40);
   const cases = [
     { diff: { status: 128, stdout: '' }, expected: { ok: false, message: 'attested commit unreadable' } },
     { diff: { status: 0, stdout: '' }, expected: { ok: true } },
@@ -2663,8 +2664,8 @@ test('reuseSelector requires a readable diff and a real oracle answer when files
       [(bin, args) => bin === 'git' && args[0] === 'diff', c.diff],
       [(bin, args) => bin.endsWith('brit') && args[0] === 'build' && args[1] === 'affected', c.oracle],
     ]);
-    assert.deepEqual(reuseSelector(p, 'new', { root, env: { ...env, GATE_ORACLE: 'path' }, spawn })('old'), c.expected);
-    assert.deepEqual(calls[0].args, ['diff', '--name-only', 'old', 'new']);
+    assert.deepEqual(reuseSelector(p, 'new', { root, env: { ...env, GATE_ORACLE: 'path' }, spawn })(old), c.expected);
+    assert.deepEqual(calls[0].args, ['diff', '--name-only', '--end-of-options', old, 'new']);
     if (!c.diff.stdout) assert.equal(calls.length, 1);
   }
 });
@@ -2775,9 +2776,9 @@ test('runProject reuses a sibling green, labels it sibling, and records sibling 
   assert.equal(runProject({ ...project, run: { kind: 'just', recipe: 'gate' } }, false, false, {
     root, env: { ...env, GATE_EVIDENCE: 'reuse' }, spawn, write: line => lines.push(line),
   }), 0);
-  assert.match(lines.join(''), /reused: green in 12 s on the sibling at siblings1 \(signer sibling did:key:z6Mksibling0001, independence: sibling\)/);
+  assert.match(lines.join(''), /reused: green in 12 s on the sibling at 51b11d951 \(signer sibling did:key:z6Mksibling0001, independence: sibling\)/);
   // The row's `at` is a checkout's HEAD author time, not a clock reading: no age is printed from it.
-  assert.doesNotMatch(lines.join(''), /reused: green \d+[smhd] ago at siblings1/);
+  assert.doesNotMatch(lines.join(''), /reused: green \d+[smhd] ago at 51b11d951/);
   assert.equal(calls.filter(c => c.bin === 'bash' || isPut(c.bin, c.args)).length, 0);
   const cycle = calls.find(c => c.bin === 'epr' && c.args.includes('run-kind=sibling-reused'));
   assert.ok(cycle, 'sibling reuse has its own gate-cycle run kind');
@@ -2920,7 +2921,7 @@ test('a Task gate on a local miss stands on an admitted sibling green and does n
   const { runProject } = await import('./gate-runner.mjs');
   const f = taskSiblingFixture(t);
   assert.equal(f.status(runProject), 0);
-  assert.match(f.lines.join(''), /\[gate\] elohim-storage reused: green in 12 s on the sibling at siblings1 \(signer sibling did:key:z6Mksibling0001, independence: sibling\)/);
+  assert.match(f.lines.join(''), /\[gate\] elohim-storage reused: green in 12 s on the sibling at 51b11d951 \(signer sibling did:key:z6Mksibling0001, independence: sibling\)/);
   assert.equal(f.taskRuns(), 0, 'the Task does not run');
   assert.equal(f.calls.filter(c => c.bin === 'bash' || isPut(c.bin, c.args)).length, 0);
   // The sibling is asked by the closure key siblings emit, not ark's input CID.
@@ -3294,10 +3295,32 @@ test('a habit atom changed since the green is no selector veto only for a suite 
     : { status: 1, stdout: '', stderr: 'no oracle here' });
   const env = { PATH: '/nonexistent' };
   const habit = ['genesis/orchestrator/.epr-meta/x.habit.md'];
-  assert.deepEqual(reuseSelector({ name: 'orchestrator' }, 'HEAD', { root: '/r', env, spawn: diff(habit) })('a1'), { ok: true });
+  assert.deepEqual(reuseSelector({ name: 'orchestrator' }, 'HEAD', { root: '/r', env, spawn: diff(habit) })('a1'.repeat(20)), { ok: true });
   // Any other project, whose key does not provably drop habit atoms, keeps asking the oracle.
-  assert.equal(reuseSelector(project, 'HEAD', { root: '/r', env, spawn: diff(habit) })('a1').ok, false);
-  assert.equal(reuseSelector({ name: 'orchestrator' }, 'HEAD', { root: '/r', env, spawn: diff(['genesis/orchestrator/x.mjs']) })('a1').ok, false);
+  assert.equal(reuseSelector(project, 'HEAD', { root: '/r', env, spawn: diff(habit) })('a1'.repeat(20)).ok, false);
+  assert.equal(reuseSelector({ name: 'orchestrator' }, 'HEAD', { root: '/r', env, spawn: diff(['genesis/orchestrator/x.mjs']) })('a1'.repeat(20)).ok, false);
+});
+
+test('reuseSelector hands git only a full commit ID, after the end of options', async () => {
+  const { reuseSelector } = await import('./gate-runner.mjs');
+  const calls = [];
+  const spawn = (bin, args) => {
+    calls.push([bin, ...args]);
+    return { status: 0, stdout: '' };
+  };
+  const select = reuseSelector({ name: 'orchestrator' }, 'b'.repeat(40), { root: '/r', env: { PATH: '/nonexistent' }, spawn });
+  const refused = { ok: false, message: 'attested commit is not a full commit ID' };
+  // A row's commit is a sibling's word: an option, a ref this device would resolve, a short or
+  // upper-case ID and a padded ID are none of them revisions here, and git is not asked.
+  for (const commit of ['--output=.husky/_/pre-push', '-p', 'HEAD', 'origin/dev', 'a'.repeat(39), 'A'.repeat(40), `${'a'.repeat(40)}\n`, ` ${'a'.repeat(40)}`, 'a'.repeat(41)]) {
+    assert.deepEqual(select(commit), refused, JSON.stringify(commit));
+  }
+  assert.deepEqual(calls, []);
+  for (const commit of ['a'.repeat(40), 'c'.repeat(64)]) assert.deepEqual(select(commit), { ok: true });
+  assert.deepEqual(calls, [
+    ['git', 'diff', '--name-only', '--end-of-options', 'a'.repeat(40), 'b'.repeat(40)],
+    ['git', 'diff', '--name-only', '--end-of-options', 'c'.repeat(64), 'b'.repeat(40)],
+  ]);
 });
 
 test('epr peer verdicts failure is a miss and the gate runs', async t => {

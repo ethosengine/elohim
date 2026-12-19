@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (CD-reading, inbound cite). Jenkins eprfs #350 caught the fabric spec’s stale station-design fingerprint after 1549d5a72. The push ran eprfs-live-corpus alone. The exact flow_parity test failed locally before a scoped cite refresh and passed afterwards. The station-design addition lists follow-up work and leaves the stage definition intact. The storage permission fix also passed the clean gate at nice 19 on 6ca00f007.
-    evidence-fingerprint: sha256:52dfd551a4ec0ed7
-    evidence-bytes: 77303
-    evidence-entries: 91
+      DELTA 2026-12-19 (reuse selector, hardening). The selecting-change check now accepts only a full commit ID for the attested commit and ends git's options before the two revisions; a row naming anything else is not reusable and git is not asked. A sibling row's commit is that device's word, and the writer already required a full ID where the reader and this check did not. `gate-evidence.test.mjs` 184 of 184 on Shem, with a new case for the refusals; `gate-runner`, `gate-inputs` and both `gate-key-moves` test files 232 passed, none failed. The reader half (`epr peer verdicts`) is not changed here.
+    evidence-fingerprint: sha256:a2aa59719a37e6cd
+    evidence-bytes: 77907
+    evidence-entries: 92
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
