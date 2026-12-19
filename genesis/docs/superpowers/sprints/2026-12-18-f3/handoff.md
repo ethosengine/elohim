@@ -24,3 +24,39 @@ The client reads the folded inbox and checks both sessions, device DID, exact re
 ## Jenkins selection remains open
 
 ThinkPad commit 4342dccc05c9fb37ae8b89e9f10ab2e89992c2af adds the five stage predictions. CI_STAGE_SHADOW=off disables them. Only an identical paid comparison from the preceding successful job run can predict a Rust skip. Preserve the original path selector as a separate reading. Jenkins MCP initialized with a session crumb and returned build 2710 before integration. That build does not count. After integration collect ten qualifying executions with all five lines and actual results. Investigate every disagreement. CD-jenkins-shadow still requires its separate gate-only landing. The integrator owns the Elohim Brit pin after SSR.
+
+## Evidence at 03:50 UTC on December 19
+
+ThinkPad, integrator via Berth #8971 and #8980, and Claude-family review #8975, #8976 and #8985 hold on Brit 0502d5fb837eafa532c0aac6bcfb85a5d38ab441 and the conversion at Elohim 1549d5a720fb91305240e4c8b7ff20e2212e5649. Ark retains the witness pointer. Legacy epoch migration remains a separate Elohim issue pending device rollout. The pinned build in scripts/ci/build-brit-linux.sh used docker.io/library/rust@sha256:30a9c647e188457aac6e0bd3f9d73ae725dc3f36e57a2808ba3dde653c7c6db8.
+
+ThinkPad took 23m50s. Shem took 36m46s and reported identical hashes in #9001. Native isolated EPR ingestion and both independent closure calculations returned bafyreiaowzv6fpxhqqxrbofrjpseopqzovwhgp2zbbx2cdtiyorkc5kxhu. The candidate archive installed, upgraded from 0.3.21 and rolled back. Interrupted replay recovered on an isolated 128 MiB tmpfs. The native, Nehalem and Haswell CPU checks passed. The no-upload Nexus preflight verified existing crates up to the new gitoxide-core 0.65.2 dependency, unavailable until main publishes it.
+
+| Linux executable | Candidate SHA-256 |
+| --- | --- |
+| brit | b79588f830c9d235a14ce369472556efc146ad1f58f55fd5ed0100096af59c5c |
+| brit-build-ref | d937f127432b45a6dbd2cbfe7fa7c56ec6daafd95e784b2f56743f71fe178264 |
+| brit-rebase-retained | 7db3a778aa3de783b53b07c80287184c084e0c76e9e8204658d300adf1dd4dff |
+| brit-verify | 69ff4b56d6b213ac4afa09281da4cfbba8f7a8e3d9ce6f918c976065ad47e268 |
+
+### Settlement testimony
+
+Shem #8984 verified the imported advertisement by adding the receiving fold's via field. ThinkPad reversed that binding with FlowRecord::cid, recovering bafyreidiradkypmb6k4c2tcr4bp46tt427ophe3u2j7ma7adcvlw5nxoue for #8966. The device exchange carried the authorization. The two push processes and receiver ran on Shem, with a separate offline forge fixture. The clock covers shared race start to winning push completion on Shem only.
+
+| Fixture | Winner | Milliseconds |
+| --- | --- | ---: |
+| 01 | right | 1159 |
+| 02 | right | 46 |
+| 03 | left | 44 |
+| 04 | left | 44 |
+| 05 | left | 47 |
+| 06 | left | 45 |
+| 07 | right | 54 |
+| 08 | left | 44 |
+| 09 | right | 48 |
+| 10 | right | 45 |
+
+Median 45.5 ms, nearest-rank p90 54 ms including the cold run. Berth #9002–9005 report ten single winners, stale and divergent refusals, reopen with fsck and both tips retained. Base 435e63d81489a38c6caf9b924b45d756b1b814f2, left bd96b60fedd73bc010b439246d9aaa11a0d082bf, right a42e0a8d7ade3c1677802a271881ab21b0292c34. The offline forge stayed at base until reconciliation. Each accepted head advanced to merge 279336b15f89c79b2e4e02adc0feaa38e046709a in 41–64 ms and the restored private forge followed in 40–59 ms. The driver refused wrong-device and replay requests. Shem holds genesis/a2o/reports/recovery/f3-transport-shem-20261219 with SHA256SUMS digest e7edf0a4757885822fb921281dfc009c48679b1eb43c4a2983e9853da1cc0f7a. ThinkPad holds the folded testimony, not a second copy of the raw results.
+
+Receiver enforcement is a separate test. Run receiver-test.sh with the 0.4.2 bin directory first on PATH. This local journey uses synthetic Berth input and real receive-pack. Empty inbox refused, admitted base advanced, stale and divergent retries refused, both tips retained, merge advanced, replay refused. Reopen is not a device restart. Production F3 stays open.
+
+The CI branch now ends at ee7cc02b00daac8a55b9005443b5c09216f2f271. The reviewed inventory includes the updated suite and Jenkinsfile. The three dispatch and coverage tests passed.
