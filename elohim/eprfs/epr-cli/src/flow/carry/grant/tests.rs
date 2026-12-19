@@ -587,3 +587,18 @@ fn jenkins_requires_explicit_service_scope_for_every_signed_project() {
         assert!(service_projects(&[scoped.clone(), other.into()]).is_none());
     }
 }
+
+#[test]
+fn jenkins_observation_requires_the_pinned_runner_and_exact_branches() {
+    let mut bound = bound_with_refs(&["review/topic"]);
+    bound.projects = vec!["service:jenkins:gate-only:doorway".into()];
+    assert_eq!(
+        jenkins_projects(&bound, "did:key:zRunner"),
+        Some(vec!["doorway".into()])
+    );
+    assert!(jenkins_projects(&bound, "did:key:zOther").is_none());
+    for bad in ["*", "review/*", "dev", "main", "refs/heads/dev", ""] {
+        bound.refs = vec!["review/topic".into(), bad.into()];
+        assert!(jenkins_projects(&bound, "did:key:zRunner").is_none());
+    }
+}

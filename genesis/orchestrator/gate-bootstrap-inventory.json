@@ -215,7 +215,7 @@
     },
     "genesis/orchestrator/gate-jenkins-shadow.mjs": {
       "mode": "100644",
-      "sha256": "c1d1c69a13523a77fe593733c38cbb9cfb22fcbd6e8b7c1f8c6a337f31105d36",
+      "sha256": "0d4d30b0d39209d38e0cf59ea4a7b52fa8a37f3d57edaa1a104ad016ecd0b179",
       "site": "literal live-stop and cost imports, and the default berth path at 860"
     },
     "genesis/orchestrator/gate-live.mjs": {
@@ -265,7 +265,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "465a57681ac797d87c0abc3eb585015f8b1c072726a198dfcf30e5c9e7f241de",
+      "sha256": "16108c447885a778bb8c548523134f04781559331631eace36c73ffeeaac41bf",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
@@ -355,12 +355,12 @@
     },
     "genesis/orchestrator/rust-style/checks/src/main.rs": {
       "mode": "100644",
-      "sha256": "344ac8e8481c17463a6fd6f16c72104cb0de2e5e8701883d11d0e601cdaa5142",
+      "sha256": "745b7cd25630fbd2dc57f354576b6b2dd5fc019c920413a8f866367081e3f096",
       "site": "companion Rust style checks for safety documentation and formatter exclusions"
     },
     "genesis/orchestrator/rust-style/checks/src/scan.rs": {
       "mode": "100644",
-      "sha256": "6c2cfe9ef4efc9e9f859ea8e28c3f9932c6cc0303724765a34bcf19fa5e39fd9",
+      "sha256": "d24edac03101fd051a17605ed75e2b5391db0000647c7ba994b92889781e3486",
       "site": "companion Rust style checks for safety documentation and formatter exclusions"
     },
     "genesis/orchestrator/rust-style/scan/Cargo.toml": {
@@ -385,7 +385,7 @@
     },
     "genesis/orchestrator/rust-style/shadow/src/main.rs": {
       "mode": "100644",
-      "sha256": "a4f1aa35f57c50530d9b23368e0db73dd06721a28baa70103ad27e5733f52474",
+      "sha256": "e2b9109f6d3a96247b89b32b8d5ef8c9adabc59ffe16ad745a3586857f00aa20",
       "site": "isolated Rust style successor workspace for paired comparison"
     },
     "genesis/orchestrator/rust-style/src/discipline.rs": {

@@ -129,13 +129,17 @@ function processInfo(pid) {
 // pgrep is only a shortlist. A shell, editor or node -e quoting the command
 // has no script entry point for this job. Never split arguments on spaces.
 function runningScript({ executable, argv }, script) {
-  if (!['node', 'nodejs'].includes(basename(executable))) return false;
+  if (executable !== process.execPath && !/^node(?:js)?(?:[-.]?v?\d+(?:\.\d+)*)?$/.test(basename(executable))) return false;
   let i = 1;
   while (argv[i]?.startsWith('-')) {
     const flag = argv[i++];
     if (flag === '--') break;
     if (['-e', '--eval', '-p', '--print'].includes(flag) || /^--(eval|print)=/.test(flag)) return false;
-    if (['-r', '--require', '--import', '--loader', '--conditions', '--env-file'].includes(flag)) i++;
+    if (['-r', '--require', '--import', '--loader', '--experimental-loader', '--conditions', '-C',
+      '--env-file', '--env-file-if-exists', '--input-type', '--title', '--inspect-port',
+      '--icu-data-dir', '--openssl-config', '--redirect-warnings', '--diagnostic-dir',
+      '--trace-event-categories', '--trace-event-file-pattern', '--report-directory',
+      '--report-filename', '--heapsnapshot-signal', '--experimental-policy', '--experimental-default-type'].includes(flag)) i++;
   }
   return argv[i] && basename(argv[i]) === script;
 }

@@ -29,8 +29,9 @@ export async function superviseGate({ root, env, spawn, execute, sign, request }
     validFrom: bound.validFrom, validUntil: bound.validUntil, startedAt, exitedAt,
   }));
   const signature = await sign(bytes);
+  if (!Buffer.isBuffer(signature) || signature.length !== 64) throw Error('invalid signature');
   const receipt = bytes.toString('base64url') + '.' + signature.toString('base64url');
-  if (!verify(null, bytes, publicKey(bound.runner), signature) || signature.length !== 64 || receipt.length > 4096) throw Error('invalid receipt');
+  if (!verify(null, bytes, publicKey(bound.runner), signature) || receipt.length > 4096) throw Error('invalid receipt');
   return receipt;
 }
 

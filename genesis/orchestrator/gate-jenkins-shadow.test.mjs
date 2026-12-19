@@ -89,7 +89,7 @@ test('an archived supervisor receipt survives harvest, requires a separate scope
       project: { name: project, manifestPath: 'build-manifest.json' }, evidence: { key, material, dirty: false, buildRefBin: 'brit' } });
   }
   assert.match(read(), /holds a green/);
-  assert.match(read({ success: false }), /holds a green/);
+  assert.match(read({ success: false }), /gate-only build #73: Jenkins holds a green/);
   for (const input of [
     { pins: { GATE_JENKINS_GRANT: '' } }, { corrupt: true }, { status: 1 }, { checks: [] },
     { scope: { kind: undefined, service: undefined, mode: undefined } },

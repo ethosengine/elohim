@@ -13,7 +13,14 @@ pub enum Rule {
 
 // The shared synchronous evaluator takes a plain scanner function. Bind one rule
 // for one comparison so a formatter cleanup cannot pay down unsafe-code debt.
-thread_local! { static ACTIVE: Cell<Option<Rule>> = const { Cell::new(None) }; }
+thread_local! {
+    static ACTIVE: Cell<Option<Rule>> = const { Cell::new(None) };
+    static PARSES: Cell<usize> = const { Cell::new(0) };
+}
+
+pub fn parse_count() -> usize {
+    PARSES.get()
+}
 
 impl Rule {
     pub fn id(self) -> &'static str {
@@ -43,6 +50,7 @@ impl Rule {
         }) {
             return Ok(Vec::new());
         }
+        PARSES.set(PARSES.get() + 1);
         let file = syn::parse_file(source).map_err(|e| format!("{path}: {e}"))?;
         let mut visitor = Checks {
             rule: self,

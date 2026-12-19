@@ -667,12 +667,15 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // The network upgrade adds the iroh-gossip and swapvec READMEs to both nodes,
   // plus five embedded holochain_metrics JSON files to storage. Removing only
   // those vendor reads restores both pins at c3ef1baefd.
+  // 2026-12-19: V2 embeds checks/src/scan.rs in its method. Removing only
+  // genesis/orchestrator/rust-style/checks/src/scan.rs from both bridge
+  // read sets reproduces their pins at 775fc562c89c. No unresolved reads.
   const expected = new Map([
     ['elohim-storage', '150b352d60a5074db3026f0858799024c245523a00519c7bbab237af40b62192'],
     ['steward-node', 'fdcca772b017218c3844469fe9caaecef8f8ea839a60c99acf4f2ab90ed5698c'],
     ['elohim-ark', '9391ec9f8eebaacca2cfad5c23e7e0e3af6a0d3d3fc6ae60d6763dc1b7b5d9fd'],
-    ['cargo-bridge', '8aebb2835639f9c3b2d0a8b90d8d9d8db56f6d04b550fb470c43f6451a796c82'],
-    ['jenkins-bridge', 'ab93a9f12b91f1d117e4420c3ec3b7c2db9c47c52bb9391df60cb11c2bbc04f4'],
+    ['cargo-bridge', '168763885e552d9ffb1d3e10bd658b50e174a9f6194071469923c8abb4ffc1bf'],
+    ['jenkins-bridge', 'b5fc4292b5a84595e9d6e320496be4397ced6e2e7ca633964221d5098d786d3a'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));

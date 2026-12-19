@@ -160,6 +160,8 @@ fn one_preparation_serves_overlapping_scopes() {
     );
     assert_eq!(output.status.code(), Some(1));
     let rows: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(rows["preparations"], 1);
+    assert_eq!(rows["companion_parses"], 1);
     for row in rows["scopes"].as_array().unwrap() {
         assert_eq!(row["primary_status"], 0);
         assert_eq!(row["status"], u8::from(row["scope"] != "elsewhere"));

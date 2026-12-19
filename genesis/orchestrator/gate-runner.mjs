@@ -3082,18 +3082,24 @@ function shadowRustStyle(projects, { base, head, full = false, root = ROOT } = {
     return null;
   }
   if (result.status === 124) return null; // The wrapper already reported its timeout.
-  if (result.status !== 0 && result.status !== 1) {
+  if (![0, 1, 2].includes(result.status)) {
     console.error('[rust-style-shadow] parity unconfirmed; v1 remains authoritative');
     return null;
   }
   try {
     const prepared = JSON.parse(result.stdout);
     if (checker !== checkerDigest(root) || prepared.preparations !== 1 ||
-        prepared.scopes.length !== scopes.size || prepared.scopes.some(row =>
-          !scopes.has(row.scope) || !row.checks?.['RS-SAF-01'] || !row.checks?.['RS-FMT-02'])) {
-      throw Error('incomplete preparation');
+        new Set(prepared.scopes.map(row => row.scope)).size !== prepared.scopes.length) {
+      throw Error('inconsistent preparation');
     }
-    console.error(`[rust-style-shadow] method=${prepared.method} preparations=1 parsed_sources=${prepared.parsed_sources} prepared_ms=${prepared.prepared_ms} scopes=${scopes.size}`);
+    prepared.scopes = prepared.scopes.filter(row => scopes.has(row.scope) &&
+      [0, 1].includes(row.status) && row.report && row.checks?.['RS-SAF-01'] && row.checks?.['RS-FMT-02']);
+    for (const scope of scopes) {
+      if (!prepared.scopes.some(row => row.scope === scope)) {
+        console.error(`[rust-style-shadow] scope=${JSON.stringify(scope)} unavailable; v1 remains authoritative`);
+      }
+    }
+    console.error(`[rust-style-shadow] method=${prepared.method} preparations=${prepared.preparations} parsed_sources=${prepared.parsed_sources} companion_parses=${prepared.companion_parses} prepared_ms=${prepared.prepared_ms} scopes=${prepared.scopes.length}`);
     return { ...prepared, checker };
   } catch {
     console.error('[rust-style-shadow] invalid prepared report; v1 remains authoritative');

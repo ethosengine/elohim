@@ -57,6 +57,9 @@ fn run() -> Result<bool, String> {
         }
         reports.insert(rule.id(), report);
     }
+    if std::env::var("RUST_STYLE_TIMING").as_deref() == Ok("1") {
+        eprintln!("[rust-style] companion_parses={}", scan::parse_count());
+    }
     if json {
         println!(
             "{}",

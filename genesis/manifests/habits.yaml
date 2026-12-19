@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (CD-jenkins-shadow, CD-sample-session, CD-key-moves and CD-rust-style-scopes open). ci-qualification.md records the service provisioning gap, retained detached comparisons, the passing mutation matrix and 28 byte-matched primary and companion scopes at uid 0 and 1234. All 16 paired fixtures passed. Jenkins #2717 and #2718 paid 392.110 and 392.756 s. No authority or default changed.
-    evidence-fingerprint: sha256:0c423844f5a315ce
-    evidence-bytes: 84231
-    evidence-entries: 107
+      DELTA 2026-12-19 (Shem review #9301–9305, stations remain open). The runner and both standalone UIDs measured one advisory preparation, 2,390 primary parses and 80 companion parses with identical rows across 28 scopes. The 191 focused tests include the corrected bridge read pins. The report preserves the EPRFS red and separates the automatic skip from a later green.
+    evidence-fingerprint: sha256:21d6c85505791e40
+    evidence-bytes: 84603
+    evidence-entries: 108
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

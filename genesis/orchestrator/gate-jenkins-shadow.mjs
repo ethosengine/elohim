@@ -81,7 +81,7 @@ function signedReading({ root, project, commit, evidence, spawn, env }, node, ga
   if (!bound || row.validFrom !== bound.validFrom || row.validUntil !== bound.validUntil
       || !(Date.parse(bound.validFrom) <= Date.parse(row.startedAt)
         && Date.parse(row.startedAt) <= Date.parse(row.exitedAt) && Date.parse(row.exitedAt) <= Date.now())) return unverified;
-  return compareJenkins(expected, { ...row, grantVerified: true });
+  return `gate-only build #${row.build}: ${compareJenkins(expected, { ...row, grantVerified: true })}`;
 }
 
 export function jenkinsReading({ root, project, commit, evidence, spawn, verifyExecution, env }) {

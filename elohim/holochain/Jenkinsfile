@@ -3063,7 +3063,12 @@ pipeline {
                 always {
                     script {
                         if (isGateOnly()) {
-                            archiveArtifacts artifacts: 'gate-execution.txt', allowEmptyArchive: true, followSymlinks: false
+                            try {
+                                archiveArtifacts artifacts: 'gate-execution.txt', allowEmptyArchive: true, followSymlinks: false
+                            } catch (Exception e) {
+                                if (e.toString().contains('Interrupted')) throw e
+                                echo '[gate-execution] optional receipt could not be archived'
+                            }
                         }
                     }
                 }

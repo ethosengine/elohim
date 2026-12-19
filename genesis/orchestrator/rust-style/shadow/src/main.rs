@@ -219,8 +219,14 @@ fn run() -> Result<u8, String> {
         .map(|revision| repository::commit(&root, &revision))
         .transpose()?;
     let base = repository::merge_base(&root, &base, head.as_deref().unwrap_or("HEAD"))?;
-    let before = Snapshot::load(&root, Some(&base))?;
-    let after = Snapshot::load(&root, head.as_deref())?;
+    let mut preparations = 0;
+    let mut prepare = || -> Result<_, String> {
+        let before = Snapshot::load(&root, Some(&base))?;
+        let after = Snapshot::load(&root, head.as_deref())?;
+        preparations += 1;
+        Ok((before, after))
+    };
+    let (before, after) = prepare()?;
     let target = head.as_deref().unwrap_or("working-tree");
 
     let mut reports = Vec::new();
@@ -282,8 +288,9 @@ fn run() -> Result<u8, String> {
         .unwrap_or(0);
     let prepared_ms = started.elapsed().as_millis();
     let parsed_sources = scan::parsed_sources();
+    let companion_parses = companion::parse_count();
     if let Some(oracle) = oracle {
-        eprintln!("[rust-style-shadow] method={method} preparations=1 parsed_sources={parsed_sources} prepared_ms={prepared_ms}");
+        eprintln!("[rust-style-shadow] method={method} preparations={preparations} parsed_sources={parsed_sources} companion_parses={companion_parses} prepared_ms={prepared_ms}");
         for report in &reports {
             if !paired_shadow(&oracle, &root, &base, head.as_deref(), report)? {
                 status = 2;
@@ -328,7 +335,8 @@ fn run() -> Result<u8, String> {
         "{}",
         serde_json::json!({
             "method": method,
-            "preparations": 1,
+            "preparations": preparations,
+            "companion_parses": companion_parses,
             "parsed_sources": parsed_sources,
             "prepared_ms": prepared_ms,
             "scopes": reports,

@@ -152,6 +152,7 @@ describe('the device is busy: skip, never wait', () => {
       assert.equal(busy('/bin/bash', path), null);
       assert.equal(busy('/bin/node', '-e', path), null);
       assert.equal(busy('/bin/node', 'other.mjs', path), null);
+      assert.match(busy('/bin/node-24', '--title', 'gate', path), /pid 42/);
       assert.match(busy('/bin/node', '--import', 'hook', path), /pid 42/);
     }
   });

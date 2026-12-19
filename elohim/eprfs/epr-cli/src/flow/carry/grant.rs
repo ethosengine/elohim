@@ -899,6 +899,24 @@ fn service_projects(projects: &[String]) -> Option<Vec<String>> {
         .collect()
 }
 
+fn jenkins_projects(bound: &VerifiedGrantBound, runner: &str) -> Option<Vec<String>> {
+    if bound.runner != runner
+        || bound.refs.is_empty()
+        || bound.refs.iter().any(|branch| {
+            branch.is_empty()
+                || matches!(branch.as_str(), "dev" | "main")
+                || branch.starts_with("refs/")
+                || branch.len() > 200
+                || !branch
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
+        })
+    {
+        return None;
+    }
+    service_projects(&bound.projects)
+}
+
 /// Observation only. No acting, voiding or admission API accepts this view.
 pub(crate) fn jenkins_audit(
     root: &Path,
@@ -924,7 +942,14 @@ pub(crate) fn jenkins_audit(
     let projects = result
         .verified_bound
         .as_ref()
-        .and_then(|bound| service_projects(&bound.projects));
+        .and_then(|bound| jenkins_projects(bound, runner));
+    result.checks.push(GrantCheck {
+        check: "current grant names only Jenkins gate-only projects and exact non-shared branches",
+        passed: projects.is_some(),
+        basis: GrantCheckBasis::Content,
+        voids: false,
+        detail: "requires a current, audited service bound".into(),
+    });
     if projects.is_none() {
         result.status = "failed";
         result.verified_bound = None;

@@ -886,7 +886,7 @@ fn run_carry(args: &[String]) -> FlowResult<ExitCode> {
     }
     if args.first().map(String::as_str) != Some("verify-grant") {
         return Err(FlowError::InvalidArguments(format!(
-            "usage: epr flow carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       epr flow carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       {CARRY_RECORD_USAGE}\n       {ADMIT_VERDICT_USAGE}\n       {}\n       {}\n       {}\n       {}",
+            "usage: epr flow carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       epr flow carry verify-grant <commitment-cid> --jenkins-runner <did> --json [--root DIR]\n       epr flow carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       {CARRY_RECORD_USAGE}\n       {ADMIT_VERDICT_USAGE}\n       {}\n       {}\n       {}\n       {}",
             carry::proposal::USAGE,
             carry::watcher::ANSWERER_USAGE,
             carry::watcher::OBSERVE_USAGE,
@@ -895,7 +895,12 @@ fn run_carry(args: &[String]) -> FlowResult<ExitCode> {
     }
     let (opts, rest) = parse_global(&args[1..])?;
     if let [grant, flag, runner] = rest.as_slice() {
-        if flag == "--jenkins-runner" && opts.json {
+        if flag == "--jenkins-runner" {
+            if !opts.json {
+                return Err(FlowError::InvalidArguments(
+                    "verify-grant --jenkins-runner requires --json".into(),
+                ));
+            }
             let (audit, code) = carry::grant::jenkins_audit(&opts.root, grant, runner)?;
             println!("{audit}");
             return Ok(code);

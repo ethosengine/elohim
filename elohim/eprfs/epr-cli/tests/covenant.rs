@@ -521,6 +521,10 @@ fn grant_until(delta: TimeDelta) -> String {
 }
 
 fn grant_verification_fixture(quote: &str) -> (Fixture, String) {
+    scoped_verification_fixture(quote, "eprfs", "self/*")
+}
+
+fn scoped_verification_fixture(quote: &str, project: &str, branch: &str) -> (Fixture, String) {
     let f = Fixture::new();
     f.stand(MATTHEW);
     f.affirm();
@@ -537,14 +541,49 @@ fn grant_verification_fixture(quote: &str) -> (Fixture, String) {
             "--valid-until",
             &until,
             "--project",
-            "eprfs",
+            project,
             "--ref",
-            "self/*",
+            branch,
         ],
     );
     f.bind_envelope(SESSION, MATTHEW);
     let commitment = grant["commitment"].as_str().unwrap().to_string();
     (f, commitment)
+}
+
+#[test]
+fn verify_grant_jenkins_observation_is_scoped_and_read_only() {
+    for (project, branch, allowed) in [
+        ("service:jenkins:gate-only:doorway", "review/topic", true),
+        ("service:jenkins:gate-only:doorway", "review/*", false),
+        ("doorway", "review/topic", false),
+    ] {
+        let (f, commitment) = scoped_verification_fixture("fixture observation", project, branch);
+        let ledger = f.root().join(".eprfs/status/flows.jsonl");
+        let before = std::fs::read(&ledger).unwrap();
+        for runner in [f.did.as_str(), "other"] {
+            let out = f.flow(&[
+                "carry",
+                "verify-grant",
+                &commitment,
+                "--jenkins-runner",
+                runner,
+                "--root",
+                f.root().to_str().unwrap(),
+                "--json",
+            ]);
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let succeeds = allowed && runner == f.did;
+            assert_eq!(out.status.success(), succeeds, "{report}");
+            if succeeds {
+                assert_eq!(report["verifiedBound"]["projects"], json!(["doorway"]));
+                assert_eq!(report["verifiedBound"]["kind"], "service-grant@1");
+            } else {
+                assert!(report.get("verifiedBound").is_none());
+            }
+        }
+        assert_eq!(std::fs::read(ledger).unwrap(), before);
+    }
 }
 
 #[test]
