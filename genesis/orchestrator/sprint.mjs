@@ -23,6 +23,9 @@ sprint wait stations
 sprint wait evidence
 sprint wait forecast
 Wait options: --timeout SECONDS (default 14400), --notify codex, --json
+wait inbox --session S [--reader R] [--fresh]: the detached form a Codex stop hook arms; it names its
+  session, reads reader R (default sprint-wait), with --fresh first passes R through to its end, and
+  completes only on an addressed note.
 Use a background command in Claude. Codex notifications target only CODEX_THREAD_ID.
 Each wait exits on one result. Exit 124 means timeout. A Jenkins failure is a result.
 Use EPR_BIN=/absolute/path/to/epr for station reads during the upgrade.`;
@@ -161,10 +164,12 @@ export async function monitor(mode, signal, emit, read = observe, pause = sleep,
 async function main() {
   const { positionals: [mode = 'status', ...args], values } = parseArgs({
     allowPositionals: true, options: { json: { type: 'boolean' }, help: { type: 'boolean' },
-      timeout: { type: 'string' }, notify: { type: 'string' } },
+      timeout: { type: 'string' }, notify: { type: 'string' }, session: { type: 'string' },
+      reader: { type: 'string' }, fresh: { type: 'boolean' } },
   });
   if (values.help) return console.log(usage);
-  if (mode !== 'wait' && (args.length || values.timeout !== undefined || values.notify !== undefined)) throw new Error(usage);
+  if (mode !== 'wait' && (args.length || values.timeout !== undefined || values.notify !== undefined
+      || values.session !== undefined || values.reader !== undefined || values.fresh)) throw new Error(usage);
   const emit = event => show(event, values.json);
   if (mode === 'status') {
     if (!values.json) console.log(render(snapshot()));
@@ -188,7 +193,7 @@ async function main() {
   const timeout = setTimeout(() => controller.abort(new Error('timeout')), seconds * 1000);
   const signal = controller.signal;
   try {
-    const event = await wait(args, { root, epr, signal }, source => monitor(source ? 'wait-' + source : 'wait', signal, emit));
+    const event = await wait(args, { root, epr, signal, session: values.session, reader: values.reader, fresh: values.fresh === true }, source => monitor(source ? 'wait-' + source : 'wait', signal, emit));
     signal.throwIfAborted();
     clearTimeout(timeout);
     emit(event);
