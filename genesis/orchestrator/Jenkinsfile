@@ -2331,7 +2331,26 @@ def hydrateClosureFields(String pipelineName, def buildNumber, String branch) {
 }
 
 def withClosureFields(String name, Map result) {
-    return result + hydrateClosureFields(name, result?.buildNumber, env.BRANCH_NAME)
+    def fields = hydrateClosureFields(name, result?.buildNumber, env.BRANCH_NAME)
+    // Only relay a supervisor's opaque signature. The candidate never has a signing key.
+    if (name == 'elohim-edge' && gateOnlyRun() && result?.buildNumber) {
+        def branch = env.CHANGE_ID ? "PR-${env.CHANGE_ID}" : env.BRANCH_NAME
+        def target = "downstream-artifacts/gate-${result.buildNumber}"
+        try {
+            copyArtifacts(projectName: "elohim-edge/${branch}", selector: specific(result.buildNumber.toString()),
+                filter: 'gate-execution.txt', target: target, optional: true, fingerprintArtifacts: false)
+            def path = "${target}/gate-execution.txt"
+            def files = findFiles(glob: path)
+            if (files.size() == 1 && !files[0].directory && files[0].length <= 4096) {
+                def receipt = readFile(path).trim()
+                if (receipt.size() <= 4096) fields.gateExecution = [receipt: receipt, branch: branch]
+            }
+        } catch (Exception e) {
+            if (e.toString().contains('Interrupted')) throw e
+            echo '[gate-execution] optional supervisor receipt unavailable'
+        }
+    }
+    return result + fields
 }
 
 /**
@@ -2510,6 +2529,23 @@ def archiveRunnerGateKeys() {
     }
 }
 
+// Archive candidates only. The validation job owns the signing key.
+def rustStyleArtifacts(boolean offer) {
+    if (offer && (env.BRANCH_NAME != 'dev' || env.CHANGE_ID)) return
+    try {
+        if (sh(script: 'test -r /etc/elohim/rust-style/validator.pem', returnStatus: true) != 0) return
+        if (offer) {
+            archiveArtifacts artifacts: '.rust-style-target/offer-*/*', allowEmptyArchive: true, followSymlinks: false
+        } else {
+            copyArtifacts(projectName: 'rust-style-validator', selector: lastSuccessful(),
+                filter: 'validated/**', target: '.rust-style-target', optional: true, fingerprintArtifacts: false)
+        }
+    } catch (Exception e) {
+        if (e.class.simpleName == 'FlowInterruptedException') throw e
+        echo '[rust-style] optional checker artifact transfer unavailable'
+    }
+}
+
 pipeline {
     agent {
         kubernetes {
@@ -2521,9 +2557,18 @@ spec:
   serviceAccount: ee-jenkins
   nodeSelector:
     node-type: edge
+  volumes:
+  - name: rust-style-policy
+    configMap:
+      name: rust-style-validator
+      optional: true
   containers:
   - name: rust-style
     image: rust:1.100.0-bookworm
+    volumeMounts:
+    - name: rust-style-policy
+      mountPath: /etc/elohim/rust-style
+      readOnly: true
     command: [cat]
     tty: true
     resources:
@@ -2826,6 +2871,7 @@ spec:
             steps {
                 container('rust-style') {
                     sh 'git config --global --add safe.directory "*"'
+                    script { rustStyleArtifacts(false) }
                     script { stageComparison(false) }
                     withEnv(["GIT_PREVIOUS_SUCCESSFUL_COMMIT=${env.STYLE_PREVIOUS_SUCCESSFUL_COMMIT ?: ''}",
                              "STAGE_PRIOR=${env.STAGE_PRIOR ?: ''}",
@@ -2833,6 +2879,7 @@ spec:
                         sh 'bash genesis/orchestrator/rust-style-ci.sh'
                     }
                     script { stageComparison(true) }
+                    script { rustStyleArtifacts(true) }
                 }
             }
         }

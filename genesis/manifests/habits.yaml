@@ -2535,10 +2535,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-19 (Rust Style measurement). The CI wrapper reports tool preparation, locked fetch, formatting, lint, tests, checker builds, scans and shadow time on stderr. All 24 selection and timing tests passed, including unchanged stdout and exit 17. Jenkins phase measurements remain outstanding.
-    evidence-fingerprint: sha256:7e741ac9c643afa3
-    evidence-bytes: 13299
-    evidence-entries: 29
+      DELTA 2026-12-19. Native technical reviews of the existing F6-standing and F6-k1 reports matched their evidence CIDs. The original storage gate confirms both required tests, 5,945 unfiltered passes, 58 ignored and one nested pass. The F6-k1 correction still triggers revalidation. No acceptance or authority change.
+    evidence-fingerprint: sha256:f75ce6d6fe2050ab
+    evidence-bytes: 13616
+    evidence-entries: 30
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (CD-sample-session and CD-key-moves, settlement pending). At 97371f036f an empty Cargo cache missed chrono and forced the whole-tree fallback. Gate reuse now misses there and the populated cache restored bafkr4ibkpnuseexgl7aovdw5g6nibwqkvyzds4jap4idn6tg6kmtr6m5im. All four gates without step fingerprints remain ineligible. The expanded fixture retained both results and ordinary and worker children observed equal session inputs, with a genuine failure still red (45 detached tests and the landing hook fixture). Shem reported a5c2ab02e8ff orchestrator b344407aa6d3 non-comparable (#9138) and 97371f036f28 jenkins-bridge 5f1abb478fb6 agreeing with ff24c0f7a8 (#9140). The local peer fold confirms the original greens only. Prior reds stand.
-    evidence-fingerprint: sha256:a9c1cc0e5ef13ad5
-    evidence-bytes: 81179
-    evidence-entries: 100
+      DELTA 2026-12-19. Historical CD-rust-style-once scoped replay was technically reviewed against push-a6.log and the five focused tests. Full CI checks caught image-pin adjacency and a declarative model cost of 4,530 versus 4,500 allowed. Keeping artifact transfer in a separate method brought it to 4,387 and all ten Jenkinsfiles passed lint.
+    evidence-fingerprint: sha256:fc40702b2d92679e
+    evidence-bytes: 82449
+    evidence-entries: 103
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

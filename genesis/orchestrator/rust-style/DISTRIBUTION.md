@@ -96,12 +96,32 @@ the HEAD commit message or `RUST_STYLE_SHADOW_V2=0` in its environment. Both
 disable only the advisory run. A timeout preserves the authoritative exit.
 
 During the trial, Jenkins exercises the paired fixtures as advisory evidence.
-The keyed `rust-style-checker` recipe qualifies v1. Before cut-over, that
-recipe must also enforce fmt, Clippy, tests for the successor workspace and
-the paired fixture matrix (`--verify-shadow`).
+The keyed `rust-style-checker` recipe enforces fmt, Clippy and tests for both
+workspaces and the companion, plus the paired fixture matrix (`--verify-shadow`).
 
 Land the switch, runner and pre-push changes as one batch outside an active
 carry interval. Re-pin the carry inventory for the changed wrappers and all
 checker sources the carry can build. Keep v1 in shadow for ten landings. A
 disagreement leaves v1 authoritative and requires an append-only revert of the
 switch. The migration batch carries only checker-related changes to Rust source.
+
+## CI executable reuse
+
+The optional `rust-style-validator` ConfigMap holds an Ed25519 public key
+(`validator.pem`) and the trusted builder environment digest (`environment`,
+`sha256:` followed by 64 lowercase hex digits). Enable it only on immutable
+builders bound to that digest, with controlled tools, dependencies and
+environment. A moving image tag alone cannot establish that binding.
+
+A successful dev run with paired fixtures can archive an unsigned
+`.rust-style-target/offer-<key>/`. An independent validator must establish the
+input key, run the full locked validation in the named environment and check
+the three executables before signing the exact bytes of `manifest.json`.
+Keep signing credentials outside candidate jobs. Publish the manifest, raw
+`manifest.sig` and executables under `validated/<key>/` in the validator job.
+An offer alone establishes no trust. The job and policy require operator
+provisioning. Missing or rejected artifacts leave the full CI path in force.
+
+On a hit, CI copies verified bytes into a fresh private directory and runs
+the authoritative scan, advisory shadow when enabled, and mandatory companion
+against the current baseline and head. Scan results are never cached.

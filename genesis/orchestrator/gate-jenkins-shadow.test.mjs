@@ -33,3 +33,69 @@ test('exhaustion and unavailable reads stay advisory and end accounting', () => 
     assert.deepEqual(events, exhausted ? [] : ['begin', 'end', 'record']);
   }
 });
+
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { planAttestations } from './scripts/brit-attest.mjs';
+import { jenkinsMethod, jenkinsReading } from './gate-jenkins-shadow.mjs';
+
+test('an archived supervisor receipt survives harvest, requires a separate scoped audit, and stays advisory', t => {
+  const root = mkdtempSync(join(tmpdir(), 'jenkins-shadow-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const manifest = '{"pipeline":"elohim-edge"}';
+  writeFileSync(join(root, 'build-manifest.json'), manifest);
+  mkdirSync(join(root, 'current'));
+  writeFileSync(join(root, 'current/epr'), '', { mode: 0o700 });
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const x = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url');
+  let runner = '';
+  for (let n = BigInt('0xed01' + x.toString('hex')); n; n /= 58n) {
+    runner = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'[Number(n % 58n)] + runner;
+  }
+  runner = 'did:key:z' + runner;
+  const { commit, key, project } = local;
+  const material = JSON.stringify({ v: 3, project, run: { recipe: 'test' }, runner: 'driver', recipeFile: 'file', manifest });
+  const grant = 'b' + 'a'.repeat(58), branch = 'review', build = 73;
+  const steward = 'human:fixture';
+  const env = { GATE_JENKINS_SPONSOR: steward, GATE_JENKINS_GRANT: grant, GATE_JENKINS_SERVICE: runner, EPR_STORE: root };
+  const bound = { kind: 'service-grant@1', service: 'service:jenkins', mode: 'gate-only', steward,
+    runner, projects: [project], refs: [branch], validFrom: '2026-01-01T00:00:00Z', validUntil: '2100-01-01T00:00:00Z' };
+  function read({ change, scope, status = 0, checks = [{ passed: true }], pins, corrupt = false } = {}) {
+    const payload = Buffer.from(JSON.stringify({
+      ...green, method: jenkinsMethod(material), type: 'jenkins-gate-execution@1', pipeline: 'elohim-edge',
+      runner, grant, branch, build, exitedAt: '2026-01-02T00:00:00Z', ...change,
+    }));
+    const signature = sign(null, payload, privateKey);
+    if (corrupt) signature[0] ^= 1;
+    const receipt = payload.toString('base64url') + '.' + signature.toString('base64url');
+    const graph = { commitSha: commit, buildNumber: 52, results: {
+      'elohim-edge': { result: 'SUCCESS', buildNumber: build, gateExecution: { branch, receipt } },
+    } };
+    const { planned: [{ args }] } = planAttestations(graph, { commit, manifestBytes: () => manifest, tree: 'c'.repeat(40) });
+    const node = {
+      epoch: 3, scheme: 0, key: [237, 1], sig: [1, 2], commit, stepName: 'ci:elohim-edge', success: true,
+      hardwareProfile: args[args.indexOf('--hardware') + 1],
+    };
+    const spawn = (command, argv) => {
+      if (command === 'brit') return { status: 0, stdout: JSON.stringify(node) };
+      if (command === 'git') return { status: 0, stdout: join(root, '.git') };
+      assert.equal(command, join(root, 'current/epr'));
+      assert.deepEqual(argv, ['flow', 'carry', 'verify-grant', grant, '--json', '--root', root]);
+      return { status, stdout: JSON.stringify({ status: 'verified', commitment: grant, checks, verifiedBound: { ...bound, ...scope } }) };
+    };
+    return jenkinsReading({ root, spawn, commit, env: { ...env, ...pins },
+      project: { name: project, manifestPath: 'build-manifest.json' }, evidence: { key, material, dirty: false, buildRefBin: 'brit' } });
+  }
+  assert.match(read(), /holds a green/);
+  for (const input of [
+    { pins: { GATE_JENKINS_GRANT: '' } }, { corrupt: true }, { status: 1 }, { checks: [] },
+    { scope: { kind: undefined, service: undefined, mode: undefined } },
+    { scope: { kind: 'device-grant@1' } }, { scope: { service: 'other' } },
+    { scope: { mode: 'publish' } }, { scope: { steward: 'human:other' } }, { checks: [{ passed: false }] },
+    { scope: { refs: ['dev'] } }, { scope: { runner: 'other' } }, { scope: { projects: ['other'] } },
+    { scope: { validUntil: '2026-01-01T00:00:00Z' } },
+    ...['key', 'method', 'project', 'commit', 'gateOnly', 'grant', 'runner', 'build', 'branch', 'result'].map(field => ({ change: { [field]: 'wrong' } })),
+  ]) assert.doesNotMatch(read(input), /holds a green/);
+});

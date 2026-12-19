@@ -2,7 +2,7 @@
 // Detached, decision-free sampling of one reused gate verdict.
 
 import {
-  closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeSync,
+  closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
@@ -339,11 +339,14 @@ export async function runEnrichSample(options, {
     }
   }
   // Scratch is swept on later runs. Keep a compact comparison alongside it.
-  const summary = openSync(`${scratchPath}.json`, 'wx', 0o600);
   try {
-    writeSync(summary, JSON.stringify({ project, commit, closure, verdictCommit, observed, outcome, reason, enriched }) + '\n');
+    writeFileSync(`${scratchPath}.json`, JSON.stringify({
+      project, commit, closure, verdictCommit, observed, outcome, reason, enriched,
+    }) + '\n', { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    // The enrichment has already been attempted. A full disk may also prevent logging.
+    try { line(`comparison summary unavailable (${error.code || 'write failed'})`); } catch { /* best effort */ }
   } finally {
-    closeSync(summary);
     closeSync(log);
   }
   return { outcome, reason, seconds: gateSeconds, enriched, logPath, samplePath };

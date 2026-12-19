@@ -315,3 +315,61 @@ test('phase timing preserves verdict bytes and the original failure', () => {
   assert.equal(result.status, 17);
   assert.match(result.stderr, /rust-style-time phase=scan rc=17 start=\d+\.\d+ end=\d+\.\d+/);
 });
+
+test('only validated checker bytes from the pinned producer are reusable', async t => {
+  const { generateKeyPairSync, sign } = await import('node:crypto');
+  const { offer, restore, closure } = await import('./rust-style/cache.mjs');
+  const fx = fixture(t);
+  const image = 'sha256:' + 'a'.repeat(64);
+  const input = 'genesis/orchestrator/rust-style/Cargo.lock';
+  for (const path of [input, '.cargo/config.toml', 'genesis/orchestrator/cargo-lint.mjs']) put(fx.root, path, 'one');
+  const keyOf = (flags = '', tool = '1') =>
+    closure(fx.root, image, { HOME: fx.dir, RUSTFLAGS: flags }, () => tool);
+  const key = keyOf();
+  for (const name of ['NODE_OPTIONS', 'RUST_STYLE_SHADOW_BIN', 'GIT_CONFIG_GLOBAL', 'LD_PRELOAD']) {
+    assert.throws(() => closure(fx.root, image, { HOME: fx.dir, [name]: 'changed' }, () => '1'), /override/);
+  }
+  assert.notEqual(key, closure(fx.root, image, { HOME: fx.dir, RUSTFLAGS: '', LIBRARY_PATH: 'changed' }, () => '1'));
+  assert.notEqual(key, keyOf('changed'));
+  assert.notEqual(key, keyOf('', '2'));
+  put(fx.root, input, 'two');
+  assert.notEqual(key, keyOf());
+  const pair = generateKeyPairSync('ed25519');
+  const pem = k => k.publicKey.export({ type: 'spki', format: 'pem' });
+  const target = () => mkdtempSync(join(fx.dir, 'target-'));
+  const load = (id = key, signer = pair, dest = target()) => restore(id, pem(signer), fx.dir, dest);
+  assert.throws(() => load(), /ENOENT/);
+  const names = ['epr-rust-style', 'epr-rust-style-checks', 'epr-rust-style-v2'];
+  for (const name of names) put(fx.bin, name, name);
+  const store = join(fx.dir, key);
+  offer(key, fx.bin, store);
+  assert.throws(() => load(), /ENOENT/);
+  const manifest = readFileSync(join(store, 'manifest.json'));
+  put(store, 'manifest.sig', sign(null, manifest, pair.privateKey));
+  assert.throws(() => load(key, generateKeyPairSync('ed25519')), /untrusted/);
+  const dest = target();
+  load(key, pair, dest);
+  for (const name of names) {
+    assert.equal(readFileSync(join(dest, name), 'utf8'), name);
+    put(store, name, 'broken');
+    assert.throws(() => load(), /damaged/);
+    put(store, name, name);
+  }
+  put(store, 'manifest.json', manifest + ' ');
+  assert.throws(() => load(), /untrusted/);
+});
+
+test('verified hits still scan v1, shadow and companion without cargo and retain the strongest exit', t => {
+  const fx = fixture(t);
+  for (const [tool, rc] of [['cargo', 99], ['epr-rust-style', 1], ['epr-rust-style-v2', 0], ['epr-rust-style-checks', 2]]) {
+    put(fx.bin, tool, `#!/bin/sh\necho ${tool} >> "${fx.marker}"\necho ${tool}\nexit ${rc}\n`);
+    chmodSync(join(fx.bin, tool), 0o755);
+  }
+  const result = spawnSync('bash', ['-c', `
+    source "$1/rust-style-build-env.sh"
+    style_validated_pair="$2/epr-rust-style"
+    RUST_STYLE_SHADOW_V2=1 rust_style_reach "$1" "$style_validated_pair" --base HEAD --head HEAD
+  `, '_', HERE, fx.bin], { encoding: 'utf8', env: { ...process.env, PATH: fx.bin + ':' + process.env.PATH } });
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(readFileSync(fx.marker, 'utf8'), 'epr-rust-style\nepr-rust-style-v2\nepr-rust-style-checks\n');
+});

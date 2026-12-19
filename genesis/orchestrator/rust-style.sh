@@ -60,6 +60,7 @@ fi
 # --verify: both, in the original order, for a direct full run.
 style_manifest="$style_root/genesis/orchestrator/rust-style/Cargo.toml"
 checks_manifest="$style_root/genesis/orchestrator/rust-style/checks/Cargo.toml"
+shadow_manifest="$style_root/genesis/orchestrator/rust-style/shadow/Cargo.toml"
 style_checker_legs=(
   fmt -- cargo fmt --manifest-path "$style_manifest" --check
   ::: lint -- node "$style_root/genesis/orchestrator/cargo-lint.mjs" --quiet --locked --manifest-path "$style_manifest" --all-targets -- -D warnings
@@ -67,6 +68,10 @@ style_checker_legs=(
   ::: checks-fmt -- cargo fmt --manifest-path "$checks_manifest" --check
   ::: checks-lint -- node "$style_root/genesis/orchestrator/cargo-lint.mjs" --quiet --locked --manifest-path "$checks_manifest" --all-targets -- -D warnings
   ::: checks-test -- cargo test --quiet --locked --manifest-path "$checks_manifest"
+  ::: shadow-fmt -- cargo fmt --manifest-path "$shadow_manifest" --check
+  ::: shadow-lint -- node "$style_root/genesis/orchestrator/cargo-lint.mjs" --quiet --locked --manifest-path "$shadow_manifest" --all-targets -- -D warnings
+  ::: shadow-test -- cargo test --quiet --locked --manifest-path "$shadow_manifest"
+  ::: paired-fixtures -- bash "$style_root/genesis/orchestrator/rust-style.sh" --verify-shadow
 )
 style_distribution_leg=(
   distribution -- python3 -I -S -B "$style_root/genesis/orchestrator/rust-style/test_source_distribution.py"

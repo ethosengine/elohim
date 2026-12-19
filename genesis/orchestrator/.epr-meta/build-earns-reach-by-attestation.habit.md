@@ -92,3 +92,5 @@ DELTA 2026-12-18 (F6-standing design edited to the rulings and read once, unwire
 DELTA 2026-12-18 (F6-standing and row 265). The reviewed redraft landed in ec7a53431d3e with question 3 held. Storage gate at 59b00bc14 exited 0, including signer mismatch, forged or unbound records, legacy labels and three keys resolving to one voice. Household serving passed 4/4 with three peers (sha256:2ee26305c6b10fcd). This covers serving only. Release graduation still needs the mandate, a real resolver and the promotion space. No council or graduation was activated.
 
 DELTA 2026-12-19 (Rust Style measurement). The CI wrapper reports tool preparation, locked fetch, formatting, lint, tests, checker builds, scans and shadow time on stderr. All 24 selection and timing tests passed, including unchanged stdout and exit 17. Jenkins phase measurements remain outstanding.
+
+DELTA 2026-12-19. Native technical reviews of the existing F6-standing and F6-k1 reports matched their evidence CIDs. The original storage gate confirms both required tests, 5,945 unfiltered passes, 58 ignored and one nested pass. The F6-k1 correction still triggers revalidation. No acceptance or authority change.

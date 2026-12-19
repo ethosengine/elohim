@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Build-context floor shared by the local and CI Rust-style wrappers.
+# Never trust an inherited cache selection.
+unset style_validated_pair
 
 # Keep measurements off the checker's report channel. Preserve even signal exits.
 style_phase() {
@@ -67,6 +69,10 @@ rust_style_prepare() {
       cargo build --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/Cargo.toml" --bin epr-rust-style || exit 2
       set -- --against "$binary" "$@"
     fi
+    if [[ "${1:-}" == --validated-pair ]]; then
+      shift
+      exec "${binary}-v2" --root "$root" "$@"
+    fi
     cargo build --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/shadow/Cargo.toml" --bin epr-rust-style-v2 || exit 2
     if [[ "${1:-}" == --verify-shadow ]]; then
       RUST_STYLE_SHADOW_BIN="${binary}-v2" cargo test --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/Cargo.toml" --test reach -- --include-ignored
@@ -77,6 +83,7 @@ rust_style_prepare() {
       "${binary}-v2" --root "$root" "$@" || check_rc=$?
       if ((check_rc <= 1)); then
         RUST_STYLE_SHADOW_BIN="${binary}-v2" cargo test --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/Cargo.toml" --test reach -- --include-ignored >&2 || exit 2
+        if [[ -n "${style_fixture_marker:-}" ]]; then touch "$style_fixture_marker" || true; fi
       fi
       exit "$check_rc"
     else
@@ -100,11 +107,13 @@ rust_style_check_with_shadow() {
   style_phase scan "$style_binary" --root "$style_root" "$@" || style_rc=$?
   if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 ]]; then
     local -a style_shadow_args=()
+    local -a style_pair_arg=()
+    if [[ "${style_validated_pair:-}" == "$style_binary" ]]; then style_pair_arg+=(--validated-pair); fi
     local style_arg
     for style_arg in "$@"; do
       [[ "$style_arg" == --json ]] || style_shadow_args+=("$style_arg")
     done
-    if style_phase shadow rust_style_prepare "$style_root" "$style_binary" --against "$style_binary" "${style_shadow_args[@]}" >/dev/null; then
+    if style_phase shadow rust_style_prepare "$style_root" "$style_binary" "${style_pair_arg[@]}" --against "$style_binary" "${style_shadow_args[@]}" >/dev/null; then
       :
     elif [[ $? != 1 && $? != 124 ]]; then
       echo '[rust-style-shadow] parity unconfirmed; v1 remains authoritative' >&2
@@ -129,8 +138,10 @@ rust_style_reach() {
   local primary=0 extra=0
   rust_style_check_with_shadow "$root" "$binary" "$@" || primary=$?
   if (( primary > 1 )); then return "$primary"; fi
-  style_phase checks-build cargo build --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/checks/Cargo.toml" --bin epr-rust-style-checks || return 2
-  style_phase checks-scan "$CARGO_TARGET_DIR/debug/epr-rust-style-checks" --root "$root" "${checks[@]}" || extra=$?
+  if [[ "${style_validated_pair:-}" != "$binary" ]]; then
+    style_phase checks-build cargo build --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/checks/Cargo.toml" --bin epr-rust-style-checks || return 2
+  fi
+  style_phase checks-scan "${binary}-checks" --root "$root" "${checks[@]}" || extra=$?
   if (( extra > primary )); then return "$extra"; fi
   return "$primary"
 }

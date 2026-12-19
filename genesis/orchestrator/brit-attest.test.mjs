@@ -725,3 +725,26 @@ test('REFUSED concurrent update and refusing-to-write are expected refusals: war
   assert.deepEqual(boom.report.refused, []);
   assert.equal(boom.report.deferred.length, 2);
 });
+
+test('only a gate branch relays a bounded receipt and later build provenance refreshes the same tree', () => {
+  const w = workspace(), bin = stub(w);
+  const input = JSON.parse(readFileSync(w.graphPath));
+  const edge = input.results['elohim-edge'];
+  const receipt = 'abc.' + 'a'.repeat(86);
+  for (const gateExecution of [{ branch: 'dev', receipt }, { branch: 'review', receipt: 'a'.repeat(4097) + receipt }]) {
+    edge.gateExecution = gateExecution;
+    assert.equal(JSON.parse(flag(planAttestations(input, ctx).planned[0].args, '--hardware')).gateExecution, undefined);
+  }
+  edge.gateExecution = { branch: 'review', receipt };
+  writeFileSync(w.graphPath, JSON.stringify(input));
+  const hardware = JSON.parse(flag(planAttestations(input, ctx).planned[0].args, '--hardware'));
+  const note = { inputsHash: w.git('rev-parse', w.sha + '^{tree}'), success: true };
+  const run = profile => {
+    writeFileSync(join(w.dir, 'present.ci:elohim-edge'), JSON.stringify({ ...note, hardwareProfile: JSON.stringify(profile) }));
+    return JSON.parse(invoke(w, bin).stdout).written.some(item => item.step === 'ci:elohim-edge');
+  };
+  assert.equal(run({}), true);
+  assert.equal(run(hardware), false);
+  assert.equal(run({ ...hardware, gateExecution: { ...hardware.gateExecution, build: 12 } }), true);
+  assert.equal(run({ ...hardware, orchestratorBuild: input.buildNumber + 1, gateExecution: undefined }), false);
+});

@@ -2423,7 +2423,7 @@ export function runProject(project, printOnly, namesOnly, {
   if (jenkinsShadowMode(env) === 'shadow' && evidence.key) {
     const observedAt = clock();
     sharedReadShadowBudget ||= readShadowPushBudget(env, clock);
-    write(jenkinsLine({ root, project, commit: gateCommit, evidence, spawn, verifyExecution: verifyJenkinsExecution }, sharedReadShadowBudget));
+    write(jenkinsLine({ root, project, commit: gateCommit, evidence, spawn, env, verifyExecution: verifyJenkinsExecution }, sharedReadShadowBudget));
     started += clock() - observedAt;
   }
   // GATE_FENCE_SCOPE=shadow (default; `off` adds no read, spawn or write; there is no `on`):

@@ -12,7 +12,7 @@
 //
 // A writer reads before it writes. `build get` is brit's verified read of the note already on
 // the commit, and it only NAMES what the put replaces: an existing note with the same inputsHash
-// and verdict is preserved, including its builtAt timestamp (`present`); a verified note for
+// and verdict (and, where carried, the same supervisor receipt) is preserved, including its builtAt timestamp (`present`); a verified note for
 // another tree or verdict is named and replaced under the same lock (`rewritten`); a note brit
 // reports `unverifiable:` is absent to this reader, named once with its ref and reason, and
 // replaced; a note this device could not read is named and its write is deferred — nothing is
@@ -329,6 +329,13 @@ export function readBuildNote(step, commit, { buildRefBin, root, spawn = spawnSy
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const buildNumber = value => /^(?:[1-9][0-9]*)$/.test(String(value)) && Number.isSafeInteger(Number(value));
+// Brit releases return the signed hardware profile as an object or as JSON text.
+export function ciHardware(node) {
+  try {
+    return typeof node.hardwareProfile === 'string' ? JSON.parse(node.hardwareProfile) : node.hardwareProfile;
+  } catch { return null; }
+}
+
 export function validateGraph(graph) {
   if (!object(graph) || typeof graph.commitSha !== 'string' || !/^[a-f0-9]{40}$/i.test(graph.commitSha)) throw new Error('invalid commitSha: full 40-hex SHA required');
   if (!buildNumber(graph.buildNumber)) throw new Error('invalid buildNumber: numeric build identity required');
@@ -379,6 +386,16 @@ export function planAttestations(graph, ctx) {
       runner: 'jenkins', performer: 'service:jenkins', provenance: r.url ?? null,
       orchestratorBuild, writer: ctx.machine,
     };
+    // Relay only opaque, bounded gate-only artifacts. This device signs provenance,
+    // not execution. The shadow independently checks the supervisor and its grant.
+    const gate = r.gateExecution;
+    if (pipeline === 'elohim-edge' && buildNumber(r.buildNumber) && object(gate)
+        && typeof gate.receipt === 'string' && gate.receipt.length <= 4096
+        && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}$/.test(gate.receipt)
+        && typeof gate.branch === 'string' && /^[a-zA-Z0-9_./-]{1,200}$/.test(gate.branch)
+        && !['dev', 'main'].includes(gate.branch)) {
+      hardware.gateExecution = { receipt: gate.receipt, branch: gate.branch, build: Number(r.buildNumber), result };
+    }
     const plan = (step, kind, output, inputs, success, extra = {}) => planned.push({
       pipeline, step, kind,
       args: ['build', 'put', '--step', step, '--manifest', rawCid(manifest), ...output,
@@ -386,6 +403,7 @@ export function planAttestations(graph, ctx) {
         '--hardware', JSON.stringify({ ...hardware, inputsHashKind: kind, ...extra }), '--commit', ctx.commit],
     });
     plan(`ci:${pipeline}`, 'tree', ['--output-json', JSON.stringify(record)], ctx.tree, SUCCEEDED.has(result));
+    delete hardware.gateExecution;
     for (const [step, closure] of Object.entries(r.closure ?? {})) {
       if (r.closureHit?.[step] === true) {
         skipped.push({ pipeline, step, why: 'closure hit: nothing produced' });
@@ -534,7 +552,13 @@ export async function main(argv, { env = process.env } = {}) {
         } else if (existing.state === 'unverifiable') {
           warn(`${ref} on ${existing.commit} is unverifiable (${existing.reason}); replacing it`);
         } else if (existing.state === 'verified') {
-          if (existing.node.inputsHash === inputs && existing.node.success === success) {
+          const incoming = JSON.parse(p.args[p.args.indexOf('--hardware') + 1]);
+          const previous = ciHardware(existing.node);
+          const gateChanged = (incoming.gateExecution || previous?.gateExecution)
+            && incoming.orchestratorBuild >= (previous?.orchestratorBuild ?? 0)
+            && ['receipt', 'branch', 'build', 'result'].some(field =>
+              incoming.gateExecution?.[field] !== previous?.gateExecution?.[field]);
+          if (!gateChanged && existing.node.inputsHash === inputs && existing.node.success === success) {
             report.present.push(entry);
             console.error(`[brit-attest] present ${p.step}`);
             continue;

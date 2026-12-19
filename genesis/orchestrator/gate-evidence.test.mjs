@@ -335,7 +335,7 @@ test('carry-only native evaluation ignores candidate Cargo/rustup config and pre
   });
   assert.equal(miss.key, undefined);
   assert.match(miss.line, /offline native resolution fell back/);
-  assert.ok(miss.line.includes('CARGO_TARGET_DIR="$(slot_path "$(detect_family "$PWD")" elohim/eprfs dev)"'));
+  assert.ok(miss.line.includes('slot="$(worktree_slot_path "$(detect_family "$PWD")" elohim/eprfs dev "$PWD")"'));
   assert.ok(miss.line.includes(`RUSTUP_TOOLCHAIN=${toolchain} RUSTFLAGS="" cargo fetch --locked --manifest-path elohim/eprfs/Cargo.toml`));
   const honest = gateEvidence(nativeProject, { env, root, commit: 'HEAD', cargoEnv, spawn });
   assert.match(honest.key, /^[0-9a-f]{64}$/, honest.line);
@@ -3437,6 +3437,16 @@ for (const [name, summary, status, tap] of [
     }
   });
 }
+
+test('native recovery names the declared workspace and omits unsafe shell commands', () => {
+  const diagnose = workspace => nativeGateState({ dir: 'some/project', run: { cargo: { workspace } } }, {
+    root: '/nowhere', toolchain: '1.100.0',
+    run: () => ({ status: 0, stdout: JSON.stringify({ closure: [{ path: '.' }] }) }),
+  }).miss;
+  assert.match(diagnose('another/crate'), /worktree_slot_path .* another\/crate dev .*--manifest-path another\/crate\/Cargo.toml/);
+  assert.match(diagnose(undefined), /--manifest-path some\/project\/Cargo.toml/);
+  for (const path of ['../other', 'unsafe;id', '/abs']) assert.doesNotMatch(diagnose(path), /cargo fetch/);
+});
 
 test('a native evaluator older than the verb names itself, not the closure', function evaluator_miss_names_the_device(t) {
   const project = { dir: 'elohim/eprfs' };

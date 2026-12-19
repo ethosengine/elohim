@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, fstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -28,6 +28,7 @@ function fixture(t, {
   pnpmStatus = 0,
   gateTimeout = false,
   gateThrows = false,
+  existingSummary = false,
   rows = row => [row],
   namedCommit = COMMIT,
   verdictCommit = null,
@@ -41,6 +42,7 @@ function fixture(t, {
     calls.push(call);
     if (command === 'pgrep') return { status: 1 };
     if (isGate(call)) {
+      if (existingSummary) writeFileSync(`${resolve(options.env.GATE_SAMPLE_RESULT, '..')}.json`, 'prior');
       if (gateThrows) throw new TypeError('gate exploded\nwith a second line');
       now += 4_500;
       if (gateTimeout) return { status: null, error: { code: 'ETIMEDOUT', message: 'timed out' } };
@@ -99,6 +101,16 @@ function enrichCall(calls) {
 }
 
 describe('detached enrichment sample', () => {
+  test('an unavailable summary preserves the original file and successful enrichment', async t => {
+    const { run, calls } = fixture(t, { existingSummary: true });
+    const result = await run();
+    assert.equal(result.outcome, 'green');
+    assert.equal(result.enriched, true);
+    assert.equal(readFileSync(`${resolve(result.logPath, '..')}.json`, 'utf8'), 'prior');
+    assert.match(readFileSync(result.logPath, 'utf8'), /comparison summary unavailable \(EEXIST\)/);
+    assert.throws(() => fstatSync(enrichCall(calls).options.stdio[1]), { code: 'EBADF' });
+  });
+
   for (const [gateStatus, outcome] of [[0, 'green'], [3, 'red']]) {
     test(`gate exit ${gateStatus} records ${outcome} only after naming the verdict and matching closure`, async t => {
       const sample = fixture(t, { gateStatus });

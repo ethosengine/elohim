@@ -132,6 +132,24 @@ if [[ "${CI_STAGE_SHADOW:-on}" != off && -n "${BUILD_NUMBER:-}" ]]; then
   trap - EXIT
   timeout 30 node "$style_root/genesis/orchestrator/ci-stage-shadow.mjs" "$style_base" || stage_unmeasured
 fi
+# A supervisor supplies a read-only environment identity, public key and
+# artifact store. No private key is available to a candidate checkout.
+cache_driver=genesis/orchestrator/rust-style/cache.mjs
+cache_key=
+unset style_fixture_marker
+if [[ -r /etc/elohim/rust-style/environment && -f "$cache_driver" ]] &&
+   cache_dir=$(mktemp -d); then
+  trap 'rm -rf -- "$cache_dir"' EXIT
+  if cache_key=$(timeout 30 node "$cache_driver" restore "$cache_dir"); then
+    echo "rust-style cache hit $cache_key" >&2
+    style_validated_pair="$cache_dir/epr-rust-style"
+    RUST_STYLE_SHADOW_V2="${RUST_STYLE_SHADOW_V2:-1}" rust_style_reach "$style_root" "$style_validated_pair" --base "$style_base" --head HEAD
+    exit $?
+  fi
+  cache_key=$(timeout 30 node "$cache_driver" key) || cache_key=
+  export style_fixture_marker="$cache_dir/fixtures-ok"
+fi
+echo 'rust-style cache miss, running full validation' >&2
 # Warm locked dependencies separately. Cargo in the paid steps still decides
 # whether missing dependencies prevent validation.
 for manifest in genesis/orchestrator/rust-style/{,checks/}Cargo.toml; do
@@ -147,3 +165,9 @@ bash "$style_root/genesis/orchestrator/gate-steps.sh" \
   ::: checks-lint -- style_phase checks-lint node genesis/orchestrator/cargo-lint.mjs --locked --manifest-path genesis/orchestrator/rust-style/checks/Cargo.toml --all-targets -- -D warnings \
   ::: checks-test -- style_phase checks-test cargo test --locked --manifest-path genesis/orchestrator/rust-style/checks/Cargo.toml \
   ::: check -- bash -c 'source "$1/genesis/orchestrator/rust-style-build-env.sh" && style_phase build cargo build --locked --manifest-path genesis/orchestrator/rust-style/Cargo.toml --bin epr-rust-style && RUST_STYLE_SHADOW_V2="${RUST_STYLE_SHADOW_V2:-1}" RUST_STYLE_SHADOW_FIXTURES="${RUST_STYLE_SHADOW_FIXTURES:-1}" rust_style_reach "$1" "$CARGO_TARGET_DIR/debug/epr-rust-style" --base "$2" --head HEAD' _ "$style_root" "$style_base"
+
+# Only offer a complete green run with passing shadow fixtures. A missing
+# offer or a publication error cannot change the verdict.
+if [[ -n "$cache_key" && -f "${style_fixture_marker:-}" ]]; then
+  timeout 30 node "$cache_driver" offer "$CARGO_TARGET_DIR/offer-$cache_key" "$cache_key" >&2 || true
+fi

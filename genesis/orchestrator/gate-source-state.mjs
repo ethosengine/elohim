@@ -54,9 +54,14 @@ export function nativeGateState(project, { root, env = process.env, run = spawnS
   // SourceState reserves "." for the conservative fallback. Keep it for
   // source consumers, but never certify it as a resolved Cargo closure.
   if (Array.isArray(state.closure) && state.closure.some(row => row?.path === '.')) {
-    return { miss: 'offline native resolution fell back to the whole checkout; check rustc and restore the cache outside the gate with '
-      + 'source genesis/agentic/bin/pool-lib.sh && CARGO_TARGET_DIR="$(slot_path "$(detect_family "$PWD")" elohim/eprfs dev)" '
-      + `RUSTUP_TOOLCHAIN=${toolchain} RUSTFLAGS="" cargo fetch --locked --manifest-path elohim/eprfs/Cargo.toml` };
+    const miss = 'offline native resolution fell back to the whole checkout; check rustc and restore the cache outside the gate';
+    const workspace = project.run?.cargo?.workspace ?? project.dir;
+    // Only print a copyable command for a repository-relative workspace and a plain pin.
+    if (typeof workspace !== 'string' || !workspace.split('/').every(part => /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(part))
+        || !/^[a-zA-Z0-9_.-]+$/.test(toolchain)) return { miss };
+    return { miss: miss + ' with (source genesis/agentic/bin/pool-lib.sh && '
+      + `slot="$(worktree_slot_path "$(detect_family "$PWD")" ${workspace} dev "$PWD")" && `
+      + `CARGO_TARGET_DIR="$slot" RUSTUP_TOOLCHAIN=${toolchain} RUSTFLAGS="" cargo fetch --locked --manifest-path ${workspace}/Cargo.toml)` };
   }
   if (state.clean !== true || state.status !== '') return { miss: 'source closure dirty' };
   if (typeof state.closureCid !== 'string' || !/^bafkr4i[a-z2-7]{52}$/.test(state.closureCid)) {
