@@ -325,7 +325,7 @@
     },
     "genesis/orchestrator/rust-style-build-env.sh": {
       "mode": "100644",
-      "sha256": "efe964b534adf13959f00b39ef255e13637154a452406bd8f428e1919728ee6b",
+      "sha256": "87da81a3ec74cc371bba25aba9ab5732b403f612334dc58fa3ec4b7e9bdc7ad6",
       "site": "default local Rust style compiler environment"
     },
     "genesis/orchestrator/rust-style.sh": {
