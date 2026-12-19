@@ -463,7 +463,7 @@ export function materializedPaths(root) {
 // just versions that occur somewhere in the lock. These pins constrain carries
 // only. Local gates on other platforms still use their own measured closures.
 const carriedPackages = {
-  named: '220e730934a3d4961f4a70ca95ea7ce2bec255cf76b3b9840149d025633512a1',
+  named: '7652b3f9676d9691ea17fdfe01b10d48ea581e17b1db7be930d111c7120806cb',
   tree: 'a31ae95efe25ea5efe85b0be4835c6cf328d6493a25dc6011a911abb9d6916e2',
 };
 
