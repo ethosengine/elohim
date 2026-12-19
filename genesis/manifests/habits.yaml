@@ -1865,10 +1865,10 @@ habits:
         ARK_BIN must name a built ark: without it this test returns successfully
         without asserting the live story)
     evidence: >
-      DELTA 2026-12-15 (S4 supervision fixtures). Six tests failed on Ethosengine where true, false and sleep are coreutils scripts. All six passed with native executable fixtures and unchanged production checks. The declared-child carry test still needs a systemd user manager. The household delivery run passed 7 scenarios and 135 steps on 36be0aeb92ab.
-    evidence-fingerprint: sha256:a138047fa6054071
-    evidence-bytes: 7062
-    evidence-entries: 6
+      DELTA 2026-12-19 (supervisor fixture). The detached landing worker passed ELOHIM_SESSION_OWNER_PID to tests that declare their own ELOHIM_SESSION_ID. The same binary failed three tests with the inherited owner and passed all three without it. Clearing the unrelated owner in the three fixture launch paths passed 49/49 device_supervise tests with the parent PID set. Production ownership checks remain unchanged.
+    evidence-fingerprint: sha256:627ca9e4b784a3c2
+    evidence-bytes: 7476
+    evidence-entries: 7
     guard: >-
       Fixture evidence is not evidence of adoption on this workspace's real chain.
       The fixture disables berth leasing with EPR_BERTH_BIN empty, so it cannot prove
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (CD-rust-style-scopes, open). The hooked review push of e05458011 over 72aa7df9c prepared 2,399 sources once in 10,102 ms. Both versions returned zero in all five scopes (EPRFS, Jenkins bridge, Cargo bridge, orchestrator and full tree). This handover ran the short checks only. The shared checker remains in shadow.
-    evidence-fingerprint: sha256:3407f8116c3e7d81
-    evidence-bytes: 79251
-    evidence-entries: 96
+      DELTA 2026-12-19 (CD-rust-style-scopes and CD-jenkins-shadow, open). The Brit landing at 2aa890da075d prepared 2,402 Rust sources once and matched all five v1 comparisons. EPRFS read the comparison computed by eprfs-live-corpus. Jenkins shadow supplied no verified gate-only match. The hook cleared ten projects in 383 s and released the lease after 7 s. The reviewer approved Crossing-drop-seen by Berth #9070 after a separate EPRFS run on Shem. No acceptance was recorded.
+    evidence-fingerprint: sha256:e264e163e8b8880c
+    evidence-bytes: 80094
+    evidence-entries: 98
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
