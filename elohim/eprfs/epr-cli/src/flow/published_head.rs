@@ -165,16 +165,27 @@ impl TreeRead {
 
     /// The refusal, with its cure, when the tree is not mintable.
     pub fn refusal(&self) -> String {
-        let cure = if self.standing != Standing::AtHead
-            || (self.uncommitted.is_empty() && self.outside.is_none())
-        {
-            "bring this checkout to the published head (brit fetch -r origin, then fast-forward), \
-             or run the projection from a checkout that is"
-        } else if self.outside.is_some() {
-            "name a --recipes file inside --root, committed at the published head"
-        } else {
-            "land or discard the uncommitted edits first"
-        };
+        // Each fault names its own cure; a tree off the head is cured first, since its
+        // uncommitted paths are read against the wrong commit.
+        let mut cures = Vec::new();
+        if self.standing != Standing::AtHead {
+            cures.push(
+                "bring this checkout to the published head (brit fetch -r origin, then \
+                 fast-forward), or run the projection from a checkout that is",
+            );
+        } else if !self.uncommitted.is_empty() {
+            cures.push("land or discard the uncommitted edits first");
+        }
+        if self.outside.is_some() {
+            cures.push("name a --recipes file inside --root, committed at the published head");
+        }
+        if cures.is_empty() {
+            cures.push(
+                "bring this checkout to the published head (brit fetch -r origin, then \
+                 fast-forward), or run the projection from a checkout that is",
+            );
+        }
+        let cure = cures.join(", and ");
         format!(
             "REFUSED: epr flow project {}. A minted intent has no withdrawal, so this tree mints \
              nothing. Cure: {cure}; `--dry-run` reads without minting; `--any-commit` mints from \
@@ -765,6 +776,42 @@ mod tests {
             panic!("--any-commit mints");
         };
         assert!(log(repo.path()).is_file());
+    }
+
+    /// Review of Flow-root-retire, M3: recipes outside the root and an uncommitted read path at
+    /// once each need their own cure, and the refusal names both.
+    #[test]
+    fn recipes_outside_the_root_and_an_uncommitted_edit_name_both_cures() {
+        use crate::flow::project::Mint;
+        let repo = tempfile::tempdir().expect("repo");
+        let recipes = projectable(repo.path());
+        let head = git(repo.path(), &["rev-parse", "HEAD"]);
+        git(repo.path(), &["update-ref", DEV, &head]);
+        let elsewhere = tempfile::tempdir().expect("elsewhere");
+        let outside = elsewhere.path().join("recipes.yaml");
+        fs::copy(&recipes, &outside).expect("copy");
+        let declaration = repo.path().join(".epr-meta/repository.yaml");
+        let committed = fs::read_to_string(&declaration).expect("read");
+        fs::write(
+            &declaration,
+            format!("{committed}# edited, not committed\n"),
+        )
+        .expect("edit");
+
+        let Outcome::Refused(tree) =
+            guarded_project(repo.path(), &outside, &refs(), Mint::Append, false).expect("reads")
+        else {
+            panic!("both faults mint");
+        };
+        let refusal = tree.refusal();
+        assert!(
+            refusal.contains("name a --recipes file inside --root"),
+            "{refusal}"
+        );
+        assert!(
+            refusal.contains("land or discard the uncommitted edits"),
+            "{refusal}"
+        );
     }
 
     #[test]
