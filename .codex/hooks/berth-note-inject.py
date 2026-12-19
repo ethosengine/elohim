@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PostToolUse, every tool: an addressed berth note reaches the agent at its next tool call, unasked.
+"""Claude PostToolUse, every tool; Codex PostToolUse, UserPromptSubmit, Stop and SessionEnd: an addressed berth note reaches the agent at its next tool call, turn or stop, unasked.
 
 Backlog row 23: a note sent at 05:09Z sat unread until 10:47Z because nothing put it in front of
 a live session.
@@ -52,8 +52,11 @@ reads back as above) and no CODEX_THREAD_ID in its environment.
   reason as a user-role `<hook_prompt>`, so a note's own text must never go there. The reason asks for
   one tool call, after which the PostToolUse delivery shows the notes in the usual frame. The held
   notes' cids are kept (the newest HELD_MAX), so the same notes never hold a stop again: each hold needs
-  a cid no hold has used, and Codex never holds twice in a row. Otherwise the stop proceeds as before,
-  and one waiter is armed for the session: `sprint.mjs wait inbox --session <S> --reader codex-wake
+  a cid no hold has used, and Codex never holds twice in a row. Otherwise the stop proceeds as before.
+  The hold and the deliveries above are on by default: each is bounded by the session's own activity.
+- The idle wake, opt-in: only under BERTH_NOTE_WAKE=on (unset, or any other value, arms nothing and
+  holds no stop for a wake), and only for a Codex thread id (a UUID) with node and sprint.mjs present,
+  a proceeding stop arms one waiter for the session: `sprint.mjs wait inbox --session <S> --reader codex-wake
   --notify codex`, detached, which ends on the first addressed note (queueing one fixed notice on the
   thread with `codex queue --resume`), at its timeout (WAKE_TIMEOUT_S), when the next turn of the
   session starts (UserPromptSubmit or PostToolUse stops it), or at SessionEnd. One per session: a lock
@@ -61,8 +64,13 @@ reads back as above) and no CODEX_THREAD_ID in its environment.
   the wake reader through to the end (`--fresh`), so only a note that arrives after the stop rings; a
   note arriving in the second or so between the peek and that pass rings nothing and arrives at the
   next turn. A workspace restart ends the waiter with the session; the next stop arms a new one.
+  With the wake on there is no bound on resumes yet: every stop arms a waiter for up to WAKE_TIMEOUT_S,
+  any session that can `berth say --to` this one resumes the thread once per stop, two Codex sessions
+  answering each other's notes resume each other without limit, and a waiter outlives a session that
+  ends without SessionEnd. A bound, and whether the wake is on by default, are the steward's to rule.
+  The tail line of a Codex delivery says whether a stop of this session would arm the waiter.
 Fail-open everywhere: berth missing or slow, an unreadable store or any error lets the call or the
-stop proceed as before; a waiter whose pass fails exits without waiting. BERTH_NOTE_WAKE=off arms none.
+stop proceed as before; a waiter whose pass fails exits without waiting.
 """
 import hashlib
 import json
@@ -71,6 +79,7 @@ from pathlib import Path
 import re
 import secrets
 import selectors
+import shutil
 import signal
 import subprocess
 import sys
@@ -401,11 +410,20 @@ def deliver(session, reader, emit, now=None, started=None, transcripts=None, for
     if more:
         tail.append("[berth-note] More addressed notes are waiting; the next arrive at your next tool call.")
     if codex:
-        # Codex has no background completion: the stop hook's waiter is its idle wake, and a loop of
-        # the session's own would only spend its attention on a timer.
-        tail.append(f"[berth-note] Read them all: `berth inbox --session {session}`. When this session stops, "
-                    "its stop hook arms the one waiter that resumes it on the next addressed note; run no "
-                    "wait or poll loop of your own.")
+        # Codex has no background completion: the stop hook's waiter, when armable, is its idle wake,
+        # and a loop of the session's own would only spend its attention on a timer. The line says
+        # only what a stop of this session would do.
+        if wake_armable(session):
+            after = ("When this session stops, its stop hook arms the one waiter that resumes it on the "
+                     "next addressed note (BERTH_NOTE_WAKE=on); run no wait or poll loop of your own.")
+        elif wake_on():
+            after = ("BERTH_NOTE_WAKE=on, but no waiter can be armed for this session here (it needs a "
+                     "Codex thread id, node and sprint.mjs): a note sent while it is stopped arrives at "
+                     "its next turn or tool call.")
+        else:
+            after = ("No waiter resumes this session when it stops (the idle wake is opt-in, "
+                     "BERTH_NOTE_WAKE=on): a note sent while it is stopped arrives at its next turn or tool call.")
+        tail.append(f"[berth-note] Read them all: `berth inbox --session {session}`. {after}")
     else:
         tail.append(f"[berth-note] Read them all: `berth inbox --session {session}`; to be woken while idle, "
                     f"run `berth inbox --session {session} --reader {reader} --wait` as a background command and re-arm it after each wake.")
@@ -532,16 +550,35 @@ def lock(path):
     return None
 
 
+def wake_on():
+    """The idle wake is opt-in: only BERTH_NOTE_WAKE=on arms a waiter. With it on, resumes are not
+    bounded yet (see the module docstring); the bound and the default are the steward's to rule."""
+    return os.environ.get("BERTH_NOTE_WAKE") == "on"
+
+
+def node_bin():
+    return os.environ.get("BERTH_NOTE_NODE_BIN") or "node"
+
+
+def wake_script():
+    return CODE / "genesis" / "orchestrator" / "sprint.mjs"
+
+
+def wake_armable(session):
+    """True when a stop of this session would arm the waiter: the wake is on, the session is a Codex
+    thread id, and node and sprint.mjs are present."""
+    return (wake_on() and UUID.fullmatch(session) is not None and wake_script().is_file()
+            and shutil.which(node_bin()) is not None)
+
+
 def arm(session, deadline, drain):
-    """Start this session's one waiter, detached: `sprint wait inbox` on the wake reader, which queues
-    one fixed notice on the thread and asks Codex to resume it when an addressed note arrives. With
-    `drain` the waiter first passes the wake reader through to the end (`--fresh`), so only a later
-    note rings; that pass runs in the waiter, outside this hook's budget."""
-    if os.environ.get("BERTH_NOTE_WAKE", "on") == "off" or not UUID.fullmatch(session):
+    """Start this session's one waiter, detached, when the wake is armable: `sprint wait inbox` on the
+    wake reader, which queues one fixed notice on the thread and asks Codex to resume it when an
+    addressed note arrives. With `drain` the waiter first passes the wake reader through to the end
+    (`--fresh`), so only a later note rings; that pass runs in the waiter, outside this hook's budget."""
+    if not wake_armable(session):
         return
-    script = CODE / "genesis" / "orchestrator" / "sprint.mjs"
-    if not script.is_file():
-        return
+    script = wake_script()
     wake = side_path(session, "main", "wake")
     try:
         wake.parent.mkdir(parents=True, exist_ok=True)
@@ -563,7 +600,7 @@ def arm(session, deadline, drain):
             pass
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env["CODEX_THREAD_ID"] = session
-        argv = [os.environ.get("BERTH_NOTE_NODE_BIN") or "node", str(script), "wait", "inbox",
+        argv = [node_bin(), str(script), "wait", "inbox",
                 "--session", session, "--reader", WAKE_READER, "--notify", "codex",
                 "--timeout", str(WAKE_TIMEOUT_S), *(["--fresh"] if drain else [])]
         try:
@@ -604,7 +641,8 @@ def stop(session, emit_block, now, started, transcripts, continuing):
         emit_block(HOLD.format(n=len(fresh)))
         return
     # The stop proceeds. A fresh note that could not hold it (Codex is already continuing from a
-    # stop hook) is left on the wake reader, so the waiter rings at once and the thread resumes.
+    # stop hook) is left on the wake reader, so with the wake on the waiter rings at once and the
+    # thread resumes; with it off the note arrives at the next turn or tool call.
     arm(session, deadline, drain=not fresh)
 
 

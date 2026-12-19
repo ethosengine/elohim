@@ -4,7 +4,8 @@ Run: python3 -m unittest discover -s .claude/hooks/tests -p test_berth_note_inje
 
 The real berth on a scratch store (the Harness of test_berth_note_inject). The waiter is a stand-in for
 `node sprint.mjs` (BERTH_NOTE_NODE_BIN) that records its argv and environment and then sleeps, so its
-arming, its count per session and its end are observable without a Codex thread.
+arming, its count per session and its end are observable without a Codex thread. The idle wake is opt-in,
+so the harness turns it on (BERTH_NOTE_WAKE=on); WakeOptInTest runs without it.
 """
 import json
 import os
@@ -35,7 +36,7 @@ class CodexHarness(Harness):
                         ' "pgid": os.getpgid(0), "pid": os.getpid()}) + "\\n")\n'
                         'time.sleep(120)\n')
         node.chmod(0o755)
-        self.env = {**self.env, 'BERTH_NOTE_NODE_BIN': str(node)}
+        self.env = {**self.env, 'BERTH_NOTE_NODE_BIN': str(node), 'BERTH_NOTE_WAKE': 'on'}
         self.addCleanup(self.kill_waiters)
 
     def kill_waiters(self):
@@ -151,8 +152,27 @@ class WorkingSessionTest(CodexHarness):
     def test_the_footer_names_the_stop_waiter_and_no_wait_loop(self):
         self.note('footer')
         context = self.context(self.codex('PostToolUse'))
+        self.assertIn('its stop hook arms the one waiter', context)
         self.assertIn('run no wait or poll loop of your own', context)
         self.assertNotIn('--wait', context, 'a Codex session is not told to arm a wait of its own')
+
+    def test_the_footer_promises_no_waiter_that_a_stop_would_not_arm(self):
+        default = {k: v for k, v in self.env.items() if k != 'BERTH_NOTE_WAKE'}
+        cases = (('wake unset', default, SESSION, 'No waiter resumes this session'),
+                 ('wake off', {**self.env, 'BERTH_NOTE_WAKE': 'off'}, SESSION, 'No waiter resumes this session'),
+                 ('no node', {**self.env, 'BERTH_NOTE_NODE_BIN': str(self.root / 'no-node')}, SESSION,
+                  'no waiter can be armed'),
+                 ('not a thread id', self.env, 'not-a-thread-id', 'no waiter can be armed'))
+        for n, (name, env, session, said) in enumerate(cases):
+            with self.subTest(case=name):
+                self.note(f'footer {name}', dseq=20 + n, to=session)
+                context = self.context(self.codex('PostToolUse', env={**env, 'BERTH_NOTE_POLL_S': '0'},
+                                                  session=session))
+                self.assertIn(f'«footer {name}»', context)
+                self.assertIn(said, context)
+                self.assertNotIn('arms the one waiter', context)
+                self.assertIn('arrives at its next turn or tool call', context)
+                self.show_receipt(context)
 
 
 class StoppingSessionTest(CodexHarness):
@@ -327,10 +347,9 @@ class FailOpenTest(CodexHarness):
         self.assertEqual(len(calls.read_text().splitlines()), 1, 'only the peek runs inside the hook')
         self.assertIn('--peek', calls.read_text())
 
-    def test_missing_node_or_wake_off(self):
+    def test_missing_node(self):
         self.assertEqual(self.assert_proceeds({**self.env, 'BERTH_NOTE_NODE_BIN': str(self.root / 'no-node')}), [])
         self.assertEqual(self.wake_state(), {})
-        self.assertEqual(self.assert_proceeds({**self.env, 'BERTH_NOTE_WAKE': 'off'}), [])
 
     def test_unwritable_state(self):
         (self.project / '.eprfs').write_text('a file where the status directory would be')
@@ -347,6 +366,49 @@ class FailOpenTest(CodexHarness):
                 result = subprocess.run([sys.executable, str(HOOK), 'codex'], cwd=self.project, env=self.env,
                                         input=raw, text=True, capture_output=True, timeout=10)
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '', ''))
+
+
+class WakeOptInTest(CodexHarness):
+    def setUp(self):
+        super().setUp()
+        self.env = {k: v for k, v in self.env.items() if k != 'BERTH_NOTE_WAKE'}
+
+    def test_by_default_a_stop_arms_no_waiter(self):
+        for _ in range(2):
+            self.assertIsNone(self.codex('Stop'))
+        self.assertIsNone(self.codex('Stop', stop_hook_active=True))
+        time.sleep(0.3)
+        self.assertEqual(self.node_calls(), [], 'the idle wake is opt-in')
+        self.assertEqual(self.wake_state(), {})
+
+    def test_any_value_but_on_arms_no_waiter(self):
+        for value in ('off', '', '1', 'true', 'ON', 'yes'):
+            with self.subTest(value=value):
+                self.assertIsNone(self.codex('Stop', env={**self.env, 'BERTH_NOTE_WAKE': value}))
+        time.sleep(0.3)
+        self.assertEqual(self.node_calls(), [])
+
+    def test_on_arms_one_waiter(self):
+        self.assertIsNone(self.codex('Stop', env={**self.env, 'BERTH_NOTE_WAKE': 'on'}))
+        self.assertEqual(len(self.wait_calls(1)), 1)
+
+    def test_delivery_at_the_stop_stays_on_by_default(self):
+        self.note(PEER)
+        reply = self.codex('Stop')
+        self.assertEqual(reply['decision'], 'block', 'an unheard note still holds the stop once')
+        self.assertNotIn('PEERTEXT', json.dumps(reply))
+        self.assertIn(PEER, self.context(self.codex('PostToolUse')))
+        self.assertIsNone(self.codex('Stop', stop_hook_active=True))
+        time.sleep(0.3)
+        self.assertEqual(self.node_calls(), [], 'and the proceeding stop arms nothing')
+
+    def test_a_continuing_stop_leaves_a_fresh_note_for_the_next_turn(self):
+        self.note('arrived during the continuation')
+        self.assertIsNone(self.codex('Stop', stop_hook_active=True))
+        time.sleep(0.3)
+        self.assertEqual(self.node_calls(), [])
+        context = self.context(self.codex('UserPromptSubmit', prompt='next'), 'UserPromptSubmit')
+        self.assertIn('«arrived during the continuation»', context)
 
 
 class ClaudeUnchangedTest(CodexHarness):
