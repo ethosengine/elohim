@@ -265,3 +265,43 @@ test('--print-base and --print-shadow print no shadow line', t => {
     assert.ok(!result.stderr.includes(LINE));
   }
 });
+
+test('whole CI comparison predicts a skip only on the paid repeat, including the same baseline', async t => {
+  const { observe } = await import('./ci-stage-shadow.mjs');
+  const fx = fixture(t);
+  const env = { JOB_NAME: 'fixture/dev', BUILD_NUMBER: '1' };
+  const exec = (cmd, ...args) => cmd === 'git' ? git(fx.root, ...args) : cmd;
+  let previous;
+  const cases = [
+    ['docs', root => put(root, 'docs/readme.md', '# edited')],
+    ...changeCases.slice(0, 7),
+    ['mixed', root => { put(root, 'docs/readme.md', '# mixed'); changeCases[0][1](root); put(root, 'other.rs', ''); }],
+  ];
+  for (const [label, edit] of cases) {
+    edit(fx.root);
+    env.GIT_COMMIT_FULL = commit(fx.root, label);
+    for (const expected of ['would-run', 'would-skip']) {
+      let pending;
+      const lines = observe(env, fx.base, exec, () => previous, data => { pending = data; });
+      assert.ok(lines[2].includes(expected), label + ': ' + lines[2]);
+      const paid = run(fx);
+      assert.equal(paid.paid, 1);
+      assert.equal(paid.status, 0, paid.stderr);
+      previous = pending;
+      env.STAGE_PRIOR = env.BUILD_NUMBER;
+      env.BUILD_NUMBER = String(Number(env.BUILD_NUMBER) + 1);
+    }
+  }
+});
+
+test('missing baseline prints five conservative decisions and preserves paid refusal, including with shadow off', t => {
+  const fx = fixture(t);
+  for (const mode of ['on', 'off']) {
+    const result = run(fx, { env: { BUILD_NUMBER: '44', BRANCH_NAME: 'dev', CI_STAGE_SHADOW: mode } });
+    assert.equal(result.status, 2);
+    assert.equal(result.paid, 0);
+    const lines = result.stdout.split('\n').filter(line => line.startsWith('ci-stage-shadow stage='));
+    assert.equal(lines.length, mode === 'off' ? 0 : 5);
+    assert.ok(lines.every(line => line.includes('would-run reason=observation-unavailable')));
+  }
+});

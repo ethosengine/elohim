@@ -2745,9 +2745,9 @@ habits:
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
       DELTA 2026-12-19 (CD-rust-style-scopes, open). The hooked review push of e05458011 over 72aa7df9c prepared 2,399 sources once in 10,102 ms. Both versions returned zero in all five scopes (EPRFS, Jenkins bridge, Cargo bridge, orchestrator and full tree). This handover ran the short checks only. The shared checker remains in shadow.
-    evidence-fingerprint: sha256:3407f8116c3e7d81
-    evidence-bytes: 79251
-    evidence-entries: 96
+    evidence-fingerprint: sha256:370564d447d2fe99
+    evidence-bytes: 79575
+    evidence-entries: 97
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

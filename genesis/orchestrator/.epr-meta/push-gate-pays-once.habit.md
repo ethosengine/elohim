@@ -210,3 +210,5 @@ DELTA 2026-12-19 (CD-rust-style-scopes, open). Ethosengine at 1549d5a720 (uid 0)
 DELTA 2026-12-19 (reuse selector). At 474142656 all 425 focused tests passed. The selector accepts only full lower-case hexadecimal commit IDs, terminates options before the revisions and rejects malformed sibling claims without invoking Git. Both EPRFS input probes moved the key. Independent review caught the delivery hook budget's stale settings digest, reproduced in 13 bootstrap tests before updating the inventory.
 
 DELTA 2026-12-19 (CD-rust-style-scopes, open). The hooked review push of e05458011 over 72aa7df9c prepared 2,399 sources once in 10,102 ms. Both versions returned zero in all five scopes (EPRFS, Jenkins bridge, Cargo bridge, orchestrator and full tree). This handover ran the short checks only. The shared checker remains in shadow.
+
+DELTA 2026-12-18 (CD-ci-stage-selection, open). The five unconditional stages report advice only. The repeat fixture paid for both runs across documentation, Rust, Cargo, configuration, governance and mixed edits. Missing baseline kept exit 2. Jenkins 0/10. CD-jenkins-shadow still needs its independent gate-only landing.
