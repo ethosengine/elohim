@@ -6881,7 +6881,11 @@ process.stdout.write(gateEvidence(project, { env, root, commit, cargoEnv, warn: 
 
     def test_the_watcher_names_the_key_the_gate_computes(self):
         root, head, announced = self._setup()
-        computed = W["recompute_closure"](root, root, head, "eprfs", timeout=300, base_env=self._base_env())
+        # The watcher passes the code root's committed cargo config, as its own callers do. Without
+        # it cargo in the private directory cannot resolve the `elohim` registry, the native
+        # evaluator falls back to the whole checkout, and the gate then declines the key.
+        computed = W["recompute_closure"](root, root, head, "eprfs", timeout=300, base_env=self._base_env(),
+                                          cargo_config=W["_committed_cargo_config"](root, head, W["run_command"]))
         self.assertEqual(computed, announced)
 
     def test_without_rustup_home_the_watcher_still_names_the_gate_key_of_that_environment(self):
@@ -6897,7 +6901,8 @@ process.stdout.write(gateEvidence(project, { env, root, commit, cargoEnv, warn: 
         code, gate_key, err = W["run_command"](
             ["node", "--input-type=module", "-e", self.LANDER, root, head], timeout=300, env=env)
         try:
-            computed = W["recompute_closure"](root, root, head, "eprfs", timeout=300, base_env=env)
+            computed = W["recompute_closure"](root, root, head, "eprfs", timeout=300, base_env=env,
+                                              cargo_config=W["_committed_cargo_config"](root, head, W["run_command"]))
         except W["GateKeyDiffers"]:
             self.assertEqual(code, 0, err)
             self.assertEqual(gate_key, "")
