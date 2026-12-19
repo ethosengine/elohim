@@ -108,6 +108,15 @@
             "timeout": 3
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.codex/hooks/berth-note-inject.py\"; command -v python3 >/dev/null 2>&1 && [ -f \"$f\" ] && python3 \"$f\" codex || exit 0",
+            "timeout": 3
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -116,6 +125,15 @@
           {
             "type": "command",
             "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.codex/hooks/dialogue-stasis-sense.py\"; [ -f \"$f\" ] && python3 \"$f\" --runtime=codex || exit 0",
+            "timeout": 3
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.codex/hooks/berth-note-inject.py\"; command -v python3 >/dev/null 2>&1 && [ -f \"$f\" ] && python3 \"$f\" codex || exit 0",
             "timeout": 3
           }
         ]
@@ -130,6 +148,15 @@
             "timeout": 3
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.codex/hooks/berth-note-inject.py\"; command -v python3 >/dev/null 2>&1 && [ -f \"$f\" ] && python3 \"$f\" codex || exit 0",
+            "timeout": 3
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -138,6 +165,15 @@
           {
             "type": "command",
             "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.codex/hooks/dialogue-stasis-sense.py\"; [ -f \"$f\" ] && python3 \"$f\" --runtime=codex || exit 0",
+            "timeout": 3
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$(git rev-parse --show-toplevel 2>/dev/null)/.codex/hooks/berth-note-inject.py\"; command -v python3 >/dev/null 2>&1 && [ -f \"$f\" ] && python3 \"$f\" codex || exit 0",
             "timeout": 3
           }
         ]

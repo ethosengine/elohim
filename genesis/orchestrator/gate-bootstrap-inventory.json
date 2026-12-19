@@ -50,7 +50,7 @@
     },
     ".codex/hooks.json": {
       "mode": "100644",
-      "sha256": "c080d584a9f94986d868326a6c4393e264f88ae5bffb29022ed4df58664d0817",
+      "sha256": "eebdf18192ea42f6d838aee681c5f8c94130194f7211ae801c33d8dd91a78442",
       "site": "Codex held-tool hook registration"
     },
     ".codex/hooks/held-tool-ensure.py": {

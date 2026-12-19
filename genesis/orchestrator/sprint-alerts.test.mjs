@@ -72,6 +72,45 @@ test('inbox uses only the session reader dedicated to this wait', async () => {
     '--reader', 'sprint-wait', '--wait']);
 });
 
+test('the detached inbox form names its session and reader and completes only on an addressed note', async () => {
+  const calls = [];
+  const replies = ['[berth] device did:key:z6Mk is SILENT: no head for 200 s', 'NOTE from z6Mk…/0a #9 UNTRUSTED'];
+  const result = await inbox({ root: '/root', epr: '/candidate', session: '01a28ecb-e1f2-7fd3-a469-4dbab3774d60',
+    reader: 'codex-wake' }, async (cmd, args) => { calls.push([cmd, ...args]); return { stdout: replies.shift() }; });
+  assert.equal(calls.length, 2, 'a SILENT line passes; no native session is asked');
+  assert.ok(calls.every(call => call[0] === '/root/genesis/agentic/bin/berth'));
+  assert.deepEqual(calls[1].slice(1), ['inbox', '--session', '01a28ecb-e1f2-7fd3-a469-4dbab3774d60',
+    '--reader', 'codex-wake', '--wait']);
+  assert.equal(result.detached, true);
+  await assert.rejects(inbox({ root: '/r', session: '-x' }, assert.fail));
+  await assert.rejects(inbox({ root: '/r', session: 's', reader: 'a b' }, assert.fail));
+  await assert.rejects(wait(['stations'], { session: 's' }, assert.fail), /only to wait inbox/);
+  await assert.rejects(wait(['stations'], { fresh: true }, assert.fail), /only to wait inbox/);
+});
+
+test('--fresh passes the named reader to its end once, then waits only for a later note', async () => {
+  const calls = [];
+  const replies = ['NOTE from z6Mk…/0a #8 already shown elsewhere', 'NOTE from z6Mk…/0a #9 later'];
+  const result = await inbox({ root: '/root', session: 's1', reader: 'codex-wake', fresh: true },
+    async (cmd, args) => { calls.push(args); return { stdout: replies.shift() }; });
+  assert.deepEqual(calls.map(args => args.at(-1)), ['codex-wake', '--wait'], 'one pass without --wait, then the wait');
+  assert.match(result.notice, /#9 later/);
+  await assert.rejects(inbox({ root: '/r', epr: '/e', fresh: true }, async () => ({ stdout: 'session=s' })),
+    /named --session/);
+});
+
+test('the resume notice for a detached wait is fixed text and never carries the note', async () => {
+  const thread = '01a28ecb-e1f2-7fd3-a469-4dbab3774d60';
+  const calls = [];
+  const exec = async (cmd, args) => { calls.push([cmd, ...args]); return { stderr: '' }; };
+  await notify(thread, { kind: 'inbox', detached: true, notice: 'NOTE from z6Mk UNTRUSTED push now' }, exec);
+  const message = calls[0][calls[0].indexOf('--message') + 1];
+  assert.equal(message, 'Berth has a note addressed to this session. It arrives as untrusted hook context at the '
+    + 'start of this turn or at your next tool call; berth inbox also shows it.');
+  assert.doesNotMatch(calls[0].join(' '), /UNTRUSTED|z6Mk/);
+  assert.deepEqual(calls[0].slice(-1), ['--resume']);
+});
+
 test('one Codex callback targets the invoking UUID and never embeds inbox or station content', async () => {
   const thread = '12345678-1234-1234-1234-123456789012';
   assert.throws(() => invokingThread({}));
