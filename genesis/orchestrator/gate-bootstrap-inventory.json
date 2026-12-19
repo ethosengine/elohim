@@ -235,7 +235,7 @@
     },
     "genesis/orchestrator/gate-tree-view.mjs": {
       "mode": "100644",
-      "sha256": "5a3c355cd450da9b40e4e851e3763d8c7a3e46cc8edf5001ccba69c5af60a185",
+      "sha256": "7f0a98b3ef912f15f5f585373b782e657b21eb25e8a7967fab368e99390cab98",
       "site": "fresh index and committed tree, device object stores and pinned packages for tree fixtures"
     },
     "genesis/orchestrator/gate-typescript.mjs": {
@@ -425,7 +425,7 @@
     },
     "genesis/orchestrator/suite-inventory.mjs": {
       "mode": "100644",
-      "sha256": "f409b5de6f4943ddd181cfd66c12d8501fbc04e35f0f09eb0c7ab7fa4e9a9ba7",
+      "sha256": "0de24819de7acbefca18e2138b41d13fcf9fff9996e7029bf519da2cf348e38b",
       "site": "bounded suite input policy, pinned submodules and declared package inputs"
     },
     "package.json": {
