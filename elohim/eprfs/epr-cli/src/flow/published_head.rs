@@ -49,6 +49,10 @@ pub struct TreeRead {
     pub distance: Option<u64>,
     /// Paths the projector reads that differ from the commit read (modified, staged or untracked).
     pub uncommitted: Vec<String>,
+    /// A file the projection reads from outside `--root` (a `--recipes` path), whose bytes no
+    /// commit here holds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside: Option<String>,
     /// Why the commit or the published head could not be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
@@ -58,27 +62,42 @@ pub struct TreeRead {
 pub const EXIT_REFUSED: u8 = super::station_check::EXIT_REFUSED;
 
 /// The paths the projector derives records from: every recipe's resource-stage globs, the habit
-/// atoms and stations files, the habits covenant and the backlog directory. An edit elsewhere
-/// (a hook's ledger, a memory contribution) mints nothing, so it never refuses a projection.
+/// atoms and stations files, the habits covenant, the backlog directory, the repository
+/// declaration and the recipes file itself. An edit elsewhere (a hook's ledger, a memory
+/// contribution) mints nothing, so it never refuses a projection.
 pub struct ReadSet {
     patterns: Vec<glob::Pattern>,
+    /// Exact repository-relative paths read whatever the recipes say.
+    files: Vec<String>,
 }
 
 impl ReadSet {
-    /// The read set the registry's recipes declare.
+    /// The read set the registry's recipes declare, with the repository declaration every
+    /// minted record is scoped by.
     pub fn of(registry: &Registry) -> Self {
         let patterns = registry
             .recipes
             .iter()
             .flat_map(super::project::resource_stage_patterns)
             .collect();
-        Self { patterns }
+        Self {
+            patterns,
+            files: vec![super::repository::DECLARATION.to_owned()],
+        }
+    }
+
+    /// The same read set, also reading the repository-relative file `rel` (the recipes file).
+    fn with_file(mut self, rel: String) -> Self {
+        self.files.push(rel);
+        self
     }
 
     fn reads(&self, rel: &str) -> bool {
-        self.patterns
-            .iter()
-            .any(|p| p.matches_with(rel, super::project::SEGMENT_WISE))
+        self.files.iter().any(|f| f == rel)
+            || self
+                .patterns
+                .iter()
+                .any(|p| p.matches_with(rel, super::project::SEGMENT_WISE))
             || rel.ends_with(".habit.md")
             || rel.ends_with(".stations.md")
             || rel == ".epr-meta/habits-covenant.md"
@@ -91,7 +110,7 @@ impl ReadSet {
 impl TreeRead {
     /// Whether a projection may append from this tree without being told to.
     pub fn mintable(&self) -> bool {
-        self.standing == Standing::AtHead && self.uncommitted.is_empty()
+        self.standing == Standing::AtHead && self.uncommitted.is_empty() && self.outside.is_none()
     }
 
     /// One line naming the commit read and where it stands.
@@ -135,15 +154,24 @@ impl TreeRead {
                 }
             ));
         }
+        if let Some(outside) = &self.outside {
+            line.push_str(&format!(
+                "; it reads {outside}, which is outside the checkout, so no commit here holds it"
+            ));
+        }
         line.push_str(" (as of the last fetch)");
         line
     }
 
     /// The refusal, with its cure, when the tree is not mintable.
     pub fn refusal(&self) -> String {
-        let cure = if self.uncommitted.is_empty() || self.standing != Standing::AtHead {
+        let cure = if self.standing != Standing::AtHead
+            || (self.uncommitted.is_empty() && self.outside.is_none())
+        {
             "bring this checkout to the published head (brit fetch -r origin, then fast-forward), \
              or run the projection from a checkout that is"
+        } else if self.outside.is_some() {
+            "name a --recipes file inside --root, committed at the published head"
         } else {
             "land or discard the uncommitted edits first"
         };
@@ -178,14 +206,48 @@ pub fn guarded_project(
     mint: super::project::Mint,
     any_commit: bool,
 ) -> super::FlowResult<Outcome> {
-    let read_set = ReadSet::of(&Registry::load(recipes)?);
-    let tree = read(root, published_refs, &read_set);
+    let mut read_set = ReadSet::of(&Registry::load(recipes)?);
+    let recipes_rel = within(root, recipes);
+    if let Some(rel) = &recipes_rel {
+        read_set = read_set.with_file(rel.clone());
+    }
+    let mut tree = read(root, published_refs, &read_set);
+    match recipes_rel {
+        // An ignored recipes file inside the root is in no commit either; `git status` does not
+        // list it, so ask HEAD directly.
+        Some(rel) if tree.commit.is_some() && !in_head(root, &rel) => {
+            if !tree.uncommitted.contains(&rel) {
+                tree.uncommitted.push(rel);
+                tree.uncommitted.sort();
+            }
+        }
+        Some(_) => {}
+        None => tree.outside = Some(recipes.display().to_string()),
+    }
     if !tree.mintable() && mint == super::project::Mint::Append && !any_commit {
         return Ok(Outcome::Refused(tree));
     }
     let mut summary = super::project::project_with(root, recipes, mint)?;
     summary.tree = Some(tree);
     Ok(Outcome::Ran(Box::new(summary)))
+}
+
+/// Whether `rel` names a file in the commit at `HEAD` under `root`.
+fn in_head(root: &Path, rel: &str) -> bool {
+    crate::git::command(root)
+        .args(["cat-file", "-e", &format!("HEAD:./{rel}")])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// `path` relative to `root`, `/`-separated, when it resolves (links followed) to a file under
+/// `root`; `None` when it lies outside or either cannot be resolved.
+fn within(root: &Path, path: &Path) -> Option<String> {
+    let root = root.canonicalize().ok()?;
+    let path = path.canonicalize().ok()?;
+    let rel = path.strip_prefix(&root).ok()?;
+    let parts: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
+    Some(parts?.join("/"))
 }
 
 /// Read the commit under `root` and compare it with the first of `published_refs` that names a
@@ -198,6 +260,7 @@ pub fn read(root: &Path, published_refs: &[String], read_set: &ReadSet) -> TreeR
         standing: Standing::NoCommit,
         distance: None,
         uncommitted: Vec::new(),
+        outside: None,
         why: None,
     };
     let commit = match rev_parse(root, "HEAD") {
@@ -381,6 +444,7 @@ mod tests {
     fn plans() -> ReadSet {
         ReadSet {
             patterns: vec![glob::Pattern::new("plans/*.md").expect("glob")],
+            files: Vec::new(),
         }
     }
 
@@ -595,6 +659,112 @@ mod tests {
             "{outcome:?}"
         );
         assert!(!log(repo.path()).exists());
+    }
+
+    /// An uncommitted edit to `rel` at the published head refuses and names it; restored, the
+    /// tree mints.
+    fn an_uncommitted_edit_refuses_at_head(rel: &str) {
+        use crate::flow::project::Mint;
+        let repo = tempfile::tempdir().expect("repo");
+        let recipes = projectable(repo.path());
+        let head = git(repo.path(), &["rev-parse", "HEAD"]);
+        git(repo.path(), &["update-ref", DEV, &head]);
+
+        let path = repo.path().join(rel);
+        let committed = fs::read_to_string(&path).expect("read");
+        fs::write(&path, format!("{committed}# edited, not committed\n")).expect("edit");
+        let Outcome::Refused(tree) =
+            guarded_project(repo.path(), &recipes, &refs(), Mint::Append, false).expect("reads")
+        else {
+            panic!("an uncommitted {rel} mints from bytes the published head does not hold");
+        };
+        assert_eq!(tree.standing, Standing::AtHead);
+        assert_eq!(tree.uncommitted, [rel], "{tree:?}");
+        assert!(tree.refusal().contains(rel), "{}", tree.refusal());
+        assert!(!log(repo.path()).exists(), "a refusal writes nothing");
+
+        fs::write(&path, committed).expect("restore");
+        let Outcome::Ran(_) =
+            guarded_project(repo.path(), &recipes, &refs(), Mint::Append, false).expect("runs")
+        else {
+            panic!("restored, the tree at the head mints");
+        };
+    }
+
+    /// Review of Flow-root-head, finding 1: the projector reads the recipes file, so an
+    /// uncommitted edit to it refuses a tree at the head.
+    #[test]
+    fn an_uncommitted_recipes_file_refuses_a_tree_at_head() {
+        an_uncommitted_edit_refuses_at_head("recipes.yaml");
+    }
+
+    /// Review of Flow-root-head, finding 1: the projector reads the repository declaration (the
+    /// agent every minted record is scoped by), so an uncommitted edit to it refuses too.
+    #[test]
+    fn an_uncommitted_repository_declaration_refuses_a_tree_at_head() {
+        an_uncommitted_edit_refuses_at_head(".epr-meta/repository.yaml");
+    }
+
+    /// A recipes file inside the root that git ignores is in no commit either, and `git status`
+    /// does not list it: it refuses as an uncommitted read path.
+    #[test]
+    fn an_ignored_recipes_file_inside_the_root_refuses() {
+        use crate::flow::project::Mint;
+        let repo = tempfile::tempdir().expect("repo");
+        let recipes = projectable(repo.path());
+        commit(repo.path(), ".gitignore", "local-recipes.yaml\n");
+        let head = git(repo.path(), &["rev-parse", "HEAD"]);
+        git(repo.path(), &["update-ref", DEV, &head]);
+        let ignored = repo.path().join("local-recipes.yaml");
+        fs::copy(&recipes, &ignored).expect("copy");
+
+        let Outcome::Refused(tree) =
+            guarded_project(repo.path(), &ignored, &refs(), Mint::Append, false).expect("reads")
+        else {
+            panic!("an ignored recipes file mints from bytes no commit holds");
+        };
+        assert_eq!(tree.uncommitted, ["local-recipes.yaml"], "{tree:?}");
+        assert!(!log(repo.path()).exists(), "a refusal writes nothing");
+    }
+
+    /// Review of Flow-root-head, finding 1: a `--recipes` file outside `--root` is held by no
+    /// commit here, so it refuses and names its path; `--any-commit` and a dry run still read it.
+    #[test]
+    fn a_recipes_file_outside_the_root_refuses_and_names_its_path() {
+        use crate::flow::project::Mint;
+        let repo = tempfile::tempdir().expect("repo");
+        let recipes = projectable(repo.path());
+        let head = git(repo.path(), &["rev-parse", "HEAD"]);
+        git(repo.path(), &["update-ref", DEV, &head]);
+        let elsewhere = tempfile::tempdir().expect("elsewhere");
+        let outside = elsewhere.path().join("recipes.yaml");
+        fs::copy(&recipes, &outside).expect("copy");
+
+        let Outcome::Refused(tree) =
+            guarded_project(repo.path(), &outside, &refs(), Mint::Append, false).expect("reads")
+        else {
+            panic!("recipes outside the root mint from bytes no commit here holds");
+        };
+        let refusal = tree.refusal();
+        assert!(
+            refusal.contains(&outside.display().to_string()),
+            "{refusal}"
+        );
+        assert!(refusal.contains("--any-commit"), "{refusal}");
+        assert!(!log(repo.path()).exists(), "a refusal writes nothing");
+
+        let Outcome::Ran(dry) =
+            guarded_project(repo.path(), &outside, &refs(), Mint::DryRun, false).expect("runs")
+        else {
+            panic!("a dry run reads any recipes");
+        };
+        assert!(dry.dry_run);
+        let Outcome::Ran(_) =
+            guarded_project(repo.path(), &outside, &refs(), Mint::Append, true).expect("runs")
+        else {
+            panic!("--any-commit mints");
+        };
+        assert!(log(repo.path()).is_file());
     }
 
     #[test]
