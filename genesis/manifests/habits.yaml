@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-18 (F3-transport, open). ThinkPad matched Shem advertisements #8966 and #8969 against the same private base 435e63d81489 and issued one request #607 for fixture-01 through fixture-10. Three client tests passed. Await receiver evidence. Objects were derived on both devices.
-    evidence-fingerprint: sha256:da5e422ca301eeab
-    evidence-bytes: 134080
-    evidence-entries: 175
+      DELTA 2026-12-19 (F3-transport, open). Shem #9002–9005 report ten private races, one winner each, shared start to winner 44–1159 ms with p90 54 ms. Signed control crossed devices. The data path was file-local and admission ran in the driver. A separate pre-receive test passed locally with a synthetic inbox.
+    evidence-fingerprint: sha256:60fac08070c35149
+    evidence-bytes: 134394
+    evidence-entries: 176
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
