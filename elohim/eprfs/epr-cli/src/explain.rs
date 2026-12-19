@@ -14,7 +14,17 @@ pub fn run(root: &Path, path: &Path) -> Result<Report> {
     let target = root.join(&normalized);
     let authority = AuthorityIndex::load(root)?;
     let package = authority.find(Path::new(&normalized)).cloned();
-    let resolution = eprfs_meta::resolve_path(root, &target)?;
+    let mut resolution = eprfs_meta::resolve_path(root, &target)?;
+    // A bound policy's reason is the binding's own `why`, else its registry row's; `governance`
+    // carries that resolved reason, and `policyReasons` says where each was authored.
+    let policy_reasons = crate::policy_reason::bound_policy_reasons(root, &resolution, None);
+    for (binding, reason) in resolution
+        .effective_policies
+        .iter_mut()
+        .zip(&policy_reasons)
+    {
+        binding.why.clone_from(&reason.why);
+    }
 
     let mut report = Report::new("explain", root);
     match package.as_ref() {
@@ -85,6 +95,7 @@ pub fn run(root: &Path, path: &Path) -> Result<Report> {
         "path": normalized,
         "authority": package,
         "governance": resolution,
+        "policyReasons": policy_reasons,
     });
     report.recompute();
     Ok(report)

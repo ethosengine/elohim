@@ -230,7 +230,9 @@ pub fn unadopted_stories(root: &Path) -> FlowResult<BTreeMap<String, BTreeSet<St
         .collect())
 }
 
-fn yaml_rows(root: &Path, rel: &str, section: &str) -> Vec<Value> {
+/// The rows of one section of a repository YAML registry; empty when the file is absent or
+/// unparsable. Also the policy registry reader for [`crate::policy_reason`].
+pub(crate) fn yaml_rows(root: &Path, rel: &str, section: &str) -> Vec<Value> {
     let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
         return Vec::new();
     };
@@ -243,7 +245,7 @@ fn yaml_rows(root: &Path, rel: &str, section: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn scalar(row: &Value, key: &str) -> Option<String> {
+pub(crate) fn scalar(row: &Value, key: &str) -> Option<String> {
     match row.get(key)? {
         Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
         Value::Number(n) => Some(n.to_string()),

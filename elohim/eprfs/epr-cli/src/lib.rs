@@ -34,6 +34,7 @@ pub mod lsp;
 pub mod payload;
 #[cfg(feature = "peer")]
 pub mod peer;
+pub mod policy_reason;
 pub mod process;
 pub mod ready;
 pub mod report;
