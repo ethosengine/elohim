@@ -2848,8 +2848,10 @@ habits:
       DELTA 2026-12-19 (private receiver enforcement). Shem #9012–9015 report 10/10 single winners with pre-receive checking the folded request, 236–277 ms, nearest-rank p90 264 ms. Forced replacements and replay refused. Each receive-pack was fresh. Device restart and peer pack transport remain open.
 
       2026-12-19 — Brit 0.4.2 release 50453375222 matched both independent builds. Shem #9032–9033 reopened three split and merged stores with both proposals intact and refused replay. Private fixture only.
-    evidence-fingerprint: sha256:2b79eb3b372d27e8
-    evidence-bytes: 134902
+
+      2026-12-19 — Shem #9083 verified the public archive against its independent build. Jenkins MCP 2712 and 2713 predating the five-stage landing excluded, 0/10.
+    evidence-fingerprint: sha256:90e5351d393b0e47
+    evidence-bytes: 135063
     evidence-entries: 177
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"

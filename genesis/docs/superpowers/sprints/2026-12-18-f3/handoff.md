@@ -91,3 +91,13 @@ ThinkPad downloaded all seven assets. All archive and embedded checksums, source
 Shem signed restart testimony #9032 and #9033 covers three enforced fixtures. No server persists between pushes. With zero fixture processes, fresh processes reopened the same stores with an empty environment. Winners left, right, right and both proposals survived. After merge a second reopen found clean object graphs, both retained tips, the accepted merge and a refused forced replay. See genesis/a2o/reports/recovery/f3-transport-shem-restart-20261219 on Shem, SHA256SUMS digest a31ee2f7d9279d939f77d1a920361c4c01fa3543f4c90e11c9dac79e523a1c44. This covers receiver-process recovery. Device reboot, cross-device pack delivery and production F3 remain outside this result.
 
 The CI handoff ee7cc02b00daac8a55b9005443b5c09216f2f271 was replayed by Shem as a5c2ab02e8ff on 2aa890da075d. ThinkPad compared the Jenkinsfile, scripts and tests byte for byte and verified the updated inventory hashes. Jenkins 2711 predates integration. CD-jenkins-shadow still needs its own gate-only observation.
+
+## 09:22 UTC checkpoint
+
+Shem #9083 independently downloaded the public Linux archive and checked both checksum files. Its independent build and the download matched all four hashes and the closure. Main CI attempt 2 also passed the advisory Windows retry. These results complete the release evidence. They grant no authority to move the Elohim pin.
+
+CD-ci-stage-selection remains 0/10. Shem #9092 began landing a5c2ab02e8ffa956cbec37215f084a155e1604f9 from self/shem-slot3-ci-stages. ThinkPad last folded Shem sequence 165963 around 08:48 UTC. At the checkpoint the forge still served 2aa890da075df4d3a3f1f7f579ca8e3a44003bb5. Jenkins MCP returned zero prediction lines for 2712 and 2713. The former ran eprfs with RUN_CLASS=build, leaving CD-jenkins-shadow open. No jobs were triggered.
+
+1. Confirm the integrator's landing and actual Jenkins checkout before counting runs. The integrator owns dev. Check whether the peer already transferred before retrying anything.
+2. Read elohim-orchestrator/dev via Jenkins MCP getBuild, getBuildScm and searchBuildLog. The recovery helper sample.py accepts explicit build numbers. Inspect all five stage entries, skipped or interrupted stages, Rust results and previous paid build identity. Exclude incomplete runs. A skip needs the same comparison key, job and earlier successful paid result. Investigate each mismatch.
+3. Use natural builds or serial MODE=status validations on an idle integrated job. Check the landed Jenkinsfile still excludes execution and deployment for status. Keep production decisions unchanged. Record ten qualifying builds and their predictions before closing.

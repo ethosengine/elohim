@@ -382,3 +382,5 @@ DELTA 2026-12-19 (F3-transport, open). Shem #9002–9005 report ten private race
 DELTA 2026-12-19 (private receiver enforcement). Shem #9012–9015 report 10/10 single winners with pre-receive checking the folded request, 236–277 ms, nearest-rank p90 264 ms. Forced replacements and replay refused. Each receive-pack was fresh. Device restart and peer pack transport remain open.
 
 2026-12-19 — Brit 0.4.2 release 50453375222 matched both independent builds. Shem #9032–9033 reopened three split and merged stores with both proposals intact and refused replay. Private fixture only.
+
+2026-12-19 — Shem #9083 verified the public archive against its independent build. Jenkins MCP 2712 and 2713 predating the five-stage landing excluded, 0/10.
