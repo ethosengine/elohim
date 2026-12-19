@@ -614,7 +614,9 @@ fn retire_lists_the_station_with_its_reason_and_names_its_open_claim() {
 /// the reconciliation, but its minted intent is offered as no work. B is retired with a standing
 /// claim, C with none, and D is dropped by hand with a standing claim: the ACTIONABLE queue of the
 /// stations file holds A alone, no gone row asks for a claim or for its owner to resume, and each
-/// standing claim is still named, so its claimant is told (review of Flow-root-retire, I1).
+/// standing claim is still named, so its claimant is told (review of Flow-root-retire, I1). E is
+/// fulfilled, never accepted, then retired: its row names the acceptance still owed rather than
+/// reading "none", and whether retiring it discharges that is left to a ruling (M1).
 #[test]
 fn a_retired_or_dropped_station_is_offered_as_no_work() {
     let fx = Fixture::new(&plan(&[]));
@@ -623,17 +625,20 @@ fn a_retired_or_dropped_station_is_offered_as_no_work() {
         &file(
             1,
             &format!(
-                "{}{}{}{}",
+                "{}{}{}{}{}",
                 station("A", "a"),
                 station("B", "b"),
                 station("C", "c"),
-                station("D", "d")
+                station("D", "d"),
+                station("E", "e")
             ),
         ),
     );
     fx.commit("v1");
     fx.claim(&address("B"));
     fx.claim(&address("D"));
+    fx.claim(&address("E"));
+    fx.fulfil(&address("E"));
     fx.says(&[
         "flow",
         "station",
@@ -647,13 +652,22 @@ fn a_retired_or_dropped_station_is_offered_as_no_work() {
         "flow", "station", "retire", "alpha/C", "--reason", "dropped",
     ]);
     fx.commit_and_check("retire C");
+    fx.says(&[
+        "flow",
+        "station",
+        "retire",
+        "alpha/E",
+        "--reason",
+        "superseded",
+    ]);
+    fx.commit_and_check("retire E");
     // D is removed by hand: the check refuses such a revision on dev (refusal 4), but a reader
     // must still not offer its intent as work wherever it is read.
     fx.put(
         FILE,
         &file(
             4,
-            "- **A** — a\n\n## Retired\n\n- **B** — withdrawn\n- **C** — dropped\n",
+            "- **A** — a\n\n## Retired\n\n- **B** — withdrawn\n- **C** — dropped\n- **E** — superseded\n",
         ),
     );
     fx.commit("drop D by hand");
@@ -676,6 +690,7 @@ fn a_retired_or_dropped_station_is_offered_as_no_work() {
             ("B", "retired: withdrawn"),
             ("C", "retired: dropped"),
             ("D", "removed in "),
+            ("E", "retired: superseded"),
         ] {
             let row = assertion(&reading, &address(name));
             assert!(
@@ -706,6 +721,28 @@ fn a_retired_or_dropped_station_is_offered_as_no_work() {
                 row.issues
             );
         }
+        // An acceptance still owed on E is named, and no row that names an open item reads
+        // "none"; C, with nothing open, does.
+        let e = assertion(&reading, &address("E"));
+        assert!(
+            e.issues
+                .iter()
+                .any(|i| i == "fulfilment awaiting acceptance on a retired station"),
+            "{path} E: an owed acceptance is not named: {:?}",
+            e.issues
+        );
+        for name in ["B", "D", "E"] {
+            let row = assertion(&reading, &address(name));
+            assert!(
+                !row.remaining_action.starts_with("none"),
+                "{path} {name}: names {:?} yet reads {}",
+                row.issues,
+                row.remaining_action
+            );
+        }
+        assert!(assertion(&reading, &address("C"))
+            .remaining_action
+            .starts_with("none"));
     }
 }
 

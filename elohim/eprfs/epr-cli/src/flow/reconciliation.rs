@@ -464,18 +464,41 @@ pub fn reconcile_declared(
             // A station that left the process asks for no work: its minted intent is not a claim
             // waiting to be made, and a claim still standing on it is named below, never resumed.
             row.gone = true;
-            row.remaining_action = if gone.retired {
-                "none: the station is retired; its records read as history"
-            } else {
-                "none: the station is no longer in its stations file; its records read as history"
-            }
-            .into();
             // A claim still standing is named whether the station was retired or removed with
             // no successor, so its claimant is told; nothing closes it (§7).
             let kind = if gone.retired { "retired" } else { "removed" };
             if standing {
                 row.issues.push(format!("claim on a {kind} station"));
             }
+            // A review or acceptance still owed is named too. Whether leaving the process
+            // discharges it is not ruled (§7 is silent), so it stays open and visible.
+            if state == "fulfilled" {
+                row.issues.push(format!(
+                    "fulfilment awaiting acceptance on a {kind} station"
+                ));
+            }
+            match row.acceptance.as_str() {
+                "changes-requested" => row
+                    .issues
+                    .push(format!("changes requested on a {kind} station")),
+                "contested" => row
+                    .issues
+                    .push(format!("contested decisions on a {kind} station")),
+                "revalidation-required" => row
+                    .issues
+                    .push(format!("revalidation required on a {kind} station")),
+                _ => {}
+            }
+            let left = if gone.retired {
+                "the station is retired"
+            } else {
+                "the station is no longer in its stations file"
+            };
+            row.remaining_action = if row.issues.is_empty() {
+                format!("none: {left}; its records read as history")
+            } else {
+                format!("no new work: {left}; what its issues name stays open until it is ruled on")
+            };
             assertions.push(row);
         }
     }
