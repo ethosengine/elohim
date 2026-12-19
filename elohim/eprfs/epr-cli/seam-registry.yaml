@@ -1210,7 +1210,8 @@ decisionPoints:
       of defaulting to accepted. A retained feedback occurrence is CID-verified; corrupt stores refuse.
       Not-retained records keep absent-or-reclaimed history unknown because bounded receipts are not tombstones.
       A station no longer live in its stations file (retired, or removed with no live successor) keeps its
-      row, its records and any standing claim (named `claim on a retired station`), asks for no work and
+      row, its records and any standing claim (named `claim on a retired station` or `claim on a
+      removed station`), asks for no work and
       is left out of the ACTIONABLE queue; nothing closes its claim or erases its records.
   - id: C5
     status: partial

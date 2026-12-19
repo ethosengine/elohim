@@ -470,8 +470,11 @@ pub fn reconcile_declared(
                 "none: the station is no longer in its stations file; its records read as history"
             }
             .into();
-            if standing && gone.retired {
-                row.issues.push("claim on a retired station".into());
+            // A claim still standing is named whether the station was retired or removed with
+            // no successor, so its claimant is told; nothing closes it (§7).
+            let kind = if gone.retired { "retired" } else { "removed" };
+            if standing {
+                row.issues.push(format!("claim on a {kind} station"));
             }
             assertions.push(row);
         }

@@ -612,8 +612,9 @@ fn retire_lists_the_station_with_its_reason_and_names_its_open_claim() {
 /// Station `ledgers-fold-once/Flow-root-retire`: a station no longer live in its stations file
 /// (retired by the verb, or dropped from the file with no successor) keeps its row and records in
 /// the reconciliation, but its minted intent is offered as no work. B is retired with a standing
-/// claim, C with none, and D is dropped by hand: the ACTIONABLE queue of the stations file holds A
-/// alone, and no gone row asks for a claim or for its owner to resume.
+/// claim, C with none, and D is dropped by hand with a standing claim: the ACTIONABLE queue of the
+/// stations file holds A alone, no gone row asks for a claim or for its owner to resume, and each
+/// standing claim is still named, so its claimant is told (review of Flow-root-retire, I1).
 #[test]
 fn a_retired_or_dropped_station_is_offered_as_no_work() {
     let fx = Fixture::new(&plan(&[]));
@@ -632,6 +633,7 @@ fn a_retired_or_dropped_station_is_offered_as_no_work() {
     );
     fx.commit("v1");
     fx.claim(&address("B"));
+    fx.claim(&address("D"));
     fx.says(&[
         "flow",
         "station",
@@ -692,11 +694,18 @@ fn a_retired_or_dropped_station_is_offered_as_no_work() {
                 row.remaining_action
             );
         }
-        // The standing claim on B is still named; nothing closes it.
-        assert!(assertion(&reading, &address("B"))
-            .issues
-            .iter()
-            .any(|i| i == "claim on a retired station"));
+        // The standing claims on B and D are still named; nothing closes them.
+        for (name, issue) in [
+            ("B", "claim on a retired station"),
+            ("D", "claim on a removed station"),
+        ] {
+            let row = assertion(&reading, &address(name));
+            assert!(
+                row.issues.iter().any(|i| i == issue),
+                "{path} {name}: a standing claim is not named: {:?}",
+                row.issues
+            );
+        }
     }
 }
 
