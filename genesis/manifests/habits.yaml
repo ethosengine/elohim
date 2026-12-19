@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (CD-sample-session review follow-up, CI stations open). At e125f7b5125b one advisory preparation matched all 11 readings, Jenkins 2722 succeeded with no downstream dispatch, and the automatic Doorway sample agreed with 5dabf5feb576. The direct and restored fixture children now show equal nonempty inputs, with mismatches unavailable and genuine disagreement red. See ci-qualification.md.
-    evidence-fingerprint: sha256:a34e10d211bb2ca0
-    evidence-bytes: 85010
-    evidence-entries: 109
+      DELTA 2026-12-19 (CD-sample-session). Both missing-digest cases recorded not-comparable in the fixture. The restoration test declares its hook read. All 55 focused sampler and suite inventory tests passed.
+    evidence-fingerprint: sha256:4ea56865ee4367dc
+    evidence-bytes: 85217
+    evidence-entries: 110
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

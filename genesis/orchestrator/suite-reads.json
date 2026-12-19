@@ -113,7 +113,7 @@
       {"file": "hc-suite-coverage.test.mjs", "tree": "enumerates hc shell tests in the checkout and checks them against the actual suite commands and explicit exclusions"},
       {"file": "suite-inventory.test.mjs", "reads": []},
       {"file": "enrich-sample.test.mjs", "reads": ["justfile"]},
-      {"file": "landing-reexec.test.mjs", "reads": []},
+      {"file": "landing-reexec.test.mjs", "reads": [".husky/pre-push.bash"]},
       {"file": "gate-evidence.test.mjs", "reads": ["**/build-manifest.json", ".claude/hooks/held-tool-ensure.py", ".codex/hooks/held-tool-ensure.py", ".epr-meta/elohim/packages/hooks/held-tool-ensure.json", ".epr-meta/rust-style-policy.json", ".cargo/config.toml", ".ci-ignore", ".husky/pre-push.bash", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "genesis/agentic/bin/pool-lib.sh", "genesis/agentic/pool-policy.json", "justfile", "sophia"]},
       {"file": "gate-reuse-coverage.test.mjs", "reads": ["**/build-manifest.json", "genesis/agentic/pool-policy.json"]},
       {"file": "gate-input-audit.test.mjs", "tree": "its REAL tests run the audit over the repository: git ls-files of every .rs, and the files it names"},

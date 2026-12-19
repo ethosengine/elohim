@@ -32,6 +32,7 @@ function fixture(t, {
   rows = row => [row],
   namedCommit = COMMIT,
   verdictCommit = null,
+  expectedSession,
 } = {}) {
   const root = mkdtempSync(resolve(tmpdir(), 'enrich-sample-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -84,6 +85,7 @@ function fixture(t, {
     calls,
     run: (extraEnv = {}) => runEnrichSample({
       project: 'orchestrator', commit: COMMIT, closure: 'closure-a',
+      ...(expectedSession === undefined ? {} : { expectedSession }),
       ...(fromDevice ? { from_device: fromDevice } : {}),
       ...(verdictCommit ? { verdict_commit: verdictCommit } : {}), root,
     }, {
@@ -101,6 +103,21 @@ function enrichCall(calls) {
 }
 
 describe('detached enrichment sample', () => {
+  for (const missing of ['candidate', 'gate result']) {
+    test(`a missing session digest in the ${missing} makes a landing incomparable`, async t => {
+      const digest = 'a'.repeat(64);
+      const sample = fixture(t, {
+        expectedSession: missing === 'candidate' ? null : digest,
+        rows: row => [missing === 'gate result' ? row : { ...row, session: digest }],
+      });
+      const result = await sample.run();
+      assert.equal(result.outcome, 'not-comparable');
+      assert.equal(result.reason, 'session inputs unavailable');
+      assert.equal(result.enriched, true);
+      assert.ok(enrichCall(sample.calls).args.includes('not-comparable'));
+    });
+  }
+
   test('an unavailable summary preserves the original file and successful enrichment', async t => {
     const { run, calls } = fixture(t, { existingSummary: true });
     const result = await run();
