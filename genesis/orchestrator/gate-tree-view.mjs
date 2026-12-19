@@ -26,7 +26,7 @@ const shims = {
   '.husky/_/h': '70200b200ca709b0622784f93839a5b2872333a917a09afddefd7dc2d8cdc680',
   '.husky/_/commit-msg': '34fe496008be71d8fdd446b2cce81e4bb0406109c130eafc583fbd9fe33244e2',
 };
-const packagesPin = '0ef3fbd8e2e47c974c4c841883d258a47d59ba4013706a69513452d52e4e416b';
+const packagesPin = '284e9e326516a24067258256fbda5c8ce9798319291a434b97999647c081c0c8';
 
 export function treePackages(root, lock) {
   const closure = packageClosure(root, required);
