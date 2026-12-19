@@ -36,18 +36,18 @@ planned under habit `agents-arrive-briefed` and nothing records it yet: an appre
 result and of how it was reached, by a seat that did not do the work. It will be testimony under
 the steward's name and not the steward's acceptance.
 
-### When you are corrected
+### When you learn a cause or are corrected
 
-Record the correction on the surface that misled you:
-`epr flow note --on <surface> --kind correction --reason 'STALE (<date>): "<exact claim>" →
-<current truth> (<evidence>)'`. Know what that note can and cannot do today. It is held against
-the file's current bytes, so once the file is edited it no longer shows in `epr flow context`;
-`epr flow concerns --corrections` still lists it. It lives in the flow sidecar of one checkout
-(`.eprfs/status/flows.jsonl`, untracked): a note written in a worktree is not seen from the main
-checkout and is lost with the worktree, so from a worktree pass `--root <main checkout>`. No
-flow note crosses to another device (a `berth say` note does). When the lesson will matter to
-another agent, graduate it into a tracked, governed surface: an `.epr-meta` rule, a habit, a
-skill, a check or a story.
+A cause you worked out is a finding: record it on the work, not on a file, with
+`epr flow note --on <habit>/<station> --kind observation --reason '<what is the case> because <cause>'`
+(a commitment CID works too). When a surface misled you, record a correction on that surface:
+`--on <surface> --kind correction --reason 'STALE (<date>): "<exact claim>" → <current truth>
+(<evidence>)'`. A note on a file is held against the file's current bytes, so after an edit only
+`epr flow concerns --corrections` lists it; one on a station or commitment is held to that record.
+Notes live in one checkout's untracked sidecar (`.eprfs/status/flows.jsonl`): from a worktree pass
+`--root <main checkout>`. No flow note crosses to another device (a `berth say` note does). When
+the lesson will matter to another agent, graduate it into a tracked, governed surface: an
+`.epr-meta` rule, a habit, a skill, a check or a story.
 
 ### What to save as memory
 
