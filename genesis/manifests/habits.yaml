@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-18 (CD-reading and CD-rust-style-once). Shem reported 86 unchanged names and zero missing keys or reasons over ten runs (Berth #8852, peer testimony). The ec7a53431d3e landing recorded one comparison per scope on tree e14755ce0674 against 2e0d327bf69f. Both outputs matched the unshared runs byte for byte. Five runner tests include a same-scope second reader and red replay. The updated suite inventory passed 20/20 checks. Two live harnesses that blocked the fixture handover now pass (78 configuration checks and 46 matrix assertions). The post-landing sample on ec7a53431d3e still failed submodule setup before the detached checkout fix.
-    evidence-fingerprint: sha256:fde824ddec94bae9
-    evidence-bytes: 74889
-    evidence-entries: 88
+      DELTA 2026-12-18 (CD-ci-stage-selection, open). The five unconditional stages report advice only. The repeat fixture paid for both runs across documentation, Rust, Cargo, configuration, governance and mixed edits. Missing baseline kept exit 2. Jenkins 0/10. CD-jenkins-shadow still needs its independent gate-only landing.
+    evidence-fingerprint: sha256:8f82c8370e516932
+    evidence-bytes: 75213
+    evidence-entries: 89
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
