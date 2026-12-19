@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: push-gate-pays-once
-version: 7
+version: 8
 ---
 
 - **A** — eprfs-core slice 4 is what the gate keys on: a component's view can be asked for by its `.epr-meta` root, and ark's closure-metadata projection is retired
@@ -41,7 +41,13 @@ version: 7
 
   Verify: each orchestrator run's console prints a shadow line per stage saying whether it would have run, and for ten runs no stage it would have skipped differs in result from the run that was paid.
 
+- **CD-sample-session** — a detached re-execution gives the gate the same session context as the original run or reports the comparison as unavailable
+
+  Verify: Run a gate under a detached landing owner and without one. Record the session inputs observed by each gate child. Require equal inputs or an unavailable comparison, and keep a genuine verdict disagreement red.
+
 - **CD-key-moves** — for each enrolled gate a test mutates one declared input and one declared read and the key moves, and one reused verdict per dev landing is re-executed afterwards and compared
+
+  After: CD-sample-session
 
   Verify: the mutation test fails for a gate whose key ignores a declared read; a re-execution that disagrees with its reused verdict is a red finding on that gate's key.
 

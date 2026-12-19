@@ -906,9 +906,13 @@ State, 2026-12-17. Ticked on the Verify as written, in shadow. On Shem at `bf312
 
 State: not built; `on` is integrity-class. `stage('Rust Style Gate')` at `genesis/orchestrator/Jenkinsfile:2746` has no condition. Selecting on `*.rs` alone is unsound: a Cargo, lint-configuration or governance-only change can require a paydown or weaken strictness.
 
+- [ ] **CD-sample-session — a detached re-execution gives the gate the same session context as the original run or reports the comparison as unavailable** (serves push-gate-pays-once)
+
+At 2aa890da075d the detached worker passed its session owner PID to three supervisor tests. On the same binary all three failed with that PID and passed without it. The fixtures now clear the unrelated owner. The worker still needs a check for equivalent session inputs.
+
 - [ ] **CD-key-moves — for each enrolled gate a test mutates one declared input and one declared read and the key moves, and one reused verdict per dev landing is re-executed afterwards and compared** (serves push-gate-pays-once)
 
-State: not built. The industry research found no source for either as a named practice; they are this plan's own soundness checks. The sample is the reused verdict whose last real execution is oldest, run after the landing, so the landing does not wait on it.
+State: mutation tests and opt-in re-execution are running. The industry research found no source for either as a named practice; they are this plan's own soundness checks. The sample is the reused verdict whose last real execution is oldest, run after the landing, so the landing does not wait on it.
 
 - [ ] **CD-jenkins-shadow — beside a gate's real reuse decision the runner prints whether Jenkins holds a green for that exact closure, and admits nothing** (serves push-gate-pays-once)
 
