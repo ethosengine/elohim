@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 8
+version: 12
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -49,3 +49,23 @@ version: 8
   After: Cross-live-proof
 
   Verify: a plan line ticked by hand with no fulfilment is refused, and a tick written by epr flow fulfill passes
+
+- **Finding-on-the-work** — the guidance an agent receives for a diagnosed cause is one note addressed to its claimed station
+
+  Verify: a subagent handed a station and a cause records the cause on that station without being told the verb
+
+- **Position-reason-read** — the placement read shows, for a target, the governing position's own reason and any open correction against it, each with its source address, once notes are gathered by subject
+
+  Verify: run on a path bound to a policy row, the row's reason is printed with its source address, and an open correction on that row is listed
+
+- **Findings-closed-at-fulfilment** — a fulfilment report dispositions each open finding on its station as became a position, superseded, or understood with no action
+
+  After: Finding-on-the-work
+
+  Verify: a fulfilment with an open, undispositioned finding on its station is reported as incomplete
+
+- **Notes-cross** — a finding or correction written on one of the steward's devices reads on another
+
+  After: Cross-live-proof
+
+  Verify: a note written on shem reads on ethosengine after one exchange between the two devices
