@@ -2275,7 +2275,8 @@ def stageComparison(boolean paid) {
                 }
             } else {
                 env.STAGE_PRIOR = ''
-                def prior = currentBuild.previousBuild
+                deleteDir()
+                def prior = currentBuild.previousSuccessfulBuild
                 if (prior?.result == 'SUCCESS') {
                     copyArtifacts(projectName: env.JOB_NAME, selector: specific(prior.number.toString()),
                         filter: 'comparison.json', target: 'prior', optional: true, fingerprintArtifacts: false)
