@@ -60,3 +60,24 @@ Median 45.5 ms, nearest-rank p90 54 ms including the cold run. Berth #9002–900
 Receiver enforcement is a separate test. Run receiver-test.sh with the 0.4.2 bin directory first on PATH. This local journey uses synthetic Berth input and real receive-pack. Empty inbox refused, admitted base advanced, stale and divergent retries refused, both tips retained, merge advanced, replay refused. Reopen is not a device restart. Production F3 stays open.
 
 The CI branch now ends at ee7cc02b00daac8a55b9005443b5c09216f2f271. The reviewed inventory includes the updated suite and Jenkinsfile. The three dispatch and coverage tests passed.
+
+### Receiver enforcement on Shem
+
+At 04:01 UTC ThinkPad recomputed the imported CID bafyreihv67msze4ewza46l4k2yohyyas7ih3rifbg4clihxsjheadgka7i for request #607 using the native record payload and the sender via slot. This matches the CID Shem gave in #9007. The fold is the signature verification boundary. The hook does not recheck signature bytes.
+
+Shem #9012–9015 report a fresh bare receiver with an independently written pre-receive hook checking the folded request and CID before each update. Both valid racers can pass the hook. The receiver locks the ref and checks its old value to decide the winner.
+
+| Fixture | Winner | Winner ms | Merge ms | Forge catch-up ms |
+| --- | --- | ---: | ---: | ---: |
+| 01 | left | 247 | 265 | 45 |
+| 02 | left | 248 | 274 | 47 |
+| 03 | left | 236 | 251 | 45 |
+| 04 | left | 277 | 288 | 51 |
+| 05 | left | 253 | 242 | 36 |
+| 06 | right | 241 | 259 | 44 |
+| 07 | left | 264 | 232 | 43 |
+| 08 | left | 257 | 259 | 48 |
+| 09 | left | 249 | 249 | 48 |
+| 10 | right | 250 | 289 | 45 |
+
+Shared start to winner 236–277 ms, median 249.5 ms, nearest-rank p90 264 ms. Forced loser replacement, replay and rewind each failed ten times. Invalid bindings, multiple updates, deletes, stray refs and skipped edges all failed without moving refs. The receiver ran 72 fresh hook processes. Sender retention refs were checked by the driver. Shem recovery directory genesis/a2o/reports/recovery/f3-transport-shem-enforced-20261219 has SHA256SUMS digest 4428f915f828e15631746efef4cd0e9806f9adfb64156569d617e85982940305. These are peer-reported measurements. A full device restart and a cross-device Git data path remain open.
