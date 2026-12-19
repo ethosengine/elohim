@@ -477,6 +477,37 @@ async fn flow_fold_folds_a_devices_channel_root_once_and_status_reads_it() {
         "{incomplete}"
     );
 
+    // A signed refusal joins only to our own events, even when a subject looks like provenance.
+    let mut local = claim("sent");
+    local.classified_as[1] = "via:subject".into();
+    append(a.checkout.path(), [local]);
+    let events = SidecarFlowStore::open(a.checkout.path())
+        .unwrap()
+        .events()
+        .unwrap();
+    let head = table.devices.get_mut(&b_did).unwrap();
+    head.nack.refused = events.iter().map(|(cid, _)| cid.to_string()).collect();
+    head.nack.refused_total = 3;
+    table.save(&a.peer_dir()).unwrap();
+    let status_json = || {
+        let out = a.epr(&["peer", "status", "--root", a.root(), "--json"]);
+        assert!(out.status.success());
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(
+        status_json()["devices"][0]["sentDrops"],
+        serde_json::json!({
+            "kinds": [{"measure":"dev-berth-events@1","kind":"claim","events":1}],
+            "unmatched":1,"truncated":true
+        })
+    );
+    let sent = a.epr(&["peer", "status", "--root", a.root()]);
+    assert!(String::from_utf8_lossy(&sent.stdout)
+        .contains("dropped 1 events of kind dev-berth-events@1/claim from this device"));
+    table.devices.get_mut(&b_did).unwrap().nack = Default::default();
+    table.save(&a.peer_dir()).unwrap();
+    assert!(status_json()["devices"][0].get("sentDrops").is_none());
+
     // Nothing printed carries the peer key.
     let secret = std::fs::read(a.peer_dir().join(PeerKey::FILE_NAME)).unwrap();
     let hex: String = secret.iter().map(|b| format!("{b:02x}")).collect();
@@ -1007,6 +1038,98 @@ fn no_handle_refuses_clearly_when_the_device_stands_on_two_rosters() {
     );
     assert!(String::from_utf8_lossy(&out.stderr).contains("more than one participant roster"));
     assert!(String::from_utf8_lossy(&out.stderr).contains("--handle"));
+}
+
+#[test]
+fn both_devices_report_a_refusal_then_recover_the_original_event_after_reload() {
+    struct Serving(Child);
+    impl Drop for Serving {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    fn start(device: &Device, port: u16, other: &Device, remote: u16) -> Serving {
+        let policy = device.config.path().join("pool-policy.json");
+        let mut child = Serving(
+            device
+                .command()
+                .args([
+                    "peer",
+                    "serve",
+                    "--root",
+                    device.root(),
+                    "--policy",
+                    policy.to_str().unwrap(),
+                    "--listen",
+                    &format!("127.0.0.1:{port}"),
+                    "--peer",
+                    &format!("{}@127.0.0.1:{remote}", other.node_id()),
+                ])
+                .current_dir(device.checkout.path())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        assert!(!wait_for_serving(&mut child.0).is_empty());
+        child
+    }
+    fn until(device: &Device, ready: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let out = device.epr(&["peer", "status", "--root", device.root(), "--json"]);
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let status = serde_json::from_slice(&out.stdout).unwrap();
+            if ready(&status) {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "last status {status}");
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    let (_keys, a, b) = household();
+    let narrow = a.config.path().join("pool-policy.json");
+    std::fs::write(
+        &narrow,
+        r#"{"berth":{"channel":{"crosses":{"dev-berth-events@1":["release"]}}}}"#,
+    )
+    .unwrap();
+    let broad = policy(b.config.path());
+    let cid = SidecarFlowStore::open(b.checkout.path())
+        .unwrap()
+        .append(FlowRecord::Event(claim("original")))
+        .unwrap();
+    let folded = || {
+        eprfs_peer::folded_from(
+            &SidecarFlowStore::open(a.checkout.path()).unwrap(),
+            &b.key.did_key(),
+        )
+        .unwrap()
+        .contains(&cid)
+    };
+    let pa = free_port();
+    let pb = (0..).map(|_| free_port()).find(|port| *port != pa).unwrap();
+    let _receiver = start(&a, pa, &b, pb);
+    let _sender = start(&b, pb, &a, pa);
+    let before = until(&a, |s| s["crossingDrops"]["current"][0]["kind"] == "claim");
+    let sent = until(&b, |s| {
+        s["devices"][0]["sentDrops"]["kinds"][0]["kind"] == "claim"
+    });
+    assert_eq!(before["crossingDrops"]["current"][0]["count"], 1);
+    assert_eq!(sent["devices"][0]["sentDrops"]["kinds"][0]["events"], 1);
+    assert!(!folded());
+
+    std::fs::copy(broad, narrow).unwrap();
+    until(&a, |s| s["rules"]["digest"] == sent["rules"]["digest"]);
+    // Move the head with a different event. The original must arrive by re-listing.
+    append(b.checkout.path(), [claim("next")]);
+    until(&b, |s| s["devices"][0]["sentDrops"].is_null() && folded());
+    until(&a, |s| s["crossingDrops"]["current"][0].is_null());
 }
 
 fn spawn_serve(device: &Device, policy: &Path) -> Child {
@@ -1591,7 +1714,7 @@ fn peer_leases_never_observes_release_without_replacement_claim_batch() {
 fn peer_verdicts_pairs_only_recognized_producer_classes() {
     let (_keys, a, b) = household();
     let records = ["x86-64-v2", "private", ""].map(|class| {
-        let mut e = gate_verdict_record("eprfs", "key", class, true, Some(&a.key.did_key()));
+        let mut e = gate_verdict_record("eprfs", "key", LANDING_TREE, true, Some(&a.key.did_key()));
         if !class.is_empty() {
             e.classified_as.push(format!("env:hostClass={class}"));
         }
@@ -1629,10 +1752,17 @@ fn peer_verdicts_reads_only_matching_folded_admitted_siblings() {
     let stranger = Device::new(&keys, "stranger-verdict");
     // A's record naming closure-x and then closure-a: inconsistent with itself, so no verdict
     // (a last-value-wins read would have matched closure-a).
-    let mut twice = gate_verdict_record("eprfs", "closure-x", "twice", true, Some(&a_did));
+    let mut twice = gate_verdict_record("eprfs", "closure-x", LANDING_TREE, true, Some(&a_did));
     twice.classified_as.push("env:closure=closure-a".into());
     append(b.checkout.path(), [twice]);
-    let mut observed = gate_verdict_record("eprfs", "closure-a", "commit-a", true, Some(&a_did));
+    let mut observed = gate_verdict_record(
+        "eprfs",
+        "closure-a",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        true,
+        Some(&a_did),
+    );
+    observed.classified_as[1] = "via:subject".into();
     observed
         .classified_as
         .push("env:observedAt=2026-10-23T16:30:45Z".into());
@@ -1640,13 +1770,21 @@ fn peer_verdicts_reads_only_matching_folded_admitted_siblings() {
         b.checkout.path(),
         [
             observed,
-            gate_verdict_record("eprfs", "closure-a", "commit-legacy", true, Some(&a_did)),
-            gate_verdict_record("eprfs", "closure-b", "commit-b", false, Some(&a_did)),
-            gate_verdict_record("eprfs", "closure-a", "own", false, None),
+            gate_verdict_record("eprfs", "closure-a", "HEAD", true, Some(&a_did)),
+            gate_verdict_record("eprfs", "closure-a", "--stat", true, Some(&a_did)),
             gate_verdict_record(
                 "eprfs",
                 "closure-a",
-                "stranger",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                true,
+                Some(&a_did),
+            ),
+            gate_verdict_record("eprfs", "closure-b", "commit-b", false, Some(&a_did)),
+            gate_verdict_record("eprfs", "closure-a", LANDING_TREE, false, None),
+            gate_verdict_record(
+                "eprfs",
+                "closure-a",
+                LANDING_TREE,
                 false,
                 Some(&stranger.key.did_key()),
             ),
@@ -1676,7 +1814,7 @@ fn peer_verdicts_reads_only_matching_folded_admitted_siblings() {
                 "device": a_did.clone(),
                 "project": "eprfs",
                 "closure": "closure-a",
-                "commit": "commit-a",
+                "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "success": true,
                 "seconds": 12.0,
                 "attestationId": "bafyattestation",
@@ -1688,7 +1826,7 @@ fn peer_verdicts_reads_only_matching_folded_admitted_siblings() {
                 "device": a_did,
                 "project": "eprfs",
                 "closure": "closure-a",
-                "commit": "commit-legacy",
+                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                 "success": true,
                 "seconds": 12.0,
                 "attestationId": "bafyattestation",

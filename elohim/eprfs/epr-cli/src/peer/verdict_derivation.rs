@@ -233,9 +233,7 @@ fn claimed_signer(event: &FlowEvent) -> Result<Multikey, String> {
 
 /// The record's CID as its device wrote it: the fold appends exactly one `via:<device>` last.
 fn original_cid(event: &FlowEvent, via: &str) -> Result<String, String> {
-    let vias = event
-        .classified_as
-        .iter()
+    let vias = eprfs_peer::slots(event)
         .filter(|slot| slot.starts_with(VIA_SLOT))
         .count();
     let folded = format!("{VIA_SLOT}{via}");

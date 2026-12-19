@@ -45,7 +45,7 @@
     },
     ".claude/settings.json": {
       "mode": "100644",
-      "sha256": "1376990cac05fd702d49e5dba59e2a831d4ac2b0991e7079247027ec927aac22",
+      "sha256": "937031cced7e1d7926d01a759466601497354d9571787f6224ddf547d9ed922f",
       "site": "Claude held-tool hook registration"
     },
     ".codex/hooks.json": {
@@ -175,7 +175,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "880a5905c6be380fb24cfa11cba6ab8a6ba2cfda90dc59aa5a681f820d4340bf",
+      "sha256": "5e8a16e92488d63ad0fc7d6638316a59988e69548231c808adcfc82a728f9a9d",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -212,6 +212,11 @@
       "mode": "100644",
       "sha256": "92ccd0556ece3810e007cdd7040e59ba9553febc1f99a89e7046869fff683660",
       "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-jenkins-shadow.mjs": {
+      "mode": "100644",
+      "sha256": "5c9765eec07d666e2ea5683c512726a6bdccc53ba4a2dd440351259574700c41",
+      "site": "literal live-stop and cost imports, and the default berth path at 860"
     },
     "genesis/orchestrator/gate-live.mjs": {
       "mode": "100644",
@@ -250,7 +255,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "8669cae5b44ced7a23ae97adfe2574cb7d4aa0009be6e2768e74a16b2b6c793b",
+      "sha256": "588b831c8e20004e916b35ea039eeff2df6cd755cc7f5b42f2e0f10626ba9225",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -260,7 +265,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "a3682ac23445803f3faf2b1c4714aac26a2cc127348b462c2c5337e5e6f70d27",
+      "sha256": "a93d0ac14c74791724a175f9c9efb334552468ffad3d1c47cfba47e7a78ae496",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {

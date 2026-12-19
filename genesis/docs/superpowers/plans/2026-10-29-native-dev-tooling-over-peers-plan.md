@@ -846,7 +846,7 @@ The [unattended carry plan](2026-12-02-unattended-gate-carry-plan.md) tracks the
 
 State, 2026-12-16: the Verify is met, and the station is ticked on it. Shem's hand-over of `self/shem-f4-1216` at `041deead4731` posted one `eprfs-live-corpus` miss. Ethosengine's watcher found it and proposed the carry (Berth #8943); a live session there acknowledged 21 s later (#8946), as the 2026-11-27 ruling asks of a carrier. No note from Shem naming the ref or the miss to Ethosengine was found in Shem's ledger. The gate passed in 337 s, and Shem's log shows `independence: sibling, basis: Computed` with Use `bafyreiaivf4erv3d5ocr6mobsfytvh7lsjignmcisty5qdyqgxwdzargfu`. Two limits: the reuse was a gate run on Shem, not a dev landing of that head, so F4-ask, which asks for one landing, stays open; and with no session answering nothing is carried, which is how the run of 2026-12-15 ended. Receipts: `genesis/a2o/reports/recovery/shem-f4-1216/` on Shem. Acceptance is the steward's.
 
-- [ ] **Crossing-drop-seen — an event a receiver's allow-list refuses is counted and shown on both ends, and is not lost** (serves devices-share-one-berth)
+- [x] **Crossing-drop-seen — an event a receiver's allow-list refuses is counted and shown on both ends, and is not lost** (serves devices-share-one-berth)
 
 Seven misses crossed while ethosengine's allow-list dropped both new kinds with no line on either device, and its fold had acked past them (`epr peer intents --misses` read "no open miss").
 

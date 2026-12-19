@@ -99,7 +99,7 @@ mod measured {
                 continue;
             };
             if event.action == ReaVerb::Use
-                && !event.classified_as.iter().any(|s| s.starts_with("via:"))
+                && crate::flow::via_device(event).is_none()
                 && seen.insert(*cid)
             {
                 uses.push((cid, event));

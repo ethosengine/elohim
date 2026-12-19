@@ -86,12 +86,12 @@ pub fn local_records_at(root: &Path) -> FlowResult<Vec<(Cid, FlowRecord)>> {
 
 /// Whether an event was folded from another device.
 pub fn is_folded(event: &FlowEvent) -> bool {
-    event.classified_as.iter().any(|slot| slot.starts_with(VIA))
+    via(event).is_some()
 }
 
 /// The device a folded event came from.
 pub fn via(event: &FlowEvent) -> Option<&str> {
-    slot(&event.classified_as, VIA)
+    super::via_device(event)
 }
 
 // ---------------------------------------------------------------------------------------------

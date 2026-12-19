@@ -2398,10 +2398,10 @@ habits:
       - "a2o @concern:devices-share-one-berth (genesis/a2o/features/devflow/devices-share-one-berth.feature, two devices in one container: a held claim refused naming the holder; a push stopped at its landing while the other device holds dev-integration, alpha-fleet or jenkins-dispatch; a silent device read as unconfirmed; an override in effect at once after a long silence that binds the returning device; concurrent claims settled once; a retired device's lease dropped without restart; @act:host; cd genesis/a2o && EPR_BIN=<the pinned epr, not the launcher> pnpm exec cucumber-js --profile devices-share-one-berth --tags '@concern:devices-share-one-berth and not @requires:shem and not @wip'. it selects all ten in-container scenarios)"
       - "a2o @concern:devices-share-one-berth and @requires:shem (the same feature's cross-workspace scenario: the held-claim refusal between the ethosengine and shem workspaces over their own link, no coordination record carried by git, a shared server or the operator; holder/contender halves selected by A2O_T8_ROLE, held when unset; green requires the joined real-workspace receipt)"
     evidence: >
-      DELTA 2026-12-17 (status unchanged) — Berth names linked stations on gate requests and the watcher reports an undelivered proposal before declining. All 175 CarryWatchTest and BerthInboxTest cases passed. Live unattended carry still needs a fresh grant and eligible answerer.
-    evidence-fingerprint: sha256:8264bf9af4e9a41d
-    evidence-bytes: 39139
-    evidence-entries: 50
+      DELTA 2026-12-19 (Crossing-drop-seen, fulfilled with concerns). At e05458011 the peer CLI test both_devices_report_a_refusal_then_recover_the_original_event_after_reload passed in the EPRFS suite and again in 6.14 s. Two device identities on loopback both reported one refused claim. After receiver reload and a different claim, the original CID folded without reposting and both warnings cleared. The three live ThinkPad refusals remain under unchanged policy. Independent verdict pending on commitment bafyreihu5tsos3dprx7h4h3s6ufyshxafs6un5dcju5m4pinpieoe2ivee.
+    evidence-fingerprint: sha256:a2ea1c3afd03bb71
+    evidence-bytes: 40165
+    evidence-entries: 52
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-23-workspaces-cooperate-as-devices-design.md §3.4 (steward-scoped resources, effectiveness, tie-break, refusal wording), §3.5 (pre-push claims dev-integration), §6 (this habit)"
       - "plan: genesis/docs/superpowers/plans/2026-10-23-workspaces-cooperate-as-devices-plan.md (T0 story and habit; T6 lease view; T7 pre-push and status; T8 the cross-workspace receipt that flips this green)"
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (CD-reading, inbound cite). Jenkins eprfs #350 caught the fabric spec’s stale station-design fingerprint after 1549d5a72. The push ran eprfs-live-corpus alone. The exact flow_parity test failed locally before a scoped cite refresh and passed afterwards. The station-design addition lists follow-up work and leaves the stage definition intact. The storage permission fix also passed the clean gate at nice 19 on 6ca00f007.
-    evidence-fingerprint: sha256:52dfd551a4ec0ed7
-    evidence-bytes: 77303
-    evidence-entries: 91
+      DELTA 2026-12-19 (CD-rust-style-scopes, open). The hooked review push of e05458011 over 72aa7df9c prepared 2,399 sources once in 10,102 ms. Both versions returned zero in all five scopes (EPRFS, Jenkins bridge, Cargo bridge, orchestrator and full tree). This handover ran the short checks only. The shared checker remains in shadow.
+    evidence-fingerprint: sha256:3407f8116c3e7d81
+    evidence-bytes: 79251
+    evidence-entries: 96
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

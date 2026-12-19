@@ -128,11 +128,16 @@ pub type FlowResult<T> = std::result::Result<T, FlowError>;
 /// A label index: `cid string -> repo-relative path or descriptive label`.
 pub type Labels = BTreeMap<String, String>;
 
-/// The device an event crossed from, when it carries a `via:` slot.
+#[cfg(feature = "peer")]
+pub(crate) use eprfs_peer::via_device;
+
+/// Match the peer slot grammar even in an offline build. Tag and subject are positional.
+#[cfg(not(feature = "peer"))]
 pub(crate) fn via_device(event: &elohim_epr_rea::FlowEvent) -> Option<&str> {
     event
         .classified_as
         .iter()
+        .skip(2)
         .find_map(|slot| slot.strip_prefix("via:"))
 }
 

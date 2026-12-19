@@ -42,21 +42,6 @@ import { stageTreeLoader, treeLoaderDigest } from './suite-inventory.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
-// Known findings: a declaration whose probe does not move the key. Each entry pins the finding: the
-// test asserts the key still HOLDS for that probe, so it stays visible, and turns red when the key is
-// fixed (then remove the entry). Keyed `<gate>:<declaration>`.
-const KNOWN_FINDINGS = {
-  // Found by this test on its first run, 2026-12-18 at c3ef1baefd. elohim/eprfs/build-manifest.json
-  // gate.projects.eprfs.inputs declares elohim/Cargo.lock and elohim/ark/cli/** (they select the gate),
-  // but gateKeyMaterial reads a gate's own `inputs` only for a landing intent's gate-only key: the
-  // reuse key is the manifest step's fingerprint (rust-build-test, which declares neither), the
-  // elohim/eprfs tree, the audited reads and the native closure, and none of them covers these paths.
-  // This test probes elohim/Cargo.lock; a one-off sweep of every gate-declared glob saw
-  // elohim/ark/cli/Cargo.toml hold too. What still stops a stale reuse is reusableHit's selectorCheck
-  // (a path that selects the gate changed since the attested commit), not the key.
-  'eprfs:gate': 'the eprfs reuse key ignores its gate-declared inputs elohim/Cargo.lock and elohim/ark/cli/**',
-};
-
 // ---------------------------------------------------------------------------------------------
 // Git plumbing for this checkout. The environment drops a hook's repository pins and config
 // parameters (gateChildEnv does the same for the gate), so every call names this checkout's store.
@@ -355,6 +340,12 @@ if (JOB) {
       if (globs.length === 0) continue;
       probes.push({ declaration, globs, path: probeFile(globs, { entries: ENTRIES, dir: project.dir, other }) });
     }
+    // The Ark binary used by device_supervise depends on both the workspace lock and CLI.
+    if (name === 'eprfs') {
+      const path = 'elohim/ark/cli/Cargo.toml';
+      assert.ok(declared.gate.some(glob => ciGlobMatch(path, glob)));
+      probes.push({ declaration: 'ark-cli', path });
+    }
     plans.set(name, { project, declared, probes });
   }
 
@@ -436,7 +427,9 @@ if (JOB) {
       const before = a.keys.base;
       if (!before.key) {
         // No reuse key: GATE_EVIDENCE=reuse has nothing to reuse for this gate on this checkout.
-        t.skip(`no reuse key at the base (${before.line})`);
+        assert.equal(plan.project.steps.length, 0, before.line);
+        assert.match(before.line, /gate-only inputs, no step fingerprint/);
+        t.diagnostic(before.line);
         return;
       }
       assert.ok(plan.probes.length > 0, `${name} declares no input`);
@@ -449,13 +442,6 @@ if (JOB) {
         }
         const probe = { gate: name, declaration, path, before, after: a.keys[declaration] };
         t.diagnostic(`${declaration}: ${path} -> ${probe.after.key ? (probe.after.key === before.key ? 'held' : 'moved') : probe.after.line}`);
-        const finding = KNOWN_FINDINGS[`${name}:${declaration}`];
-        if (finding) {
-          assert.equal(probe.after.key, before.key,
-            `${name}:${declaration} now moves; the known finding is fixed, remove it from KNOWN_FINDINGS (${finding})`);
-          t.diagnostic(`KNOWN FINDING ${name}:${declaration}: ${finding}`);
-          continue;
-        }
         assertMoved(probe);
       }
     });

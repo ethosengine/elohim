@@ -24,7 +24,7 @@ use iroh::{Endpoint, EndpointAddr as NodeAddr};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::allow::{crossing_kind, via_device, CrossingAllowList, VIA_SLOT};
+use crate::allow::{crossing_kind, via_device, without_via, CrossingAllowList, VIA_SLOT};
 use crate::channel::{CHANNEL_EVENTS, CHANNEL_NACKS, MAX_BINDING_BYTES};
 use crate::error::PeerError;
 use crate::gate::SharedAdmission;
@@ -880,7 +880,8 @@ fn scan_folded<S: FlowStore + ?Sized>(
     let mut known = HashSet::new();
     for (_, event) in store.events().map_err(PeerError::FlowStore)? {
         if via_device(&event) == Some(device) {
-            let original = without_via(event);
+            let original =
+                without_via(event).ok_or_else(|| integrity("invalid fold provenance".into()))?;
             let cid = atom_cid(&original).map_err(PeerError::FlowStore)?;
             inspect(cid, &original);
             known.insert(cid);
@@ -1202,13 +1203,6 @@ fn with_via(event: &FlowEvent, device: &str) -> FlowEvent {
     let mut folded = event.clone();
     folded.classified_as.push(format!("{VIA_SLOT}{device}"));
     folded
-}
-
-fn without_via(mut event: FlowEvent) -> FlowEvent {
-    event
-        .classified_as
-        .retain(|slot| !slot.starts_with(VIA_SLOT));
-    event
 }
 
 fn integrity(reason: String) -> PeerError {

@@ -187,7 +187,7 @@ fn landed_commits(root: &Path, present: &[&str]) -> Option<BTreeSet<String>> {
 }
 
 /// A full object ID as every miss writer records it (`intend::validate_oid`): 40 or 64 lowercase hex.
-fn is_full_object_id(name: &str) -> bool {
+pub(crate) fn is_full_object_id(name: &str) -> bool {
     matches!(name.len(), 40 | 64) && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -803,7 +803,13 @@ fn event_env(event: &FlowEvent) -> BTreeMap<&str, &str> {
 }
 
 pub(super) fn one_slot<'a>(event: &'a FlowEvent, prefix: &str) -> Option<&'a str> {
-    one_value(event.classified_as.iter().map(String::as_str), prefix)
+    // Only crossing provenance reserves tag and subject. Local draws and reports
+    // can start directly with an env:, measure: or commit: field.
+    let start = if prefix == "via:" { 2 } else { 0 };
+    one_value(
+        event.classified_as.iter().skip(start).map(String::as_str),
+        prefix,
+    )
 }
 
 fn one_value<'a>(values: impl Iterator<Item = &'a str>, prefix: &str) -> Option<&'a str> {
@@ -932,6 +938,18 @@ mod tests {
             ],
             via,
         )
+    }
+
+    #[test]
+    fn provenance_ignores_positional_subjects() {
+        let FlowRecord::Event(mut record) = verdict("gate", "key", "true", None) else {
+            unreachable!()
+        };
+        record.classified_as[1] = "via:subject".into();
+        assert!(!crate::flow::station_crossing::is_folded(&record));
+        record.classified_as.push(format!("via:{SIBLING}"));
+        assert_eq!(one_slot(&record, "via:"), Some(SIBLING));
+        assert_eq!(crate::flow::station_crossing::via(&record), Some(SIBLING));
     }
 
     fn admitted(_: &str) -> bool {
