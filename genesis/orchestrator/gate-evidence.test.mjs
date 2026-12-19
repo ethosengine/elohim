@@ -324,6 +324,19 @@ test('carry-only native evaluation ignores candidate Cargo/rustup config and pre
   const spawn = (bin, args, options) => (bin === evaluator || bin === 'rustc'
     ? spawnSync(bin, args, options)
     : simulated.spawn(bin, args, options));
+  // The same clean checkout and a valid byte CID can also describe
+  // the native evaluator's whole-repository fallback on a cold registry.
+  const fallback = JSON.stringify({ ...JSON.parse(sourceState), closure: [{ path: '.', tree: 'blob1' }] });
+  const miss = gateEvidence(nativeProject, { env, root, commit: 'HEAD', cargoEnv,
+    spawn(bin) {
+      assert.equal(bin, evaluator, 'no dependency fetch, fingerprint or verdict lookup');
+      return { status: 0, stdout: fallback };
+    },
+  });
+  assert.equal(miss.key, undefined);
+  assert.match(miss.line, /offline native resolution fell back/);
+  assert.ok(miss.line.includes('CARGO_TARGET_DIR="$(slot_path "$(detect_family "$PWD")" elohim/eprfs dev)"'));
+  assert.ok(miss.line.includes(`RUSTUP_TOOLCHAIN=${toolchain} RUSTFLAGS="" cargo fetch --locked --manifest-path elohim/eprfs/Cargo.toml`));
   const honest = gateEvidence(nativeProject, { env, root, commit: 'HEAD', cargoEnv, spawn });
   assert.match(honest.key, /^[0-9a-f]{64}$/, honest.line);
   assert.equal(existsSync(fixtureCargoMarker), true, 'the evaluator used the fixture cargo');

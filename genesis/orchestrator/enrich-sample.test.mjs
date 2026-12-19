@@ -28,6 +28,7 @@ function fixture(t, {
   pnpmStatus = 0,
   gateTimeout = false,
   gateThrows = false,
+  rows = row => [row],
   namedCommit = COMMIT,
   verdictCommit = null,
 } = {}) {
@@ -44,7 +45,7 @@ function fixture(t, {
       now += 4_500;
       if (gateTimeout) return { status: null, error: { code: 'ETIMEDOUT', message: 'timed out' } };
       if (gateReports) {
-        writeFileSync(options.env.GATE_SAMPLE_RESULT, JSON.stringify({
+        writeFileSync(options.env.GATE_SAMPLE_RESULT, rows({
           v: 1,
           project: 'orchestrator',
           commit: COMMIT,
@@ -54,7 +55,7 @@ function fixture(t, {
           signal: null,
           recordable: actualRecordable,
           reason: actualRecordable ? null : 'working tree was dirty or unreadable before execution',
-        }));
+        }).map(row => JSON.stringify(row)).join('\n'));
       }
       return { status: gateStatus };
     }
@@ -123,6 +124,27 @@ describe('detached enrichment sample', () => {
       assert.deepEqual(just.args, [...SAMPLE_NICE.slice(1), 'just', 'gate', 'orchestrator']);
       assert.equal(just.options.env.CARGO_TARGET_POOL_FAMILY, SAMPLE_POOL_FAMILY);
       assert.equal('GATE_REEXEC_CANDIDATES' in just.options.env, false);
+    });
+  }
+
+  for (const [name, rows, expected] of [
+    ['failed sibling', row => [{ ...row, status: 0 }, { ...row, project: 'orchestrator-tree' }], 'green'],
+    ['passed sibling', row => [row, { ...row, project: 'orchestrator-tree', status: 0 }], 'red'],
+    ['wrong half', row => [{ ...row, project: 'orchestrator-tree' }], 'not-comparable'],
+    ['duplicate', row => [row, row], 'not-comparable'],
+    ['wrong commit', row => [{ ...row, commit: JUST_OID }], 'not-comparable'],
+    ['interrupted', row => [{ ...row, signal: 'SIGTERM' }], 'not-comparable'],
+    ['no status', row => [{ ...row, status: null }], 'not-comparable'],
+  ]) {
+    test(`expanded target: ${name}`, async t => {
+      const result = await fixture(t, { gateStatus: 1, rows }).run();
+      assert.equal(result.outcome, expected);
+      const scratch = resolve(result.logPath, '..');
+      rmSync(scratch, { recursive: true });
+      const summary = JSON.parse(readFileSync(`${scratch}.json`, 'utf8'));
+      assert.equal(summary.project, 'orchestrator');
+      assert.deepEqual(summary.observed.map(r => r.project), rows({ project: 'orchestrator' }).map(r => r.project));
+      assert.equal(summary.reason, result.reason);
     });
   }
 
@@ -219,13 +241,16 @@ describe('detached enrichment sample', () => {
     @GATE_ROOT="{{justfile_directory()}}" node ${JSON.stringify(gateRunner)} --target "{{target}}"
 
 _fixture-gate:
-    @true
+    @test -z "\${GATE_SAMPLE_RESULT:-}"
 `);
     put('build-manifest.json', `${JSON.stringify({
       manifestVersion: '1.0',
       pipeline: 'fixture-pipeline',
       steps: { build: { inputs: { sources: ['fixture.txt'], buildProcess: [] } } },
       gate: { projects: { fixture: {
+        dir: '.', steps: ['build'],
+        run: { kind: 'root-just', recipe: '_fixture-gate' },
+      }, 'fixture-tree': {
         dir: '.', steps: ['build'],
         run: { kind: 'root-just', recipe: '_fixture-gate' },
       } } },
@@ -294,9 +319,11 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
     assert.equal(sampled.outcome, reusedGreen.outcome,
       `${sampled.reason}\n${readFileSync(sampled.logPath, 'utf8')}`);
     assert.equal(sampled.reason, null);
-    const sampledResult = resolve(sampled.logPath, '../gate-result.json');
-    assert.equal(existsSync(sampledResult), true, 'the sampled gate wrote gate-result.json');
-    const executed = JSON.parse(readFileSync(sampledResult, 'utf8'));
+    const sampledResult = resolve(sampled.logPath, '../gate-result.jsonl');
+    assert.equal(existsSync(sampledResult), true, 'the sampled gate wrote gate-result.jsonl');
+    const [executed, sibling] = readFileSync(sampledResult, 'utf8').trim().split('\n').map(row => JSON.parse(row));
+    assert.equal(executed.project, 'fixture');
+    assert.equal(sibling.project, 'fixture-tree');
     assert.equal(executed.closure, reusedGreen.closure);
     assert.equal(executed.status, 0);
     assert.equal(executed.recordable, true);

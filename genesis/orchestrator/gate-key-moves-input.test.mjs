@@ -1,6 +1,7 @@
 // CD-key-moves, declared-input half (genesis/orchestrator/.epr-meta/push-gate-pays-once.stations.md):
 // for every gate enrolled in pool-policy.json gate_reuse.projects, change one declared input and the
-// gate's REAL reuse key moves, and change a file no gate declares and the key holds.
+// gate's REAL reuse key moves. A file no gate declares leaves path-scoped keys unchanged.
+// Gates without steps must stay ineligible and move only their tree-bound landing identity.
 //
 // "The real key" is gateKeyMaterial in gate-evidence.mjs, the exact closure key gateEvidence looks up
 // under GATE_EVIDENCE=reuse, called with the environment gate-runner gives the gate (gateChildEnv) and
@@ -190,7 +191,14 @@ export function realKey(project, commit, { root, spawn }) {
   const env = gateChildEnv(project, process.env, root, { warn: () => {} });
   let cargoEnv = {};
   try { cargoEnv = JSON.parse(env.GATE_CARGO_ENV || '{}'); } catch { cargoEnv = {}; }
-  const closure = gateKeyMaterial(project, { env, root, commit, cargoEnv, spawn });
+  const options = { env, root, commit, cargoEnv, spawn };
+  let closure = gateKeyMaterial(project, options);
+  if (!project.steps.length) {
+    // Only the landing identity can move. Reuse stays unavailable at every mutation.
+    assert.ok(!closure.key);
+    assert.match(closure.line, /gate-only inputs, no step fingerprint/);
+    closure = gateKeyMaterial(project, { ...options, landingIntent: true });
+  }
   return closure.key ? { key: closure.key, scope: closure.reads?.scope, reads: closure.reads } : { line: closure.line };
 }
 
@@ -419,18 +427,16 @@ if (JOB) {
   });
 
   for (const { name } of gates) {
-    test(`${name}: a changed declared input moves its reuse key`, t => {
+    test(`${name}: a changed declared input moves its ${plans.get(name)?.project.steps.length ? 'reuse key' : 'landing identity'}`, t => {
       const plan = plans.get(name);
       if (!plan) assert.fail(`${name} is enrolled but no manifest declares it`);
       const a = answer('gate', name);
       assert.ok(!a.error, a.error);
       const before = a.keys.base;
-      if (!before.key) {
-        // No reuse key: GATE_EVIDENCE=reuse has nothing to reuse for this gate on this checkout.
-        assert.equal(plan.project.steps.length, 0, before.line);
-        assert.match(before.line, /gate-only inputs, no step fingerprint/);
-        t.diagnostic(before.line);
-        return;
+      assert.ok(before.key, before.line);
+      if (!plan.project.steps.length) {
+        assert.equal(before.scope, 'tree');
+        t.diagnostic('no step fingerprint, reuse ineligible at every commit, probing landing identity only');
       }
       assert.ok(plan.probes.length > 0, `${name} declares no input`);
       t.diagnostic(`keyed at ${Object.keys(a.seconds).length} commits in ${sum(a.seconds).toFixed(1)} s`);

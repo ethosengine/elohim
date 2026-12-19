@@ -221,7 +221,7 @@ function reexecFixture(t) {
     `import {appendFileSync, existsSync, readFileSync} from "node:fs";
 const at = process.argv.indexOf("--candidates") + 1;
 const text = existsSync(process.argv[at]) ? readFileSync(process.argv[at], "utf8") : "missing";
-appendFileSync(${JSON.stringify(join(fx.dir, "reexec-args.log"))}, Date.now() + " " + process.argv.slice(2).join(" ") + " CANDIDATES=" + text.trim() + "\\n");
+appendFileSync(${JSON.stringify(join(fx.dir, "reexec-args.log"))}, Date.now() + " " + process.env.ELOHIM_SESSION_ID + "/" + process.env.ELOHIM_SESSION_OWNER_PID + " " + process.argv.slice(2).join(" ") + " CANDIDATES=" + text.trim() + "\\n");
 console.log("[reexec] stub");
 `,
   );
@@ -233,13 +233,14 @@ console.log("[reexec] stub");
 }
 test("reexec_starts_after_the_landed_settle_line_and_never_writes_settle_log", async (t) => {
   const fx = reexecFixture(t),
-    r = push(fx, undefined, { GATE_REEXEC_CANDIDATES: fx.candidates, GATE_REEXEC: "on" });
+    r = push(fx, undefined, { GATE_REEXEC_CANDIDATES: fx.candidates, GATE_REEXEC: "on", ELOHIM_SESSION_ID: "ordinary", ELOHIM_SESSION_OWNER_PID: "789" });
   assert.equal(r.status, 0, r.out);
   const settle = join(fx.repo, ".git/landing/settle.log");
   const called = await poll(
     () => existsSync(fx.args) && readFileSync(fx.args, "utf8").trim(),
   );
   const landed = sha(fx.repo);
+  assert.ok(called.includes(" ordinary/789 "), called);
   assert.match(
     called,
     new RegExp(

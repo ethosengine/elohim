@@ -51,6 +51,13 @@ export function nativeGateState(project, { root, env = process.env, run = spawnS
     /** @type {import('../../elohim/sdk/storage-client-ts/src/generated/source-state.js').SourceState} */
     state = JSON.parse(evaluated.stdout);
   } catch { return { miss: `native evaluator ${bin} printed no source state` }; }
+  // SourceState reserves "." for the conservative fallback. Keep it for
+  // source consumers, but never certify it as a resolved Cargo closure.
+  if (Array.isArray(state.closure) && state.closure.some(row => row?.path === '.')) {
+    return { miss: 'offline native resolution fell back to the whole checkout; check rustc and restore the cache outside the gate with '
+      + 'source genesis/agentic/bin/pool-lib.sh && CARGO_TARGET_DIR="$(slot_path "$(detect_family "$PWD")" elohim/eprfs dev)" '
+      + `RUSTUP_TOOLCHAIN=${toolchain} RUSTFLAGS="" cargo fetch --locked --manifest-path elohim/eprfs/Cargo.toml` };
+  }
   if (state.clean !== true || state.status !== '') return { miss: 'source closure dirty' };
   if (typeof state.closureCid !== 'string' || !/^bafkr4i[a-z2-7]{52}$/.test(state.closureCid)) {
     // A pre-abd66bdb1 evaluator mints the closure as a raw sha2 CID (bafkrei…): name that, not "dirty".

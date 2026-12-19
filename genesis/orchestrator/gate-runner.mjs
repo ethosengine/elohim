@@ -689,6 +689,8 @@ export function gateChildEnv(project, baseEnv, root = ROOT, { warn = defaultTarg
   // returns that env); no gate child inherits it, so neither the recipe, the direct run nor the
   // exit-75 direct fallback sees it, and it enters no key.
   delete childEnv.GATE_ADMIT;
+  // Only the outer runner reports to the sampler. Recipes can run nested gates.
+  delete childEnv.GATE_SAMPLE_RESULT;
   if (declared && Object.keys(declared).length > 0) {
     childEnv.GATE_CARGO_ENV = JSON.stringify(declared);
   } else {
@@ -1034,7 +1036,7 @@ function writeSampleResult(env, row) {
   const path = oneLine(env.GATE_SAMPLE_RESULT);
   if (!path) return;
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify({ v: 1, ...row })}\n`, { mode: 0o600 });
+  appendFileSync(path, `${JSON.stringify({ v: 1, ...row })}\n`, { mode: 0o600 });
 }
 
 class ShadowBudgetExhausted extends Error {

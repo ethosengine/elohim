@@ -2,7 +2,7 @@
 // Detached, decision-free sampling of one reused gate verdict.
 
 import {
-  closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeSync,
+  closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
@@ -109,9 +109,10 @@ export async function runEnrichSample(options, {
   const sampleId = `${SAMPLE_PREFIX}${commit12}-${projectPart}-${process.pid}`;
   const samplePath = join(root, '.worktrees', sampleId);
   const scratchRoot = join(root, '.eprfs', 'status', 'enrich-sample');
-  const scratchPath = join(scratchRoot, sampleId);
+  mkdirSync(scratchRoot, { recursive: true });
+  const scratchPath = mkdtempSync(join(scratchRoot, `${sampleId}-`));
   const logPath = join(scratchPath, 'sample.log');
-  mkdirSync(scratchPath, { recursive: true });
+
   const log = openSync(logPath, 'a', 0o600);
   const line = text => writeSync(log, `${new Date(clock()).toISOString()} ${text}\n`);
   const run = (command, args, runOptions = {}) => {
@@ -152,6 +153,7 @@ export async function runEnrichSample(options, {
     rmSync(path, { recursive: true, force: true });
   };
 
+  const observed = [];
   let worktreeAdded = false;
   let named = null;
   let method = `enrich-sample:${commit12}:method-unavailable`;
@@ -236,7 +238,7 @@ export async function runEnrichSample(options, {
     const installed = run('pnpm', ['install', '--frozen-lockfile'], { cwd: samplePath });
     requireSuccess(installed, 'pnpm install');
 
-    const resultPath = join(scratchPath, 'gate-result.json');
+    const resultPath = join(scratchPath, 'gate-result.jsonl');
     const gateStarted = clock();
     const gateEnv = { ...env };
     // A sample is never a push: it offers no landing candidate of its own.
@@ -257,25 +259,35 @@ export async function runEnrichSample(options, {
       },
     });
     gateSeconds = secondsText(clock() - gateStarted);
+    // A target may expand to several projects. Keep their identities even on interruption.
+    let resultError;
+    try {
+      for (const row of readFileSync(resultPath, 'utf8').trim().split('\n')) observed.push(JSON.parse(row));
+      line(`observed ${JSON.stringify(observed)}`);
+    } catch (error) {
+      resultError = new Error(`gate did not report a completed execution (${errorKindAndLine(error)})`);
+    }
     if (timedOut(gate)) throw new SampleDeadline();
     if (gate?.signal) throw new SampleNotComparable(`killed: ${gate.signal}`);
     if (gate?.status === null || gate?.status === undefined) {
       throw new SampleNotComparable(`gate setup failed (${statusOf(gate)})`);
     }
 
-    let actual;
-    try { actual = JSON.parse(readFileSync(resultPath, 'utf8')); }
-    catch (error) {
-      throw new Error(`gate did not report a completed execution (${errorKindAndLine(error)})`);
-    }
+    if (resultError) throw resultError;
+    const matches = observed.filter(row => row?.project === project);
+    if (matches.length !== 1) throw new SampleNotComparable(`expected one result for ${project}, found ${matches.length}`);
+    const [actual] = matches;
     if (actual.executed !== true) throw new SampleNotComparable(actual.reason || 'gate was skipped');
-    if (actual.project !== project || actual.commit !== commit) {
+    if (actual.signal) throw new SampleNotComparable(`killed: ${actual.signal}`);
+    if (actual.v !== 1 || !Number.isInteger(actual.status) || actual.status < 0 || actual.status >= 128) {
+      throw new SampleNotComparable('invalid or interrupted gate result');
+    }
+    if (actual.commit !== commit) {
       throw new SampleNotComparable('gate executed a different project or commit');
     }
     if (actual.closure !== closure) {
       throw new SampleNotComparable(`closure differs: verdict ${closure}, execution ${actual.closure || 'unavailable'}`);
     }
-    if (actual.signal) throw new SampleNotComparable(`killed: ${actual.signal}`);
     if (actual.recordable !== true) throw new SampleNotComparable(actual.reason || 'execution was not recordable');
 
     const dirty = run('git', ['-C', samplePath, 'status', '--porcelain', '--untracked-files=normal'], {
@@ -284,7 +296,12 @@ export async function runEnrichSample(options, {
     requireSuccess(dirty, 'post-run worktree check');
     if (String(dirty.stdout || '').trim()) throw new SampleNotComparable('dirty tree after execution');
 
-    outcome = actual.status === 0 && gate.status === 0 ? 'green' : 'red';
+    // A sibling failure can make just exit nonzero even when our project passed.
+    if (gate.status >= 128 || (gate.status !== 0 && actual.status === 0 &&
+        !observed.some(row => row?.executed && row.commit === commit && row.status > 0 && row.status < 128))) {
+      throw new SampleNotComparable(`unexplained gate exit ${gate.status}`);
+    }
+    outcome = actual.status === 0 ? 'green' : 'red';
     reason = null;
   } catch (error) {
     outcome = 'not-comparable';
@@ -321,7 +338,14 @@ export async function runEnrichSample(options, {
       line(`worktree removal failed (${String(error?.message || error).replace(/[\r\n]+/g, ' ')})`);
     }
   }
-  closeSync(log);
+  // Scratch is swept on later runs. Keep a compact comparison alongside it.
+  const summary = openSync(`${scratchPath}.json`, 'wx', 0o600);
+  try {
+    writeSync(summary, JSON.stringify({ project, commit, closure, verdictCommit, observed, outcome, reason, enriched }) + '\n');
+  } finally {
+    closeSync(summary);
+    closeSync(log);
+  }
   return { outcome, reason, seconds: gateSeconds, enriched, logPath, samplePath };
 }
 

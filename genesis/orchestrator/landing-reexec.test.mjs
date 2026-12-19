@@ -270,6 +270,7 @@ test('a reused green that fails when re-executed on the landed commit is a red f
     @GATE_ROOT="{{justfile_directory()}}" node ${JSON.stringify(gateRunner)} --target "{{target}}"
 
 _fixture-gate:
+    @env | grep -E '^(ELOHIM_SESSION_ID|ELOHIM_SESSION_OWNER_PID|FIXTURE_BEHAVIOUR)=' | sort > "$FIXTURE_BEHAVIOUR.session"
     @test "$(cat "$FIXTURE_BEHAVIOUR")" = ok
 `);
   put('build-manifest.json', `${JSON.stringify({
@@ -343,12 +344,14 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
     return spawnSync(command, args, options);
   };
   const lines = [];
-  const land = () => {
+  delete gateEnv.ELOHIM_SESSION_ID;
+  delete gateEnv.ELOHIM_SESSION_OWNER_PID;
+  const land = (session = {}) => {
     offer();
     eprCalls.length = 0;
     return runLandingReexec({ candidates, landed, root, result: 'landed', target: 'dev' }, {
       env: {
-        ...gateEnv, EPR_BIN: 'fixture-epr', GATE_REEXEC: 'on',
+        ...gateEnv, ...session, EPR_BIN: 'fixture-epr', GATE_REEXEC: 'on',
         GIT_DIR: join(root, '.git'), GIT_WORK_TREE: root,
         GIT_INDEX_FILE: join(root, '.git', 'index'), GIT_PREFIX: 'hook/',
       },
@@ -364,8 +367,13 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
   const green = eprCalls.find(args => !args.includes('--resolve-only'));
   assert.equal(green[green.indexOf('--outcome') + 1], 'green');
 
+  const inputs = () => readFileSync(`${behaviour}.session`, 'utf8');
+  assert.equal(inputs(), `FIXTURE_BEHAVIOUR=${behaviour}\n`);
+  const worker = { ELOHIM_SESSION_ID: 'pre-push-123-456-789', ELOHIM_SESSION_OWNER_PID: '123' };
+  assert.equal((await land(worker)).state, 'green', lines.join(''));
+  assert.equal(inputs(), `FIXTURE_BEHAVIOUR=${behaviour}\n`);
   writeFileSync(behaviour, 'broken\n');
-  const result = await land();
+  const result = await land(worker);
 
   assert.equal(result.state, 'red', lines.join(''));
   assert.match(result.line, new RegExp(`^\\[reexec\\] RED finding on fixture key ${atLanded.key}: re-executed at ${landed.slice(0, 12)}`));

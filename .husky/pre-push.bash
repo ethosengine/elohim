@@ -1014,7 +1014,7 @@ phase_l_reexec_after() { # settle result
   local log detach=()
   log="$(dirname "$(dirname "$GATE_REEXEC_CANDIDATES")")/reexec.log"
   command -v setsid >/dev/null 2>&1 && detach=(setsid)
-  "${detach[@]}" node "$HOOK_WORK_TREE/genesis/orchestrator/landing-reexec.mjs" \
+  "${detach[@]}" env "${sample_session[@]}" node "$HOOK_WORK_TREE/genesis/orchestrator/landing-reexec.mjs" \
     --candidates "$GATE_REEXEC_CANDIDATES" --landed "$PHASE_L_SHA" --root "$HOOK_WORK_TREE" \
     --result "$1" --target "$PHASE_L_TARGET" </dev/null >"$log" 2>&1 &
   return 0
@@ -1072,6 +1072,10 @@ phase_l_agent() { # dir, session, for whom
   exec {PHASE_L_FD}>&-
   exec {PHASE_L_IN}<"$1/fifo"
   # This process is the envelope owner of the session it holds the lease with (see Berth block).
+  # Restore the gate caller's session only for the detached child after lease release.
+  local -a sample_session=(-u ELOHIM_SESSION_ID -u ELOHIM_SESSION_OWNER_PID)
+  if [[ -v ELOHIM_SESSION_ID ]]; then sample_session+=("ELOHIM_SESSION_ID=$ELOHIM_SESSION_ID"); fi
+  if [[ -v ELOHIM_SESSION_OWNER_PID ]]; then sample_session+=("ELOHIM_SESSION_OWNER_PID=$ELOHIM_SESSION_OWNER_PID"); fi
   export ELOHIM_SESSION_ID="$2" ELOHIM_SESSION_OWNER_PID="$BASHPID"
   read -r PHASE_L_SKEW PHASE_L_MARGIN PHASE_L_CW <<<"$(phase_l_channel)"
   PHASE_L_MAX="${BERTH_PREPUSH_OVERRIDE_MAX_S:-$((BERTH_TTL_S + PHASE_L_SKEW + PHASE_L_MARGIN))}"

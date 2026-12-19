@@ -2,12 +2,13 @@
 //
 // For every gate in pool-policy.json gate_reuse.projects: take one read the gate's real reuse key
 // names (an audited or `// gate-reads:` read, a suite-reads.json read, or the whole tree for a gate
-// whose reads cannot be named) that is not a declared input of the gate, not under the gate's own
-// directory (the key's dirTree row holds that) and not a file another row of the key names, change
+// whose reads cannot be named) preferably outside declared inputs, the gate's own
+// directory (the key's dirTree row holds that) and other rows of the key, change
 // it in a commit made beside HEAD, and require the key GATE_EVIDENCE=reuse decides on
 // (gate-evidence.mjs gateKeyMaterial, the closure gateEvidence looks up) to move through its `reads`
 // row. A gate whose key names no such read is reported as having no read outside its inputs; a gate
-// with no reuse key at all says why. The mutated commit is never checked out in this checkout: its
+// with no step fingerprints must remain ineligible and move only its tree-bound landing identity.
+// The mutated commit is never checked out in this checkout: its
 // objects are written loose (no ref names them) and the key reads it as it reads any commit. A gate
 // keyed on a native source closure (usesNativeClosure: the evaluator reads a clean checkout at the
 // gated commit) is keyed in a scratch linked worktree under genesis/local-dev, removed afterwards.
@@ -40,9 +41,6 @@ const JOBS = 6;
 // enrolled gate's key moved when this was written. An entry here turns that gate's red into a
 // reported expected failure; it never removes the gate from the check.
 const EXPECTED_HELD = Object.freeze({});
-
-// A key that is unavailable for one of these reasons is no reuse key by design: nothing is reused on it.
-const NO_KEY_BY_DESIGN = [/gate-only inputs, no step fingerprint/, /attested project, no local recipe/];
 
 // ---------------------------------------------------------------------------------------------
 // git plumbing: no ref, no working tree and no index of this checkout is touched.
@@ -228,7 +226,11 @@ export function chooseRead({ project, closure, root, commit }) {
       if (path) return { read, path };
     }
   }
-  return null;
+  // Some gates name only reads that are already inputs (rust-style-checker).
+  // Require the reads row itself to change even when another row moves too.
+  const overlap = reads.find(path => entries.get(path)?.type === 'blob'
+    && entries.get(path).mode !== '120000' && !isHabitAtom(path) && !other.has(path));
+  return overlap ? { read: overlap, path: overlap, overlap: true } : null;
 }
 
 /** Top-level rows of the closure material that differ between two keys. */
@@ -240,22 +242,32 @@ function changedRows(a, b) {
 
 /**
  * One gate's check. `keyOf` is the key under test (gateKeyMaterial unless a fixture says
- * otherwise). Status: moved | held | no-read | no-key | unavailable.
+ * otherwise). Status: moved | held | no-read | unavailable.
  */
 export function checkGate(project, { root, commit, scratch, keyOf = gateKeyMaterial, spawn = objectCachedSpawn(root), shared = {}, baseEnv = process.env }) {
   const started = Date.now();
   const env = gateChildEnv(project, baseEnv, root, { warn: () => {} });
   let cargoEnv = {};
   try { cargoEnv = JSON.parse(env.GATE_CARGO_ENV || '{}'); } catch { cargoEnv = {}; }
-  const key = c => keyOf(project, { env, root, commit: c, cargoEnv, spawn, shared });
-  const done = row => ({ gate: project.name, seconds: (Date.now() - started) / 1000, ...row });
+  const landingOnly = project.steps.length === 0;
+  const key = c => {
+    const options = { env, root, commit: c, cargoEnv, spawn, shared };
+    const reuse = keyOf(project, options);
+    if (!landingOnly) return reuse;
+    assert.ok(!reuse.key);
+    assert.match(reuse.line, /gate-only inputs, no step fingerprint/);
+    return keyOf(project, { ...options, landingIntent: true });
+  };
+  const done = row => ({ gate: project.name, landingOnly, seconds: (Date.now() - started) / 1000, ...row });
   const base = key(commit);
-  if (!base.key) {
-    const byDesign = NO_KEY_BY_DESIGN.some(re => re.test(base.line || ''));
-    return done({ status: byDesign ? 'no-key' : 'unavailable', line: base.line });
-  }
+  if (!base.key) return done({ status: 'unavailable', line: base.line });
   const chosen = chooseRead({ project, closure: base, root, commit });
-  if (!chosen) return done({ status: 'no-read', scope: base.scope, line: 'no read outside its inputs' });
+  if (!chosen) {
+    if (base.reads?.scope !== 'paths' || base.reads.oids.length) {
+      return done({ status: 'unavailable', line: 'no mutation selected for nonempty reads' });
+    }
+    return done({ status: 'no-read', scope: base.scope, line: 'empty audited read set' });
+  }
   const mutated = mutatedCommit(root, commit, chosen.path, scratch);
   return { mutated, chosen, base, finish: moved => {
     if (!moved.key) return done({ status: 'unavailable', ...chosen, scope: base.scope, line: `at the mutated commit: ${moved.line}` });
@@ -352,7 +364,7 @@ if (!WORKER) process.on('exit', () => { for (const d of fixtureDirs) rmSync(d, {
 if (WORKER) {
   workerMain();
 } else {
-  test('every enrolled gate: changing a read outside its declared inputs moves its reuse key', async t => {
+  test('every enrolled gate: changing a declared read moves the reads row', async t => {
     assert.ok(resolveBin('brit', ['BRIT_BIN']), 'brit not found (set BRIT_BIN or PATH)');
     const policy = JSON.parse(readFileSync(join(REPO, 'genesis/agentic/pool-policy.json'), 'utf8'));
     const enrolled = policy.gate_reuse?.projects;
@@ -391,10 +403,12 @@ if (WORKER) {
     const reds = [];
     for (const name of enrolled) {
       const row = byGate.get(name);
+      if (row.landingOnly) t.diagnostic(`${name}: no step fingerprint, reuse ineligible, probing landing identity only`);
+      if (row.overlap) t.diagnostic(`${name}: read also covered by inputs`);
       const what = row.path ? `${row.read}${row.path !== row.read ? ` (changed ${row.path})` : ''}` : '';
       t.diagnostic(`${name}: ${row.status}${what ? ` — ${what}` : ''}${row.rows ? ` [rows ${row.rows.join(',')}]` : ''}`
         + `${row.line ? ` — ${row.line}` : ''} (${row.seconds?.toFixed?.(1) ?? '?'} s)`);
-      if (row.status === 'moved' || row.status === 'no-read' || row.status === 'no-key') continue;
+      if (row.status === 'moved' || row.status === 'no-read') continue;
       if (row.status === 'held' && EXPECTED_HELD[name]) {
         t.diagnostic(`${name}: expected failure — ${EXPECTED_HELD[name]}`);
         continue;
