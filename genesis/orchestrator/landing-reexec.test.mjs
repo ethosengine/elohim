@@ -18,6 +18,7 @@ import { offerReexecCandidate, reexecCandidate, startEnrichSample } from './gate
 import { loadGateRegistry } from './pipeline-registry.mjs';
 
 const sha = c => c.repeat(40);
+const emptySession = reexecCandidate({}).session;
 const LANDED = sha('c');
 const row = (project, verdictCommit, extra = {}) => ({
   project, commit: LANDED, closure: `key-${project}`, verdictCommit, fromDevice: null, ...extra,
@@ -37,7 +38,7 @@ describe('the candidate a reused gate offers', () => {
 
   test('names the landed commit, the reused closure and the commit the verdict was executed at', () => {
     assert.deepEqual(reexecCandidate({ project: { name: 'eprfs' }, gateCommit: LANDED, closure: 'k1', decision }), {
-      v: 1, project: 'eprfs', commit: LANDED, closure: 'k1', verdictCommit: sha('a'), fromDevice: null,
+      v: 1, project: 'eprfs', commit: LANDED, closure: 'k1', verdictCommit: sha('a'), fromDevice: null, session: emptySession,
     });
     const sibling = { reuse: true, independence: 'sibling', row: { commit: sha('b'), device: 'did:key:sib' } };
     assert.equal(reexecCandidate({ project: { name: 'x' }, gateCommit: LANDED, closure: 'k', decision: sibling }).fromDevice,
@@ -63,7 +64,7 @@ describe('the candidate a reused gate offers', () => {
     assert.equal(appended.length, 1);
     assert.equal(appended[0][0], '/landing/reexec/run.jsonl');
     assert.deepEqual(parseCandidates(appended[0][1]), [
-      { project: 'eprfs', commit: LANDED, closure: 'k1', verdictCommit: sha('a'), fromDevice: null },
+      { project: 'eprfs', commit: LANDED, closure: 'k1', verdictCommit: sha('a'), fromDevice: null, session: emptySession },
     ]);
   });
 
@@ -233,7 +234,7 @@ describe('one landing', () => {
     assert.equal(fx.samples.length, 1);
     assert.deepEqual(fx.samples[0].options, {
       project: 'eprfs', commit: LANDED, closure: 'key-eprfs', verdict_commit: sha('1'),
-      from_device: 'did:key:sib', root: fx.root,
+      from_device: 'did:key:sib', root: fx.root, expectedSession: null,
     });
     assert.equal('GATE_REEXEC_CANDIDATES' in fx.samples[0].env, false, 'the sample offers no candidates of its own');
     assert.match(result.line, /agrees with the reused green on key key-eprfs/);
@@ -329,8 +330,8 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
   const VERDICT = `bafyrei${'b'.repeat(52)}`;
   const candidates = join(root, '.git', 'landing', 'reexec', 'pre-push-e2e.jsonl');
   mkdirSync(resolve(candidates, '..'), { recursive: true });
-  const offer = () => writeFileSync(candidates, `${JSON.stringify(reexecCandidate({
-    project, gateCommit: landed, closure: atLanded.key,
+  const offer = childEnv => writeFileSync(candidates, `${JSON.stringify(reexecCandidate({
+    project, gateCommit: landed, closure: atLanded.key, childEnv,
     decision: { reuse: true, row: { commit: verdictCommit, attestation: { builtAt: '2026-12-01T00:00:00Z' } } },
   }))}\n`);
 
@@ -360,8 +361,8 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
   const lines = [];
   delete gateEnv.ELOHIM_SESSION_ID;
   delete gateEnv.ELOHIM_SESSION_OWNER_PID;
-  const land = (session = {}) => {
-    offer();
+  const land = (session = {}, original = {}) => {
+    offer(original);
     eprCalls.length = 0;
     return runLandingReexec({ candidates, landed, root, result: 'landed', target: 'dev' }, {
       env: {
@@ -383,11 +384,48 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
 
   const inputs = () => readFileSync(`${behaviour}.session`, 'utf8');
   assert.equal(inputs(), `FIXTURE_BEHAVIOUR=${behaviour}\n`);
+  // Exercise the landing agent's actual save/restore block with a nonempty
+  // caller, then observe the inputs inside the detached gate recipe.
+  const caller = { ELOHIM_SESSION_ID: 'ordinary', ELOHIM_SESSION_OWNER_PID: String(process.pid) };
+  const hook = readFileSync(resolve(import.meta.dirname, '../../.husky/pre-push.bash'), 'utf8');
+  const block = hook.match(/  local -a sample_session=.*?export ELOHIM_SESSION_ID=.*?\n/s);
+  assert.ok(block);
+  const restored = spawnSync('bash', ['-c', `restore() {
+${block[0]}
+    env "\${sample_session[@]}" env -0
+  }
+  restore dummy pre-push-123-456-789`], { env: { ...gateEnv, ...caller }, encoding: 'utf8' });
+  assert.equal(restored.status, 0, restored.stderr);
+  const session = Object.fromEntries(restored.stdout.split('\0')
+    .filter(entry => /^ELOHIM_SESSION_(ID|OWNER_PID)=/.test(entry)).map(entry => entry.split('=')));
+  assert.deepEqual(session, caller);
+  const direct = spawnSync('just', ['gate', 'fixture'], {
+    cwd: root, env: { ...gateEnv, ...caller }, encoding: 'utf8',
+  });
+  assert.equal(direct.status, 0, direct.stderr);
+  const original = inputs();
+  assert.equal(original, `ELOHIM_SESSION_ID=ordinary\nELOHIM_SESSION_OWNER_PID=${process.pid}\nFIXTURE_BEHAVIOUR=${behaviour}\n`);
+  rmSync(`${behaviour}.session`);
+  assert.equal((await land(session, caller)).state, 'green', lines.join(''));
+  assert.equal(inputs(), original);
+  for (const changed of [{ ELOHIM_SESSION_OWNER_PID: String(process.ppid) }, { ELOHIM_SESSION_ID: 'other' }]) {
+    const mismatch = await land({ ...caller, ...changed }, caller);
+    assert.equal(mismatch.state, 'not-comparable', mismatch.line);
+    assert.match(mismatch.line, /session inputs differ/);
+    const unavailable = eprCalls.find(args => !args.includes('--resolve-only'));
+    assert.equal(unavailable[unavailable.indexOf('--outcome') + 1], 'not-comparable');
+  }
+
+  const dead = await land({ ...caller, ELOHIM_SESSION_OWNER_PID: '2147483647' });
+  assert.equal(dead.state, 'not-comparable');
+  assert.match(dead.line, /owner unavailable/);
   const worker = { ELOHIM_SESSION_ID: 'pre-push-123-456-789', ELOHIM_SESSION_OWNER_PID: '123' };
-  assert.equal((await land(worker)).state, 'green', lines.join(''));
-  assert.equal(inputs(), `FIXTURE_BEHAVIOUR=${behaviour}\n`);
+  const legacy = await land(worker);
+  assert.equal(legacy.state, 'not-comparable');
+  assert.match(legacy.line, /worker replaced caller session/);
+  assert.equal(eprCalls.length, 0);
   writeFileSync(behaviour, 'broken\n');
-  const result = await land(worker);
+  const result = await land(session, caller);
 
   assert.equal(result.state, 'red', lines.join(''));
   assert.match(result.line, new RegExp(`^\\[reexec\\] RED finding on fixture key ${atLanded.key}: re-executed at ${landed.slice(0, 12)}`));

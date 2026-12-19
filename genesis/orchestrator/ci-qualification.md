@@ -63,14 +63,15 @@ Each row identifies the sampled commit and the enrichment CID.
 
 The red is a disagreement with the reused green on EPRFS key
 `e6b5d74e090d` at landing `2aa890da075d`. Its enrichment is the red finding.
-Three supervisor tests inherited the landing worker's owner PID. The isolated
-fixtures at `cdb6f8c780` passed 49/49 with that PID present. That diagnosis
-leaves the original finding intact. At `8e5daafd51cb` the automatic worker
+Three supervisor tests inherited the landing worker's owner PID. The fixtures read an
+ambient variable outside the source key. This was a test isolation defect.
+The isolated fixtures passed 49/49 with that PID present at `cdb6f8c780`.
+Its replay on dev, `20a8631503`, removes the variable in the fixture.
+The original finding remains visible. At `8e5daafd51cb` the automatic worker
 reported another sampler (PID 1396323). Only its later separate run was green.
 
 Shem also reported a jenkins-bridge agreement at 97371f036f28 in Berth #9148.
-That testimony remains separate from local measurements. A fresh unattended
-comparison and review are outstanding. Sampling stays opt-in pending a steward
+That testimony remains separate from local measurements. The unattended comparison is below. Sampling stays opt-in pending a steward
 ruling. The local session's main checkout lacks CD-sample-session and the linked
 checkout refuses that envelope. Leave historical claims and reviews intact.
 
@@ -107,5 +108,69 @@ untrusted signatures, changed dependencies, compiler settings, different
 workspaces and verified hits. Production reuse needs a steward-approved
 immutable builder, independent validator, key provisioning, rotation and
 revocation. Changing V2 authority requires a separate ruling. Report live
-savings only after two optimized Jenkins builds. Landing evidence and
-formal review are still required.
+savings only after two optimized Jenkins builds. The landing below remains subject to formal review.
+
+
+## Landing on dev at 21:08:33 UTC, 19 December 2026
+
+Brit fast-forwarded `1f6514835547` through `2ec263023cb0` to `e125f7b5125b`.
+The hook reported all clear in 2,077 seconds. The lease was released after
+six seconds. The device published 13 receipt refs. Shem independently reviewed
+the landed range and checked all 88 inventory pins (Berth #9375–9377).
+
+The following lines are from the local worktree ci-three at
+`genesis/a2o/reports/recovery/ci-three/landing.log`. The entire hook printed
+one method line. The full tree and ten project readings share nine scopes.
+The authoritative checks still run separately for distinct scopes.
+
+```text
+[rust-style-shadow] method=bafkreia7h6ctlgwo27gqfhgtrrurbixn5l2zqibjpqjoilcjknvbx74f5a preparations=1 parsed_sources=2398 companion_parses=83 prepared_ms=17766 scopes=9
+[rust-style-shadow] full: v1=0 prepared-v2=0 verdict=match
+[rust-style-shadow] elohim-sdk: v1=0 prepared-v2=0 verdict=match
+[rust-style-shadow] eprfs-live-corpus: v1=0 prepared-v2=0 verdict=match
+[rust-style-shadow] cargo-bridge: v1=0 prepared-v2=0 verdict=match
+[rust-style-shadow] rust-style-checker: v1=0 prepared-v2=0 verdict=match
+[rust-style-shadow] jenkins-bridge: v1=0 prepared-v2=0 verdict=match
+[rust-style-shadow] orchestrator-tree: v1=0 prepared-v2=0 verdict=match
+[rust-style-shadow] doorway: v1=0 prepared-v2=0 verdict=match
+[rust-style-shadow] eprfs: v1=0 prepared-v2=0 verdict=match
+[rust-style-shadow] memory-ceremony: v1=0 prepared-v2=0 verdict=match
+[rust-style-shadow] elohim-storage: v1=0 prepared-v2=0 verdict=match
+```
+
+[Jenkins dev 2722](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2722/)
+checked out the same tip and succeeded. The paid Rust stage took 395.816 s.
+The full-tree shadow matched with 2,398 primary and zero companion parses.
+The console and archived actual build graph show no downstream dispatch.
+The landing's Doorway Jenkins observation was unavailable. This supplies
+neither a signed gate-only receipt nor an optimized production timing.
+
+### Mutation and detached evidence
+
+At `e125f7b5125b`, `gate-key-moves-input.test.mjs` probed 25 projects with
+22 probe commits in 107.6 s. All 25 changed identity on a declared input.
+In `gate-key-moves-read.test.mjs`, 22 read rows moved. The audited read
+sets of elohim-compute, elohim-live-session and hc-dbtool were empty.
+Both negative controls caught the deliberately ignored dependency.
+For seam-contracts, consent-grant, elohim-error and elohim-settings both
+probes tested landing identity only. They lack step fingerprints and remain
+ineligible for reuse. The hook log above includes the per-project results.
+
+The sampler chose Doorway from two candidates after settlement with
+`GATE_REEXEC=on`. PID 1396323 was still a shell. The detached run agreed with
+the green from `b259a0f29` on key `5dabf5feb576`, recorded enrichment
+`bafyreihukflmkejvawdr7pau4ejueyo4han3gbtw3d3chsntr7vmmi5lv4` and removed
+its worktree. Shem separately reported an unattended EPRFS agreement at
+`19ce2f8be9aa` in #9369, enrichment
+`bafyreiawts2malgunip3mdyyl7nzxyzeyab4vn5yryxrwzthdr3gbzxoaq`.
+The shell case leaves custom Node executable names untested.
+
+Shem reconstructed CD-sample-session at the landed tip with 62 passing tests.
+Review `bafyreihrmiutnk3e6zi5bhfgsbnwsixopttj3wowys6ly3yvf5plfub6ai`
+requested evidence with a nonempty caller and an unavailable comparison.
+The follow-up compares the session ID and owner PID of the gate environment
+at landing with the detached execution through digests in sampler scratch.
+It checks owner availability at launch. The comparison covers the landing
+caller. Historical signer identity and continued owner liveness are separate.
+The fixture compares direct and restored gate child inputs, exercises both
+mismatches and a legacy lease owner, and retains the genuine red case.

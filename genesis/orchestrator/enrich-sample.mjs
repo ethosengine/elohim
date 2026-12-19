@@ -288,6 +288,11 @@ export async function runEnrichSample(options, {
     if (actual.closure !== closure) {
       throw new SampleNotComparable(`closure differs: verdict ${closure}, execution ${actual.closure || 'unavailable'}`);
     }
+    if (Object.hasOwn(options, 'expectedSession')) {
+      if (!options.expectedSession || !actual.session) throw new SampleNotComparable('session inputs unavailable');
+      if (actual.session !== options.expectedSession) throw new SampleNotComparable('session inputs differ');
+      line('session inputs match the gate at landing');
+    }
     if (actual.recordable !== true) throw new SampleNotComparable(actual.reason || 'execution was not recordable');
 
     const dirty = run('git', ['-C', samplePath, 'status', '--porcelain', '--untracked-files=normal'], {

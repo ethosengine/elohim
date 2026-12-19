@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (Shem review #9301–9305, stations remain open). The runner and both standalone UIDs measured one advisory preparation, 2,390 primary parses and 80 companion parses with identical rows across 28 scopes. The 191 focused tests include the corrected bridge read pins. The report preserves the EPRFS red and separates the automatic skip from a later green.
-    evidence-fingerprint: sha256:21d6c85505791e40
-    evidence-bytes: 84603
-    evidence-entries: 108
+      DELTA 2026-12-19 (CD-sample-session review follow-up, CI stations open). At e125f7b5125b one advisory preparation matched all 11 readings, Jenkins 2722 succeeded with no downstream dispatch, and the automatic Doorway sample agreed with 5dabf5feb576. The direct and restored fixture children now show equal nonempty inputs, with mismatches unavailable and genuine disagreement red. See ci-qualification.md.
+    evidence-fingerprint: sha256:a34e10d211bb2ca0
+    evidence-bytes: 85010
+    evidence-entries: 109
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

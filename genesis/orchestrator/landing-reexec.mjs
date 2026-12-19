@@ -57,7 +57,8 @@ export function parseCandidates(text) {
     const id = JSON.stringify([project, closure, verdictCommit, fromDevice]);
     if (seen.has(id)) continue;
     seen.add(id);
-    rows.push({ project, commit, closure, verdictCommit, fromDevice });
+    const session = typeof row.session === 'string' && /^[a-f0-9]{64}$/.test(row.session) ? row.session : null;
+    rows.push({ project, commit, closure, verdictCommit, fromDevice, session });
   }
   return rows;
 }
@@ -212,8 +213,16 @@ export async function runLandingReexec({ candidates, landed, root, result, targe
   for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_PREFIX']) delete sampleEnv[key];
   // Older landing workers replace both session inputs with the lease owner's.
   if (/^pre-push-\d+-\d+-\d+$/.test(sampleEnv.ELOHIM_SESSION_ID ?? '')) {
-    delete sampleEnv.ELOHIM_SESSION_ID;
-    delete sampleEnv.ELOHIM_SESSION_OWNER_PID;
+    return say('not-comparable', `${candidate.project}: not comparable (landing worker replaced caller session)`);
+  }
+  const owner = sampleEnv.ELOHIM_SESSION_OWNER_PID;
+  if (owner !== undefined) {
+    try {
+      if (!/^[1-9][0-9]*$/.test(owner)) throw Error('invalid owner');
+      process.kill(Number(owner), 0);
+    } catch {
+      return say('not-comparable', `${candidate.project}: not comparable (caller session owner unavailable)`);
+    }
   }
   const sampleRoot = deviceRoot(root, spawn);
   const sampled = await sample({
@@ -221,6 +230,7 @@ export async function runLandingReexec({ candidates, landed, root, result, targe
     commit: landed,
     closure: candidate.closure,
     verdict_commit: candidate.verdictCommit,
+    expectedSession: candidate.session,
     ...(candidate.fromDevice ? { from_device: candidate.fromDevice } : {}),
     root: sampleRoot,
   }, { env: sampleEnv });

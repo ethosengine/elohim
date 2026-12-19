@@ -1031,6 +1031,14 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
   return put.status === 0 ? 0 : 1;
 }
 
+// Bind the two session inputs in private sampler scratch only. An absent
+// variable differs from an explicitly empty one. Neither affects admission.
+function sampleSession(env) {
+  return createHash('sha256').update(JSON.stringify([
+    env.ELOHIM_SESSION_ID ?? null, env.ELOHIM_SESSION_OWNER_PID ?? null,
+  ])).digest('hex');
+}
+
 /** Non-authoritative scratch returned only to the detached sampler that requested it. */
 function writeSampleResult(env, row) {
   const path = oneLine(env.GATE_SAMPLE_RESULT);
@@ -1254,7 +1262,7 @@ export function gateReadingRunId(env = process.env) {
  * on, the commit the reused verdict was executed at, and the device whose verdict stood in when it
  * was a sibling's. Pure.
  */
-export function reexecCandidate({ project, gateCommit, closure, decision }) {
+export function reexecCandidate({ project, gateCommit, closure, decision, childEnv = {} }) {
   const sibling = decision?.independence === 'sibling';
   return {
     v: 1,
@@ -1262,6 +1270,7 @@ export function reexecCandidate({ project, gateCommit, closure, decision }) {
     commit: oneLine(gateCommit),
     closure: oneLine(closure),
     verdictCommit: oneLine(decision?.row?.commit),
+    session: sampleSession(childEnv),
     fromDevice: sibling ? oneLine(decision.row.device) || null : null,
   };
 }
@@ -1272,11 +1281,11 @@ export function reexecCandidate({ project, gateCommit, closure, decision }) {
  * (landing-reexec.mjs). One short line per call: concurrent appends do not interleave. A failure
  * prints one line and changes nothing else.
  */
-export function offerReexecCandidate({ project, gateCommit, closure, decision, path, write }, {
+export function offerReexecCandidate({ project, gateCommit, closure, decision, childEnv, path, write }, {
   append = appendFileSync,
 } = {}) {
   try {
-    append(path, `${JSON.stringify(reexecCandidate({ project, gateCommit, closure, decision }))}\n`, { mode: 0o600 });
+    append(path, `${JSON.stringify(reexecCandidate({ project, gateCommit, closure, decision, childEnv }))}\n`, { mode: 0o600 });
     return true;
   } catch (error) {
     write(`[gate] ${project.name} reexec: candidate not offered (${oneLine(error?.message || error)})\n`);
@@ -1289,12 +1298,12 @@ export function offerReexecCandidate({ project, gateCommit, closure, decision, p
  * names GATE_REEXEC_CANDIDATES the reused project is only offered as a candidate and nothing
  * starts here: the sample runs after the landing settles, never inside the hook.
  */
-export function startEnrichSample({ project, gateCommit, closure, decision, root, env, write }, {
+export function startEnrichSample({ project, gateCommit, closure, decision, root, env, childEnv = env, write }, {
   spawn = spawnProcess, markers = invocationEnrichSamples, resolveRoot = value => value, append = appendFileSync,
 } = {}) {
   const candidates = oneLine(env.GATE_REEXEC_CANDIDATES);
   if (candidates) {
-    offerReexecCandidate({ project, gateCommit, closure, decision, path: candidates, write }, { append });
+    offerReexecCandidate({ project, gateCommit, closure, decision, childEnv, path: candidates, write }, { append });
     return false;
   }
   if (env.GATE_ENRICH_SAMPLE !== 'on') return false;
@@ -2630,7 +2639,7 @@ export function runProject(project, printOnly, namesOnly, {
     runGrade('reused', 'green', sibling ? 'reuse sibling' : 'reuse own');
     // Sampling begins only after the reuse verdict, cycle observation and reading are complete.
     // In particular, detached process creation is outside every recorded gate timer.
-    startEnrichSample({ project, gateCommit, closure: evidence.key, decision, root, env, write }, {
+    startEnrichSample({ project, gateCommit, closure: evidence.key, decision, root, env, childEnv, write }, {
       spawn: detachedSpawn, markers: enrichSampleMarkers,
       resolveRoot: value => deviceRoot(value, spawn),
     });
@@ -2872,6 +2881,7 @@ export function runProject(project, printOnly, namesOnly, {
   // A suite's named half is recordable only on its own bytes, with HEAD and view unchanged.
   const suiteCheck = outcome;
   writeSampleResult(env, {
+    session: sampleSession(childEnv),
     project: project.name,
     commit: gateCommit,
     closure: evidence.key || null,
