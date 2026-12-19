@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19. Historical CD-rust-style-once scoped replay was technically reviewed against push-a6.log and the five focused tests. Full CI checks caught image-pin adjacency and a declarative model cost of 4,530 versus 4,500 allowed. Keeping artifact transfer in a separate method brought it to 4,387 and all ten Jenkinsfiles passed lint.
-    evidence-fingerprint: sha256:fc40702b2d92679e
-    evidence-bytes: 82449
-    evidence-entries: 103
+      DELTA 2026-12-19 (CD-rust-style-scopes, open). Review found that Jenkins job labels and checkout paths invalidated the checker key on each run. The 26 passing CI wrapper tests include a two-checkout regression with different job labels and changed compiler inputs. The required paired fixtures now use the enclosing gate deadline. Live reuse still requires an approved immutable builder and validator.
+    evidence-fingerprint: sha256:0538114fe2a87cf9
+    evidence-bytes: 82852
+    evidence-entries: 104
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
