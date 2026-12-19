@@ -238,3 +238,5 @@ DELTA 2026-12-19 (Shem review #9301–9305, stations remain open). The runner an
 DELTA 2026-12-19 (CD-sample-session review follow-up, CI stations open). At e125f7b5125b one advisory preparation matched all 11 readings, Jenkins 2722 succeeded with no downstream dispatch, and the automatic Doorway sample agreed with 5dabf5feb576. The direct and restored fixture children now show equal nonempty inputs, with mismatches unavailable and genuine disagreement red. See ci-qualification.md.
 
 DELTA 2026-12-19 (CD-sample-session). Both missing-digest cases recorded not-comparable in the fixture. The restoration test declares its hook read. All 55 focused sampler and suite inventory tests passed.
+
+DELTA 2026-12-19 (CD-ci-stage-selection open). Jenkins #2719 and #2721–2724 verified 5/10 with all stages paid. #2720 unstable was excluded. #2724 matched #2723 across distinct commits and correctly proposed a Rust skip. Zero incorrect skips.

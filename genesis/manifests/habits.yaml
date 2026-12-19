@@ -2646,10 +2646,10 @@ habits:
       - "node --test genesis/orchestrator/gate-attest.test.mjs genesis/orchestrator/gate-oracle.test.mjs (the four outcomes, latest-run-wins, reads-the-pin-not-the-checkout, depth one)"
       - "epr flow note observations on pin-attestation@1 exist for every pin-moving push (GATE_ORACLE and the attested dispatch are live in gate-runner.mjs)"
     evidence: >
-      DELTA 2026-12-16 UTC (status unchanged) — Brit c92bcf0ead has Tests pass success on main 49695794408 and the 0.3.24 binary release 49695881612. Nexus separately refused the immutable gix-macros 0.2.1 lockfile collision.
-    evidence-fingerprint: sha256:6c67b33be941ed90
-    evidence-bytes: 9873
-    evidence-entries: 14
+      DELTA 2026-12-19 (status unchanged). Brit pin 0502d5fb to 8cc1150d, annotated brit-v0.4.3. Main CI 50531610642 passed Tests pass, Nexus and a clean consumer. Release 50542395002 attempt 2 matched both independent Linux builds. The read-only publisher matched all 74 packages.
+    evidence-fingerprint: sha256:90a4b36529c6dece
+    evidence-bytes: 10150
+    evidence-entries: 15
     guard: >
       Regression risks: (1) a matcher that special-cases gitlinks instead of the manifest
       listing the pin path — both oracles must agree by declaration, not by code;
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (CD-sample-session). Both missing-digest cases recorded not-comparable in the fixture. The restoration test declares its hook read. All 55 focused sampler and suite inventory tests passed.
-    evidence-fingerprint: sha256:4ea56865ee4367dc
-    evidence-bytes: 85217
-    evidence-entries: 110
+      DELTA 2026-12-19 (CD-ci-stage-selection open). Jenkins #2719 and #2721–2724 verified 5/10 with all stages paid. #2720 unstable was excluded. #2724 matched #2723 across distinct commits and correctly proposed a Rust skip. Zero incorrect skips.
+    evidence-fingerprint: sha256:354a5e5ce0df5c27
+    evidence-bytes: 85463
+    evidence-entries: 111
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-19 (F3 open). Shem #9149–58 confirmed request #643, ten single winners, median 274 ms and p90 298 ms (was 264), three process recoveries and four offline forge restorations. The pushes stayed on Shem. Cross-device packs and rejected-object cleanup remain open. See ThinkPad handoff 6ceec8ede.
-    evidence-fingerprint: sha256:cade5b83d787002d
-    evidence-bytes: 135373
-    evidence-entries: 178
+      DELTA 2026-12-19 (private F3). Shem #9321 on released 8cc1150d with fresh request #673 passed 10 races, 12 refusals, 3 restarts and 4 offline recoveries with empty quarantine. Pack transfer remained device-local.
+    evidence-fingerprint: sha256:9bec5492fd65cb16
+    evidence-bytes: 135587
+    evidence-entries: 179
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
