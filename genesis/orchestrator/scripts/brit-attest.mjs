@@ -554,7 +554,14 @@ export async function main(argv, { env = process.env } = {}) {
         } else if (existing.state === 'verified') {
           const incoming = JSON.parse(p.args[p.args.indexOf('--hardware') + 1]);
           const previous = ciHardware(existing.node);
-          const gateChanged = (incoming.gateExecution || previous?.gateExecution)
+          // Keep the last receipt with its original build and result even when
+          // the pipeline-only verdict changes. Never relabel it as the new build.
+          if (previous?.gateExecution && (!incoming.gateExecution ||
+              incoming.orchestratorBuild < previous.orchestratorBuild)) {
+            incoming.gateExecution = previous.gateExecution;
+            p.args[p.args.indexOf('--hardware') + 1] = JSON.stringify(incoming);
+          }
+          const gateChanged = incoming.gateExecution
             && incoming.orchestratorBuild >= (previous?.orchestratorBuild ?? 0)
             && ['receipt', 'branch', 'build', 'result'].some(field =>
               incoming.gateExecution?.[field] !== previous?.gateExecution?.[field]);

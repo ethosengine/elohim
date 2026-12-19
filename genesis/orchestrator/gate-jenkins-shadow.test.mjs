@@ -35,7 +35,7 @@ test('exhaustion and unavailable reads stay advisory and end accounting', () => 
 });
 
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { planAttestations } from './scripts/brit-attest.mjs';
@@ -62,10 +62,10 @@ test('an archived supervisor receipt survives harvest, requires a separate scope
   const env = { GATE_JENKINS_SPONSOR: steward, GATE_JENKINS_GRANT: grant, GATE_JENKINS_SERVICE: runner, EPR_STORE: root };
   const bound = { kind: 'service-grant@1', service: 'service:jenkins', mode: 'gate-only', steward,
     runner, projects: [project], refs: [branch], validFrom: '2026-01-01T00:00:00Z', validUntil: '2100-01-01T00:00:00Z' };
-  function read({ change, scope, status = 0, checks = [{ passed: true }], pins, corrupt = false } = {}) {
+  function read({ change, scope, status = 0, checks = [{ passed: true }], pins, success = true, corrupt = false } = {}) {
     const payload = Buffer.from(JSON.stringify({
       ...green, method: jenkinsMethod(material), type: 'jenkins-gate-execution@1', pipeline: 'elohim-edge',
-      runner, grant, branch, build, exitedAt: '2026-01-02T00:00:00Z', ...change,
+      runner, grant, branch, build, validFrom: bound.validFrom, validUntil: bound.validUntil, startedAt: bound.validFrom, exitedAt: '2026-01-02T00:00:00Z', ...change,
     }));
     const signature = sign(null, payload, privateKey);
     if (corrupt) signature[0] ^= 1;
@@ -75,20 +75,21 @@ test('an archived supervisor receipt survives harvest, requires a separate scope
     } };
     const { planned: [{ args }] } = planAttestations(graph, { commit, manifestBytes: () => manifest, tree: 'c'.repeat(40) });
     const node = {
-      epoch: 3, scheme: 0, key: [237, 1], sig: [1, 2], commit, stepName: 'ci:elohim-edge', success: true,
+      epoch: 3, scheme: 0, key: [237, 1], sig: [1, 2], commit, stepName: 'ci:elohim-edge', success,
       hardwareProfile: args[args.indexOf('--hardware') + 1],
     };
     const spawn = (command, argv) => {
       if (command === 'brit') return { status: 0, stdout: JSON.stringify(node) };
       if (command === 'git') return { status: 0, stdout: join(root, '.git') };
       assert.equal(command, join(root, 'current/epr'));
-      assert.deepEqual(argv, ['flow', 'carry', 'verify-grant', grant, '--json', '--root', root]);
+      assert.deepEqual(argv, ['flow', 'carry', 'verify-grant', grant, '--jenkins-runner', runner, '--json', '--root', root]);
       return { status, stdout: JSON.stringify({ status: 'verified', commitment: grant, checks, verifiedBound: { ...bound, ...scope } }) };
     };
     return jenkinsReading({ root, spawn, commit, env: { ...env, ...pins },
       project: { name: project, manifestPath: 'build-manifest.json' }, evidence: { key, material, dirty: false, buildRefBin: 'brit' } });
   }
   assert.match(read(), /holds a green/);
+  assert.match(read({ success: false }), /holds a green/);
   for (const input of [
     { pins: { GATE_JENKINS_GRANT: '' } }, { corrupt: true }, { status: 1 }, { checks: [] },
     { scope: { kind: undefined, service: undefined, mode: undefined } },
@@ -96,6 +97,47 @@ test('an archived supervisor receipt survives harvest, requires a separate scope
     { scope: { mode: 'publish' } }, { scope: { steward: 'human:other' } }, { checks: [{ passed: false }] },
     { scope: { refs: ['dev'] } }, { scope: { runner: 'other' } }, { scope: { projects: ['other'] } },
     { scope: { validUntil: '2026-01-01T00:00:00Z' } },
-    ...['key', 'method', 'project', 'commit', 'gateOnly', 'grant', 'runner', 'build', 'branch', 'result'].map(field => ({ change: { [field]: 'wrong' } })),
+    ...['key', 'method', 'project', 'commit', 'gateOnly', 'grant', 'runner', 'build', 'branch', 'result', 'startedAt', 'validUntil', 'validFrom'].map(field => ({ change: { [field]: 'wrong' } })),
   ]) assert.doesNotMatch(read(input), /holds a green/);
+});
+
+import { createHash, verify } from 'node:crypto';
+import { exportExecution, superviseGate } from './scripts/jenkins-supervisor.mjs';
+
+test('trusted executor must return fresh matching material before signing', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'supervisor-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'current'));
+  writeFileSync(join(root, 'current/epr'), '', { mode: 0o700 });
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const x = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url');
+  let runner = '';
+  for (let n = BigInt('0xed01' + x.toString('hex')); n; n /= 58n) {
+    runner = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'[Number(n % 58n)] + runner;
+  }
+  runner = 'did:key:z' + runner;
+  const material = JSON.stringify({ v: 3, project: local.project, run: {}, runner: 'driver', recipeFile: 'file', manifest: 'manifest' });
+  const request = { ...local, material, key: createHash('sha256').update(material).digest('hex'),
+    method: jenkinsMethod(material), branch: 'review', build: 2, gateOnly: true };
+  const grant = 'b' + 'a'.repeat(58), steward = 'human:test';
+  const bound = { kind: 'service-grant@1', service: 'service:jenkins', mode: 'gate-only', runner, steward,
+    projects: [local.project], refs: ['review'], validFrom: new Date(Date.now() - 1000).toISOString(),
+    validUntil: new Date(Date.now() + 60000).toISOString() };
+  const options = { root, request, env: { EPR_STORE: root, GATE_JENKINS_SERVICE: runner,
+    GATE_JENKINS_SPONSOR: steward, GATE_JENKINS_GRANT: grant },
+    spawn: command => ({ status: 0, stdout: command === 'git' ? join(root, '.git') :
+      JSON.stringify({ status: 'verified', commitment: grant, checks: [{ passed: true }], verifiedBound: bound }) }),
+    sign: bytes => sign(null, bytes, privateKey) };
+  const execute = job => ({ ...job, material, reused: false, exitCode: 0 });
+  await assert.rejects(exportExecution({ ...options, execute, sign: () => Buffer.alloc(64) }, root));
+  await exportExecution({ ...options, execute }, root);
+  assert.match(readFileSync(join(root, 'gate-execution.txt'), 'utf8'), /^[\w-]+\.[\w-]{86}$/);
+  await assert.rejects(exportExecution({ ...options, execute }, root), /EEXIST/);
+  const run = change => superviseGate({ ...options, execute: job => ({ ...job, material, reused: false, exitCode: 0, ...change }) });
+  for (const change of [{ reused: true }, { material: '{}' }, { exitCode: 2 }, { gateOnly: false }]) await assert.rejects(run(change));
+  for (const exitCode of [0, 1]) {
+    const [body, signature] = (await run({ exitCode })).split('.').map(part => Buffer.from(part, 'base64url'));
+    assert.ok(verify(null, body, publicKey, signature));
+    assert.equal(JSON.parse(body).result, exitCode ? 'FAILURE' : 'SUCCESS');
+  }
 });

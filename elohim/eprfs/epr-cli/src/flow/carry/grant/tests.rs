@@ -570,3 +570,20 @@ fn a_grant_ref_is_a_bare_branch_glob_and_a_heads_prefixed_ref_covers_nothing() {
     assert!(!everything.covers_ref("self/carry-trial-6"));
     assert!(!everything.covers_ref("refs/heads/"));
 }
+
+#[test]
+fn jenkins_requires_explicit_service_scope_for_every_signed_project() {
+    let scoped = "service:jenkins:gate-only:doorway".to_string();
+    assert_eq!(
+        service_projects(std::slice::from_ref(&scoped)),
+        Some(vec!["doorway".into()])
+    );
+    for other in [
+        "*",
+        "doorway",
+        "service:jenkins:publish:doorway",
+        "service:jenkins:gate-only:*",
+    ] {
+        assert!(service_projects(&[scoped.clone(), other.into()]).is_none());
+    }
+}

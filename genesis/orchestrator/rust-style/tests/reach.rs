@@ -137,6 +137,37 @@ fn one_preparation_serves_overlapping_scopes() {
         let old: serde_json::Value = serde_json::from_slice(&old.stdout).unwrap();
         assert_eq!(old, scope["report"]);
     }
+
+    // No primary debt. A companion-only refusal must survive an overlapping
+    // scope, and must stay out of the unrelated comparison.
+    write(root, "crate/src/lib.rs", "fn f() { unsafe { work() } }");
+    let unsafe_head = commit(root);
+    let output = run_prepared(
+        root,
+        &[
+            "--base",
+            &base,
+            "--head",
+            &unsafe_head,
+            "--companions",
+            "--scope",
+            ".",
+            "--scope",
+            "crate",
+            "--scope",
+            "elsewhere",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let rows: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    for row in rows["scopes"].as_array().unwrap() {
+        assert_eq!(row["primary_status"], 0);
+        assert_eq!(row["status"], u8::from(row["scope"] != "elsewhere"));
+        assert_eq!(
+            row["checks"]["RS-FMT-02"]["failures"],
+            serde_json::json!([])
+        );
+    }
 }
 
 #[test]

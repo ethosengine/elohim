@@ -142,6 +142,19 @@ describe('selection: the reused verdict whose last real execution is oldest', ()
 });
 
 describe('the device is busy: skip, never wait', () => {
+  test('only the executable and script entry point count, even with matching shell text', () => {
+    for (const script of ['gate-runner', 'enrich-sample', 'landing-reexec']) {
+      const path = '/with spaces/genesis/orchestrator/' + script + '.mjs';
+      const spawn = (_, args) => ({ status: 0, stdout: args[1].startsWith(script) ? '41\n42\n' : '' });
+      const busy = (executable, ...args) => busyReason({ spawn, selfPid: 1,
+        inspect: pid => pid === '41' ? { executable: '/bin/bash', argv: ['bash', '-c', 'node ' + path] }
+          : { executable, argv: ['node', ...args] } });
+      assert.equal(busy('/bin/bash', path), null);
+      assert.equal(busy('/bin/node', '-e', path), null);
+      assert.equal(busy('/bin/node', 'other.mjs', path), null);
+      assert.match(busy('/bin/node', '--import', 'hook', path), /pid 42/);
+    }
+  });
   test('a running build, gate or sample is named; this process is not', () => {
     const answers = { cargo: '', rustc: '4242\n' };
     const spawn = (command, args) => ({ status: 0, stdout: answers[args[1]] ?? '' });

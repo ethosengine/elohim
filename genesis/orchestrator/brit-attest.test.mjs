@@ -747,4 +747,8 @@ test('only a gate branch relays a bounded receipt and later build provenance ref
   assert.equal(run(hardware), false);
   assert.equal(run({ ...hardware, gateExecution: { ...hardware.gateExecution, build: 12 } }), true);
   assert.equal(run({ ...hardware, orchestratorBuild: input.buildNumber + 1, gateExecution: undefined }), false);
+  delete edge.gateExecution;
+  input.buildNumber++;
+  writeFileSync(w.graphPath, JSON.stringify(input));
+  assert.equal(run(hardware), false);
 });

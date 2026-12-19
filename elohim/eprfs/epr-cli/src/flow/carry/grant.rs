@@ -879,6 +879,67 @@ pub(super) fn inspect_grant(
     )
 }
 
+// Brit has a closed grantsCarry payload. Reserve explicit project names in
+// the signed clause for Jenkins observations. Never reinterpret a wildcard
+// or a device grant as service authority, even if the runner pin matches.
+fn service_projects(projects: &[String]) -> Option<Vec<String>> {
+    if projects.is_empty() {
+        return None;
+    }
+    projects
+        .iter()
+        .map(|project| {
+            let name = project.strip_prefix("service:jenkins:gate-only:")?;
+            (!name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)))
+            .then(|| name.to_owned())
+        })
+        .collect()
+}
+
+/// Observation only. No acting, voiding or admission API accepts this view.
+pub(crate) fn jenkins_audit(
+    root: &Path,
+    raw: &str,
+    runner: &str,
+) -> FlowResult<(serde_json::Value, ExitCode)> {
+    let cid = raw
+        .parse::<Cid>()
+        .map_err(|_| FlowError::InvalidArguments("expected grant CID".into()))?;
+    let mut result = verify_exact(
+        root,
+        &read_records(root)?,
+        &cid,
+        raw,
+        GrantRead::Jenkins(runner),
+    )?;
+    for check in &mut result.checks {
+        if check.check == "clause runner is this device" {
+            check.check = "clause runner matches pinned Jenkins service";
+            check.detail = format!("pinned service runner={runner}");
+        }
+    }
+    let projects = result
+        .verified_bound
+        .as_ref()
+        .and_then(|bound| service_projects(&bound.projects));
+    if projects.is_none() {
+        result.status = "failed";
+        result.verified_bound = None;
+    }
+    let mut view = serde_json::to_value(&result)?;
+    if let Some(names) = projects {
+        let bound = &mut view["verifiedBound"];
+        bound["kind"] = "service-grant@1".into();
+        bound["service"] = "service:jenkins".into();
+        bound["mode"] = "gate-only".into();
+        bound["projects"] = serde_json::json!(names);
+    }
+    Ok((view, result.exit_code()))
+}
+
 fn verify_exact(
     root: &Path,
     records: &[(Cid, FlowRecord)],
@@ -894,6 +955,7 @@ fn verify_exact(
 }
 
 enum GrantRead<'a> {
+    Jenkins(&'a str),
     Proposal { device: &'a str },
     CurrentCommitment,
     ClauseCandidate,
@@ -909,9 +971,10 @@ fn verify_one(
 ) -> FlowResult<GrantVerification> {
     let as_of = match read {
         GrantRead::AsOf(time) => Some(time),
-        GrantRead::CurrentCommitment | GrantRead::ClauseCandidate | GrantRead::Proposal { .. } => {
-            None
-        }
+        GrantRead::Jenkins(_)
+        | GrantRead::CurrentCommitment
+        | GrantRead::ClauseCandidate
+        | GrantRead::Proposal { .. } => None,
     };
     let at = as_of.unwrap_or_else(Utc::now);
     let sources = if matches!(read, GrantRead::Proposal { .. }) {
@@ -941,7 +1004,7 @@ fn verify_one(
             )
     });
     let current_device = match read {
-        GrantRead::Proposal { device } => Ok(device.to_owned()),
+        GrantRead::Jenkins(device) | GrantRead::Proposal { device } => Ok(device.to_owned()),
         _ => current_device(),
     };
     let (envelope, runtime, revoked) = clause_identity(&clause_status).map_or_else(
@@ -989,7 +1052,7 @@ fn verify_one(
     result.clause = words;
     if matches!(
         read,
-        GrantRead::CurrentCommitment | GrantRead::Proposal { .. }
+        GrantRead::Jenkins(_) | GrantRead::CurrentCommitment | GrantRead::Proposal { .. }
     ) && result.verified()
     {
         if let (Some(commitment), GrantClauseStatus::Verified { clause, .. }) =

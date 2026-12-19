@@ -215,7 +215,7 @@
     },
     "genesis/orchestrator/gate-jenkins-shadow.mjs": {
       "mode": "100644",
-      "sha256": "b6ddcac56e2ca470f6eeb5220b678d4a1b0e88e6c0ff150a774a1c4c8975c1b1",
+      "sha256": "c1d1c69a13523a77fe593733c38cbb9cfb22fcbd6e8b7c1f8c6a337f31105d36",
       "site": "literal live-stop and cost imports, and the default berth path at 860"
     },
     "genesis/orchestrator/gate-live.mjs": {
@@ -265,7 +265,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "4de4aa994b599e81355ed4ec2356104e0d31919ff6c222f5d140414af8e3be9f",
+      "sha256": "465a57681ac797d87c0abc3eb585015f8b1c072726a198dfcf30e5c9e7f241de",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
@@ -325,7 +325,7 @@
     },
     "genesis/orchestrator/rust-style-build-env.sh": {
       "mode": "100644",
-      "sha256": "d638bdd7907e680008d735ace6c1bb019eadb493b1294a4f72cd8d71c539ac79",
+      "sha256": "9874e451814c4c0bca9ca54778f44d0490029c5608de11546e7a4078b8dfa349",
       "site": "default local Rust style compiler environment"
     },
     "genesis/orchestrator/rust-style.sh": {
@@ -360,7 +360,7 @@
     },
     "genesis/orchestrator/rust-style/checks/src/scan.rs": {
       "mode": "100644",
-      "sha256": "5854c7ad17f7e568aca5f8f294d5b3d84748c70aeddff664c278190cd0119ec0",
+      "sha256": "6c2cfe9ef4efc9e9f859ea8e28c3f9932c6cc0303724765a34bcf19fa5e39fd9",
       "site": "companion Rust style checks for safety documentation and formatter exclusions"
     },
     "genesis/orchestrator/rust-style/scan/Cargo.toml": {
@@ -375,17 +375,17 @@
     },
     "genesis/orchestrator/rust-style/shadow/Cargo.lock": {
       "mode": "100644",
-      "sha256": "4506633f4395a3d40f84c1e0212316f03ba995bf714ffc526085fceed34233ba",
+      "sha256": "63a133f071ca6cbc4d76351bff0f426e7fc802b759e727da1add47d77bcc7d7c",
       "site": "isolated Rust style successor workspace for paired comparison"
     },
     "genesis/orchestrator/rust-style/shadow/Cargo.toml": {
       "mode": "100644",
-      "sha256": "a718fc008fffc972591a237317a7455efa99e72c4967a3be954bec9592ec3d2a",
+      "sha256": "4296ce44297f455b59f52c59818f1731b2923d4174c0cb37616e0c3b75505337",
       "site": "isolated Rust style successor workspace for paired comparison"
     },
     "genesis/orchestrator/rust-style/shadow/src/main.rs": {
       "mode": "100644",
-      "sha256": "de4a1af5264735d38e17d0da70759e7279e0d63fcac376f36131799b3c6599a8",
+      "sha256": "a4f1aa35f57c50530d9b23368e0db73dd06721a28baa70103ad27e5733f52474",
       "site": "isolated Rust style successor workspace for paired comparison"
     },
     "genesis/orchestrator/rust-style/src/discipline.rs": {
@@ -410,7 +410,7 @@
     },
     "genesis/orchestrator/scripts/brit-attest.mjs": {
       "mode": "100644",
-      "sha256": "51369e51aae778ef648d26fbebee5daa3ed93efa6fcb195014038d42fb7538c5",
+      "sha256": "1d3bf1970814188265ebb5e3bda8764705911d75c3c16c90530582d4d3125488",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/station-check-guard.mjs": {

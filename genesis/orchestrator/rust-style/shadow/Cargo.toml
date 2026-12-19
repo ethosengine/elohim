@@ -13,6 +13,9 @@ name = "epr-rust-style-v2"
 path = "src/main.rs"
 
 [dependencies]
+syn = { version = "2", features = ["full", "visit"] }
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
 elohim-rust-style = { path = ".." }
 eprfs-core = { version = "=0.3.3", registry = "elohim" }
 eprfs-meta = { version = "=0.3.4", registry = "elohim" }

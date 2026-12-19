@@ -38,7 +38,7 @@ export function jenkinsMethod(material) {
 }
 
 // Decode only the Ed25519 did:key form named in grantsCarry.
-function publicKey(did) {
+export function publicKey(did) {
   const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
   if (!/^did:key:z6Mk[1-9A-HJ-NP-Za-km-z]{44}$/.test(did)) return null;
   let n = 0n;
@@ -66,35 +66,21 @@ function signedReading({ root, project, commit, evidence, spawn, env }, node, ga
   const sig = Buffer.from(signature, 'base64url');
   if (sig.toString('base64url') !== signature || bytes.toString('base64url') !== body
       || !verify(null, bytes, key, sig)) return 'service signature unverified';
+  // The latest pipeline status may belong to a later receipt-free build.
   const row = JSON.parse(bytes);
   if (row.type !== 'jenkins-gate-execution@1' || row.pipeline !== 'elohim-edge'
       || node.stepName !== 'ci:elohim-edge' || row.grant !== grant || row.runner !== service
       || row.branch !== gate.branch || !row.branch || ['dev', 'main'].includes(row.branch)
       || !Number.isSafeInteger(row.build) || row.build < 1 || row.build !== gate.build
-      || row.result !== gate.result || (row.result === 'SUCCESS') !== node.success) return 'execution binding unavailable';
+      || row.result !== gate.result) return 'execution binding unavailable';
   const expected = { project: project.name, commit, key: evidence.key, method: jenkinsMethod(evidence.material) };
   const unverified = compareJenkins(expected, { ...row, grantVerified: false });
   if (unverified !== 'service grant unverified') return unverified;
 
-  const binary = deviceEprResolution({ env, warn: () => {} });
-  if (binary.why) return 'native grant verifier unavailable';
-  const store = deviceRoot(root, spawn);
-  const result = spawn(binary.command, ['flow', 'carry', 'verify-grant', grant, '--json', '--root', store],
-    { cwd: store, encoding: 'utf8', timeout: 5000, maxBuffer: 65536 });
-  if (result.error || result.status !== 0) return unverified;
-  const audit = JSON.parse(result.stdout);
-  const bound = audit.verifiedBound;
-  const start = Date.parse(bound?.validFrom), end = Date.parse(bound?.validUntil), exit = Date.parse(row.exitedAt);
-  // Require a positive typed service bound from the independent audit. Current
-  // device-only verify-grant cannot supply this, so even a real device grant
-  // with the same runner and matching projects remains insufficient.
-  if (audit.status !== 'verified' || audit.commitment !== grant || bound?.runner !== service
-      || !Array.isArray(audit.checks) || !audit.checks.length || !audit.checks.every(c => c.passed === true)
-      || bound.kind !== 'service-grant@1' || bound.service !== 'service:jenkins'
-      || bound.mode !== 'gate-only' || bound.steward !== sponsor
-      || !Array.isArray(bound.projects) || !bound.projects.includes(project.name)
-      || !Array.isArray(bound.refs) || !bound.refs.includes(row.branch)
-      || !(start <= exit && exit <= Date.now() && Date.now() < end)) return unverified;
+  const bound = auditJenkins({ root, spawn, env, project: project.name, branch: row.branch });
+  if (!bound || row.validFrom !== bound.validFrom || row.validUntil !== bound.validUntil
+      || !(Date.parse(bound.validFrom) <= Date.parse(row.startedAt)
+        && Date.parse(row.startedAt) <= Date.parse(row.exitedAt) && Date.parse(row.exitedAt) <= Date.now())) return unverified;
   return compareJenkins(expected, { ...row, grantVerified: true });
 }
 
@@ -147,4 +133,28 @@ export function jenkinsLine(context, budget) {
     }
   }
   return `[gate] ${context.project.name} Jenkins: ${message} (shadow; not admitted for reuse)\n`;
+}
+
+
+// Called from the trusted supervisor installation and independently at harvest.
+export function auditJenkins({ root, spawn, env, project, branch }) {
+  const { GATE_JENKINS_GRANT: grant, GATE_JENKINS_SERVICE: service, GATE_JENKINS_SPONSOR: sponsor } = env;
+  if (typeof branch !== 'string' || !publicKey(service) || !/^b[a-z2-7]{50,100}$/.test(grant) || !/^human:[a-zA-Z0-9_.-]+$/.test(sponsor)
+      || !/^[a-zA-Z0-9_./-]{1,200}$/.test(branch) || ['dev', 'main'].includes(branch)) return null;
+  const binary = deviceEprResolution({ env, warn: () => {} });
+  if (binary.why) return null;
+  const store = deviceRoot(root, spawn);
+  const result = spawn(binary.command, ['flow', 'carry', 'verify-grant', grant, '--jenkins-runner', service, '--json', '--root', store],
+    { cwd: store, encoding: 'utf8', timeout: 5000, maxBuffer: 65536 });
+  if (result.error || result.status !== 0) return null;
+  const audit = JSON.parse(result.stdout);
+  const bound = audit.verifiedBound;
+  if (audit.status !== 'verified' || audit.commitment !== grant || bound?.runner !== service
+      || !Array.isArray(audit.checks) || !audit.checks.length || !audit.checks.every(c => c.passed === true)
+      || bound.kind !== 'service-grant@1' || bound.service !== 'service:jenkins'
+      || bound.mode !== 'gate-only' || bound.steward !== sponsor
+      || !Array.isArray(bound.projects) || !bound.projects.includes(project)
+      || !Array.isArray(bound.refs) || !bound.refs.includes(branch)
+      || !(Date.parse(bound.validFrom) <= Date.now() && Date.now() < Date.parse(bound.validUntil))) return null;
+  return bound;
 }

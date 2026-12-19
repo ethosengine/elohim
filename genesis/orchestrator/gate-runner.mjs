@@ -48,7 +48,7 @@ import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from
 import { prepareTask, readTaskStatus, sourceViewMode, taskAnswer, taskEnabled } from './gate-task.mjs';
 import { SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
 import { ENVELOPE_LISTS, ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, TREE_ENV_MARKER, gateEnvelope } from './suite-env.mjs';
-import { STYLE_ONCE_ENV, readStyleResult, styleComparisonKey, writeStyleResult } from './gate-rust-style-once.mjs';
+import { STYLE_ONCE_ENV, checkerDigest, readStyleResult, styleComparisonKey, writeStyleResult } from './gate-rust-style-once.mjs';
 
 // GATE_ROOT lets a fixture repository drive the CLI (the a2o pin-attestation story).
 const ROOT = process.env.GATE_ROOT
@@ -3064,7 +3064,12 @@ function shadowRustStyle(projects, { base, head, full = false, root = ROOT } = {
     .map(project => project.dir));
   if (full) scopes.add('.');
   if (!scopes.size) return null;
-  const args = [resolve(root, 'genesis/orchestrator/rust-style.sh'), '--prepare-v2', '--paired'];
+  // The landing already pays v1 and both companion verdicts. Pairing
+  // again here rebuilds the same snapshots for every scope. Reserve
+  // --paired for standalone qualification against the unshared binaries.
+  const args = [resolve(root, 'genesis/orchestrator/rust-style.sh'), '--prepare-v2', '--companions'];
+  let checker;
+  try { checker = checkerDigest(root); } catch { return null; }
   if (base) args.push('--base', base);
   if (head) args.push('--head', head);
   for (const scope of scopes) args.push('--scope', scope);
@@ -3082,7 +3087,14 @@ function shadowRustStyle(projects, { base, head, full = false, root = ROOT } = {
     return null;
   }
   try {
-    return JSON.parse(result.stdout);
+    const prepared = JSON.parse(result.stdout);
+    if (checker !== checkerDigest(root) || prepared.preparations !== 1 ||
+        prepared.scopes.length !== scopes.size || prepared.scopes.some(row =>
+          !scopes.has(row.scope) || !row.checks?.['RS-SAF-01'] || !row.checks?.['RS-FMT-02'])) {
+      throw Error('incomplete preparation');
+    }
+    console.error(`[rust-style-shadow] method=${prepared.method} preparations=1 parsed_sources=${prepared.parsed_sources} prepared_ms=${prepared.prepared_ms} scopes=${scopes.size}`);
+    return { ...prepared, checker };
   } catch {
     console.error('[rust-style-shadow] invalid prepared report; v1 remains authoritative');
     return null;
@@ -3095,7 +3107,7 @@ function reportPreparedRustStyle(project, verdict, { root, env, preparedStyle, w
     const head = env.GATE_COMMIT;
     const merged = spawnSync('git', ['merge-base', 'origin/dev', head], { cwd: root, encoding: 'utf8' });
     const scoped = prepared.scopes.find(entry => entry.scope === project.dir);
-    if (merged.status === 0 && scoped?.report?.base === merged.stdout.trim() && scoped?.report?.head === head) {
+    if (prepared.checker === checkerDigest(root) && merged.status === 0 && scoped?.report?.base === merged.stdout.trim() && scoped?.report?.head === head) {
       write(`[rust-style-shadow] ${project.name}: v1=${verdict} prepared-v2=${scoped.status} verdict=${verdict === scoped.status ? 'match' : 'different'}\n`);
       return;
     }
@@ -3161,6 +3173,15 @@ if (isMain) {
       process.exit(2);
     }
     const prepared = shadowRustStyle(selected, { base, head, full: includeFull === 'full' });
+    if (includeFull === 'full') {
+      const paid = process.env.GATE_RUST_STYLE_FULL_STATUS;
+      const row = prepared?.scopes.find(entry => entry.scope === '.');
+      if (row && row.report?.base === base && row.report?.head === head && /^[01]$/.test(paid)) {
+        console.error(`[rust-style-shadow] full: v1=${paid} prepared-v2=${row.status} verdict=${Number(paid) === row.status ? 'match' : 'different'}`);
+      } else {
+        console.error('[rust-style-shadow] full: comparison unavailable for this baseline and source');
+      }
+    }
     if (prepared && output !== '-') writeFileSync(output, JSON.stringify(prepared), { mode: 0o600 });
     process.exit(0);
   }

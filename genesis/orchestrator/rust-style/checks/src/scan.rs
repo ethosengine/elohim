@@ -56,9 +56,12 @@ impl Rule {
     }
 }
 
+pub fn active_rule() -> Option<Rule> {
+    ACTIVE.get()
+}
+
 pub fn scan(path: &str, source: &str) -> Result<Vec<Finding>, String> {
-    ACTIVE
-        .get()
+    active_rule()
         .ok_or("missing style rule")?
         .inspect(path, source)
 }

@@ -3059,6 +3059,15 @@ pipeline {
             steps {
                 container('builder') { script { runQualityGates() } }
             }
+            post {
+                always {
+                    script {
+                        if (isGateOnly()) {
+                            archiveArtifacts artifacts: 'gate-execution.txt', allowEmptyArchive: true, followSymlinks: false
+                        }
+                    }
+                }
+            }
         }
 
         stage('Build Doorway') {

@@ -67,7 +67,8 @@ rust_style_prepare() {
     if [[ "${1:-}" == --paired ]]; then
       shift
       cargo build --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/Cargo.toml" --bin epr-rust-style || exit 2
-      set -- --against "$binary" "$@"
+      cargo build --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/checks/Cargo.toml" --bin epr-rust-style-checks || exit 2
+      set -- --against "$binary" --against-checks "${binary}-checks" "$@"
     fi
     if [[ "${1:-}" == --validated-pair ]]; then
       shift

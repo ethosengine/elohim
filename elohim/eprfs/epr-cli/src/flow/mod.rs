@@ -894,6 +894,13 @@ fn run_carry(args: &[String]) -> FlowResult<ExitCode> {
         )));
     }
     let (opts, rest) = parse_global(&args[1..])?;
+    if let [grant, flag, runner] = rest.as_slice() {
+        if flag == "--jenkins-runner" && opts.json {
+            let (audit, code) = carry::grant::jenkins_audit(&opts.root, grant, runner)?;
+            println!("{audit}");
+            return Ok(code);
+        }
+    }
     let void_on_failure = rest.iter().any(|arg| arg == "--void-on-failure");
     let session = take_opt(&rest, "--session")?;
     if !void_on_failure && session.is_some() {

@@ -271,9 +271,12 @@ dependencies = [
  "elohim-rust-style",
  "eprfs-core",
  "eprfs-meta",
+ "proc-macro2",
+ "quote",
  "serde",
  "serde_json",
  "serde_yaml",
+ "syn 2.0.119",
  "tempfile",
  "toml",
 ]

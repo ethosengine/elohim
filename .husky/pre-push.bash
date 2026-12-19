@@ -2081,10 +2081,10 @@ for PUSH_LINE in "${PUSH_LINES[@]}"; do
     STYLE_READING_RAN=1
     STYLE_RC=0
     if command -v cargo >/dev/null 2>&1; then
-      if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 ]]; then
-        STYLE_SHADOW_RANGES+=("$STYLE_BASE $LOCAL_SHA")
-      fi
       RUST_STYLE_SHADOW_V2=0 bash "$(git rev-parse --show-toplevel)/genesis/orchestrator/rust-style.sh" --base "$STYLE_BASE" --head "$LOCAL_SHA" || STYLE_RC=$?
+      if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 ]]; then
+        STYLE_SHADOW_RANGES+=("$STYLE_BASE $LOCAL_SHA $STYLE_RC")
+      fi
     else
       STYLE_RC=127
     fi
@@ -2779,7 +2779,7 @@ if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 && -n "$GATE_COMMIT" ]] && command -v no
   declare -A STYLE_SHADOW_SEEN=()
   STYLE_SHADOW_PROJECTS_RUN=0
   for STYLE_SHADOW_RANGE in "${STYLE_SHADOW_RANGES[@]}"; do
-    read -r STYLE_SHADOW_BASE STYLE_SHADOW_HEAD <<<"$STYLE_SHADOW_RANGE"
+    read -r STYLE_SHADOW_BASE STYLE_SHADOW_HEAD STYLE_SHADOW_RC <<<"$STYLE_SHADOW_RANGE"
     STYLE_SHADOW_BASE=$(git merge-base "$STYLE_SHADOW_BASE" "$STYLE_SHADOW_HEAD" 2>/dev/null) || {
       echo '[rust-style-shadow] merge base unreadable; v1 remains authoritative' >&2
       continue
@@ -2790,9 +2790,9 @@ if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 && -n "$GATE_COMMIT" ]] && command -v no
     if [[ "$STYLE_SHADOW_HEAD" == "$GATE_COMMIT" && "$STYLE_SHADOW_BASE" == "$STYLE_SHADOW_PROJECT_BASE" ]]; then
       STYLE_SHADOW_PROJECTS_RUN=1
       # shellcheck disable=SC2086 # PROJECTS is a word list of manifest keys
-      node genesis/orchestrator/gate-runner.mjs --shadow-rust-style "$STYLE_SHADOW_BASE" "$STYLE_SHADOW_HEAD" full "$STYLE_SHADOW_REPORT" $PROJECTS || true
+      GATE_RUST_STYLE_FULL_STATUS="$STYLE_SHADOW_RC" node genesis/orchestrator/gate-runner.mjs --shadow-rust-style "$STYLE_SHADOW_BASE" "$STYLE_SHADOW_HEAD" full "$STYLE_SHADOW_REPORT" $PROJECTS || true
     else
-      node genesis/orchestrator/gate-runner.mjs --shadow-rust-style "$STYLE_SHADOW_BASE" "$STYLE_SHADOW_HEAD" full - || true
+      GATE_RUST_STYLE_FULL_STATUS="$STYLE_SHADOW_RC" node genesis/orchestrator/gate-runner.mjs --shadow-rust-style "$STYLE_SHADOW_BASE" "$STYLE_SHADOW_HEAD" full - || true
     fi
   done
   if [[ "$STYLE_SHADOW_PROJECTS_RUN" == 0 && -n "$PROJECTS" ]]; then
