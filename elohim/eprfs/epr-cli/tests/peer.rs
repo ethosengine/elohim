@@ -1040,6 +1040,98 @@ fn no_handle_refuses_clearly_when_the_device_stands_on_two_rosters() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("--handle"));
 }
 
+#[test]
+fn both_devices_report_a_refusal_then_recover_the_original_event_after_reload() {
+    struct Serving(Child);
+    impl Drop for Serving {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    fn start(device: &Device, port: u16, other: &Device, remote: u16) -> Serving {
+        let policy = device.config.path().join("pool-policy.json");
+        let mut child = Serving(
+            device
+                .command()
+                .args([
+                    "peer",
+                    "serve",
+                    "--root",
+                    device.root(),
+                    "--policy",
+                    policy.to_str().unwrap(),
+                    "--listen",
+                    &format!("127.0.0.1:{port}"),
+                    "--peer",
+                    &format!("{}@127.0.0.1:{remote}", other.node_id()),
+                ])
+                .current_dir(device.checkout.path())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        assert!(!wait_for_serving(&mut child.0).is_empty());
+        child
+    }
+    fn until(device: &Device, ready: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let out = device.epr(&["peer", "status", "--root", device.root(), "--json"]);
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let status = serde_json::from_slice(&out.stdout).unwrap();
+            if ready(&status) {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "last status {status}");
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    let (_keys, a, b) = household();
+    let narrow = a.config.path().join("pool-policy.json");
+    std::fs::write(
+        &narrow,
+        r#"{"berth":{"channel":{"crosses":{"dev-berth-events@1":["release"]}}}}"#,
+    )
+    .unwrap();
+    let broad = policy(b.config.path());
+    let cid = SidecarFlowStore::open(b.checkout.path())
+        .unwrap()
+        .append(FlowRecord::Event(claim("original")))
+        .unwrap();
+    let folded = || {
+        eprfs_peer::folded_from(
+            &SidecarFlowStore::open(a.checkout.path()).unwrap(),
+            &b.key.did_key(),
+        )
+        .unwrap()
+        .contains(&cid)
+    };
+    let pa = free_port();
+    let pb = (0..).map(|_| free_port()).find(|port| *port != pa).unwrap();
+    let _receiver = start(&a, pa, &b, pb);
+    let _sender = start(&b, pb, &a, pa);
+    let before = until(&a, |s| s["crossingDrops"]["current"][0]["kind"] == "claim");
+    let sent = until(&b, |s| {
+        s["devices"][0]["sentDrops"]["kinds"][0]["kind"] == "claim"
+    });
+    assert_eq!(before["crossingDrops"]["current"][0]["count"], 1);
+    assert_eq!(sent["devices"][0]["sentDrops"]["kinds"][0]["events"], 1);
+    assert!(!folded());
+
+    std::fs::copy(broad, narrow).unwrap();
+    until(&a, |s| s["rules"]["digest"] == sent["rules"]["digest"]);
+    // Move the head with a different event. The original must arrive by re-listing.
+    append(b.checkout.path(), [claim("next")]);
+    until(&b, |s| s["devices"][0]["sentDrops"].is_null() && folded());
+    until(&a, |s| s["crossingDrops"]["current"][0].is_null());
+}
+
 fn spawn_serve(device: &Device, policy: &Path) -> Child {
     device
         .command()
