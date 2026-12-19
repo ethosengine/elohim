@@ -432,13 +432,16 @@ cut:
   its session opens, read 92,592 bytes against a soft
   bound of 95,000 and a hard bound of 100,000.
 
-## 11. Stations proposed, and open questions
+## 11. Stations, and open questions
 
-These are proposals for the `agents-arrive-briefed` stations file, which declares none of them
-(its version 8). Declaring one is `epr flow station add` on a committed stations file, by the
-station-keeping skill.
+Four stations for the `agents-arrive-briefed` habit. They were proposed in the draft of this
+document and declared at the steward's word on 2026-12-19, in
+`genesis/agentic/.epr-meta/agents-arrive-briefed.stations.md` (version 12). None is claimed. The
+stations file is the declaration; the table tells their story. "The plan's L1 and L3" in the last
+column is a precondition in the plan and is not an `After:` edge, because an edge names a station
+of the same file.
 
-| Proposed station | Assertion | Verify | After |
+| Station | Assertion | Verify | After |
 |---|---|---|---|
 | **Finding-on-the-work** | the guidance an agent receives for a diagnosed cause is one note addressed to its claimed station | a subagent handed a station and a cause records it on the station without being told the verb | |
 | **Position-reason-read** | the placement read shows, for a target, the governing position's own reason and any open correction against it, each with its source address | run on a path bound to a policy row; the row's reason is printed | the plan's L1 and L3 |
