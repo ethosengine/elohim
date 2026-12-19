@@ -2846,8 +2846,10 @@ habits:
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
       DELTA 2026-12-19 (private receiver enforcement). Shem #9012–9015 report 10/10 single winners with pre-receive checking the folded request, 236–277 ms, nearest-rank p90 264 ms. Forced replacements and replay refused. Each receive-pack was fresh. Device restart and peer pack transport remain open.
-    evidence-fingerprint: sha256:e79d1fdb0e5e25ca
-    evidence-bytes: 134696
+
+      2026-12-19 — Brit 0.4.2 release 50453375222 matched both independent builds. Shem #9032–9033 reopened three split and merged stores with both proposals intact and refused replay. Private fixture only.
+    evidence-fingerprint: sha256:2b79eb3b372d27e8
+    evidence-bytes: 134902
     evidence-entries: 177
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
