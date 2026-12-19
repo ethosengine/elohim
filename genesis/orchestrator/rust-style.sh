@@ -41,8 +41,12 @@ if [[ "${1:-}" == --prepare-v2 ]]; then
   exit $?
 fi
 if [[ "${1:-}" == --verify-shadow ]]; then
-  rust_style_prepare "$style_root" "$style_binary" --verify-shadow
-  exit $?
+  # The enforced gate uses the gate runner's deadline. The short advisory
+  # timeout would make a cold compiler look like a fixture failure.
+  checker="$style_root/genesis/orchestrator/rust-style"
+  cargo build --quiet --locked --manifest-path "$checker/shadow/Cargo.toml" --bin epr-rust-style-v2
+  export RUST_STYLE_SHADOW_BIN="${style_binary}-v2"
+  exec cargo test --quiet --locked --manifest-path "$checker/Cargo.toml" --test reach -- --include-ignored
 fi
 # Cargo's fingerprint checks are the freshness authority. Never use an arbitrary PATH binary.
 if [[ "${1:-}" != --verify* ]]; then

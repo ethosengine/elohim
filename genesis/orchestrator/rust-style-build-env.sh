@@ -74,9 +74,7 @@ rust_style_prepare() {
       exec "${binary}-v2" --root "$root" "$@"
     fi
     cargo build --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/shadow/Cargo.toml" --bin epr-rust-style-v2 || exit 2
-    if [[ "${1:-}" == --verify-shadow ]]; then
-      RUST_STYLE_SHADOW_BIN="${binary}-v2" cargo test --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/Cargo.toml" --test reach -- --include-ignored
-    elif [[ "${1:-}" == --export-method || "${1:-}" == --method-cid ]]; then
+    if [[ "${1:-}" == --export-method || "${1:-}" == --method-cid ]]; then
       exec "${binary}-v2" "$@"
     elif [[ "${RUST_STYLE_SHADOW_FIXTURES:-0}" == 1 ]]; then
       check_rc=0

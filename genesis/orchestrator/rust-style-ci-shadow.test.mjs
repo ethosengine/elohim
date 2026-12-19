@@ -326,6 +326,17 @@ test('only validated checker bytes from the pinned producer are reusable', async
   const keyOf = (flags = '', tool = '1') =>
     closure(fx.root, image, { HOME: fx.dir, RUSTFLAGS: flags }, () => tool);
   const key = keyOf();
+  const peer = fixture(t);
+  for (const path of [input, '.cargo/config.toml', 'genesis/orchestrator/cargo-lint.mjs']) put(peer.root, path, 'one');
+  const job = (root, id, extra = {}) => closure(root, image, {
+    HOME: fx.dir, RUSTFLAGS: '', CARGO_TARGET_DIR: join(root, '.rust-style-target'),
+    GIT_COMMIT: id, GIT_PREVIOUS_SUCCESSFUL_COMMIT: id, GIT_PREVIOUS_COMMIT: id,
+    NODE_NAME: id, NODE_LABELS: id, HOSTNAME: id, ...extra,
+  }, () => '1');
+  assert.equal(job(fx.root, 'one'), job(peer.root, 'two'));
+  for (const name of ['HOST', 'NODE_EXTRA_CA_CERTS', 'GIT_EXEC_PATH', 'CARGO_TARGET_DIR']) {
+    assert.notEqual(job(fx.root, 'one'), job(fx.root, 'one', { [name]: 'other' }));
+  }
   for (const name of ['NODE_OPTIONS', 'RUST_STYLE_SHADOW_BIN', 'GIT_CONFIG_GLOBAL', 'LD_PRELOAD']) {
     assert.throws(() => closure(fx.root, image, { HOME: fx.dir, [name]: 'changed' }, () => '1'), /override/);
   }

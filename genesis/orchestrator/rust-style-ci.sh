@@ -148,8 +148,10 @@ if [[ -r /etc/elohim/rust-style/environment && -f "$cache_driver" ]] &&
   fi
   cache_key=$(timeout 30 node "$cache_driver" key) || cache_key=
   export style_fixture_marker="$cache_dir/fixtures-ok"
+  echo 'rust-style cache miss, running full validation' >&2
+else
+  echo 'rust-style cache unavailable, running full validation' >&2
 fi
-echo 'rust-style cache miss, running full validation' >&2
 # Warm locked dependencies separately. Cargo in the paid steps still decides
 # whether missing dependencies prevent validation.
 for manifest in genesis/orchestrator/rust-style/{,checks/}Cargo.toml; do

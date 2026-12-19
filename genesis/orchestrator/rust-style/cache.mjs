@@ -42,7 +42,11 @@ export function closure(root, environment, env = process.env, run = execFileSync
     'rust-toolchain', 'rust-toolchain.toml', '.cargo/config', '.cargo/config.toml'];
   function optional(path) {
     const stat = lstatSync(path, { throwIfNoEntry: false });
-    if (stat) files.push([path, digest(read(path))]);
+    if (stat) {
+      // Repository inputs move with the checkout. External configuration stays path-bound.
+      const id = path.startsWith(root + '/') ? path.slice(root.length + 1) : path;
+      files.push([id, digest(read(path))]);
+    }
   }
   for (let at = join(root, dir); ; at = dirname(at)) {
     for (const config of configs) optional(join(at, config));
@@ -56,8 +60,11 @@ export function closure(root, environment, env = process.env, run = execFileSync
   const flags = Object.keys(env).sort()
     .filter(k => /^(CARGO|RUST|CC|CXX|AR|LD|CFLAGS|CPPFLAGS|LDFLAGS|CLIPPY|PATH|LANG|LC_|SOURCE_DATE_EPOCH|LIBRARY_PATH|CPATH|PKG_CONFIG|HOST|TARGET|PROTOC|MAKEFLAGS|GIT_|NODE_|BINDGEN|CPLUS_INCLUDE_PATH|C_INCLUDE_PATH|COMPILER_PATH)/.test(k))
     .filter(k => !/TOKEN|PASSWORD|SECRET/.test(k))
-    .map(k => [k, env[k]]);
-  return digest(JSON.stringify({ environment, root, files, tools, flags, arch: process.arch }));
+    // These labels describe the job or the scan range, never the compiler.
+    .filter(k => !/^(GIT_(COMMIT|PREVIOUS_COMMIT|PREVIOUS_SUCCESSFUL_COMMIT|BRANCH|LOCAL_BRANCH|URL)|NODE_NAME|NODE_LABELS|HOSTNAME)$/.test(k))
+    .map(k => [k, k === 'CARGO_TARGET_DIR' && env[k] === join(root, '.rust-style-target')
+      ? './.rust-style-target' : env[k]]);
+  return digest(JSON.stringify({ environment, files, tools, flags, arch: process.arch }));
 }
 
 export function offer(key, source, destination) {
