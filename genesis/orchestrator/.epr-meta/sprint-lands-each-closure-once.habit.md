@@ -386,3 +386,5 @@ DELTA 2026-12-19 (private receiver enforcement). Shem #9012–9015 report 10/10 
 2026-12-19 — Shem #9083 verified the public archive against its independent build. Jenkins MCP 2712 and 2713 predating the five-stage landing excluded, 0/10.
 
 DELTA 2026-12-19 (F3 open). Shem #9149–58 confirmed request #643, ten single winners, median 274 ms and p90 298 ms (was 264), three process recoveries and four offline forge restorations. The pushes stayed on Shem. Cross-device packs and rejected-object cleanup remain open. See ThinkPad handoff 6ceec8ede.
+
+DELTA 2026-12-19 (Codex idle resume, RED preserved, no station). On Shem, Codex 0.174.0 TUI without a daemon heard three berth notes from the coordinator: one at the next tool call, one through a stop held once with fixed text, and one by a resume queued after the stop with fixed text (genesis/local-dev/swarm-1219/codex-inbox/demo3). 70 hook tests and 14 sprint tests passed. Gate reds still do not reach Codex, and other devices have not run it.
