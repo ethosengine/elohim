@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 # Build-context floor shared by the local and CI Rust-style wrappers.
 
+# Keep measurements off the checker's report channel. Preserve even signal exits.
+style_phase() {
+  local phase="$1" start="${EPOCHREALTIME:-}" rc=0
+  shift
+  "$@" || rc=$?
+  if [[ "${RUST_STYLE_TIMING:-}" == 1 ]]; then
+    printf 'rust-style-time phase=%s rc=%s start=%s end=%s\n' "$phase" "$rc" "$start" "${EPOCHREALTIME:-}" >&2 || true
+  fi
+  return "$rc"
+}
+
 rust_style_build_environment() {
   local style_repo_root="$1"
   local style_checker_root="$style_repo_root/genesis/orchestrator/rust-style"
@@ -86,14 +97,14 @@ rust_style_prepare() {
 rust_style_check_with_shadow() {
   local style_root="$1" style_binary="$2" style_rc=0
   shift 2
-  "$style_binary" --root "$style_root" "$@" || style_rc=$?
+  style_phase scan "$style_binary" --root "$style_root" "$@" || style_rc=$?
   if [[ "${RUST_STYLE_SHADOW_V2:-0}" == 1 ]]; then
     local -a style_shadow_args=()
     local style_arg
     for style_arg in "$@"; do
       [[ "$style_arg" == --json ]] || style_shadow_args+=("$style_arg")
     done
-    if rust_style_prepare "$style_root" "$style_binary" --against "$style_binary" "${style_shadow_args[@]}" >/dev/null; then
+    if style_phase shadow rust_style_prepare "$style_root" "$style_binary" --against "$style_binary" "${style_shadow_args[@]}" >/dev/null; then
       :
     elif [[ $? != 1 && $? != 124 ]]; then
       echo '[rust-style-shadow] parity unconfirmed; v1 remains authoritative' >&2
@@ -118,8 +129,8 @@ rust_style_reach() {
   local primary=0 extra=0
   rust_style_check_with_shadow "$root" "$binary" "$@" || primary=$?
   if (( primary > 1 )); then return "$primary"; fi
-  cargo build --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/checks/Cargo.toml" --bin epr-rust-style-checks || return 2
-  "$CARGO_TARGET_DIR/debug/epr-rust-style-checks" --root "$root" "${checks[@]}" || extra=$?
+  style_phase checks-build cargo build --quiet --locked --manifest-path "$root/genesis/orchestrator/rust-style/checks/Cargo.toml" --bin epr-rust-style-checks || return 2
+  style_phase checks-scan "$CARGO_TARGET_DIR/debug/epr-rust-style-checks" --root "$root" "${checks[@]}" || extra=$?
   if (( extra > primary )); then return "$extra"; fi
   return "$primary"
 }

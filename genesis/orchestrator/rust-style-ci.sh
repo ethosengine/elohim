@@ -119,22 +119,31 @@ if [[ "${1:-}" == --print-base ]]; then
   exit 0
 fi
 export CARGO_TARGET_DIR="$style_root/.rust-style-target" RUSTFLAGS="" CARGO_BUILD_JOBS=1
+export RUST_STYLE_TIMING=1
+export -f style_phase
 # The official Rust image has no Node; the shared lint driver needs it in CI.
 if ! command -v node >/dev/null 2>&1; then
-  apt-get update
-  apt-get install -y --no-install-recommends nodejs
+  style_phase apt-update apt-get update
+  style_phase node-install apt-get install -y --no-install-recommends nodejs
 fi
 # The official Rust image uses the minimal profile.
-rustup component add rustfmt clippy
+style_phase toolchain rustup component add rustfmt clippy
 if [[ "${CI_STAGE_SHADOW:-on}" != off && -n "${BUILD_NUMBER:-}" ]]; then
   trap - EXIT
   timeout 30 node "$style_root/genesis/orchestrator/ci-stage-shadow.mjs" "$style_base" || stage_unmeasured
 fi
+# Warm locked dependencies separately. Cargo in the paid steps still decides
+# whether missing dependencies prevent validation.
+for manifest in genesis/orchestrator/rust-style/{,checks/}Cargo.toml; do
+  if [[ -f "$manifest" ]]; then
+    style_phase dependencies cargo fetch --locked --manifest-path "$manifest" || true
+  fi
+done
 bash "$style_root/genesis/orchestrator/gate-steps.sh" \
-  fmt -- cargo fmt --manifest-path genesis/orchestrator/rust-style/Cargo.toml --check \
-  ::: lint -- node genesis/orchestrator/cargo-lint.mjs --locked --manifest-path genesis/orchestrator/rust-style/Cargo.toml --all-targets -- -D warnings \
-  ::: test -- cargo test --locked --manifest-path genesis/orchestrator/rust-style/Cargo.toml \
-  ::: checks-fmt -- cargo fmt --manifest-path genesis/orchestrator/rust-style/checks/Cargo.toml --check \
-  ::: checks-lint -- node genesis/orchestrator/cargo-lint.mjs --locked --manifest-path genesis/orchestrator/rust-style/checks/Cargo.toml --all-targets -- -D warnings \
-  ::: checks-test -- cargo test --locked --manifest-path genesis/orchestrator/rust-style/checks/Cargo.toml \
-  ::: check -- bash -c 'source "$1/genesis/orchestrator/rust-style-build-env.sh" && cargo build --locked --manifest-path genesis/orchestrator/rust-style/Cargo.toml --bin epr-rust-style && RUST_STYLE_SHADOW_V2="${RUST_STYLE_SHADOW_V2:-1}" RUST_STYLE_SHADOW_FIXTURES="${RUST_STYLE_SHADOW_FIXTURES:-1}" rust_style_reach "$1" "$CARGO_TARGET_DIR/debug/epr-rust-style" --base "$2" --head HEAD' _ "$style_root" "$style_base"
+  fmt -- style_phase fmt cargo fmt --manifest-path genesis/orchestrator/rust-style/Cargo.toml --check \
+  ::: lint -- style_phase lint node genesis/orchestrator/cargo-lint.mjs --locked --manifest-path genesis/orchestrator/rust-style/Cargo.toml --all-targets -- -D warnings \
+  ::: test -- style_phase test cargo test --locked --manifest-path genesis/orchestrator/rust-style/Cargo.toml \
+  ::: checks-fmt -- style_phase checks-fmt cargo fmt --manifest-path genesis/orchestrator/rust-style/checks/Cargo.toml --check \
+  ::: checks-lint -- style_phase checks-lint node genesis/orchestrator/cargo-lint.mjs --locked --manifest-path genesis/orchestrator/rust-style/checks/Cargo.toml --all-targets -- -D warnings \
+  ::: checks-test -- style_phase checks-test cargo test --locked --manifest-path genesis/orchestrator/rust-style/checks/Cargo.toml \
+  ::: check -- bash -c 'source "$1/genesis/orchestrator/rust-style-build-env.sh" && style_phase build cargo build --locked --manifest-path genesis/orchestrator/rust-style/Cargo.toml --bin epr-rust-style && RUST_STYLE_SHADOW_V2="${RUST_STYLE_SHADOW_V2:-1}" RUST_STYLE_SHADOW_FIXTURES="${RUST_STYLE_SHADOW_FIXTURES:-1}" rust_style_reach "$1" "$CARGO_TARGET_DIR/debug/epr-rust-style" --base "$2" --head HEAD' _ "$style_root" "$style_base"

@@ -2535,10 +2535,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-18 (F6-standing and row 265). The reviewed redraft landed in ec7a53431d3e with question 3 held. Storage gate at 59b00bc14 exited 0, including signer mismatch, forged or unbound records, legacy labels and three keys resolving to one voice. Household serving passed 4/4 with three peers (sha256:2ee26305c6b10fcd). This covers serving only. Release graduation still needs the mandate, a real resolver and the promotion space. No council or graduation was activated.
-    evidence-fingerprint: sha256:813718c42e5c49f7
-    evidence-bytes: 12997
-    evidence-entries: 28
+      DELTA 2026-12-19 (Rust Style measurement). The CI wrapper reports tool preparation, locked fetch, formatting, lint, tests, checker builds, scans and shadow time on stderr. All 24 selection and timing tests passed, including unchanged stdout and exit 17. Jenkins phase measurements remain outstanding.
+    evidence-fingerprint: sha256:7e741ac9c643afa3
+    evidence-bytes: 13299
+    evidence-entries: 29
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;

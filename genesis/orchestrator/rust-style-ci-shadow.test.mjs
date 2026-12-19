@@ -305,3 +305,13 @@ test('missing baseline prints five conservative decisions and preserves paid ref
     assert.ok(lines.every(line => line.includes('would-run reason=observation-unavailable')));
   }
 });
+
+test('phase timing preserves verdict bytes and the original failure', () => {
+  const result = spawnSync('bash', ['-c', `
+    source "$1/rust-style-build-env.sh"
+    RUST_STYLE_TIMING=1 style_phase scan bash -c 'printf verdict; exit 17'
+  `, '_', HERE], { encoding: 'utf8' });
+  assert.equal(result.stdout, 'verdict');
+  assert.equal(result.status, 17);
+  assert.match(result.stderr, /rust-style-time phase=scan rc=17 start=\d+\.\d+ end=\d+\.\d+/);
+});
