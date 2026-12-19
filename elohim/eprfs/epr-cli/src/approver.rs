@@ -31,6 +31,7 @@ use consent_grant::{
     StandingView,
 };
 
+use crate::actor::DeviceState;
 use crate::device::{capable, http_timed, http_with, json_call_with, refusal_text};
 use crate::device_key;
 
@@ -47,7 +48,9 @@ pub fn usage() -> &'static str {
      epr device approve <number | key fingerprint> --decline   (says no: nothing is signed)\n\
      This machine's node is --node, else ELOHIM_NODE_URL, else the one node of this machine \
      that answers on 8090/8095/8091/8092/8093. A node built before device joining is refused \
-     before anything is asked of it."
+     before anything is asked of it. When no node of this machine answers, `identity standing` \
+     reads this device's standing from the participant roster of the repository above the \
+     working directory, or refuses naming the node it needs."
 }
 
 /// `epr identity …`.
@@ -526,7 +529,16 @@ fn begin(args: &[String]) -> Outcome<ExitCode> {
 
 fn standing(args: &[String]) -> Outcome<ExitCode> {
     let opts = Options::parse(args)?;
-    let node = opts.capable_node()?;
+    let node = match opts.capable_node() {
+        Ok(node) => node,
+        Err(refusal) if no_node_answers(&refusal) => {
+            for line in standing_without_node(&refusal, roster_read())? {
+                println!("{line}");
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        Err(refusal) => return Err(refusal),
+    };
     let cookie = session_cookie();
     let (status, _, bytes) = http_with(
         "GET",
@@ -556,6 +568,84 @@ fn standing(args: &[String]) -> Outcome<ExitCode> {
         println!("{words}");
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The node that the standing the roster cannot hold needs, and how to reach it.
+const NODE_NEEDED: &str = "Your identity's authority (the nodes that speak for you, and how many \
+     must approve a new device) is held only by a storage node that speaks for you: start this \
+     machine's node (`just dev start`), begin your identity on it if it has not begun there \
+     (`epr identity begin --name <your name>`), or name a node of this machine that already \
+     speaks for you with --node.";
+
+/// What `epr identity standing` says when no node of this machine answers,
+/// given what this device's participant roster says of its key.
+///
+/// The roster travels by git, so it holds this device's row and its
+/// siblings' rows with no node running. It answers which person this device
+/// speaks for, and nothing more: a device it does not name, or one whose
+/// roster root is contested, has unknown standing, and unknown is refused,
+/// never read as standing.
+fn standing_without_node(
+    no_node: &str,
+    read: Option<(PathBuf, DeviceState)>,
+) -> Outcome<Vec<String>> {
+    let Some((root, state)) = read else {
+        return Err(format!(
+            "{no_node}\nNo participant roster ({}) was found above this directory to read this \
+             device's standing from.\n{NODE_NEEDED}",
+            crate::actor::PARTICIPANTS_REL
+        ));
+    };
+    let roster = root.join(crate::actor::PARTICIPANTS_REL);
+    match state {
+        DeviceState::Standing(standing) => Ok(vec![
+            format!(
+                "No node of this machine answers, so this device's standing is read from the \
+                 participant roster at {}, not from a node.",
+                roster.display()
+            ),
+            standing.describe(),
+            "The roster says which person this device speaks for; it says nothing about \
+             whether that person is distinct from any other."
+                .to_string(),
+            NODE_NEEDED.to_string(),
+        ]),
+        DeviceState::RootContested(contest) => Err(format!(
+            "{no_node}\nThe participant roster at {} roots {} at {}, but this device pinned {} \
+             ({}); a contested root is not standing.\n{NODE_NEEDED}",
+            roster.display(),
+            contest.subject,
+            contest.found,
+            contest.pinned,
+            contest.pin_path
+        )),
+        DeviceState::Unwitnessed => Err(format!(
+            "{no_node}\nThis device's key stands for no one on the participant roster at {}, so \
+             its standing is unknown here, and unknown is not standing.\n{NODE_NEEDED}",
+            roster.display()
+        )),
+    }
+}
+
+/// Whether a node lookup's refusal says no node of this machine answers. Only
+/// that refusal falls back to the roster: a named node that does not answer,
+/// or more than one that does, is the caller's to settle.
+fn no_node_answers(refusal: &str) -> bool {
+    refusal.starts_with(crate::device::NO_NODE_ANSWERS)
+}
+
+/// This device's standing as the nearest participant roster above the
+/// working directory holds it. The read writes no root pin and mints no key.
+fn roster_read() -> Option<(PathBuf, DeviceState)> {
+    let here = std::env::current_dir().ok()?;
+    let root = here
+        .ancestors()
+        .find(|dir| dir.join(crate::actor::PARTICIPANTS_REL).is_dir())?
+        .to_path_buf();
+    let state = device_key::resolve_path().map_or(DeviceState::Unwitnessed, |key| {
+        crate::actor::device_state_read_only(&root, &key)
+    });
+    Some((root, state))
 }
 
 /// A TOML string, quoted.
@@ -1645,5 +1735,105 @@ mod tests {
             asked[2],
             "2 devices are asking it. See them with `epr device pending`."
         );
+    }
+
+    const NO_NODE: &str = "no node of this machine answers on 8090/8095/8091/8092/8093; start \
+                           one (`just dev start`) or name it with --node";
+
+    fn roster_standing() -> crate::actor::Standing {
+        crate::actor::Standing {
+            subject: "human:steward".into(),
+            handle: "steward".into(),
+            record_cid: "bafyreiroster".into(),
+            witnessed_by: None,
+            claimed_at: "2026-12-04T00:00:00Z".into(),
+            device: "did:key:z6MkdeviceAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAbowj".into(),
+            roster: None,
+        }
+    }
+
+    /// The node the refusal must name: this machine's, how to start one, and how to name one.
+    fn names_the_node(text: &str) {
+        assert!(text.contains("storage node"), "{text}");
+        assert!(text.contains("`just dev start`"), "{text}");
+        assert!(text.contains("epr identity begin"), "{text}");
+        assert!(text.contains("--node"), "{text}");
+    }
+
+    #[test]
+    fn with_no_node_a_device_on_the_roster_reads_its_standing_from_the_roster() {
+        let lines = standing_without_node(
+            NO_NODE,
+            Some((
+                PathBuf::from("/repo"),
+                DeviceState::Standing(roster_standing()),
+            )),
+        )
+        .expect("a device the roster names has a standing to read with no node");
+        let text = lines.join("\n");
+        // Where it was read, so nobody takes it for the node's answer.
+        assert!(text.contains("roster"), "{text}");
+        assert!(text.contains("/repo"), "{text}");
+        assert!(text.contains("not from a node"), "{text}");
+        // The standing itself, as the roster holds it: claimed, not proven.
+        assert!(lines.contains(&roster_standing().describe()), "{text}");
+        // What the roster cannot say, and the node that can.
+        assert!(text.contains("distinct"), "{text}");
+        names_the_node(&text);
+    }
+
+    #[test]
+    fn with_no_node_an_unwitnessed_device_is_refused_and_the_refusal_names_the_node() {
+        let refusal = standing_without_node(
+            NO_NODE,
+            Some((PathBuf::from("/repo"), DeviceState::Unwitnessed)),
+        )
+        .expect_err("unknown standing is never read as standing");
+        assert!(refusal.starts_with(NO_NODE), "{refusal}");
+        assert!(refusal.contains("stands for no one"), "{refusal}");
+        assert!(!refusal.contains("standing human:"), "{refusal}");
+        names_the_node(&refusal);
+    }
+
+    #[test]
+    fn with_no_node_a_contested_roster_root_is_refused_and_not_read_as_standing() {
+        let contest = crate::actor::RootContest {
+            subject: "human:steward".into(),
+            handle: "steward".into(),
+            pinned: "bafyreipinned".into(),
+            found: "bafyreifound".into(),
+            pin_path: "/home/pin".into(),
+            device: "did:key:z6Mkdevice".into(),
+        };
+        let refusal = standing_without_node(
+            NO_NODE,
+            Some((PathBuf::from("/repo"), DeviceState::RootContested(contest))),
+        )
+        .expect_err("a contested root is not standing");
+        assert!(refusal.contains("contested"), "{refusal}");
+        assert!(refusal.contains("bafyreipinned"), "{refusal}");
+        assert!(refusal.contains("bafyreifound"), "{refusal}");
+        names_the_node(&refusal);
+    }
+
+    #[test]
+    fn with_no_node_and_no_roster_the_refusal_names_the_node() {
+        let refusal =
+            standing_without_node(NO_NODE, None).expect_err("nothing on this device can answer");
+        assert!(refusal.starts_with(NO_NODE), "{refusal}");
+        assert!(refusal.contains(".eprfs/status/participants"), "{refusal}");
+        names_the_node(&refusal);
+    }
+
+    #[test]
+    fn only_the_no_node_refusal_falls_back_to_the_roster() {
+        assert!(no_node_answers(NO_NODE));
+        assert!(!no_node_answers(
+            "more than one node of this machine answers (127.0.0.1:8090, 127.0.0.1:8095); \
+             name the one to use with --node"
+        ));
+        assert!(!no_node_answers(
+            "http://127.0.0.1:8090: the node did not answer (connection refused)"
+        ));
     }
 }
