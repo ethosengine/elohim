@@ -380,3 +380,5 @@ DELTA 2026-12-18 (F3-transport, open). ThinkPad matched Shem advertisements #896
 DELTA 2026-12-19 (F3-transport, open). Shem #9002–9005 report ten private races, one winner each, shared start to winner 44–1159 ms with p90 54 ms. Signed control crossed devices. The data path was file-local and admission ran in the driver. A separate pre-receive test passed locally with a synthetic inbox.
 
 DELTA 2026-12-19 (private receiver enforcement). Shem #9012–9015 report 10/10 single winners with pre-receive checking the folded request, 236–277 ms, nearest-rank p90 264 ms. Forced replacements and replay refused. Each receive-pack was fresh. Device restart and peer pack transport remain open.
+
+2026-12-19 — Brit 0.4.2 release 50453375222 matched both independent builds. Shem #9032–9033 reopened three split and merged stores with both proposals intact and refused replay. Private fixture only.
