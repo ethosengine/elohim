@@ -561,7 +561,7 @@ claimable. F6 still waits on F6-standing, C and D.
 
 Two stations found while writing this section (2026-11-19):
 
-- [ ] **Flow-root-head — `epr flow project` mints only from a tree at the device's published head, or says which commit it read** (serves ledgers-fold-once)
+- [x] **Flow-root-head — `epr flow project` mints only from a tree at the device's published head, or says which commit it read** (serves ledgers-fold-once)
 
 State: the projector reads the tree under `--root` and writes the store under the same root.
 The device's store belongs to the main checkout, which sprints do not fast-forward: on
@@ -575,9 +575,26 @@ outflow from the commitment stock is fulfilment (`epr flow stocks` says so), whi
 Split from Flow-root on 2026-12-18 by the steward's ruling: at the published head means the same
 commit, and the retirement clause is the next station.
 
-- [ ] **Flow-root-retire — a station removed from its document can be retired by a ruling** (serves ledgers-fold-once)
+State, 2026-12-19: built and on dev at 19ce2f8be9aa. `epr flow project` refuses when HEAD is not
+the commit `origin/dev` names, ahead or behind, and under `--any-commit` it mints and prints the
+commit it read. Fulfilled on Shem from the landed binary and approved by a reviewer in another
+session; acceptance is open. Two things the review left for the steward: the commit read is
+printed and not stored in the minted records, and `genesis/scripts/jenkins-sync.sh` passes
+`--any-commit`.
 
-State: not built. Split from Flow-root on 2026-12-18; it comes after Flow-root-head.
+- [x] **Flow-root-retire — a station removed from its document can be retired by a ruling** (serves ledgers-fold-once)
+
+State, 2026-12-19: built and on dev at 19ce2f8be9aa. A station that is retired, or whose line was
+removed from its stations file, leaves the ranked open work and reads as gone with its reason
+(`retired: <reason>` or `removed in <commit>`); a claim, fulfilment or acceptance it still
+carries is named as an issue that stays open until it is resolved or ruled on. A plan-only
+station leaves the open work when its plan line is removed. Fulfilled on Shem from the landed binary and approved by a reviewer in
+another session; acceptance is open and waits on one question for the steward: whether a
+`## Retired` entry, written by the verb or by hand, is the "ruling" the station names. Known
+gaps, each a follow-up and none built: a plan-only station claimed before its line is removed has
+its claim named nowhere and has no ruling path; `epr flow report placement --ledger` counts no
+claim on such stations; `app/elohim-app/src/app/avodah/declared-views/work-progress.ts` still
+renders rows whose `gone` is true.
 
 - [x] **Terminal-env — no session starts with `EPR_BIN` naming a build older than the device's head** (serves workspace-device-arrival)
 
@@ -906,9 +923,20 @@ State, 2026-12-17. Ticked on the Verify as written, in shadow. On Shem at `bf312
 
 State: not built; `on` is integrity-class. `stage('Rust Style Gate')` at `genesis/orchestrator/Jenkinsfile:2746` has no condition. Selecting on `*.rs` alone is unsound: a Cargo, lint-configuration or governance-only change can require a paydown or weaken strictness.
 
-- [ ] **CD-sample-session — a detached re-execution gives the gate the same session context as the original run or reports the comparison as unavailable** (serves push-gate-pays-once)
+- [x] **CD-sample-session — a detached re-execution gives the gate the same session context as the original run or reports the comparison as unavailable** (serves push-gate-pays-once)
 
-At 2aa890da075d the detached worker passed its session owner PID to three supervisor tests. On the same binary all three failed with that PID and passed without it. The fixtures now clear the unrelated owner. The worker still needs a check for equivalent session inputs.
+At 2aa890da075d the detached worker passed its session owner PID to three supervisor tests. On the same binary all three failed with that PID and passed without it. The fixtures now clear the unrelated owner (20a8631503).
+
+State, 2026-12-19: built and on dev at 8cbe3cac4199. A landing gate offers its sample candidate
+with a digest of the two session variables its child was given, and the detached worker's gate
+child is given the caller's session by the hook's own restore block. The sample compares the two
+digests: equal inputs are compared as before, and a worker session, a different session id or
+owner PID, a missing digest or an owner process that is not alive at launch each record
+`not-comparable` and never a green or a red. A genuine disagreement stays red. Delivered by
+Ethosengine (8610b3f48f8c, 20a8631503, 8cbe3cac4199); re-checked on Shem as a reconstruction and
+approved by a reviewer in another session; acceptance is open. Not covered, and said in
+`genesis/orchestrator/ci-qualification.md`: an owner that exits during the sample, and a recycled
+PID. The mismatch is found only after the full gate run.
 
 - [ ] **CD-key-moves — for each enrolled gate a test mutates one declared input and one declared read and the key moves, and one reused verdict per dev landing is re-executed afterwards and compared** (serves push-gate-pays-once)
 
