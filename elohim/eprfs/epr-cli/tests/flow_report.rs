@@ -1372,6 +1372,13 @@ fn both_usage_strings_name_the_structured_observation_flag_the_hook_probes_for()
     );
     // The repository-root subject is discoverable from help alone.
     assert!(note.contains("`.` names the repository"), "{note}");
+    // A station is addressed as `<habit>/<station>`, and both usages say so.
+    for (label, text) in [("note --help", &note), ("bare flow usage", &flow)] {
+        assert!(
+            text.contains("--on <commitment-cid|gap-id|<habit>/<station>|path>"),
+            "{label} must name the station address form: {text}"
+        );
+    }
 }
 
 #[test]

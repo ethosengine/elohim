@@ -589,7 +589,7 @@ fn short_cid_str(cid: &str) -> String {
     }
 }
 
-/// `epr flow note --on <commitment-cid-or-path> --kind <kind> --reason <text> [--switched-to <text>]`.
+/// `epr flow note --on <commitment-cid|gap-id|<habit>/<station>|path> --kind <kind> --reason <text> [--switched-to <text>]`.
 ///
 /// Two phases, mirroring `reseal`'s failure-safety idiom: **Phase 1 resolves everything and
 /// appends nothing** — the kind, the authored body, the target, the provenance, the scope, and

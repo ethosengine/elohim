@@ -2562,7 +2562,7 @@ pub fn note_usage() -> String {
      [--measure <id@version> --subject <path> --value <n> [--unit <u>] [--env k=v]...]\n\n  \
      <kind> is failed-approach|correction|observation|ruling|verdict.\n\n  \
      PROSE arm (--on names the target):\n    \
-     --on <commitment-cid|gap-id|path>   what the note is about\n    \
+     --on <commitment-cid|gap-id|<habit>/<station>|path>\n                                        what the note is about\n    \
      --reason <text>                     the authored body (required)\n    \
      --bind-actor <actor-claim-cid>       attribution-only ruling on an exact commitment CID;\n                                        requires explicit --session and original provider identity\n    \
      --wording <digest>                   ruling on an exact station commitment that clears its stale\n                                        reading: the work was checked against these words; requires\n                                        a registered --session\n    \
@@ -3108,7 +3108,9 @@ fn run_note(args: &[String]) -> FlowResult<ExitCode> {
         return run_observation(&opts, &rest, &measure, ObservationWriter::Note);
     }
     let on = take_opt(&rest, "--on")?.ok_or_else(|| {
-        FlowError::InvalidArguments("note needs --on <commitment-cid-or-path>".into())
+        FlowError::InvalidArguments(
+            "note needs --on <commitment-cid|gap-id|<habit>/<station>|path>".into(),
+        )
     })?;
     let kind = take_opt(&rest, "--kind")?.ok_or_else(|| {
         FlowError::InvalidArguments(
@@ -3749,7 +3751,7 @@ fn usage() -> String {
      | fulfill --on <commitment-cid|gap-id> --report <path> --status DONE|DONE_WITH_CONCERNS \
      [--commit <sha>]... [--as agent:<role>@<model>] [--session <id>] [--json] [--root DIR] \
      (NEEDS_CONTEXT|BLOCKED|HOLD are refused — record those as note --kind observation)\n  \
-     | note --on <commitment-cid-or-path> \
+     | note --on <commitment-cid|gap-id|<habit>/<station>|path> \
      --kind failed-approach|correction|observation|ruling|verdict \
      --reason <text> [--switched-to <text>] [--closes <correction-cid>] \
      [--verdict approved|changes-requested (required by --kind verdict, refused on every other kind)] \
