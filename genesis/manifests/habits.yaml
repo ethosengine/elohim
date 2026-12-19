@@ -2535,10 +2535,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-19 (Station C open). At 97371f036f28 the published Brit 0502d5fb matched all four candidate binaries. Ark passed 30 checks and the corrected native fixture at 667738f07 passed 20 with both integrations enabled. Epochs 1 and 2 still lack signed commit identity. See ThinkPad handoff 6ceec8ede.
-    evidence-fingerprint: sha256:5f58c1ab3f99c000
-    evidence-bytes: 13924
-    evidence-entries: 31
+      DELTA 2026-12-19 (status unchanged). The checker tampering fixture reproduced EACCES on a mode 0500 file as an unprivileged owner. Replacing the disposable file with the same mode reached all three damage assertions. Both advisory test files passed 32/32.
+    evidence-fingerprint: sha256:b3dcaac3c194e5cc
+    evidence-bytes: 14181
+    evidence-entries: 32
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
