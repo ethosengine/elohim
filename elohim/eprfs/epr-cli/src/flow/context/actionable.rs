@@ -136,7 +136,9 @@ pub fn derive(
         queue.unknowns.push("historical source scopes require explicit reconciliation; their ownership and acceptance are not transferred".into());
     }
     for assertion in &reconciliation.assertions {
-        if assertion.acceptance == "accepted" {
+        // Accepted work is done, and a retired or removed station is no work at all: its row and
+        // records stay in the reconciliation (design 2026-12-10 §7).
+        if assertion.acceptance == "accepted" || assertion.gone {
             continue;
         }
         let commitments: Vec<_> = assertion
@@ -620,6 +622,7 @@ mod tests {
             acceptance: "acceptance-unestablished".into(),
             remaining_action: "inspect evidence".into(),
             mappings: vec![],
+            gone: false,
         }
     }
     fn reconciliation(assertions: Vec<Assertion>) -> Reconciliation {

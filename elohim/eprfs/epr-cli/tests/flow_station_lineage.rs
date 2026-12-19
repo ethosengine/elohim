@@ -609,6 +609,97 @@ fn retire_lists_the_station_with_its_reason_and_names_its_open_claim() {
     fx.commit_and_check("retire A");
 }
 
+/// Station `ledgers-fold-once/Flow-root-retire`: a station no longer live in its stations file
+/// (retired by the verb, or dropped from the file with no successor) keeps its row and records in
+/// the reconciliation, but its minted intent is offered as no work. B is retired with a standing
+/// claim, C with none, and D is dropped by hand: the ACTIONABLE queue of the stations file holds A
+/// alone, and no gone row asks for a claim or for its owner to resume.
+#[test]
+fn a_retired_or_dropped_station_is_offered_as_no_work() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(
+        FILE,
+        &file(
+            1,
+            &format!(
+                "{}{}{}{}",
+                station("A", "a"),
+                station("B", "b"),
+                station("C", "c"),
+                station("D", "d")
+            ),
+        ),
+    );
+    fx.commit("v1");
+    fx.claim(&address("B"));
+    fx.says(&[
+        "flow",
+        "station",
+        "retire",
+        "alpha/B",
+        "--reason",
+        "withdrawn",
+    ]);
+    fx.commit_and_check("retire B");
+    fx.says(&[
+        "flow", "station", "retire", "alpha/C", "--reason", "dropped",
+    ]);
+    fx.commit_and_check("retire C");
+    // D is removed by hand: the check refuses such a revision on dev (refusal 4), but a reader
+    // must still not offer its intent as work wherever it is read.
+    fx.put(
+        FILE,
+        &file(
+            4,
+            "- **A** — a\n\n## Retired\n\n- **B** — withdrawn\n- **C** — dropped\n",
+        ),
+    );
+    fx.commit("drop D by hand");
+
+    for path in [FILE, ATOM] {
+        let context = flow::context::context(&fx.root, path).unwrap();
+        let offered: Vec<&str> = context
+            .actionable
+            .ranked
+            .iter()
+            .chain(&context.actionable.blocked)
+            .filter_map(|item| item.gap_id.as_deref())
+            .collect();
+        assert!(
+            offered.iter().all(|id| *id == address("A")),
+            "{path}: a gone station is offered as work: {offered:?}"
+        );
+        let reading = context.reconciliation;
+        for (name, reading_line) in [
+            ("B", "retired: withdrawn"),
+            ("C", "retired: dropped"),
+            ("D", "removed in "),
+        ] {
+            let row = assertion(&reading, &address(name));
+            assert!(
+                row.naming
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with(reading_line)),
+                "{path} {name}: {:?}",
+                row.naming
+            );
+            assert!(
+                !row.remaining_action.contains("claim and implement")
+                    && !row
+                        .remaining_action
+                        .contains("complete missing fulfillment"),
+                "{path} {name}: a gone station asks for work: {}",
+                row.remaining_action
+            );
+        }
+        // The standing claim on B is still named; nothing closes it.
+        assert!(assertion(&reading, &address("B"))
+            .issues
+            .iter()
+            .any(|i| i == "claim on a retired station"));
+    }
+}
+
 /// Row "Folded Q into an existing X": `retire --into` writes a reason naming X, and X is
 /// unchanged.
 #[test]

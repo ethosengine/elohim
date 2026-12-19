@@ -1209,6 +1209,9 @@ decisionPoints:
     justification: Unestablished acceptance, changed evidence and contested decisions remain visible instead
       of defaulting to accepted. A retained feedback occurrence is CID-verified; corrupt stores refuse.
       Not-retained records keep absent-or-reclaimed history unknown because bounded receipts are not tombstones.
+      A station no longer live in its stations file (retired, or removed with no live successor) keeps its
+      row, its records and any standing claim (named `claim on a retired station`), asks for no work and
+      is left out of the ACTIONABLE queue; nothing closes its claim or erases its records.
   - id: C5
     status: partial
     justification: Pinned local evidence is re-derived on read. Experiential fitness remains the appointed
@@ -1276,6 +1279,9 @@ decisionPoints:
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/flow_feedback_source.rs
     testName: reclaimed_feedback_is_not_retained_with_honestly_unknown_history
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_station_lineage.rs
+    testName: a_retired_or_dropped_station_is_offered_as_no_work
     kind: integration
 - name: concerns::concerns
   kind: pure-decision-predicate

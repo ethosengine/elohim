@@ -66,6 +66,11 @@ pub struct Assertion {
     /// the station's state, its acceptance or the action it asks for (§7.5).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mappings: Vec<super::mapping::MappingReading>,
+    /// For a station of a habit's stations file that is no longer live (retired, or removed with
+    /// no live successor; design 2026-12-10 §7): its row keeps its records and any standing claim
+    /// as history, and it is offered as no work (station `ledgers-fold-once/Flow-root-retire`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
 }
 
 /// Where a station assertion is declared now.
@@ -456,6 +461,15 @@ pub fn reconcile_declared(
                 commitments,
             );
             row.naming = Some(gone.reading.clone());
+            // A station that left the process asks for no work: its minted intent is not a claim
+            // waiting to be made, and a claim still standing on it is named below, never resumed.
+            row.gone = true;
+            row.remaining_action = if gone.retired {
+                "none: the station is retired; its records read as history"
+            } else {
+                "none: the station is no longer in its stations file; its records read as history"
+            }
+            .into();
             if standing && gone.retired {
                 row.issues.push("claim on a retired station".into());
             }
@@ -1205,6 +1219,7 @@ fn assertion(
         acceptance: acceptance.into(),
         remaining_action: remaining_action.into(),
         mappings: Vec::new(),
+        gone: false,
     }
 }
 
