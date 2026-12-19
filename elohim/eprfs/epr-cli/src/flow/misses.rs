@@ -187,7 +187,7 @@ fn landed_commits(root: &Path, present: &[&str]) -> Option<BTreeSet<String>> {
 }
 
 /// A full object ID as every miss writer records it (`intend::validate_oid`): 40 or 64 lowercase hex.
-fn is_full_object_id(name: &str) -> bool {
+pub(crate) fn is_full_object_id(name: &str) -> bool {
     matches!(name.len(), 40 | 64) && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 

@@ -1417,6 +1417,48 @@ fn serve_crossings(
 }
 
 /// One admitted device as `status` reports it.
+/// A sibling's latest signed nack is a snapshot, not a cumulative counter.
+/// Quarantine and omitted CIDs cannot be attributed to an allow-list decision.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SentDrops {
+    kinds: Vec<WithheldCrossing>,
+    unmatched: usize,
+    truncated: bool,
+}
+
+fn sent_drops(nack: &eprfs_peer::NackLeaf, events: &[(cid::Cid, FlowEvent)]) -> SentDrops {
+    let mut pending: BTreeSet<_> = nack.refused.iter().map(String::as_str).collect();
+    let mut counts = BTreeMap::new();
+    for (cid, event) in events {
+        if pending.is_empty() {
+            break;
+        }
+        if via_device(event).is_some() {
+            continue;
+        }
+        if let (Some(measure), Some(kind)) =
+            (one_slot(event, MEASURE_SLOT), one_slot(event, KIND_SLOT))
+        {
+            if pending.remove(cid.to_string().as_str()) {
+                *counts.entry((measure, kind)).or_insert(0) += 1;
+            }
+        }
+    }
+    SentDrops {
+        kinds: counts
+            .into_iter()
+            .map(|((measure, kind), events)| WithheldCrossing {
+                measure: measure.into(),
+                kind: kind.into(),
+                events,
+            })
+            .collect(),
+        unmatched: pending.len(),
+        truncated: nack.overflowed(),
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DeviceStatus {
@@ -1438,6 +1480,8 @@ struct DeviceStatus {
     events_folded: u64,
     /// The highest seq of this device's own heads that device has acknowledged folding.
     acked: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sent_drops: Option<SentDrops>,
     /// Whether this head's sender events have a usable complete-fold boundary.
     #[serde(skip)]
     coverage: Option<FoldCoverageState>,
@@ -1789,6 +1833,8 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
         .filter(|place| place.log.is_file())
         .and_then(|place| crate::flow::ledger_view::open_raw_for_crossing(&place.root).ok())
         .and_then(|store| lease_events(&store).ok());
+    // Resolve only when a peer reports a refusal, once across all peers, including transport envelopes.
+    let sent_events = std::cell::OnceCell::new();
     let mut devices = Vec::new();
     let mut node_id = None;
     for node in admission.nodes() {
@@ -1822,6 +1868,22 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
             resubscriptions: recovered.map_or(0, |state| state.resubscriptions),
             connection_resets: recovered.map_or(0, |state| state.connection_resets),
             events_folded: head.map_or(0, |h| h.events_folded),
+            sent_drops: head
+                .filter(|h| !h.nack.refused.is_empty() || h.nack.overflowed())
+                .map(|h| {
+                    let events = sent_events.get_or_init(|| {
+                        table
+                            .store
+                            .as_ref()
+                            .filter(|place| place.log.is_file())
+                            .and_then(|place| {
+                                crate::flow::ledger_view::open_raw_for_crossing(&place.root).ok()
+                            })
+                            .and_then(|store| store.events().ok())
+                            .unwrap_or_default()
+                    });
+                    sent_drops(&h.nack, events)
+                }),
             acked: head.and_then(|h| h.folded.get(&did).copied()),
             coverage: head.map(|head| {
                 coverage_store
@@ -2031,6 +2093,20 @@ fn render(outcome: &StatusOutcome) {
             device.resubscriptions,
             device.connection_resets
         );
+        if let Some(drops) = &device.sent_drops {
+            for row in &drops.kinds {
+                println!(
+                    "{} dropped {} events of kind {}/{} from this device",
+                    device.device, row.events, row.measure, row.kind
+                );
+            }
+            if drops.unmatched > 0 || drops.truncated {
+                println!(
+                    "{} refusal list: {} unmatched, truncated={}",
+                    device.device, drops.unmatched, drops.truncated
+                );
+            }
+        }
         if let Some(line) = fold_coverage_line(device) {
             println!("{line}");
         }
@@ -2536,7 +2612,9 @@ fn verdict_from_event(
         device: device.to_string(),
         project: project.to_string(),
         closure: closure.to_string(),
-        commit: once("commit")?.to_string(),
+        commit: once("commit")
+            .filter(|id| crate::flow::misses::is_full_object_id(id))?
+            .to_string(),
         success,
         seconds,
         attestation_id: once("attestationId").map(str::to_string),
@@ -4089,6 +4167,7 @@ mod status_contract {
                 connection_resets: 0,
                 events_folded: 0,
                 acked: None,
+                sent_drops: None,
                 coverage: None,
             }],
             dropped: Default::default(),

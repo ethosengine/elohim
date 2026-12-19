@@ -36,6 +36,7 @@ import { enrichmentsIn, gradeLine, gradeMode, gradeOf, gradeStep, rawModes } fro
 import {
   fenceScopeLine, fenceScopeMode, fenceScopeShadow, fenceScopeStep,
 } from './gate-fence-scope.mjs';
+import { jenkinsLine, jenkinsShadowMode } from './gate-jenkins-shadow.mjs';
 import { readBuildNote } from './scripts/brit-attest.mjs';
 import { CLAIMED_EXIT_CODE, runAttested } from './gate-attest.mjs';
 import { affectedPackages, loadMetadata, metadataToolchain } from './cargo-affected.mjs';
@@ -343,6 +344,8 @@ function admitGreen(project, evidence, decision, { root, env, spawn, own, enforc
   return refused;
 }
 
+const FULL_COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 /**
  * Reuse needs the dependency oracle for changes outside the attested closure too. `inputs` is the
  * input class the key being reused was computed under (gate-inputs.mjs), so selection and key agree;
@@ -353,7 +356,9 @@ export function reuseSelector(project, gateCommit, { root = ROOT, env = process.
     let diff;
     try {
       if (!commit) return { ok: false, message: 'attested commit unreadable' };
-      diff = spawn('git', ['diff', '--name-only', commit, gateCommit], { cwd: root, encoding: 'utf8' });
+      // Never resolve a sibling's ref name in this checkout.
+      if (typeof commit !== 'string' || !FULL_COMMIT_ID.test(commit)) return { ok: false, message: 'attested commit is not a full commit ID' };
+      diff = spawn('git', ['diff', '--name-only', '--end-of-options', commit, gateCommit], { cwd: root, encoding: 'utf8' });
       if (diff.status !== 0) return { ok: false, message: 'attested commit unreadable' };
     } catch {
       return { ok: false, message: 'attested commit unreadable' };
@@ -1111,14 +1116,14 @@ function readShadowLedgerSpent(path, budgetMs, readFile = readFileSync) {
 
 /**
  * One budget for the observational shadows beside or after a gate (fence-scope, read-shadow and
- * GATE_GRADE), shared by this process and by a hook push when its ledger is set. With all three
+ * GATE_GRADE and Jenkins), shared by this process and by a hook push when its ledger is set. With all four
  * knobs off there is no budget and no ledger I/O.
  */
 export function readShadowPushBudget(env, clock, {
   readFile = readFileSync, appendFile = appendFileSync, removeFile = rmSync,
 } = {}) {
   if (env.GATE_READ_SHADOW === 'off' && gradeMode(env) === 'off'
-      && fenceScopeMode(env) === 'off') return null;
+      && fenceScopeMode(env) === 'off' && jenkinsShadowMode(env) === 'off') return null;
   const budgetMs = shadowBudgetMs(env.GATE_READ_SHADOW_BUDGET_MS);
   const hasLedger = Object.hasOwn(env, 'GATE_READ_SHADOW_LEDGER');
   const ledger = hasLedger ? String(env.GATE_READ_SHADOW_LEDGER) : null;
@@ -1674,7 +1679,7 @@ export function runProject(project, printOnly, namesOnly, {
   write = text => process.stdout.write(text), warn = text => process.stderr.write(text),
   readsOf, recipe = null, tap = spawn === spawnSync, clock = () => process.hrtime.bigint(),
   wallClock = () => new Date(), inputsPolicy = null, readingCollector = invocationGateReadings,
-  readShadowOf = readShadowComparison, readShadowBudget = null, gradeDeps = {}, carryStage = null,
+  readShadowOf = readShadowComparison, readShadowBudget = null, gradeDeps = {}, verifyJenkinsExecution, carryStage = null,
   preparedStyle = null,
 } = {}) {
   const recording = gateRecordingEnabled(env);
@@ -2412,6 +2417,13 @@ export function runProject(project, printOnly, namesOnly, {
   if (env.GATE_EVIDENCE === 'reuse' && !decision.reuse) {
     write(`[gate] ${project.name} evidence: not reused: ${decision.why}${admitTook(decision)}\n`);
   }
+  // The decision is final. Exclude the observation from recorded gate time.
+  if (jenkinsShadowMode(env) === 'shadow' && evidence.key) {
+    const observedAt = clock();
+    sharedReadShadowBudget ||= readShadowPushBudget(env, clock);
+    write(jenkinsLine({ root, project, commit: gateCommit, evidence, spawn, verifyExecution: verifyJenkinsExecution }, sharedReadShadowBudget));
+    started += clock() - observedAt;
+  }
   // GATE_FENCE_SCOPE=shadow (default; `off` adds no read, spawn or write; there is no `on`):
   // beside the already-made reuse decision, classify the destination tip's J/K/S fence and say
   // what it would have done. It receives only the observer copy decideReuse already exposes. The
@@ -3037,6 +3049,7 @@ function usage() {
   console.error('  env: GATE_READ_SELECT=off|shadow|add (default off): report recipe-verified declared reads on stderr; under add a push runs as off would with the verified projects in its selection (union), so a docs-only push can become gated and an added gate that cannot run refuses it; --target never runs it; what it cannot see: genesis/orchestrator/.epr-meta/manifest.md');
   console.error('  env: GATE_RECIPE_SELECT=shadow|add|on|off (default shadow): recipe-scopes a root justfile change; add enforces additions only, on also drops recipe-unchanged gates and awaits the steward ruling');
   console.error('  env: GATE_READ_SHADOW=off (default on) · GATE_READ_SHADOW_BUDGET_MS (default 15000 once per push with GATE_READ_SHADOW_LEDGER, otherwise per invocation): after recorded timing, compares closure movement under two read-audit fixes; it decides nothing, and enablement requires proof for #[path]-included tests/** support, format! joins with variable suffixes, absent paths, and eprfs running and blocking on the same push');
+  console.error('  env: GATE_JENKINS_SHADOW=off|shadow (default shadow): compare harvested Jenkins evidence without admitting it for reuse');
   console.error('  env: GATE_GRADE=off|shadow (default shadow; there is no on): after a gate is recorded, one line says what evidence this device holds for its closure (its own execution apart, signature-checked independent executions, sibling claims with the signature unchecked, a carrier\'s result apart, what was not counted, any disagreement) and what the PROPOSED graded table would say for the class of the change (yes, no, or unexamined: <what>); it shares the read-shadow budget and decides nothing');
   console.error('  env: GATE_READING=off (default on): suppress collection and the one bounded `epr flow reading append` call; the shadow reading never changes selection, reuse, keys or exit status');
   console.error('  env: GATE_RUN_KIND=carried: retain the live log, build note and verdict crossing; omit cycle findings, readings and enrichment');

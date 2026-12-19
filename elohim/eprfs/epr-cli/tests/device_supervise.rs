@@ -261,6 +261,9 @@ impl Runner for IdentityRunner {
 }
 
 fn fixture() -> Option<Fixture> {
+    // gate-eprfs.sh builds ARK_BIN from the enclosing workspace for this fixture.
+    // gate-reads(eprfs): elohim/ark/cli
+    // gate-reads(eprfs): elohim/Cargo.lock
     let Some(ark) = std::env::var_os("ARK_BIN").filter(|v| !v.is_empty()) else {
         eprintln!("device_supervise: ARK_BIN is unset; the ark story is not exercised");
         return None;

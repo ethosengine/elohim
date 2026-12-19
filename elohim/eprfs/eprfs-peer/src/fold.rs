@@ -1205,9 +1205,14 @@ fn with_via(event: &FlowEvent, device: &str) -> FlowEvent {
 }
 
 fn without_via(mut event: FlowEvent) -> FlowEvent {
-    event
+    // The fold appends provenance last. A subject beginning with via: is part of the CID.
+    if event
         .classified_as
-        .retain(|slot| !slot.starts_with(VIA_SLOT));
+        .last()
+        .is_some_and(|slot| slot.starts_with(VIA_SLOT))
+    {
+        event.classified_as.pop();
+    }
     event
 }
 

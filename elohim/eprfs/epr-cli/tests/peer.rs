@@ -477,6 +477,37 @@ async fn flow_fold_folds_a_devices_channel_root_once_and_status_reads_it() {
         "{incomplete}"
     );
 
+    // A signed refusal joins only to our own events, even when a subject looks like provenance.
+    let mut local = claim("sent");
+    local.classified_as[1] = "via:subject".into();
+    append(a.checkout.path(), [local]);
+    let events = SidecarFlowStore::open(a.checkout.path())
+        .unwrap()
+        .events()
+        .unwrap();
+    let head = table.devices.get_mut(&b_did).unwrap();
+    head.nack.refused = events.iter().map(|(cid, _)| cid.to_string()).collect();
+    head.nack.refused_total = 3;
+    table.save(&a.peer_dir()).unwrap();
+    let status_json = || {
+        let out = a.epr(&["peer", "status", "--root", a.root(), "--json"]);
+        assert!(out.status.success());
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(
+        status_json()["devices"][0]["sentDrops"],
+        serde_json::json!({
+            "kinds": [{"measure":"dev-berth-events@1","kind":"claim","events":1}],
+            "unmatched":1,"truncated":true
+        })
+    );
+    let sent = a.epr(&["peer", "status", "--root", a.root()]);
+    assert!(String::from_utf8_lossy(&sent.stdout)
+        .contains("dropped 1 events of kind dev-berth-events@1/claim from this device"));
+    table.devices.get_mut(&b_did).unwrap().nack = Default::default();
+    table.save(&a.peer_dir()).unwrap();
+    assert!(status_json()["devices"][0].get("sentDrops").is_none());
+
     // Nothing printed carries the peer key.
     let secret = std::fs::read(a.peer_dir().join(PeerKey::FILE_NAME)).unwrap();
     let hex: String = secret.iter().map(|b| format!("{b:02x}")).collect();
@@ -1591,7 +1622,7 @@ fn peer_leases_never_observes_release_without_replacement_claim_batch() {
 fn peer_verdicts_pairs_only_recognized_producer_classes() {
     let (_keys, a, b) = household();
     let records = ["x86-64-v2", "private", ""].map(|class| {
-        let mut e = gate_verdict_record("eprfs", "key", class, true, Some(&a.key.did_key()));
+        let mut e = gate_verdict_record("eprfs", "key", LANDING_TREE, true, Some(&a.key.did_key()));
         if !class.is_empty() {
             e.classified_as.push(format!("env:hostClass={class}"));
         }
@@ -1629,10 +1660,17 @@ fn peer_verdicts_reads_only_matching_folded_admitted_siblings() {
     let stranger = Device::new(&keys, "stranger-verdict");
     // A's record naming closure-x and then closure-a: inconsistent with itself, so no verdict
     // (a last-value-wins read would have matched closure-a).
-    let mut twice = gate_verdict_record("eprfs", "closure-x", "twice", true, Some(&a_did));
+    let mut twice = gate_verdict_record("eprfs", "closure-x", LANDING_TREE, true, Some(&a_did));
     twice.classified_as.push("env:closure=closure-a".into());
     append(b.checkout.path(), [twice]);
-    let mut observed = gate_verdict_record("eprfs", "closure-a", "commit-a", true, Some(&a_did));
+    let mut observed = gate_verdict_record(
+        "eprfs",
+        "closure-a",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        true,
+        Some(&a_did),
+    );
+    observed.classified_as[1] = "via:subject".into();
     observed
         .classified_as
         .push("env:observedAt=2026-10-23T16:30:45Z".into());
@@ -1640,13 +1678,21 @@ fn peer_verdicts_reads_only_matching_folded_admitted_siblings() {
         b.checkout.path(),
         [
             observed,
-            gate_verdict_record("eprfs", "closure-a", "commit-legacy", true, Some(&a_did)),
-            gate_verdict_record("eprfs", "closure-b", "commit-b", false, Some(&a_did)),
-            gate_verdict_record("eprfs", "closure-a", "own", false, None),
+            gate_verdict_record("eprfs", "closure-a", "HEAD", true, Some(&a_did)),
+            gate_verdict_record("eprfs", "closure-a", "--stat", true, Some(&a_did)),
             gate_verdict_record(
                 "eprfs",
                 "closure-a",
-                "stranger",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                true,
+                Some(&a_did),
+            ),
+            gate_verdict_record("eprfs", "closure-b", "commit-b", false, Some(&a_did)),
+            gate_verdict_record("eprfs", "closure-a", LANDING_TREE, false, None),
+            gate_verdict_record(
+                "eprfs",
+                "closure-a",
+                LANDING_TREE,
                 false,
                 Some(&stranger.key.did_key()),
             ),
@@ -1676,7 +1722,7 @@ fn peer_verdicts_reads_only_matching_folded_admitted_siblings() {
                 "device": a_did.clone(),
                 "project": "eprfs",
                 "closure": "closure-a",
-                "commit": "commit-a",
+                "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "success": true,
                 "seconds": 12.0,
                 "attestationId": "bafyattestation",
@@ -1688,7 +1734,7 @@ fn peer_verdicts_reads_only_matching_folded_admitted_siblings() {
                 "device": a_did,
                 "project": "eprfs",
                 "closure": "closure-a",
-                "commit": "commit-legacy",
+                "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
                 "success": true,
                 "seconds": 12.0,
                 "attestationId": "bafyattestation",

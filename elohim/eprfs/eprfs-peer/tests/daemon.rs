@@ -2947,6 +2947,14 @@ async fn a_policy_edit_that_admits_a_refused_leaf_relists_once_and_a_comment_edi
     let (daemon_a, daemon_b, verdict) = refused_under_narrow_rules(&mut s).await;
     assert_eq!(daemon_a.fold_stats().relists, 0);
     let digest = s.side_a.table().rules.expect("rules").digest;
+    eventually("B sees the refusal of its verdict", || {
+        s.side_b
+            .table()
+            .devices
+            .get(&s.a.did)
+            .is_some_and(|head| head.nack.contains(&verdict.to_string()))
+    })
+    .await;
 
     write_atomically(
         s.policy_a.path(),
@@ -2981,6 +2989,17 @@ async fn a_policy_edit_that_admits_a_refused_leaf_relists_once_and_a_comment_edi
             .get(&b_did)
             .is_none_or(|nack| !nack.refused.contains(&verdict.to_string()))
     })
+    .await;
+    eventually(
+        "B sees the refusal clear without reposting its verdict",
+        || {
+            s.side_b
+                .table()
+                .devices
+                .get(&s.a.did)
+                .is_some_and(|head| !head.nack.contains(&verdict.to_string()))
+        },
+    )
     .await;
     let relists = daemon_a.fold_stats().relists;
     assert_eq!(

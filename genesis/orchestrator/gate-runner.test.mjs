@@ -689,7 +689,7 @@ test('read-shadow shares its budget across runners and a failed ledger append ma
   const env = {
     PATH: '', BRIT_BIN: brit, BRIT_BUILD_REF_BIN: buildRef, GATE_TASK: 'off',
     GATE_EVIDENCE: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off',
-    GATE_READ_SHADOW: 'on', GATE_GRADE: 'off', GATE_READ_SHADOW_BUDGET_MS: '10',
+    GATE_READ_SHADOW: 'on', GATE_GRADE: 'off', GATE_JENKINS_SHADOW: 'off', GATE_READ_SHADOW_BUDGET_MS: '10',
   };
   const budget = readShadowPushBudget(env, () => clockNs);
   const run = (name, readBudget = budget) => {
@@ -790,7 +790,7 @@ test('read-shadow knob off performs no ledger I/O', () => {
   let ledgerReads = 0;
   let ledgerWrites = 0;
   const off = readShadowPushBudget({
-    GATE_READ_SHADOW: 'off', GATE_GRADE: 'off', GATE_FENCE_SCOPE: 'off',
+    GATE_READ_SHADOW: 'off', GATE_GRADE: 'off', GATE_FENCE_SCOPE: 'off', GATE_JENKINS_SHADOW: 'off',
     GATE_READ_SHADOW_LEDGER: 'fixture',
   }, () => 0n, {
     readFile: () => { ledgerReads++; return ''; },
@@ -3225,7 +3225,7 @@ function gradeFixture(t) {
   const run = ({
     grade = 'shadow', fence = 'off', evidence = 'off', budget = null, changed = ['fixture/test.rs'],
     local = [], siblings = [], ci = null, flowLog = '', flowError = null, gateExit = 0, modes = {},
-    env = {}, acceptEvidence = false, detachedSpawn,
+    env = {}, acceptEvidence = false, detachedSpawn, verifyJenkinsExecution,
   } = {}) => {
     const calls = [];
     const rows = [];
@@ -3248,7 +3248,9 @@ function gradeFixture(t) {
       }
       if (command === buildRef && args[3] === 'get') {
         const step = args[args.indexOf('--step') + 1];
-        return ok(step.startsWith('ci:') && ci ? JSON.stringify(ci) : '');
+        const requested = calls.find(call => call.command === buildRef && call.args[3] === 'find')?.args;
+        const row = typeof ci === 'function' ? ci(requested?.[requested.indexOf('--inputs-hash') + 1]) : ci;
+        return ok(step.startsWith('ci:') && row ? JSON.stringify(row) : '');
       }
       if (command === buildRef && args[3] === 'put') {
         return acceptEvidence ? ok('fixture-attestation') : { status: 1, stdout: '', stderr: 'fixture refuses writes' };
@@ -3301,12 +3303,12 @@ function gradeFixture(t) {
       env: {
         PATH: '', BRIT_BIN: brit, BRIT_BUILD_REF_BIN: buildRef, GATE_TASK: 'off',
         GATE_EVIDENCE: evidence, GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off', GATE_READ_SHADOW: 'off',
-        GATE_GRADE: grade, GATE_FENCE_SCOPE: fence, GATE_READING_RUN_ID: 'grade-fixture',
+        GATE_GRADE: grade, GATE_FENCE_SCOPE: fence, GATE_JENKINS_SHADOW: 'off', GATE_READING_RUN_ID: 'grade-fixture',
         ...env,
         ...(budget === null ? {} : { GATE_READ_SHADOW_BUDGET_MS: budget }),
       },
       inputsPolicy: { cls: { britArgs: [] } },
-      spawn, detachedSpawn, tap: false, clock: () => clockNs,
+      spawn, detachedSpawn, tap: false, clock: () => clockNs, verifyJenkinsExecution,
       write: text => { output += text; }, warn: text => { output += text; },
       readingCollector: rows,
       gradeDeps: {
@@ -3489,10 +3491,10 @@ test('grade shadow: knob off adds no read, spawn or write', t => {
   assert.equal(off.calls.length, on.calls.length - on.gradeSpawns.length - on.calls.filter(call =>
     call.command === 'git' && (call.args[0] === 'merge-base' || (call.args[0] === 'diff' && call.args.includes('-z')) || call.args.includes('--git-common-dir'))).length,
   'every call the knob adds is accounted for: off makes none of them');
-  // With all three observational shadows off there is no budget object and no ledger I/O at all.
+  // With all four observational shadows off there is no budget object and no ledger I/O at all.
   let ledgerIo = 0;
   assert.equal(readShadowPushBudget({
-    GATE_READ_SHADOW: 'off', GATE_GRADE: 'off', GATE_FENCE_SCOPE: 'off',
+    GATE_READ_SHADOW: 'off', GATE_GRADE: 'off', GATE_FENCE_SCOPE: 'off', GATE_JENKINS_SHADOW: 'off',
     GATE_READ_SHADOW_LEDGER: 'fixture',
   }, () => 0n, {
     readFile: () => { ledgerIo++; return ''; }, appendFile: () => { ledgerIo++; }, removeFile: () => { ledgerIo++; },
@@ -4180,4 +4182,72 @@ describe('CD-rust-style-once: one scoped style comparison per baseline, tree and
     assert.equal(none.calls.length, 2);
     assert.doesNotMatch(alone.output, /comparison/, 'no run directory: today\'s behaviour and output');
   });
+});
+
+test('Jenkins shadow observes the decided gate without changing reuse, evidence or settlement', t => {
+  const { run } = gradeFixture(t);
+  for (const scene of [
+    { local: [{ success: true }] }, { siblings: [{ success: true }] },
+    { gateExit: 1 }, { ci: { success: true, inputsHash: 'a'.repeat(40) } },
+  ]) {
+    const settings = { grade: 'off', evidence: 'reuse', ...scene };
+    const off = run(settings);
+    const on = run({ ...settings, env: { GATE_JENKINS_SHADOW: 'shadow' } });
+    assert.doesNotMatch(off.output, /Jenkins:/);
+    assert.match(on.output, /Jenkins: .*shadow; not admitted for reuse/);
+    assert.ok(!off.gradeSpawns.includes('brit-build-ref get ci'));
+    assert.deepEqual(on.gradeSpawns, ['brit-build-ref get ci', ...off.gradeSpawns]);
+    const decisions = rows => rows.map(({ at, started_at, ended_at, ...decision }) => decision);
+    assert.equal(JSON.stringify(decisions(on.rows)), JSON.stringify(decisions(off.rows)));
+    for (const key of ['status', 'reused', 'cycleSeconds', 'cycleArgs', 'evidenceArgs']) {
+      assert.deepEqual(on[key], off[key], key);
+    }
+  }
+});
+
+test('a verified Jenkins tree result or a self-asserted service grant never establishes gate equality', t => {
+  const { run } = gradeFixture(t);
+  const node = {
+    epoch: 3, scheme: 0, key: [237, 1], sig: [1, 2], commit: 'a'.repeat(40),
+    stepName: 'ci:fixture-pipeline', success: true, grantVerified: true,
+    hardwareProfile: { performer: 'service:jenkins', inputsHashKind: 'tree' },
+  };
+  for (const [ci, reason] of [
+    [node, /pipeline passed .*tree only/], [{ ...node, success: false }, /pipeline failed .*tree only/],
+    [{ ...node, commit: 'b'.repeat(40) }, /misplaced/],
+    [{ ...node, hardwareProfile: { performer: 'service:jenkins' } }, /different closure/],
+    [null, /no harvested Jenkins note/],
+  ]) {
+    const result = run({ grade: 'off', ci, env: { GATE_JENKINS_SHADOW: 'shadow' } });
+    assert.match(result.output, reason);
+    assert.doesNotMatch(result.output, /holds a green/);
+  }
+});
+
+test('a fake verified gate-only observation prints a comparison and cannot settle the miss', t => {
+  const { run } = gradeFixture(t);
+  const scene = {
+    grade: 'off', evidence: 'reuse',
+    ci: inputsHash => ({
+      inputsHash, epoch: 3, scheme: 0, key: [237, 1], sig: [1, 2], commit: 'a'.repeat(40),
+      stepName: 'ci:fixture-pipeline', success: true, hardwareProfile: { performer: 'service:jenkins' },
+    }),
+  };
+  const off = run(scene);
+  assert.equal(off.reused, false);
+  for (const [change, reason] of [
+    [{}, /holds a green/], [{ grantVerified: false }, /grant unverified/],
+    [{ method: 'different' }, /unknown method/], [{ key: 'other' }, /different closure/],
+    [{ result: 'NOT_BUILT' }, /no verdict/], [{ result: 'FAILURE' }, /holds a red/],
+  ]) {
+    const on = run({
+      ...scene, env: { GATE_JENKINS_SHADOW: 'shadow' },
+      verifyJenkinsExecution: (_, { project, commit, key }) => ({
+        method: 'fixture',
+        observation: { project, commit, key, method: 'fixture', gateOnly: true, grantVerified: true, result: 'SUCCESS', ...change },
+      }),
+    });
+    assert.match(on.output, reason);
+    for (const key of ['status', 'reused', 'cycleSeconds', 'cycleArgs', 'evidenceArgs']) assert.deepEqual(on[key], off[key]);
+  }
 });
