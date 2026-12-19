@@ -256,7 +256,7 @@ impl LeaseEvent {
 }
 
 fn atom_cid_without_via(event: &FlowEvent) -> Option<Cid> {
-    let original = crate::fold::without_via(event.clone())?;
+    let original = crate::allow::without_via(event.clone())?;
     elohim_epr_rea::atom_cid(&original).ok()
 }
 

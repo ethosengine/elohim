@@ -393,6 +393,19 @@ pub struct WithheldCrossing {
     pub events: u64,
 }
 
+/// Restore the author's slots without treating a via: subject as metadata.
+/// A single provenance slot may precede other metadata. Two are ambiguous.
+pub(crate) fn without_via(mut event: FlowEvent) -> Option<FlowEvent> {
+    let index = slots(&event).position(|slot| slot.starts_with(VIA_SLOT));
+    if let Some(index) = index {
+        event.classified_as.remove(FIRST_SLOT + index);
+        if via_device(&event).is_some() {
+            return None;
+        }
+    }
+    Some(event)
+}
+
 /// The device an event was folded from, when it carries a [`VIA_SLOT`].
 pub fn via_device(event: &FlowEvent) -> Option<&str> {
     slots(event).find_map(|slot| slot.strip_prefix(VIA_SLOT))

@@ -1614,6 +1614,15 @@ async fn fold_records_via_device_provenance() {
         eprfs_peer::LeaseEvent::from_event(&folded, 1).unwrap().cid,
         claim_cid
     );
+    let mut reordered = folded.clone();
+    let provenance = reordered.classified_as.pop().unwrap();
+    reordered.classified_as.insert(2, provenance);
+    assert_eq!(
+        eprfs_peer::LeaseEvent::from_event(&reordered, 1)
+            .unwrap()
+            .cid,
+        claim_cid
+    );
     let mut duplicate = folded.clone();
     duplicate.classified_as.push(format!("via:{}", h.a.did));
     assert!(eprfs_peer::LeaseEvent::from_event(&duplicate, 1).is_none());

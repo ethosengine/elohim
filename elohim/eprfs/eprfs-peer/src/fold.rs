@@ -24,7 +24,7 @@ use iroh::{Endpoint, EndpointAddr as NodeAddr};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::allow::{crossing_kind, via_device, CrossingAllowList, VIA_SLOT};
+use crate::allow::{crossing_kind, via_device, without_via, CrossingAllowList, VIA_SLOT};
 use crate::channel::{CHANNEL_EVENTS, CHANNEL_NACKS, MAX_BINDING_BYTES};
 use crate::error::PeerError;
 use crate::gate::SharedAdmission;
@@ -1203,18 +1203,6 @@ fn with_via(event: &FlowEvent, device: &str) -> FlowEvent {
     let mut folded = event.clone();
     folded.classified_as.push(format!("{VIA_SLOT}{device}"));
     folded
-}
-
-/// Admission rejects events already carrying provenance. The fold appends one final slot.
-/// Reject ambiguous stored records and preserve tag and subject, even a subject named via:….
-pub(crate) fn without_via(mut event: FlowEvent) -> Option<FlowEvent> {
-    if via_device(&event).is_some() {
-        let last = event.classified_as.pop()?;
-        if !last.starts_with(VIA_SLOT) || via_device(&event).is_some() {
-            return None;
-        }
-    }
-    Some(event)
 }
 
 fn integrity(reason: String) -> PeerError {
