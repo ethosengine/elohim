@@ -21,6 +21,17 @@ if [[ $# -eq 0 && "${RUST_STYLE_CI_PAID:-0}" != 1 ]]; then
   fi
   exit "$style_paid_rc"
 fi
+# A missing baseline or a tool installation failure can end the paid body
+# before Node is available. Preserve that failure and report no skip.
+stage_unmeasured() {
+  local stage
+  for stage in 'Deduplication Guard' 'Checkout' 'Rust Style Gate' 'Post-flight Health Check' 'P2P Validation (Advisory)'; do
+    printf 'ci-stage-shadow stage="%s" would-run reason=observation-unavailable evidence=-\n' "$stage" || true
+  done
+}
+if [[ $# -eq 0 && "${CI_STAGE_SHADOW:-on}" != off && -n "${BUILD_NUMBER:-}" ]]; then
+  trap stage_unmeasured EXIT
+fi
 source "$style_root/genesis/orchestrator/rust-style-build-env.sh"
 rust_style_build_environment "$style_root" || exit $?
 cd "$style_root"
@@ -115,6 +126,10 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 # The official Rust image uses the minimal profile.
 rustup component add rustfmt clippy
+if [[ "${CI_STAGE_SHADOW:-on}" != off && -n "${BUILD_NUMBER:-}" ]]; then
+  trap - EXIT
+  timeout 30 node "$style_root/genesis/orchestrator/ci-stage-shadow.mjs" "$style_base" || stage_unmeasured
+fi
 bash "$style_root/genesis/orchestrator/gate-steps.sh" \
   fmt -- cargo fmt --manifest-path genesis/orchestrator/rust-style/Cargo.toml --check \
   ::: lint -- node genesis/orchestrator/cargo-lint.mjs --locked --manifest-path genesis/orchestrator/rust-style/Cargo.toml --all-targets -- -D warnings \

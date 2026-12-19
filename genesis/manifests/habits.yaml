@@ -2745,9 +2745,9 @@ habits:
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
       DELTA 2026-12-19 (reuse selector). At 474142656 all 425 focused tests passed. The selector accepts only full lower-case hexadecimal commit IDs, terminates options before the revisions and rejects malformed sibling claims without invoking Git. Both EPRFS input probes moved the key. Independent review caught the delivery hook budget's stale settings digest, reproduced in 13 bootstrap tests before updating the inventory.
-    evidence-fingerprint: sha256:83895597a3b85f43
-    evidence-bytes: 78917
-    evidence-entries: 95
+    evidence-fingerprint: sha256:32f98d69b6d9cf0f
+    evidence-bytes: 79241
+    evidence-entries: 96
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

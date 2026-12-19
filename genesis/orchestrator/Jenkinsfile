@@ -2263,6 +2263,32 @@ def hydrateStageAnnotations(String pipelineName, def buildNumber, String branch)
     return annotations
 }
 
+// Only the immediately preceding successful run can qualify. A failed
+// transfer loses a prediction. Never swallow a Jenkins cancellation.
+def stageComparison(boolean paid) {
+    if (env.CI_STAGE_SHADOW == 'off') return
+    try {
+        dir(".ci-stage-${env.BUILD_NUMBER}") {
+            if (paid) {
+                if (fileExists('comparison.json')) {
+                    archiveArtifacts artifacts: 'comparison.json', fingerprint: false
+                }
+            } else {
+                env.STAGE_PRIOR = ''
+                def prior = currentBuild.previousBuild
+                if (prior?.result == 'SUCCESS') {
+                    copyArtifacts(projectName: env.JOB_NAME, selector: specific(prior.number.toString()),
+                        filter: 'comparison.json', target: 'prior', optional: true, fingerprintArtifacts: false)
+                    env.STAGE_PRIOR = prior.number.toString()
+                }
+            }
+        }
+    } catch (Exception e) {
+        if (e.class.simpleName == 'FlowInterruptedException') throw e
+        echo 'ci-stage-shadow archive unavailable'
+    }
+}
+
 // Archived edge closures describe produced images, separately from the pipeline verdict.
 def hydrateClosureFields(String pipelineName, def buildNumber, String branch) {
     if (pipelineName != 'elohim-edge' || !buildNumber) return [:]
@@ -2800,10 +2826,13 @@ spec:
             steps {
                 container('rust-style') {
                     sh 'git config --global --add safe.directory "*"'
+                    script { stageComparison(false) }
                     withEnv(["GIT_PREVIOUS_SUCCESSFUL_COMMIT=${env.STYLE_PREVIOUS_SUCCESSFUL_COMMIT ?: ''}",
+                             "STAGE_PRIOR=${env.STAGE_PRIOR ?: ''}",
                              "RUST_STYLE_SHADOW_V2=${env.RUST_STYLE_SHADOW_V2 ?: '1'}"]) {
                         sh 'bash genesis/orchestrator/rust-style-ci.sh'
                     }
+                    script { stageComparison(true) }
                 }
             }
         }
