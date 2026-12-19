@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 14
+version: 15
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -55,6 +55,8 @@ version: 14
   Verify: a subagent handed a station and a cause records the cause on that station without being told the verb
 
 - **Position-reason-read** — the placement read shows, for a target, the governing position's own reason and any open correction against it, each with its source address, once notes are gathered by subject
+
+  After: Notes-by-subject
 
   Verify: run on a path bound to a policy row, the row's reason is printed with its source address, and an open correction on that row is listed
 
