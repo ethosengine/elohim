@@ -1426,10 +1426,13 @@ struct SentDrops {
     truncated: bool,
 }
 
-fn sent_drops(nack: &eprfs_peer::NackLeaf, events: &[(cid::Cid, FlowEvent)]) -> SentDrops {
+fn sent_drops(nack: &eprfs_peer::NackLeaf, records: &[(u64, cid::Cid, FlowRecord)]) -> SentDrops {
     let mut pending: BTreeSet<_> = nack.refused.iter().map(String::as_str).collect();
     let mut counts = BTreeMap::new();
-    for (cid, event) in events {
+    for (_, cid, record) in records {
+        let FlowRecord::Event(event) = record else {
+            continue;
+        };
         if pending.is_empty() {
             break;
         }
@@ -1827,14 +1830,25 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
     let recovery = eprfs_peer::PeerRecoveryStatus::load(&device.peer_dir);
     let did = device.key.did_key();
     let now = unix_ms();
-    let coverage_store = table
+    let prefix = table
         .store
         .as_ref()
         .filter(|place| place.log.is_file())
         .and_then(|place| crate::flow::ledger_view::open_raw_for_crossing(&place.root).ok())
-        .and_then(|store| lease_events(&store).ok());
-    // Resolve only when a peer reports a refusal, once across all peers, including transport envelopes.
-    let sent_events = std::cell::OnceCell::new();
+        .and_then(|store| store.records_with_offsets().ok());
+    // Join the signed refusals against the same raw prefix used for fold coverage.
+    // Never reopen the ledger for a refusal, or count a newer event than that prefix.
+    let records = prefix.as_ref().map_or(&[][..], |p| p.records.as_slice());
+    let mut sent: BTreeMap<_, _> = table
+        .devices
+        .iter()
+        .filter(|(member, h)| {
+            admission.admits_device(member) && (!h.nack.refused.is_empty() || h.nack.overflowed())
+        })
+        .map(|(member, h)| (member.as_str(), sent_drops(&h.nack, records)))
+        .collect();
+    let coverage_store =
+        prefix.map(|p| eprfs_peer::LeaseStore::from_records_with_offsets(p.end_offset, p.records));
     let mut devices = Vec::new();
     let mut node_id = None;
     for node in admission.nodes() {
@@ -1868,22 +1882,7 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
             resubscriptions: recovered.map_or(0, |state| state.resubscriptions),
             connection_resets: recovered.map_or(0, |state| state.connection_resets),
             events_folded: head.map_or(0, |h| h.events_folded),
-            sent_drops: head
-                .filter(|h| !h.nack.refused.is_empty() || h.nack.overflowed())
-                .map(|h| {
-                    let events = sent_events.get_or_init(|| {
-                        table
-                            .store
-                            .as_ref()
-                            .filter(|place| place.log.is_file())
-                            .and_then(|place| {
-                                crate::flow::ledger_view::open_raw_for_crossing(&place.root).ok()
-                            })
-                            .and_then(|store| store.events().ok())
-                            .unwrap_or_default()
-                    });
-                    sent_drops(&h.nack, events)
-                }),
+            sent_drops: sent.remove(member),
             acked: head.and_then(|h| h.folded.get(&did).copied()),
             coverage: head.map(|head| {
                 coverage_store
