@@ -80,7 +80,9 @@ impl Fixture {
                     .map_or(OsStr::new(""), Path::as_os_str),
             )
             .env("EPR_PROC_ROOT", self.base.join("proc"))
+            // A landing worker owns its own session. Its PID cannot own this fixture.
             .env("ELOHIM_SESSION_ID", "supervise-fixture")
+            .env_remove("ELOHIM_SESSION_OWNER_PID")
             // These fixtures stand for a workspace container, whose peer starts from its devfile;
             // named here so the cure text does not depend on the host that runs the test.
             .env("DEVWORKSPACE_ID", "supervise-fixture")
@@ -2745,6 +2747,7 @@ fn spawn_epr(fx: &Fixture, args: &[String], extra: &[(&str, &OsStr)]) -> Child {
         .env("EPR_BERTH_BIN", fx.berth.as_ref().unwrap())
         .env("EPR_PROC_ROOT", fx.base.join("proc"))
         .env("ELOHIM_SESSION_ID", "supervise-fixture")
+        .env_remove("ELOHIM_SESSION_OWNER_PID")
         .env("DEVWORKSPACE_ID", "supervise-fixture")
         .env("CLAUDE_CONFIG_DIR", fx.base.join("berth-config"))
         .env("PATH", "/usr/bin:/bin")
@@ -3116,6 +3119,7 @@ fn the_readiness_wait_holds_no_lock() {
         .env("EPR_BERTH_BIN", fx.berth.as_ref().unwrap())
         .env("EPR_PROC_ROOT", fx.base.join("proc"))
         .env("ELOHIM_SESSION_ID", "supervise-fixture")
+        .env_remove("ELOHIM_SESSION_OWNER_PID")
         .env("DEVWORKSPACE_ID", "supervise-fixture")
         .env("CLAUDE_CONFIG_DIR", fx.base.join("berth-config"))
         .env("PATH", "/usr/bin:/bin")
