@@ -476,3 +476,49 @@ fn the_closes_slot_is_additive_and_leaves_existing_addresses_alone() {
     .expect_err("prose closure");
     assert!(format!("{refused}").contains("is not a CID"));
 }
+
+/// The ledger read from a store and the same read over its records are one reading: both go through
+/// the one closure index the context read uses, issues and order included.
+#[test]
+fn corrections_from_records_equals_corrections() {
+    let dir = repo();
+    let root = dir.path();
+    let open = write_note(root, "docs/a.md", "correction", "STALE: open", None);
+    let closed = write_note(root, "docs/b.md", "correction", "STALE: closed", None);
+    write_note(
+        root,
+        "docs/b.md",
+        "observation",
+        "Repaired",
+        Some(&closed.record_cid),
+    );
+    // A near miss: a closure under another label leaves the correction open and names an issue.
+    write_note(
+        root,
+        "docs/b.md",
+        "observation",
+        "wrong surface",
+        Some(&open.record_cid),
+    );
+
+    let records = SidecarFlowStore::open(root)
+        .expect("store")
+        .records()
+        .expect("records");
+    let from_store = corrections(root, None).expect("read");
+    let from_records =
+        elohim_epr_cli::flow::concerns::corrections_from_records(&records, None).expect("read");
+    assert_eq!(
+        serde_json::to_string(&from_store).unwrap(),
+        serde_json::to_string(&from_records).unwrap()
+    );
+    assert_eq!(from_store.counts.unresolved, 1);
+    assert_eq!(from_store.counts.resolved, 1);
+    assert_eq!(
+        from_store.issues,
+        vec![format!(
+            "ledger record 3: closure for {} names a different subject",
+            open.record_cid
+        )]
+    );
+}

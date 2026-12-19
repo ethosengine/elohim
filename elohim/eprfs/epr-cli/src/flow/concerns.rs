@@ -288,17 +288,8 @@ impl Concerns {
 // `--corrections` — unresolved corrections by IDENTITY, never by date
 // ───────────────────────────────────────────────────────────────────────────────────────────────
 
-/// The kinds of note that may discharge a correction.
-///
-/// `run:failed-approach` is deliberately absent: an approach that did not work closes nothing, and
-/// admitting it would let "we tried and stopped" read as "resolved" — the same inference, one layer
-/// down, that the date heuristic made at the filename level.
-const CLOSURE_KINDS: [&str; 4] = [
-    "run:observation",
-    "run:ruling",
-    "run:verdict",
-    "run:correction",
-];
+/// One closure act, named by the note that made it. It lives with the one closure rule.
+pub use super::closures::Closure;
 
 /// One `run:correction` record, addressed by its own CID.
 #[derive(Debug, Serialize)]
@@ -317,17 +308,6 @@ pub struct Correction {
     pub stale: bool,
     /// The exact native command that would close this correction.
     pub closure_template: Vec<String>,
-}
-
-/// One closure act, named by the note that made it.
-#[derive(Debug, Serialize)]
-pub struct Closure {
-    pub correction_cid: String,
-    /// The CID of the note that carried `closes:`.
-    pub closed_by: String,
-    pub kind: String,
-    pub occurred_at: String,
-    pub reason: String,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -358,163 +338,65 @@ pub struct Corrections {
 /// The whole method is one sentence: a `run:correction` is unresolved unless some LATER note whose
 /// SUBJECT LABEL is the same carries `closes:<its exact CID>`. The label, not the resource CID: a
 /// repair changes the bytes the correction pinned, so resource equality would admit only no-op
-/// closures (see the label check below). Nothing here reads a filename, a chronicle
+/// closures (see the label check in [`super::closures::index`]). Nothing here reads a filename, a chronicle
 /// date or a ceremony's timestamp, because none of those can say WHICH correction was absorbed —
 /// which is how the previous reading both hid live corrections and retired resolved ones.
 ///
 /// `--since` is an explicit presentation filter over the display list. It never closes anything,
 /// and the count it suppressed is reported rather than silently dropped.
 pub fn corrections(root: &Path, since: Option<&str>) -> FlowResult<Corrections> {
-    use elohim_epr_rea::{FlowRecord, FlowStore, Magnitude};
+    use elohim_epr_rea::FlowStore;
 
-    if let Some(value) = since {
-        let valid = value.len() == 10
-            && value.as_bytes()[4] == b'-'
-            && value.as_bytes()[7] == b'-'
-            && value
-                .split('-')
-                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
-        if !valid {
-            return Err(FlowError::InvalidArguments(
-                "--since must be an ISO YYYY-MM-DD date".into(),
-            ));
-        }
-    }
-    let mut issues = Vec::new();
+    validate_since(since)?;
     let sidecar = root.join(".eprfs/status/flows.jsonl");
-    let records = if sidecar.exists() {
-        LocalFlowStore::open(root)?.records()?
-    } else {
+    if !sidecar.exists() {
         // Asking a question must not create a store.
-        issues.push("correction ledger is missing".to_string());
-        Vec::new()
-    };
+        let mut read = corrections_from_records(&[], since)?;
+        read.issues
+            .insert(0, "correction ledger is missing".to_string());
+        return Ok(read);
+    }
+    let records = LocalFlowStore::open(root)?.records()?;
+    corrections_from_records(&records, since)
+}
 
-    let is_note = |event: &elohim_epr_rea::FlowEvent| matches!(&event.quantity, Magnitude::Count { unit, .. } if unit == super::note::NOTE_UNIT);
-    let slot = |event: &elohim_epr_rea::FlowEvent, prefix: &str| {
-        event
-            .classified_as
-            .iter()
-            .find_map(|value| value.strip_prefix(prefix).map(str::to_string))
-    };
-
-    let mut found: Vec<Correction> = Vec::new();
-    let mut positions: BTreeMap<String, usize> = BTreeMap::new();
-    for (index, (cid, record)) in records.iter().enumerate() {
-        let FlowRecord::Event(event) = record else {
-            continue;
-        };
-        if !is_note(event)
-            || event.classified_as.first().map(String::as_str) != Some("run:correction")
-        {
-            continue;
-        }
-        // A correction that CARRIES `closes:` is a closure act, not an open concern of its own.
-        // Without this, every closure written as `--kind correction` would arrive as a fresh
-        // unresolved correction needing its own closure — a treadmill where the list can never
-        // reach zero however much work is actually discharged.
-        if event
-            .classified_as
-            .iter()
-            .any(|slot| slot.starts_with(super::note::CLOSES_SLOT_PREFIX))
-        {
-            continue;
-        }
-        let Some(target) = event.classified_as.get(1) else {
-            issues.push(format!(
-                "ledger record {index}: correction names no target slot"
-            ));
-            continue;
-        };
-        let Some(reason) = slot(event, super::note::REASON_SLOT_PREFIX) else {
-            issues.push(format!(
-                "ledger record {index}: correction carries no authored reason"
-            ));
-            continue;
-        };
-        let cid = cid.to_string();
-        if positions.contains_key(&cid) {
-            // Identity is the atom CID, so a repeated one is the SAME record, never a second event.
-            continue;
-        }
-        positions.insert(cid.clone(), index);
-        found.push(Correction {
+/// [`corrections`] over records already read, through the one closure index
+/// ([`super::closures::index`]) the context read also uses.
+pub fn corrections_from_records(
+    records: &[(cid::Cid, elohim_epr_rea::FlowRecord)],
+    since: Option<&str>,
+) -> FlowResult<Corrections> {
+    validate_since(since)?;
+    let super::closures::ClosureIndex {
+        corrections: rows,
+        resolved,
+        issues,
+    } = super::closures::index(records);
+    let found: Vec<Correction> = rows
+        .into_iter()
+        .map(|row| Correction {
             closure_template: vec![
                 "epr".into(),
                 "flow".into(),
                 "note".into(),
                 "--on".into(),
-                target.clone(),
+                row.target.clone(),
                 "--kind".into(),
                 "correction".into(),
                 "--closes".into(),
-                cid.clone(),
+                row.cid.clone(),
                 "--reason".into(),
                 "<the observed repair and the evidence that shows it>".into(),
             ],
-            date: event.occurred_at.chars().take(10).collect(),
-            stale: reason.trim_start().starts_with("STALE"),
-            cid,
-            target: target.clone(),
-            resource: event.resource.to_string(),
-            occurred_at: event.occurred_at.clone(),
-            reason,
-        });
-    }
-
-    let by_cid: BTreeMap<&str, &Correction> =
-        found.iter().map(|row| (row.cid.as_str(), row)).collect();
-    let mut resolved: BTreeMap<String, Vec<Closure>> = BTreeMap::new();
-    for (index, (cid, record)) in records.iter().enumerate() {
-        let FlowRecord::Event(event) = record else {
-            continue;
-        };
-        if !is_note(event) {
-            continue;
-        }
-        let Some(kind) = event.classified_as.first() else {
-            continue;
-        };
-        if !CLOSURE_KINDS.contains(&kind.as_str()) {
-            continue;
-        }
-        let Some(closed) = slot(event, super::note::CLOSES_SLOT_PREFIX) else {
-            continue;
-        };
-        let Some(correction) = by_cid.get(closed.as_str()) else {
-            issues.push(format!(
-                "ledger record {index}: closure names unknown correction {closed}"
-            ));
-            continue;
-        };
-        // Identity is matched on the SUBJECT LABEL, not on the resource CID.
-        //
-        // This is the one place the distinction is load-bearing. A correction pins the bytes it was
-        // written against; a repair CHANGES those bytes, so the closure's resource CID is expected
-        // to differ. Requiring resource equality would make every genuine repair unable to close
-        // the correction it repaired, while leaving only no-op closures admissible. The exact
-        // correction is already named by `closes:<cid>`; the label check is what stops a closure
-        // for one surface being read as a closure on another.
-        if event.classified_as.get(1).map(String::as_str) != Some(correction.target.as_str()) {
-            issues.push(format!(
-                "ledger record {index}: closure for {closed} names a different subject"
-            ));
-            continue;
-        }
-        if positions.get(&closed).is_some_and(|at| index <= *at) {
-            issues.push(format!(
-                "ledger record {index}: closure for {closed} is not later than the correction"
-            ));
-            continue;
-        }
-        resolved.entry(closed).or_default().push(Closure {
-            correction_cid: correction.cid.clone(),
-            closed_by: cid.to_string(),
-            kind: kind.clone(),
-            occurred_at: event.occurred_at.clone(),
-            reason: slot(event, super::note::REASON_SLOT_PREFIX).unwrap_or_default(),
-        });
-    }
+            date: row.occurred_at.chars().take(10).collect(),
+            stale: row.reason.trim_start().starts_with("STALE"),
+            cid: row.cid,
+            target: row.target,
+            resource: row.resource,
+            occurred_at: row.occurred_at,
+            reason: row.reason,
+        })
+        .collect();
 
     let mut counts = CorrectionCounts {
         corrections: found.len(),
@@ -550,6 +432,24 @@ pub fn corrections(root: &Path, since: Option<&str>) -> FlowResult<Corrections> 
             "--since filters the DISPLAY list only; suppressed rows are counted, never resolved.".into(),
         ],
     })
+}
+
+/// `--since` is an ISO `YYYY-MM-DD` date or absent.
+fn validate_since(since: Option<&str>) -> FlowResult<()> {
+    if let Some(value) = since {
+        let valid = value.len() == 10
+            && value.as_bytes()[4] == b'-'
+            && value.as_bytes()[7] == b'-'
+            && value
+                .split('-')
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+        if !valid {
+            return Err(FlowError::InvalidArguments(
+                "--since must be an ISO YYYY-MM-DD date".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl Corrections {

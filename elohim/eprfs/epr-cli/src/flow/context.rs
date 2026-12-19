@@ -23,7 +23,10 @@ use cid::Cid;
 use elohim_epr_rea::{CommitmentState, FlowRecord, FlowStore};
 use serde::Serialize;
 
-use super::read::{commitment_latest_event, notes_across, NoteSource, NoteView};
+use super::read::{
+    commitment_latest_event, notes_across_with, LabelMatch, NoteBytes, NoteFilter, NoteSource,
+    NoteView,
+};
 use super::registers::{self, GateView, HabitEntry};
 use super::walk::{self, EdgeView};
 use super::{body_cid_of_file, confine_under, rel_to_root, short_cid, FlowError, FlowResult};
@@ -310,9 +313,15 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
     // first dogfood run found. Discharged commitments are included too: the window decides what
     // fits, not the state of the promise, because a verdict does not stop being the verdict when
     // the work it judged is done.
+    //
+    // The atom's own source also matches by SUBJECT LABEL, so a note written against earlier
+    // bytes of this path stays on its screen after an edit, marked as written against different
+    // bytes; one closure index drops the corrections a later note closed.
+    let closures = super::closures::index(&records);
     let mut sources = vec![NoteSource {
         resource: cid,
         via: None,
+        label: path.clone().map(LabelMatch::Exact),
     }];
     let station_intents: std::collections::HashMap<Cid, String> = declared_here
         .iter()
@@ -322,6 +331,7 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
         sources.push(NoteSource {
             resource: *intent,
             via: Some(address.clone()),
+            label: None,
         });
     }
     for (record_cid, record) in &records {
@@ -342,11 +352,34 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
                             .cloned()
                             .unwrap_or_else(|| short_cid(record_cid)),
                     ),
+                    label: None,
                 });
             }
         }
     }
-    let notes = notes_across(root, &records, &sources, notes);
+    let mut notes = notes_across_with(
+        root,
+        &records,
+        &sources,
+        notes,
+        &NoteFilter {
+            closed: Some(&closures),
+        },
+    );
+    // A path that resolved although it is absent here was located through its witnessed label.
+    let subject_absent = path.as_deref().is_some_and(|rel| !root.join(rel).exists());
+    let current = cid.to_string();
+    for note in &mut notes {
+        if let Some(written_against) = &note.written_against {
+            note.bytes = Some(if subject_absent {
+                NoteBytes::SubjectAbsent
+            } else if *written_against == current {
+                NoteBytes::Current
+            } else {
+                NoteBytes::Differ
+            });
+        }
+    }
 
     let seals = walked.as_ref().map(|result| Seals {
         edges: result.edges.outgoing.clone(),
@@ -835,7 +868,10 @@ impl ContextResult {
             println!("\n  HABIT EVIDENCE UNKNOWN — {issue}");
         }
 
-        println!("\n  NOTES ({} shown, newest first)", self.notes.len());
+        println!(
+            "\n  NOTES ({} shown, newest first; by address and subject, closed corrections omitted)",
+            self.notes.len()
+        );
         for note in &self.notes {
             let verdict = note
                 .verdict
@@ -847,19 +883,33 @@ impl ContextResult {
                 .as_ref()
                 .map(|v| format!(" via {v}"))
                 .unwrap_or_default();
-            let date_unknown = if note.date_unknown {
-                " (date unknown)"
-            } else {
-                ""
-            };
             println!(
-                "    • {}{}{}{} — {}",
+                "    • {}{}{} {} — {}",
                 note.kind,
                 verdict,
                 via,
-                date_unknown,
+                note.cid,
                 note.reason.as_deref().unwrap_or("")
             );
+            // A gate verdict whose judged commit is unknown has no history date to print.
+            let date = if note.date_unknown {
+                "date unknown".to_string()
+            } else {
+                note.occurred_at.chars().take(10).collect()
+            };
+            let bytes = match note.bytes {
+                None => String::new(),
+                Some(NoteBytes::Current) => " · bytes: current".to_string(),
+                Some(NoteBytes::Differ) => format!(
+                    " · bytes: written against different bytes ({}; this checkout holds {})",
+                    note.written_against.as_deref().unwrap_or("unknown"),
+                    self.identity.cid
+                ),
+                Some(NoteBytes::SubjectAbsent) => {
+                    " · bytes: subject absent in this checkout".to_string()
+                }
+            };
+            println!("      {date}{bytes}");
         }
 
         match &self.seals {

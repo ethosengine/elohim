@@ -13,6 +13,7 @@ pub mod carry;
 mod changelog;
 pub mod cites;
 pub mod claim;
+pub mod closures;
 pub mod cluster_state;
 pub mod concern;
 pub mod concerns;

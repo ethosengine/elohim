@@ -30,9 +30,10 @@ use cid::Cid;
 use elohim_epr_rea::{FlowRecord, Magnitude, ReaVerb};
 use serde::Serialize;
 
+use super::closures::ClosureIndex;
 use super::note::{
-    NOTE_UNIT, REASON_SLOT_PREFIX, STEWARD_SLOT_PREFIX, SWITCHED_TO_SLOT_PREFIX,
-    VERDICT_SLOT_PREFIX,
+    MEASURE_SLOT_PREFIX, NOTE_UNIT, REASON_SLOT_PREFIX, STEWARD_SLOT_PREFIX,
+    SWITCHED_TO_SLOT_PREFIX, VERDICT_SLOT_PREFIX,
 };
 
 /// A comparable key for an `occurred_at` (RFC3339) string: parses when possible, falls back
@@ -197,9 +198,69 @@ pub struct NoteView {
     /// un-rolled note's payload is byte-identical to the one emitted before this field existed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// For a note on the target itself, read through [`notes_across_with`]: whether the bytes it
+    /// was written against are the bytes this checkout holds. Omitted everywhere else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<NoteBytes>,
+    /// For a note on the target itself, read through [`notes_across_with`]: the full resource CID
+    /// the note was written against. Omitted everywhere else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub written_against: Option<String>,
     /// Slots this parser did not recognise, carried through verbatim. The vocabulary is
     /// additive, so a future slot must surface as unknown rather than vanish from the render.
     pub extra: Vec<String>,
+}
+
+/// How a note written against a target's bytes compares with the bytes this checkout holds.
+///
+/// "Differ", never "earlier": a note pins only its `occurred_at` and a resource CID, which say
+/// that the bytes are not these, not when they were.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoteBytes {
+    /// The note's resource is the target's current body CID.
+    Current,
+    /// The note was written against other bytes under the same subject label.
+    Differ,
+    /// The target path is absent in this checkout; it was located through its witnessed label.
+    SubjectAbsent,
+}
+
+/// How a source matches a note by its subject label (`classified_as[1]`), beside its address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LabelMatch {
+    /// The label is exactly this repo-relative path.
+    Exact(String),
+    /// The label is this directory or a path under it; `.` and `""` cover every label.
+    Under(String),
+}
+
+impl LabelMatch {
+    pub fn matches(&self, label: &str) -> bool {
+        match self {
+            LabelMatch::Exact(path) => label == path,
+            LabelMatch::Under(dir) => dir_covers(dir, label),
+        }
+    }
+}
+
+/// Whether the repo-relative directory `dir` covers `path`: the path itself or a path under it,
+/// never a sibling that merely shares a prefix, never an absolute or escaping path. `.` and `""`
+/// both name the root, which covers every relative path.
+pub(crate) fn dir_covers(dir: &str, path: &str) -> bool {
+    let dir = dir.trim_end_matches('/');
+    let dir = if dir == "." { "" } else { dir };
+    if path.starts_with('/') || path.split('/').any(|part| part == "..") {
+        return false;
+    }
+    dir.is_empty() || path == dir || path.starts_with(&format!("{dir}/"))
+}
+
+/// What a read drops before its window is cut.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoteFilter<'a> {
+    /// Corrections this index marks closed are dropped, however they matched.
+    pub closed: Option<&'a ClosureIndex>,
 }
 
 /// One place to look for notes, plus the marker to stamp on whatever is found there.
@@ -213,6 +274,9 @@ pub struct NoteSource {
     pub resource: Cid,
     /// The marker a rolled-up note carries. `None` for the atom itself.
     pub via: Option<String>,
+    /// A subject label that also selects a note here, whatever bytes it was written against.
+    /// Only the atom's own source carries one.
+    pub label: Option<LabelMatch>,
 }
 
 /// Commit author dates already resolved during one context or ledger read.
@@ -237,8 +301,10 @@ pub fn notes_on(records: &[(Cid, FlowRecord)], resource_cid: &Cid, limit: usize)
         &[NoteSource {
             resource: *resource_cid,
             via: None,
+            label: None,
         }],
         limit,
+        None,
     )
 }
 
@@ -250,7 +316,25 @@ pub fn notes_across(
     sources: &[NoteSource],
     limit: usize,
 ) -> Vec<NoteView> {
-    collect_notes(Some(root), records, sources, limit)
+    collect_notes(Some(root), records, sources, limit, None)
+}
+
+/// The notes standing on any of several addresses OR carrying a source's subject label, newest
+/// first, truncated to `limit` after the filter.
+///
+/// A label-only match that carries a `measure:` slot is dropped: measure observations are folded
+/// arithmetically and would crowd the subject window. A correction the filter's index marks closed
+/// is dropped however it matched; a closure note (one carrying `closes:`) stays. A note matched
+/// both ways appears once with the address match's `via`. A note with no `via` carries the full
+/// resource CID it was written against.
+pub fn notes_across_with(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    sources: &[NoteSource],
+    limit: usize,
+    filter: &NoteFilter<'_>,
+) -> Vec<NoteView> {
+    collect_notes(Some(root), records, sources, limit, Some(filter))
 }
 
 fn collect_notes(
@@ -258,6 +342,7 @@ fn collect_notes(
     records: &[(Cid, FlowRecord)],
     sources: &[NoteSource],
     limit: usize,
+    filter: Option<&NoteFilter<'_>>,
 ) -> Vec<NoteView> {
     let mut matched: Vec<(HistoryOrderKey, usize, NoteView)> = Vec::new();
     let mut commit_dates = CommitDateCache::default();
@@ -268,14 +353,46 @@ fn collect_notes(
         if !is_note(event) {
             continue;
         }
-        let Some(source) = sources
+        let source = match sources
             .iter()
             .find(|source| source.resource == event.resource)
-        else {
-            continue;
+        {
+            Some(source) => source,
+            None => {
+                let label = event.classified_as.get(1).map(String::as_str);
+                let Some(source) = sources.iter().find(|source| {
+                    source
+                        .label
+                        .as_ref()
+                        .zip(label)
+                        .is_some_and(|(want, label)| want.matches(label))
+                }) else {
+                    continue;
+                };
+                if event
+                    .classified_as
+                    .iter()
+                    .any(|slot| slot.starts_with(MEASURE_SLOT_PREFIX))
+                {
+                    continue;
+                }
+                source
+            }
         };
+        if filter
+            .and_then(|filter| filter.closed)
+            .is_some_and(|closed| {
+                event.classified_as.first().map(String::as_str) == Some("run:correction")
+                    && closed.is_closed(cid)
+            })
+        {
+            continue;
+        }
         let mut view = note_view(cid, event);
         view.via.clone_from(&source.via);
+        if filter.is_some() && view.via.is_none() {
+            view.written_against = Some(event.resource.to_string());
+        }
         let order = root
             .map(|root| note_history_order(root, &view, &mut commit_dates))
             .unwrap_or_else(|| HistoryOrderKey::dated(&event.occurred_at));
@@ -326,6 +443,8 @@ pub fn note_view(cid: &Cid, event: &elohim_epr_rea::FlowEvent) -> NoteView {
         occurred_at: event.occurred_at.clone(),
         date_unknown: false,
         via: None,
+        bytes: None,
+        written_against: None,
         extra: Vec::new(),
     };
     for slot in event.classified_as.iter().skip(2) {
@@ -569,6 +688,207 @@ mod tests {
         let capped = notes_on(&records, &atom, 2);
         assert_eq!(capped.len(), 2, "the limit truncates the newest window");
         assert_eq!(capped[0].kind, "run:verdict");
+    }
+
+    fn note_at(resource: Cid, slots: &[&str], occurred_at: &str) -> FlowRecord {
+        event(
+            ReaVerb::Cite,
+            resource,
+            NOTE_UNIT,
+            Vec::new(),
+            slots,
+            occurred_at,
+        )
+    }
+
+    fn own(resource: Cid, label: &str) -> NoteSource {
+        NoteSource {
+            resource,
+            via: None,
+            label: Some(LabelMatch::Exact(label.to_string())),
+        }
+    }
+
+    fn read(
+        records: &[(Cid, FlowRecord)],
+        sources: &[NoteSource],
+        closed: Option<&ClosureIndex>,
+    ) -> Vec<NoteView> {
+        notes_across_with(
+            Path::new("/nonexistent-root"),
+            records,
+            sources,
+            10,
+            &NoteFilter { closed },
+        )
+    }
+
+    #[test]
+    fn a_label_arm_finds_a_note_pinned_to_other_bytes() {
+        let now = cid_of("bytes-now");
+        let before = cid_of("bytes-before");
+        let records = vec![(
+            cid_of("n0"),
+            note_at(
+                before,
+                &["run:correction", "docs/a.md", "reason:STALE: drifted"],
+                "2026-09-01T00:00:00Z",
+            ),
+        )];
+        let address_only = NoteSource {
+            resource: now,
+            via: None,
+            label: None,
+        };
+        assert!(
+            notes_across(
+                Path::new("/nonexistent-root"),
+                &records,
+                &[address_only],
+                10
+            )
+            .is_empty(),
+            "a source with no label sees only its address, not earlier bytes"
+        );
+        let found = read(&records, &[own(now, "docs/a.md")], None);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].via, None);
+        assert_eq!(
+            found[0].written_against.as_deref(),
+            Some(before.to_string().as_str()),
+            "the note names the bytes it was written against"
+        );
+        assert!(read(&records, &[own(now, "docs/b.md")], None).is_empty());
+    }
+
+    #[test]
+    fn a_measure_observation_is_admitted_by_address_only() {
+        let now = cid_of("bytes-now");
+        let slots = [
+            "run:observation",
+            "docs/a.md",
+            "reason:measured",
+            "measure:size@1",
+            "value:3",
+        ];
+        let by_label = vec![(
+            cid_of("m0"),
+            note_at(cid_of("bytes-before"), &slots, "2026-09-01T00:00:00Z"),
+        )];
+        assert!(
+            read(&by_label, &[own(now, "docs/a.md")], None).is_empty(),
+            "a fold on other bytes does not crowd the subject window"
+        );
+        let by_address = vec![(cid_of("m1"), note_at(now, &slots, "2026-09-01T00:00:00Z"))];
+        assert_eq!(read(&by_address, &[own(now, "docs/a.md")], None).len(), 1);
+    }
+
+    #[test]
+    fn a_closed_correction_is_dropped_before_the_window() {
+        let now = cid_of("bytes-now");
+        let correction = cid_of("correction");
+        let closes = format!("closes:{correction}");
+        let mut records = vec![(
+            correction,
+            note_at(
+                now,
+                &["run:correction", "docs/a.md", "reason:STALE: wrong"],
+                "2026-09-01T00:00:00Z",
+            ),
+        )];
+        for day in 2..=4 {
+            records.push((
+                cid_of(&format!("older-{day}")),
+                note_at(
+                    now,
+                    &["run:observation", "docs/a.md", "reason:aside"],
+                    &format!("2026-08-0{day}T00:00:00Z"),
+                ),
+            ));
+        }
+        records.push((
+            cid_of("closure"),
+            note_at(
+                cid_of("bytes-after"),
+                &["run:observation", "docs/a.md", "reason:repaired", &closes],
+                "2026-09-02T00:00:00Z",
+            ),
+        ));
+        let index = super::super::closures::index(&records);
+        assert!(index.is_closed(&correction));
+        let shown = notes_across_with(
+            Path::new("/nonexistent-root"),
+            &records,
+            &[own(now, "docs/a.md")],
+            2,
+            &NoteFilter {
+                closed: Some(&index),
+            },
+        );
+        let reasons: Vec<&str> = shown.iter().filter_map(|n| n.reason.as_deref()).collect();
+        assert_eq!(
+            reasons,
+            vec!["repaired", "aside"],
+            "the closed correction leaves before the window is cut; its closure stays"
+        );
+        assert_eq!(
+            read(&records, &[own(now, "docs/a.md")], None).len(),
+            5,
+            "without an index nothing is dropped"
+        );
+    }
+
+    #[test]
+    fn under_matches_a_file_in_the_directory_but_not_a_sibling_prefix() {
+        let under = LabelMatch::Under("genesis/agentic".into());
+        assert!(under.matches("genesis/agentic"));
+        assert!(under.matches("genesis/agentic/bin/pool-preflight.sh"));
+        assert!(!under.matches("genesis/agentic-old/file.md"));
+        assert!(!under.matches("genesis"));
+        assert!(!under.matches("/genesis/agentic/x"));
+        assert!(!under.matches("genesis/agentic/../x"));
+        assert!(LabelMatch::Under("genesis/agentic/".into()).matches("genesis/agentic/x"));
+        for root in [".", "", "./"] {
+            assert!(
+                LabelMatch::Under(root.into()).matches("any/path.md"),
+                "{root:?}"
+            );
+        }
+        assert!(LabelMatch::Exact("a.md".into()).matches("a.md"));
+        assert!(!LabelMatch::Exact("a.md".into()).matches("a.md/b"));
+    }
+
+    #[test]
+    fn one_note_matched_by_both_arms_appears_once() {
+        let now = cid_of("bytes-now");
+        let commitment = cid_of("commitment");
+        let records = vec![(
+            cid_of("n0"),
+            note_at(
+                commitment,
+                &["run:verdict", "docs/a.md", "reason:ok", "verdict:approved"],
+                "2026-09-01T00:00:00Z",
+            ),
+        )];
+        let sources = [
+            own(now, "docs/a.md"),
+            NoteSource {
+                resource: commitment,
+                via: Some("a#1".into()),
+                label: None,
+            },
+        ];
+        let found = read(&records, &sources, None);
+        assert_eq!(found.len(), 1, "one note, once");
+        assert_eq!(
+            found[0].via.as_deref(),
+            Some("a#1"),
+            "the address match's via wins"
+        );
+        assert_eq!(
+            found[0].written_against, None,
+            "a rolled-up note is not on the target"
+        );
     }
 
     #[test]

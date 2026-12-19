@@ -640,11 +640,9 @@ impl Scoper {
         }
     }
 
+    /// The one directory rule, shared with the notes reader's `LabelMatch::Under`.
     fn covers(&self, path: &str) -> bool {
-        if path.starts_with('/') || path.split('/').any(|part| part == "..") {
-            return false;
-        }
-        self.dir.is_empty() || path == self.dir || path.starts_with(&format!("{}/", self.dir))
+        super::read::dir_covers(&self.dir, path)
     }
 }
 

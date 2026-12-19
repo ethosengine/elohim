@@ -3847,3 +3847,43 @@ fn a_folded_envelope_on_an_accepted_commitment_leaves_acceptance_placement_and_b
     assert_eq!(before.1, after.1, "the placement count moved");
     assert_eq!(before.2, after.2, "the backlog moved");
 }
+
+/// A note addressed to a station binds to the station's record, not to the declaring file's bytes,
+/// so it reads back on the declaration's screen after the station's words are changed.
+#[test]
+fn a_note_on_a_station_reads_back_after_the_stations_file_is_reworded() {
+    let fx = Fixture::new();
+    let written = fx.ok(&[
+        "flow",
+        "note",
+        "--on",
+        A,
+        "--kind",
+        "observation",
+        "--reason",
+        "the projected root keys on closure metadata because material.rs reads field names",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    let note = written["record_cid"].as_str().unwrap().to_string();
+    let shown = |fx: &Fixture| {
+        fx.context(PLAN)
+            .notes
+            .iter()
+            .find(|n| n.cid == note)
+            .map(|n| n.via.clone())
+    };
+    assert_eq!(
+        shown(&fx),
+        Some(Some(A.to_string())),
+        "read back before the edit"
+    );
+
+    fx.edit(PLAN, &parent_text(REWORDED_VERIFY, ""));
+    assert_eq!(
+        shown(&fx),
+        Some(Some(A.to_string())),
+        "read back, still via its station, after the station was reworded"
+    );
+}
