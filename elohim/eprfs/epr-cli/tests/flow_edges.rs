@@ -10,7 +10,9 @@ mod concurrent_flows;
 use std::path::Path;
 
 use elohim_epr_cli::flow::note::NoteActor;
-use elohim_epr_cli::flow::{claim, context, fulfill, ledger, note, project, seal, stocks, walk};
+use elohim_epr_cli::flow::{
+    claim, concerns, context, fulfill, ledger, note, project, read, seal, stocks, walk,
+};
 use elohim_epr_rea::{
     AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb, SidecarFlowStore,
 };
@@ -1260,6 +1262,216 @@ fn the_notes_window_shows_exactly_n_taken_from_the_newest_end() {
         .expect("context runs")
         .notes
         .is_empty());
+}
+
+// ── notes by address AND by subject (placement design §2.1) ──────────────────────────────────
+
+fn prose(root: &Path, kind: &str, reason: &str) -> note::NoteOutcome {
+    note::note(
+        root,
+        "plans/epic.md",
+        kind,
+        reason,
+        None,
+        None,
+        &NoteActor::default(),
+    )
+    .expect("note runs")
+}
+
+fn closing(root: &Path, correction: &str, reason: &str) -> note::NoteOutcome {
+    note::note_with_options_closing(
+        root,
+        "plans/epic.md",
+        "observation",
+        reason,
+        None,
+        Some(correction),
+        None,
+        &NoteActor::default(),
+        &Default::default(),
+    )
+    .expect("closure runs")
+}
+
+fn edit_epic(root: &Path, body: &str) {
+    write(
+        root,
+        "plans/epic.md",
+        &format!("---\nid: fixture-epic\n---\n\n# Fixture epic\n\n{body}\n"),
+    );
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "edit the epic"]);
+}
+
+#[test]
+fn a_correction_stays_in_context_after_its_subject_is_edited() {
+    let dir = valueflow_fixture();
+    let root = dir.path();
+    let correction = prose(root, "correction", "STALE: the epic names two tasks");
+    edit_epic(root, "Three tasks now.");
+
+    let result = context::context(root, "plans/epic.md").expect("context runs");
+    assert_ne!(
+        result.identity.cid, correction.resource,
+        "the edit moved the bytes"
+    );
+    let shown = result
+        .notes
+        .iter()
+        .find(|n| n.cid == correction.record_cid)
+        .expect("the correction is still on the file's screen after the edit");
+    assert_eq!(shown.bytes, Some(read::NoteBytes::Differ));
+    assert_eq!(
+        shown.written_against.as_deref(),
+        Some(correction.resource.as_str())
+    );
+    let json = serde_json::to_value(shown).unwrap();
+    assert_eq!(json["bytes"], "differ");
+}
+
+#[test]
+fn a_note_on_unchanged_bytes_reads_current() {
+    let dir = valueflow_fixture();
+    let root = dir.path();
+    let written = prose(root, "observation", "the plan reads well");
+    let result = context::context(root, "plans/epic.md").expect("context runs");
+    assert_eq!(result.notes.len(), 1);
+    assert_eq!(result.notes[0].cid, written.record_cid);
+    assert_eq!(result.notes[0].bytes, Some(read::NoteBytes::Current));
+    assert_eq!(
+        result.notes[0].written_against.as_deref(),
+        Some(result.identity.cid.as_str())
+    );
+}
+
+#[test]
+fn a_closed_correction_leaves_context_and_concerns_together() {
+    let dir = valueflow_fixture();
+    let root = dir.path();
+    let correction = prose(root, "correction", "STALE: wrong count");
+    let open = concerns::corrections(root, None).expect("concerns runs");
+    assert_eq!(open.counts.unresolved, 1);
+    assert!(context::context(root, "plans/epic.md")
+        .unwrap()
+        .notes
+        .iter()
+        .any(|n| n.cid == correction.record_cid));
+
+    edit_epic(root, "Repaired count.");
+    let closure = closing(root, &correction.record_cid, "Repaired: the count matches");
+
+    let after = concerns::corrections(root, None).expect("concerns runs");
+    assert_eq!(after.counts.unresolved, 0);
+    let notes = context::context(root, "plans/epic.md").unwrap().notes;
+    assert!(
+        !notes.iter().any(|n| n.cid == correction.record_cid),
+        "a closed correction leaves context when it leaves concerns: {notes:?}"
+    );
+    assert!(
+        notes.iter().any(|n| n.cid == closure.record_cid),
+        "the closure note itself stays"
+    );
+}
+
+#[test]
+fn measure_folds_do_not_crowd_the_subject_window() {
+    let dir = valueflow_fixture();
+    let root = dir.path();
+    let before = prose(root, "observation", "a prose finding on the first bytes");
+    let earlier: cid::Cid = before.resource.parse().unwrap();
+    edit_epic(root, "Edited.");
+    let mut store = SidecarFlowStore::open(root).unwrap();
+    for n in 0..8 {
+        store
+            .append(FlowRecord::Event(FlowEvent {
+                action: ReaVerb::Cite,
+                provider: AgentRef("agent:sensor@fixture".into()),
+                receiver: AgentRef("repo:ethosengine/elohim".into()),
+                resource: earlier,
+                quantity: Magnitude::Count {
+                    value: 1.0,
+                    unit: "run-note".into(),
+                },
+                process: None,
+                in_scope_of: earlier,
+                fulfills: Vec::new(),
+                satisfies: Vec::new(),
+                classified_as: vec![
+                    "run:observation".into(),
+                    "plans/epic.md".into(),
+                    format!("reason:fold {n}"),
+                    "measure:size@1".into(),
+                    format!("value:{n}"),
+                ],
+                occurred_at: format!("2099-01-0{}T00:00:00Z", n + 1),
+            }))
+            .unwrap();
+    }
+    let notes = context::context(root, "plans/epic.md").unwrap().notes;
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes[0].cid, before.record_cid);
+}
+
+#[test]
+fn the_subject_window_stays_bounded() {
+    let dir = valueflow_fixture();
+    let root = dir.path();
+    for round in 0..3 {
+        for n in 0..3 {
+            prose(root, "observation", &format!("round {round} note {n}"));
+        }
+        edit_epic(root, &format!("Round {round}."));
+    }
+    let all = context::context_with(root, "plans/epic.md", 99)
+        .unwrap()
+        .notes;
+    assert_eq!(all.len(), 9, "every round's notes are read by subject");
+    let window = context::context_with(root, "plans/epic.md", 4)
+        .unwrap()
+        .notes;
+    let reasons: Vec<&str> = window.iter().filter_map(|n| n.reason.as_deref()).collect();
+    assert_eq!(
+        reasons,
+        vec![
+            "round 2 note 2",
+            "round 2 note 1",
+            "round 2 note 0",
+            "round 1 note 2"
+        ],
+        "exactly N, newest first, across bytes"
+    );
+}
+
+#[test]
+fn context_lists_every_open_correction_concerns_lists() {
+    let dir = valueflow_fixture();
+    let root = dir.path();
+    let first = prose(root, "correction", "STALE: one");
+    edit_epic(root, "Second bytes.");
+    let second = prose(root, "correction", "STALE: two");
+    let third = prose(root, "correction", "STALE: three");
+    closing(root, &third.record_cid, "Repaired three");
+    edit_epic(root, "Third bytes.");
+
+    let ledger = concerns::corrections(root, None).expect("concerns runs");
+    let mut listed: Vec<String> = ledger.surfaces["plans/epic.md"]
+        .iter()
+        .map(|row| row.cid.clone())
+        .collect();
+    listed.sort();
+    let mut shown: Vec<String> = context::context_with(root, "plans/epic.md", 99)
+        .unwrap()
+        .notes
+        .iter()
+        .filter(|n| n.kind == "run:correction")
+        .map(|n| n.cid.clone())
+        .collect();
+    shown.sort();
+    let mut expected = vec![first.record_cid, second.record_cid];
+    expected.sort();
+    assert_eq!(listed, expected);
+    assert_eq!(shown, listed, "context and concerns agree on what is open");
 }
 
 #[test]
