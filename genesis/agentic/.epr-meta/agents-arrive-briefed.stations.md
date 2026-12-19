@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 12
+version: 14
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -69,3 +69,11 @@ version: 12
   After: Cross-live-proof
 
   Verify: a note written on shem reads on ethosengine after one exchange between the two devices
+
+- **Notes-by-subject** — the context read gathers a target's notes by address and by subject, marks a note written against different bytes, and omits closed corrections
+
+  Verify: a correction on a file still shows in epr flow context after the file is edited
+
+- **One-note-store** — a note written in a worktree is read from the main checkout and survives the worktree's removal
+
+  Verify: a note written in a fresh worktree reads from the main checkout after the worktree is removed, on shem and on ethosengine
