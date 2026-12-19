@@ -65,7 +65,7 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/delivery-gate.py\"",
-            "timeout": 15,
+            "timeout": 45,
             "statusMessage": "Delivery gate (advisory)..."
           },
           {
