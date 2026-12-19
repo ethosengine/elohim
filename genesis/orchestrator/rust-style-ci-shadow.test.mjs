@@ -362,9 +362,16 @@ test('only validated checker bytes from the pinned producer are reusable', async
   load(key, pair, dest);
   for (const name of names) {
     assert.equal(readFileSync(join(dest, name), 'utf8'), name);
-    put(store, name, 'broken');
+    // offer writes mode 0500. Replace the fixture as its directory owner
+    // so the test exercises damaged bytes even without root privileges.
+    const replace = bytes => {
+      const path = join(store, name);
+      unlinkSync(path);
+      writeFileSync(path, bytes, { flag: 'wx', mode: 0o500 });
+    };
+    replace('broken');
     assert.throws(() => load(), /damaged/);
-    put(store, name, name);
+    replace(name);
   }
   put(store, 'manifest.json', manifest + ' ');
   assert.throws(() => load(), /untrusted/);
