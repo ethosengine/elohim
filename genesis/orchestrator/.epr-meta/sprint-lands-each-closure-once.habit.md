@@ -384,3 +384,5 @@ DELTA 2026-12-19 (private receiver enforcement). Shem #9012–9015 report 10/10 
 2026-12-19 — Brit 0.4.2 release 50453375222 matched both independent builds. Shem #9032–9033 reopened three split and merged stores with both proposals intact and refused replay. Private fixture only.
 
 2026-12-19 — Shem #9083 verified the public archive against its independent build. Jenkins MCP 2712 and 2713 predating the five-stage landing excluded, 0/10.
+
+DELTA 2026-12-19 (F3 open). Shem #9149–58 confirmed request #643, ten single winners, median 274 ms and p90 298 ms (was 264), three process recoveries and four offline forge restorations. The pushes stayed on Shem. Cross-device packs and rejected-object cleanup remain open. See ThinkPad handoff 6ceec8ede.

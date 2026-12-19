@@ -94,3 +94,5 @@ DELTA 2026-12-18 (F6-standing and row 265). The reviewed redraft landed in ec7a5
 DELTA 2026-12-19 (Rust Style measurement). The CI wrapper reports tool preparation, locked fetch, formatting, lint, tests, checker builds, scans and shadow time on stderr. All 24 selection and timing tests passed, including unchanged stdout and exit 17. Jenkins phase measurements remain outstanding.
 
 DELTA 2026-12-19. Native technical reviews of the existing F6-standing and F6-k1 reports matched their evidence CIDs. The original storage gate confirms both required tests, 5,945 unfiltered passes, 58 ignored and one nested pass. The F6-k1 correction still triggers revalidation. No acceptance or authority change.
+
+DELTA 2026-12-19 (Station C open). At 97371f036f28 the published Brit 0502d5fb matched all four candidate binaries. Ark passed 30 checks and the corrected native fixture at 667738f07 passed 20 with both integrations enabled. Epochs 1 and 2 still lack signed commit identity. See ThinkPad handoff 6ceec8ede.

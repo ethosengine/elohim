@@ -2535,10 +2535,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-19. Native technical reviews of the existing F6-standing and F6-k1 reports matched their evidence CIDs. The original storage gate confirms both required tests, 5,945 unfiltered passes, 58 ignored and one nested pass. The F6-k1 correction still triggers revalidation. No acceptance or authority change.
-    evidence-fingerprint: sha256:f75ce6d6fe2050ab
-    evidence-bytes: 13616
-    evidence-entries: 30
+      DELTA 2026-12-19 (Station C open). At 97371f036f28 the published Brit 0502d5fb matched all four candidate binaries. Ark passed 30 checks and the corrected native fixture at 667738f07 passed 20 with both integrations enabled. Epochs 1 and 2 still lack signed commit identity. See ThinkPad handoff 6ceec8ede.
+    evidence-fingerprint: sha256:5f58c1ab3f99c000
+    evidence-bytes: 13924
+    evidence-entries: 31
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (CD-rust-style-scopes, open). Review found that Jenkins job labels and checkout paths invalidated the checker key on each run. The 26 passing CI wrapper tests include a two-checkout regression with different job labels and changed compiler inputs. The required paired fixtures now use the enclosing gate deadline. Live reuse still requires an approved immutable builder and validator.
-    evidence-fingerprint: sha256:0538114fe2a87cf9
-    evidence-bytes: 82852
-    evidence-entries: 104
+      DELTA 2026-12-19 (CD-ci-stage-selection open). Jenkins MCP #2714–16 confirmed all 15 predicted executions and all three paid Rust successes. Only the path selector suggested a skip on #2716. Still need seven runs and one justified full-comparison skip. CD-jenkins-shadow needs its own gate-only witness. At 667738f07 the orchestrator-tree retry passed after a pnpm version timeout.
+    evidence-fingerprint: sha256:4a1b73aca3f3e293
+    evidence-bytes: 83237
+    evidence-entries: 105
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
@@ -2845,14 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-19 (private receiver enforcement). Shem #9012–9015 report 10/10 single winners with pre-receive checking the folded request, 236–277 ms, nearest-rank p90 264 ms. Forced replacements and replay refused. Each receive-pack was fresh. Device restart and peer pack transport remain open.
-
-      2026-12-19 — Brit 0.4.2 release 50453375222 matched both independent builds. Shem #9032–9033 reopened three split and merged stores with both proposals intact and refused replay. Private fixture only.
-
-      2026-12-19 — Shem #9083 verified the public archive against its independent build. Jenkins MCP 2712 and 2713 predating the five-stage landing excluded, 0/10.
-    evidence-fingerprint: sha256:90e5351d393b0e47
-    evidence-bytes: 135063
-    evidence-entries: 177
+      DELTA 2026-12-19 (F3 open). Shem #9149–58 confirmed request #643, ten single winners, median 274 ms and p90 298 ms (was 264), three process recoveries and four offline forge restorations. The pushes stayed on Shem. Cross-device packs and rejected-object cleanup remain open. See ThinkPad handoff 6ceec8ede.
+    evidence-fingerprint: sha256:cade5b83d787002d
+    evidence-bytes: 135373
+    evidence-entries: 178
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
