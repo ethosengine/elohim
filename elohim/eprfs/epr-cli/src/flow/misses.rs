@@ -803,8 +803,11 @@ fn event_env(event: &FlowEvent) -> BTreeMap<&str, &str> {
 }
 
 pub(super) fn one_slot<'a>(event: &'a FlowEvent, prefix: &str) -> Option<&'a str> {
+    // Only crossing provenance reserves tag and subject. Local draws and reports
+    // can start directly with an env:, measure: or commit: field.
+    let start = if prefix == "via:" { 2 } else { 0 };
     one_value(
-        event.classified_as.iter().skip(2).map(String::as_str),
+        event.classified_as.iter().skip(start).map(String::as_str),
         prefix,
     )
 }
