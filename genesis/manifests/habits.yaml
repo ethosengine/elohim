@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-18 (C, status unchanged, RED preserved, station stays open). The adversarial review of 2026-12-17 read Station C as not safe to close on three failures. One is fixed here: a sibling derivation row from a format this reader does not know ended the search for a green; `gate-evidence.mjs` `heldDerivation()` now reads such a row as absent and keeps looking, and a red result on it still vetoes, by the steward's ruling of 2026-12-18. `gate-evidence.test.mjs` 183 of 183, exit 0, with a test that failed before the change. Still open: the nested-unknown-field refusal and the converted-note guard tests in Rust (branch `swarm2-c-rust-1218`, commit 8f5350bccb on f17745609c: focused tests exit 0, 13 in eprfs-core, 24 in ark, 17 in epr-cli, no gate run; they need an `eprfs-core` version bump and wait for a storage closure), and the brit lease fix offered to Ethosengine. C needs a fresh adversarial review after all three.
-    evidence-fingerprint: sha256:94eaca99532ef113
-    evidence-bytes: 133791
-    evidence-entries: 174
+      DELTA 2026-12-18 (F3-transport, open). ThinkPad matched Shem advertisements #8966 and #8969 against the same private base 435e63d81489 and issued one request #607 for fixture-01 through fixture-10. Three client tests passed. Await receiver evidence. Objects were derived on both devices.
+    evidence-fingerprint: sha256:da5e422ca301eeab
+    evidence-bytes: 134080
+    evidence-entries: 175
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
