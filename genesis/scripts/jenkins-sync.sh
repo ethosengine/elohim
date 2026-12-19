@@ -105,8 +105,13 @@ else
 fi
 
 # --- (b) mint/refresh commitments for every recipe (including resiliency-saga) ---------
-# --any-commit: a CI checkout is the built commit, which need not be the published head
-# (station ledgers-fold-once/Flow-root-head); the run names the commit it read.
+# --any-commit mints from whatever commit ${WORKSPACE} has checked out, even when it is not the
+# device's published head (station ledgers-fold-once/Flow-root-head); the run names the commit it
+# read. No CI job runs this script: its callers are local sessions (see the header, and
+# .claude/scripts/saga-status.py, which points sessions here), so the steward's ruling that CI
+# mints with --any-commit does not by itself cover it. Whether the flag stays here is an open
+# question for the steward (review of Flow-root-head, 2026-12-19, finding 2); until he rules it
+# stays, and a run from a checkout behind or ahead of the published head mints from that tree.
 echo "  epr flow project --any-commit"
 RUSTFLAGS="" CARGO_TARGET_DIR="${CARGO_TARGET_DIR}" \
     cargo run --manifest-path "${RECIPES_MANIFEST}" -q -p elohim-epr-cli -- flow project --any-commit --root "${WORKSPACE}"
