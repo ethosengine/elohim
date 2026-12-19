@@ -9,7 +9,8 @@ import { closureKey, closureMaterial } from './gate-evidence.mjs';
 import { closeRun, appendEvent, openRun, readRun } from './gate-live.mjs';
 import { createRecognizer } from './gate-failure-lines.mjs';
 import { spawnSync } from 'node:child_process';
-import { closureDigest, encodeExpectation, packageClosure, readResult, suiteInventory } from './suite-inventory.mjs';
+import { reviewedProbes } from './suite-env.mjs';
+import { closureDigest, encodeExpectation, packageClosure, readResult, SUITE_LIST, suiteInventory } from './suite-inventory.mjs';
 import {
   EXIT_NOT_CARRIED, SOURCE_VIEW_BUDGET_MS, SOURCE_VIEW_SWEEP_MS, TASK_ENV, prepareTask, readShadowState, readTaskStatus,
   resolveArk, sourceViewBase, sourceViewCandidate, sourceViewComparison, sourceViewFiles, sourceViewMode, sourceViewShadow,
@@ -237,7 +238,10 @@ test('native suite binds the committed checkout to the spec and restores it with
   mkdirSync(pkg, { recursive: true });
   writeFileSync(join(pkg, 'package.json'), '{"name":"sample","version":"1.0.0"}');
   symlinkSync('.pnpm/sample@1.0.0/node_modules/sample', join(root, 'node_modules/sample'));
-  const listText = JSON.stringify({ modules, groups: [{ runner: 'node', files: [{ file: 'sample.test.mjs', reads: [] }] }] });
+  // Check the fixture even when the native Ark round trip is disabled.
+  const { tools } = JSON.parse(readFileSync(join(ROOT, SUITE_LIST), 'utf8'));
+  assert.ok(reviewedProbes('named', tools));
+  const listText = JSON.stringify({ modules, tools, groups: [{ runner: 'node', files: [{ file: 'sample.test.mjs', reads: [] }] }] });
   writeFileSync(join(dir, 'suite-reads.json'), listText);
   writeFileSync(join(dir, 'sample.test.mjs'), "console.log('restored test ran');");
   writeFileSync(join(root, 'pnpm-lock.yaml'), 'packages:\n  sample@1.0.0:\n');
