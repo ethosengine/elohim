@@ -953,22 +953,32 @@ mod tests {
         sleep(Duration::from_millis(200)).await;
 
         let nice = read_proc_nice(pid).expect("child /proc stat readable");
-        // The spawn resolves the AMBIENT env var (a CI shell exporting the
-        // documented ELOHIM_CONDUCTOR_NICE override must not red this test),
-        // and setpriority cannot LOWER the nice value below the parent's
-        // without CAP_SYS_NICE — a parent already running nicer than the
-        // target leaves the child at the inherited value.
         let resolved =
             resolve_conductor_nice(std::env::var("ELOHIM_CONDUCTOR_NICE").ok().as_deref());
-        let parent_nice = read_proc_nice(std::process::id()).expect("parent /proc stat readable");
-        let expected = resolved.max(parent_nice);
-        assert_eq!(
-            nice, expected,
-            "conductor child must run at the resolved (env-aware) niceness,              floored by the parent's own niceness (EPERM rule)"
-        );
-
+        // A low-priority sampler may still raise priority via CAP_SYS_NICE
+        // or RLIMIT_NICE. Probe the same permission on a disposable thread.
+        let expected = std::thread::spawn(move || {
+            // SAFETY: gettid takes no arguments and returns this live thread’s ID.
+            let tid = unsafe { libc::gettid() } as u32;
+            let inherited = read_proc_nice(tid).expect("probe /proc stat readable");
+            // SAFETY: On Linux PRIO_PROCESS with id 0 affects only this thread.
+            if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, resolved) } == 0 {
+                resolved
+            } else {
+                let error = std::io::Error::last_os_error();
+                assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+                assert!(
+                    inherited > resolved,
+                    "unexpected setpriority failure: {error}"
+                );
+                inherited
+            }
+        })
+        .join()
+        .expect("niceness probe");
         mgr.stop().await.unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(nice, expected, "conductor child scheduling priority");
     }
 
     #[test]

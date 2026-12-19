@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (CD-rust-style-scopes, root-device parity; nothing switched, station stays open). The checker change this station asks for already exists as the shadow successor `epr-rust-style-v2` (`rust-style/shadow`, since 8472880ad4). On Shem (uid 0), on the isolated shadow build, at dev 1549d5a720 with a clean tree, one preparation served the full tree and the 27 scope directories of the cargo gate projects: 28 of 28 complete reports and exit statuses equalled v1's, 2,387 sources were parsed once, and `rust-style.sh --verify-shadow` passed 16 of 16. Measured at load 14 on 24 cores: one preparation took 27 to 34 s; v1 run once per scope took 97.7 s in all (38.1 s of it the full tree); the companion `epr-rust-style-checks` (RS-SAF-01, RS-FMT-02), which the successor does not cover, took 50.8 s. A landing that selects every cargo gate therefore pays about 148 s of style scanning today, and about 100 s is the most this station can save on such a landing; a landing with a few cargo gates saves little. Pre-push runs the shadow only under `RUST_STYLE_SHADOW_V2=1`, and no push log on Shem carries a paired line, so Shem holds no trial evidence from landings. Still owed before the cut-over that `rust-style/DISTRIBUTION.md` describes: Jenkins parity (not read: the Jenkins reader answered 403 on Shem), an independent review, the companion checks served from the same scan, and the switch itself. Evidence: genesis/a2o/reports/recovery/cd-rust-style-scopes-20261219/.
-    evidence-fingerprint: sha256:9c6281bba8121341
-    evidence-bytes: 76373
-    evidence-entries: 89
+      DELTA 2026-12-19 (CD-reading, inbound cite). Jenkins eprfs #350 caught the fabric spec’s stale station-design fingerprint after 1549d5a72. The push ran eprfs-live-corpus alone. The exact flow_parity test failed locally before a scoped cite refresh and passed afterwards. The station-design addition lists follow-up work and leaves the stage definition intact. The storage permission fix also passed the clean gate at nice 19 on 6ca00f007.
+    evidence-fingerprint: sha256:52dfd551a4ec0ed7
+    evidence-bytes: 77303
+    evidence-entries: 91
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

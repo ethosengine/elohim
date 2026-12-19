@@ -17,7 +17,7 @@ informed-by:
   - genesis/docs/content/elohim-protocol/architecture/2026-05-20-wave3-valueflows-hrea-interop-design.md
   - genesis/docs/content/elohim-protocol/architecture/2026-05-24-records-lifecycle-design.md
 cites:
-  - "station-is-a-stage-of-its-habits-process-design | Declares a station as a stage of its habit's process; the Station row of the 5.1 reconciliation | sha256:869baf205447c984 | path: genesis/docs/superpowers/specs/2026-12-10-station-is-a-stage-of-its-habits-process-design.md"
+  - "station-is-a-stage-of-its-habits-process-design | Declares a station as a stage of its habit's process; the Station row of the 5.1 reconciliation | sha256:f4b9ab3303da008c | path: genesis/docs/superpowers/specs/2026-12-10-station-is-a-stage-of-its-habits-process-design.md"
   - "backlog-items-as-intents-design | Makes a backlog row an intent with a stable head, kept on close; the Intent row of the 5.1 reconciliation | sha256:68c737f7e657a8ab | path: genesis/docs/superpowers/specs/2026-12-12-backlog-items-as-intents-design.md"
   - "epr-meta-native-capability-dogfood-and-graph | the spec this REFINES — reserved the EprRef value-plane seam (offline usage floor, REA reconciliation ceiling) this fabric attaches; supplies the floor/ceiling shape and the espresso event anatomy | sha256:99f0bf58985ff85b | path: genesis/docs/superpowers/specs/2026-07-10-epr-meta-native-capability-dogfood-and-graph-design.md"
   - "records-lifecycle-design | canonical D3 seed — the EPR/Event/Resource state machine and the observation→crystallization gradient (1000:1) the FlowEvent→EconomicEvent split rides | sha256:cbf6fb8b0df178c7 | path: genesis/docs/content/elohim-protocol/architecture/2026-05-24-records-lifecycle-design.md"
