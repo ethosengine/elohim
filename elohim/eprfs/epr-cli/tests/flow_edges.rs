@@ -1474,6 +1474,142 @@ fn context_lists_every_open_correction_concerns_lists() {
     assert_eq!(shown, listed, "context and concerns agree on what is open");
 }
 
+// ── governance reasons (Position-reason-read) ───────────────────────────────────────────────
+
+fn bind_policies(root: &Path) {
+    write(
+        root,
+        ".epr-meta/manifest.md",
+        "---\nepr-meta-version: 1\nid: root\nroot: true\nrules:\n  - id: plans-own\n    policy: plain@1\n    when: { write: '*.md' }\n    why: the binding's own reason\n  - id: plans-row\n    policy: plain@1\n    when: { write: '*.md' }\n  - id: rust-only\n    policy: plain@1\n    when: { write: '*.rs' }\n---\n\nFixture governance.\n",
+    );
+    write(
+        root,
+        ".claude/epr-meta/policies.yaml",
+        "epr-meta-policies-version: 1\npolicies:\n  - id: plain\n    version: 1\n    class: inject\n    why: the registry row's\n      reason, on two lines\n    require-frontmatter: [id]\n",
+    );
+}
+
+#[test]
+fn governance_names_each_matching_policy_with_its_reason_and_source() {
+    let dir = valueflow_fixture();
+    let root = dir.path();
+    bind_policies(root);
+
+    let governance = context::context(root, "plans/epic.md")
+        .unwrap()
+        .governance
+        .expect("a path target reads its governance");
+    let lines: Vec<(&str, Option<&str>, Option<&str>)> = governance
+        .reasons
+        .iter()
+        .map(|r| (r.rule_id.as_str(), r.why.as_deref(), r.source.as_deref()))
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            (
+                "plans-own",
+                Some("the binding's own reason"),
+                Some(".epr-meta/manifest.md#plans-own")
+            ),
+            (
+                "plans-row",
+                Some("the registry row's reason, on two lines"),
+                Some(".claude/epr-meta/policies.yaml#plain@1")
+            ),
+        ],
+        "one line per matching rule; the rule whose `when` misses the path is left out"
+    );
+    assert!(governance.registry_corrections.is_empty());
+}
+
+#[test]
+fn an_open_correction_on_the_registry_prints_beside_the_rules_it_governs() {
+    let dir = valueflow_fixture();
+    let root = dir.path();
+    bind_policies(root);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "bind policies"]);
+    let open = note::note(
+        root,
+        ".claude/epr-meta/policies.yaml",
+        "correction",
+        "STALE: the plain row's reason names a retired rule",
+        None,
+        None,
+        &NoteActor::default(),
+    )
+    .expect("note on the registry");
+    let closed = note::note(
+        root,
+        ".claude/epr-meta/policies.yaml",
+        "correction",
+        "STALE: repaired already",
+        None,
+        None,
+        &NoteActor::default(),
+    )
+    .unwrap();
+    note::note_with_options_closing(
+        root,
+        ".claude/epr-meta/policies.yaml",
+        "observation",
+        "Repaired",
+        None,
+        Some(&closed.record_cid),
+        None,
+        &NoteActor::default(),
+        &Default::default(),
+    )
+    .unwrap();
+
+    let governance = context::context(root, "plans/epic.md")
+        .unwrap()
+        .governance
+        .unwrap();
+    let shown: Vec<&str> = governance
+        .registry_corrections
+        .iter()
+        .map(|c| c.cid.as_str())
+        .collect();
+    assert_eq!(shown, vec![open.record_cid.as_str()], "open ones only");
+
+    // A path no bound policy matches carries no registry corrections.
+    write(root, "src/lib.txt", "plain text\n");
+    let unbound = context::context(root, "src/lib.txt")
+        .unwrap()
+        .governance
+        .unwrap();
+    assert!(unbound.reasons.is_empty());
+    assert!(unbound.registry_corrections.is_empty());
+}
+
+#[test]
+fn explain_carries_the_resolved_reason_of_every_bound_policy() {
+    let dir = valueflow_fixture();
+    let root = dir.path();
+    bind_policies(root);
+    let report = elohim_epr_cli::explain::run(root, &root.join("plans/epic.md")).unwrap();
+    let policies = report.data["governance"]["effectivePolicies"]
+        .as_array()
+        .expect("effective policies");
+    assert_eq!(policies.len(), 3);
+    for policy in policies {
+        assert!(
+            policy["why"].is_string(),
+            "no bound policy reads why: null: {policy}"
+        );
+    }
+    let reasons = report.data["policyReasons"].as_array().unwrap();
+    assert_eq!(reasons.len(), 3);
+    assert_eq!(reasons[1]["origin"], "registry");
+    assert_eq!(
+        reasons[1]["source"],
+        ".claude/epr-meta/policies.yaml#plain@1"
+    );
+    assert_eq!(policies[1]["why"], reasons[1]["why"]);
+}
+
 #[test]
 fn a_content_address_target_skips_the_path_only_sections_and_says_why() {
     let dir = valueflow_fixture();

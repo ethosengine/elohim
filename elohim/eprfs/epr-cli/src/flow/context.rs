@@ -37,6 +37,9 @@ pub const DEFAULT_NOTES: usize = 5;
 /// How many rows any one list prints before it truncates with an explicit "and N more".
 const RENDER_ROWS: usize = 3;
 
+/// How many characters of a governing reason the one-line render keeps.
+const REASON_CHARS: usize = 160;
+
 /// Section 1 — what this atom IS.
 #[derive(Debug, Serialize)]
 pub struct Identity {
@@ -125,6 +128,22 @@ pub struct Governance {
     pub cascade_depth: usize,
     /// How many inline rules those manifests put in force.
     pub rule_count: usize,
+    /// Each bound policy whose rule matches this path, with the reason it stands on (the
+    /// binding's own `why`, else the registry row's) and the address that reason was read from.
+    pub reasons: Vec<crate::policy_reason::BoundPolicyReason>,
+    /// Open corrections against the policy registry, read through the same closure index as
+    /// NOTES, when a matching rule binds a registry policy.
+    pub registry_corrections: Vec<RegistryCorrection>,
+}
+
+/// One open correction written against the policy registry's subject label.
+#[derive(Debug, Serialize)]
+pub struct RegistryCorrection {
+    pub cid: String,
+    /// The subject label the correction was written against: the registry file.
+    pub target: String,
+    pub reason: String,
+    pub occurred_at: String,
 }
 
 /// The whole screen, in section order. Every section is PRESENT under `--json` — absent ones as
@@ -404,7 +423,9 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
         .as_deref()
         .and_then(|rel| habit_scope_for(rel, &register, &records));
 
-    let governance = path.as_deref().and_then(|rel| governance_for(root, rel));
+    let governance = path
+        .as_deref()
+        .and_then(|rel| governance_for(root, rel, &closures));
 
     let scope_note = path.is_none().then(|| {
         "target named by content address: seals, habits, gate and governance are properties of a \
@@ -815,16 +836,55 @@ fn habit_scope_for(
 /// Section 8, best effort. An unreadable authority index or cascade yields `None` — the honest
 /// absence — rather than an error: a governance line is an enrichment of the screen, and an
 /// enrichment that can veto its subject is a dependency in the wrong direction.
-fn governance_for(root: &Path, rel: &str) -> Option<Governance> {
+fn governance_for(
+    root: &Path,
+    rel: &str,
+    closures: &super::closures::ClosureIndex,
+) -> Option<Governance> {
     let resolution = eprfs_meta::resolve_path(root, root.join(rel)).ok()?;
     let authority = crate::authority::AuthorityIndex::load(root)
         .ok()
         .and_then(|index| index.find(Path::new(rel)).map(|p| p.package_path.clone()));
+    // The target read as an existing file: a rule matches it by its name and, for a content
+    // predicate, by its current bytes. A rule that applies only to a new file does not match.
+    let write = eprfs_meta::GovernanceWrite {
+        content: std::fs::read_to_string(root.join(rel)).ok(),
+        ..eprfs_meta::GovernanceWrite::new(rel)
+    };
+    let reasons = crate::policy_reason::bound_policy_reasons(root, &resolution, Some(&write));
+    let registry_corrections = if reasons.is_empty() {
+        Vec::new()
+    } else {
+        closures
+            .open()
+            .filter(|row| row.target == super::measures::POLICIES_REL)
+            .map(|row| RegistryCorrection {
+                cid: row.cid.clone(),
+                target: row.target.clone(),
+                reason: row.reason.clone(),
+                occurred_at: row.occurred_at.clone(),
+            })
+            .collect()
+    };
     Some(Governance {
         authority,
         cascade_depth: resolution.records.len(),
         rule_count: resolution.effective_rules.len(),
+        reasons,
+        registry_corrections,
     })
+}
+
+/// One line of at most `max` characters: whitespace runs collapse to one space and a longer text
+/// ends in `…`.
+fn one_line(text: &str, max: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    let mut cut: String = flat.chars().take(max.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
 }
 
 impl ContextResult {
@@ -978,12 +1038,38 @@ impl ContextResult {
         }
 
         match &self.governance {
-            Some(g) => println!(
-                "\n  GOVERNANCE — {} manifest(s), {} rule(s), authority: {}",
-                g.cascade_depth,
-                g.rule_count,
-                g.authority.as_deref().unwrap_or("unmanaged")
-            ),
+            Some(g) => {
+                println!(
+                    "\n  GOVERNANCE — {} manifest(s), {} rule(s), authority: {}",
+                    g.cascade_depth,
+                    g.rule_count,
+                    g.authority.as_deref().unwrap_or("unmanaged")
+                );
+                for reason in &g.reasons {
+                    match (&reason.why, &reason.source) {
+                        (Some(why), Some(source)) => println!(
+                            "    why {} ({}): {} — {}",
+                            reason.policy,
+                            reason.rule_id,
+                            one_line(why, REASON_CHARS),
+                            source
+                        ),
+                        _ => println!(
+                            "    why {} ({}): no reason on the binding or the registry row",
+                            reason.policy, reason.rule_id
+                        ),
+                    }
+                }
+                for correction in g.registry_corrections.iter().take(RENDER_ROWS) {
+                    println!(
+                        "    open correction {} on {}: {}",
+                        correction.cid,
+                        correction.target,
+                        one_line(&correction.reason, REASON_CHARS)
+                    );
+                }
+                print_more(g.registry_corrections.len());
+            }
             None => println!("\n  GOVERNANCE (not computed — no path)"),
         }
     }
