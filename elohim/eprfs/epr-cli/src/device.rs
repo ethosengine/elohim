@@ -74,6 +74,11 @@ const CLIENT_ID: &str = "epr-cli";
 const PROBE_PORTS: [u16; 5] = [8090, 8095, 8091, 8092, 8093];
 /// How long a port may take to say whether a node is there.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// How the refusal begins when no node of this machine answers; `epr identity standing`
+/// reads the participant roster on exactly this refusal.
+pub(crate) const NO_NODE_ANSWERS: &str = "no node of this machine answers on";
+
 /// How long a node may take to say what it can do, or an approving node
 /// whether it takes approvals.
 const ASK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -328,7 +333,7 @@ fn find_node(
             Ok(format!("http://127.0.0.1:{one}"))
         }
         [] => Err(format!(
-            "no node of this machine answers on {}; start one (`just dev start`) or name it with --node",
+            "{NO_NODE_ANSWERS} {}; start one (`just dev start`) or name it with --node",
             ports
                 .iter()
                 .map(u16::to_string)
