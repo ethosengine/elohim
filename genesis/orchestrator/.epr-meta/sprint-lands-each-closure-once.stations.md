@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: sprint-lands-each-closure-once
-version: 10
+version: 12
 ---
 
 - **C** — brit signs `DerivationRecord` bodies and its notes carry them; a brit push keeps the fast-forward check under an explicit lease
@@ -173,3 +173,15 @@ version: 10
   After: C
 
   Verify: Run just gate elohim-ark. A legacy green, a malformed commit and a copied epoch 3 note must miss before selection. Only a signed full commit matching the attachment may reach the selector. Keep the current gate-runner calls to Ark reuse disabled. Run the Jenkins harvest twice against verified archived evidence. Check that the first pass upgrades an identical legacy CI note to epoch 3 and the second preserves its bytes and timestamp.
+
+- **F3-authority** — Bind disposable peer ref updates to the admitted signer, grant, predecessor and tested candidate
+
+  After: F3-transport
+
+  Verify: With the forge offline, two independently admitted receivers reject a stale grant, a revoked signer and an untested candidate before taking the lease. Restart each and verify the signed predecessor and both competing tips.
+
+- **F3-recovery** — Rehearse partition recovery and mirror reconciliation before the steward authorizes a switch
+
+  After: F3-authority, F3-submodules
+
+  Verify: Replay the design section 8 partition across two disposable devices with pinned submodules. Kill the winner after compare-and-set, restart, and prove that both tips survive and a conflicting mirror stops. Reconcile by fast-forward and show signed receipts and p90 below 120 seconds over ten actual lease holds.
