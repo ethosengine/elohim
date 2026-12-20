@@ -2,7 +2,7 @@
 Feature: A plan's stations keep their records through every edit
   As a steward who keeps a plan as a living document
   I want each station's claims, deliveries, reviews and acceptance to stay with that station
-  whatever I write around it
+  whatever I write around it, and to ask where a whole plan stands, across my devices, in one answer
   So that my record of what is done and who checked it does not vanish when I journal, tick or
   reorder the plan, and the next session to pick up the work starts from that record.
 
@@ -49,6 +49,33 @@ Feature: A plan's stations keep their records through every edit
   which one comes next. The records are kept per device, and the briefing is a reading taken at a
   moment, so it says which device it covers and how old it is: a station free here may already be
   claimed on the steward's other device, or since the reading was taken.
+
+  A steward may work from more than one device, and those devices together are the steward's
+  household. Each device keeps its own station records in a store, and the devices pass copies of
+  their records to one another; each such passing is an exchange. Where a station stands is held by the
+  household and not by one device: what a device has passed to the others, they still hold if
+  that device is lost.
+  So a reading gives two things side by side. The device reading is the state this device's own
+  records give a station; a station this device has recorded nothing for reads "no claim" there.
+  The household reading is the furthest state that the records of any of the steward's devices
+  give the station, on the order "no claim", "claimed", "fulfilled", "accepted". It is taken in
+  good faith from the copies this device holds: another device's delivery or acceptance is read
+  as that device recorded it, and was checked there and not here. It names the store each copy
+  belongs to and the device that passed it. Where the two readings differ the reading
+  names the station, so the steward sees what this device has yet to receive. A copy never
+  changes the device reading, and a copy alone is not something to review or accept on this
+  device. A copy passed by a device the steward has not admitted reads "crossed, not bound" and
+  is left out of the household reading.
+
+  A plan can name stations that serve several habits, so asking where a plan stands means reading
+  every station it names, whichever habit each serves. A steward who is given only some of the
+  stations and has to ask again for the rest cannot see where the plan stands; so the whole list
+  comes in one answer, within ten seconds, with no further page to ask
+  for. Each reading counts its stations by state, a station counted once under the state it
+  reads. The reading knows when this device last received anything from another device, and says
+  so. It does not know when the other device made each record, because a copy carries no time of
+  its own; where the reading cannot know something it says "unknown" and does not leave the
+  reader to assume.
 
   To "ask native context" is to ask the repository's own command line for the records and state
   of a plan, a habit or a station. The "held" directory is where plans are parked when they are
@@ -201,6 +228,36 @@ Feature: A plan's stations keep their records through every edit
     And the reading prints the command that declares station "Z" in the stations file
     When the session tries to claim station "Z"
     Then the claim is refused, saying station "Z" is not declared
+
+  @concern:agents-arrive-briefed
+  Scenario: A steward asks where a large plan stands and gets every station in one answer
+    Given for this scenario the repository's plan is replaced by one that names thirty stations, fifteen serving the habit "tend" and fifteen serving the habit "mend"
+    And every one of the thirty stations was claimed, delivered and approved on this device, so each has at least three records to read
+    When the steward asks on this device where the plan stands
+    Then one answer arrives within ten seconds
+    And it lists all thirty stations, fifteen under "tend" and fifteen under "mend", each reading "fulfilled"
+    And it ends with no further page, cut-off notice or command to ask for more
+
+  @concern:agents-arrive-briefed
+  Scenario: Where a plan stands gives the device reading and the household reading side by side, and names where they differ
+    Given the steward has admitted a second device, named "Ethosengine" in the fixture, whose records are in the store "ethos"; a fixture stands in for the exchange between the two and places copies of that store's station records on this one, so only the reading is tested
+    And this device last received copies from "Ethosengine" ten minutes ago
+    And for this scenario the repository's plan is replaced by one that names stations "A", "B", "D" and "E" serving the habit "tend" and station "C" serving the habit "mend"
+    And station "A" was claimed, delivered, approved and accepted on this device, and no other device has a record of it
+    And station "B" was claimed and delivered only on "Ethosengine"; this device holds copies of that claim and delivery and recorded nothing of its own for "B"
+    And station "D" was claimed on this device and not delivered here, and this device holds copies of a claim and a delivery of "D" recorded on "Ethosengine"
+    And this device holds copies of a claim and a delivery of station "E" passed by a device the steward has not admitted
+    And no device has any record of station "C"
+    When the steward asks on this device where the plan stands
+    Then stations "A", "B", "D" and "E" are listed under "tend" and station "C" under "mend"
+    And the device reading is "accepted" for "A", "claimed" for "D" and "no claim" for "B", "C" and "E"
+    And the household reading is "accepted" for "A", "fulfilled" for "B" and "D" and "no claim" for "C" and "E"
+    And beside "B" and "D" the household reading names the store "ethos" and "Ethosengine" as the device that passed the copies
+    And the reading names "B" and "D" as the stations where the two readings differ
+    And the device reading counts one accepted, one claimed and three with no claim, and the household reading counts one accepted, two fulfilled and two with no claim
+    And station "E" shows its copies as "crossed, not bound", with the reason
+    And the reading says this device last received copies from "Ethosengine" about ten minutes ago, as the time of that exchange and not the age of any record
+    And the reading says the time each copied record of stations "B" and "D" was made is "unknown"
 
   @regression
   Scenario: Changing the list of stations without raising the file's version is refused in seconds

@@ -1,0 +1,618 @@
+---
+title: "The station roll-up read: where a plan stands, in one read"
+id: station-roll-up-read-design
+status: Draft
+class: process-meta
+date: 2026-12-20
+steward: human:matthew
+context-tier: disclosed
+topic:
+  - stations
+  - roll-up
+  - epr-flow
+  - station-crossing
+  - viable-system-model
+serves: [agents-arrive-briefed]
+graduation-trigger: >-
+  One read lists every station a plan names with its device reading and its household reading, the
+  stations where they differ, and for each crossed record its store and the admitted devices that
+  passed it, the why as counts and addresses, and what it could not see as unknown, within ten
+  seconds on two devices, with no record kind, store, cache file, note kind or envelope field added.
+cites: []
+---
+
+# The station roll-up read
+
+This design gives the existing sprint read a scope, so that one command says where a habit, a plan
+or the household stands. It prints two readings side by side: what this device's own records give
+each station, and what the household's records give it. It adds no verb, record kind, store, cache
+file or note kind, and a crossed record keeps exactly the standing it has today on the device that
+receives it.
+
+Code paths are under `elohim/eprfs/epr-cli/src/flow/` unless a root is given; spec file names
+without a directory are in this one. S08, S10, S12, S13 and S14 are the specs dated 2026-12-08
+(station seated in habit scope), 12-10 (station is a stage), 12-12 (backlog items as intents),
+12-13 (station records cross) and 12-14 (peer presence).
+
+## 0. What was asked, and the test
+
+On 2026-12-20 the steward asked where the nextgen CI/CD epic stands: the 39 stations in §8 of
+`genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md`. The answer took
+nine per-habit reads and a hand parser. At 13:34 they gave 15 accepted, 6 fulfilled and 18 open on
+Shem; a live read at 14:01 gave 19 and 2, because four were accepted in between. Ten open stations
+were fulfilled on a sibling device, and nothing joined the two facts.
+
+The test of this design: one read, within ten seconds, the bound the scenario states.
+
+Devices print as short did:keys, because the roster has no label (`station_crossing.rs:1943-1951`).
+z6Mkm5de… is Shem, z6MkpZRh…VMZB is Ethosengine, z6MkgHju…xMbu is Thinkpad.
+
+## 1. What exists already
+
+| Read | Observed | Missing |
+|---|---|---|
+| `epr flow context <plan>` | 38 s; 2 rows; about 25 s per further page | folds all 39, hides the rest |
+| `epr flow stations --sprint` (`sprint.rs:36-200`) | 42 s; 209 stations; prints 16 | no scope selection; skips some stations (below) |
+| `epr flow report placement --ledger` (`placement.rs:132-158`) | not timed | local only, no device |
+
+The sprint read is the nearest roll-up. It reads every declared station across habits, calls
+`stations::declared` once, skips the walk and edge index, joins crossed records by address, resolves
+a worktree to the main ledger (`sprint.rs:13-19`) and emits `station-sprint@1`. It also skips a
+station of an inactive habit that has no claim and no contact, unless the habit is one of three
+named in code (`sprint.rs:98-110`); a roll-up built on it inherits that skip unless it says
+otherwise (§3). It counts actions, not states: `coordinate`, `review` and `available` are its words
+(`sprint.rs:21-32`, `:130`).
+
+Crossing is built (`station_crossing.rs`, 13 commits on dev, 6f17d5a3 to 2aa890da). This corrects
+the 13:40 finding's "station records do not cross devices"
+(`genesis/local-dev/swarm-1220/docs-push-pending.md`, an untracked file of the main checkout, since corrected there) and `.claude/skills/station-keeping/SKILL.md:131-132`.
+What is refused is a verdict on a commitment only a sibling holds: on push-gate-pays-once/A,
+`epr flow note` answered "resource not found in sidecar labels or the tree". Cross-live-proof is
+still open (`agents-arrive-briefed.stations.md:43`).
+
+Nothing yet gives a crossed record a state beside the station row. State reads the local ledger
+only (`reconciliation.rs:781`, `:1176`); a crossed chain is replayed into a structured `State`
+(`station_crossing.rs:1890-1940`) and then rendered as text lines (`:1854-1887`). The public
+`CrossedReading` (`:1426-1442`) keeps the lines, `claimed`, `bound` and the store
+(`:1440-1441`, set at `:1684`), but not the replayed fulfilment or acceptance, and it has no time
+and no commitment CID. Its `device` is the lexicographically first bound sender, falling back to the
+first sender (`:1654-1675`); one store served by two devices reads as one lineage with a "served by"
+line (`station_crossing/tests.rs:879-904`).
+
+Four vocabularies, one fold: fold states (`reconciliation.rs:818`), sprint action words
+(`sprint.rs:21-32`), placement counts (`placement.rs:786-788`) and crossed side lines (S13 §8).
+Sprint and placement already render the one fold (`sprint.rs:111`).
+
+The presence defect: `presence --brief` passes `Declared::default()` (`presence/read.rs:293-297`)
+to `crossing::readings` (`:386`), so every crossed record reads "not declared here", even
+push-gate-pays-once/A, which is declared (`push-gate-pays-once.stations.md:7`). The hook that runs
+it has a 7 s timeout (`.claude/hooks/work-presence.py:29-34`), so the substitution looks like a cost
+choice.
+
+## 2. Primitive mapping
+
+| Roll-up concept | Existing primitive |
+|---|---|
+| Station | epr-rea `Intent`, same CID on every device (`stations.rs:439`; `elohim/epr-rea/src/model.rs:82`) |
+| Claim; delivery | `Commitment` (`model.rs:352`); `FlowEvent` that fulfils it (`model.rs:377`) |
+| Review, acceptance | events on the commitment (`reconciliation.rs:1267-1312`) |
+| Habit | containment scope (`elohim/epr-rea/src/scope.rs:27-40`) |
+| Plan | declared references, `Declared::shown_at` (`stations.rs:230-247`): a selection, not a containment level |
+| Device reading | the fold's station state, unchanged (`reconciliation.rs:15-73`, `:818-836`), with `EvidenceResources` and a view's captured actor maps (`../view/readings.rs:72-80`, `:231-251`) |
+| Household reading | the furthest of the device reading and each bound chain's replayed `State` (`station_crossing.rs:1890-1940`) |
+| Store and its serving devices | `CrossedReading.store`; the bound sender set computed at `station_crossing.rs:1654-1668` |
+| Upward counts | `progress::compose`: declared, measured, floor (`elohim/epr-rea/src/progress.rs:145-167`) |
+| Why | observation, correction and ruling notes (`note.rs:173-196`); the fulfilment report's selection (`fulfill.rs:574-609`) over `closures::index` (`closures.rs:100`) |
+
+New, each because nothing existing fits:
+
+- A scope argument on the sprint read, and a count of what the bare read skipped.
+- On `CrossedReading`, the replayed state as fields (fulfilled, acceptance, beside the existing
+  `claimed`) and the set of admitted devices that serve the store. `device` keeps its meaning,
+  because freshness reads it (`station_crossing.rs:1978-1999`). Nothing is added to the envelope.
+- The pure state fold in epr-rea, as S12 §6.1 designs. `CommitmentState` (`model.rs:93`) has no
+  accepted or unattributed-discharge state.
+
+## 3. Two readings, at three levels
+
+The device reading is the state this device's own records give a station: the fold's state as the
+sprint and context reads compute it today, from the ledger with every envelope removed
+(`station_crossing.rs:70-76`). The household reading is the furthest state the bound records of any
+of the steward's admitted devices give it, this device's own included, taken in good faith from the
+crossed copies this device holds. Furthest is read on the order no claim, claimed, fulfilled,
+accepted. Good faith has a precise meaning here. A crossed fulfilment or acceptance is one recorded
+on a bound chain (`station_crossing.rs:1890-1942`), and this device cannot re-check that it is
+established, because the fold's fulfilled needs the pinned actor claim and its accepted needs an
+established acceptance (`reconciliation.rs:775-780`, `:824-836`) and actor claims do not cross
+(S13 §13). So the household reading takes a sibling's record at its word, says once in its header
+that a sibling's fulfilment or acceptance is as that device recorded it and was checked there and
+not here, and the device reading stays the only one this device has itself established. The device
+reading's open reads no claim in this order, and its discharged, unattributed reads no claim too.
+The steward ruled on this the same day: trust makes computation cheaper. There is a deterministic
+floor, and above it a record is accepted cheaply from a device in good standing. So a sibling's
+recorded acceptance counts under accepted in the household reading, and the read does not replay a
+sibling's evidence on each row. Challenging and re-deriving another device's established state is
+the floor to reach for when a record is disputed; the way to do it is a missing node (§8). Each reading counts a station once, under the one state it reads, as the fold's states
+are exclusive (`reconciliation.rs:824-836`). A contested chain, a record unjoined to a crossed claim
+and a claim against other wording raise nothing, as the replay reads them today
+(`station_crossing.rs:1722`, `:1741-1750`, `:1913-1916`). An unbound chain is left out of the
+household reading and shows its binding failure beside the row.
+
+The read prints both and names the stations where they differ. The difference says what this device
+has yet to receive, not what to distrust. The household reading answers "where does the plan
+stand"; the device reading says what is held here. This follows the steward's ruling (§13).
+
+The scope is spelled `epr flow stations --sprint --on <path>`, the path a habit atom or a plan, as
+the presence read uses the same option name for a station address (`arrival.rs:897-918`). The skip of `sprint.rs:98-110` does
+not apply when a scope is given, so a scoped read prints every station its scope refers to. The bare
+read is the household; it keeps today's skip and prints how many stations it skipped.
+`station-sprint@1` keeps its fields, so `genesis/orchestrator/sprint.mjs:33-42` keeps working.
+
+A row names witnesses, not an origin. A record is known by its content address and its store, and it
+reads bound when an admitted device that serves it holds a verified serve statement listing that
+store (`station_crossing.rs:1654-1675`, `:1776-1801`). The envelope's closed slots carry no maker
+(`:103-116`), by design, and a folded copy does not cross again
+(`elohim/eprfs/eprfs-peer/src/allow.rs:274-277`). So a row names the store and every admitted
+device that passed copies of it and whose statement lists it, not the first in sort order, and nothing about which device made the record.
+
+Who is working a station now is already carried by the sprint read's claim activity and contacts
+(`sprint.rs:136-144`, `:186-191`) and by the presence read. The roll-up prints it per row from those
+and records nothing new.
+
+The action column keeps the sprint read's rules: `coordinate` appears only with a bound contact
+(`sprint.rs:21-32`, `:123-130`), and an unbound record leaves the device's own action and shows the
+binding failure beside it. Actions are counted as the sprint read counts them; the two readings
+count states. A head age comes from the folded heads presence already holds
+(`presence/read.rs:137-154`), not from `epr peer status`, which decodes the ledger again
+(`../peer.rs:1833-1838`); it is the time of the last exchange, not the age of any record. Every
+figure, age and binding in the mocks is illustrative.
+
+```
+$ epr flow stations --sprint --on genesis/orchestrator/.epr-meta/push-gate-pays-once.habit.md
+habit push-gate-pays-once · 37 stations · here z6Mkm5de…
+device:    16 accepted · 3 fulfilled · 0 claimed · 18 no claim
+household: 16 accepted · 5 fulfilled · 0 claimed · 16 no claim
+differ: A, CD-key-moves
+STATION       DEVICE    HOUSEHOLD  ACTION      STORE · SERVED BY
+A             no claim  fulfilled  coordinate  <incarnation> · z6MkpZRh…VMZB
+CD-key-moves  no claim  fulfilled  coordinate  <incarnation> · z6MkpZRh…VMZB, z6MkgHju…xMbu
+CD-reading    no claim  no claim   available   crossed, not bound (no serve statement from its device) · passed by z6MkgHju…xMbu
+Fence-scope   no claim  no claim   available   —
+  why: 1 ruling bafyreid5d2c5… (session d07191f5; address only)
+why (habit): invariant push-gate-pays-once.habit.md:4 · 1 ruling · 1 open finding · this device's notes only
+devices: z6MkpZRh…VMZB head folded 140 s ago · z6MkgHju…xMbu 2,310 s ago
+unknown: when each crossed record was made · records not yet folded · worktree stores
+```
+
+```
+$ epr flow stations --sprint --on genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md
+plan · 39 lines · 9 habits · here z6Mkm5de… · lines read from working tree (HEAD differs on 3 ticks)
+device:    19 accepted · 2 fulfilled · 0 claimed · 18 no claim
+household: 19 accepted · 12 fulfilled · 0 claimed · 8 no claim
+differ (10): build-earns-reach-by-attestation/F6-standing, … (all ten named)
+STATION                                          TICK DEVICE    HOUSEHOLD  ACTION      STORE · SERVED BY
+build-earns-reach-by-attestation/F6-standing     [x]  no claim  fulfilled  coordinate  <incarnation> · z6MkpZRh…VMZB
+push-gate-pays-once/CD-ci-stage-selection        [x]  no claim  no claim   available   crossed, not bound (its store is not in its device's statement) · passed by z6MkgHju…xMbu · tick: unbound
+sprint-lands-each-closure-once/F4-ask-unattended [x]  accepted  accepted   accepted    claimed on z6MkpZRh…VMZB against other wording
+  now: z6MkpZRh…VMZB session 01a27d2d… intends this station (presence)
+why (plan): 3 rulings · 2 open findings (addresses with --rows)
+devices: z6MkpZRh…VMZB head folded 140 s ago · z6MkgHju…xMbu 2,310 s ago
+unknown: when each crossed record was made · records not yet folded · worktree stores · whether every line is a Reference
+```
+
+```
+$ epr flow stations --sprint
+household · here z6Mkm5de… · 209 stations · 141 skipped (inactive habit, no claim, no contact; --on <habit> prints them)
+actions: 4 coordinate · 2 review · 21 available · 19 accepted · …
+HABIT                  DEVICE acc/ful/cla/none   HOUSEHOLD acc/ful/cla/none   DIFFER  SERVED BY
+push-gate-pays-once    16/3/0/18                 16/5/0/16                    2       z6MkpZRh…VMZB, z6MkgHju…xMbu
+devices: z6MkpZRh…VMZB head folded 140 s ago · z6MkgHju…xMbu 2,310 s ago
+why: 2 steward rulings · 7 open findings (addresses with --rows) · this device's notes only
+unknown: when each crossed record was made · records not yet folded · worktree stores · anything above the household
+```
+
+## 4. What a crossed record counts for
+
+The household reading is shown beside the device's and is not an input to the device's fold. A
+crossed record still changes no state, review or acceptance on the receiving device: local readers
+read the ledger with envelopes removed (`station_crossing.rs:70-76`), crossed records stay out of
+the habit register, reconciliation, `epr flow report` and acceptance replay (S13 §8), and actor
+claims do not cross (S13 §13). A record binds only on admission, a verified serve statement naming
+this repository and listing its store, and a station declared here (S13 §6). The existing effect of
+fresh, bound claims on the unclaimed count and the next choice stays as the code has it
+(`arrival.rs:134-140`, `station_crossing.rs:1978-1999`; S13 §6, §8, §13; S14 ruling 1).
+
+Refused: a sibling's delivery folded into the device reading; the household reading used as an
+input to the device reading, or to any choice of work beyond the existing effects of bound contacts
+and fresh claims (`arrival.rs:134-140`; `sprint.rs:123-130`, `:174`); a sibling's review read as acceptance
+here; a tick read as evidence (S10 §2); a cumulative "delivered" count that counts a station under
+more than one state; an unbound chain counted in either reading; a local verdict on a commitment
+only a sibling holds. Whether a household reading should ever let a review or acceptance be recorded
+against a sibling-held commitment is a named missing node (§8), not part of this design.
+
+The Avodah progress view compares the whole of a subject's readings to report movement
+(`app/elohim-app/src/app/avodah/declared-views/work-progress.ts:71-72`), so keeping crossed records
+out of an assertion is not enough: a household reading inside those readings would print "Evidence
+changed" when nothing changed here. This design proposes that the roll-up carry the household
+reading as a separate reading, outside the readings that comparison covers. The other choice is that
+the view compares the device reading only. Rollup-view decides between them.
+
+A tick on a bound, current crossed fulfilment is sanctioned (S13 §8) and not flagged; only an
+unbound, stale or undelivered tick is.
+
+Because the household holds where a station stands, a device that has lost its ledger can read where
+every station stands from the household reading alone, once the household's copies have crossed to
+it again. The design must keep that property. Today the siblings still hold and
+read a lost device's records; what does not hold is passing them back to it, because a folded copy
+does not cross again (`allow.rs:274-277`). No station here exercises the property (§8).
+
+## 5. The why carried upward
+
+A station has no why field (`stations_file.rs:217-235`). The roll-up draws on records that exist:
+for a station, its open observations and corrections and the rulings on its address or commitment
+CIDs; for a habit, its invariant and guards by file and line, and the governing policy's reason that
+context prints since edf5dbe5; for a plan, its `serves:` and each line's address.
+
+The station join is nearly built. The fulfilment report's `open_findings` (`fulfill.rs:574-609`)
+already selects a station's open findings from its intent and the commitments that satisfy it,
+through `closures::index`. Rollup-why extracts that selection, builds one index per read and shares
+it across rows (the function builds its own today, `fulfill.rs:584`), and adds ruling selection.
+`notes_across_with` alone is not the join: it filters closed corrections only and truncates to a
+limit (`read.rs:391-425`). This corrects the earlier statement that the join does not exist.
+
+One composer, owned by the placement read, produces all three levels; the dialogue-stasis design
+names this chain as the unbuilt `upwardChain` node (`2026-10-30-dialogue-stasis-loop-design.md:1060`).
+Rows print counts and addresses. The steward's rulings print in their own words; any other ruling,
+or one whose author cannot be resolved, prints as an address
+(`2026-11-23-placement-read-and-notes-store-design.md:531`). The line says "this device's notes
+only", because no note crosses. Nothing is stored, scored or blocking
+(`2026-12-19-reasoning-on-an-epr-design.md` §10).
+
+Answered by the reasoning-on-an-epr design's author (session fe002c05, berth note #9860,
+2026-12-20), as that author's view and not a ruling: the why line is a rendering of the placement
+read if it calls the same code, and a second read if it filters the ledger itself, because the two
+would then drift on what a closing note is. The same code is `ClosureIndex` (`closures.rs`) for
+open against closed, `notes_across_with` and `LabelMatch` (`read.rs`) for what is on a station, and
+the fulfilment report's `open_findings`, which already lists a station's open findings from them.
+Rollup-why's Verify holds the roll-up to that: its findings equal that list.
+
+## 6. The Viable System Model reading
+
+No existing file maps station, habit or plan to Systems 1–5; the repository maps the dialogue-stasis
+machinery (`2026-10-30-dialogue-stasis-loop-design.md:942-948`) and states the recursion rule,
+variety attenuated upward and amplified downward
+(`2026-07-09-peer-discovery-fractal-federation-design.md:74`). This mapping is this design's
+proposal. Each level is a whole viable system.
+
+| Level | S1 | S2 | S3 | S3* | S4 | S5 |
+|---|---|---|---|---|---|---|
+| Habit | stations | `After:`, claim exclusivity | fold, acceptor | review by another seat | `checks:`, `retire-when` | invariant, steward rulings |
+| Plan | referenced stations | cross-habit `After:`, landing lane | the plan's roll-up | the household reading beside the device's | forward sections | `serves:`, the plan's steward |
+| Household | habits across devices | berth leases, crossing channel | the household reading | each device's reading against the household's | plans, cluster state | steward, covenant, roster |
+
+The two-reading shape repeats at each level: a level's own reading beside the reading of the whole
+it belongs to, and the difference between them. A device beside its household is the only pair
+built here; a household beside its collective, and a collective beside the network, are named
+missing nodes (§8). Attenuation upward is what turns named stores and devices into counts: a
+household row names its devices, and a row above the household would count households and name
+none.
+
+System 3 at each level sees states and exceptions of the level below, not its records. Going up,
+records become one state, then only referenced stations remain and the why becomes counts, then rows
+become per-habit counts and each device a head age. Going down, `--rows` and each row's addresses.
+Passed straight through: a flagged tick, a tick with nothing delivered anywhere
+(`station-identity.feature:90`), "crossed, not bound", a sibling silent past its freshness, and an
+acceptance reopened (`work-progress.ts`).
+
+What follows a record that fails a challenge, and what standing costs to lose, is the work of the
+protocol's existing feedback design (`genesis/docs/superpowers/specs/2026-08-10-algedonic-feedback-signal-design.md`),
+not of this read: the stations where the two readings differ and the chains that do not bind are
+things a declared measure can sense. The read mints no `AlgedonicSignal`: that type needs a stock, a limit and a bound
+(`elohim/epr/src/algedonic.rs:240-252`), and a read writes nothing.
+
+## 7. Printed as unknown
+
+When each crossed record was made (`CrossedReading` has no time, and `occurredAt` does not follow
+append order); records not yet folded; worktree stores, which do not cross (S13 §7); whether plan
+lines were read from HEAD or the working tree; whether every plan line is a Reference; anything
+above the household. Which device made a record is not printed as unknown, because the read does not
+ask it: a record is known by its address and its store (§3).
+
+## 8. Above the household (design only)
+
+Missing nodes:
+
+- A steward-signed household statement, where devices stop being named. Serve statements are
+  device-signed only (S13 §6).
+- A per-fold anonymity floor, already an open gap
+  (`2026-08-11-measure-dynamics-confidence-ontology-design.md:514-518`;
+  `genesis/data/timeline/backlog/measure-family-borrows-backlog.md` row 10). Households stop being
+  named only once it exists.
+- Notes-cross, open under this habit.
+- An addressable sibling commitment, so a review is recorded where the reviewer sits; and with it,
+  whether a household reading should ever let a review or acceptance be recorded against a
+  sibling-held commitment.
+- A folded copy passed back to a device that lost its store, so that the recovery property of §4
+  holds end to end.
+- Actor claims that cross, or another way for one admitted device to challenge and re-derive a
+  state another established, so the household reading can say established and not only recorded.
+- The collective's and the network's own readings, each beside the reading of the level above it.
+
+A household row is class C: recomputed on each read from A2 declarations, B2 records and C intents
+(S08, lines 676-682). The class at council and pool is open; the candidate designs disagreed and
+none is adopted. The commons design's Q3 lists "a dashboard" among the things the elohim does
+not do (`.claude/skills/elohim-commons-design/SKILL.md:79`).
+
+## 9. The same read for a harvest-to-table flow
+
+The siblings are the grower's own admitted devices. The kitchen that receives the delivery is
+another agent, and crossing does not reach it; a receiver does not fulfil the grower's commitment,
+and acceptance is an event on that commitment.
+
+```
+$ epr flow stations --sprint --on plans/harvest-to-table.md
+plan · 3 lines · here z6Mk…F1
+device:    1 accepted · 0 fulfilled · 1 claimed · 1 no claim
+household: 1 accepted · 1 fulfilled · 1 claimed · 0 no claim
+differ: wash-and-pack
+INTENT              DEVICE    HOUSEHOLD  ACTION      STORE · SERVED BY
+lift-garlic-bed-3   accepted  accepted   accepted    —
+wash-and-pack       no claim  fulfilled  coordinate  <incarnation> · z6Mk…F2
+deliver-to-kitchen  claimed   claimed    claimed     crossed, not bound (its store is not in its device's statement) · passed by z6Mk…F2
+why: wash-and-pack 1 open finding <note CID> · this device's notes only
+devices: z6Mk…F2 head folded 90 s ago
+unknown: when each crossed record was made · records not yet folded
+```
+
+Keys and figures are illustrative. The practice the intents serve is a `ProcessSpec`, and one run
+of it a `Process` (`model.rs:64`, `:419`). No quantity prints: the crossed record carries none
+(`station_crossing.rs:1426-1442`), and an `Intent` holds an action, a resource specification, its
+scope and who raised it, with no quantity (`elohim/epr-rea/src/model.rs:82-90`).
+
+## 10. Cost
+
+Unmeasured. Known costs: context decodes and clones the 43 MB ledger (`context.rs:198-199`);
+`stations::declared` walks the git history of every stations file (`station_history.rs:617-680`)
+and runs at least twice on the context path (`stations.rs:1132-1135`, `walk.rs:244`); each station
+rescans the ledger and each commitment rescans it again (`reconciliation.rs:305-385`, `:1255`),
+with linear lookups in acceptance (`acceptance.rs:768-772`).
+
+The sprint read skips the walk and edge index and still takes 42 s, which suggests the walk is not
+the whole cost. An index keyed by intent would not reach fulfilments, verdicts or acceptances, which
+key on the commitment. So the first station profiles the 42 s sprint read before anything is built.
+
+A first reading by difference was taken on Shem on 2026-12-20, one run of each read, processor
+seconds of the child process, with the device at a load average near 20 and a ledger of 40,576
+lines (43 MB). It is not the per-leg profile Rollup-cost asks for.
+
+| Read | Wall | Processor |
+|---|---|---|
+| `epr flow concerns --corrections` (ledger decode and the closure index) | 1.2 s | 1.0 s |
+| `epr flow stations --arrival --refresh` | 13.1 s | 10.9 s |
+| `epr flow stations --presence --json` | 13.5 s | 11.4 s |
+| `epr flow stations --sprint --json` (two runs) | 25.7 s, 25.1 s | 23.3 s, 23.7 s |
+| `epr flow context <one habit atom> --json` | 35.2 s | 30.0 s |
+
+Three things follow. The reads are bound by computation and not by disk: nine tenths of the wall
+time is processor time. Decoding the ledger is about one second, so it is not the cost. About eleven
+seconds are common to the presence, arrival and sprint reads, and the sprint read adds about twelve
+more; which of declaration history, binding verification and crossed replay makes up the common
+eleven, and whether the added twelve is the per-row evidence, is what the profile must say.
+
+A per-leg reading followed the same day, from a timing switch built for it (`EPR_FLOW_TIMING=1`,
+branch `feat/rollup-cost-profile`, commits bca54d9d and f1b9ad0b, not landed): three runs of the
+sprint read and one of the presence read on Shem, a debug build, load average near 12. Legs nest
+and their times include the legs inside them. The raw output is kept, untracked, in the main
+checkout at `genesis/local-dev/station-rollup/`.
+
+| Leg of the sprint read | Calls | Seconds, three runs |
+|---|---|---|
+| whole read | 1 | 21.9, 21.3, 27.9 |
+| the loop over stations | 1 | 11.8, 11.5, 14.8 |
+| establishing a commitment's evidence, inside that loop | 187 | 10.5, 10.4, 13.0 |
+| validating a record and its structure, inside that | 152 and 608 | 4.7 and 8.6, first run |
+| opening and decoding the actor store | 3,849 | 1.7, 1.7, 2.0 |
+| reading declarations (a history walk is 2.0 of it) | 1 | 3.8, 3.5, 4.5 |
+| recent landings | 1 | 3.6, 3.5, 5.0 |
+| ledger decode | 1 | 1.0, 1.1, 1.3 |
+| crossed records: collect, bind and replay | — | under 0.3 in each run |
+
+So about half the read is this device establishing again the evidence of commitments it recorded
+itself, on every read. The reviewer's candidate, the actor store, is decoded 3,849 times in one
+read and costs under two seconds: real, and not the dominant leg. Everything done with sibling
+records is too small to appear. The presence read spends 7.5 of its 14.4 seconds on the same
+evidence leg, over 89 commitments. Three legs were not expected: the landings, the declaration
+history walk, and classification of declarations (1.2 s).
+
+What this decides for the build order. An index over the ledger is not needed. A scoped read saves
+in proportion to the commitments it does not establish, and the household reading costs nothing
+measurable. The saving that reaches ten seconds for the whole household is not establishing again
+what this device already established, which is a question of where an established result may be
+kept. §10a answers it. This is one device and a debug build; Rollup-cost's
+Verify asks for the shares recorded as a habit delta once the station can be claimed.
+
+## 10a. Established once, appealable always
+
+Status: THEORY. Nothing in this section is built. It answers the question §10 raised, where an
+established result may be kept, and it is written against the stances of
+`genesis/docs/content/elohim-protocol/values-forward.md`, cited by number.
+
+The question as first put was a false choice between a stored result and establishing everything
+again on every read. A stored summary that nobody signed and nobody can appeal is what this habit's
+guard refuses, and rightly. Establishing everything again on every read is a device declining to
+take its own earlier judgment at its word, which is trust eliminated and not trust made
+load-bearing (Stance II.4). The values already name the third thing. Establishing a commitment's
+evidence is an act of judgment, and the audit is the price of the sight (Stance II.3): the act is
+recorded where it is made, signed, and open to appeal. That record is an attestation in the sense
+of `genesis/docs/superpowers/specs/2026-11-24-verdict-is-an-attestation-on-an-artifact-design.md`
+§4a, which the steward's answers of 2026-11-25 already let stand in for a re-run when the result is
+deterministic for its key (§9a of that design).
+
+What is attested. One statement per establishment: the judge (the validator's own version), the
+key (a content address over every record the judgment read: the commitment, its fulfilments,
+reviews and verdicts, the actor claims it pins, the station's wording digest and the report bytes),
+the result, and the signer. It is written by the acts that already write, which are fulfil, review
+and accept, and by one catch-up verb for commitments established before this existed. A read
+writes nothing. A read looks the key up: the same key from the same judge is the same question, so
+its attested result is taken at its word. Any record changing under a commitment changes the key,
+so there is no invalidation rule to get wrong; a changed commitment is simply a miss and is
+established again.
+
+What it is not. It is not the acceptance. The steward's acceptance, a reviewer's verdict and the
+actor's claim remain the records they are; the attestation says only that this judge read these
+records and found them to establish this result. It never stands in for an authority, and a
+statement from a device the steward has not admitted counts for nothing, as an unbound crossed
+record does (§3).
+
+How good faith is made cheap, and bad faith dear, by the same rule for a person, a device and an
+agent:
+
+1. The floor is deterministic (Stance II.1). The key covers the inputs, so a result cannot be
+   attached to records it was not derived from, and anyone holding the records can derive it again.
+2. The cheap path is earned by standing (Stance III.2). An attestation is taken at its word when
+   its signer is admitted, its binding holds, and no disagreement stands open against that signer
+   for that judge.
+3. Appeal is always open, and some of it is drawn by lot. Every read establishes again a small
+   drawn sample of the attestations it relied on, which the signer cannot predict, and anyone may
+   ask for a named commitment or for all of them to be established again. At about 56 ms a
+   commitment (10.5 s over 187, §10), a sample of five costs a third of a second.
+4. The sample grows with reliance. The more of a reading rests on one signer, and the faster a
+   signer produces attestations, the larger the share of them drawn. This is the friction gradient
+   of Stance II.1 applied to trust: standing that is leaned on harder is examined more.
+5. A disagreement is recorded beside the original and never over it, as the enrichment record of
+   the attestation design does. Most disagreements in a human-shaped world are honest: a judge of
+   another version, a ledger not yet caught up, a report edited in place. So the record says what
+   was compared and what differed, and it renders no verdict on the signer.
+6. The consequence falls on reach and nowhere else (Stance IV.2). While a disagreement stands open,
+   that signer's attestations for that judge are established again and not taken at their word:
+   the signer has narrowed its own cheap path. Nothing is erased, nothing is locked, and the
+   device's own work continues at full cost.
+7. There is a way home (Stance II.4). Each later agreement, on the sample or on appeal, counts
+   toward closing the disagreement, and the steward may close or uphold it by a ruling note. No
+   state is terminal.
+8. Repair is cheap because the boundary of §4 holds. A wrong attestation can have misled a reading
+   and nothing else: it changed no state, review or acceptance. Repair is one establishment and one
+   disagreement record.
+9. The rate of disagreements is a stock a declared measure can carry to the existing feedback path
+   (§6). This read mints no signal.
+
+What this does to the levels above the household. The steward ruled for attestations that one
+agreeing producer suffices at the reach a result has today and that more are expected as reach
+grows (§9a of the attestation design). The roll-up inherits that: within a household one
+attestation by an admitted device is enough, and a council reading a household's counts asks for
+agreeing producers in proportion to how far the reading travels. That, and not anonymization
+alone, is what a reading pays to graduate.
+
+What is not known. Where the attestation lives and its five p2p-design-gate answers are an open
+gap of the attestation design itself (its §4a) and are not answered here. Whether one device can
+check another's signature on such a statement is the same design's second gap; until it closes,
+this section is good for a device's own attestations and for nothing a sibling signs. The sample
+size, the growth rule of step 4 and the number of agreements that closes a disagreement are
+parameters to be measured, not asserted. Established-once builds the device's own half first.
+
+### Review of this section, 2026-12-20
+
+Codex astra 6.3 reviewed this section the same day and returned FIX FIRST; its report is kept,
+untracked, in the main checkout at `genesis/local-dev/station-rollup/`. Four findings change what
+is written above, and they are accepted as found.
+
+The key as described is not closed. The judgment also reads actor-binding and appointment rulings
+with their witnesses (`acceptance.rs:194-222`, `:601-663`), the repository's agent declaration
+(`:257-280`), every evidence file a report names (`:314-319`, `:447-458`), scenario source bytes
+(`reconciliation.rs:1323-1351`), later corrections, red runs and adverse reviews against the
+commitment or anything it produced (`:1378-1419`), and issues the caller supplies
+(`:152-193`, `:1425-1427`). A result taken at its word under an open key can be stale. This is the
+condition the steward's answer of 2026-11-25 already set for attestations: a class becomes eligible
+when its key is shown to cover what the judgment reads and its shadow has agreed with fresh runs.
+The same holds here, so the claim of step 1 is a target and not a fact.
+
+A content address proves which records were read, never that the judge was run honestly. An
+admitted signer can attest a false result for its own work, and the sample finds it only with some
+probability. What it gains is bounded by §4 to a misleading reading, which can hide an outstanding
+review or misdirect attention; it creates no acceptance.
+
+Restoration as written can be earned on easy commitments while the false statement stands. It
+needs the disputed key itself established again, distinct draws, and the steward's ruling.
+
+A read that finds a disagreement has nowhere to write it. The read returns it and establishes the
+affected rows afresh; a separate, explicit act appends the signed record that names the original.
+Until that record exists, the narrowing of step 6 does not persist between reads. And reuse must be
+kept out of the write paths, which share the evidence function (`reconciliation.rs:1001-1026`,
+`fulfill.rs:1347-1354`).
+
+What follows for the build. The reviewer's simpler first step is taken, and it needs no trust
+question at all: within one read, compute a judgment over the same records once and decode the
+actor store once (3,849 decodes and 608 structure validations for 152 records in one read, §10).
+That is the station Read-computes-once, and the household read waits on it and not on the
+attestation. Established-once stays declared, runs in shadow first, and is met only when its key
+is shown closed on two devices.
+
+
+## 11. Stations
+
+Under `agents-arrive-briefed`, in `genesis/agentic/.epr-meta/agents-arrive-briefed.stations.md`.
+
+| Station | Title | After | Verify |
+|---|---|---|---|
+| Rollup-cost | the seconds of the all-stations read and of the plan-level context read are attributed to their legs before any roll-up is built | — | a profile on Shem names the share of ledger decode, declaration history, binding verification, actor-store decode and per-station evidence in each of the two reads, recorded as a delta in this habit's atom |
+| Presence-declared | the brief presence read shows a sibling's record against the station it belongs to, and reads not declared here only for a station this device does not declare | — | with push-gate-pays-once/A declared on this device, the brief presence read shows the sibling's fulfilment against A and not as undeclared, inside the seven seconds its hook allows |
+| Read-computes-once | within one read, a judgment over the same records is computed once and the actor store is decoded once | Rollup-cost | with the timing switch on, the all-stations read decodes the actor store once and validates each record once; its output is byte-identical to the read before the change on the same ledger; nothing is kept after the read ends |
+| Established-once | a commitment's evidence is established when it is acted on and attested, and a read takes that attestation at its word while the records under it are unchanged | Read-computes-once | in shadow first: over every commitment on Shem's ledger and on a second device, the attested result equals the result established afresh, and a fixture that changes each input the judgment reads in turn changes the key; an attestation whose signed result was altered is found on a controlled draw; a disagreement is appended by an explicit act and never by a read; restoration needs the disputed key established again and the steward's ruling; an attestation from a device the steward has not admitted counts for nothing |
+| Rollup-scope | the station read takes a habit or a plan as its scope and prints every station that scope refers to, each with this device's own state | Rollup-cost | for a plan that refers to 39 stations across nine habits, one read prints 39 rows with none left for a further request, a station of an inactive habit with no claim included, and each state equals the context read's state for that station |
+| Rollup-witnesses | a sibling's record beside a station names the store it belongs to and every admitted device that serves it, and reads crossed, not bound when no serving device binds | — | where two admitted devices serve one store the row names the store and both devices; a station with records from two stores shows both; an unbound record leaves this device's action as it was and reads crossed, not bound with its reason; the crossing record gains no field |
+| Rollup-why | each roll-up row carries the count and addresses of its station's open findings and rulings, from the one selection the fulfilment report uses | Notes-by-subject, Rollup-scope | the fulfilment report and the roll-up call one shared selection and for one station list the same open findings; a steward's ruling prints in its own words and another session's as an address; the read stores nothing and says its notes are this device's only |
+| Rollup-household | the station read gives two readings side by side, what this device's own records hold and what the steward's admitted devices hold between them, and names the stations where the two differ | Rollup-scope, Rollup-witnesses, Cross-live-proof, Read-computes-once | run on Shem and on a second device: each habit shows the device reading, the household reading from bound records and the stations that differ; a sibling's fulfilment moves the household reading and the difference and changes no state, review or acceptance on this device; each device shows the age of its last folded head and the age of each sibling record reads unknown |
+| Rollup-view | the Avodah progress view reads a plan's roll-up through the reconciliation reader it reads today, with the household reading beside the device's | Rollup-scope | the view renders a plan's stations from the roll-up, and a sibling's record arriving moves the household reading and is not reported as this device's evidence changing |
+| Rollup-in-seconds (finish line) | a steward asks where a plan stands and gets every station, what this device holds, what the household holds and where the two differ, in one read, in seconds | Rollup-household, Rollup-why, Rollup-view | the two scenarios tagged @concern:agents-arrive-briefed in station-identity.feature pass, and the read of the 39-station plan completes within the seconds the design states, three times on Shem and once on a second device |
+
+The seconds the finish line refers to are ten (§0).
+
+Declared on branch `docs/station-rollup-read-2`, re-run with the station verbs on dev's stations file after an earlier branch was cut from an older base; the station first drafted as Rollup-origin is Rollup-witnesses. No station carries the move of the
+pure state fold into epr-rea (§2): S12 §6.1 designs it, and whether Rollup-scope needs it first is
+for Rollup-cost's profile to say.
+
+## 12. Open questions, and what is least sure
+
+1. The class of a roll-up row above the household, and who holds it.
+2. Whether one station's slice of the ledger suffices for acceptance replay
+   (`acceptance.rs:768-772`); if not, an index cannot replace the rescans.
+3. Whether every ruling's author can be resolved to the steward or not.
+4. Where a refused acceptance, a stale state and a superseded claim sit on the household reading's
+   order of furthest states.
+5. Whether the roll-up carries the household reading as a separate reading or the Avodah view
+   compares the device reading only (§4); Rollup-view decides.
+6. How a store only one device serves comes to be served by another, so the recovery property holds
+   for every store (§4, §8).
+
+Least sure: the parameters of §10a (sample size, how it grows with reliance, what closes a disagreement), and whether the household's System 1 is its habits or its devices.
+
+## 13. Review and ruling
+
+Reviewed by Codex astra 6.3 on 2026-12-20; its report and the prompt it answered are kept, untracked, in the main checkout at `genesis/local-dev/station-rollup/`. A second check of this revision by an Opus seat the same day found §11 out of step with the reworded stations and the household states undefined against what crossed records establish; both are corrected here. The verdict was FIX FIRST on four items.
+
+- B1: the mock gave an unbound record the action `coordinate`, which needs a bound contact, and
+  mixed action counts with state counts. §3 keeps the device's own action for an unbound record,
+  shows the binding failure beside it, and keeps action counts apart from state counts.
+- B3: the sprint read skips stations of inactive habits; the origin device cannot be read from the
+  records; the finding join exists in `fulfill.rs`; the Avodah view compares whole readings. §3
+  lifts the skip for a scoped read and counts it on the bare read, and names store and serving
+  devices in place of an origin; §5 extracts the existing selection; §4 keeps the household reading
+  out of what the view compares, or leaves that to Rollup-view.
+- B5: Rollup-origin needed provenance the records do not carry, so Rollup-household could not be
+  met. The station is now Rollup-witnesses, which as §3 designs it needs none. Rollup-view and Presence-declared stay
+  independent.
+- B6: the scenario gave D a delivery without its claim, counted A as both delivered and accepted,
+  and checked no store, binding, finding or ruling. As it now reads (`station-identity.feature:238-257`)
+  it gives D a crossed claim and delivery, counts each station once, and checks the store, the
+  device that passed the copies and an unbound record. Findings and rulings stay with Rollup-why's
+  Verify, and the 39-station two-device timing with Rollup-in-seconds.
+
+The steward's ruling, given after the review: "The network holds the root, not the device, that's a
+protocol design." Both readings are held: the difference between them shows where the local
+artifacts are at the device level, while the household, the collective and the network hold the
+real root, and session state flows live from agents working on the network so they can coordinate.
+"The social compute substrate is to suggest that real sovereignty, safety, abundance, and freedom is
+afforded through systems of trustful good-faith community. Remember grandmas' identity is never
+lost. We're working from that same principle."
+
+This revision has not itself been re-reviewed by that seat.
