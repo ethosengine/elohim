@@ -5,18 +5,21 @@ Feature: A steward verifies a Brit release on a private test channel
   So I can check what would be installed before changing either device
 
   Scenario: Publishing and reading a private release leaves the installed tool alone
-    Given the two devices hold independent builds of the four Brit executables
+    Given each device independently built the four Brit executables from the same commit
+    And both builds used the release recipe and its pinned Linux build image
     And the receiving steward trusts the publishing device for this private trial
     When the publisher makes a manifest the first head of the private channel
     And the receiver retrieves that head by its signed announcement
     Then the receiver verifies the source, build method and target
     And each advertised content address matches the receiver's independently built executable
-    And the receiver recomputes the complete installation closure including the rakia alias
+    And the advertised installation closure matches the receiver's independently computed closure
+    And both closures include the rakia alias pointing to the brit executable
     And neither device switches its installed Brit
 
-  Scenario: A damaged executable prevents staging
+  Scenario: A different build of the same commit prevents staging
     Given a signed private head naming a release that passed its tests
-    When one locally held executable differs from its advertised content address
+    And the receiver built the same commit directly in its workspace
+    When a workspace executable differs from its advertised content address
     Then the receiver refuses the release before making any staged installation available
 
   Scenario: Publication has its own outcome
