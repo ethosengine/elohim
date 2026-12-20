@@ -1706,10 +1706,10 @@ habits:
       - "a2o @concern:runtime-upgrade-propagation (genesis/a2o/features/delivery/runtime-upgrade-propagation.feature — Stations 1-9 RUNNABLE on holochain 0.7 (it8/it9 2026-09-04, 9/9 twice; r12 2026-09-02 8/8 on 0.6): steps/delivery/runtime-upgrade-propagation.steps.ts composes the three drivers against the household mesh; the two constitutional scenarios stay scenario-level @wip / pending)"
       - "manual chain (mesh): genesis/a2o/scripts/epr-release-package.ts (T1) → release-ceremony.ts channel create / publish / promote / revert <manifest> (T2) → GET /admin/adoption on every peer (T3/T4) → release-attestation-probe.ts EXIT=0 (T5)"
     evidence: >
-      DELTA 2026-12-18 (row 265). The signed version supplies the builder exclusion. Household probe `release-soak-probe-1797569793387` counted two and excluded one. Stations 1–3 passed and the reader measured 1/1, with earned declaration blocked on the fixture's device mandate (report `20261218T045036Z-d9905ec0`).
-    evidence-fingerprint: sha256:f39703104a3bd400
-    evidence-bytes: 35568
-    evidence-entries: 27
+      DELTA 2026-12-20 (status unchanged). Private Brit 0.4.3 test head bafkr4igyylvn4v63ife6tvvla6xpitflw74iw6yk6wkh62iza2kupuaqnq reached Shem via Berth #697–701. Shem verified 2,215 bytes and the manifest CID in #9712. Two local tests cover staging, refusal and changelog projection. No fulfilled commitment named the release commit. This trial extends the schema only in memory and elects no production head.
+    evidence-fingerprint: sha256:21324f09d032d233
+    evidence-bytes: 35978
+    evidence-entries: 28
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-09-01-runtime-artifacts-elected-content-design.md (§5 verify floors, §10 receipt chain)"
       - "arc: genesis/data/timeline/backlog/upgrade-propagation-p2p-design-arc.md (cycle-time table)"
