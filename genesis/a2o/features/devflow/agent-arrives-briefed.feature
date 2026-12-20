@@ -15,15 +15,19 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
   - Checkout: a working copy of the repository on a device. A device has one main checkout and may have worktrees: further checkouts linked to it,
     each made for one line of work and removed when that work lands. A worktree is not a device: it has no roster entry and no note store of its own.
     A note written from a worktree goes to the device's one note store, kept with its main checkout, so removing the worktree loses no note.
+    A worktree can still hold a request (below), which is not yet a note.
   - Conductor: an agent that dispatches others. Seat: the role an agent is dispatched to fill, such as implementer; an isolated seat judges unaided.
   - Target: the directory the work is about. Governance package: a directory's governed files (purpose, rules, habits). Habit: a promise bound to a runnable check, the scenario tagged with its name.
   - Task: one piece of work, given by a prompt, a dispatch, a commitment (a unit of work in the device's ledger) or a contract, recorded when given.
   - Covenant: what Matthew permits one session, granted only after it opens, ending with it. Grant: a record Matthew signs letting what it names act for him, within a bound until an expiry.
   - Contract: an unattended scripted run's fixed declaration of its objective and the grant its steps act under.
+  - Launcher: a scripted run's own program, outside any sandbox, that starts each of the run's steps and keeps a record of each.
+  - Request: what a step asked `epr` to keep as a note while it could not write to the note store. It is not yet a note and has no address. It waits in a place
+    the step's launcher made inside the worktree, which is not a note store, until that launcher has `epr` keep it as a note; removing the worktree first loses it.
   - Rung: one check on a task's done ladder, each stricter than the last. Acceptance of a done task is Matthew's alone.
   - Appreciation seat: a seat that did no part of the work, judging a done task from its artifact and trail (its evidence, commands and steering).
   - Note: a record `epr` keeps on a file or on a commitment: a ruling (a decision, with its reason), a correction (what a surface got wrong, and the truth), a steering
-    (what an agent was told to do differently) or a finding (a cause an agent worked out). A note on a file is held to the file's content when it was written; one on a commitment, to the commitment.
+    (what an agent was told to do differently) or a finding (a cause an agent worked out). Every note is given with a reason in words, a finding's being its cause, and `epr` refuses one given without it. A note on a file is held to the file's content when it was written; one on a commitment, to the commitment.
   - Rule: a standing instruction a governance package declares, with its reason. A rule is tracked and git carries it; a ruling is a note and stays on its device.
 
   The brief, under a heading naming the agent's level ("minimal" or "detail", bound to its model by its runtime's table) and seat, if any, has four parts:
@@ -195,16 +199,21 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
     And the conductor dispatches a second implementer, working in the main checkout, with the import task at the garden directory
     Then the brief pushed before the second implementer's first act gives that finding as the latest finding in the task's working record, with the note's address
 
-  Scenario: A finding recorded in a sandbox that cannot reach the device's note store waits for the scripted run, and the next agent reads it from the main checkout
+  Scenario: A cause worked out in a sandbox that cannot write to the device's note store waits as a request until its step ends, and the next agent reads the finding from the main checkout
     Given "device-a" holds its main checkout and a worktree linked to it, made for the import task
-    And a scripted run's contract gives the import task to an unattended step working in that worktree, inside a sandbox that lets it write only within the worktree
-    And so the note store kept with the main checkout is out of the step's reach, and its launcher, outside the sandbox, has given the step an empty place inside the worktree for notes it cannot record
-    When the step records a cause as a finding on the import task's commitment, running `epr` inside the sandbox
-    Then `epr` checks the finding as it checks any note, and answers that it is deferred: it waits in that place as one request, the launcher records it when the step ends, and it has no address yet
-    And the note store kept with the main checkout does not hold it yet, and the worktree holds no note store of its own
-    When the step ends, and the launcher records each request the step left, under the step's session
-    Then the note store kept with the main checkout holds that finding, attributed to the step's session
-    And the scripted run's record of the step keeps the request beside the finding's address
+    And the import task has a commitment, and a scripted run's contract names that commitment as its objective
+    And the run gives the import task to an unattended step working in that worktree, inside a sandbox that lets it write only within the worktree
+    And so the step cannot write to the note store kept with the main checkout
+    And the run's launcher has made an empty place inside the worktree for requests, and told `epr` in the step where that place is
+    When the step, running `epr` inside the sandbox, asks it to keep a finding on the import task's commitment and gives no reason
+    Then `epr` refuses for the missing reason, and no request waits in that place
+    When the step, the same way, asks `epr` to keep a cause it worked out as a finding on the import task's commitment
+    Then `epr` answers that what it was asked waits as a request, with no address yet
+    And one request waits in that place
+    And the note store kept with the main checkout holds no finding from the step, and the worktree holds no note store of its own
+    When the step ends, and the launcher has `epr` keep each request waiting in that place as a note
+    Then the note store kept with the main checkout holds that cause as a finding on the import task's commitment
+    And the launcher's record of the step keeps the request beside the finding's address
     When a conductor holding a covenant from Matthew dispatches an implementer, working in the main checkout, with the import task at the garden directory
     Then the brief pushed before the implementer's first act gives that finding as the latest finding in the task's working record, with the note's address
 
