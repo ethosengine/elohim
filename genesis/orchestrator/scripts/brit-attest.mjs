@@ -579,7 +579,8 @@ export async function main(argv, { env = process.env } = {}) {
             && incoming.orchestratorBuild >= (previous?.orchestratorBuild ?? 0)
             && ['receipt', 'branch', 'build', 'result'].some(field =>
               incoming.gateExecution?.[field] !== previous?.gateExecution?.[field]);
-          if (!gateChanged && existing.node.inputsHash === inputs && existing.node.success === success) {
+          if (commitBound(p.step, existing.node, commit) && !gateChanged
+              && existing.node.inputsHash === inputs && existing.node.success === success) {
             report.present.push(entry);
             console.error(`[brit-attest] present ${p.step}`);
             continue;

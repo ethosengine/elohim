@@ -410,7 +410,7 @@
     },
     "genesis/orchestrator/scripts/brit-attest.mjs": {
       "mode": "100644",
-      "sha256": "15fc7e04e3b14c3a43b53ef8de744eb1f8e437d898d96a2fa84e4cee03bcb7d7",
+      "sha256": "302eebb77a3820882011a073f8c2ac4558db30257a29f48b1ba08cfbda9ba4d5",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/station-check-guard.mjs": {
