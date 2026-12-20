@@ -14,6 +14,13 @@ use std::{
 /// stalled input and the slow fake gate-runner each take.
 const WOULD_TIMEOUT_MS: u64 = 1000;
 
+/// How much the stalled forecast may add to an ordinary `device status`. The budget is 1 s and
+/// the stalled input holds for 10 s, so any bound well under 10 s shows the forecast stopped at
+/// its deadline. The bound was 2 s until a device at load 20, running three cargo jobs, added
+/// 2.030 s (2026-12-20: ordinary 2.888 s, forecast 4.918 s): each side of the subtraction is a
+/// whole process run, and on a loaded device two such runs differ by more than a second.
+const WOULD_STALL_OVERHEAD_BOUND: Duration = Duration::from_secs(5);
+
 /// The budget as the forecast names it.
 fn would_label() -> String {
     if WOULD_TIMEOUT_MS.is_multiple_of(1000) {
@@ -555,10 +562,11 @@ fn would_input_stall_is_reported_within_deadline_without_changing_status_exit() 
     let forecast_overhead = forecast_elapsed.saturating_sub(ordinary_elapsed);
     eprintln!(
         "would stall: ordinary {ordinary_elapsed:?}, forecast {forecast_elapsed:?}, overhead \
-         {forecast_overhead:?} (bound 2s, budget {WOULD_TIMEOUT_MS} ms)"
+         {forecast_overhead:?} (bound {WOULD_STALL_OVERHEAD_BOUND:?}, budget {WOULD_TIMEOUT_MS} \
+         ms)"
     );
     assert!(
-        forecast_overhead < Duration::from_secs(2),
+        forecast_overhead < WOULD_STALL_OVERHEAD_BOUND,
         "forecast added {forecast_overhead:?}: ordinary {ordinary_elapsed:?}, forecast \
          {forecast_elapsed:?}"
     );
