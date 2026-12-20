@@ -14,7 +14,8 @@
 // 2026-10-15, -17, -19, -22, -27, -31 and 11-01. Habit `careless-reds-cost-seconds`.
 
 import { attestedSubmodules, LIST_PATH, modulePaths } from './attested-list.mjs';
-import { accessSync, constants, existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { resolveArk } from './gate-ark.mjs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -433,23 +434,10 @@ export function checkStorageClientDist({ root, projects }) {
     [['pnpm', '--filter', '@elohim/storage-client...', 'run', 'build']]);
 }
 
-/** The elohim dev pool slot the agentic-shift harness falls back to (`just gate elohim-ark` builds it). */
-export const ARK_DEV_SLOT = '/projects/.cargo-target-pool/family/dev/elohim/dev/debug/ark';
-
-function isExecutable(path) {
-  try { accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; }
-}
-
-/**
- * agentic-shift's harness runs `ark`: $ARK_BIN, else `ark` on PATH, else the elohim dev slot.
- * With none, its tests fail in setUp (26 of them, 2026-10-31; landing queue S4-3).
- */
-export function checkArk({ projects, env = process.env, executable = isExecutable }) {
+export function checkArk({ projects, root = ROOT, env = process.env, executable }) {
   if (!projects.some(p => p.name === 'agentic-shift')) return null;
-  const onPath = (env.PATH || '').split(':').filter(Boolean).some(dir => executable(join(dir, 'ark')));
-  if ((env.ARK_BIN && executable(env.ARK_BIN)) || onPath || executable(ARK_DEV_SLOT)) return row('ark', 'ok');
-  return row('ark', 'REFUSED', 'no ark binary ($ARK_BIN, ark on PATH, or the elohim dev slot) — the agentic-shift harness fails in setUp',
-    'just gate elohim-ark');
+  const result = resolveArk({ root, env, executable });
+  return result.path ? row('ark', 'ok') : row('ark', 'REFUSED', result.why, 'just gate elohim-ark');
 }
 
 /** Workspace libraries a gate imports from a built dist/ (nothing builds them before lint). */
@@ -760,7 +748,7 @@ export function runPreflight({ root = ROOT, projects, env = process.env, spawn =
     ...timed(() => checkTmpdir({ projects, env })),
     ...timed(() => checkNodeModules({ root, projects })),
     ...DIST_CHECKS.flatMap(check => timed(() => check({ root, projects }))),
-    ...timed(() => checkArk({ projects, env })),
+    ...timed(() => checkArk({ projects, root, env })),
     ...timed(() => checkCargoDeny({ root, projects, spawn, changed: exact })),
     ...timed(() => checkCargoLocks({ root, projects, spawn, env, changed: exact })),
     ...timed(() => checkCBaselineOffer({ root, projects, env, spawn, hostTriple })),
