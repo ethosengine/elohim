@@ -48,18 +48,18 @@ export function nativeEvidence(tool, repo, methods) {
   const commit = run(repo, 'brit', ['rev-parse', 'HEAD']);
   assert.match(commit, /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
   const step = 'gate:' + gate;
-  const note = JSON.parse(
-    run(repo, 'brit-build-ref', [
-      '--repo',
-      repo,
-      'build',
-      'get',
-      '--step',
-      step,
-      '--commit',
-      commit,
-    ])
-  );
+  const raw = run(repo, 'brit-build-ref', [
+    '--repo',
+    repo,
+    'build',
+    'get',
+    '--step',
+    step,
+    '--commit',
+    commit,
+  ]);
+  assert(raw, 'no verified gate evidence for ' + step + ' at ' + commit);
+  const note = JSON.parse(raw);
   const signer = JSON.parse(run(repo, 'brit-build-ref', ['--repo', repo, 'signer', '--json']));
   assert(
     note.agentId &&
@@ -228,23 +228,39 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     .split('\n')
     .filter(Boolean)
     .map(line => JSON.parse(line));
-  const expected = describe(
+  const report = {
     tool,
-    dir,
-    rows,
-    tool === 'brit' ? null : nativeEvidence(tool, repo, methods)
-  );
-  console.log(
-    JSON.stringify({
+    tests: 'unmeasured',
+    publication: 'not attempted',
+    retrieval: 'not attempted',
+    reproducibility: 'unmeasured',
+  };
+  let phase = 'tests';
+  try {
+    const expected = describe(
       tool,
+      dir,
+      rows,
+      tool === 'brit' ? null : nativeEvidence(tool, repo, methods)
+    );
+    Object.assign(report, {
       tests: expected.tests,
+      closure: expected.closure,
       changes: expected.changes,
       provenanceGap: expected.provenanceGap,
-    })
-  );
-  console.log(
-    JSON.stringify({ publication: publishRelease(store, dir, expected), closure: expected.closure })
-  );
-  const head = retrieve(store, destination, expected, { tool, triple, isa: descriptor(tool).isa });
-  console.log(JSON.stringify({ retrieval: head, reproducibility: 'unmeasured' }));
+    });
+    phase = 'publication';
+    report.publication = publishRelease(store, dir, expected);
+    phase = 'retrieval';
+    report.retrieval = retrieve(store, destination, expected, {
+      tool,
+      triple,
+      isa: descriptor(tool).isa,
+    });
+  } catch (error) {
+    if (phase !== 'tests') report[phase] = 'refused';
+    report.error = error.message;
+    process.exitCode = 1;
+  }
+  console.log(JSON.stringify(report));
 }
