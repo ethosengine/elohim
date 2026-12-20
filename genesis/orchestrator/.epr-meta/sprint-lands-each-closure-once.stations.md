@@ -172,4 +172,4 @@ version: 10
 
   After: C
 
-  Verify: Run just gate elohim-ark. A legacy green, a malformed commit and a copied epoch 3 note must miss before selection. Only a signed full commit matching the attachment may reach the selector. Keep the current gate-runner calls to Ark reuse disabled.
+  Verify: Run just gate elohim-ark. A legacy green, a malformed commit and a copied epoch 3 note must miss before selection. Only a signed full commit matching the attachment may reach the selector. Keep the current gate-runner calls to Ark reuse disabled. Run the Jenkins harvest twice against verified archived evidence. Check that the first pass upgrades an identical legacy CI note to epoch 3 and the second preserves its bytes and timestamp.
