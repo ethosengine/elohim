@@ -895,6 +895,58 @@ fn every_mode_refuses_a_root_other_than_the_served_channel_store() {
     assert!(!gone.exists());
 }
 
+/// The guard compares store roots, not checkouts: a daemon serving the main checkout accepts an
+/// intent written from a linked worktree of it, and the intent lands in the one device log
+/// (review 2 of the one-note store, finding 5).
+#[test]
+fn an_intent_from_a_linked_worktree_reaches_the_store_served_for_its_main_checkout() {
+    let fixture = Fixture::new();
+    let peer_dir = fixture.config.path().join("epr/peer");
+    let main = fixture.root.path().canonicalize().unwrap();
+    let log = main.join(".eprfs/status/flows.jsonl");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(&log, "").unwrap();
+    eprfs_peer::HeadTable {
+        store: Some(eprfs_peer::StorePlace {
+            root: main.clone(),
+            log: log.clone(),
+        }),
+        ..eprfs_peer::HeadTable::default()
+    }
+    .save(&peer_dir)
+    .unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    let worktree = parent.path().join("wt");
+    run_git(
+        &main,
+        &["worktree", "add", "--detach", worktree.to_str().unwrap()],
+    );
+    let raised = success_json(fixture.epr_at(
+        &worktree,
+        &[
+            "--change",
+            CHANGE,
+            "--tree",
+            TREE,
+            "--base",
+            BASE,
+            "--class",
+            "low",
+            "--closure",
+            "eprfs=abcdef",
+            "--predicted-base",
+            BASE,
+            "--chain-len",
+            "2",
+            "--session",
+            "landing-test",
+        ],
+    ));
+    let intent = raised["intent"].as_str().unwrap();
+    assert!(std::fs::read_to_string(&log).unwrap().contains(intent));
+    assert!(!worktree.join(".eprfs/status/flows.jsonl").exists());
+}
+
 #[test]
 fn stale_allow_list_refuses_the_row_and_the_current_one_folds_it() {
     let fixture = Fixture::new();

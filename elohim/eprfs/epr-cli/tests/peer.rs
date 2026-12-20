@@ -736,6 +736,69 @@ fn serve_of_another_checkout_returns_before_opening_its_log() {
     );
 }
 
+/// A linked worktree of `main`, created with `git worktree add` under its own temp directory.
+/// The roster is committed first, as a device's roster is tracked: a worktree reads it from its
+/// own tree (participants/ stays per checkout) and the flow and actor logs from the device store.
+fn linked_worktree(main: &Path) -> (TempDir, PathBuf) {
+    git(main, &["add", ".eprfs/status/participants"]);
+    git(main, &["commit", "-q", "-m", "roster"]);
+    let parent = TempDir::new().unwrap();
+    let worktree = parent.path().join("wt");
+    git(
+        main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    (parent, worktree)
+}
+
+/// A serve run from a linked worktree hands the daemon the device store (the main checkout's),
+/// so the worktree's removable flow log is never created (review 2 of the one-note store,
+/// finding 1).
+#[test]
+fn serve_from_a_linked_worktree_serves_the_device_store() {
+    let (keys, a, _b) = household();
+    let policy = policy(keys.path());
+    let (_parent, worktree) = linked_worktree(a.checkout.path());
+    let mut child = a
+        .command()
+        .args([
+            "peer",
+            "serve",
+            "--root",
+            worktree.to_str().unwrap(),
+            "--policy",
+            policy.to_str().unwrap(),
+            "--listen",
+            "127.0.0.1:0",
+        ])
+        .current_dir(&worktree)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("serve starts");
+    let line = wait_for_serving(&mut child);
+    assert!(
+        line.starts_with(elohim_epr_cli::peer::SERVING_LINE),
+        "{line:?}"
+    );
+    let table = HeadTable::load(&a.peer_dir()).unwrap();
+    signal_and_wait(&mut child, libc::SIGTERM);
+    let place = table.store.expect("the daemon records the store it serves");
+    let main = a.checkout.path().canonicalize().unwrap();
+    assert_eq!(place.root.canonicalize().unwrap(), main);
+    assert!(main.join(".eprfs/status/flows.jsonl").is_file());
+    assert!(
+        !worktree.join(".eprfs/status/flows.jsonl").exists(),
+        "the worktree's own log is never created"
+    );
+}
+
 #[test]
 fn doctor_exercise_answers_in_one_line_from_anywhere() {
     // Outside any checkout, with no device: the exercise needs nothing but the binary.
@@ -2410,6 +2473,33 @@ fn peer_leases_reads_the_channel_store_the_daemon_serves_not_the_callers() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(!gone.path().join(".eprfs").exists());
+}
+
+/// From a linked worktree, before any daemon served, the view is read from the device store and
+/// advertises it as `store`, which berth remembers as where steward records are written and its
+/// inbox is scanned (review 2 of the one-note store, finding 2).
+#[test]
+fn peer_leases_from_a_linked_worktree_advertises_the_device_store() {
+    let (keys, _a, b) = household();
+    let policy = steward_policy(keys.path());
+    append(
+        b.checkout.path(),
+        [berth_record(
+            "claim",
+            "cargo",
+            "codex-1",
+            "1792769290.000",
+            None,
+        )],
+    );
+    let (_parent, worktree) = linked_worktree(b.checkout.path());
+    let view = leases_json(&b, worktree.to_str().unwrap(), &policy);
+    assert_eq!(
+        view["store"],
+        b.checkout.path().canonicalize().unwrap().to_str().unwrap(),
+        "{view}"
+    );
+    assert!(!worktree.join(".eprfs/status/flows.jsonl").exists());
 }
 
 #[test]

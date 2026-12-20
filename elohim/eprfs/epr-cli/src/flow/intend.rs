@@ -1601,8 +1601,19 @@ pub(crate) fn served_store_guard(root: &Path) -> FlowResult<()> {
             served.log.display()
         )));
     }
-    let requested = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let served_root = std::fs::canonicalize(&served.root).unwrap_or(served.root);
+    // Store roots, not checkouts: every checkout of a repository on a device writes the one
+    // device store, so a worktree's record reaches the store a daemon serving its main checkout
+    // projects (placement design §2.3). An unresolvable link refuses.
+    let store = |at: &Path| -> FlowResult<std::path::PathBuf> {
+        let at = super::plane::store_root(at).map_err(|error| {
+            FlowError::Unavailable(format!(
+                "the store this record would be written to is not established: {error}"
+            ))
+        })?;
+        Ok(std::fs::canonicalize(&at).unwrap_or(at))
+    };
+    let requested = store(root)?;
+    let served_root = store(&served.root)?;
     if requested != served_root {
         return Err(FlowError::Unavailable(format!(
             "this device's peer serves the channel store at {}; an intent written to {} is read by no sibling and by no epr peer intents — pass --root {}",

@@ -1048,6 +1048,10 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
             options.root.display()
         )));
     }
+    // The daemon opens (and can create) the flow log at the root it is handed, through its own
+    // opener: hand it the device store, so a serve run from a linked worktree never writes the
+    // worktree's removable log (placement design §2.3). An unresolvable link refuses here.
+    let flow_root = crate::flow::plane::store_root(&options.root)?;
     let device = Device::open(&options.root, options.handle.as_deref())?;
     let key = peer_key(&device)?;
     // The lock comes before anything that prints or records: a serve that loses it leaves no
@@ -1214,7 +1218,7 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
         key,
         device: did.clone(),
         chain_root: device.lineage.chain_root.clone(),
-        flow_root: options.root.clone(),
+        flow_root,
         roster: device.lineage.roster.clone(),
         state_dir: device.peer_dir.clone(),
         rules,
@@ -2324,10 +2328,13 @@ fn leases(options: &Options) -> PeerResult<ExitCode> {
         .collect();
     out.insert("standing".into(), "device".into());
     out.insert("device".into(), did.into());
+    // The device store the view was read from, which berth remembers as where steward records
+    // are written and where its inbox is scanned: from a linked worktree, the main checkout.
+    let store = crate::flow::plane::store_root(&root)?;
     out.insert(
         "store".into(),
-        std::fs::canonicalize(&root)
-            .unwrap_or(root)
+        std::fs::canonicalize(&store)
+            .unwrap_or(store)
             .display()
             .to_string()
             .into(),
