@@ -442,6 +442,13 @@ was not re-run in that pass.
 State: the brit checkout holds no `DerivationRecord`. The type lives in eprfs-core and in ark's
 `brit_index.rs`.
 
+- [ ] **C-ark-reuse — Ark checks the signed build commit before reusing this device’s green** (serves sprint-lands-each-closure-once)
+
+The gate runner decides reuse itself and gives Ark no reuse mode. Before Ark can make
+that decision, its selector must reject a legacy green or a signed commit that differs
+from the attachment. Test both refusals alongside a matching epoch 3 note and keep
+the runner’s current choice of mode.
+
 - [x] **D — honesty: `claimed` has its own exit code, a mix of passed and skipped reads `partly-measured`, and an integrity-marked rule declared below `ask` fails validation** (serves pin-attestation)
 
 State: all three are in code. `gate-attest.mjs` returns 3 for a claimed pass,
