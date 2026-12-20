@@ -214,7 +214,14 @@ mod tests {
         );
         let root = dir.path();
         let ours = bound_policy_reasons(root, &GovernanceWrite::new("note.md"), false);
-        let outcomes: Vec<(&str, Option<&str>, Option<PolicyWhyOrigin>, Option<&str>)> = ours
+        // rule id, why, origin, source
+        type Outcome<'a> = (
+            &'a str,
+            Option<&'a str>,
+            Option<PolicyWhyOrigin>,
+            Option<&'a str>,
+        );
+        let outcomes: Vec<Outcome<'_>> = ours
             .iter()
             .map(|r| {
                 (
