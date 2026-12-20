@@ -33,6 +33,11 @@ The renewed F6-k1 commitment `bafyreicxqalrg4sptu5liq3rdsgm7redmublr4poycy36l3ly
 
 The [qualification report](ci-qualification.md) fulfils commitment `bafyreigwuisg365a4exlq7xdukvdoreuwh6a5tlzisj6igifdpefjj3qjm` with record `bafyreidrkj6vfvmxzkih3ibxumqt35fgldoydz22atw54v6cmwy4l3aroy`. Independent review `bafyreieqxjpg4act5gpceq5g4xfwcz55octsip76vmktdquzwkcmctndri` found no actionable issues.
 
+## Verification in progress
+
+- **push-gate-pays-once/A**. At 147d10135 the two prepared checkouts produced the same task specification. Ark ran the 103 named files in 276.9 s and signed the result. The tree check found the older suite-list fingerprint, which required a new check of the five absence probes. Evidence is in `genesis/a2o/reports/recovery/distributed-29284/` on Ethosengine.
+- **sprint-lands-each-closure-once/F4-ask**. The steward authorized one supervisor restart. Incarnation 48 adopted edf5dbe5302d and verified the EPRFS grant. The earlier two handovers remain separate. Only a new blind pickup with its own successful receipt and reuse can close this row.
+
 ## Fulfilled and awaiting review or changes
 
 No current-wording report lacks a technical verdict.
