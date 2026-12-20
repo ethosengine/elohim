@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 29
+version: 30
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -143,3 +143,9 @@ version: 29
   After: Rollup-household, Rollup-why, Rollup-view, Read-computes-once
 
   Verify: the two scenarios tagged @concern:agents-arrive-briefed in station-identity.feature pass; on Shem and on a second device, a session that did not do the work answers from that one read which stations of the 39-station plan are done, which are held on a sibling and which are open with a finding, each answer checked against the records; and the read returns within the seconds the design states, so the question is asked as often as it is needed
+
+- **Sandboxed-step-writes-notes** — a Codex shift step working in a linked worktree records a flow note in the device's one note store
+
+  After: One-note-store
+
+  Verify: one Codex step launched with the argument list shift_runtime.command builds, working in a linked worktree, records a note that then reads from the main checkout; and no setting gives that step raw write access to more of the device than the verb needs
