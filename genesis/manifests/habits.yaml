@@ -2352,10 +2352,10 @@ habits:
       - "epr flow report --bound session-open-context-bytes-ceiling (soft 95000, hard 100000 over session-open-context-bytes@1, the declared sum load-project-context.py folds once per session; first ratchet step, to be moved DOWN as root instructions are cut)"
       - "root-instruction size check — pre-push refuses a projected root CLAUDE.md/AGENTS.md that grows past its declared bound. OWED: no such check exists yet"
     evidence: >
-      DELTA 2026-12-20d (RED preserved; branch docs/station-rollup-read-2, not landed; one code branch feat/rollup-cost-profile, not landed): a timing switch for the station reads (EPR_FLOW_TIMING=1) gave three runs of the all-stations read on Shem, a debug build: 21.9, 21.3 and 27.9 s, of which 10.5, 10.4 and 13.0 s establish again the evidence of 187 commitments this device recorded itself; the actor store is decoded 3,849 times for under 2 s; all sibling records cost under 0.3 s; ledger decode about 1 s. Two stations followed: Read-computes-once (within one read each judgment is computed once) and Established-once (an attested result, shadow first). A second astra review returned FIX FIRST on the attestation design because its key does not cover what the judgment reads; accepted, so the household read waits on Read-computes-once and not on the attestation. A plan with one reference line per station is at genesis/docs/superpowers/plans/2026-12-20-station-roll-up-read-plan.md. No station is claimed and the shares above are one device's.
-    evidence-fingerprint: sha256:65d78e1976194235
-    evidence-bytes: 21125
-    evidence-entries: 25
+      DELTA 2026-12-20e (RED preserved; branch docs/station-rollup-purpose, not landed): the steward read the plan as aimed at computation and it was. The finish line was named for seconds, the plan led with a profile and a speed-up, and the household reading waited on a cost station. Corrected: the finish line is Plan-stands-answered (renamed by verb from Rollup-in-seconds) and its Verify asks whether a session that did not do the work can answer from the one read, with the seconds as one clause; Rollup-scope and Rollup-household no longer wait on a cost station; the plan orders the scoped read, the household picture and the why first and lists the cost stations as supporting work. No station is claimed.
+    evidence-fingerprint: sha256:a7f59d3f6d28cfc7
+    evidence-bytes: 21835
+    evidence-entries: 26
     guard: >
       Regression risks: (1) greening by handing every agent everything — a brief that inlines the
       whole corpus answers the five questions and defeats the habit; the context meter's ceiling is
