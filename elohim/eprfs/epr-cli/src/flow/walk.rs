@@ -1246,12 +1246,14 @@ fn read_receipts(root: &Path) -> BTreeMap<String, BTreeMap<String, RungReading>>
     out
 }
 
+pub(crate) const COMMIT_EPOCH: u64 = 3;
+
 /// Only brit.build@3 signs the full commit. Brit verifies the signature.
 /// Raw diagnostics use this same shape check but remain labelled raw.
 pub(crate) fn build_note_for_commit(note: &serde_json::Value, commit: &str) -> bool {
     matches!(commit.len(), 40 | 64)
         && commit.bytes().all(|b| b.is_ascii_hexdigit())
-        && note["epoch"].as_u64() == Some(3)
+        && note["epoch"].as_u64() == Some(COMMIT_EPOCH)
         && note["commit"].as_str() == Some(commit)
 }
 
