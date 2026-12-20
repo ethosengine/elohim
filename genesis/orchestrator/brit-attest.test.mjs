@@ -34,6 +34,7 @@ import {
   planAttestations,
   rawCid,
   readBuildNote,
+  britWriterEnv, WRITER_BUILD_EPOCH,
   readCommitNote,
   unverifiableNotes,
 } from './scripts/brit-attest.mjs';
@@ -292,12 +293,16 @@ test('real brit notes stay on the device and a second run preserves builtAt',
     assert.equal(JSON.parse(second.stdout).present.length, 2, second.stderr);
     assert.equal(note().builtAt, before.builtAt);
     const runs = attestationRuns(readBuildAttestations(w.dir, options));
-    assert.equal(runs.length, 1);
-    assert.equal(runs[0].number, 2179);
-    assert.deepEqual(runs[0].outcome, { 'elohim-edge': 'SUCCESS', elohim: 'FAILURE' });
+    if (WRITER_BUILD_EPOCH < 3) {
+      assert.deepEqual(runs, [], "legacy CI notes cannot establish a commit");
+    } else {
+      assert.equal(runs.length, 1);
+      assert.equal(runs[0].number, 2179);
+      assert.deepEqual(runs[0].outcome, { 'elohim-edge': 'SUCCESS', elohim: 'FAILURE' });
+    }
     const args = planAttestations(graph, { ...ctx, commit: w.sha }).planned[0].args;
     const started = performance.now();
-    execFileSync(realBuildRef, ['--repo', w.dir, ...args], { env });
+    execFileSync(realBuildRef, ['--repo', w.dir, ...args], { env: britWriterEnv(env) });
     t.diagnostic(`real build put: ${(performance.now() - started).toFixed(3)} ms (one fixture call, including launcher)`);
   });
 
