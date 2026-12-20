@@ -75,9 +75,48 @@ const PROBE_PORTS: [u16; 5] = [8090, 8095, 8091, 8092, 8093];
 /// How long a port may take to say whether a node is there.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// How the refusal begins when no node of this machine answers; `epr identity standing`
-/// reads the participant roster on exactly this refusal.
-pub(crate) const NO_NODE_ANSWERS: &str = "no node of this machine answers on";
+/// Why no node of this machine was chosen. A caller that acts on which refusal it is (as
+/// `epr identity standing` does on [`NodeRefusal::NoneAnswer`]) matches the variant, never
+/// the words; the words are for the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NodeRefusal {
+    /// Nothing was named, and no node answers on any of these ports.
+    NoneAnswer { ports: Vec<u16> },
+    /// Nothing was named, and a node answers on each of these ports.
+    ManyAnswer { ports: Vec<u16> },
+}
+
+impl std::fmt::Display for NodeRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoneAnswer { ports } => write!(
+                f,
+                "no node of this machine answers on {}; start one (`just dev start`) or name it \
+                 with --node",
+                ports
+                    .iter()
+                    .map(u16::to_string)
+                    .collect::<Vec<_>>()
+                    .join("/")
+            ),
+            Self::ManyAnswer { ports } => write!(
+                f,
+                "more than one node of this machine answers ({}); name the one to use with --node",
+                ports
+                    .iter()
+                    .map(|p| format!("127.0.0.1:{p}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    }
+}
+
+impl From<NodeRefusal> for String {
+    fn from(refusal: NodeRefusal) -> Self {
+        refusal.to_string()
+    }
+}
 
 /// How long a node may take to say what it can do, or an approving node
 /// whether it takes approvals.
@@ -284,7 +323,7 @@ pub(crate) fn kept_asks() -> Vec<String> {
 /// one node that answers on this machine's usual ports. None, or more than
 /// one, is refused: a terminal that guessed would ask on the wrong node's
 /// behalf.
-pub(crate) fn this_node(flag: Option<&str>) -> Outcome<String> {
+pub(crate) fn this_node(flag: Option<&str>) -> Result<String, NodeRefusal> {
     let env = std::env::var("ELOHIM_NODE_URL").ok();
     find_node(
         flag,
@@ -301,7 +340,7 @@ fn find_node(
     recorded: Option<u16>,
     ports: &[u16],
     timeout: Duration,
-) -> Outcome<String> {
+) -> Result<String, NodeRefusal> {
     let named = |v: Option<&str>| {
         v.map(str::trim)
             .filter(|v| !v.is_empty())
@@ -332,21 +371,12 @@ fn find_node(
             eprintln!("using the only node of this machine that answers, at 127.0.0.1:{one}");
             Ok(format!("http://127.0.0.1:{one}"))
         }
-        [] => Err(format!(
-            "{NO_NODE_ANSWERS} {}; start one (`just dev start`) or name it with --node",
-            ports
-                .iter()
-                .map(u16::to_string)
-                .collect::<Vec<_>>()
-                .join("/")
-        )),
-        many => Err(format!(
-            "more than one node of this machine answers ({}); name the one to use with --node",
-            many.iter()
-                .map(|p| format!("127.0.0.1:{p}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
+        [] => Err(NodeRefusal::NoneAnswer {
+            ports: ports.to_vec(),
+        }),
+        many => Err(NodeRefusal::ManyAnswer {
+            ports: many.to_vec(),
+        }),
     }
 }
 
@@ -2123,11 +2153,12 @@ mod tests {
     const QUICK: Duration = Duration::from_millis(500);
 
     #[test]
-    fn identity_standing_falls_back_on_exactly_this_refusal() {
-        // `epr identity standing` reads the roster only when discovery finds no node; it knows
-        // that refusal by `NO_NODE_ANSWERS`, so the producer and the reader stay one text.
-        let refusal = find_node(None, None, None, &[], QUICK).unwrap_err();
-        assert!(crate::approver::no_node_answers(&refusal), "{refusal}");
+    fn finding_no_node_is_the_none_answer_refusal() {
+        // `epr identity standing` reads the roster on exactly this variant, so it is typed.
+        assert_eq!(
+            find_node(None, None, None, &[], QUICK),
+            Err(NodeRefusal::NoneAnswer { ports: Vec::new() })
+        );
     }
 
     #[test]
@@ -2160,7 +2191,7 @@ mod tests {
             )
         };
         let started = std::time::Instant::now();
-        let found = find_node(None, None, None, &[none, other, one], QUICK);
+        let found = find_node(None, None, None, &[none, other, one], QUICK).map_err(String::from);
         let took = started.elapsed();
         assert_eq!(
             found,
@@ -2169,7 +2200,7 @@ mod tests {
             saw("find_node([none, other, one])", took)
         );
         let started = std::time::Instant::now();
-        let found = find_node(None, None, None, &[one, none, two], QUICK);
+        let found = find_node(None, None, None, &[one, none, two], QUICK).map_err(String::from);
         let took = started.elapsed();
         let refused = found
             .clone()
@@ -2187,7 +2218,7 @@ mod tests {
             );
         }
         let started = std::time::Instant::now();
-        let found = find_node(None, None, None, &[none, other], QUICK);
+        let found = find_node(None, None, None, &[none, other], QUICK).map_err(String::from);
         let took = started.elapsed();
         assert_eq!(
             found,
