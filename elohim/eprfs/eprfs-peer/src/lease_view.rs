@@ -1085,7 +1085,13 @@ fn own_verdict(
     });
     let override_effective = override_at.is_some_and(|at| now >= at);
     if let Some(silent) = lease.overrode.clone() {
-        if !override_effective {
+        // An acknowledgement that has arrived outranks an override not yet effective: the
+        // overridden device is then judged as if no override were on record.
+        let acknowledged = matches!(
+            (carried.claim, heads.devices.get(&silent).and_then(|head| head.folded.get(me))),
+            (Some(seq), Some(&acked)) if acked >= seq
+        );
+        if !override_effective && !acknowledged {
             let wait = wait_for(&silent);
             return LeaseVerdict::Unconfirmed {
                 session: lease.session,

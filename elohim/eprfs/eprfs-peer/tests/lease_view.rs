@@ -2055,6 +2055,122 @@ fn override_waits_ttl_plus_skew_plus_margin() {
     );
 }
 
+/// The same claim on B, with and without an override of A on record, each with B's own head 4 as
+/// the first to carry it, and A's head acknowledging `acked` of B's heads, folded at `folded_at`.
+fn overridden_and_plain(
+    h: &Household,
+    acked: u64,
+    folded_at: u64,
+) -> ((LeaseStore, HeadTable), (LeaseStore, HeadTable)) {
+    const TTL_S: u64 = 600;
+    let overridden = store(vec![
+        own(claim_ttl("codex-1", T0, TTL_S)),
+        own(override_of("codex-1", T0, T0 + 11.0, &h.a.did)),
+    ]);
+    let overridden_heads = table(
+        &h.b.did,
+        &[(3, 0), (4, 2)],
+        &overridden,
+        &[(&h.a.did, acked, folded_at)],
+    );
+    let plain = store(vec![own(claim_ttl("codex-1", T0, TTL_S))]);
+    let plain_heads = table(
+        &h.b.did,
+        &[(3, 0), (4, 1)],
+        &plain,
+        &[(&h.a.did, acked, folded_at)],
+    );
+    ((overridden, overridden_heads), (plain, plain_heads))
+}
+
+#[test]
+fn an_overridden_device_that_acknowledges_is_judged_as_if_no_override_were_on_record() {
+    let h = household();
+    let admission = h.admission();
+    // A acknowledged head 4 a second ago; the override waits until A's last sighting plus
+    // ttl + skew + margin, long after now.
+    let now = ms(T0) + 20_000;
+    let ((overridden, overridden_heads), (plain, plain_heads)) =
+        overridden_and_plain(&h, 4, now - 1_000);
+    let with_override = verdict(&h.b.did, &overridden, &overridden_heads, &admission, now);
+    assert_eq!(
+        with_override,
+        verdict(&h.b.did, &plain, &plain_heads, &admission, now),
+        "an acknowledgement that has arrived outranks an override not yet effective"
+    );
+    assert_eq!(with_override, Some(effective("codex-1")));
+
+    // The fence still holds: A acknowledged, but its last head left the fence window
+    // (ttl − margin = 570 s) before the lease's ttl ran out, while the override is still 71 s
+    // away. Same heads, same verdict.
+    let folded_at = ms(T0) + 1_000;
+    let now = ms(T0) + 590_000;
+    let ((overridden, overridden_heads), (plain, plain_heads)) =
+        overridden_and_plain(&h, 4, folded_at);
+    let with_override = verdict(&h.b.did, &overridden, &overridden_heads, &admission, now);
+    assert_eq!(
+        with_override,
+        verdict(&h.b.did, &plain, &plain_heads, &admission, now)
+    );
+    assert!(
+        matches!(
+            with_override,
+            Some(LeaseVerdict::Unconfirmed {
+                fenced: true,
+                override_at: None,
+                ..
+            })
+        ),
+        "{with_override:?}"
+    );
+}
+
+#[test]
+fn an_overridden_device_that_has_not_acknowledged_still_waits_for_the_override() {
+    let h = household();
+    let folded_at = ms(T0) + 19_000;
+    let now = ms(T0) + 20_000;
+    let ((overridden, heads), _) = overridden_and_plain(&h, 3, folded_at);
+    assert_eq!(
+        verdict(&h.b.did, &overridden, &heads, &h.admission(), now),
+        Some(LeaseVerdict::Unconfirmed {
+            session: "codex-1".into(),
+            device: h.a.did.clone(),
+            last_seen: Some(folded_at),
+            fenced: false,
+            override_at: Some(folded_at + 660_000),
+            waiting: Some(LeaseWait {
+                device: h.a.did.clone(),
+                needs_seq: Some(4),
+                acked_seq: Some(3),
+                head_seq: Some(9),
+                processed_at: Some(folded_at),
+            }),
+        })
+    );
+}
+
+#[test]
+fn an_overridden_device_that_refuses_the_claim_refuses_it() {
+    let h = household();
+    let now = ms(T0) + 20_000;
+    let ((overridden, mut heads), _) = overridden_and_plain(&h, 4, now - 1_000);
+    let claim_cid = overridden.events[0].to_string();
+    heads.devices.get_mut(&h.a.did).expect("A head").nack = NackLeaf {
+        refused: vec![],
+        quarantined: vec![claim_cid],
+        lease_v1: None,
+        refused_total: 1,
+    };
+    assert_eq!(
+        verdict(&h.b.did, &overridden, &heads, &h.admission(), now),
+        Some(LeaseVerdict::RefusedBy {
+            session: "codex-1".into(),
+            device: h.a.did.clone(),
+        })
+    );
+}
+
 #[test]
 fn a_no_ttl_override_never_becomes_effective_by_override_but_binds_the_other_device() {
     let h = household();
