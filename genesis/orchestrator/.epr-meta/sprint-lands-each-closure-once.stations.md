@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: sprint-lands-each-closure-once
-version: 9
+version: 10
 ---
 
 - **C** — brit signs `DerivationRecord` bodies and its notes carry them; a brit push keeps the fast-forward check under an explicit lease
@@ -167,3 +167,9 @@ version: 9
 - **Red-episode-process** — a habit's red episode reads as a Process of its habit's spec, with its episode commitment as the promise on the green stage
 
   Verify: the episode commitment CIDs flow/habits.rs records are byte-identical before and after the join, shown before the join is built
+
+- **C-ark-reuse** — Ark checks the signed build commit before reusing this device’s green
+
+  After: C
+
+  Verify: Run just gate elohim-ark. A legacy green, a malformed commit and a copied epoch 3 note must miss before selection. Only a signed full commit matching the attachment may reach the selector. Keep the current gate-runner calls to Ark reuse disabled.
