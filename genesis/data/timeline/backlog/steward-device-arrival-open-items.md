@@ -4769,3 +4769,15 @@ Replay details live on Ethosengine under genesis/a2o/reports/recovery/distribute
 `pnpm run test:f3` (genesis/a2o/scripts/f3, needs a built `pack_trial` example as `F3_BIN`), `genesis/a2o/scripts/tool-release.test.mjs` and `genesis/a2o/scripts/brit-private-release.test.mjs` landed with the private-rung train. The `genesis-a2o` gate runs `lint-a2o` only, so a later change can break all three and every gate stays green; `epr flow context` on those paths reads the GATE line as ambiguous. Found by the Shem reviewer (Minor 4 on Thinkpad's range, 2026-12-20). Until this closes, a change to those paths cites a hand run of the three suites with its time.
 
 Cure: give the three suites a gate project (or a step of `genesis-a2o`) with declared inputs. A gate-recipe change re-keys every gate, about three and a half hours across the set, so batch it with the next recipe change and do not land it alone.
+
+## Row 133, delta (2026-12-20): the stall test's 2 s overhead bound, on a device
+
+`would_input_stall_is_reported_within_deadline_without_changing_status_exit` failed the eprfs gate of a train push on Shem at 22:37Z: the stalled forecast added 2.030 s to an ordinary `device status` against its 2 s bound (ordinary 2.888 s, forecast 4.918 s), at load 20 with three cargo jobs running (two eprfs gate test steps and one warm build, one more than the seat rule allows). The 1000 ms budget of the earlier delta held: the forecast did stop at its deadline. The bound compares two whole process runs, and those differ by more than a second on a loaded device. The bound is now 5 s, a named constant (`WOULD_STALL_OVERHEAD_BOUND`), still half the 10 s stall it is there to rule out.
+
+## Row 271 — a red that is not the push's own costs the whole run (OPEN; owner: Shem; careless-reds-cost-seconds, 2026-12-20)
+
+Seen 2026-12-20 on Shem: a 24-commit train push ran 8851 s and was refused by two timing tests the train did not touch (this row's habit atom has the two tests and their cures). The first red printed at 21:12Z and the run ended at 22:59Z. Stopping at 21:12Z would have lost the greens the remaining gates recorded for reuse, so the run was left to finish; a second load red then failed the last gate.
+
+- What was done: both tests were given budgets with measured reasons. The three sessions on Shem agreed by note to run one eprfs test step at a time until the train settled.
+- Open, in order of worth: (1) a gate has no way to mark a test red as "not in this push's closure, known flaky under load" and rerun that one test alone before failing the gate; one rerun of a 26 s test would have saved the push. (2) Nothing counts cargo test steps across sessions on one device: the seat rule is two and three ran. `berth impact` names the sessions and decides nothing. (3) The other timing bounds in `epr-cli/tests` and `genesis/agentic/*_test.py` that compare wall-clock against a fixed number have not been listed.
+- Not established: how often a load red has refused a push here. This row has one run.
