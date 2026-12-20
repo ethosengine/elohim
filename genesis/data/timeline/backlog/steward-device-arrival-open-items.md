@@ -4554,6 +4554,10 @@ whether the change removes the dev-lane refusals of deltas 1 to 3 is not establi
 contested landing will show it. Contributors 2 and 3 are not measured and nothing is proposed for
 them yet.
 
+## Row 254, delta 5 (2026-12-20) — three more claims refused on Shem while the sibling was exchanging (OPEN; owner: Shem)
+
+Settle log, Shem: `2026-12-20T18:36:20Z refused claim rc=3 held=0s released=not-held` (session d07191f5, docs push of 706c78f4, every gate already passed, nothing sent) and `2026-12-20T19:47:13Z refused claim rc=3` (session fe002c05, a one-file habit delta). Both named Thinkpad, which had processed our records three seconds earlier and was one record behind; the first refusal line shows it acknowledging the very sequence number it was said to be awaited on. Each push landed on its next attempt (the second claimed in 242 s). The cost each time is one full pre-push pass. Evidence: genesis/local-dev/swarm-1219/row254-evidence-1220.txt on Shem (untracked).
+
 ## Row 255 — a gate with declared inputs and no build step records no verdict, so a device that cannot run it cannot land (OPEN; owner: unassigned, gate evidence; 2026-12-12)
 
 `agentic-shift` cannot run on the Thinkpad: Ubuntu 26.04 sets `kernel.apparmor_restrict_unprivileged_userns=1` and every shift test dies at `unshare`. shem ran it for the Thinkpad's branch at eb3505b3b4 (exit 0; 20 node tests, 170, 405 and 62 python tests) and the gate printed `evidence: unavailable (gate-only inputs, no step fingerprint); not recorded`, so there was no attestation for the Thinkpad to reuse; shem carries the landing of that branch instead, in the push that adds this row. Cure in progress: the CD-no-fingerprint shadow (`genesis/orchestrator/gate-input-fingerprint.mjs`, shadow only, decides nothing) keys such a gate over its declared inputs; when it is ruled on, a green from a device that can run the gate can stand in on one that cannot. The userns limit itself is an envelope fact of the Thinkpad (row 253).
@@ -4759,3 +4763,9 @@ At most 696 seconds could overlap the tree leg if one free matching sibling
 finished both before lookup. Historical capacity is unknown. Measure available
 slots, matching closures and time of arrival before deciding. No grant changed.
 Replay details live on Ethosengine under genesis/a2o/reports/recovery/distributed-29284/latency.md.
+
+## Row 270 — three test suites of the private tool rungs are run by no gate (OPEN; owner: Shem; push-gate-pays-once, 2026-12-20)
+
+`pnpm run test:f3` (genesis/a2o/scripts/f3, needs a built `pack_trial` example as `F3_BIN`), `genesis/a2o/scripts/tool-release.test.mjs` and `genesis/a2o/scripts/brit-private-release.test.mjs` landed with the private-rung train. The `genesis-a2o` gate runs `lint-a2o` only, so a later change can break all three and every gate stays green; `epr flow context` on those paths reads the GATE line as ambiguous. Found by the Shem reviewer (Minor 4 on Thinkpad's range, 2026-12-20). Until this closes, a change to those paths cites a hand run of the three suites with its time.
+
+Cure: give the three suites a gate project (or a step of `genesis-a2o`) with declared inputs. A gate-recipe change re-keys every gate, about three and a half hours across the set, so batch it with the next recipe change and do not land it alone.

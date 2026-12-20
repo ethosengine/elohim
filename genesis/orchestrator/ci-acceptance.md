@@ -51,3 +51,10 @@ Shem coordinator #9449 reports all three read back as accepted at 23:48 UTC. Its
 | ledgers-fold-once/Flow-root-head | bafyreiemxtlhx2ybgzhn6rbu2sxgezzcvzkvj77hgillfcncp4t77ul2fm |
 | ledgers-fold-once/Flow-root-retire | bafyreibme6575w7zvcoetm2q5beuau53w47sjvmgparkuu4l5pnhutgjxm |
 | push-gate-pays-once/CD-sample-session | bafyreig75uxb4ge62jly4x2wzrlcsaln5clrbe52rfbu2elxikztj2wlc4 |
+| build-earns-reach-by-attestation/F6-standing-local | bafyreiahbo4n2rwwft7nur6hcsdz7j6sqz6wxlw43cxdy6nl6l2waxgj5i |
+| build-earns-reach-by-attestation/F6-standing-port | bafyreie6mwogk6nr4kfc2xgq44zatcke3rj5hlrkrgmn3siij3nucwurjm |
+| build-earns-reach-by-attestation/F6-standing-contest | bafyreic7prps7vo7mcjg4irra4czqz6ahiytqpsncnidlzhjw2ks3czmuq |
+| build-earns-reach-by-attestation/F6-standing-unreadable | bafyreiabuppf6wduokxwmmwsw7ysbdxgbrp4366jrjlyu7tl3avvmows3i |
+| agents-arrive-briefed/Notes-by-subject | bafyreihumcmmrwxv4nlx6y4mx6hylv5fbv2lo7gzwvtu7eaamnelsf24ci |
+| agents-arrive-briefed/Position-reason-read | bafyreic5kds7hqylisyvhvsmo5mrtpeokabpquhtfmedvlectntayacr4y |
+| agents-arrive-briefed/Findings-closed-at-fulfilment | bafyreifs6dzyqnpo3yqd5iru6xeoamrc6e3rqzhnq753xrvsbk53nja6mq |
