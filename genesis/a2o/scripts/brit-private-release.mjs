@@ -86,6 +86,16 @@ function derivation() {
   return { method, inputs, key, keyCid: recordCid(json(key)) };
 }
 
+export function verifyArchivedBrit(release, outputs) {
+  assert.deepEqual(release.derivation, derivation(), 'different archived derivation key');
+  assert.equal(release.closure, closure, 'different archived closure');
+  assert.equal(
+    recordCid(encode({ ...outputs, rakia: outputs.brit })),
+    closure,
+    'wrong executable closure'
+  );
+}
+
 export function manifest(dir, changes) {
   const sums = {};
   const artifacts = files.map(filename => {

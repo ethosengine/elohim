@@ -15,10 +15,17 @@ Feature: A steward checks a private tool release before installing it
     And the installed tool stays unchanged
 
     Examples:
-      | tool | inventory                                                 |
-      | Brit | brit, brit-build-ref, brit-rebase-retained and brit-verify |
-      | EPR  | epr and bin-launch                                        |
-      | Ark  | ark                                                       |
+      | tool | inventory          |
+      | EPR  | epr and bin-launch |
+      | Ark  | ark                |
+
+  Scenario: A steward rechecks the archived Brit 0.4.3 release
+    Given the steward has the previously accepted Brit release and its pinned executable identifiers
+    When the steward republishes the archive privately and retrieves it into a new empty store
+    Then brit, brit-build-ref, brit-rebase-retained and brit-verify must all match the archived identifiers
+    And the report attributes the compiler and test results to the original release
+    And the report leaves independent reproduction unmeasured
+    And the installed tools stay unchanged
 
   Scenario: A failed retrieval leaves the previous installation usable
     Given a private EPR release requires both the executable and its launcher
