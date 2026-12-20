@@ -412,3 +412,5 @@ DELTA 2026-12-20 (C, review and rehearsal). Shem approved 82a15155 by Berth 9811
 DELTA 2026-12-20 (C-ark-reuse). Ark and EPRFS passed at 207876409. Ark checks the signed full commit before selection and the two orchestrator call sites still disable reuse. Gate Produce refused a copied green. The real harvest upgraded a legacy note once and kept the next read byte-identical. The tree suite hit pnpm version timeouts. Claim awaits the declaration in the session checkout.
 
 DELTA 2026-12-20 (C review). At f70f15208 the full orchestrator gate passed at 16:33 UTC using pinned pnpm 10.30.3 on four CPUs. Shem review 9938–9939 requested a matching refusal test and explicit harvest verification.
+
+DELTA 2026-12-20 (F3 local restart at c15946f31). The native private fetch test retained 326791 of 1307164 payload bytes through a process restart. Ten offline races had one winner each, with paired push p90 946 ms. The receiver reopened with both tips and the mirror fast-forwarded all ten heads. Quarantine was empty and replay refused. Signed cross-device proof, F3-authority and F3-recovery remain open.
