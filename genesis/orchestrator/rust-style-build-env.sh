@@ -62,7 +62,9 @@ rust_style_prepare() {
   local style_root="$1" style_binary="$2" style_rc=0 style_log
   shift 2
   style_log=$(mktemp) || return 2
-  timeout --kill-after=1s 119s bash -c '
+  local budget=120
+  if [[ "${RUST_STYLE_TRIAL:-0}" == 1 && "${1:-}" == --paired ]]; then budget=900; fi
+  timeout --kill-after=1s "$((budget - 1))s" bash -c '
     root="$1" binary="$2"; shift 2
     if [[ "${1:-}" == --paired ]]; then
       shift
@@ -89,8 +91,11 @@ rust_style_prepare() {
       exec "${binary}-v2" --root "$root" "$@"
     fi
   ' _ "$style_root" "$style_binary" "$@" 2>"$style_log" || style_rc=$?
-  if [[ "$style_rc" == 124 || "$style_rc" == 137 ]] || grep -q 'shadow timed out after 120s' "$style_log"; then
-    echo '[rust-style-shadow] timed out after 120s; v1 remains authoritative' >&2
+  if grep -q "shadow timed out after 120s" "$style_log"; then
+    echo "[rust-style-shadow] oracle timed out after 120s; v1 remains authoritative" >&2
+    style_rc=124
+  elif [[ "$style_rc" == 124 || "$style_rc" == 137 ]]; then
+    echo "[rust-style-shadow] timed out after ${budget}s; v1 remains authoritative" >&2
     style_rc=124
   else
     cat "$style_log" >&2

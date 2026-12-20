@@ -1,18 +1,11 @@
 // Fence-scope is a reading beside the existing sibling-governance fence. It never supplies a
-// candidate, changes a decision, or changes a closure key. Its classification and the judge's
-// transitive JS import closure are read from the destination tip, so candidate bytes cannot bless
-// themselves. The first landing therefore holds: its destination has no table yet.
-//
-// Before ON:
-// - the classifier and table run from the destination or an admitted installed binary, never the candidate module;
-// - the destination is the push's actual remote ref, not local origin/dev;
-// - classify actor.rs (channel_standing, revocation), the epr-rea SidecarFlowStore shape, the native key derivation, eprfs-peer key.rs, rules.rs, steward_scope.rs and head_table.rs, and the hook, the justfile recipes and push-changed-files.sh;
-// - a commit field on the ledger row, and rows on the stopped, slot-busy and exception paths;
-// - a test of a candidate that edits the table or the module.
+// candidate or changes a decision. Push readings pin the table and imports to
+// the remote tip. Enforcement would also require an independently installed
+// classifier and a reconciled ledger of skipped and interrupted observations.
 
 import { posix } from 'node:path';
 import { deviceEprResolution } from './device-epr.mjs';
-import { classifyChange } from './gate-grade.mjs';
+import { classifyChange, rawModes } from './gate-grade.mjs';
 import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
 import { isReadPattern, readCovers } from './gate-input-audit.mjs';
 import { stripFunctionSuffix } from './gate-inputs.mjs';
@@ -203,6 +196,7 @@ export function evaluateFenceScope({
 
 export function fenceScopeLine(project, reading) {
   const prefix = `[gate] ${project} fence-scope (shadow): `;
+  if (reading.head) return prefix + (reading.answer === 'would-admit' ? 'would admit ' : 'would refuse: ') + JSON.stringify(reading);
   if (reading.reason === 'table-absent') return `${prefix}table absent at destination; the fence holds`;
   if (reading.reason === 'range-unavailable') return `${prefix}would refuse: governance range unavailable; the fence holds`;
   if (reading.answer === 'no-sibling-green') return `${prefix}no sibling green to judge`;
@@ -249,4 +243,108 @@ export function fenceScopeShadow({
   return evaluateFenceScope({
     project, key, paths: range?.files || [], candidates, destination, readerAdmitted, inputs, modes: range?.modes,
   });
+}
+
+const objectId = value => typeof value === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(value) && !/^0+$/.test(value);
+
+export function pushDestination(refs, head) {
+  const matches = String(refs ?? '').split('\n').map(line => line.split(' '))
+    .filter(([ref, candidate]) => ref.startsWith('refs/heads/') && candidate === head);
+  if (!objectId(head) || matches.length !== 1 || matches[0].length !== 3 || !objectId(matches[0][2])) return null;
+  return matches[0][2];
+}
+
+export function scopeClass(path, destination, machinery, inputs, modes) {
+  if (path.startsWith('.husky/') || path === FENCE_SCOPE_TABLE || destination.imports.has(path)
+      || /(?:^|\/)(?:push-changed-files\.sh|gate-bootstrap-inventory\.json|pool-policy\.json|build-manifest\.json)$/.test(path)
+      || modes[path]?.some(mode => !['100644', '100755', '000000'].includes(mode))) return 'D';
+  // Include the verifier's crate and native peer dependencies conservatively.
+  if (/^(?:elohim\/(?:eprfs|epr-rea|epr|epr-index|elohim-live-session|placement|ark|elohim-settings)|crates\/(?:elohim-address|seam-contracts|elohim-host-contract|consent-grant|elohim-blob-store)|bridges\/did)\//.test(path)
+      || destination.table.substrate.exact.includes(path)
+      || destination.table.substrate.prefixes.some(prefix => path.startsWith(prefix))) return 'S';
+  if (destination.table.judge.exact.includes(path) || unknownJudge(path)) return 'D';
+  const program = machinery.has(path);
+  if (!program && isSiblingGovernancePath(path)) return 'D';
+  if (!inputs) return 'J';
+  if (inputs.matcher) return inputs.matcher.has(path) ? 'K' : program ? 'J' : 'U';
+  const declarations = [...(inputs.steps ?? []), inputs.gate].filter(Boolean);
+  const keyed = [...(inputs.sources ?? []), ...declarations.flatMap(step => step.sources ?? [])];
+  if (inputs.reads?.scope === 'tree' || path === inputs.recipePath ||
+      path.startsWith(inputs.dir + '/') || keyed.some(pattern => couldRead(pattern, path)) ||
+      inputs.reads?.oids?.some(row => couldRead(row.path, path))) return 'K';
+  if (declarations.some(step => step.buildProcess?.some(p => couldRead(stripFunctionSuffix(p), path)))) return 'J';
+  if (program || inputs.reads?.scope !== 'paths' || !Array.isArray(inputs.reads.oids)) return 'J';
+  return 'U';
+}
+
+export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates,
+  reader, inventory, eligible, admit, binding }) {
+  const tip = pushDestination(env.GATE_PUSH_REFS, head);
+  const refuse = (reason, paths = []) => ({ answer: 'would-refuse', reason, paths, head, tip });
+  if (!tip) return refuse('destination unavailable');
+  const read = (command, args, options) => spawn(command, args, command !== 'git' ? options : {
+    ...options, env: { ...(options?.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' },
+  });
+  function objects(...args) {
+    const r = read('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+    if (r.error || r.status !== 0) throw Error('unobserved ' + args[0]);
+    return r.stdout;
+  }
+  const base = objects('merge-base', tip, head).trim();
+  if (!objectId(base)) return refuse('merge base unavailable');
+  const changes = (a, b) => rawModes(objects('diff', '--raw', '--no-abbrev', '--no-renames',
+    '--ignore-submodules=none', '-z', a, b));
+  const modes = changes(base, head);
+  if (!modes) return refuse('range unavailable');
+  const destination = readDestinationFenceScope({ root, ref: tip, spawn: read });
+  if (!destination.table) return refuse('table-absent', [FENCE_SCOPE_TABLE]);
+  const paths = Object.keys(modes);
+  const shared = paths.filter(p => p.startsWith('.husky/') || p === FENCE_SCOPE_TABLE ||
+    destination.imports.has(p) || p === 'genesis/orchestrator/gate-bootstrap-inventory.json');
+  if (shared.length) return refuse('shared judge', shared);
+  const snapshots = new Map();
+  const at = id => {
+    if (!snapshots.has(id)) snapshots.set(id, inventory(id, read));
+    return snapshots.get(id);
+  };
+  const ends = [...new Set([base, tip, head])].map(at);
+  const complete = item => item.digest && item.lookupInventory && !item.unavailable && !item.unresolved.length;
+  if (!ends.every(complete) || !inputs) return refuse('incomplete machinery coverage', paths);
+  const programs = new Set(ends.flatMap(item => item.paths));
+  const classes = paths.map(p => [scopeClass(p, destination, programs, inputs, modes), p]);
+  const described = classes.map(([kind, path]) => kind + ':' + path);
+  if (classes.some(([kind]) => kind === 'D')) return refuse('shared judge', described);
+  if (classes.some(([kind]) => kind === 'J')) return refuse('machinery outside key', described);
+  if (!reader || !objectId(reader.commit) ||
+      objects('merge-base', reader.commit, tip).trim() !== reader.commit) return refuse('reader provenance unavailable', described);
+  const matching = candidates.filter(row => row.source === 'sibling' && row.project === project && row.closure === key);
+  if (!matching.length || matching.some(row => row.success !== true || row.derivationRefused != null)) {
+    return refuse('no uncontested sibling green', described);
+  }
+  const reasons = [];
+  const crossing = classes.some(([kind]) => kind === 'S');
+  for (const row of matching) {
+    const mint = row.commit;
+    if (!objectId(mint) || read('git', ['cat-file', '-t', mint], { cwd: root, encoding: 'utf8' }).stdout?.trim() !== 'commit') {
+      reasons.push('minting commit unavailable');
+      continue;
+    }
+    const diff = changes(mint, head);
+    const mintedClasses = diff && Object.keys(diff).map(p => scopeClass(p, destination, programs, inputs, diff));
+    if ((crossing || mintedClasses?.includes('S') || row.derivation) && !binding(row)) {
+      reasons.push(row.derivation ? 'derivation mismatch' : 'legacy crossing');
+      continue;
+    }
+    const minted = at(mint);
+    if (!complete(minted) || minted.digest !== at(head).digest || !diff ||
+        mintedClasses.some(kind => ['D', 'J'].includes(kind))) {
+      reasons.push('different minting machinery');
+      continue;
+    }
+    if (!eligible(row, read)) { reasons.push('ordinary reuse checks failed'); continue; }
+    const result = admit(row, read);
+    if (!result.admit) { reasons.push(result.reason); continue; }
+    return { answer: 'would-admit', paths: described, reason: 'bound', head, tip, mint, reader: reader.cid };
+  }
+  return refuse(reasons.join(', '), described);
 }

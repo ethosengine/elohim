@@ -4744,3 +4744,18 @@ The carry-watch design's "Not checked" (`genesis/docs/superpowers/specs/2026-11-
 "The shared-lock handoff between the two launch paths still needs a race test." Station C1 excludes the older
 watcher while carry-watch runs; both `genesis/agentic/bin/held-tool-watch` and `epr flow carry watch` are on dev
 at this writing. Closes when a test starts both paths against one device lock and shows exactly one carries.
+
+## Row 269 — measure spare capacity before widening carry (OPEN, push-gate-pays-once, 2026-12-20)
+
+Shem landing b39951d712bb..edf5dbe5302d took 66m06s (04:55:53–06:01:59 UTC,
+Berth #9674–75). Five legs cost 44 minutes. Ethosengine replay found four
+changed closures — orchestrator-tree 952 s, orchestrator 360 s, cargo-bridge
+342 s and jenkins-bridge 336 s. Memory-ceremony took 650 s and lacked a step
+fingerprint at both ends. EPRFS reused locally in zero seconds, leaving zero
+savings under the EPRFS-only grant.
+
+The steward could separately authorize orchestrator and jenkins-bridge.
+At most 696 seconds could overlap the tree leg if one free matching sibling
+finished both before lookup. Historical capacity is unknown. Measure available
+slots, matching closures and time of arrival before deciding. No grant changed.
+Replay details live on Ethosengine under genesis/a2o/reports/recovery/distributed-29284/latency.md.

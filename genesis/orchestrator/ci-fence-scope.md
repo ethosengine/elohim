@@ -6,9 +6,30 @@ cites: []
 
 # When can a sibling green cover a governance change?
 
-**Keep the build deferred.** The [18 December design](../docs/superpowers/specs/2026-12-18-fence-scope-per-gate-rule-design.md) records yes on questions 1–6, 8 and 9. Question 7 remains for Matthew at build time. Should the native decision be a leg of `epr flow carry admit-verdict` or a dedicated verb? Prefer the existing admission call if it can pin the same reader and remote objects and explain each row. A separate verb would need to prove identical bindings at the point of use.
+**Earlier design decision.** The [18 December design](../docs/superpowers/specs/2026-12-18-fence-scope-per-gate-rule-design.md) records yes on questions 1–6, 8 and 9. Question 7 remains for Matthew at build time. Should the native decision be a leg of `epr flow carry admit-verdict` or a dedicated verb? Prefer the existing admission call if it can pin the same reader and remote objects and explain each row. A separate verb would need to prove identical bindings at the point of use.
 
 At `d831c60040d1`, `governanceChangeAt` still rejects sibling reuse across the push with `governance-class change: <path>`. The J/K/S shadow reads local origin/dev, uses a literal import walk and recognizes an admitted reader head. It cannot certify remote ancestry. Its answers never authorize reuse. Even the proposed rule leaves the ordinary manifest, pin, recipe, selector, red, dirt, grant and derivation checks intact. A refusal means run the selected gate if no other valid evidence survives. An upstream check stays upstream.
+
+## Advisory implementation, 20 December
+
+The steward authorized shadow observation through the existing native admission
+call. The runner uses the hook destination, the installed peer reader and its
+release record, and the candidate and mint inventories. It asks the same reader
+for admission after the paid decision. A separate push budget limits these
+observations. Set `GATE_FENCE_SCOPE=off` to omit them. No mode enforces them.
+
+Keep Fence-scope as the plan target. Before retiring CD-fence-scope, preserve
+its ten-landing comparison requirement. Neither the candidate-hosted classifier
+nor the following examples establish readiness to enforce. The lease change
+declined in full and the 66m06s landing in backlog row 269 are baselines only.
+In particular the EPRFS-only grant could have saved zero seconds on that landing.
+
+For a second-device check run `node --test genesis/orchestrator/gate-fence-scope.test.mjs`
+on both devices. Then compare the `fence-scope (shadow)` and `fence comparison`
+lines for the same push objects, key, reader provenance and sibling rows.
+Count only a paid comparison with an actual verdict. A missing or dropped
+reading receives no credit. Retain the installed-reader and real-hook proofs
+as separate prerequisites for enforcement.
 
 ## Decision table for a selected gate
 
