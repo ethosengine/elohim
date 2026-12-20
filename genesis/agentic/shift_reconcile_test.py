@@ -184,6 +184,22 @@ class RecoveryTests(unittest.TestCase):
         self.flows.parent.mkdir(parents=True)
         self.flows.write_text(json.dumps(self.row) + '\n')
 
+    def test_a_linked_worktree_finds_its_fulfillment_in_the_main_checkouts_flow_store(self):
+        # Placement design 2026-11-23 §2.3: a shift in a linked worktree records through the
+        # device's one store, under the main checkout; reconcile must read it there.
+        self.native_fixture()
+        linked = Path(str(self.root) + '-linked')
+        self.git('worktree', 'add', '-q', '--detach', str(linked))
+        self.addCleanup(lambda: subprocess.run(['rm', '-rf', str(linked)], check=False))
+        report = linked / self.report.relative_to(self.root)
+        report.parent.mkdir(parents=True)
+        report.write_bytes(self.report.read_bytes())
+        self.assertFalse((linked / '.eprfs/status/flows.jsonl').exists())
+        contract = {**self.contract, 'worktree': str(linked)}
+        dispatch = state.read(self.operation / 'dispatch-1.json')
+        effect, _ = reconcile.native_effect(contract, dispatch)
+        self.assertEqual(effect['record'], self.row)
+
     def test_crash_after_native_fulfillment_before_receipt_observes_record_without_refulfilling(self):
         self.native_fixture()
         report_bytes, flow_bytes = self.report.read_bytes(), self.flows.read_bytes()

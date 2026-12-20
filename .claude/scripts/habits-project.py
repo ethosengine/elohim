@@ -30,6 +30,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_ROOT / ".claude" / "scripts"))
 
 from _lib import epr_habits as eh  # noqa: E402
+from _lib.epr_meta import findings_root  # noqa: E402
 
 TARGET = _ROOT / "genesis" / "manifests" / "habits.yaml"
 
@@ -100,11 +101,14 @@ def _last_commit_at(root: Path, path: Path) -> datetime | None:
 
 
 def _latest_rulings(root: Path) -> dict[str, datetime]:
-    ledger = root / ".eprfs" / "status" / "flows.jsonl"
+    # One flow store per repository on a device (placement design 2026-11-23 §2.3): a linked
+    # worktree reads its main checkout's log. An unterminated last line is an append in progress.
+    ledger = findings_root(root) / ".eprfs" / "status" / "flows.jsonl"
     if not ledger.is_file():
         return {}
     latest: dict[str, datetime] = {}
-    for line in ledger.read_text(encoding="utf-8", errors="replace").splitlines():
+    text = ledger.read_text(encoding="utf-8", errors="replace")
+    for line in text[: text.rfind("\n") + 1].splitlines():
         try:
             record = json.loads(line).get("record", {})
         except (json.JSONDecodeError, AttributeError):

@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -182,6 +183,39 @@ def under(root, relative):
     return p
 
 
+def _findings_root(root):
+    """The repository's main checkout for `root` (`.claude/scripts/_lib/epr_meta.findings_root`,
+    read from files, no git): the device's one flow store lives there for every linked worktree."""
+    scripts = str(Path(__file__).resolve().parents[2] / '.claude/scripts')
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from _lib.epr_meta import findings_root
+    return findings_root(Path(root))
+
+
+def flow_log(root):
+    """The flow log a shift's worktree reads: the device store under its main checkout
+    (placement design 2026-11-23 §2.3). Exactly that one file is admitted outside the worktree;
+    every other path still goes through `under`.
+
+    The admitted directory is computed from the resolved main checkout, never from the log's own
+    resolved parent: a symlinked `.eprfs`, `.eprfs/status` or `flows.jsonl`, in the worktree or
+    in the main checkout, refuses."""
+    main = Path(_findings_root(root)).resolve()
+    for base in (Path(root), main):
+        for relative in ('.eprfs', '.eprfs/status', '.eprfs/status/flows.jsonl'):
+            if (base / relative).is_symlink():
+                raise Refused(f'the flow store path {base / relative} is a symlink')
+    return main / '.eprfs/status/flows.jsonl'
+
+
+def flow_rows(root):
+    """The flow log's records as `{cid, record}` rows. An unterminated last line is an append in
+    progress and is not read."""
+    text = flow_log(root).read_text()
+    return [json.loads(line) for line in text[:text.rfind('\n') + 1].splitlines() if line]
+
+
 def home(root, name):
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{2,80}', name):
         raise Refused('invalid shift id')
@@ -283,8 +317,7 @@ def require_acceptance(contract, delivered):
         raise Refused(f"current native acceptance is {promise['acceptance']}: {promise['issues']}")
     ids = set(promise['acceptance_records'])
     decisions = {}
-    for line in under(contract['worktree'], '.eprfs/status/flows.jsonl').read_text().splitlines():
-        row = json.loads(line)
+    for row in flow_rows(contract['worktree']):
         if row['cid'] in ids:
             decisions[row['cid']] = row['record'].get('classifiedAs', [])
     superseded = {slot.removeprefix('supersedes:') for slots in decisions.values()

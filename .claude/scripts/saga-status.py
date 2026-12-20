@@ -63,6 +63,8 @@ import sys
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
+sys.path.insert(0, str(SCRIPT.parent))
+from _lib.epr_meta import findings_root  # noqa: E402
 
 
 def find_repo_root() -> Path:
@@ -77,7 +79,9 @@ def find_repo_root() -> Path:
 
 ROOT = find_repo_root()
 SAGA_DIR = ROOT / "genesis" / "a2o" / "features" / "dataplane" / "resiliency-saga"
-FLOWS_PATH = ROOT / ".eprfs" / "status" / "flows.jsonl"
+# One flow store per repository on a device (placement design 2026-11-23 §2.3): a linked
+# worktree reads its main checkout's log.
+FLOWS_PATH = findings_root(ROOT) / ".eprfs" / "status" / "flows.jsonl"
 REPORT_PATH = ROOT / "genesis" / "a2o" / "reports" / "sprint-report-dataplane.json"
 
 CONCERN_RE = re.compile(r"@concern:(saga-[a-z0-9-]+)")
@@ -162,8 +166,10 @@ def load_flows() -> list:
     lines = []
     try:
         with FLOWS_PATH.open(encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                line = line.strip()
+            for raw in fh:
+                if not raw.endswith("\n"):
+                    break  # an unterminated last line is an append in progress
+                line = raw.strip()
                 if not line:
                     continue
                 try:

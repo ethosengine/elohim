@@ -269,12 +269,64 @@ class ContractFixture(unittest.TestCase):
             {'cid': 'old', 'record': {'classifiedAs': ['verdict:approved', 'report-path:.claude/shifts/test-shift/old.json']}},
             {'cid': 'new', 'record': {'classifiedAs': ['verdict:approved', 'supersedes:old', 'report-path:.claude/shifts/test-shift/new.json']}},
         ]
-        (status_dir / 'flows.jsonl').write_text('\n'.join(json.dumps(row) for row in rows))
+        (status_dir / 'flows.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows))
         native = ({}, {'acceptance': 'accepted', 'issues': [], 'acceptance_records': ['old', 'new']})
         with patch.object(state, 'native_context', return_value=native):
             with self.assertRaisesRegex(state.Refused, 'exact delivered revision'):
                 state.require_acceptance(self.contract, 'revision-a')
             state.require_acceptance(self.contract, 'revision-b')
+
+    def test_a_linked_worktree_reads_acceptance_from_the_main_checkouts_flow_store(self):
+        # Placement design 2026-11-23 §2.3: one flow store per repository on a device. The shift
+        # runs in a linked worktree; its acceptance records live in the main checkout's store.
+        linked = Path(self.temp.name + '-linked')
+        subprocess.run(['git', '-C', str(self.root), 'worktree', 'add', '-q', '--detach', str(linked)], check=True)
+        self.addCleanup(lambda: subprocess.run(['rm', '-rf', str(linked)], check=False))
+        home = state.home(linked, 'test-shift')
+        home.mkdir(parents=True)
+        state.atomic(home / 'accepted.json', {'intent': self.contract['intent'], 'revision': 'revision-a'})
+        status_dir = self.root / '.eprfs/status'
+        status_dir.mkdir(parents=True)
+        (status_dir / 'flows.jsonl').write_text(json.dumps({'cid': 'accepted', 'record': {
+            'classifiedAs': ['verdict:approved', 'report-path:.claude/shifts/test-shift/accepted.json']}}) + '\n')
+        self.assertFalse((linked / '.eprfs/status/flows.jsonl').exists())
+        self.assertEqual(state.flow_log(linked), (status_dir / 'flows.jsonl').resolve())
+        contract = {**self.contract, 'worktree': str(linked)}
+        native = ({}, {'acceptance': 'accepted', 'issues': [], 'acceptance_records': ['accepted']})
+        with patch.object(state, 'native_context', return_value=native):
+            state.require_acceptance(contract, 'revision-a')
+        # A worktree's own stranded log is never read in the device store's place.
+        (linked / '.eprfs/status').mkdir(parents=True)
+        (linked / '.eprfs/status/flows.jsonl').write_text('')
+        with patch.object(state, 'native_context', return_value=native):
+            state.require_acceptance(contract, 'revision-a')
+
+    def test_the_flow_log_is_the_one_path_admitted_outside_the_worktree(self):
+        self.assertEqual(state.flow_log(self.root), (self.root / '.eprfs/status/flows.jsonl').resolve())
+        with self.assertRaisesRegex(state.Refused, 'escapes owning worktree'):
+            state.under(self.root, '../outside')
+
+    def test_a_symlinked_flow_store_directory_refuses(self):
+        elsewhere = Path(self.temp.name + '-elsewhere')
+        (elsewhere / 'status').mkdir(parents=True)
+        self.addCleanup(lambda: subprocess.run(['rm', '-rf', str(elsewhere)], check=False))
+        for relative, target in (('.eprfs', elsewhere), ('.eprfs/status', elsewhere / 'status')):
+            with self.subTest(relative=relative):
+                link = self.root / relative
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(target)
+                try:
+                    with self.assertRaisesRegex(state.Refused, 'is a symlink'):
+                        state.flow_log(self.root)
+                finally:
+                    link.unlink()
+
+    def test_an_unterminated_last_line_is_not_read(self):
+        status_dir = self.root / '.eprfs/status'
+        status_dir.mkdir(parents=True)
+        whole = json.dumps({'cid': 'whole', 'record': {}})
+        (status_dir / 'flows.jsonl').write_text(whole + '\n' + '{"cid": "partial", "rec')
+        self.assertEqual([row['cid'] for row in state.flow_rows(self.root)], ['whole'])
 
     def test_current_native_acceptance_is_required_despite_checkpoint_done(self):
         for verdict in ['acceptance-unestablished', 'revalidation-required', 'contested', 'changes-requested']:

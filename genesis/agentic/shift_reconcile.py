@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import time
 
-from shift_state import Refused, atomic, authority, digest, native_context, read, revision, run, under
+from shift_state import Refused, atomic, authority, digest, flow_rows, native_context, read, revision, run, under
 
 
 def commit_argv(contract, step, attempt, *, legacy=False):
@@ -88,8 +88,7 @@ def native_effect(contract, dispatch):
         raise Refused('original fulfillment report bytes or native identity changed')
     context, promise = native_context(contract)
     rows = {}
-    for line in under(contract['worktree'], '.eprfs/status/flows.jsonl').read_text().splitlines():
-        row = json.loads(line)
+    for row in flow_rows(contract['worktree']):
         if row['cid'] in promise['fulfillments']:
             if row['cid'] in rows and rows[row['cid']] != row:
                 raise Refused('conflicting native fulfillment records')

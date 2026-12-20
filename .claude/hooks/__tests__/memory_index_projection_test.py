@@ -735,5 +735,40 @@ class GoldenParityCase(unittest.TestCase):
         self.assertEqual(got, PINNED_DIGEST)
 
 
+class StandingHumanCase(unittest.TestCase):
+    """The actor log is the device's one store, under the main checkout (placement design
+    2026-11-23 §2.3): a linked worktree names the human its main checkout's roster witnessed."""
+
+    def test_a_linked_worktree_reads_the_main_checkouts_actor_log(self):
+        base = Path(tempfile.mkdtemp(prefix="memindex-standing-"))
+        self.addCleanup(shutil.rmtree, base, True)
+        main, linked = base / "main", base / "wt"
+        private = main / ".git" / "worktrees" / "wt"
+        private.mkdir(parents=True)
+        (private / "commondir").write_text("../..\n")
+        linked.mkdir()
+        (linked / ".git").write_text(f"gitdir: {private}\n")
+
+        def witness(root: Path, subject: str) -> None:
+            log = root / ".eprfs" / "status" / "actors.jsonl"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text(json.dumps({"cid": "c", "record": {"kind": "witness",
+                                                             "subject": subject}}) + "\n")
+
+        mod = load_module("memory_index_projection_standing", HOOKS / "memory-index-projection.py")
+        self.assertEqual(mod.standing_human(linked), "human:<handle>")
+        witness(linked, "human:stranded")
+        self.assertEqual(mod.standing_human(linked), "human:<handle>")
+        witness(main, "human:steward")
+        self.assertEqual(mod.standing_human(linked), "human:steward")
+        self.assertEqual(mod.standing_human(main), "human:steward")
+        # An unterminated last line is an append in progress and is not read.
+        log = main / ".eprfs" / "status" / "actors.jsonl"
+        with open(log, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"cid": "d", "record": {"kind": "witness",
+                                                        "subject": "human:partial"}}))
+        self.assertEqual(mod.standing_human(linked), "human:steward")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

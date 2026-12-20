@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { affected, impact, main, localSeconds } from './gate-impact.mjs';
 
@@ -84,6 +85,29 @@ test('last local gate seconds use existing row parser, missing history is unknow
       'measure:gate-cycle-seconds@1', `value:${value}`, 'env:run-kind=full-gate', 'env:exit=ok', 'env:project=a'],
   } })).join('\n'));
   assert.deepEqual(localSeconds(root, projects), { a: 19 });
+});
+test('a linked worktree reads gate seconds from its main checkout\'s flow store', t => {
+  // Placement design 2026-11-23 §2.3: one flow store per repository on a device.
+  const base = mkdtempSync(join(tmpdir(), 'impact-linked-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const main = join(base, 'main');
+  const linked = join(base, 'linked');
+  const git = (...args) => execFileSync('git', args, { cwd: main, stdio: 'pipe' });
+  mkdirSync(main);
+  git('init', '-q');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'base');
+  git('worktree', 'add', '-q', '--detach', linked);
+  const row = value => JSON.stringify({ record: {
+    occurredAt: '2026-11-22T00:00:00Z', classifiedAs: ['run:observation', 'a/justfile',
+      'measure:gate-cycle-seconds@1', `value:${value}`, 'env:run-kind=full-gate', 'env:exit=ok', 'env:project=a'],
+  } }) + '\n';
+  const projects = [{ name: 'a', dir: 'a' }];
+  mkdirSync(join(linked, '.eprfs/status'), { recursive: true });
+  writeFileSync(join(linked, '.eprfs/status/flows.jsonl'), row(7));
+  assert.deepEqual(localSeconds(linked, projects), {}, 'a stranded worktree log is not the device store');
+  mkdirSync(join(main, '.eprfs/status'), { recursive: true });
+  writeFileSync(join(main, '.eprfs/status/flows.jsonl'), row(23));
+  assert.deepEqual(localSeconds(linked, projects), { a: 23 });
 });
 test('CLI JSON and empty intersection', () => {
   const options = { root: tmpdir(), britBin: 'fake', manifests,

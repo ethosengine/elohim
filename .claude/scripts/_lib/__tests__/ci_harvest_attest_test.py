@@ -122,6 +122,23 @@ class HarvestTests(unittest.TestCase):
                 else:
                     self.assertIn(offer["missing"], rendered(out))
 
+    def test_a_linked_worktree_hands_the_bridge_its_main_checkout(self):
+        # Placement design 2026-11-23 §2.3: the bridge's --root names its flow store, the
+        # device's one store under the main checkout.
+        base = Path(self.tmp.name)
+        main, linked = base / "main", base / "wt"
+        private = main / ".git" / "worktrees" / "wt"
+        private.mkdir(parents=True)
+        (private / "commondir").write_text("../..\n")
+        linked.mkdir()
+        (linked / ".git").write_text(f"gitdir: {private}\n")
+        env = {k: v for k, v in os.environ.items() if k != "JENKINS_BRIDGE_ROOT"}
+        with patch.dict(os.environ, env, clear=True), patch.object(ci, "PROJECT", str(linked)):
+            ci.attest_waves(completed([2175]), {})
+        roots = [call[call.index("--root") + 1] for call in self.calls if "--root" in call]
+        self.assertTrue(roots)
+        self.assertEqual(set(roots), {str(main.resolve())})
+
     def test_observe_once_memo_and_cleared_memo_replay_is_present(self):
         out = ci.attest_waves(completed(), self.cursor)
         self.assertEqual(self.cursor["observed"]["2175"], {"edge": 1756, "process": "bafyprocess", "appended": 21, "present": 0})

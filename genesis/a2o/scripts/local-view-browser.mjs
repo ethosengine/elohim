@@ -1,7 +1,8 @@
 /** Actual production build and native node; no mocked projection payloads. */
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, cp, readFile, writeFile } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
+import { basename, dirname, resolve, join } from 'node:path';
+import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -10,6 +11,74 @@ import { chromium } from 'playwright';
 
 const repo = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const reportRoot = join(repo, 'genesis/a2o/reports/recovery/local-views');
+
+/** The checkout whose `.eprfs/status/` holds the device's one flow store for `root`: `root` itself,
+ * or for a linked worktree its main checkout (placement design 2026-11-23 §2.3). Read from files,
+ * as the native resolver (`git::main_checkout`) reads them, and failing closed as it does: only no
+ * `.git` entry, a real `.git` directory, or a gitdir with no `commondir` entry (a submodule) keep
+ * `root`; a dangling or unreadable link, an empty or missing gitdir, an empty or unreadable
+ * `commondir`, or a symlinked `.git` directory throws. */
+export function flowStoreRoot(root) {
+  const refuse = why => new Error(`cannot establish the main checkout from ${root}: ${why}`);
+  const dotGit = join(root, '.git');
+  let entry;
+  try {
+    entry = lstatSync(dotGit);
+  } catch (error) {
+    if (error.code === 'ENOENT') return root;
+    throw refuse(error.message);
+  }
+  if (entry.isDirectory()) return root;
+  if (entry.isSymbolicLink()) {
+    let target;
+    try {
+      target = statSync(dotGit);
+    } catch (error) {
+      throw refuse(`.git is a dangling link (${error.message})`);
+    }
+    if (target.isDirectory()) throw refuse('.git is a symlinked directory');
+  }
+  let marker;
+  try {
+    marker = readFileSync(dotGit, 'utf8');
+  } catch (error) {
+    throw refuse(error.message);
+  }
+  const line = marker.split('\n').find(l => l.trim().startsWith('gitdir:'));
+  if (!line) throw refuse('.git names no gitdir');
+  const named = line.trim().slice('gitdir:'.length).trim();
+  if (!named) throw refuse('.git names an empty gitdir');
+  const gitdir = resolve(root, named);
+  let gitdirEntry;
+  try {
+    gitdirEntry = statSync(gitdir);
+  } catch (error) {
+    throw refuse(`its gitdir ${gitdir} is unreadable (${error.message})`);
+  }
+  if (!gitdirEntry.isDirectory()) throw refuse(`its gitdir ${gitdir} is not a directory`);
+  const commondir = join(gitdir, 'commondir');
+  try {
+    lstatSync(commondir);
+  } catch (error) {
+    if (error.code === 'ENOENT') return root;
+    throw refuse(error.message);
+  }
+  let common;
+  try {
+    common = readFileSync(commondir, 'utf8').trim();
+  } catch (error) {
+    throw refuse(`${commondir} is unreadable (${error.message})`);
+  }
+  if (!common) throw refuse(`${commondir} is empty`);
+  let resolved;
+  try {
+    resolved = realpathSync(resolve(gitdir, common));
+  } catch (error) {
+    throw refuse(error.message);
+  }
+  if (basename(resolved) !== '.git') throw refuse(`${resolved} is not a checkout's .git`);
+  return dirname(resolved);
+}
 export async function runLocalViewBrowser(kind = 'orchard') {
   // The native reader and launcher are a separate port. Never build or select a stale pool binary.
   const binary = process.env.ELOHIM_NODE_BIN;
@@ -38,7 +107,7 @@ export async function runLocalViewBrowser(kind = 'orchard') {
           ? 'board.view.json'
           : 'elohim/elohim-storage/.epr-meta/idle-is-free.view.json';
   const before = await readFile(join(root, declaration));
-  const workflowPath = join(root, '.eprfs/status/flows.jsonl');
+  const workflowPath = join(flowStoreRoot(root), '.eprfs/status/flows.jsonl');
   const workflowBefore = await readFile(workflowPath).catch(error => {
     if (error.code === 'ENOENT') return null;
     throw error;

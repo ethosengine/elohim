@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -118,6 +119,38 @@ class HabitFlipRulingTest(unittest.TestCase):
         exit_code, output = self._check()
         self.assertEqual(exit_code, 0, output)
         self.assertIn("genesis/manifests/habits.yaml is current", output)
+
+    def test_a_linked_worktree_reads_rulings_from_the_main_checkouts_store(self) -> None:
+        # Placement design 2026-11-23 §2.3: one flow store per repository on a device.
+        linked = Path(self.tempdir.name + "-linked")
+        self._git("worktree", "add", "-q", "--detach", str(linked))
+        self.addCleanup(shutil.rmtree, linked, True)
+        for rel in (".epr-meta/fixture-habit.habit.md", "genesis/manifests/habits.yaml"):
+            (linked / rel).write_bytes((self.root / rel).read_bytes())
+
+        def check() -> tuple[int, str]:
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                exit_code = habits_project.main(linked, ["--check"])
+            return exit_code, output.getvalue()
+
+        self.assertIn("FLIP-WITHOUT-RULING", check()[1])
+        # A ruling stranded in the worktree's own log is not the device store's.
+        own = linked / ".eprfs" / "status" / "flows.jsonl"
+        own.parent.mkdir(parents=True)
+        self._write_ruling("2026-09-04T13:00:00Z")
+        own.write_bytes((self.root / ".eprfs" / "status" / "flows.jsonl").read_bytes())
+        (self.root / ".eprfs" / "status" / "flows.jsonl").unlink()
+        self.assertIn("FLIP-WITHOUT-RULING", check()[1])
+        self._write_ruling("2026-09-04T13:00:00Z")
+        exit_code, output = check()
+        self.assertEqual(exit_code, 0, output)
+
+    def test_an_unterminated_last_line_is_not_read(self) -> None:
+        self._write_ruling("2026-09-04T13:00:00Z")
+        ledger = self.root / ".eprfs" / "status" / "flows.jsonl"
+        ledger.write_text(ledger.read_text(encoding="utf-8").rstrip("\n"), encoding="utf-8")
+        self.assertIn("FLIP-WITHOUT-RULING", self._check()[1])
 
     def test_a_ruling_after_a_rebase_is_judged_on_the_author_clock_it_carries(self) -> None:
         # A rebase rewrote the committer date; the ruling is dated by HEAD's author date.

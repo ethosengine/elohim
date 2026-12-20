@@ -697,8 +697,13 @@ def standing_human(root: Path) -> str:
     the operator fills — never a guess."""
     found = "human:<handle>"
     try:
-        with open(root / ACTORS_REL, encoding="utf-8") as fh:
+        # The actor log is the device's one store, under the main checkout (placement design
+        # 2026-11-23 §2.3); the witness and import logs stay with this checkout.
+        from _lib.epr_meta import findings_root
+        with open(findings_root(root) / ACTORS_REL, encoding="utf-8") as fh:
             for line in fh:
+                if not line.endswith("\n"):
+                    break  # an unterminated last line is an append in progress
                 try:
                     rec = json.loads(line).get("record") or {}
                 except (json.JSONDecodeError, ValueError, AttributeError):

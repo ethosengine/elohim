@@ -9,6 +9,7 @@ import { loadManifests } from './manifest-utils.mjs';
 import { projectsFromStale } from './graph-walker.mjs';
 import { readCycleRows } from './gate-cost.mjs';
 import { subjectFor } from './gate-cycle.mjs';
+import { deviceRoot } from './gate-evidence.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const TIMEOUT = 15_000;
@@ -89,9 +90,11 @@ export function impact(mine, theirs, secondsTable = {}) {
   });
 }
 
-export function localSeconds(root, projects) {
+export function localSeconds(root, projects, spawn = spawnSync) {
   try {
-    const path = resolve(root, '.eprfs/status/flows.jsonl');
+    // One flow store per repository on a device (placement design 2026-11-23 §2.3): a linked
+    // worktree's gate rows are in its main checkout's log. Anchors stay this checkout's.
+    const path = resolve(deviceRoot(root, spawn), '.eprfs/status/flows.jsonl');
     // The sidecar holds every flow (17 MB on shem, 2026-11-22). Only the measure's own lines are
     // parsed; past the cap the cost is unknown, never invented.
     if (statSync(path).size > 64 * 1024 * 1024) return {};

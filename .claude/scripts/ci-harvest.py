@@ -988,7 +988,11 @@ def attest_waves(orch_result, cursor, force=False):
 
         # Standing is read once, before any wfapi request. Neither mint nor approval is ours.
         bridge = jenkins_bridge_bin()
-        bridge_root = os.environ.get("JENKINS_BRIDGE_ROOT", PROJECT)
+        # The bridge takes one --root for its offer, its recipes and its flow store; that store is
+        # the device's one store under the main checkout (placement design 2026-11-23 §2.3), so a
+        # harvest from a linked worktree hands the bridge the main checkout, never the worktree.
+        from _lib.epr_meta import findings_root
+        bridge_root = os.environ.get("JENKINS_BRIDGE_ROOT") or str(findings_root(PROJECT))
         active = False
         if bridge is None:
             out["deferred"].append("observe deferred: jenkins-bridge not on PATH — no fresh dev-pool binary; just gate jenkins-bridge")
