@@ -414,3 +414,5 @@ DELTA 2026-12-20 (C-ark-reuse). Ark and EPRFS passed at 207876409. Ark checks th
 DELTA 2026-12-20 (C review). At f70f15208 the full orchestrator gate passed at 16:33 UTC using pinned pnpm 10.30.3 on four CPUs. Shem review 9938–9939 requested a matching refusal test and explicit harvest verification.
 
 DELTA 2026-12-20 (F3 local restart at c15946f31). The native private fetch test retained 326791 of 1307164 payload bytes through a process restart. Ten offline races had one winner each, with paired push p90 946 ms. The receiver reopened with both tips and the mirror fast-forwarded all ten heads. Quarantine was empty and replay refused. Signed cross-device proof, F3-authority and F3-recovery remain open.
+
+DELTA 2026-12-20 (F3 private restart, 12325d3ce). Berth 9958, 755–756 and 9961 bind the two devices to a fresh 1307150-byte pack. After receiver exit Shem reused 326788 bytes and fetched only 980362. Ten offline races reconciled after restart with both tips retained, quarantine empty and replay refused. Paired push p90 was 619 ms. F3-authority and F3-recovery still precede a live switch. Run pnpm run test:f3 in genesis/a2o with F3_BIN and Brit 0.4.3.
