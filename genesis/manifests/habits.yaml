@@ -1707,9 +1707,9 @@ habits:
       - "manual chain (mesh): genesis/a2o/scripts/epr-release-package.ts (T1) → release-ceremony.ts channel create / publish / promote / revert <manifest> (T2) → GET /admin/adoption on every peer (T3/T4) → release-attestation-probe.ts EXIT=0 (T5)"
     evidence: >
       DELTA 2026-12-20 (status unchanged). Private Brit 0.4.3 test head bafkr4igyylvn4v63ife6tvvla6xpitflw74iw6yk6wkh62iza2kupuaqnq reached Shem via Berth #697–701. Shem verified 2,215 bytes and the manifest CID in #9712. Two local tests cover staging, refusal and changelog projection. No fulfilled commitment named the release commit. This trial extends the schema only in memory and elects no production head.
-    evidence-fingerprint: sha256:21324f09d032d233
-    evidence-bytes: 35978
-    evidence-entries: 28
+    evidence-fingerprint: sha256:bad7f33dbb71d2d1
+    evidence-bytes: 36337
+    evidence-entries: 29
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-09-01-runtime-artifacts-elected-content-design.md (§5 verify floors, §10 receipt chain)"
       - "arc: genesis/data/timeline/backlog/upgrade-propagation-p2p-design-arc.md (cycle-time table)"
@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-20 (status unchanged) — F1 and F3b revalidated with independent approvals bafyreidftyziy and bafyreid57676b. Staged recovery to held bytes and 25/25 enrolled inventories. ThinkPad dc2b31288102 produced both greens itself, leaving F4-ask open.
-    evidence-fingerprint: sha256:2070ebc66b34b7b5
-    evidence-bytes: 137506
-    evidence-entries: 184
+      DELTA 2026-12-20 (F3-transport DONE_WITH_CONCERNS, bafyreiaqln2wqpl5n37um2x57fhiritbdb4mxmkrpuhi6cpxuhs7ssouhu). ThinkPad sent a 600-byte pack in two Berth notes after Shem #9725. Signed result #9727 matched the digest and merge 91594c0827ca8da0a8518bf6fca8200b8fbc8f6d. Shem #9728 reopened peer and mirror at 10/10 each with both tips retained, empty quarantine and replay refused. Only disposable fixture refs moved. A resumable transfer sized for real landings remains open before any live dev switch.
+    evidence-fingerprint: sha256:6fdfdd553a255072
+    evidence-bytes: 138012
+    evidence-entries: 185
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

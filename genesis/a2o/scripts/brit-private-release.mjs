@@ -13,7 +13,7 @@ import Ajv from 'ajv/dist/2020.js';
 import { base32 } from 'multiformats/bases/base32';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const channel = 'runtime:tool-binary:private:brit-043-trial';
+const channel = 'runtime:tool-binary:private:brit-043-trial-2';
 const commit = '8cc1150df3fb1258eb226d420ed386d828ab90a1';
 const closure = 'bafyreid24duak6clfi3rdkvyfxfeydyq6eugzgvwan7zwwrvcjakvphsim';
 const sender = '01a28ebe-3897-7d31-a9f5-eef3a9c16770';
@@ -105,7 +105,7 @@ export function manifest(dir, changes) {
     derivation: derivation(),
     envelope: { wireEpochs: [0], lineageParentCid: null, additiveOnly: true },
     provenance: {
-      builderAgent: device,
+      builderAgent: 'github-actions:brit-release.yml@brit-v0.4.3',
       toolchain: 'rustc 1.100.0',
       buildInfo: { version: '0.4.3' },
       builtFrom: { gitCommit: commit, dirty: false },
