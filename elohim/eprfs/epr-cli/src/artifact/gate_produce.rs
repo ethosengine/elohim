@@ -415,7 +415,7 @@ fn verified_build(
         &super::brit(root, &["build", "get", "--step", step, "--commit", commit])
             .map_err(invalid)?,
     )?;
-    if !super::build_note_for_commit(&note, commit) {
+    if !crate::flow::walk::build_note_for_commit(&note, commit) {
         return Err(invalid("gate attestation lacks a matching signed commit"));
     }
     let gate: Build = serde_json::from_value(note)?;
