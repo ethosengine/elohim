@@ -367,10 +367,12 @@ pub fn corrections_from_records(
     since: Option<&str>,
 ) -> FlowResult<Corrections> {
     validate_since(since)?;
+    // The corrections ledger reads only the corrections; observation closures serve fulfilment.
     let super::closures::ClosureIndex {
         corrections: rows,
         resolved,
         issues,
+        ..
     } = super::closures::index(records);
     let found: Vec<Correction> = rows
         .into_iter()

@@ -500,6 +500,23 @@ pub struct FulfillOnOutcome {
     /// On a station whose line could not be ticked here: why. The record stands.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tick_missing: Option<String>,
+    /// On a station: each observation or correction on it that no later note closes. Reported,
+    /// never refused; omitted when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub open_findings: Vec<OpenFinding>,
+}
+
+/// One finding a fulfilment leaves open on its station, with the note that would disposition it.
+#[derive(Debug, Serialize)]
+pub struct OpenFinding {
+    pub cid: String,
+    /// `run:observation` or `run:correction`.
+    pub kind: String,
+    /// The subject label the finding was written under, which its closure must repeat.
+    pub subject: String,
+    pub reason: String,
+    /// The closing note to run: became a position, superseded, or understood with no action.
+    pub close: String,
 }
 
 impl FulfillOnOutcome {
@@ -524,7 +541,62 @@ impl FulfillOnOutcome {
         } else if !self.appended {
             println!("        (already recorded — no-op)");
         }
+        if !self.open_findings.is_empty() {
+            println!(
+                "        findings left open: {} — incomplete until each is dispositioned as became \
+                 a position, superseded, or understood with no action",
+                self.open_findings.len()
+            );
+            for finding in &self.open_findings {
+                let reason: String = finding.reason.chars().take(120).collect();
+                let cut = if finding.reason.chars().count() > 120 {
+                    "…"
+                } else {
+                    ""
+                };
+                println!("          {} {} — {reason}{cut}", finding.kind, finding.cid);
+                println!("            {}", finding.close);
+            }
+        }
     }
+}
+
+/// The observations and corrections standing on a station (on its intent or any commitment that
+/// satisfies it) that no later note under the same subject closes, in record order.
+fn open_findings(records: &[(Cid, FlowRecord)], intent: Cid) -> Vec<OpenFinding> {
+    let on_station: std::collections::BTreeSet<String> = std::iter::once(intent)
+        .chain(records.iter().filter_map(|(cid, record)| match record {
+            FlowRecord::Commitment(c) if c.satisfies.contains(&intent) => Some(*cid),
+            _ => None,
+        }))
+        .map(|cid| cid.to_string())
+        .collect();
+    let index = super::closures::index(records);
+    let mut open: Vec<(&str, &super::closures::CorrectionRecord)> = index
+        .open()
+        .map(|row| ("run:correction", row))
+        .chain(
+            index
+                .open_observations()
+                .map(|row| ("run:observation", row)),
+        )
+        .filter(|(_, row)| on_station.contains(&row.resource))
+        .collect();
+    open.sort_by_key(|(_, row)| row.index);
+    open.into_iter()
+        .map(|(kind, row)| OpenFinding {
+            cid: row.cid.clone(),
+            kind: kind.to_string(),
+            subject: row.target.clone(),
+            reason: row.reason.clone(),
+            close: format!(
+                "epr flow note --on {} --kind observation --closes {} --reason 'became <policy \
+                 id@version | guard | .epr-meta path>' | 'superseded by <CID>' | 'understood, no \
+                 action: <why>'",
+                row.target, row.cid
+            ),
+        })
+        .collect()
 }
 
 /// Normalize and gate `--status`.
@@ -584,6 +656,7 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
     // The one station join (P2c ruling 1), read from the commitment and never from whether its
     // intent record is present (P2b ruling 3). A label that disagrees with `satisfies` is
     // malformed, and is not fulfilled as a commitment on no station.
+    let mut station_intent = None;
     let station = match super::stations::station_join(&records, &commitment) {
         super::stations::StationJoin::None => None,
         super::stations::StationJoin::Station { address, intent } => {
@@ -605,7 +678,10 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
                         )
                     )))
                 }
-                _ => Some(address),
+                _ => {
+                    station_intent = Some(intent);
+                    Some(address)
+                }
             }
         }
         super::stations::StationJoin::Disagrees { address, label, .. } => {
@@ -711,6 +787,10 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
         already_fulfilled,
         ticked: None,
         tick_missing: None,
+        // Reported on a station, never refused: a finding is dispositioned by a closing note.
+        open_findings: station_intent
+            .map(|intent| open_findings(&records, intent))
+            .unwrap_or_default(),
     };
 
     if appended {
