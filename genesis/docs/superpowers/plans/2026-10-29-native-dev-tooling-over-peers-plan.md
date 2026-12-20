@@ -925,9 +925,9 @@ Shadow built, 2026-12-12 (shem, on dev `1db0d1868`; not yet run on a second devi
 
 State, 2026-12-17. Ticked on the Verify as written, in shadow. On Shem at `bf312d5139`, in a throwaway clone, all 22 gates printed a key. A new undeclared file moved none. Changing one declared input per gate, one commit each, moved that gate's key in 22 of 22 (for `rakia-codegen` the input is a submodule pin), and no key moved without a declared input of its own changing. Receipt: `genesis/a2o/reports/recovery/cd-no-fingerprint-mutation-20261217/` on Shem. Not shown: equal keys on two devices, and reads outside the declared inputs. No gate is enrolled, and enrolling one stays integrity-class. Acceptance is the steward's.
 
-- [ ] **CD-ci-stage-selection — the orchestrator's Rust style stage and the other unconditional stages select on their whole comparison closure, and run when evidence is missing** (serves push-gate-pays-once)
+- [x] **CD-ci-stage-selection — the orchestrator's Rust style stage and the other unconditional stages select on their whole comparison closure, and run when evidence is missing** (serves push-gate-pays-once)
 
-State: not built; `on` is integrity-class. `stage('Rust Style Gate')` at `genesis/orchestrator/Jenkinsfile:2746` has no condition. Selecting on `*.rs` alone is unsound: a Cargo, lint-configuration or governance-only change can require a paydown or weaken strictness.
+Verified in advisory mode on 2026-12-20 UTC. The comparison in 50a7a5711 and e98e9ce41 ran on elohim-orchestrator/dev #2719 and #2721–2729. All 50 stage decisions were checked against paid execution. Rust proposed a skip on #2724–2726, each with identical inputs to its previous successful build. All three paid runs passed. #2720 was unstable and excluded. The [sprint handoff](../sprints/2026-12-18-f3/handoff.md) records the keys. Enabling skips remains a separate integrity decision.
 
 - [x] **CD-sample-session — a detached re-execution gives the gate the same session context as the original run or reports the comparison as unavailable** (serves push-gate-pays-once)
 
