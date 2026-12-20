@@ -1,7 +1,7 @@
 // A gate run as a placement Task under ark (`ark task spec` / `ark task run`).
 //
-// GATE_SOURCE_VIEW=on captures the clean named suite and packages for native execution.
-// By default the gate's closure material (gate-evidence.mjs `closureMaterial`, the bytes `closureKey`
+// The orchestrator captures the clean named suite and packages for native execution.
+// In compatibility mode the gate's closure material (gate-evidence.mjs `closureMaterial`, the bytes `closureKey`
 // hashes) becomes the Task's input, and ark computes every CID from it: the input root, the
 // method CID and the exec binding. Reuse is decided before a Task exists, by gate-runner.mjs's
 // `decideReuse`, the same decision the direct path makes; the Task is handed reuse mode null, so
@@ -18,11 +18,13 @@ import {
   accessSync, chmodSync, closeSync, constants, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync,
   renameSync, rmSync, statSync, writeFileSync,
 } from 'fs';
-import { isAbsolute, join, resolve } from 'path';
+import { isAbsolute, join, resolve, posix } from 'path';
 import { fileURLToPath } from 'url';
 import { attestationStep } from './gate-evidence.mjs';
+import { loadGateRegistry } from './pipeline-registry.mjs';
+import { isReadPattern } from './gate-input-audit.mjs';
 import { SYSTEM_PATH } from './suite-env.mjs';
-import { SUITE_LIST, blobAt, copyClosure, git, linksOutside, materializedPaths, materialise, packageClosure, suiteInventory, encodeExpectation, expectationDiffers, verifyViewPackages } from './suite-inventory.mjs';
+import { SUITE_DIR, SUITE_LIST, blobAt, copyClosure, git, linksOutside, materializedPaths, materialise, packageClosure, suiteInventory, encodeExpectation, expectationDiffers, verifyViewPackages } from './suite-inventory.mjs';
 
 /** The projects a Task runs for when GATE_TASK is unset: the proving gate only. */
 export const TASK_DEFAULT_PROJECTS = ['orchestrator'];
@@ -198,7 +200,10 @@ export function prepareTask(project, {
   if (ark.why) return { why: ark.why };
   // A native run holds a second set of build manifests. Keep those outside
   // manifest discovery, including while capture and restore are in progress.
-  const native = project.name === 'orchestrator' && sourceViewMode(env) === 'on';
+  const mode = sourceViewMode(env);
+  if (!['on', 'off', 'shadow'].includes(mode)) return { why: 'unknown GATE_SOURCE_VIEW' };
+  const native = SOURCE_VIEW_PROJECTS.includes(project.name) && mode === 'on';
+  if (mode === 'on' && !native) return { why: 'no projected source method for ' + project.name };
   const tasks = resolve(root, native ? 'genesis/local-dev/ark/tasks' : '.eprfs/status/ark/tasks');
   const dir = join(tasks, `${new Date(now()).toISOString().replace(/[-:.]/g, '')}-${project.name}-${process.pid}`);
   mkdirSync(dir, { recursive: true });
@@ -215,12 +220,12 @@ export function prepareTask(project, {
   let taskArgs = args;
   let runOptions = ['--status', files.status, '--reuse', files.reuse, '--repo', root, '--data-root', root];
   if (native) {
-    if (!evidence.suite || reuse?.dirty !== false || args[0] !== root) {
+    if (!evidence.suite || reuse?.dirty !== false || reuse.commit !== evidence.suite.commit || args[0] !== root) {
       return { why: 'native suite needs clean keyed inputs and checkout root' };
     }
     try {
       const source = sourceViewCandidate({ root, commit: evidence.suite.commit, ark: ark.bin,
-        scratch: dir, spawn, suite: evidence.suite });
+        scratch: dir, spawn, suite: evidence.suite, governanceRoot: project.dir + '/.epr-meta' });
       input = ['--root', source.candidate, '--store', join(dir, 'store')];
     } catch (error) {
       return { why: 'native suite capture failed: ' + oneLine(error.message) };
@@ -256,6 +261,9 @@ export function prepareTask(project, {
     spec = JSON.parse(made.stdout);
   } catch {
     return { why: 'ark task spec printed no JSON' };
+  }
+  if (native && (typeof spec?.derivation?.method !== 'string' || !spec.derivation.method || spec.derivation.input !== input[1] || spec.spec?.input?.root !== input[1])) {
+    return { why: 'ark task spec disagrees with projected source root' };
   }
   writeFileSync(files.spec, JSON.stringify(spec.spec));
   // Track A, shadow only and opt-in (GATE_SOURCE_VIEW=shadow): a candidate input root over the
@@ -333,12 +341,12 @@ export const SOURCE_VIEW_BUDGET_MS = 20_000;
 export const SOURCE_VIEW_SWEEP_MS = 10 * 60_000;
 
 /**
- * GATE_SOURCE_VIEW=on|shadow|off; unset is off. The shadow runs synchronously before the Task and
+ * GATE_SOURCE_VIEW=on|shadow|off; unset is on. The shadow runs synchronously before the Task and
  * gate-runner.mjs counts that time in the gate's seconds, so it is opt-in.
  */
 export function sourceViewMode(env = process.env) {
   const mode = (env?.GATE_SOURCE_VIEW || '').trim();
-  return ['on', 'shadow'].includes(mode) ? mode : 'off';
+  return mode || 'on';
 }
 
 /** Where the shadow's scratch run directories live: the checkout's own volume (see below). */
@@ -366,13 +374,52 @@ export function sweepSourceView(base, { now = Date.now } = {}) {
 const oneLine = text => String(text).split('\n').map(line => line.trim()).filter(Boolean).pop() || 'no detail';
 const short = (text, n = 12) => String(text || '').slice(0, n);
 
+/** Resolve the named methods of the component. Its whole-tree sibling is a separate gate.
+ * Read the registry from the same committed bytes that will be executed. */
+export function componentView({ root, commit, governanceRoot, dest }) {
+  if (governanceRoot !== SUITE_DIR + '/.epr-meta') throw new Error('unsupported governance root');
+  const listText = blobAt(root, commit, SUITE_LIST);
+  const list = JSON.parse(listText);
+  const inventory = suiteInventory({ root, commit, listText });
+  const paths = new Set([...inventory.entries, ...inventory.pins].map(e => e.path));
+  const required = [governanceRoot + '/manifest.md', SUITE_DIR + '/build-manifest.json'];
+  for (const group of list.groups) {
+    for (const entry of group.files) {
+      if (!entry.tree) required.push(posix.join(SUITE_DIR, entry.file));
+    }
+  }
+  for (const path of required) {
+    if (!paths.has(path)) throw new Error('missing method input ' + path);
+  }
+  for (const read of inventory.matcher.reads) {
+    if (read.split('/').some(part => !part || part === '.' || part === '..') || read.includes('\\')) {
+      throw new Error('malformed source path ' + read);
+    }
+    if (paths.has(read) || list.absenceProbes?.includes(read)) continue;
+    if (isReadPattern(read) && [...paths].some(p => posix.basename(p) === read.slice(3))) continue;
+    if (![...paths].some(p => p.startsWith(read + '/'))) throw new Error('missing declared input ' + read);
+  }
+  materialise(inventory, dest, { root });
+  if (linksOutside(dest).length) throw new Error('source tree has escaping links');
+  const registry = loadGateRegistry(dest);
+  const owners = [...registry.values()].filter(p => p.dir === SUITE_DIR && p.name !== 'orchestrator-tree');
+  if (owners.length !== 1) throw new Error('ambiguous orchestrator ownership');
+  const owner = registry.get('orchestrator');
+  if (owner?.dir !== SUITE_DIR || owner.manifestPath !== './' + SUITE_DIR + '/build-manifest.json'
+      || owner.run?.kind !== 'just' || owner.run.recipe !== 'gate') {
+    throw new Error('inconsistent orchestrator ownership');
+  }
+  return inventory;
+}
+
 /**
  * The orchestrator gate's concrete files at `commit`, materialised under `dest`: every
  * superproject blob the view holds and every entry taken from a declared pin, repository-relative.
  */
-export function sourceViewFiles({ root, commit, dest }) {
-  const inventory = suiteInventory({ root, commit, listText: blobAt(root, commit, SUITE_LIST) });
-  materialise(inventory, dest, { root });
+export function sourceViewFiles({ root, commit, dest, governanceRoot }) {
+  const inventory = governanceRoot ? componentView({ root, commit, dest, governanceRoot })
+    : suiteInventory({ root, commit, listText: blobAt(root, commit, SUITE_LIST) });
+  if (!governanceRoot) materialise(inventory, dest, { root });
   // materialise writes modes through the host umask, and capture hashes the executable bit, so each
   // regular file is set explicitly from its git mode (chmod is not subject to the umask).
   const files = [];
@@ -389,7 +436,7 @@ export function sourceViewFiles({ root, commit, dest }) {
  * Runs in the child the parent spawns under SOURCE_VIEW_BUDGET_MS: resolves the commit, builds the
  * scratch checkout and asks ark for the projected root. Returns `{ commit, candidate, files }`.
  */
-export function sourceViewCandidate({ root, commit = 'HEAD', ark, deadline, scratch, scratchBase, spawn = spawnSync, suite }) {
+export function sourceViewCandidate({ root, commit = 'HEAD', ark, deadline, scratch, scratchBase, spawn = spawnSync, suite, governanceRoot }) {
   const sha = git(['rev-parse', '--verify', `${commit}^{commit}`], { cwd: root }).trim();
   // The scratch checkout and store sit on the checkout's own filesystem by default: capture syncs
   // every object, and on this workspace's overlay /tmp that alone outran the budget (23 s for 810
@@ -405,7 +452,7 @@ export function sourceViewCandidate({ root, commit = 'HEAD', ark, deadline, scra
   try {
     const checkout = join(scratch, 'checkout');
     mkdirSync(checkout);
-    const { files, inventory } = sourceViewFiles({ root, commit: sha, dest: checkout });
+    const { files, inventory } = sourceViewFiles({ root, commit: sha, dest: checkout, governanceRoot });
     let paths = files;
     if (suite) {
       const { modules } = JSON.parse(readFileSync(join(checkout, SUITE_LIST), 'utf8'));
@@ -426,7 +473,7 @@ export function sourceViewCandidate({ root, commit = 'HEAD', ark, deadline, scra
       throw new Error(`ark task source-root: ${made.error?.message || oneLine(made.stderr || `exit ${made.status}`)}`);
     }
     const printed = JSON.parse(made.stdout);
-    if (typeof printed?.projected !== 'string') throw new Error('ark task source-root printed no projected root');
+    if (typeof printed?.projected !== 'string' || !printed.projected) throw new Error('ark task source-root printed no projected root');
     if (suite && printed.captured !== printed.projected) throw new Error('native suite requires the whole captured tree');
     return { commit: sha, candidate: printed.projected, files: paths.length };
   } finally {

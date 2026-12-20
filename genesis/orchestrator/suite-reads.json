@@ -16,6 +16,7 @@
     "hcNotGated lists shell tests outside the gate, relative to app/elohim-app/scripts, their environment, runner and trigger.",
     "notInSuite names the test files under genesis/orchestrator that no orchestrator recipe runs, with the reason."
   ],
+  "absenceProbes": ["genesis/a2o/scripts/lib/package.json", "genesis/a2o/scripts/package.json", "genesis/a2o/src/framework/package.json", "genesis/a2o/src/package.json", "genesis/genesis/agentic"],
   "tools": [["bash", "-c", ""], ["git", "--version"], ["python3", "-I", "-S", "-c", ""], ["sleep", "0"], ["curl", "--version"]],
   "treeTools": [
     ["/bin/sh", "-c", "exit 0"], ["/bin/bash", "-c", "test -r /proc/self/stat && test -r /proc/self/cmdline"],

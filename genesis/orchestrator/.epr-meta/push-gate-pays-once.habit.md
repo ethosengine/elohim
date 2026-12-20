@@ -250,3 +250,5 @@ DELTA 2026-12-19 (CD-key-moves, fulfilled on Ethosengine). At 48e38756ad50 all 2
 DELTA 2026-12-19 (CD-ci-stage-selection open). Jenkins #2719 and #2721–2724 verified 5/10 with all stages paid. #2720 unstable was excluded. #2724 matched #2723 across distinct commits and correctly proposed a Rust skip. Zero incorrect skips.
 
 DELTA 2026-12-20 UTC (CD-ci-stage-selection verified in advisory mode). Jenkins #2719 and #2721–2729 verified 10/10 natural executions and 50 decisions. #2724–2726 matched their immediately preceding successes and all three paid Rust checks passed. No incorrect skips. #2720 was unstable and excluded. Enforcement remains off.
+
+DELTA 2026-12-20 (A, status unchanged). On Ethosengine the EPRFS core run passed 156 tests including projection and retained witness bytes. The orchestrator now resolves its named suite through genesis/orchestrator/.epr-meta by default. The native fixture restored committed files and verified a signed result with the device-head Brit binary, and runner plus bootstrap passed 183 tests.

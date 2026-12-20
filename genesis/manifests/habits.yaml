@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-20 UTC (CD-ci-stage-selection verified in advisory mode). Jenkins #2719 and #2721–2729 verified 10/10 natural executions and 50 decisions. #2724–2726 matched their immediately preceding successes and all three paid Rust checks passed. No incorrect skips. #2720 was unstable and excluded. Enforcement remains off.
-    evidence-fingerprint: sha256:d518a7e9133a5833
-    evidence-bytes: 88200
-    evidence-entries: 116
+      DELTA 2026-12-20 (A, status unchanged). On Ethosengine the EPRFS core run passed 156 tests including projection and retained witness bytes. The orchestrator now resolves its named suite through genesis/orchestrator/.epr-meta by default. The native fixture restored committed files and verified a signed result with the device-head Brit binary, and runner plus bootstrap passed 183 tests.
+    evidence-fingerprint: sha256:d48c3e7ecac6c4d1
+    evidence-bytes: 88589
+    evidence-entries: 117
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

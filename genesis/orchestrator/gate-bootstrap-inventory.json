@@ -295,8 +295,8 @@
     },
     "genesis/orchestrator/gate-task.mjs": {
       "mode": "100644",
-      "sha256": "b5fe65d4f63f88830acf586f71d8050af9a24f91984a78bdb19e6fafd490bc28",
-      "site": "bounded ark/direct dispatch, pool source at 118 and own source-view entry"
+      "sha256": "98fccbd3bfe122e9bb0c0be1e903b1cf50b73cfba07f5527c71ee8c0860c0e8b",
+      "site": "Ark or direct dispatch, pool source at 120, committed suite registry and source-root capture"
     },
     "genesis/orchestrator/graph-walker.mjs": {
       "mode": "100644",

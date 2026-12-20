@@ -2884,7 +2884,7 @@ function taskSiblingFixture(t, { sibling = siblingGreen, diff = '', rows = [], a
   // The admit shadow's per-process budget starts fresh for each run, as each gate process does.
   // `fresh: false` gates a second project in the SAME process, as `just gate orchestrator` does for its halves.
   const status = (runProject, { fresh = true } = {}) => (fresh && clearAdmitShadowBudget(), runProject)({ ...project, run: { kind: 'just', recipe: 'gate' } }, false, false, {
-    root, env: { ...env, GATE_EVIDENCE: 'reuse', GATE_TASK: 'on', ARK_BIN: ark, ...extraEnv }, spawn,
+    root, env: { ...env, GATE_EVIDENCE: 'reuse', GATE_TASK: 'on', GATE_SOURCE_VIEW: 'off', ARK_BIN: ark, ...extraEnv }, spawn,
     write: line => lines.push(line), warn: () => {},
   });
   const taskRuns = () => calls.filter(isArkCall => isArk('run')(isArkCall.bin, isArkCall.args)).length;
@@ -4002,7 +4002,7 @@ test('a named run is decided from its written result, through runProject', async
       root, spawn, write: line => lines.push(line), warn: () => {},
       // A test in the named suite gives device acts a fixture store (finding 6): no device read happens.
       env: { ...cleanEnv, BIN_STORE: fixtureBinStore(root), BRIT_BIN: brit, BRIT_BUILD_REF_BIN: buildRef, EPR_BIN: join(root, 'no-epr'), GATE_RUN_KIND: 'full-gate', JUST_NO_DEPS: 'true',
-        ...(task ? { GATE_TASK: 'on', ARK_BIN: ark } : { GATE_TASK: 'off' }) },
+        ...(task ? { GATE_TASK: 'on', GATE_SOURCE_VIEW: 'off', ARK_BIN: ark } : { GATE_TASK: 'off' }) },
     });
     assert.ok(resultDir && !existsSync(resultDir), 'the attempt\'s result directory is removed');
     return { status, puts, out: lines.join(''), attempts };

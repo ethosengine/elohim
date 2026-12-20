@@ -3693,7 +3693,7 @@ function eprReadingRun(t, { task = false, declared = false, storeOverride = fals
     return { status: 7, stdout: '', stderr: '' };
   };
   const status = runProject(project, false, false, { root, spawn,
-    env: { PATH: '', BRIT_BIN: bin, BRIT_BUILD_REF_BIN: bin, ARK_BIN: ark, GATE_TASK: task ? 'on' : 'off',
+    env: { PATH: '', BRIT_BIN: bin, BRIT_BUILD_REF_BIN: bin, ARK_BIN: ark, GATE_SOURCE_VIEW: 'off', GATE_TASK: task ? 'on' : 'off',
       GATE_EVIDENCE: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off', ...(storeOverride ? { EPR_STORE: fixtureStore } : {}),
       ...(admit === undefined ? {} : { GATE_ADMIT: admit }) },
     write: line => { output += line; }, warn: line => { output += line; } });

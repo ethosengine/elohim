@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { reviewedProbes } from './suite-env.mjs';
 import { closureDigest, encodeExpectation, packageClosure, readResult, SUITE_LIST, suiteInventory } from './suite-inventory.mjs';
 import {
-  EXIT_NOT_CARRIED, SOURCE_VIEW_BUDGET_MS, SOURCE_VIEW_SWEEP_MS, TASK_ENV, prepareTask, readShadowState, readTaskStatus,
+  componentView, EXIT_NOT_CARRIED, SOURCE_VIEW_BUDGET_MS, SOURCE_VIEW_SWEEP_MS, TASK_ENV, prepareTask, readShadowState, readTaskStatus,
   resolveArk, sourceViewBase, sourceViewCandidate, sourceViewComparison, sourceViewFiles, sourceViewMode, sourceViewShadow,
   clearAdmitNote, sweepSourceView, taskAdmitNote, taskAdmitSetting, taskAnswer, taskEnabled, taskEnv, taskRequest, writeShadowState,
 } from './gate-task.mjs';
@@ -107,7 +107,7 @@ test('prepareTask writes the material ark names and passes ark spec through', t 
   writeFileSync(join(dir, 'genesis/orchestrator/run-local-gate.sh'), '#!/bin/sh\n');
   const material = closureMaterial({ project: orchestrator, fingerprints: [], manifestBlob: 'b', cargoEnv: {} });
   const task = prepareTask(orchestrator, {
-    root: dir, env: { ARK_BIN: ark }, childEnv: { EPR_BIN: '/bin/epr' }, args: ['/r'],
+    root: dir, env: { ARK_BIN: ark, GATE_SOURCE_VIEW: 'off' }, childEnv: { EPR_BIN: '/bin/epr' }, args: ['/r'],
     evidence: { material }, reuse: { mode: null, enabled: true, selfId: null, dirty: null, commit: 'HEAD' }, device: 'me',
     write: () => {},
   });
@@ -169,13 +169,14 @@ function shadowFixture(t) {
   return { dir, ark, prepare };
 }
 
-test('GATE_SOURCE_VIEW is off unless set to shadow or on, and off calls nothing', t => {
-  assert.equal(sourceViewMode({}), 'off');
+test('native source is the default, off preserves compatibility', t => {
+  assert.equal(sourceViewMode({}), 'on');
   assert.equal(sourceViewMode({ GATE_SOURCE_VIEW: 'shadow' }), 'shadow');
   assert.equal(sourceViewMode({ GATE_SOURCE_VIEW: 'off' }), 'off');
   assert.equal(sourceViewMode({ GATE_SOURCE_VIEW: 'on' }), 'on');
   const f = shadowFixture(t);
-  for (const env of [{}, { GATE_SOURCE_VIEW: 'off' }]) {
+  assert.match(f.prepare({}).task.why, /clean keyed inputs/);
+  for (const env of [{ GATE_SOURCE_VIEW: 'off' }]) {
     const { task, calls, lines } = f.prepare(env, () => { throw new Error('must not be called'); });
     assert.equal(task.why, undefined);
     assert.deepEqual(calls.map(c => c.args.slice(0, 2)), [['task', 'spec']], 'only ark task spec ran');
@@ -233,6 +234,11 @@ test('native suite binds the committed checkout to the spec and restores it with
       copyFileSync(join(ROOT, orchestrator.dir, name), join(dir, name));
     }
   }
+  mkdirSync(join(dir, '.epr-meta'));
+  writeFileSync(join(dir, '.epr-meta/manifest.md'), 'fixture');
+  writeFileSync(join(dir, 'build-manifest.json'), JSON.stringify({
+    steps: { 'lint-jenkinsfiles': {} }, gate: { projects: { orchestrator } },
+  }));
   const modules = { '.': ['sample'] };
   const pkg = join(root, 'node_modules/.pnpm/sample@1.0.0/node_modules/sample');
   mkdirSync(pkg, { recursive: true });
@@ -241,7 +247,7 @@ test('native suite binds the committed checkout to the spec and restores it with
   // Check the fixture even when the native Ark round trip is disabled.
   const { tools } = JSON.parse(readFileSync(join(ROOT, SUITE_LIST), 'utf8'));
   assert.ok(reviewedProbes('named', tools));
-  const listText = JSON.stringify({ modules, tools, groups: [{ runner: 'node', files: [{ file: 'sample.test.mjs', reads: [] }] }] });
+  const listText = JSON.stringify({ modules, tools, absenceProbes: ['package.json', '.npmrc', 'pnpm-workspace.yaml'], groups: [{ runner: 'node', files: [{ file: 'sample.test.mjs', reads: [] }] }] });
   writeFileSync(join(dir, 'suite-reads.json'), listText);
   writeFileSync(join(dir, 'sample.test.mjs'), "console.log('restored test ran');");
   writeFileSync(join(root, 'pnpm-lock.yaml'), 'packages:\n  sample@1.0.0:\n');
@@ -259,9 +265,25 @@ test('native suite binds the committed checkout to the spec and restores it with
     packages: closureDigest(packageClosure(root, modules), root), node: process.version };
   writeFileSync(join(dir, 'sample.test.mjs'), "throw Error('outer test ran');");
   const ark = process.env.F1R_TEST_ARK;
+  const view = { root, commit, governanceRoot: 'genesis/orchestrator/.epr-meta' };
+  assert.throws(() => componentView({ ...view, governanceRoot: '../.epr-meta', dest: scratch(t) }), /unsupported/);
+  // Keep the original commit pinned for the execution below.
+  const mutation = (path, text, reason) => {
+    writeFileSync(join(dir, path), text);
+    git('add', '--', orchestrator.dir + '/' + path);
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'mutate');
+    assert.throws(() => componentView({ ...view, commit: 'HEAD', dest: scratch(t) }), reason);
+  };
+  mutation('suite-reads.json', listText.replace('"reads":[]', '"reads":["missing"]'), /missing declared input/);
+  mutation('suite-reads.json', listText.replace('"reads":[]', '"reads":["a/../b"]'), /malformed/);
+  mutation('suite-reads.json', listText.replace('sample.test.mjs', 'missing.test.mjs'), /missing method/);
+  writeFileSync(join(dir, 'suite-reads.json'), listText);
+  git('add', '--', orchestrator.dir + '/suite-reads.json');
+  mutation('build-manifest.json', JSON.stringify({ steps: { 'lint-jenkinsfiles': {} },
+    gate: { projects: { orchestrator, other: orchestrator } } }), /ambiguous/);
   const resultDir = scratch(t);
   const options = {
-    root, env: { ARK_BIN: ark || process.execPath, GATE_SOURCE_VIEW: 'on' },
+    root, env: { ARK_BIN: ark || process.execPath },
     childEnv: { PATH: process.env.PATH, GATE_SUITE_EXPECT: encodeExpectation(suite), GATE_SUITE_RESULT: resultDir },
     args: [root, orchestrator.name, orchestrator.dir, 'just', 'gate'],
     evidence: { material: '{}', suite }, reuse: { commit, dirty: false },
@@ -275,7 +297,7 @@ test('native suite binds the committed checkout to the spec and restores it with
     }
     assert.equal(args[1], 'spec');
     assert.ok(args.includes('--store'));
-    return { status: 0, stdout: JSON.stringify({ spec: {}, derivation: { input: 'cid' } }) };
+    return { status: 0, stdout: JSON.stringify({ spec: { input: { root: 'cid' } }, derivation: { method: 'method', input: 'cid' } }) };
   };
   const task = prepareTask(orchestrator, options);
   assert.equal(task.why, undefined);
@@ -330,6 +352,13 @@ test('native suite binds the committed checkout to the spec and restores it with
         }
       }
     }
+  }
+  assert.match(prepareTask(orchestrator, { ...options, reuse: { commit, dirty: true } }).why, /clean keyed/);
+  if (!ark) {
+    const spawn = (bin, args) => args[1] === 'spec'
+      ? { status: 0, stdout: JSON.stringify({ spec: { input: { root: 'other' } }, derivation: task.derivation }) }
+      : options.spawn(bin, args);
+    assert.match(prepareTask(orchestrator, { ...options, spawn }).why, /disagrees/);
   }
   options.evidence.suite = { ...suite, inventory: 'wrong' };
   assert.match(prepareTask(orchestrator, options).why, /inventory/);
@@ -488,7 +517,7 @@ test('GATE_ADMIT reaches ark as shadow unless the gate set it; off and anything 
   writeFileSync(join(dir, 'genesis/orchestrator/run-local-gate.sh'), '#!/bin/sh\n');
   const material = closureMaterial({ project: orchestrator, fingerprints: [], manifestBlob: 'b', cargoEnv: {} });
   const prepare = (env, childEnv) => prepareTask(orchestrator, {
-    root: dir, env: { ARK_BIN: ark, ...env }, childEnv, args: ['/r'], evidence: { material },
+    root: dir, env: { ARK_BIN: ark, GATE_SOURCE_VIEW: 'off', ...env }, childEnv, args: ['/r'], evidence: { material },
     reuse: { mode: null, enabled: false, selfId: null, dirty: null, commit: 'HEAD' }, device: 'me', write: () => {},
     warn: () => {},
   });
@@ -535,7 +564,7 @@ test('an unknown GATE_ADMIT is said once per gate run on stderr, named printable
   const said = [];
   const written = [];
   const prepare = (env, evidence = { material }) => prepareTask(orchestrator, {
-    root: dir, env: { ARK_BIN: ark, ...env }, childEnv: {}, args: ['/r'], evidence,
+    root: dir, env: { ARK_BIN: ark, GATE_SOURCE_VIEW: 'off', ...env }, childEnv: {}, args: ['/r'], evidence,
     reuse: { mode: null, enabled: false, selfId: null, dirty: null, commit: 'HEAD' }, device: 'me',
     write: text => written.push(text), warn: text => said.push(text),
   });
