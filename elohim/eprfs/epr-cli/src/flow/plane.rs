@@ -242,29 +242,80 @@ static NOTICED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// that show notes (`flow context`, `flow concerns`) call this; it never refuses (the write still
 /// goes to the device store). The automatic fold on write that the design names is deferred.
 ///
-/// Cost: the resolver's reads, one stat of the worktree's own log and one read of a small marker.
-/// A main checkout, a submodule or a plain directory stops after the resolver.
+/// Cost: the resolver's reads, one stat of the worktree's own log and one read of a small marker;
+/// when the marker's length matches, a read of the log's tail for its last line's CID. A main
+/// checkout, a submodule or a plain directory stops after the resolver.
 pub fn notice_stranded(root: &Path) {
     if NOTICED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    let Ok(store) = crate::git::main_checkout(root) else {
-        return;
-    };
+    if let Some(notice) = stranded_notice(root) {
+        eprintln!("{notice}");
+    }
+}
+
+/// The REVALIDATE line for the checkout at `root`, or `None` when it has no unfolded log of its
+/// own. A marker silences it only while the log keeps both the folded length and the folded last
+/// line: a log rewritten to the same length with other records is unfolded.
+fn stranded_notice(root: &Path) -> Option<String> {
+    let store = crate::git::main_checkout(root).ok()?;
     if same_place(root, &store) {
-        return;
+        return None;
     }
-    let Ok(metadata) = std::fs::metadata(own_store(root).flows) else {
-        return;
-    };
-    let length = metadata.len();
-    if length == 0 || fold_marker(&store, root).is_some_and(|marker| marker.length == length) {
-        return;
+    let own = own_store(root).flows;
+    let length = std::fs::metadata(&own).ok()?.len();
+    if length == 0 {
+        return None;
     }
-    eprintln!(
-        "REVALIDATE: this worktree has its own flow log ({length} bytes) that may hold records \
-         the device store lacks; see: epr flow store fold"
-    );
+    let folded = fold_marker(&store, root).is_some_and(|marker| {
+        marker.length == length && marker.last_cid == last_line_cid(&own, length)
+    });
+    (!folded).then(|| {
+        format!(
+            "REVALIDATE: this worktree has its own flow log ({length} bytes) that may hold \
+             records the device store lacks; see: epr flow store fold"
+        )
+    })
+}
+
+/// The `cid` of the last terminated line of the log at `path`, `length` bytes long, read from its
+/// tail: the read grows from 4 KiB until it holds the line's start, never past the whole file.
+/// An unterminated last line is an append in progress and is skipped, as the fold skips it.
+pub(super) fn last_line_cid(path: &Path, length: u64) -> Option<String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut window: u64 = 4096;
+    loop {
+        let start = length.saturating_sub(window);
+        file.seek(SeekFrom::Start(start)).ok()?;
+        let mut tail = Vec::new();
+        file.by_ref()
+            .take(length - start)
+            .read_to_end(&mut tail)
+            .ok()?;
+        let line = tail
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .and_then(|end| {
+                let terminated = &tail[..end];
+                match terminated.iter().rposition(|byte| *byte == b'\n') {
+                    Some(at) => Some(&terminated[at + 1..]),
+                    None => (start == 0).then_some(terminated),
+                }
+            });
+        match line {
+            Some(line) => return line_cid(line),
+            None if start == 0 => return None,
+            None => window = window.saturating_mul(2),
+        }
+    }
+}
+
+/// A log line's leading `cid` field, read without decoding the line.
+pub(super) fn line_cid(line: &[u8]) -> Option<String> {
+    let rest = line.strip_prefix(b"{\"cid\":\"")?;
+    let end = rest.iter().position(|byte| *byte == b'"')?;
+    String::from_utf8(rest[..end].to_vec()).ok()
 }
 
 /// The fold is the cure, so it never prints the notice.
@@ -348,6 +399,38 @@ mod tests {
         // The marker lives in the device store, never in the worktree.
         assert!(main.join(FOLD_MARKERS_REL).is_dir());
         assert!(!worktree.join(FOLD_MARKERS_REL).exists());
+        assert_eq!(stranded_notice(&worktree), None, "folded at this length");
+    }
+
+    /// Review 2, finding 6: the marker holds the length and the last line's CID, and a log
+    /// rewritten to the same length with another last record is unfolded.
+    #[test]
+    fn a_same_length_log_with_another_last_record_keeps_the_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let (main, worktree) = linked(dir.path());
+        let own = own_store(&worktree).flows;
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        // A long first line, so the last line's start lies beyond the first 4 KiB tail read.
+        let first = format!("{{\"cid\":\"a\",\"pad\":\"{}\"}}\n", "p".repeat(9000));
+        std::fs::write(&own, format!("{first}{{\"cid\":\"b\"}}\n")).unwrap();
+        let length = std::fs::metadata(&own).unwrap().len();
+        assert_eq!(last_line_cid(&own, length).as_deref(), Some("b"));
+        let marker = FoldMarker {
+            worktree: worktree.display().to_string(),
+            length,
+            last_cid: Some("b".into()),
+        };
+        write_fold_marker(&main, &worktree, &marker).unwrap();
+        assert_eq!(stranded_notice(&worktree), None);
+        // Same length, another last record.
+        std::fs::write(&own, format!("{first}{{\"cid\":\"c\"}}\n")).unwrap();
+        assert_eq!(std::fs::metadata(&own).unwrap().len(), length);
+        let notice = stranded_notice(&worktree).expect("unfolded");
+        assert!(notice.starts_with("REVALIDATE:"), "{notice}");
+        // One line longer than any tail window, unterminated: read whole, and skipped.
+        std::fs::write(&own, format!("{{\"cid\":\"d\"}}\n{}", "q".repeat(20000))).unwrap();
+        let length = std::fs::metadata(&own).unwrap().len();
+        assert_eq!(last_line_cid(&own, length).as_deref(), Some("d"));
     }
 
     #[test]
