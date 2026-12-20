@@ -99,6 +99,7 @@
         "inputs": {
           "sources": [
             "genesis/agentic/shift*.py",
+            "genesis/orchestrator/gate-ark.mjs",
             "genesis/agentic/shift-apparmor/**",
             "genesis/agentic/shift-observer-paths.json",
             "genesis/agentic/seed-target.test.mjs",

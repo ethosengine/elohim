@@ -1,5 +1,6 @@
 // gate-preflight.mjs: each seconds check refuses the careless miss it names, says its cure, and
 // stays silent when the selected gates cannot be affected. Habit `careless-reds-cost-seconds`.
+import { resolveArk } from './gate-ark.mjs';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -759,6 +760,31 @@ test('ark: required only by agentic-shift, satisfied by ARK_BIN, PATH or the dev
   assert.equal(checkArk({ projects: [shift], env: { ARK_BIN: '/x/ark' }, executable: p => p === '/x/ark' }).level, 'ok');
   assert.equal(checkArk({ projects: [shift], env: { PATH: '/a:/b' }, executable: p => p === '/b/ark' }).level, 'ok');
   assert.equal(checkArk({ projects: [shift], env: {}, executable: p => p.endsWith('/dev/debug/ark') }).level, 'ok');
+});
+
+test('ark: family slot follows this checkout and executable overrides take precedence', t => {
+  const pool = mkdtempSync(join(tmpdir(), 'ark-pool-'));
+  t.after(() => rmSync(pool, { recursive: true, force: true }));
+  const root = join(pool, '.worktrees/dev');
+  mkdirSync(join(root, 'genesis/agentic/bin'), { recursive: true });
+  symlinkSync(fileURLToPath(new URL('../agentic/bin/pool-lib.sh', import.meta.url)),
+    join(root, 'genesis/agentic/bin/pool-lib.sh'));
+  const env = { PATH: '/usr/bin:/bin', CARGO_TARGET_POOL_ROOT: pool };
+  const projects = [{ name: 'agentic-shift' }];
+  for (const family of ['dev', 'ethos', 'shem']) {
+    if (family === 'ethos') writeFileSync(join(root, '.family'), family);
+    if (family === 'shem') env.CARGO_TARGET_POOL_FAMILY = family;
+    const expected = join(pool, 'family', family, 'elohim/dev/debug/ark');
+    const missing = checkArk({ root, projects, env, executable: () => false });
+    assert.equal(missing.level, 'REFUSED');
+    assert.ok(missing.why.includes(expected), missing.why);
+    mkdirSync(join(expected, '..'), { recursive: true });
+    writeFileSync(expected, '', { mode: 0o755 });
+    assert.equal(resolveArk({ root, env }).path, expected);
+  }
+  const executable = () => true;
+  assert.equal(resolveArk({ root, env, executable }).path, '/usr/bin/ark');
+  assert.equal(resolveArk({ root, env: { ...env, ARK_BIN: '/chosen' }, executable }).path, '/chosen');
 });
 
 test('workspace dists: a gate whose package.json names @elohim/epr needs its dist', (t) => {

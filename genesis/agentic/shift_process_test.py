@@ -6,7 +6,6 @@ exercise the authenticated Claude/Codex CLIs under their actual approval policy.
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import socket
 import struct
@@ -36,16 +35,16 @@ class ProcessRecovery(unittest.TestCase):
                   file=sys.stderr)
 
     def setUp(self):
+        lookup = subprocess.run(['node', str(Path(__file__).resolve().parents[1] / 'orchestrator/gate-ark.mjs')],
+                                capture_output=True, text=True, timeout=10)
+        if lookup.returncode:
+            raise RuntimeError(f'{lookup.stderr.strip()} — run just gate elohim-ark')
+        self.ark = lookup.stdout.strip()
         self.fixture = shift_test.ContractFixture()
         self.fixture.setUp()
         self.root, self.directory = self.fixture.root, self.fixture.directory
         self.contract = self.fixture.contract
         self.processes = []
-        self.ark = os.environ.get('ARK_BIN') or shutil.which('ark')
-        if not self.ark:
-            pool = Path('/projects/.cargo-target-pool/family/dev/elohim/dev/debug/ark')
-            self.ark = str(pool) if pool.is_file() else None
-        self.assertTrue(self.ark, 'ARK_BIN is required for shift containment acceptance; build elohim-ark')
         self.driver = self.directory / 'driver'
         self.driver.mkdir()
         for source in Path(__file__).parent.glob('shift*.py'):
