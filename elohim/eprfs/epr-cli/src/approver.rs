@@ -636,6 +636,10 @@ fn standing_without_node(no_node: &str, read: Option<(PathBuf, KeyRead)>) -> Out
                 ),
                 standing.describe(),
             ];
+            // What could not be read is named beside the standing, never skipped silently.
+            for unread in beside.unread {
+                lines.push(format!("Beside it, {unread}; that handle was not read."));
+            }
             // A contest on another handle is shown beside the standing, never hidden by it.
             if let Some(contest) = beside.contested {
                 lines.push(format!(
@@ -1900,6 +1904,7 @@ mod tests {
                     DeviceState::Standing(roster_standing()),
                     Beside {
                         contested: Some(contest),
+                        unread: Vec::new(),
                     },
                 ))),
             )),
@@ -1916,6 +1921,36 @@ mod tests {
             "{text}"
         );
         names_the_node(&text);
+    }
+
+    #[test]
+    fn with_no_node_an_unread_roster_beside_a_standing_is_named() {
+        let lines = standing_without_node(
+            NO_NODE,
+            Some((
+                PathBuf::from("/repo"),
+                KeyRead::Read(Box::new((
+                    DeviceState::Standing(roster_standing()),
+                    Beside {
+                        contested: None,
+                        unread: vec![
+                            "the roster file /repo/.eprfs/status/participants/adam.jsonl could \
+                             not be read (bad bytes)"
+                                .into(),
+                        ],
+                    },
+                ))),
+            )),
+        )
+        .expect("the standing on the other handle is still read");
+        assert!(
+            lines.contains(
+                &"Beside it, the roster file /repo/.eprfs/status/participants/adam.jsonl could \
+                  not be read (bad bytes); that handle was not read."
+                    .to_string()
+            ),
+            "{lines:?}"
+        );
     }
 
     #[test]

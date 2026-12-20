@@ -957,6 +957,9 @@ pub(crate) struct Beside {
     /// The first handle whose roster root differs from this device's pin, when the device
     /// stands on another handle. (When it stands on none, the contest is the state itself.)
     pub(crate) contested: Option<RootContest>,
+    /// Each roster file or root pin that could not be read, named with its path and why. Its
+    /// handle was not read, so it is never skipped silently.
+    pub(crate) unread: Vec<String>,
 }
 
 /// The standing human of THIS device, resolving the key the way every command does
@@ -1055,13 +1058,18 @@ pub(crate) fn device_standing_snapshot(
     let key = DeviceKey::load(key_file)
         .map_err(|error| format!("the device key could not be read: {error}"))?;
     let records = actor_records_snapshot(root)?;
-    Ok(device_standing_from_snapshot(
-        root,
-        key_file,
-        &key.did_key(),
-        &handles,
-        &records,
-    ))
+    let (state, beside) =
+        device_standing_from_snapshot(root, key_file, &key.did_key(), &handles, &records);
+    if matches!(state, DeviceState::Standing(_)) || beside.unread.is_empty() {
+        return Ok((state, beside));
+    }
+    // A handle that could not be read might be the one this device stands on: the read is
+    // unknown, and says which file and why, beside any contest it also found.
+    let mut reasons = beside.unread;
+    if let DeviceState::RootContested(contest) = state {
+        reasons.push(format!("beside it, contested: {}", contest.describe()));
+    }
+    Err(reasons.join("; "))
 }
 
 fn actor_records_snapshot(root: &Path) -> Result<Vec<(Cid, ActorRecord)>, String> {
@@ -1113,9 +1121,8 @@ fn device_standing_from_snapshot(
         match std::fs::read_to_string(roster_file(root, handle)) {
             Ok(text) => Ok(warn_set_aside(root, Roster::from_jsonl(handle, &text)?)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Roster::new(handle)?),
-            Err(error) => Err(ActorError::InvalidArguments(format!(
-                "roster {handle} could not be read: {error}"
-            ))),
+            // The caller names the file; the error says only why.
+            Err(error) => Err(ActorError::Io(error)),
         }
     };
     device_state_with(
@@ -1165,9 +1172,18 @@ fn device_state_with(
     let plain: Vec<ActorRecord> = records.iter().map(|(_, r)| r.clone()).collect();
     let mut best: Option<(usize, Standing)> = None;
     let mut contested: Option<RootContest> = None;
+    let mut unread: Vec<String> = Vec::new();
     for handle in handles {
-        let Ok(roster) = read_roster(root, handle) else {
-            continue;
+        let roster = match read_roster(root, handle) {
+            Ok(roster) => roster,
+            Err(error) => {
+                // Named, never skipped silently: it may be the roster this device stands on.
+                unread.push(format!(
+                    "the roster file {} could not be read ({error})",
+                    roster_file(root, handle).display()
+                ));
+                continue;
+            }
         };
         let Some(chain_root) = roster.chain_root(&verifier) else {
             continue;
@@ -1175,7 +1191,16 @@ fn device_state_with(
         let pin = match key_file.map(|k| device_key::read_root_pin(k, handle)) {
             Some(Ok(pin)) => pin,
             // An unreadable pin is never read as "unpinned": that would let this read pin anew.
-            Some(Err(_)) => continue,
+            // Nor is it skipped silently: it is named beside whatever else the read found.
+            Some(Err(error)) => {
+                if let Some(key_file) = key_file {
+                    unread.push(format!(
+                        "the root pin {} could not be read ({error})",
+                        device_key::root_pin_path(key_file, handle).display()
+                    ));
+                }
+                continue;
+            }
             None => None,
         };
         if let (Some(pin), Some(key_file)) = (&pin, key_file) {
@@ -1219,9 +1244,24 @@ fn device_state_with(
     }
     match (best, contested) {
         // A contest on another handle is carried beside the standing; it is never hidden by it.
-        (Some((_, standing)), contested) => (DeviceState::Standing(standing), Beside { contested }),
-        (None, Some(contest)) => (DeviceState::RootContested(contest), Beside::default()),
-        (None, None) => (DeviceState::Unwitnessed, Beside::default()),
+        (Some((_, standing)), contested) => (
+            DeviceState::Standing(standing),
+            Beside { contested, unread },
+        ),
+        (None, Some(contest)) => (
+            DeviceState::RootContested(contest),
+            Beside {
+                contested: None,
+                unread,
+            },
+        ),
+        (None, None) => (
+            DeviceState::Unwitnessed,
+            Beside {
+                contested: None,
+                unread,
+            },
+        ),
     }
 }
 
@@ -3103,6 +3143,51 @@ mod tests {
                 .map(|s| s.subject)
                 .as_deref(),
             Some("human:matthew")
+        );
+    }
+
+    #[test]
+    fn an_unreadable_roster_file_is_named_and_never_read_as_no_standing() {
+        let (dir, _keys, key_file) = witnessed_root(&["human:matthew"]);
+        let root = dir.path();
+        let file = roster_file(root, "matthew");
+        std::fs::write(&file, b"\xff\xfe not a roster\n").unwrap();
+        let reason = device_standing_snapshot(root, &key_file)
+            .expect_err("a roster that cannot be read leaves standing unknown");
+        assert!(reason.contains("could not be read"), "{reason}");
+        assert!(reason.contains(&file.display().to_string()), "{reason}");
+    }
+
+    #[test]
+    fn an_unreadable_root_pin_is_named_and_never_read_as_no_standing() {
+        let (dir, _keys, key_file) = witnessed_root(&["human:matthew"]);
+        let root = dir.path();
+        let pin = device_key::root_pin_path(&key_file, "matthew");
+        std::fs::create_dir_all(pin.parent().unwrap()).unwrap();
+        // An empty pin is refused by the pin reader, never read as unpinned.
+        std::fs::write(&pin, "").unwrap();
+        let reason = device_standing_snapshot(root, &key_file)
+            .expect_err("a pin that cannot be read leaves standing unknown");
+        assert!(reason.contains("could not be read"), "{reason}");
+        assert!(reason.contains(&pin.display().to_string()), "{reason}");
+    }
+
+    #[test]
+    fn an_unreadable_roster_beside_a_standing_is_carried_with_it() {
+        let (dir, _keys, key_file) = witnessed_root(&["human:adam", "human:matthew"]);
+        let root = dir.path();
+        let file = roster_file(root, "adam");
+        std::fs::write(&file, b"\xff\xfe not a roster\n").unwrap();
+        let (state, beside) = device_standing_snapshot(root, &key_file).unwrap();
+        let DeviceState::Standing(standing) = state else {
+            panic!("matthew's verified standing still reads: {state:?}");
+        };
+        assert_eq!(standing.subject, "human:matthew");
+        assert_eq!(beside.unread.len(), 1, "{:?}", beside.unread);
+        assert!(
+            beside.unread[0].contains(&file.display().to_string()),
+            "{:?}",
+            beside.unread
         );
     }
 
