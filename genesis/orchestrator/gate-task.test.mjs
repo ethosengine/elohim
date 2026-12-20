@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { reviewedProbes } from './suite-env.mjs';
 import { closureDigest, encodeExpectation, packageClosure, readResult, SUITE_LIST, suiteInventory } from './suite-inventory.mjs';
 import {
-  componentView, EXIT_NOT_CARRIED, SOURCE_VIEW_BUDGET_MS, SOURCE_VIEW_SWEEP_MS, TASK_ENV, prepareTask, readShadowState, readTaskStatus,
+  checkComponentInputs, componentView, EXIT_NOT_CARRIED, SOURCE_VIEW_BUDGET_MS, SOURCE_VIEW_SWEEP_MS, TASK_ENV, prepareTask, readShadowState, readTaskStatus,
   resolveArk, sourceViewBase, sourceViewCandidate, sourceViewComparison, sourceViewFiles, sourceViewMode, sourceViewShadow,
   clearAdmitNote, sweepSourceView, taskAdmitNote, taskAdmitSetting, taskAnswer, taskEnabled, taskEnv, taskRequest, writeShadowState,
 } from './gate-task.mjs';
@@ -223,6 +223,17 @@ test('the shadow line names project, commit, legacy, candidate, files and ms, th
   assert.match(run(`${cid.slice(0, -1)}d`, 'c'.repeat(64)), / legacy:changed candidate:changed agree$/);
   assert.match(sourceViewShadow({ name: 'elohim-ark' }, { root: dir, evidence: { key: 'k' } }), /unmeasured \(no concrete source list for elohim-ark\)$/);
   assert.equal(sourceViewComparison(null, {}), 'vs=none');
+});
+
+test('a declared walk can match only in a pinned submodule, but an exact path cannot cross the pin', () => {
+  const governanceRoot = orchestrator.dir + '/.epr-meta';
+  const entries = [{ path: governanceRoot + '/manifest.md' }, { path: orchestrator.dir + '/build-manifest.json' }];
+  const pins = [{ path: 'engine', entries: [{ path: 'ci/Jenkinsfile' }] }];
+  const check = read => checkComponentInputs({ entries, pins, matcher: { reads: [read] } }, { groups: [] }, governanceRoot);
+  check('**/Jenkinsfile');
+  assert.throws(() => check('engine/ci/Jenkinsfile'), /missing declared input/);
+  pins[0].entries = [];
+  assert.throws(() => check('**/Jenkinsfile'), /missing declared input/);
 });
 
 test('native suite binds the committed checkout to the spec and restores it without Git', t => {

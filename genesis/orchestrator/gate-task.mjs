@@ -374,14 +374,11 @@ export function sweepSourceView(base, { now = Date.now } = {}) {
 const oneLine = text => String(text).split('\n').map(line => line.trim()).filter(Boolean).pop() || 'no detail';
 const short = (text, n = 12) => String(text || '').slice(0, n);
 
-/** Resolve the named methods of the component. Its whole-tree sibling is a separate gate.
- * Read the registry from the same committed bytes that will be executed. */
-export function componentView({ root, commit, governanceRoot, dest }) {
-  if (governanceRoot !== SUITE_DIR + '/.epr-meta') throw new Error('unsupported governance root');
-  const listText = blobAt(root, commit, SUITE_LIST);
-  const list = JSON.parse(listText);
-  const inventory = suiteInventory({ root, commit, listText });
+export function checkComponentInputs(inventory, list, governanceRoot) {
   const paths = new Set([...inventory.entries, ...inventory.pins].map(e => e.path));
+  // A basename walk also selects files inside pins. An exact read may name only the pin itself.
+  const names = new Set(inventory.entries.map(e => posix.basename(e.path)));
+  for (const pin of inventory.pins) for (const entry of pin.entries) names.add(posix.basename(entry.path));
   const required = [governanceRoot + '/manifest.md', SUITE_DIR + '/build-manifest.json'];
   for (const group of list.groups) {
     for (const entry of group.files) {
@@ -396,9 +393,19 @@ export function componentView({ root, commit, governanceRoot, dest }) {
       throw new Error('malformed source path ' + read);
     }
     if (paths.has(read) || list.absenceProbes?.includes(read)) continue;
-    if (isReadPattern(read) && [...paths].some(p => posix.basename(p) === read.slice(3))) continue;
+    if (isReadPattern(read) && names.has(read.slice(3))) continue;
     if (![...paths].some(p => p.startsWith(read + '/'))) throw new Error('missing declared input ' + read);
   }
+}
+
+/** Resolve the named methods of the component. Its whole-tree sibling is a separate gate.
+ * Read the registry from the same committed bytes that will be executed. */
+export function componentView({ root, commit, governanceRoot, dest }) {
+  if (governanceRoot !== SUITE_DIR + '/.epr-meta') throw new Error('unsupported governance root');
+  const listText = blobAt(root, commit, SUITE_LIST);
+  const list = JSON.parse(listText);
+  const inventory = suiteInventory({ root, commit, listText });
+  checkComponentInputs(inventory, list, governanceRoot);
   materialise(inventory, dest, { root });
   if (linksOutside(dest).length) throw new Error('source tree has escaping links');
   const registry = loadGateRegistry(dest);
