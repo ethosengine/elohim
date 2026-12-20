@@ -230,7 +230,16 @@ pub fn reusable<'r>(
         Some(true) => return Err("declared inputs dirty".into()),
         None => return Err("working tree state unknown".into()),
     }
-    selector(row.commit.as_deref().unwrap_or(""))?;
+    // Brit verifies the signature. Only V3 signs the attachment itself.
+    let commit = row.commit.as_deref().unwrap_or_default();
+    if row.attestation.epoch_kind() != NoteEpoch::V3
+        || row.attestation.commit.as_deref() != Some(commit)
+        || !matches!(commit.len(), 40 | 64)
+        || !commit.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("gate attestation lacks a matching signed commit".into());
+    }
+    selector(commit)?;
     Ok(row)
 }
 
@@ -1134,6 +1143,7 @@ mod tests {
             .map(|n| n.as_u64().unwrap())
             .collect();
         assert_eq!(epochs, BUILD_NOTE_EPOCHS);
+        assert_eq!(declared["commitReadFloor"]["gate"], 3);
     }
 
     #[test]
@@ -1255,9 +1265,59 @@ mod tests {
     }
 
     /// Each refusal `reusableHit` makes, in its order and its words.
+    fn bound_green(commit: &str) -> Row {
+        let mut green = row("me", "2026-10-26T11:00:00Z", true, commit);
+        green.attestation.epoch = Some(3.into());
+        green.attestation.scheme = Some(0);
+        green.attestation.key = vec![1; 34];
+        green.attestation.sig = vec![2; 64];
+        green.attestation.commit = Some(commit.into());
+        green
+    }
+
+    #[test]
+    fn reuse_requires_a_bound_commit_before_selection() {
+        let full = "a".repeat(40);
+        for epoch in [
+            None,
+            Some(1.into()),
+            Some(2.into()),
+            Some(4.into()),
+            Some("3".into()),
+        ] {
+            let mut green = bound_green(&full);
+            green.attestation.epoch = epoch;
+            assert!(reusable(&[green], &ctx(), |_| panic!("selected wrong epoch")).is_err());
+        }
+        for bad in ["", "abcd", &"z".repeat(40), &"a".repeat(41)] {
+            assert!(reusable(&[bound_green(bad)], &ctx(), |_| panic!(
+                "selected malformed id"
+            ))
+            .is_err());
+        }
+        let mut missing = bound_green(&full);
+        missing.commit = None;
+        let mut unsigned = bound_green(&full);
+        unsigned.attestation.sig.clear();
+        let mut copied = bound_green(&full);
+        copied.attestation.commit = Some("b".repeat(40));
+        let mut legacy = bound_green(&full);
+        legacy.attestation.commit = None;
+        for bad in [missing, unsigned, copied, legacy] {
+            assert!(reusable(&[bad], &ctx(), |_| panic!("selected unbound note")).is_err());
+        }
+        for id in [full, "b".repeat(64)] {
+            reusable(&[bound_green(&id)], &ctx(), |selected| {
+                assert_eq!(selected, id);
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+
     #[test]
     fn reuse_follows_reusable_hit_rule_for_rule() {
-        let green = [row("me", "2026-10-26T10:00:00Z", true, "c1")];
+        let green = [bound_green(&"a".repeat(40))];
         let refused = |rows: &[Row], ctx: &ReuseContext| reusable(rows, ctx, same).unwrap_err();
         assert_eq!(
             refused(
@@ -1327,10 +1387,10 @@ mod tests {
         );
         let green_after = [
             row("me", "2026-10-26T10:00:00Z", false, "c1"),
-            row("me", "2026-10-26T11:00:00Z", true, "c2"),
+            bound_green(&"b".repeat(40)),
         ];
         let admitted = reusable(&green_after, &ctx(), same).unwrap();
-        assert_eq!(admitted.commit.as_deref(), Some("c2"));
+        assert_eq!(admitted.commit, Some("b".repeat(40)));
     }
 
     #[test]
