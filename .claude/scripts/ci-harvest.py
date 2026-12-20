@@ -114,6 +114,34 @@ LEDGER_PATH = os.path.join(PROJECT, ".claude", "data", "ci-findings.jsonl")
 TAXONOMY_PATH = os.path.join(PROJECT, ".claude", "data", "failure-taxonomy.json")
 HABITS_PATH = os.path.join(PROJECT, "genesis", "manifests", "habits.yaml")
 
+
+def device_store_root(root):
+    """The checkout whose `.eprfs/status/` holds the device's one flow store for `root`: `root`
+    itself, or for a linked worktree its main checkout (placement design 2026-11-23 §2.3).
+
+    The same reading as `_lib.epr_meta.findings_root`, kept here because the orchestrator-tree
+    harvest suite runs this script in a copied view that holds only the files
+    `genesis/orchestrator/gate-python.mjs` lists, and epr_meta is not one of them. Read from
+    files alone: a linked worktree's `.git` file names a gitdir holding a `commondir` file; a
+    submodule's gitdir has none. Anything unreadable keeps `root`."""
+    root = os.path.realpath(root)
+    try:
+        with open(os.path.join(root, ".git"), encoding="utf-8") as handle:
+            text = handle.read()
+    except (OSError, UnicodeDecodeError):
+        return root  # an ordinary checkout (.git is a directory) or a non-git fixture
+    line = next((l for l in text.splitlines() if l.startswith("gitdir:")), None)
+    if line is None:
+        return root
+    gitdir = os.path.join(root, line[len("gitdir:"):].strip())
+    try:
+        with open(os.path.join(gitdir, "commondir"), encoding="utf-8") as handle:
+            common = handle.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return root  # a submodule, or a gitdir that is not a linked worktree's
+    main = os.path.dirname(os.path.realpath(os.path.join(gitdir, common)))
+    return main if os.path.isdir(os.path.join(main, ".git")) else root
+
 # The exact banner run-dataplane-validation.sh prints on a gate-skip (no
 # quiesce predicate satisfied — the measure never ran). This is an algedonic
 # signal (pain = a held state), so it gets a FIXED identifier — repeat
@@ -991,8 +1019,7 @@ def attest_waves(orch_result, cursor, force=False):
         # The bridge takes one --root for its offer, its recipes and its flow store; that store is
         # the device's one store under the main checkout (placement design 2026-11-23 §2.3), so a
         # harvest from a linked worktree hands the bridge the main checkout, never the worktree.
-        from _lib.epr_meta import findings_root
-        bridge_root = os.environ.get("JENKINS_BRIDGE_ROOT") or str(findings_root(PROJECT))
+        bridge_root = os.environ.get("JENKINS_BRIDGE_ROOT") or device_store_root(PROJECT)
         active = False
         if bridge is None:
             out["deferred"].append("observe deferred: jenkins-bridge not on PATH — no fresh dev-pool binary; just gate jenkins-bridge")
