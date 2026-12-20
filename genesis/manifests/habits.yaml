@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-20 (F3 local restart at c15946f31). The native private fetch test retained 326791 of 1307164 payload bytes through a process restart. Ten offline races had one winner each, with paired push p90 946 ms. The receiver reopened with both tips and the mirror fast-forwarded all ten heads. Quarantine was empty and replay refused. Signed cross-device proof, F3-authority and F3-recovery remain open.
-    evidence-fingerprint: sha256:62e37e6860f82cda
-    evidence-bytes: 140952
-    evidence-entries: 192
+      DELTA 2026-12-20 (F3 private restart, 12325d3ce). Berth 9958, 755–756 and 9961 bind the two devices to a fresh 1307150-byte pack. After receiver exit Shem reused 326788 bytes and fetched only 980362. Ten offline races reconciled after restart with both tips retained, quarantine empty and replay refused. Paired push p90 was 619 ms. F3-authority and F3-recovery still precede a live switch. Run pnpm run test:f3 in genesis/a2o with F3_BIN and Brit 0.4.3.
+    evidence-fingerprint: sha256:01995ae1db934742
+    evidence-bytes: 141410
+    evidence-entries: 193
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
