@@ -520,6 +520,105 @@ pub(crate) fn checkout(start: &Path) -> Option<PathBuf> {
         .map(Path::to_owned)
 }
 
+/// The main checkout of the repository `root` is a checkout of, read from files alone: no git
+/// process, so it answers when a restart has dropped git's trust, and on every governed call
+/// without a spawn's latency. This is the one resolver; every "which checkout holds the device's
+/// stores" question delegates here.
+///
+/// - There is no `.git` entry at all (a plain directory, a fixture), or `.git` is a real
+///   directory (a main checkout): `root` itself.
+/// - `.git` is a `gitdir:` file whose git directory has a `commondir` that canonicalizes to a
+///   directory named `.git`: that directory's parent, the main checkout.
+/// - `.git` is a `gitdir:` file whose git directory has no `commondir` entry at all (a submodule,
+///   or a checkout with a separate git directory): `root` itself.
+///
+/// # Errors
+///
+/// Everything else fails closed, naming `root`: a `.git` or `commondir` that cannot be read, a
+/// dangling `.git` or `commondir` symlink (absence is told apart from a link to nothing), a
+/// symlinked `.git` directory, a `gitdir:` that is empty or missing or names something that is
+/// not a directory, and a `commondir` that is empty, does not canonicalize, or is not a checkout's
+/// `.git` (a worktree of a bare repository has no main checkout). A caller that stores records
+/// must refuse rather than fall back to `root`.
+pub(crate) fn main_checkout(root: &Path) -> std::result::Result<PathBuf, String> {
+    use std::io::ErrorKind::NotFound;
+    let cannot = |why: String| {
+        format!(
+            "cannot establish the main checkout from `{}`: {why}",
+            root.display()
+        )
+    };
+    let dot_git = root.join(".git");
+    // `symlink_metadata` first, so a link to nothing is an error and only a missing entry is "no
+    // checkout here".
+    let entry = match std::fs::symlink_metadata(&dot_git) {
+        Ok(entry) => entry,
+        Err(error) if error.kind() == NotFound => return Ok(root.to_path_buf()),
+        Err(error) => return Err(cannot(format!(".git could not be read ({error})"))),
+    };
+    if entry.is_dir() {
+        return Ok(root.to_path_buf());
+    }
+    let target = std::fs::metadata(&dot_git)
+        .map_err(|error| cannot(format!(".git does not resolve ({error})")))?;
+    if target.is_dir() {
+        return Err(cannot(".git is a symlinked directory".into()));
+    }
+    let text = std::fs::read_to_string(&dot_git)
+        .map_err(|error| cannot(format!(".git could not be read ({error})")))?;
+    let gitdir = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("gitdir:"))
+        .map(str::trim)
+        .ok_or_else(|| cannot(".git names no gitdir".into()))?;
+    if gitdir.is_empty() {
+        return Err(cannot(".git names an empty gitdir".into()));
+    }
+    let gitdir = PathBuf::from(gitdir);
+    let gitdir = if gitdir.is_absolute() {
+        gitdir
+    } else {
+        root.join(gitdir)
+    };
+    if !gitdir.is_dir() {
+        return Err(cannot(format!(
+            "its gitdir {} is not a directory",
+            gitdir.display()
+        )));
+    }
+    let commondir = gitdir.join("commondir");
+    match std::fs::symlink_metadata(&commondir) {
+        Err(error) if error.kind() == NotFound => return Ok(root.to_path_buf()),
+        Err(error) => return Err(cannot(format!("its commondir could not be read ({error})"))),
+        Ok(_) => {}
+    }
+    let common = std::fs::read_to_string(&commondir)
+        .map_err(|error| cannot(format!("its commondir could not be read ({error})")))?;
+    let common = common.trim();
+    if common.is_empty() {
+        return Err(cannot("its commondir is empty".into()));
+    }
+    let common = PathBuf::from(common);
+    let common = if common.is_absolute() {
+        common
+    } else {
+        gitdir.join(common)
+    };
+    let common = common
+        .canonicalize()
+        .map_err(|error| cannot(format!("its common directory does not resolve ({error})")))?;
+    if common.file_name().is_none_or(|name| name != ".git") || !common.is_dir() {
+        return Err(cannot(format!(
+            "its common directory {} is not a checkout's .git",
+            common.display()
+        )));
+    }
+    common
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| cannot("its common directory has no parent".into()))
+}
+
 fn trust_file() -> std::io::Result<PathBuf> {
     trust_file_beside(&crate::device_key::resolve_path()?)
 }
@@ -690,5 +789,143 @@ mod tests {
         assert_eq!(changes[0].kind, ChangeKind::Renamed);
         assert_eq!(changes[1].path, "new.md");
         assert_eq!(changes[1].kind, ChangeKind::Added);
+    }
+
+    /// A linked worktree's `.git` file names `<main>/.git/worktrees/<name>`, whose `commondir`
+    /// names `../..`. Returns (main, worktree, the worktree's private git directory).
+    fn linked(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let main = dir.join("main");
+        let private = main.join(".git/worktrees/wt");
+        std::fs::create_dir_all(&private).unwrap();
+        std::fs::write(private.join("commondir"), "../..\n").unwrap();
+        let worktree = dir.join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        std::fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", private.display()),
+        )
+        .unwrap();
+        (main.canonicalize().unwrap(), worktree, private)
+    }
+
+    #[test]
+    fn a_linked_worktree_resolves_to_its_main_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let (main, worktree, _) = linked(dir.path());
+        assert_eq!(main_checkout(&worktree).unwrap(), main);
+        assert_eq!(main_checkout(&main).unwrap(), main);
+    }
+
+    #[test]
+    fn a_relative_gitdir_resolves_from_the_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (main, worktree, _) = linked(dir.path());
+        std::fs::write(worktree.join(".git"), "gitdir: ../main/.git/worktrees/wt\n").unwrap();
+        assert_eq!(main_checkout(&worktree).unwrap(), main);
+    }
+
+    #[test]
+    fn a_plain_directory_and_a_submodule_keep_their_own_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        assert_eq!(main_checkout(&plain).unwrap(), plain);
+        // A submodule's `.git` file names `<super>/.git/modules/<name>`, which has no commondir.
+        let modules = dir.path().join("super/.git/modules/sub");
+        std::fs::create_dir_all(&modules).unwrap();
+        let sub = dir.path().join("super/sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join(".git"), format!("gitdir: {}\n", modules.display())).unwrap();
+        assert_eq!(main_checkout(&sub).unwrap(), sub);
+    }
+
+    /// A worktree whose link fails in the named way: each is an error, never the worktree.
+    fn refuses(worktree: &Path, case: &str) {
+        let error = main_checkout(worktree).expect_err(case);
+        assert!(
+            error.contains("cannot establish the main checkout"),
+            "{case}: {error}"
+        );
+    }
+
+    #[test]
+    fn a_dangling_or_empty_link_fails_closed() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+
+        // A dangling `.git` symlink.
+        let (_, worktree, _) = linked(&dir.path().join("a"));
+        std::fs::remove_file(worktree.join(".git")).unwrap();
+        symlink(dir.path().join("nowhere"), worktree.join(".git")).unwrap();
+        refuses(&worktree, "a dangling .git symlink");
+
+        // A dangling `commondir` symlink.
+        let (_, worktree, private) = linked(&dir.path().join("b"));
+        std::fs::remove_file(private.join("commondir")).unwrap();
+        symlink(dir.path().join("nowhere"), private.join("commondir")).unwrap();
+        refuses(&worktree, "a dangling commondir symlink");
+
+        // A `gitdir:` naming a directory that does not exist (NotFound on the link's target).
+        let (_, worktree, _) = linked(&dir.path().join("c"));
+        std::fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", dir.path().join("gone").display()),
+        )
+        .unwrap();
+        refuses(&worktree, "a gitdir that does not exist");
+
+        // An empty `gitdir:` value.
+        let (_, worktree, _) = linked(&dir.path().join("d"));
+        std::fs::write(worktree.join(".git"), "gitdir: \n").unwrap();
+        refuses(&worktree, "an empty gitdir");
+
+        // An empty `commondir`.
+        let (_, worktree, private) = linked(&dir.path().join("e"));
+        std::fs::write(private.join("commondir"), "\n").unwrap();
+        refuses(&worktree, "an empty commondir");
+
+        // A `.git` that is a symlink to a directory is not a real directory.
+        let (main, worktree, _) = linked(&dir.path().join("f"));
+        std::fs::remove_file(worktree.join(".git")).unwrap();
+        symlink(main.join(".git"), worktree.join(".git")).unwrap();
+        refuses(&worktree, "a symlinked .git directory");
+    }
+
+    #[test]
+    fn an_unresolvable_link_fails_closed_naming_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, worktree, private) = linked(dir.path());
+        // A commondir that is present but unreadable (here, a directory).
+        std::fs::remove_file(private.join("commondir")).unwrap();
+        std::fs::create_dir(private.join("commondir")).unwrap();
+        let error = main_checkout(&worktree).unwrap_err();
+        assert!(
+            error.contains("cannot establish the main checkout"),
+            "{error}"
+        );
+        assert!(error.contains(&worktree.display().to_string()), "{error}");
+        // A commondir that names a directory which does not exist.
+        std::fs::remove_dir(private.join("commondir")).unwrap();
+        std::fs::write(private.join("commondir"), "../../../absent\n").unwrap();
+        assert!(main_checkout(&worktree)
+            .unwrap_err()
+            .contains("does not resolve"));
+        // A commondir that resolves to a directory not named `.git` (a bare repository).
+        let bare = dir.path().join("bare.git");
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::write(private.join("commondir"), format!("{}\n", bare.display())).unwrap();
+        assert!(main_checkout(&worktree)
+            .unwrap_err()
+            .contains("is not a checkout's .git"));
+        // A `.git` file naming a git directory that is gone.
+        std::fs::write(worktree.join(".git"), "gitdir: /nonexistent/wt\n").unwrap();
+        assert!(main_checkout(&worktree)
+            .unwrap_err()
+            .contains("is not a directory"));
+        // A `.git` file naming nothing.
+        std::fs::write(worktree.join(".git"), "garbage\n").unwrap();
+        assert!(main_checkout(&worktree)
+            .unwrap_err()
+            .contains("names no gitdir"));
     }
 }

@@ -177,21 +177,9 @@ fn journal_root(f: &Flags, ctx: &Ctx) -> PathBuf {
 }
 
 /// The main checkout: the root itself, or for a linked worktree the root its `.git` file names.
+/// Resolved by [`crate::git::main_checkout`]; a link that cannot be resolved keeps the root.
 fn main_checkout(root: &Path) -> PathBuf {
-    let git = root.join(".git");
-    if git.is_file() {
-        if let Some(gitdir) = std::fs::read_to_string(&git).ok().and_then(|s| {
-            s.trim()
-                .strip_prefix("gitdir:")
-                .map(|p| PathBuf::from(p.trim()))
-        }) {
-            // <main>/.git/worktrees/<name>
-            if let Some(main) = gitdir.ancestors().nth(3) {
-                return main.to_path_buf();
-            }
-        }
-    }
-    root.to_path_buf()
+    crate::git::main_checkout(root).unwrap_or_else(|_| root.to_path_buf())
 }
 
 /// The active ask/deny rules; `None` when no settings could be read (everything is then

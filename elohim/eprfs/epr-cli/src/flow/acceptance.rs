@@ -83,53 +83,16 @@ fn actor_identity(root: &Path, id: &Cid) -> FlowResult<String> {
 /// The main checkout, when `root` is a linked worktree of it; `Ok(None)` in the main checkout
 /// itself. When the worktree's `.git` pointer cannot establish a main checkout (an unreadable
 /// `commondir`, a common directory that is not a checkout's `.git`), this is an error, and
-/// appointment and acceptance refuse: the guard fails closed (P2b ruling 8).
+/// appointment and acceptance refuse: the guard fails closed (P2b ruling 8). Resolved by the one
+/// resolver, [`crate::git::main_checkout`]; a plain directory or a submodule is its own main.
 pub(crate) fn linked_worktree_main(root: &Path) -> Result<Option<std::path::PathBuf>, String> {
-    let cannot = |why: String| {
+    let main = crate::git::main_checkout(root).map_err(|why| {
         format!(
-            "cannot establish the main checkout from `{}`: {why}; an appointment or an \
-             acceptance is recorded only in the main checkout's ledger",
-            root.display()
+            "{why}; an appointment or an acceptance is judged against the main checkout's \
+             tree, never a branch's bytes"
         )
-    };
-    let dot_git = root.join(".git");
-    if dot_git.is_dir() {
-        return Ok(None);
-    }
-    let text = std::fs::read_to_string(&dot_git)
-        .map_err(|error| cannot(format!(".git could not be read ({error})")))?;
-    let gitdir = text
-        .trim()
-        .strip_prefix("gitdir:")
-        .map(|path| std::path::PathBuf::from(path.trim()))
-        .ok_or_else(|| cannot(".git names no gitdir".into()))?;
-    let gitdir = if gitdir.is_absolute() {
-        gitdir
-    } else {
-        root.join(gitdir)
-    };
-    let common = std::fs::read_to_string(gitdir.join("commondir"))
-        .map_err(|error| cannot(format!("its commondir could not be read ({error})")))?;
-    let common = std::path::PathBuf::from(common.trim());
-    let common = if common.is_absolute() {
-        common
-    } else {
-        gitdir.join(common)
-    };
-    let common = common
-        .canonicalize()
-        .map_err(|error| cannot(format!("its common directory does not resolve ({error})")))?;
-    if common.file_name().is_none_or(|name| name != ".git") {
-        return Err(cannot(format!(
-            "its common directory {} is not a checkout's .git",
-            common.display()
-        )));
-    }
-    let main = common
-        .parent()
-        .ok_or_else(|| cannot("its common directory has no parent".into()))?
-        .to_path_buf();
-    let same = root.canonicalize().is_ok_and(|root| root == main);
+    })?;
+    let same = main == root || root.canonicalize().is_ok_and(|root| root == main);
     Ok((!same).then_some(main))
 }
 

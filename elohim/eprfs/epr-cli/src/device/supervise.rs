@@ -4521,16 +4521,7 @@ pub(crate) fn default_data_root(checkout: &Path) -> PathBuf {
 /// A linked worktree's main checkout (the same rule as `berth`'s `main_checkout`): one device,
 /// one ark, whichever worktree asks. A submodule or separate git dir keeps its own root.
 fn main_checkout(root: &Path) -> PathBuf {
-    let resolve = || -> Option<PathBuf> {
-        let marker = fs::read_to_string(root.join(".git")).ok()?;
-        let git_dir = root.join(marker.trim().strip_prefix("gitdir: ")?);
-        let common = fs::read_to_string(git_dir.join("commondir")).ok()?;
-        let common = fs::canonicalize(git_dir.join(common.trim())).ok()?;
-        (common.file_name()? == ".git" && common.is_dir())
-            .then(|| common.parent().map(Path::to_owned))
-            .flatten()
-    };
-    resolve().unwrap_or_else(|| root.to_owned())
+    crate::git::main_checkout(root).unwrap_or_else(|_| root.to_owned())
 }
 
 fn create_private_dir(path: &Path) -> Outcome<()> {

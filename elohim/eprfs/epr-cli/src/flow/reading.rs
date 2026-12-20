@@ -212,37 +212,7 @@ fn reading_path(root: &Path) -> PathBuf {
 }
 
 pub(crate) fn device_root(root: &Path) -> PathBuf {
-    let dot_git = root.join(".git");
-    if !dot_git.is_file() {
-        return root.to_path_buf();
-    }
-    let Some(gitdir) = fs::read_to_string(&dot_git).ok().and_then(|text| {
-        text.trim()
-            .strip_prefix("gitdir:")
-            .map(|path| PathBuf::from(path.trim()))
-    }) else {
-        return root.to_path_buf();
-    };
-    let gitdir = if gitdir.is_absolute() {
-        gitdir
-    } else {
-        root.join(gitdir)
-    };
-    let Ok(common) = fs::read_to_string(gitdir.join("commondir")) else {
-        return root.to_path_buf();
-    };
-    let common = PathBuf::from(common.trim());
-    let common = if common.is_absolute() {
-        common
-    } else {
-        gitdir.join(common)
-    };
-    match common.canonicalize() {
-        Ok(common) if common.file_name().is_some_and(|name| name == ".git") => common
-            .parent()
-            .map_or_else(|| root.to_path_buf(), Path::to_path_buf),
-        _ => root.to_path_buf(),
-    }
+    crate::git::main_checkout(root).unwrap_or_else(|_| root.to_path_buf())
 }
 
 fn declared_unit(root: &Path) -> FlowResult<String> {

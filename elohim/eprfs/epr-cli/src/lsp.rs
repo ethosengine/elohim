@@ -187,20 +187,11 @@ fn checkout_root(start: &Path) -> PathBuf {
 
 /// The main checkout (`git rev-parse --git-common-dir`'s parent), so every worktree of the
 /// repository shares one runtime directory, one edit log and one device socket (C2/C3).
+///
+/// Resolved by [`crate::git::main_checkout`] from files alone; a link that cannot be resolved
+/// keeps `root`, since the runtime directory holds sockets and logs, never records.
 fn main_checkout(root: &Path) -> PathBuf {
-    crate::process::run(
-        "git",
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        root,
-    )
-    .ok()
-    .filter(|output| output.success && !output.stdout.is_empty())
-    .and_then(|output| {
-        PathBuf::from(output.stdout.trim())
-            .parent()
-            .map(Path::to_path_buf)
-    })
-    .unwrap_or_else(|| root.to_path_buf())
+    crate::git::main_checkout(root).unwrap_or_else(|_| root.to_path_buf())
 }
 
 fn runtime_dir(root: &Path) -> PathBuf {
