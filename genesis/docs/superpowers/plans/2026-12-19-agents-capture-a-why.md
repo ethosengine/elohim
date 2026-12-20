@@ -62,7 +62,7 @@ claimed.
 - [ ] **Finding-on-the-work** — the guidance an agent receives for a diagnosed cause is one note addressed to its claimed station (serves agents-arrive-briefed)
 - [x] **Notes-by-subject** — the context read gathers a target's notes by address and by subject, marks a note written against different bytes, and omits closed corrections (serves agents-arrive-briefed)
 - [x] **Position-reason-read** — the placement read shows, for a target, the governing position's own reason and any open correction against it, each with its source address, once notes are gathered by subject (serves agents-arrive-briefed)
-- [ ] **One-note-store** — a note written in a worktree is read from the main checkout and survives the worktree's removal (serves agents-arrive-briefed)
+- [x] **One-note-store** — a note written in a worktree is read from the main checkout and survives the worktree's removal (serves agents-arrive-briefed)
 - [x] **Findings-closed-at-fulfilment** — a fulfilment report dispositions each open finding on its station as became a position, superseded, or understood with no action (serves agents-arrive-briefed)
 
 Notes-cross is declared and is not told here; it is a later sprint.
