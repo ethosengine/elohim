@@ -3887,3 +3887,77 @@ fn a_note_on_a_station_reads_back_after_the_stations_file_is_reworded() {
         "read back, still via its station, after the station was reworded"
     );
 }
+
+/// Findings-closed-at-fulfilment: a fulfil on a station reports each finding still open on it,
+/// with the note that would disposition it. A closed finding is not listed, the fulfil is recorded
+/// either way, and a station with nothing open reports nothing.
+#[test]
+fn a_fulfil_on_a_station_lists_the_findings_left_open_on_it() {
+    let fx = Fixture::new();
+    fx.claim(A);
+    let note = |kind: &str, reason: &str, closes: Option<&str>| -> String {
+        let mut args = vec![
+            "flow",
+            "note",
+            "--on",
+            A,
+            "--kind",
+            kind,
+            "--reason",
+            reason,
+            "--session",
+            SESSION,
+            "--json",
+        ];
+        if let Some(closes) = closes {
+            args.extend(["--closes", closes]);
+        }
+        fx.ok(&args)["record_cid"].as_str().unwrap().to_string()
+    };
+    let open = note(
+        "observation",
+        "the root keys on closure metadata because material.rs reads field names",
+        None,
+    );
+    let corrected = note("correction", "STALE: the brief names the old path", None);
+    let became = note("observation", "a cause that became a rule", None);
+    note(
+        "ruling",
+        "became genesis/orchestrator/.epr-meta#gate-reads",
+        Some(&became),
+    );
+    note(
+        "observation",
+        "understood, no action: the path was retired",
+        Some(&corrected),
+    );
+
+    let outcome = json(&fx.fulfil(A, SESSION));
+    assert!(
+        outcome["appended"].as_bool().unwrap(),
+        "a fulfil with an open finding is still recorded: {outcome}"
+    );
+    let findings = outcome["open_findings"].as_array().expect("open findings");
+    let listed: Vec<&str> = findings
+        .iter()
+        .map(|f| f["cid"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, vec![open.as_str()], "{outcome}");
+    assert_eq!(findings[0]["kind"], "run:observation");
+    assert_eq!(findings[0]["subject"], A);
+    let close = findings[0]["close"].as_str().unwrap();
+    assert!(
+        close.starts_with(&format!(
+            "epr flow note --on {A} --kind observation --closes {open} --reason "
+        )),
+        "{close}"
+    );
+
+    let quiet = Fixture::new();
+    quiet.claim(A);
+    let outcome = json(&quiet.fulfil(A, SESSION));
+    assert!(
+        outcome.get("open_findings").is_none(),
+        "nothing open, nothing reported: {outcome}"
+    );
+}

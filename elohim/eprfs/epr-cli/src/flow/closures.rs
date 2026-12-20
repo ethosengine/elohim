@@ -1,10 +1,15 @@
-//! One closure rule over the flow plane: which `run:correction` records a later note discharged.
+//! One closure rule over the flow plane: which `run:correction` and `run:observation` records a
+//! later note discharged.
 //!
 //! Lifted out of `concerns::corrections` (placement design §2.1) so the corrections ledger and the
 //! context read answer "is this correction closed?" with one rule instead of two. The rule is
-//! identity, never date: a correction is closed when a LATER note of a closing kind, under the SAME
+//! identity, never date: a finding is closed when a LATER note of a closing kind, under the SAME
 //! subject label, carries `closes:<its exact CID>`. The label, not the resource CID, because a
 //! repair changes the bytes the correction pinned.
+//!
+//! An observation is closed by the same rule, so a fulfilment can say which findings on its
+//! station are still open. Its closures are kept apart from the corrections' `resolved`, which the
+//! corrections ledger serializes.
 
 use std::collections::BTreeMap;
 
@@ -12,7 +17,7 @@ use cid::Cid;
 use elohim_epr_rea::{FlowEvent, FlowRecord, Magnitude};
 use serde::Serialize;
 
-use super::note::{CLOSES_SLOT_PREFIX, NOTE_UNIT, REASON_SLOT_PREFIX};
+use super::note::{CLOSES_SLOT_PREFIX, MEASURE_SLOT_PREFIX, NOTE_UNIT, REASON_SLOT_PREFIX};
 
 /// The kinds of note that may discharge a correction.
 ///
@@ -26,7 +31,7 @@ const CLOSURE_KINDS: [&str; 4] = [
     "run:correction",
 ];
 
-/// One open-able `run:correction` record, as the ledger holds it.
+/// One open-able finding, a `run:correction` or a `run:observation` record, as the ledger holds it.
 #[derive(Debug, Clone)]
 pub struct CorrectionRecord {
     /// The record's atom CID — the identity a closure must name.
@@ -62,6 +67,11 @@ pub struct ClosureIndex {
     pub resolved: BTreeMap<String, Vec<Closure>>,
     /// Correction-scan issues first, then closure-scan issues, each in record order.
     pub issues: Vec<String>,
+    /// Every run:observation finding: no `closes:`, no `measure:` slot after its subject, an
+    /// authored reason. First occurrence per CID, in record order.
+    pub observations: Vec<CorrectionRecord>,
+    /// The CIDs of the closing notes, keyed by the observation each discharges.
+    pub observations_closed: BTreeMap<String, Vec<String>>,
 }
 
 impl ClosureIndex {
@@ -76,6 +86,13 @@ impl ClosureIndex {
             .iter()
             .filter(|row| !self.resolved.contains_key(&row.cid))
     }
+
+    /// The observations no closure discharges, in record order.
+    pub fn open_observations(&self) -> impl Iterator<Item = &CorrectionRecord> {
+        self.observations
+            .iter()
+            .filter(|row| !self.observations_closed.contains_key(&row.cid))
+    }
 }
 
 /// Build the index over one snapshot of records.
@@ -83,13 +100,25 @@ pub fn index(records: &[(Cid, FlowRecord)]) -> ClosureIndex {
     let mut issues = Vec::new();
     let mut corrections: Vec<CorrectionRecord> = Vec::new();
     let mut positions: BTreeMap<String, usize> = BTreeMap::new();
+    let mut observations: Vec<CorrectionRecord> = Vec::new();
+    let mut observed_at: BTreeMap<String, usize> = BTreeMap::new();
     for (index, (cid, record)) in records.iter().enumerate() {
         let FlowRecord::Event(event) = record else {
             continue;
         };
-        if !is_note(event)
-            || event.classified_as.first().map(String::as_str) != Some("run:correction")
-        {
+        if !is_note(event) {
+            continue;
+        }
+        if event.classified_as.first().map(String::as_str) == Some("run:observation") {
+            if let Some(row) = observation_finding(index, cid, event) {
+                if !observed_at.contains_key(&row.cid) {
+                    observed_at.insert(row.cid.clone(), index);
+                    observations.push(row);
+                }
+            }
+            continue;
+        }
+        if event.classified_as.first().map(String::as_str) != Some("run:correction") {
             continue;
         }
         // A correction that CARRIES `closes:` is a closure act, not an open concern of its own.
@@ -135,7 +164,12 @@ pub fn index(records: &[(Cid, FlowRecord)]) -> ClosureIndex {
         .iter()
         .map(|row| (row.cid.as_str(), row))
         .collect();
+    let observed: BTreeMap<&str, &CorrectionRecord> = observations
+        .iter()
+        .map(|row| (row.cid.as_str(), row))
+        .collect();
     let mut resolved: BTreeMap<String, Vec<Closure>> = BTreeMap::new();
+    let mut observations_closed: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (index, (cid, record)) in records.iter().enumerate() {
         let FlowRecord::Event(event) = record else {
             continue;
@@ -153,6 +187,17 @@ pub fn index(records: &[(Cid, FlowRecord)]) -> ClosureIndex {
             continue;
         };
         let Some(correction) = by_cid.get(closed.as_str()) else {
+            // A closure of an observation on the same subject, later than it, discharges that
+            // finding. It is no corrections-ledger issue; any other unknown target still is.
+            if observed.get(closed.as_str()).is_some_and(|finding| {
+                event.classified_as.get(1) == Some(&finding.target) && index > finding.index
+            }) {
+                observations_closed
+                    .entry(closed)
+                    .or_default()
+                    .push(cid.to_string());
+                continue;
+            }
             issues.push(format!(
                 "ledger record {index}: closure names unknown correction {closed}"
             ));
@@ -191,7 +236,29 @@ pub fn index(records: &[(Cid, FlowRecord)]) -> ClosureIndex {
         corrections,
         resolved,
         issues,
+        observations,
+        observations_closed,
     }
+}
+
+/// An observation note read as a finding: one that closes nothing, carries no measure, and names a
+/// subject and an authored reason. A measure observation is a fold, and a closure is an act.
+fn observation_finding(index: usize, cid: &Cid, event: &FlowEvent) -> Option<CorrectionRecord> {
+    let slots = event.classified_as.get(2..).unwrap_or_default();
+    if slots
+        .iter()
+        .any(|slot| slot.starts_with(CLOSES_SLOT_PREFIX) || slot.starts_with(MEASURE_SLOT_PREFIX))
+    {
+        return None;
+    }
+    Some(CorrectionRecord {
+        cid: cid.to_string(),
+        target: event.classified_as.get(1)?.clone(),
+        resource: event.resource.to_string(),
+        occurred_at: event.occurred_at.clone(),
+        reason: slot(event, REASON_SLOT_PREFIX)?,
+        index,
+    })
 }
 
 /// The ledger's own note test: the note unit, whatever the verb. Kept exactly as
@@ -279,5 +346,60 @@ mod tests {
         let index = super::index(&same_label);
         assert!(index.is_closed(&correction), "the same label closes it");
         assert_eq!(index.open().count(), 0);
+    }
+
+    #[test]
+    fn an_observation_is_closed_by_the_same_rule_and_apart_from_the_corrections() {
+        let finding = cid_of("finding");
+        let closes = format!("closes:{finding}");
+        let mut records = vec![
+            (
+                finding,
+                note(
+                    &["run:observation", "hab/A", "reason:a cause"],
+                    "2026-09-01T00:00:00Z",
+                ),
+            ),
+            (
+                cid_of("measured"),
+                note(
+                    &["run:observation", "hab/A", "reason:3", "measure:size@1"],
+                    "2026-09-01T00:00:00Z",
+                ),
+            ),
+            (
+                cid_of("elsewhere"),
+                note(
+                    &["run:observation", "hab/B", "reason:became x", &closes],
+                    "2026-09-02T00:00:00Z",
+                ),
+            ),
+        ];
+        let open = index(&records);
+        let listed: Vec<&str> = open.open_observations().map(|r| r.cid.as_str()).collect();
+        assert_eq!(
+            listed,
+            vec![finding.to_string().as_str()],
+            "a measure is not a finding, and a closure under another subject closes nothing"
+        );
+        assert_eq!(open.issues.len(), 1, "{:?}", open.issues);
+
+        records.push((
+            cid_of("disposition"),
+            note(
+                &["run:ruling", "hab/A", "reason:became x@1", &closes],
+                "2026-09-03T00:00:00Z",
+            ),
+        ));
+        let closed = index(&records);
+        assert_eq!(closed.open_observations().count(), 0);
+        assert!(
+            closed.resolved.is_empty(),
+            "the corrections' closures are unchanged"
+        );
+        assert_eq!(
+            closed.issues, open.issues,
+            "a valid closure of an observation adds no issue"
+        );
     }
 }
