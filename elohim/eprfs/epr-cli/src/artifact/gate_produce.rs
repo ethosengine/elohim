@@ -415,17 +415,28 @@ fn verified_build(
         &super::brit(root, &["build", "get", "--step", step, "--commit", commit])
             .map_err(invalid)?,
     )?;
+    let signer: serde_json::Value =
+        serde_json::from_str(&super::brit(root, &["signer", "--json"]).map_err(invalid)?)?;
+    check_build(note, step, commit, closure, attestation, &signer["agentId"])
+}
+
+fn check_build(
+    note: serde_json::Value,
+    step: &str,
+    commit: &str,
+    closure: &str,
+    attestation: &BlobCid,
+    signer: &serde_json::Value,
+) -> FlowResult<Build> {
     if !crate::flow::walk::build_note_for_commit(&note, commit) {
         return Err(invalid("gate attestation lacks a matching signed commit"));
     }
     let gate: Build = serde_json::from_value(note)?;
-    let signer: serde_json::Value =
-        serde_json::from_str(&super::brit(root, &["signer", "--json"]).map_err(invalid)?)?;
     if &gate.cid != attestation
         || !gate.success
         || gate.step_name != step
         || gate.inputs_hash != closure
-        || signer["agentId"] != gate.agent_id
+        || signer.as_str() != Some(gate.agent_id.as_str())
     {
         return Err(invalid(
             "record differs from this repository signer's successful gate attestation",
@@ -495,6 +506,24 @@ mod tests {
     const COMMIT: &str = "fbac5e8a8a0f47e61abee09f35d0693c9621cc80";
     const RESULT: &str = r#"{"v":1,"commit":"fbac5e8a8a0f47e61abee09f35d0693c9621cc80","inventory":"7fcbbb7f4cdc094fcadfea871c91beeff8ed002a9124cc9fa49b87021ec79f9d","packages":"d091cb80604e294fefb8dc47c7fd0f5add71372d4df2d613568c580e05f810ea","node":"v24.18.1","bytes":"key","why":[],"full":true,"groups":[{"runner":"node","files":67,"status":0,"signal":null},{"runner":"node","files":24,"status":0,"signal":null}],"findings":[],"verdict":"pass"}
 "#;
+
+    #[test]
+    fn produce_refuses_a_verified_green_copied_to_another_commit() {
+        // Brit has verified the signature. Keep every field fixed and vary only the attachment.
+        let cid = BlobCid::compute(b"gate");
+        let closure = "a".repeat(64);
+        let signer = serde_json::json!("b".repeat(64));
+        let step = "gate:orchestrator";
+        let note = serde_json::json!({
+            "cid": cid, "stepName": step, "inputsHash": closure, "agentId": signer,
+            "builtAt": "2026-12-20T10:00:00Z", "buildDurationMs": 1, "success": true,
+            "epoch": 3, "commit": COMMIT
+        });
+        let check = |attached| check_build(note.clone(), step, attached, &closure, &cid, &signer);
+        assert!(check(COMMIT).is_ok());
+        let err = check(&"c".repeat(40)).err().unwrap();
+        assert!(err.to_string().contains("matching signed commit"));
+    }
 
     #[test]
     fn corpus_observation_matches_carrier_admission_precision() {
