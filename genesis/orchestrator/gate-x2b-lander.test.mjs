@@ -332,7 +332,9 @@ const notes = existsSync(notesFile) ? JSON.parse(readFileSync(notesFile, 'utf8')
 if (args.includes('signer')) { console.log(JSON.stringify({ agentId: '${F3_SIGNER}' })); process.exit(0); }
 if (args.includes('put')) {
   appendFileSync(log + '/puts.jsonl', JSON.stringify(args) + '\\n');
-  notes[at('--step') + ' ' + at('--commit')] = { inputsHash: at('--inputs-hash'), success: at('--success') === 'true',
+  notes[at('--step') + ' ' + at('--commit')] = {
+    epoch: Number(process.env.BRIT_BUILD_EPOCH), scheme: 0, key: [1], sig: [2], commit: at('--commit'),
+    inputsHash: at('--inputs-hash'), success: at('--success') === 'true',
     builtAt: new Date().toISOString(), agentId: '${F3_SIGNER}', durationMs: Number(at('--duration-ms')) };
   writeFileSync(notesFile, JSON.stringify(notes));
   console.log('bafkreif3fixtureput'); process.exit(0);
@@ -866,6 +868,8 @@ if args and args[0] == "build":
     if args[1] == "put":
         now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         notes[opts["step"] + " " + opts["commit"]] = {
+            "epoch": int(os.environ["BRIT_BUILD_EPOCH"]), "commit": opts["commit"],
+            "scheme": 0, "key": [1], "sig": [2],
             "inputsHash": opts["inputs-hash"], "success": opts["success"] == "true", "builtAt": now,
             "agentId": agent_id, "durationMs": int(opts["duration-ms"])}
         os.makedirs(os.path.dirname(path), exist_ok=True)
