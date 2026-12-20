@@ -1278,15 +1278,6 @@ fn brit_bin() -> ArtifactResult<PathBuf> {
         .ok_or_else(|| unrecorded("brit-build-ref not found on PATH"))
 }
 
-/// Only brit.build@3 signs the full commit. Brit verifies the signature.
-/// Raw diagnostics use this same shape check but remain labelled raw.
-pub(crate) fn build_note_for_commit(note: &serde_json::Value, commit: &str) -> bool {
-    matches!(commit.len(), 40 | 64)
-        && commit.bytes().all(|b| b.is_ascii_hexdigit())
-        && note["epoch"].as_u64() == Some(3)
-        && note["commit"].as_str() == Some(commit)
-}
-
 /// Run brit-build-ref on `repo`, with `env` added to the child. brit runs git itself, so it gets
 /// this device's declared checkout trust as `GIT_CONFIG_*` variables (as the covenant and walk
 /// spawns do): a workspace restart wipes git's global `safe.directory`, and put must not fail on a

@@ -150,7 +150,7 @@ fn inspect_commit(
     let Ok(body) = serde_json::from_str::<serde_json::Value>(&stdout) else {
         return Ok(held_newer(&stderr).map_or(Standing::Open, Standing::Newer));
     };
-    if build_note_for_commit(&body, commit)
+    if crate::flow::walk::build_note_for_commit(&body, commit)
         && binds(&body, step, &key.key_cid, &key.method, output, agent)
     {
         return Ok(Standing::Same);
@@ -235,7 +235,7 @@ pub(super) fn storage_note(
         .agent_id
         .as_deref()
         .ok_or_else(|| unrecorded("missing agent"))?;
-    if !build_note_for_commit(&body, &row.commit)
+    if !crate::flow::walk::build_note_for_commit(&body, &row.commit)
         || !binds(
             &body,
             step,

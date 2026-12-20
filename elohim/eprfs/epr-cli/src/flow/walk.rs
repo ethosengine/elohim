@@ -1246,6 +1246,15 @@ fn read_receipts(root: &Path) -> BTreeMap<String, BTreeMap<String, RungReading>>
     out
 }
 
+/// Only brit.build@3 signs the full commit. Brit verifies the signature.
+/// Raw diagnostics use this same shape check but remain labelled raw.
+pub(crate) fn build_note_for_commit(note: &serde_json::Value, commit: &str) -> bool {
+    matches!(commit.len(), 40 | 64)
+        && commit.bytes().all(|b| b.is_ascii_hexdigit())
+        && note["epoch"].as_u64() == Some(3)
+        && note["commit"].as_str() == Some(commit)
+}
+
 /// Build attestations noted on HEAD under `refs/notes/brit/build/`.
 ///
 /// brit writes one git note per step per commit (`BritRefManager::put_build_ref`), its payload
@@ -1339,7 +1348,7 @@ fn attested_builds_read_by(root: &Path, brit: Option<&Path>) -> Vec<AttestedBuil
             body["epoch"] = v["epoch"].clone();
             body
         };
-        if !crate::artifact::build_note_for_commit(&v, head) {
+        if !build_note_for_commit(&v, head) {
             continue;
         }
         let Some(ms) = v
