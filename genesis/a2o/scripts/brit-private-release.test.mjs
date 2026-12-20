@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { base32 } from 'multiformats/bases/base32';
-import { messages, project, publish, retrieve } from './brit-private-release.mjs';
+import { manifest, messages, project, publish, retrieve } from './brit-private-release.mjs';
 
 test('project only fulfilled commitments for this release, once and independent of input order', () => {
   const key = [1, 113, 18, 32, ...Array(32).fill(1)];
@@ -40,6 +40,10 @@ test('private announcement, independent import, duplicate and damaged input refu
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const store = join(tmp, 'store');
   const head = publish(store, dir, []);
+  assert.equal(
+    manifest(dir, []).provenance.builderAgent,
+    'github-actions:brit-release.yml@brit-v0.4.3'
+  );
   assert.throws(() => publish(store, dir, []), { code: 'EEXIST' });
   const notes = messages(store).map((text, i) => ({
     text,

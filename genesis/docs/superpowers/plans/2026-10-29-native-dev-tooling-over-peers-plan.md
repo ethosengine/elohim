@@ -804,7 +804,7 @@ at the end of this section. Side finding, not traced: every `gate-verdict@1` eth
 Three stations named by the probes of 2026-11-23, in the words ethosengine session d6cfb7e1
 reported (appended; the order above is unchanged):
 
-- [ ] **F3-transport — a landing's compare-and-set goes to a peer-held ref (the signed dev head), not the forge** (serves sprint-lands-each-closure-once)
+- [x] **F3-transport — a landing's compare-and-set goes to a peer-held ref (the signed dev head), not the forge** (serves sprint-lands-each-closure-once)
 
 Today git ref advertisement is the first step of a landing and it needs the forge (F3-probe, rung 1).
 
