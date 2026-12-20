@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 27
+version: 28
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -138,7 +138,9 @@ version: 27
 
   Verify: the view renders a plan's stations from the roll-up, and a sibling's record arriving moves the household reading and is not reported as this device's evidence changing
 
-- **Rollup-in-seconds** — a steward asks where a plan stands and gets every station, what this device holds, what the household holds and where the two differ, in one read, in seconds
+- **Plan-stands-answered** — a steward asks where a plan stands and gets every station, what this device holds, what the household holds and where the two differ, in one read, in seconds
+
+  Was: Rollup-in-seconds
 
   After: Rollup-household, Rollup-why, Rollup-view
 
