@@ -75,6 +75,10 @@ function fixtureGit(cwd, args, inherited = process.env) {
 }
 
 /** A git repo with one commit and one pipeline manifest, as a CI workspace would hold. */
+function signedAt(commit) {
+  return { epoch: 3, scheme: 0, key: [237, 1], sig: [1, 2], commit };
+}
+
 function workspace(inherited = process.env) {
   const dir = scratch('brit-helper-');
   const git = (...args) => fixtureGit(dir, args, inherited);
@@ -184,15 +188,15 @@ test('same inputsHash and verdict is present; a different inputsHash or verdict 
   const w = workspace();
   const bin = stub(w);
   const tree = w.git('rev-parse', `${w.sha}^{tree}`);
-  writeFileSync(join(w.dir, 'present.ci:elohim-edge'), JSON.stringify({ inputsHash: tree, success: true }));
-  writeFileSync(join(w.dir, 'present.ci:elohim'), JSON.stringify({ inputsHash: tree, success: false }));
+  writeFileSync(join(w.dir, 'present.ci:elohim-edge'), JSON.stringify({ ...signedAt(w.sha), inputsHash: tree, success: true }));
+  writeFileSync(join(w.dir, 'present.ci:elohim'), JSON.stringify({ ...signedAt(w.sha), inputsHash: tree, success: false }));
   const same = invoke(w, bin);
   assert.equal(same.status, 0, same.stderr);
   assert.equal(JSON.parse(same.stdout).present.length, 2);
   assert.doesNotMatch(readFileSync(join(w.dir, 'calls'), 'utf8'), /build put/);
   assert.match(same.stderr, /2 present$/m);
   // The same tree with a flipped verdict is a new event: replaced, and the put is named first.
-  writeFileSync(join(w.dir, 'present.ci:elohim'), JSON.stringify({ inputsHash: tree, success: true }));
+  writeFileSync(join(w.dir, 'present.ci:elohim'), JSON.stringify({ ...signedAt(w.sha), inputsHash: tree, success: true }));
   const flipped = invoke(w, bin);
   const flippedReport = JSON.parse(flipped.stdout);
   assert.deepEqual(flippedReport.present.map(p => p.step), ['ci:elohim-edge']);
@@ -274,6 +278,12 @@ test('real brit notes stay on the device and a second run preserves builtAt',
     // As in the writer, the selected executable has already consumed the override.
     delete env.BRIT_BUILD_REF_BIN;
     const options = { buildRefBin: realBuildRef, root: w.dir, env };
+    const tree = w.git('rev-parse', `${w.sha}^{tree}`);
+    const legacy = planAttestations(graph, { ...ctx, tree, commit: w.sha }).planned[1];
+    execFileSync(realBuildRef, ['--repo', w.dir, ...legacy.args], {
+      env: { ...env, BRIT_BUILD_EPOCH: '2' },
+    });
+    assert.equal(readBuildNote('ci:elohim', w.sha, options).node.epoch, 2);
     const first = invoke(w, realBuildRef);
     assert.equal(first.status, 0, first.stderr);
     assert.equal(JSON.parse(first.stdout).written.length, 2, first.stderr);
@@ -283,6 +293,10 @@ test('real brit notes stay on the device and a second run preserves builtAt',
       return result.node;
     };
     const before = note();
+    assert.equal(before.epoch, 3);
+    assert.equal(before.commit, w.sha);
+    const ref = 'refs/notes/brit/build/ci%3Aelohim';
+    const beforeRef = w.git('rev-parse', ref);
     assert.equal(before.stepName, 'ci:elohim');
     assert.equal(before.hardwareProfile.performer, 'service:jenkins');
     assert.equal(before.hardwareProfile.inputsHashKind, 'tree');
@@ -292,6 +306,7 @@ test('real brit notes stay on the device and a second run preserves builtAt',
     assert.equal(second.status, 0, second.stderr);
     assert.equal(JSON.parse(second.stdout).present.length, 2, second.stderr);
     assert.equal(note().builtAt, before.builtAt);
+    assert.equal(w.git('rev-parse', ref), beforeRef);
     const runs = attestationRuns(readBuildAttestations(w.dir, options));
     if (WRITER_BUILD_EPOCH < 3) {
       assert.deepEqual(runs, [], "legacy CI notes cannot establish a commit");
@@ -360,7 +375,7 @@ if [ "$4" = get ]; then
   if [ -f "${w.dir}/stored.$step" ]; then cat "${w.dir}/stored.$step"; else echo 'no build ref found for step=stub commit=stub' >&2; fi
 else
   sleep 0.2
-  printf '{"inputsHash":"%s","success":%s}\\n' '${tree}' "$success" > "${w.dir}/stored.$step"
+  printf '{"epoch":3,"scheme":0,"key":[237,1],"sig":[1,2],"commit":"${w.sha}","inputsHash":"%s","success":%s}\\n' '${tree}' "$success" > "${w.dir}/stored.$step"
   echo write >> '${w.dir}/writes'
   echo bafystub
 fi
@@ -617,7 +632,7 @@ test('the same tree and verdict is present and preserved; a different verdict on
   const stub = installStub(t);
   const tree = w.git('rev-parse', `${w.sha}^{tree}`);
   stub.set({ GET: 'hit', PUT: 'ok' });
-  stub.getJson(getJson({ inputsHash: tree, success: true }));
+  stub.getJson(getJson({ ...signedAt(w.sha), inputsHash: tree, success: true }));
   const { text, report } = await attest(w, stub);
   // ci:elohim-edge (success, same tree) is present: its note, and its builtAt, stay; ci:elohim
   // (failure) replaces the success note and says so before the put.
@@ -742,7 +757,7 @@ test('only a gate branch relays a bounded receipt and later build provenance ref
   edge.gateExecution = { branch: 'review', receipt };
   writeFileSync(w.graphPath, JSON.stringify(input));
   const hardware = JSON.parse(flag(planAttestations(input, ctx).planned[0].args, '--hardware'));
-  const note = { inputsHash: w.git('rev-parse', w.sha + '^{tree}'), success: true };
+  const note = { ...signedAt(w.sha), inputsHash: w.git('rev-parse', w.sha + '^{tree}'), success: true };
   const run = profile => {
     writeFileSync(join(w.dir, 'present.ci:elohim-edge'), JSON.stringify({ ...note, hardwareProfile: JSON.stringify(profile) }));
     return JSON.parse(invoke(w, bin).stdout).written.some(item => item.step === 'ci:elohim-edge');
