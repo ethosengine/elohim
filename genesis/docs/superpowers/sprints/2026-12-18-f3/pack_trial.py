@@ -1,7 +1,8 @@
 """Disposable ThinkPad/Shem trial. Run from a Berth checkout with Brit 0.4.3.
 
-Shem: advertise NEW_DIRECTORY. ThinkPad: send NEW_DIRECTORY NONCE.
-Shem: receive SAME_DIRECTORY. Only the admitted fold supplies incoming
+Private v3: Shem challenge DIR, ThinkPad serve DIR NONCE, Shem fetch DIR HOST 1,
+then fetch DIR HOST 0 in a new process, receive DIR and finally reconcile DIR.
+Historical v2: advertise, send, receive. Only the admitted fold supplies incoming
 messages. Protect the local directories and keep failed trials for inspection.
 """
 import base64
@@ -23,7 +24,10 @@ import zlib
 from receive import SENDER
 from request import DEVICE, PEER, SCOPE
 
-AUTHOR = '01a28ebe-3897-7d31-a9f5-eef3a9c16770'
+import private_pack
+import representative
+
+AUTHOR = '01a293d4-5976-7681-9478-c806123bb594'
 REFS = [f'refs/heads/fixture-{i:02}' for i in range(1, 11)]
 TTL = 7200
 CHUNK = 600
@@ -82,7 +86,7 @@ def seed(repo, nonce):
     return tree, base
 
 
-def advertise(root):
+def advertise(root, private=False):
     root.mkdir(mode=0o700)
     nonce = secrets.token_hex(16)
     repo = root / 'peer'
@@ -91,6 +95,8 @@ def advertise(root):
         plumbing(repo, 'update-ref', ref, base)
     shutil.copytree(repo, root / 'offline')
     body = f'F3-head@2 {nonce} {SCOPE} {base} {int(time.time()) + TTL}'
+    if private:
+        body = body.replace('head@2', 'head@3') + ' ' + private_pack.identity(root)
     unique(root / 'challenge', body)
     say(PEER, AUTHOR, body)
     print(body)
@@ -125,6 +131,53 @@ def offer(root, nonce, notes):
     messages = [f'F3-part@2 {nonce} {i} {part}' for i, part in enumerate(parts)] + [body]
     unique(root / 'sent', messages)
     return messages
+
+
+def private_offer(root, nonce, notes):
+    require(re.fullmatch('[0-9a-f]{32}', nonce), 'nonce')
+    heads = observations(notes, DEVICE, PEER, AUTHOR, f'F3-head@3 {nonce} ')
+    require(len(heads) == 1, 'missing or ambiguous advertisement')
+    head = heads[0]['text']
+    _, expected, _, _ = private_pack.check_head(head, SCOPE)
+    root.mkdir(mode=0o700)
+    repo = root / 'source'
+    _, base = seed(repo, nonce)
+    require(base == expected, 'wrong base')
+    unique(root / 'head', heads[0])
+    tips, pack = representative.make(repo, base, plumbing, run)
+    (root / 'source.pack').write_bytes(pack)
+    return private_pack.serve(root, head, tips, pack, SENDER, DEVICE, SCOPE)
+
+
+def authorize(root, head, notes):
+    nonce = head.split()[1]
+    selected = []
+    for kind in ['pack', 'records']:
+        rows = observations(notes, SENDER, AUTHOR, PEER, f'F3-{kind}@3 {nonce} ')
+        require(len(rows) == 1, 'ambiguous request')
+        selected.append(rows[0])
+    request, records = selected
+    signed = private_pack.authorize(head, request['text'], records['text'], SENDER, DEVICE, SCOPE)
+    for name, value in [('authorization', selected), ('parts.json', signed[6])]:
+        path = root / name
+        if not path.exists():
+            unique(path, value)
+        require(json.loads(path.read_text()) == value, 'transfer identity changed')
+    return request, signed
+
+
+def fetch(root, notes, host, stop=0):
+    require(not (root / 'accepted').exists(), 'replay')
+    head = json.loads((root / 'challenge').read_text())
+    _, signed = authorize(root, head, notes)
+    private_pack.draw(root, signed, host, stop)
+
+
+def unpack(root, head, notes):
+    if head.startswith('F3-head@3 '):
+        request, signed = authorize(root, head, notes)
+        return request, signed[0], private_pack.check_bytes(root, signed)
+    return decode(head, notes)
 
 
 def decode(head, notes):
@@ -171,6 +224,14 @@ def stage(repo, nonce, tips, pack):
     require(tips[0] == base, 'base mismatch')
     before = objects(repo)
     require(before == {base, tree}, 'unexpected initial objects')
+    if len(pack) > 4096:
+        representative.validate(pack)
+        plumbing(repo, 'index-pack', '--stdin', '--strict', f'--max-input-size={representative.LIMIT}', data=pack)
+        representative.check_graph(repo, tips, plumbing, objects)
+        for label, tip in zip(('left', 'right', 'merge'), tips[1:]):
+            plumbing(repo, 'update-ref', 'refs/heads/' + label, tip)
+        plumbing(repo, 'fsck', '--strict')
+        return
     plumbing(repo, 'index-pack', '--stdin', '--strict', '--max-input-size=4096', data=pack)
     require(objects(repo) - before == set(tips[1:]), 'wrong imported objects')
     for label, tip, parents in zip(('left', 'right', 'merge'), tips[1:], ([base], [base], tips[1:3])):
@@ -187,7 +248,7 @@ def read_ref(repo, name):
 def guard(root, lines):
     state = json.loads((root / 'accepted').read_text())
     head = json.loads((root / 'challenge').read_text())
-    request, tips, _ = decode(head, state['notes'])
+    request, tips, _ = unpack(root, head, state['notes'])
     require(request['cid'] == state['receipt'], 'request changed')
     base, left, right, merge = tips
     for name, tip in [('left', left), ('right', right)]:
@@ -210,7 +271,7 @@ def clean(repo):
 def receive(root, notes):
     head = json.loads((root / 'challenge').read_text())
     nonce = head.split()[1]
-    request, tips, pack = decode(head, notes)
+    request, tips, pack = unpack(root, head, notes)
     base, left, right, merge = tips
     peer = root / 'peer'
     require(not (root / 'accepted').exists(), 'replay')
@@ -222,7 +283,7 @@ def receive(root, notes):
         # Freeze only the signed observations used by this request. O_EXCL
         # consumes the challenge before any receiver mutation.
         selected = [n for n in notes if n.get('text', '').startswith(
-            (f'F3-pack@2 {nonce} ', f'F3-part@2 {nonce} ')) and n.get('from_device') == SENDER]
+            (f'F3-pack@2 {nonce} ', f'F3-part@2 {nonce} ', f'F3-pack@3 {nonce} ', f'F3-records@3 {nonce} ')) and n.get('from_device') == SENDER]
         unique(root / 'accepted', dict(notes=selected, receipt=request['cid'], before=sorted(before)))
         source.rename(root / 'source')
     source = root / 'source'
@@ -262,7 +323,28 @@ def receive(root, notes):
         require(push(source, peer, ref, races[ref]['winner'], 'merge').returncode == 0
                 and read_ref(peer, ref) == merge, 'merge failed')
     clean(peer)
+    if head.startswith('F3-head@3 '):
+        return None
+    return reconcile(root)
+
+
+def reconcile(root):
+    head = json.loads((root / 'challenge').read_text())
+    state = json.loads((root / 'accepted').read_text())
+    request, tips, pack = unpack(root, head, state['notes'])
+    nonce = head.split()[1]
+    base, left, right, merge = tips
+    peer = root / 'peer'
+    races = json.loads((root / 'races').read_text())
+    require(set(races) == set(REFS), 'missing race')
+    for label, tip in [('left', left), ('right', right)]:
+        require(read_ref(peer, 'refs/keep/' + label) == tip, 'lost retained tip')
+    for ref in REFS:
+        require(read_ref(peer, ref) == merge, 'peer head changed')
     mirror = root / 'mirror'
+    require(not mirror.exists(), 'mirror already exists')
+    for ref in REFS:
+        require(read_ref(root / 'offline', ref) == base, 'offline mirror changed')
     (root / 'offline').rename(mirror)
     for ref in REFS:
         run(peer, 'brit', 'push', '--ff-only', f'--force-with-lease={ref}:{base}', str(mirror), f'{ref}:{ref}')
@@ -271,6 +353,23 @@ def receive(root, notes):
         clean(repo)
         plumbing(repo, 'fsck', '--strict')
     result = f'F3-result@2 {nonce} {request["cid"]} {digest(pack)} {merge} 10/10 {digest((root / "races").read_bytes())}'
+    if head.startswith('F3-head@3 '):
+        try:
+            receive(root, state['notes'])
+        except ValueError as exc:
+            require(str(exc) == 'replay', 'wrong replay refusal')
+        else:
+            raise ValueError('replay accepted')
+        for ref in REFS:
+            require(read_ref(peer, ref) == read_ref(mirror, ref) == merge, 'replay moved a head')
+        times = [races[ref]['ms'] for ref in REFS]
+        p90 = sorted(times)[8]
+        progress = (root / 'progress.jsonl').read_bytes()
+        runs = [json.loads(line) for line in progress.splitlines()]
+        summary = private_pack.summarize(runs, len(pack))
+        result = ' '.join([result.replace('result@2', 'result@3'), digest(progress),
+                           f'p90-ms={p90}', 'races-ms=' + ','.join(map(str, times)),
+                           'both-tips clean replay-refused', summary])
     unique(root / 'result', result)
     return result
 
@@ -278,7 +377,25 @@ def receive(root, notes):
 if __name__ == '__main__':
     mode, directory, *extra = sys.argv[1:]
     path = Path(directory).absolute()
-    if mode == 'advertise':
+    if mode == 'challenge':
+        advertise(path, True)
+    elif mode == 'serve':
+        process, messages = private_offer(path, extra[0], inbox(AUTHOR))
+        try:
+            unique(path / 'sent', messages)
+            for body in messages:
+                say(AUTHOR, PEER, body)
+            process.wait()
+        finally:
+            process.terminate()
+            process.wait()
+    elif mode == 'fetch':
+        fetch(path, inbox(PEER), extra[0], int(extra[1]))
+    elif mode == 'reconcile':
+        result = reconcile(path)
+        print(result)
+        say(PEER, AUTHOR, result)
+    elif mode == 'advertise':
         advertise(path)
     elif mode == 'send':
         for message in offer(path, extra[0], inbox(AUTHOR)):
@@ -286,8 +403,9 @@ if __name__ == '__main__':
             print(message[:48])
     elif mode == 'receive':
         result = receive(path, inbox(PEER))
-        print(result)
-        say(PEER, AUTHOR, result)
+        if result:
+            print(result)
+            say(PEER, AUTHOR, result)
     elif mode == 'guard':
         guard(path, sys.stdin.read().splitlines())
     else:
