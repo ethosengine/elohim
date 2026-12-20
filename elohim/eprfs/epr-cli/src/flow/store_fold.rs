@@ -12,7 +12,10 @@
 //!
 //! It lists worktrees from `<main>/.git/worktrees/*/gitdir` and refuses a checkout whose
 //! `.epr-meta/repository.yaml` agent differs. `--apply` appends the missing actor claims first,
-//! because notes pin the claims they were attributed through, then the missing flow records in one
+//! because notes pin the claims they were attributed through: a session the device store holds
+//! no claim for has its claims carried whole in the worktree's order, and a session it does hold
+//! keeps its current claim, the stranded ones reported as superseded on the device and left (see
+//! `plan_claims`). Then it appends the missing flow records in one
 //! batch, deduplicated by CID, in each worktree's append order, worktrees by ascending log mtime.
 //! What is missing is computed again under the lock each append is made under (the actor log's,
 //! then the flow log's transaction), so two folds, or a fold beside a writer, never append a
@@ -44,6 +47,8 @@ const POOL_POLICY_REL: &str = "genesis/agentic/pool-policy.json";
 /// takes.
 const CYCLE_MEASURE: &str = "measure:gate-cycle-seconds@1";
 const CYCLE_WINDOW: usize = 20;
+/// The run kinds the cost reader counts (`genesis/orchestrator/gate-cost.mjs` `costOf`).
+const CYCLE_RUN_KINDS: [&str; 2] = ["full-gate", "pre-push"];
 /// The label a station crossing envelope without a measure slot is counted under.
 const ENVELOPE: &str = "station-record envelope";
 
@@ -59,8 +64,15 @@ pub struct FoldReport {
     pub worktrees: Vec<WorktreeFold>,
     /// Worktree entries under the common directory whose checkout is gone or unreadable.
     pub unregistered: Vec<String>,
+    /// Why the worktree list itself could not be read: then no worktree was considered, which is
+    /// not the same as none being there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worktrees_unreadable: Option<String>,
     /// Actor claims the device store lacks (appended, after `--apply`).
     pub claims: usize,
+    /// Stranded actor claims for a session the device store already holds a claim for, left in
+    /// their worktree: carrying one would change which claim is current for that session.
+    pub claims_superseded: usize,
     /// Flow records the device store lacks (appended, after `--apply`).
     pub records: usize,
     /// Records skipped because their kind crosses rather than folds, per measure.
@@ -82,6 +94,8 @@ pub struct WorktreeFold {
     pub status: String,
     pub records: usize,
     pub claims: usize,
+    /// Its claims not carried: superseded on the device.
+    pub claims_superseded: usize,
     /// The parts of a feedback store of its own (`feedback/`, `feedback.jsonl`, `feedback.lock`),
     /// reported and never merged.
     pub feedback: Vec<String>,
@@ -110,10 +124,18 @@ struct RecordPlan {
     cycle_window: BTreeMap<String, usize>,
 }
 
+/// The actor claims a fold would carry against one view of the device's actor log.
+#[derive(Debug, Default)]
+struct ClaimPlan {
+    claims: Vec<ActorRecord>,
+    per_worktree: HashMap<usize, usize>,
+    superseded: usize,
+    superseded_per_worktree: HashMap<usize, usize>,
+}
+
 /// What an apply appended, each computed under the lock it was appended under.
 pub(super) struct Applied {
-    claims: usize,
-    claims_per_worktree: HashMap<usize, usize>,
+    claims: ClaimPlan,
     plan: RecordPlan,
 }
 
@@ -136,8 +158,10 @@ pub fn fold(root: &Path, apply: bool, accept_inversions: bool) -> FlowResult<Fol
         ..FoldReport::default()
     };
 
-    let (checkouts, unregistered) = linked_checkouts(&main);
-    report.unregistered = unregistered;
+    let listed = linked_checkouts(&main);
+    report.unregistered = listed.unregistered;
+    report.worktrees_unreadable = listed.unreadable;
+    let checkouts = listed.checkouts;
     let mut stranded = Vec::new();
     for checkout in checkouts {
         let mut entry = WorktreeFold {
@@ -187,16 +211,12 @@ pub fn fold(root: &Path, apply: bool, accept_inversions: bool) -> FlowResult<Fol
     } else {
         Vec::new()
     };
-    let device_claims: HashSet<Cid> = if plane::actors_present(&main) {
-        plane::open_actors(&main)?
-            .records()?
-            .into_iter()
-            .map(|(cid, _)| cid)
-            .collect()
+    let device_claims = if plane::actors_present(&main) {
+        plane::open_actors(&main)?.records()?
     } else {
-        HashSet::new()
+        Vec::new()
     };
-    let (claims, claims_per_worktree) = plan_claims(&device_claims, &stranded);
+    let claims = plan_claims(&device_claims, &stranded);
     let plan = plan_records(&device_records, &stranded, &crosses, |candidates| {
         if candidates {
             repair_referents(&main)
@@ -207,7 +227,7 @@ pub fn fold(root: &Path, apply: bool, accept_inversions: bool) -> FlowResult<Fol
     if apply && plan.inversions > 0 && !accept_inversions {
         return Err(refuse_inversions(plan.inversions));
     }
-    let (claims, claims_per_worktree, plan) = if apply {
+    let (claims, plan) = if apply {
         let applied = append_missing(&main, &stranded, &crosses, accept_inversions)?;
         for logs in &stranded {
             if let Some(length) = logs.flows_length {
@@ -219,17 +239,21 @@ pub fn fold(root: &Path, apply: bool, accept_inversions: bool) -> FlowResult<Fol
                 plane::write_fold_marker(&main, &logs.checkout, &marker)?;
             }
         }
-        (applied.claims, applied.claims_per_worktree, applied.plan)
+        (applied.claims, applied.plan)
     } else {
-        (claims.len(), claims_per_worktree, plan)
+        (claims, plan)
     };
-    for (index, count) in &claims_per_worktree {
+    for (index, count) in &claims.per_worktree {
         report.worktrees[*index].claims = *count;
+    }
+    for (index, count) in &claims.superseded_per_worktree {
+        report.worktrees[*index].claims_superseded = *count;
     }
     for (index, count) in &plan.per_worktree {
         report.worktrees[*index].records = *count;
     }
-    report.claims = claims;
+    report.claims = claims.claims.len();
+    report.claims_superseded = claims.superseded;
     report.records = plan.records.len();
     report.crossing = plan.crossing;
     report.repairs_without_referent = plan.repairs_without_referent;
@@ -254,15 +278,13 @@ pub(super) fn append_missing(
     crosses: &HashSet<String>,
     accept_inversions: bool,
 ) -> FlowResult<Applied> {
-    let (claims, claims_per_worktree) = {
+    let claims = {
         let mut store = plane::open_actors(main)?.transaction()?;
-        let held: HashSet<Cid> = store.records()?.into_iter().map(|(cid, _)| cid).collect();
-        let (claims, per_worktree) = plan_claims(&held, stranded);
-        let count = claims.len();
-        for claim in claims {
-            store.append(claim)?;
+        let claims = plan_claims(&store.records()?, stranded);
+        for claim in &claims.claims {
+            store.append(claim.clone())?;
         }
-        (count, per_worktree)
+        claims
     };
     let store = LocalFlowStore::open(main)?;
     let mut transaction = store.transaction()?;
@@ -299,11 +321,7 @@ pub(super) fn append_missing(
     if !plan.records.is_empty() {
         transaction.append_batch(plan.records.iter().map(|(_, r)| r.clone()).collect())?;
     }
-    Ok(Applied {
-        claims,
-        claims_per_worktree,
-        plan,
-    })
+    Ok(Applied { claims, plan })
 }
 
 fn refuse_inversions(count: usize) -> FlowError {
@@ -313,23 +331,45 @@ fn refuse_inversions(count: usize) -> FlowError {
     ))
 }
 
-/// The actor claims of `stranded` that `held` lacks, deduplicated, with each worktree's count.
-fn plan_claims(
-    held: &HashSet<Cid>,
-    stranded: &[Stranded],
-) -> (Vec<ActorRecord>, HashMap<usize, usize>) {
-    let mut seen = held.clone();
-    let mut claims = Vec::new();
-    let mut per_worktree: HashMap<usize, usize> = HashMap::new();
+/// The actor claims of `stranded` to carry against the device's actor log `held`.
+///
+/// The current claim for a session is the last one appended for it, so a fold never appends a
+/// claim for a session the device already holds a claim for: those stranded claims stay in their
+/// worktree, counted as superseded on the device (one the device holds already, by CID, is not
+/// counted). For a session the device holds no claim for, the worktree's claims are carried
+/// whole, in the worktree's order, so a re-claim (A, then B, then A again, whose last claim has
+/// the first one's CID) keeps the worktree's current claim current. Worktrees are taken in fold
+/// order, and a session carried from one is held for the next.
+fn plan_claims(held: &[(Cid, ActorRecord)], stranded: &[Stranded]) -> ClaimPlan {
+    let held_cids: HashSet<Cid> = held.iter().map(|(cid, _)| *cid).collect();
+    let mut claimed: HashSet<&str> = held
+        .iter()
+        .filter_map(|(_, record)| match record {
+            ActorRecord::Claim(claim) => Some(claim.session.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut plan = ClaimPlan::default();
     for logs in stranded {
+        let mut carried = HashSet::new();
         for (cid, record) in &logs.actors {
-            if matches!(record, ActorRecord::Claim(_)) && seen.insert(*cid) {
-                claims.push(record.clone());
-                *per_worktree.entry(logs.report).or_default() += 1;
+            let ActorRecord::Claim(claim) = record else {
+                continue;
+            };
+            if claimed.contains(claim.session.as_str()) {
+                if !held_cids.contains(cid) {
+                    plan.superseded += 1;
+                    *plan.superseded_per_worktree.entry(logs.report).or_default() += 1;
+                }
+                continue;
             }
+            carried.insert(claim.session.as_str());
+            plan.claims.push(record.clone());
+            *plan.per_worktree.entry(logs.report).or_default() += 1;
         }
+        claimed.extend(carried);
     }
-    (claims, per_worktree)
+    plan
 }
 
 /// The flow records of `stranded` that `device` lacks, less the kinds the fold skips. `referents`
@@ -374,28 +414,53 @@ fn plan_records(
     plan
 }
 
-/// Every linked worktree's checkout, from `<main>/.git/worktrees/*/gitdir`, and the entries
-/// whose checkout cannot be found.
-fn linked_checkouts(main: &Path) -> (Vec<PathBuf>, Vec<String>) {
-    let mut checkouts = Vec::new();
-    let mut unregistered = Vec::new();
-    let Ok(entries) = std::fs::read_dir(main.join(".git/worktrees")) else {
-        return (checkouts, unregistered);
+/// The linked worktrees the main checkout's common directory registers.
+#[derive(Debug, Default)]
+struct Listed {
+    checkouts: Vec<PathBuf>,
+    /// Entries whose checkout cannot be found.
+    unregistered: Vec<String>,
+    /// Why the list could not be read (an absent `worktrees` directory is no worktrees).
+    unreadable: Option<String>,
+}
+
+/// Every linked worktree's checkout, from `<main>/.git/worktrees/*/gitdir`. A relative `gitdir`
+/// (Git's `worktree.useRelativePaths`) is read against its administrative directory, never the
+/// process's working directory.
+fn linked_checkouts(main: &Path) -> Listed {
+    let mut listed = Listed::default();
+    let dir = main.join(".git/worktrees");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return listed,
+        Err(error) => {
+            listed.unreadable = Some(format!("{}: {error}", dir.display()));
+            return listed;
+        }
     };
-    let mut entries: Vec<_> = entries.flatten().collect();
+    let mut entries = match entries.collect::<std::io::Result<Vec<_>>>() {
+        Ok(entries) => entries,
+        Err(error) => {
+            listed.unreadable = Some(format!("{}: {error}", dir.display()));
+            return listed;
+        }
+    };
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
         let name = entry.file_name().to_string_lossy().to_string();
-        let checkout = std::fs::read_to_string(entry.path().join("gitdir"))
+        let admin = entry.path();
+        let checkout = std::fs::read_to_string(admin.join("gitdir"))
             .ok()
-            .and_then(|gitdir| Path::new(gitdir.trim()).parent().map(Path::to_path_buf))
-            .filter(|checkout| checkout.is_dir());
+            .map(|gitdir| admin.join(gitdir.trim()))
+            .and_then(|gitdir| gitdir.parent().map(Path::to_path_buf))
+            .filter(|checkout| checkout.is_dir())
+            .and_then(|checkout| checkout.canonicalize().ok());
         match checkout {
-            Some(checkout) => checkouts.push(checkout),
-            None => unregistered.push(name),
+            Some(checkout) => listed.checkouts.push(checkout),
+            None => listed.unregistered.push(name),
         }
     }
-    (checkouts, unregistered)
+    listed
 }
 
 /// The parts of a feedback store `checkout` holds of its own.
@@ -435,9 +500,11 @@ pub(super) fn read_stranded(checkout: &Path) -> Result<Option<Stranded>, String>
         .find_map(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
         .unwrap_or(std::time::UNIX_EPOCH);
     let flows_length = flows.as_ref().map(|(length, _)| *length);
-    let last_cid = flows
-        .as_ref()
-        .and_then(|(_, text)| text.lines().last().and_then(line_cid).map(str::to_string));
+    let last_cid = flows.as_ref().and_then(|(_, text)| {
+        text.lines()
+            .last()
+            .and_then(|line| plane::line_cid(line.as_bytes()))
+    });
     let flows = match flows {
         // Envelopes included: they are counted as crossing, never folded.
         Some((_, text)) => super::ledger_view::decode_for_crossing(&text)
@@ -458,11 +525,6 @@ pub(super) fn read_stranded(checkout: &Path) -> Result<Option<Stranded>, String>
         flows,
         actors,
     }))
-}
-
-/// A log line's leading `cid` field, read without decoding the line.
-fn line_cid(line: &str) -> Option<&str> {
-    line.strip_prefix("{\"cid\":\"")?.split('"').next()
 }
 
 /// The measures pool policy names under `berth.channel.crosses`. A checkout without the policy
@@ -562,7 +624,9 @@ fn inversions(device: &[(Cid, FlowRecord)], folded: &[(Cid, FlowRecord)]) -> usi
         .count()
 }
 
-/// Per project, how many folded gate-cycle rows would be among its newest [`CYCLE_WINDOW`] rows.
+/// Per project, how many folded gate-cycle rows would be among its newest [`CYCLE_WINDOW`] rows
+/// in the device store. Only the rows the cost reader counts are taken: a project-tagged row of
+/// run kind `full-gate` or `pre-push` (`genesis/orchestrator/gate-cost.mjs` `costOf`).
 fn cycle_window(
     device: &[(Cid, FlowRecord)],
     folded: &[(Cid, FlowRecord)],
@@ -575,6 +639,12 @@ fn cycle_window(
     for (is_folded, record) in sequence {
         let slots = slots(record);
         if !slots.iter().any(|slot| slot == CYCLE_MEASURE) {
+            continue;
+        }
+        let kind = slots
+            .iter()
+            .find_map(|slot| slot.strip_prefix("env:run-kind="));
+        if !kind.is_some_and(|kind| CYCLE_RUN_KINDS.contains(&kind)) {
             continue;
         }
         if let Some(project) = slots
@@ -612,9 +682,16 @@ impl FoldReport {
             ));
             if worktree.status == "folds" {
                 out.push_str(&format!(
-                    " ({} records, {} claims)",
+                    " ({} records, {} claims",
                     worktree.records, worktree.claims
                 ));
+                if worktree.claims_superseded > 0 {
+                    out.push_str(&format!(
+                        ", {} claims superseded on the device",
+                        worktree.claims_superseded
+                    ));
+                }
+                out.push(')');
             }
             if !worktree.feedback.is_empty() {
                 out.push_str(&format!(
@@ -630,8 +707,20 @@ impl FoldReport {
                 self.unregistered.join(", ")
             ));
         }
+        if let Some(why) = &self.worktrees_unreadable {
+            out.push_str(&format!(
+                "worktree list unreadable, so no worktree was considered: {why}\n"
+            ));
+        }
         let verb = if self.applied { "folded" } else { "to fold" };
         out.push_str(&format!("actor claims {verb}: {}\n", self.claims));
+        if self.claims_superseded > 0 {
+            out.push_str(&format!(
+                "actor claims not carried: superseded on the device: {} (the device holds a \
+                 claim for their session, and a fold never changes which claim is current)\n",
+                self.claims_superseded
+            ));
+        }
         out.push_str(&format!("flow records {verb}: {}\n", self.records));
         if !self.crossing.is_empty() {
             let kinds: Vec<String> = self
@@ -655,18 +744,17 @@ impl FoldReport {
             "closure-before-correction inversions: {}\n",
             self.inversions
         ));
+        let window = "full-gate and pre-push cycle rows that would enter a project's last-20 \
+                      window in the device store";
         if self.cycle_window.is_empty() {
-            out.push_str("cycle rows that would enter the last-20 window: none\n");
+            out.push_str(&format!("{window}: none\n"));
         } else {
             let projects: Vec<String> = self
                 .cycle_window
                 .iter()
                 .map(|(project, count)| format!("{project} {count}"))
                 .collect();
-            out.push_str(&format!(
-                "cycle rows that would enter the last-20 window: {}\n",
-                projects.join(" · ")
-            ));
+            out.push_str(&format!("{window}: {}\n", projects.join(" · ")));
         }
         out
     }
@@ -715,7 +803,9 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elohim_epr_rea::{AgentRef, FlowEvent, Magnitude, ReaVerb, SidecarFlowStore};
+    use elohim_epr_rea::{
+        ActorStore as _, AgentRef, FlowEvent, Magnitude, ReaVerb, SidecarFlowStore,
+    };
 
     fn event(text: &str) -> FlowRecord {
         FlowRecord::Event(FlowEvent {
@@ -736,10 +826,16 @@ mod tests {
         })
     }
 
-    /// Two folds that read the same stranded logs before either appended (a stale plan each) are
-    /// two calls of the locked step: the second appends nothing.
-    #[test]
-    fn a_second_fold_planned_from_the_same_reading_appends_nothing() {
+    fn claim(claimed: &str, session: &str) -> ActorRecord {
+        ActorRecord::Claim(
+            elohim_epr_rea::ActorClaim::new(claimed, session, "2026-12-19T00:00:00Z", None)
+                .unwrap(),
+        )
+    }
+
+    /// A main checkout and a linked worktree registered in its common directory, as `git
+    /// worktree add` leaves them: (temp dir, canonical main, worktree).
+    fn linked() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let main = dir.path().join("main");
         let private = main.join(".git/worktrees/wt");
@@ -752,20 +848,140 @@ mod tests {
             format!("gitdir: {}\n", private.display()),
         )
         .unwrap();
+        std::fs::write(
+            private.join("gitdir"),
+            format!("{}\n", worktree.join(".git").display()),
+        )
+        .unwrap();
         let main = main.canonicalize().unwrap();
-        // The worktree's own log, as one written before the plane served every checkout.
+        (dir, main, worktree)
+    }
+
+    /// The worktree's own actor log, as one written before the plane served every checkout.
+    fn own_claims(worktree: &Path, claims: &[ActorRecord]) {
+        let mut own = elohim_epr_rea::SidecarActorStore::open(worktree).unwrap();
+        for record in claims {
+            own.append(record.clone()).unwrap();
+        }
+    }
+
+    fn current(main: &Path, session: &str) -> Option<String> {
+        plane::open_actors(main)
+            .unwrap()
+            .current_for(session)
+            .unwrap()
+            .map(|(_, claim)| claim.claimed.0)
+    }
+
+    /// Two folds that read the same stranded logs before either appended (a stale plan each) are
+    /// two calls of the locked step: the second appends nothing, records or claims.
+    #[test]
+    fn a_second_fold_planned_from_the_same_reading_appends_nothing() {
+        let (_dir, main, worktree) = linked();
         let mut own = SidecarFlowStore::open(&worktree).unwrap();
         own.append(event("one")).unwrap();
         own.append(event("two")).unwrap();
+        own_claims(
+            &worktree,
+            &[claim("agent:a@fixture", "s"), claim("agent:b@fixture", "s")],
+        );
         let reading = vec![read_stranded(&worktree).unwrap().unwrap()];
 
         let first = append_missing(&main, &reading, &HashSet::new(), false).unwrap();
         assert_eq!(first.plan.records.len(), 2);
+        assert_eq!(first.claims.claims.len(), 2);
         let log = main.join(plane::FLOWS_REL);
         let length = std::fs::metadata(&log).unwrap().len();
+        let actors = main.join(plane::ACTORS_REL);
+        let actors_length = std::fs::metadata(&actors).unwrap().len();
         let second = append_missing(&main, &reading, &HashSet::new(), false).unwrap();
         assert_eq!(second.plan.records.len(), 0, "planned under the lock");
-        assert_eq!(second.claims, 0);
+        assert_eq!(second.claims.claims.len(), 0, "planned under the lock");
+        assert_eq!(second.claims.superseded, 0, "held by CID, not superseded");
         assert_eq!(std::fs::metadata(&log).unwrap().len(), length);
+        assert_eq!(std::fs::metadata(&actors).unwrap().len(), actors_length);
+        assert_eq!(current(&main, "s").as_deref(), Some("agent:b@fixture"));
+    }
+
+    /// Review 2, finding 3: a session the device holds a claim for keeps its current claim; the
+    /// worktree's claims for it are not carried and are reported as superseded on the device.
+    #[test]
+    fn a_fold_never_changes_the_current_claim_of_a_session_the_device_holds() {
+        let (_dir, main, worktree) = linked();
+        plane::open_actors(&main)
+            .unwrap()
+            .append(claim("agent:device@fixture", "s"))
+            .unwrap();
+        own_claims(
+            &worktree,
+            &[claim("agent:a@fixture", "s"), claim("agent:b@fixture", "s")],
+        );
+        let reading = vec![read_stranded(&worktree).unwrap().unwrap()];
+        let applied = append_missing(&main, &reading, &HashSet::new(), false).unwrap();
+        assert_eq!(applied.claims.claims.len(), 0);
+        assert_eq!(applied.claims.superseded, 2);
+        assert_eq!(current(&main, "s").as_deref(), Some("agent:device@fixture"));
+    }
+
+    /// Review 2, finding 3: a session the device holds no claim for is carried whole, in the
+    /// worktree's order, so a re-claim (A, B, A: the last has the first one's CID) stays current.
+    #[test]
+    fn a_session_new_to_the_device_is_carried_whole_in_the_worktrees_order() {
+        let (_dir, main, worktree) = linked();
+        let a = claim("agent:a@fixture", "s");
+        own_claims(&worktree, &[a.clone(), claim("agent:b@fixture", "s"), a]);
+        let reading = vec![read_stranded(&worktree).unwrap().unwrap()];
+        let applied = append_missing(&main, &reading, &HashSet::new(), false).unwrap();
+        assert_eq!(applied.claims.claims.len(), 3);
+        assert_eq!(applied.claims.superseded, 0);
+        assert_eq!(current(&main, "s").as_deref(), Some("agent:a@fixture"));
+    }
+
+    /// Review 2, finding 4: a relative `gitdir` is read against its administrative directory,
+    /// and a worktree list that cannot be read is an error in the report, never zero worktrees.
+    #[test]
+    fn a_relative_gitdir_resolves_and_an_unreadable_list_is_reported() {
+        let (_dir, main, worktree) = linked();
+        let private = main.join(".git/worktrees/wt");
+        // `worktree.useRelativePaths`: relative to `<main>/.git/worktrees/wt/`.
+        std::fs::write(private.join("gitdir"), "../../../../wt/.git\n").unwrap();
+        let listed = linked_checkouts(&main);
+        assert_eq!(listed.checkouts, vec![worktree.canonicalize().unwrap()]);
+        assert!(listed.unregistered.is_empty());
+        assert_eq!(listed.unreadable, None);
+        // No worktrees directory: no linked worktrees.
+        std::fs::remove_dir_all(main.join(".git/worktrees")).unwrap();
+        let listed = linked_checkouts(&main);
+        assert!(listed.checkouts.is_empty() && listed.unreadable.is_none());
+        // One that cannot be listed.
+        std::fs::write(main.join(".git/worktrees"), "not a directory\n").unwrap();
+        let listed = linked_checkouts(&main);
+        assert!(listed.unreadable.is_some(), "{listed:?}");
+        let report = FoldReport {
+            worktrees_unreadable: listed.unreadable,
+            ..FoldReport::default()
+        };
+        assert!(report.render().contains("worktree list unreadable"));
+    }
+
+    /// Review 2, finding 8: the preview counts only the rows the cost reader takes.
+    #[test]
+    fn the_cycle_window_preview_takes_only_the_readers_run_kinds() {
+        let row = |kind: &str| {
+            let mut record = event(kind);
+            if let FlowRecord::Event(event) = &mut record {
+                event.classified_as = vec![
+                    "run:observation".into(),
+                    ".".into(),
+                    CYCLE_MEASURE.into(),
+                    "env:project=eprfs".into(),
+                    format!("env:run-kind={kind}"),
+                ];
+            }
+            (crate::flow::body_cid(kind), record)
+        };
+        let folded = vec![row("full-gate"), row("pre-push"), row("hook-only")];
+        let window = cycle_window(&[], &folded);
+        assert_eq!(window.get("eprfs"), Some(&2), "{window:?}");
     }
 }
