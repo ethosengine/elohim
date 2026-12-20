@@ -277,7 +277,8 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
   if (Object.keys(env).some(name => name.startsWith('BASH_FUNC_'))) {
     unresolved.add('bootstrap lookup override: exported shell function');
   }
-  if (env.GATE_SOURCE_VIEW && env.GATE_SOURCE_VIEW !== 'off') {
+  // Keep in step with sourceViewMode without importing the execution path into bootstrap.
+  if (((env.GATE_SOURCE_VIEW || '').trim() || 'on') !== 'on') {
     unresolved.add('bootstrap lookup override: GATE_SOURCE_VIEW');
   }
   if (env.GATE_ENRICH_SAMPLE === 'on' && env.GATE_RUN_KIND !== 'carried') {

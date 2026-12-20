@@ -231,6 +231,21 @@ test('F3 finding 4: cargo, rustc and rustup settings in the launch environment w
   assert.ok(unpinned.unresolved.includes('bootstrap declared cargo environment does not pin RUSTUP_TOOLCHAIN'), unpinned.unresolved.join('; '));
 });
 
+test('explicit default source projection retains the bootstrap key', t => {
+  const { root, commit } = fixture(t);
+  const read = env => bootstrapInventoryAt(root, commit, { project: PROJECT, env });
+  const { digest } = read({});
+  assert.ok(digest);
+  for (const mode of ['on', ' on ', ' ']) {
+    assert.equal(read({ GATE_SOURCE_VIEW: mode }).digest, digest);
+  }
+  for (const mode of ['off', 'shadow', 'unknown']) {
+    const result = read({ GATE_SOURCE_VIEW: mode });
+    assert.equal(result.digest, null);
+    assert.deepEqual(result.unresolved, ['bootstrap lookup override: GATE_SOURCE_VIEW']);
+  }
+});
+
 test('EPR_STORE and BIN_STORE, which select the bin store a device-epr read resolves, withhold coverage', t => {
   const { root, commit } = fixture(t);
   assert.ok(bootstrapInventoryAt(root, commit, { project: PROJECT, env: {} }).digest);
