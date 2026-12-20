@@ -552,3 +552,30 @@ Feature: The landing queue — each change is checked once, against the dev it w
       When session "claude-1" on device A pushes that commit to the hand-over branch "a1"
       Then the push succeeds and prints that the commit has no Change-Id, so no miss was posted, naming "git commit --amend" as the cure
       And device B lists no open miss from device A
+
+  Rule: A private peer can settle a disposable landing while the forge is offline
+
+    @wip
+    Scenario: The receiver imports new commits before comparing the advertised base
+      Given the receiver advertises ten private refs at one fresh base
+      And the sender alone holds two competing commits and their merge
+      And the forge is a private mirror taken offline at that base
+      When the sender supplies a signed request with both proposed updates per ref against that base
+      Then at the first base comparison the receiver can already read all three imported commits
+      When the receiver races the two proposals in that one request independently at each ref
+      Then exactly one fast-forward wins each race while the forge is offline
+      And retrying with the old advertised base, proposing a divergent update, or replaying the request cannot move the advanced ref
+      And the reopened receiver retains both competing tips under refs/keep with no abandoned quarantine
+      And the private mirror stays at base until every winning ref advances to the merge
+      When the mirror comes back online after reconciliation
+      Then every mirror ref catches up to that merge
+
+  Rule: A gate selection check needs a signed verdict naming the tested commit
+
+    @wip
+    Scenario: A copied legacy note supplies no signed commit identity
+      Given a verified build note whose signature omits the tested commit ID has been copied to another commit
+      And the writer now signs the tested commit ID in each new verdict
+      When the gate needs a base for comparing changed paths and no bound verdict qualifies
+      Then the gate runs afresh without comparing paths against the note attachment
+      And reading the new signed verdict returns the commit ID tested by that run

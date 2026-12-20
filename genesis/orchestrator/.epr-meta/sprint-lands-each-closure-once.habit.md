@@ -23,6 +23,8 @@ retire-when: >
   dataplane in a collective space (S2), so this repo-local queue adds no information; or it retires
   together with push-delivers-within-budget.
 ---
+DELTA 2026-12-20 (status unchanged) — ThinkPad edf5dbe5302d checked out absent Brit 8cc1150d, Rakia f2c0d3c0 and Sophia 631f7f4b from the main checkout with network calls denied. All 47 prep tests passed. Six private F3 tests passed with Brit 0.4.3, including ten races over newly imported objects and a synthetic inbox. Cross-device settlement still needs the receiver’s signed result.
+
 DELTA 2026-12-20 (status unchanged) — Shem reused Ethosengine’s 1,192 s eprfs green on 12c501bfbedc after advance notice. Blind pickup edeba6cca577 found a lint error. Interrupted intent writes now report uncertainty and a phase-specific inspection command. 196 tests passed, including declared reads and bootstrap.
 
 DELTA 2026-12-20 (status unchanged) — F1 and F3b revalidated with independent approvals bafyreidftyziy and bafyreid57676b. Staged recovery to held bytes and 25/25 enrolled inventories. ThinkPad dc2b31288102 produced both greens itself, leaving F4-ask open.
