@@ -4507,6 +4507,53 @@ Two `epr peer status` readings on Shem during that wait, 66 s apart (04:35:30Z a
 
 The other direction, the same night: Shem's landing of `e30832b09617` waited 246 s in its lane claim on Thinkpad (03:29Z to 03:39Z). The refusal line said it was waiting for Thinkpad to acknowledge Shem's sequence 168316 and, in the same line, `it acknowledges 168316; its head seq 92674 processed 2s ago`. Either the line reports a state newer than the one the refusal was decided on, or the refusal compares something other than what it prints.
 
+## Row 254, delta 4 (2026-12-20) — a cause is found in the verdict order, and HEARD was never a live reading (OPEN; owner: Shem)
+
+A read-only trace of the acknowledgement path (`genesis/local-dev/swarm-1220/row254-trace.md` on
+Shem, untracked) found one cause in code and two structural contributors. Shem's coordinator
+session read the first against the source and confirms it. Which incident had which cause is not
+established.
+
+1. **An override on record outranks an acknowledgement that has arrived.** In
+   `elohim/eprfs/eprfs-peer/src/lease_view.rs`, `own_verdict` returns `Unconfirmed` for a lease that
+   carries `overrode` until `override_at` passes, and it does so before it reads whether the
+   overridden device acknowledges the claim's sequence. `override_at` is the device's `folded_at`
+   plus the lease's TTL, the skew and the fence margin, so every fresh head from a sibling that is
+   in fact alive moves the override further out. That is the refusal line that contradicts itself
+   ("waiting … to acknowledge our seq 168316 (it acknowledges 168316; …)"): the wait is for the
+   override, and the line prints the acknowledgement beside it. A fresh sighting also makes berth
+   withdraw the override and release, which is the lost landing attempt of delta 3.
+   Proposed change: when the overridden device acknowledges the needed sequence, fall through to
+   the ordinary confirmation and do not return `Unconfirmed`. It is a change to a lease judge, so
+   it needs its tests and a run on a second device before it is called met.
+2. **The acknowledgement rides the sibling's next signed head and is seen only after the claimant
+   folds it.** Folds run one at a time per device under a 30 s deadline, each batch takes
+   `feedback.lock`, re-reads the ledger and syncs, and when the root did not move the
+   acknowledgement waits for the 30 s periodic head. The confirm window is 10 s. Sizes under load
+   are inferred, not measured.
+3. **One select loop.** The daemon's tick runs the reprojection, the save and the awaited probes
+   inline, so a slow tick delays receipt, announce and acknowledgement. The raised priority (nice
+   −10) covers CPU only, which fits delta 2's finding that the late acknowledgement came anyway.
+
+Correction to deltas 2 and 3: the HEARD column is not a live reading. `epr peer status` reads it
+from `recovery.json`, which the daemon flushes at most every ten minutes, while FOLDED comes from
+`heads.json`, rewritten on every head. The 145 s and 210 s readings of HEARD on 2026-12-20 match a
+flush at about 04:33Z and say nothing about a stalled exchange.
+
+Nothing on the acknowledging side calls git or cargo. Its outside blockers are the main checkout's
+`feedback.lock`, the ledger lock and the disk it shares with every `epr flow` writer.
+
+Outcome of change 1 (2026-12-20): it is built in the commit this delta lands with (`fix(eprfs-peer):
+an acknowledged claim is not held back by an override on record`), with three tests: an overridden
+device that acknowledges, one that does not, and one whose acknowledgement is refused. Shem's run
+and a hand run on Ethosengine at that commit each passed 40 integration and 36 library tests of
+`eprfs-peer`. A carried verdict was not used for it: a sibling's watcher declined the hand-over
+because the change is to a lease judge, which is a gate-governance path. The review's reading is
+that the dev lane's own policy refuses a lease that carries an override before this judge runs, so
+whether the change removes the dev-lane refusals of deltas 1 to 3 is not established; the next
+contested landing will show it. Contributors 2 and 3 are not measured and nothing is proposed for
+them yet.
+
 ## Row 255 — a gate with declared inputs and no build step records no verdict, so a device that cannot run it cannot land (OPEN; owner: unassigned, gate evidence; 2026-12-12)
 
 `agentic-shift` cannot run on the Thinkpad: Ubuntu 26.04 sets `kernel.apparmor_restrict_unprivileged_userns=1` and every shift test dies at `unshare`. shem ran it for the Thinkpad's branch at eb3505b3b4 (exit 0; 20 node tests, 170, 405 and 62 python tests) and the gate printed `evidence: unavailable (gate-only inputs, no step fingerprint); not recorded`, so there was no attestation for the Thinkpad to reuse; shem carries the landing of that branch instead, in the push that adds this row. Cure in progress: the CD-no-fingerprint shadow (`genesis/orchestrator/gate-input-fingerprint.mjs`, shadow only, decides nothing) keys such a gate over its declared inputs; when it is ruled on, a green from a device that can run the gate can stand in on one that cannot. The userns limit itself is an envelope fact of the Thinkpad (row 253).
