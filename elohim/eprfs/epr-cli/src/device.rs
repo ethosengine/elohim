@@ -80,8 +80,12 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 /// the words; the words are for the person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NodeRefusal {
-    /// Nothing was named, and no node answers on any of these ports.
-    NoneAnswer { ports: Vec<u16> },
+    /// Nothing was named, and no node answers on any of these ports. `recorded_in` is the
+    /// launcher's ports file when the one port asked was the storage port it records.
+    NoneAnswer {
+        ports: Vec<u16>,
+        recorded_in: Option<PathBuf>,
+    },
     /// Nothing was named, and a node answers on each of these ports.
     ManyAnswer { ports: Vec<u16> },
 }
@@ -89,7 +93,10 @@ pub(crate) enum NodeRefusal {
 impl std::fmt::Display for NodeRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NoneAnswer { ports } => write!(
+            Self::NoneAnswer {
+                ports,
+                recorded_in: None,
+            } => write!(
                 f,
                 "no node of this machine answers on {}; start one (`just dev start`) or name it \
                  with --node",
@@ -98,6 +105,20 @@ impl std::fmt::Display for NodeRefusal {
                     .map(u16::to_string)
                     .collect::<Vec<_>>()
                     .join("/")
+            ),
+            Self::NoneAnswer {
+                ports,
+                recorded_in: Some(file),
+            } => write!(
+                f,
+                "no node of this machine answers on {}, the storage port {} records; start one \
+                 (`just dev start`) or name it with --node",
+                ports
+                    .iter()
+                    .map(u16::to_string)
+                    .collect::<Vec<_>>()
+                    .join("/"),
+                file.display()
             ),
             Self::ManyAnswer { ports } => write!(
                 f,
@@ -319,9 +340,10 @@ pub(crate) fn kept_asks() -> Vec<String> {
 }
 
 /// This machine's node: `--node`; else `ELOHIM_NODE_URL`; else the storage
-/// port the launcher recorded in `.hc_ports`, when it records one; else the
-/// one node that answers on this machine's usual ports. None, or more than
-/// one, is refused: a terminal that guessed would ask on the wrong node's
+/// port the launcher recorded in `.hc_ports`, when it records one and a node
+/// answers there (one that does not is no node, and no other port is asked);
+/// else the one node that answers on this machine's usual ports. None, or more
+/// than one, is refused: a terminal that guessed would ask on the wrong node's
 /// behalf.
 pub(crate) fn this_node(flag: Option<&str>) -> Result<String, NodeRefusal> {
     let env = std::env::var("ELOHIM_NODE_URL").ok();
@@ -337,7 +359,7 @@ pub(crate) fn this_node(flag: Option<&str>) -> Result<String, NodeRefusal> {
 fn find_node(
     flag: Option<&str>,
     env: Option<&str>,
-    recorded: Option<u16>,
+    recorded: Option<(u16, PathBuf)>,
     ports: &[u16],
     timeout: Duration,
 ) -> Result<String, NodeRefusal> {
@@ -349,8 +371,18 @@ fn find_node(
     if let Some(node) = named(flag).or_else(|| named(env)) {
         return Ok(node);
     }
-    if let Some(port) = recorded {
-        return Ok(format!("http://127.0.0.1:{port}"));
+    if let Some((port, file)) = recorded {
+        // The launcher's record is asked alone. One that does not answer is no node, named by
+        // the file that records it, and never a reason to sweep the other ports.
+        let origin = format!("http://127.0.0.1:{port}");
+        return if is_a_node(&origin, timeout) {
+            Ok(origin)
+        } else {
+            Err(NodeRefusal::NoneAnswer {
+                ports: vec![port],
+                recorded_in: Some(file),
+            })
+        };
     }
     // Every port at once, so looking costs one timeout, not five.
     let answering: Vec<u16> = std::thread::scope(|s| {
@@ -373,6 +405,7 @@ fn find_node(
         }
         [] => Err(NodeRefusal::NoneAnswer {
             ports: ports.to_vec(),
+            recorded_in: None,
         }),
         many => Err(NodeRefusal::ManyAnswer {
             ports: many.to_vec(),
@@ -395,11 +428,12 @@ fn is_a_node(origin: &str, timeout: Duration) -> bool {
 /// The storage port the launcher recorded beside its conductor ports, when
 /// it records one (`storage_port=` in `elohim/holochain/local-dev/.hc_ports`,
 /// found from the working directory up).
-fn recorded_storage_port() -> Option<u16> {
+fn recorded_storage_port() -> Option<(u16, PathBuf)> {
     let here = std::env::current_dir().ok()?;
     here.ancestors().find_map(|dir| {
         let file = dir.join("elohim/holochain/local-dev/.hc_ports");
-        storage_port_in(&fs::read_to_string(file).ok()?)
+        let port = storage_port_in(&fs::read_to_string(&file).ok()?)?;
+        Some((port, file))
     })
 }
 
@@ -2157,7 +2191,10 @@ mod tests {
         // `epr identity standing` reads the roster on exactly this variant, so it is typed.
         assert_eq!(
             find_node(None, None, None, &[], QUICK),
-            Err(NodeRefusal::NoneAnswer { ports: Vec::new() })
+            Err(NodeRefusal::NoneAnswer {
+                ports: Vec::new(),
+                recorded_in: None
+            })
         );
     }
 
@@ -2229,13 +2266,13 @@ mod tests {
             "{}",
             saw("find_node([none, other])", took)
         );
-        // Named comes before found: the flag, then the environment, then the
-        // launcher's record, and nothing is probed.
+        // Named comes before found: the flag, then the environment, and neither is probed.
+        let record = || Some((3, PathBuf::from(".hc_ports")));
         assert_eq!(
             find_node(
                 Some("http://a:1/"),
                 Some("http://b:2"),
-                Some(3),
+                record(),
                 &[one],
                 QUICK
             )
@@ -2243,13 +2280,59 @@ mod tests {
             "http://a:1"
         );
         assert_eq!(
-            find_node(None, Some("http://b:2"), Some(3), &[one], QUICK).unwrap(),
+            find_node(None, Some("http://b:2"), record(), &[one], QUICK).unwrap(),
             "http://b:2"
         );
+    }
+
+    #[test]
+    fn a_recorded_storage_port_is_asked_alone_and_a_silent_one_is_no_node() {
+        let file = PathBuf::from("/repo/elohim/holochain/local-dev/.hc_ports");
+        let (one, served_one) = stub(a_node);
+        let (two, served_two) = stub(a_node);
+        // The launcher's record that answers is used, and no other port is asked: with two
+        // nodes answering, a sweep would have refused.
         assert_eq!(
-            find_node(None, Some(" "), Some(8095), &[one, two], QUICK).unwrap(),
-            "http://127.0.0.1:8095"
+            find_node(
+                None,
+                Some(" "),
+                Some((one, file.clone())),
+                &[one, two],
+                QUICK
+            ),
+            Ok(format!("http://127.0.0.1:{one}"))
         );
+        assert!(
+            served_two.lock().unwrap().is_empty(),
+            "the sweep ran: {:?}",
+            served_two.lock().unwrap()
+        );
+        served_one.lock().unwrap().clear();
+        // A record nothing answers on is no node, named by its file, and still no sweep.
+        let dead = closed_port();
+        let found = find_node(None, None, Some((dead, file.clone())), &[one, two], QUICK);
+        assert_eq!(
+            found,
+            Err(NodeRefusal::NoneAnswer {
+                ports: vec![dead],
+                recorded_in: Some(file),
+            })
+        );
+        assert_eq!(
+            found.unwrap_err().to_string(),
+            format!(
+                "no node of this machine answers on {dead}, the storage port \
+                 /repo/elohim/holochain/local-dev/.hc_ports records; start one \
+                 (`just dev start`) or name it with --node"
+            )
+        );
+        for (port, served) in [(one, &served_one), (two, &served_two)] {
+            assert!(
+                served.lock().unwrap().is_empty(),
+                "127.0.0.1:{port} was asked: {:?}",
+                served.lock().unwrap()
+            );
+        }
     }
 
     #[test]
