@@ -8,9 +8,11 @@
 //! its signature is transcript v1 under [`DERIVATION_DOMAIN`] over `body` as stored, never
 //! re-encoded. [`judge`] verifies everything the record can prove by itself:
 //!
-//! - the note's bytes hash to `env:derivationNote`, and the note decodes with nothing unknown;
-//! - epoch [`DERIVATION_EPOCH`] and a known scheme, else the note is held (neither forged nor
-//!   authentic here);
+//! - the note's bytes hash to `env:derivationNote`;
+//! - its epoch, read first, is [`DERIVATION_EPOCH`], else the note is held whatever its frame
+//!   carries (neither forged nor authentic here);
+//! - at that epoch the note decodes with nothing unknown (the frame is outside the signature, so a
+//!   frame-level `ext` is refused), and its scheme is known, else it is held;
 //! - the record's only `env:agentId` names the note's signer (the brit signer is a credential of
 //!   its own, so the channel-authenticated record is what claims it for the device), and the
 //!   signature holds under that key;
@@ -118,8 +120,16 @@ impl<'de> Deserialize<'de> for NoteBytes {
     }
 }
 
-/// The stored derivation note. Unknown fields are refused: a field this reader cannot see may
-/// narrow what the note means.
+/// A note frame read for its epoch alone, whatever else it carries: a newer writer's frame may
+/// carry fields this reader does not know, and is held for that epoch, never refused as invalid.
+#[derive(Deserialize)]
+struct FrameEpoch {
+    epoch: u64,
+}
+
+/// The stored derivation note at the current epoch. Unknown fields are refused: a field this
+/// reader cannot see may narrow what the note means, and the frame is outside the signature, so it
+/// has no `ext` namespace (a frame-level `ext` is refused too).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SignedNote {
@@ -267,16 +277,22 @@ fn verify(event: &FlowEvent, via: &str) -> Result<VerifiedDerivation, String> {
             "note-cid-mismatch: the note bytes hash to {computed}, the record names {note_cid}"
         ));
     }
+    // The epoch first: any other epoch is held whatever keys its frame carries. Only the current
+    // epoch is then decoded strictly.
+    let epoch = elohim_epr::cbor::decode(&note_bytes)
+        .map_err(|error| error.to_string())
+        .and_then(|ipld| FrameEpoch::deserialize(ipld).map_err(|error| error.to_string()))
+        .map_err(|error| format!("note-undecodable: {error}"))?
+        .epoch;
+    if epoch != u64::from(DERIVATION_EPOCH) {
+        return Err(format!(
+            "held: note epoch {epoch} (this reader knows {DERIVATION_EPOCH})"
+        ));
+    }
     let note = elohim_epr::cbor::decode_strict(&note_bytes)
         .map_err(|error| error.to_string())
         .and_then(|ipld| SignedNote::deserialize(ipld).map_err(|error| error.to_string()))
         .map_err(|error| format!("note-undecodable: {error}"))?;
-    if note.epoch != DERIVATION_EPOCH {
-        return Err(format!(
-            "held: note epoch {} (this reader knows {DERIVATION_EPOCH})",
-            note.epoch
-        ));
-    }
     if SignatureScheme::from_code(note.scheme).is_none() {
         return Err(format!("held: signature scheme {}", note.scheme));
     }

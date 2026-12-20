@@ -273,13 +273,15 @@ mod tests {
         assert!(a.bytes().all(|b| b.is_ascii_alphanumeric()));
     }
 
-    /// End to end against a brit-build-ref with `derivation`; set `BRIT_BUILD_REF_DERIVATION_BIN`.
+    /// End to end against a brit-build-ref with `derivation`. It needs that binary, so it is
+    /// ignored by default and says so in every test summary, never passing without running: run it
+    /// with `BRIT_BUILD_REF_DERIVATION_BIN=<brit-build-ref> cargo test -p elohim-ark -- --ignored
+    /// a_note_put_by_brit_reads_back_through_brit`.
     #[test]
+    #[ignore = "needs BRIT_BUILD_REF_DERIVATION_BIN (a brit-build-ref with `derivation`)"]
     fn a_note_put_by_brit_reads_back_through_brit() {
-        let Some(bin) = std::env::var_os("BRIT_BUILD_REF_DERIVATION_BIN") else {
-            eprintln!("skipped: BRIT_BUILD_REF_DERIVATION_BIN unset");
-            return;
-        };
+        let bin = std::env::var_os("BRIT_BUILD_REF_DERIVATION_BIN")
+            .expect("BRIT_BUILD_REF_DERIVATION_BIN names a brit-build-ref with `derivation`");
         let bin = std::path::PathBuf::from(bin);
         let repo = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {

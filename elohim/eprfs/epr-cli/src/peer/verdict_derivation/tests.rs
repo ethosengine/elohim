@@ -74,8 +74,8 @@ fn header(major: u8, len: usize, out: &mut Vec<u8>) {
     }
 }
 
-/// The note in canonical DAG-CBOR (keys ordered by length, then bytes), with `extra` appended
-/// as one more `name: 1` entry when given.
+/// The note in canonical DAG-CBOR (keys ordered by length, then bytes), with `extra` as one more
+/// `name: 1` entry when given.
 fn encode_note(
     epoch: u16,
     scheme: u16,
@@ -84,23 +84,48 @@ fn encode_note(
     body: &[u8],
     extra: Option<&str>,
 ) -> Vec<u8> {
-    let mut out = Vec::new();
-    header(5, 5 + usize::from(extra.is_some()), &mut out);
+    encode_note_with(
+        epoch,
+        scheme,
+        key,
+        sig,
+        body,
+        extra.map(|name| (name, &[0x01][..])),
+    )
+}
+
+/// The note in canonical DAG-CBOR, with `extra` as one more entry whose value is the given CBOR
+/// bytes, placed where canonical key order puts it (so a refusal is never for the order alone).
+fn encode_note_with(
+    epoch: u16,
+    scheme: u16,
+    key: &[u8],
+    sig: &[u8],
+    body: &[u8],
+    extra: Option<(&str, &[u8])>,
+) -> Vec<u8> {
+    let mut entries: Vec<(&str, Vec<u8>)> = Vec::new();
     for (name, bytes) in [("key", key), ("sig", sig), ("body", body)] {
-        header(3, name.len(), &mut out);
-        out.extend(name.as_bytes());
-        header(2, bytes.len(), &mut out);
-        out.extend(bytes);
+        let mut value = Vec::new();
+        header(2, bytes.len(), &mut value);
+        value.extend(bytes);
+        entries.push((name, value));
     }
-    for (name, value) in [("epoch", epoch), ("scheme", scheme)] {
-        header(3, name.len(), &mut out);
-        out.extend(name.as_bytes());
-        header(0, usize::from(value), &mut out);
+    for (name, number) in [("epoch", epoch), ("scheme", scheme)] {
+        let mut value = Vec::new();
+        header(0, usize::from(number), &mut value);
+        entries.push((name, value));
     }
-    if let Some(name) = extra {
+    if let Some((name, value)) = extra {
+        entries.push((name, value.to_vec()));
+    }
+    entries.sort_by(|(a, _), (b, _)| a.len().cmp(&b.len()).then(a.cmp(b)));
+    let mut out = Vec::new();
+    header(5, entries.len(), &mut out);
+    for (name, value) in entries {
         header(3, name.len(), &mut out);
         out.extend(name.as_bytes());
-        out.push(0x01);
+        out.extend(value);
     }
     out
 }
@@ -417,6 +442,74 @@ fn an_unknown_epoch_or_scheme_is_held() {
         &encode_note(2, 1, &note.key.0, &note.sig.0, &note.body.0, None),
     );
     assert_cause(&scheme, VIA, "held: signature scheme 1");
+}
+
+/// The epoch is read before anything else: a frame of any other epoch is held whatever keys it
+/// carries, since a newer writer's frame may legitimately carry fields this reader does not know.
+#[test]
+fn a_frame_of_another_epoch_is_held_whatever_keys_it_carries() {
+    let event = fixture(TYPED);
+    let note = note_of(&event);
+    let mut newer = event;
+    with_note(
+        &mut newer,
+        &encode_note(9, 0, &note.key.0, &note.sig.0, &note.body.0, Some("extra")),
+    );
+    assert_cause(&newer, VIA, "held: note epoch 9");
+}
+
+/// The frame sits outside the signature, so at the current epoch it has no `ext` namespace: a
+/// frame-level `ext` is refused, never carried.
+#[test]
+fn a_frame_level_ext_at_the_current_epoch_is_refused() {
+    let event = fixture(TYPED);
+    let note = note_of(&event);
+    let mut ext = event;
+    with_note(
+        &mut ext,
+        &encode_note_with(
+            DERIVATION_EPOCH,
+            0,
+            &note.key.0,
+            &note.sig.0,
+            &note.body.0,
+            Some(("ext", &[0xa0])),
+        ),
+    );
+    assert_cause(&ext, VIA, "note-undecodable");
+}
+
+/// A signed body that repeats a field is refused, even with a valid signature over it.
+#[test]
+fn a_signed_body_with_a_duplicated_field_is_refused() {
+    let kp = keypair(7);
+    let event = resigned_with(&kp, VIA, |body, _| {
+        let name = b"computedBy";
+        let at = body
+            .windows(name.len())
+            .position(|window| window == name)
+            .expect("computedBy key")
+            - 1;
+        // The entry is the key's text header and bytes, then its text value.
+        let value_at = at + 1 + name.len();
+        let (value_len, value_header) = match body[value_at] {
+            byte @ 0x60..=0x77 => (usize::from(byte - 0x60), 1),
+            0x78 => (usize::from(body[value_at + 1]), 2),
+            0x79 => (
+                usize::from(u16::from_be_bytes([body[value_at + 1], body[value_at + 2]])),
+                3,
+            ),
+            other => panic!("computedBy is not text: {other:#x}"),
+        };
+        let entry = body[at..value_at + value_header + value_len].to_vec();
+        let end = value_at + value_header + value_len;
+        body.splice(end..end, entry);
+        match body[0] {
+            byte @ 0xa0..=0xb6 => body[0] = byte + 1,
+            other => panic!("body map header {other:#x} needs a wider count"),
+        }
+    });
+    assert_cause(&event, VIA, "body-undecodable");
 }
 
 #[test]
