@@ -102,7 +102,13 @@ export function jenkinsReading({ root, project, commit, evidence, spawn, verifyE
   // artifact build. Neither establishes gate method, grant or gate-only mode.
   if (hardware.inputsHashKind === 'tree') {
     const gate = hardware.gateExecution;
-    if (gate) return signedReading({ root, project, commit, evidence, spawn, env }, node, gate);
+    const readings = [];
+    if (gate) readings.push(signedReading({ root, project, commit, evidence, spawn, env }, node, gate));
+    if (hardware.sponsoredGate && step === 'ci:elohim-edge') {
+      readings.push(sponsoredReading({ project: project.name, commit, key: evidence.key,
+        method: jenkinsMethod(evidence.material) }, hardware.sponsoredGate));
+    }
+    if (readings.length) return readings.join(' | ');
     const result = node.success === true ? 'passed' : node.success === false ? 'failed' : 'unknown';
     return `pipeline ${result} (tree only), no gate closure`;
   }
@@ -157,4 +163,33 @@ export function auditJenkins({ root, spawn, env, project, branch }) {
       || !Array.isArray(bound.refs) || !bound.refs.includes(branch)
       || !(Date.parse(bound.validFrom) <= Date.now() && Date.now() < Date.parse(bound.validUntil))) return null;
   return bound;
+}
+
+// A device signature on a harvest note does not authenticate its runner.
+export function sponsoredReceipt({ project, commit, evidence, status, env }) {
+  const branch = env.BRANCH_NAME;
+  const build = Number(env.BUILD_NUMBER);
+  if (project !== 'doorway' || env.JENKINS_GATE_OBSERVATION !== project ||
+      !Number.isSafeInteger(build) || build < 1 || ![0, 1].includes(status) ||
+      !/^[a-zA-Z0-9_./-]{1,200}$/.test(branch || '') || ['dev', 'main'].includes(branch) ||
+      !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(commit) || evidence.dirty !== false) return null;
+  const method = jenkinsMethod(evidence.material);
+  const key = createHash('sha256').update(evidence.material).digest('hex');
+  if (!method || JSON.parse(evidence.material).project !== project || key !== evidence.key) return null;
+  return { type: 'jenkins-sponsored-gate@1', pipeline: 'elohim-edge', project, branch, build,
+    commit, key, method, gateOnly: true, result: status ? 'FAILURE' : 'SUCCESS' };
+}
+
+export function sponsoredReading(expected, gate) {
+  const row = gate?.row;
+  const prefix = 'unsigned sponsored runner (counted zero): ';
+  if (row?.type !== 'jenkins-sponsored-gate@1' || row.pipeline !== 'elohim-edge' ||
+      !Number.isSafeInteger(row.build) || row.build <= 0 || row.build !== gate.build ||
+      !row.branch || row.branch !== gate.branch || ['dev', 'main'].includes(row.branch) ||
+      row.project !== 'doorway' || !['SUCCESS', 'FAILURE'].includes(row.result)) {
+    return prefix + 'invalid build binding';
+  }
+  const why = compareJenkins(expected, { ...row, grantVerified: false });
+  return prefix + '#' + row.build + ' ' + (why === 'service grant unverified'
+    ? 'exact closure ' + (row.result === 'SUCCESS' ? 'green' : 'red') : why);
 }

@@ -3415,7 +3415,7 @@ test('fence-scope shadow and off preserve runProject exit, reuse and recorded se
   assert.equal(shadow.reused, false, 'the governance change makes the candidate run, not reuse');
   assert.equal(shadow.gateRuns, 1);
   assert.deepEqual(shadow.fenceRows.map(row => [row.outcome, row.status]), [['ran', 'green']]);
-  assert.match(shadow.fenceLines[0], /would refuse: J path genesis\/orchestrator\/gate-future-reader\.mjs/);
+  assert.match(shadow.fenceLines[0], /would refuse: .*destination unavailable/);
   assert.deepEqual(off.fenceRows, []);
   assert.deepEqual(off.fenceLines, []);
 });

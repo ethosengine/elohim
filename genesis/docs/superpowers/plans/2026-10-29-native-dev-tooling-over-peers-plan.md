@@ -423,10 +423,14 @@ landing 39). F2's fetch between the two devices is its K6, K7 and K12.
 State: `walk_spine`, `project_view` and `derive_or_reuse` exist in eprfs-core (`walk.rs`,
 `derive.rs`). ark's `material.rs` still builds its view from the closure's field names over one
 metadata node. Since `c71f584f8` (2026-11-22) `ark task source-root` projects a listed set of real source
-files, and `GATE_SOURCE_VIEW=shadow` (default off) prints that candidate beside the present key
+files, and `GATE_SOURCE_VIEW=shadow` (then opt-in, with projection off by default) printed that candidate beside the present key
 for the orchestrator gate. First two-device reading at that commit: the candidate root was equal
-on shem and ethosengine (812 files) and the present key was not. The gate still keys on closure
-metadata; the shadow decides nothing.
+on shem and ethosengine (812 files) and the present key was not. That gate keyed on closure
+metadata. The shadow decided nothing.
+
+Current at 6ebc832cf (20 December 2026)
+
+- `GATE_SOURCE_VIEW=on|shadow|off` defaults to `on` for the orchestrator Task. It runs the projected source and package view. `shadow` measures the candidate before the Task and `off` skips projection. The execution-root bootstrap inventory covers only the default mode. Neither the projection nor the Task applies to eprfs.
 
 - [x] **B — gate selection resolves through `brit build affected`, with no `rakia` name left on the reuse path** (serves push-gate-pays-once)
 

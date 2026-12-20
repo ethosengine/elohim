@@ -29,14 +29,14 @@ import {
   UNREADABLE, carryAdmitMode, enforcesOwn, enforcesSibling, grantAdmission, refusalReason, shadowAdmission,
   shadowsOwn, shadowsSibling,
 } from './gate-grant.mjs';
-import { deviceEpr } from './device-epr.mjs';
-import { recipeKeyShadow } from './gate-recipe-key.mjs';
+import { deviceEpr, deviceHead } from './device-epr.mjs';
+import { recipeKeyShadow, gateMachineryInventoryAt } from './gate-recipe-key.mjs';
 import { recipeSelectMode, recipeSelectProjects } from './gate-recipe-select.mjs';
 import { enrichmentsIn, gradeLine, gradeMode, gradeOf, gradeStep, rawModes } from './gate-grade.mjs';
 import {
-  fenceScopeLine, fenceScopeMode, fenceScopeShadow, fenceScopeStep,
+  fenceScopeLine, fenceScopeMode, pushFenceReading, fenceScopeStep,
 } from './gate-fence-scope.mjs';
-import { jenkinsLine, jenkinsShadowMode } from './gate-jenkins-shadow.mjs';
+import { sponsoredReceipt, jenkinsLine, jenkinsShadowMode } from './gate-jenkins-shadow.mjs';
 import { readBuildNote } from './scripts/brit-attest.mjs';
 import { CLAIMED_EXIT_CODE, runAttested } from './gate-attest.mjs';
 import { affectedPackages, loadMetadata, metadataToolchain } from './cargo-affected.mjs';
@@ -48,7 +48,7 @@ import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from
 import { prepareTask, readTaskStatus, sourceViewMode, taskAnswer, taskEnabled } from './gate-task.mjs';
 import { SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
 import { ENVELOPE_LISTS, ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, TREE_ENV_MARKER, gateEnvelope } from './suite-env.mjs';
-import { STYLE_ONCE_ENV, checkerDigest, readStyleResult, styleComparisonKey, writeStyleResult } from './gate-rust-style-once.mjs';
+import { STYLE_ONCE_ENV, checkerDigest, preparedBatch, sealPreparation, intactPreparation, readStyleResult, styleComparisonKey, writeStyleResult } from './gate-rust-style-once.mjs';
 
 // GATE_ROOT lets a fixture repository drive the CLI (the a2o pin-attestation story).
 const ROOT = process.env.GATE_ROOT
@@ -2418,8 +2418,13 @@ export function runProject(project, printOnly, namesOnly, {
     }
     return expectedDerivation;
   };
+  let peerReader;
+  const observeReader = (command, args, options) => {
+    if (args[0] === 'peer' && args[1] === 'verdicts') peerReader = command;
+    return spawn(command, args, options);
+  };
   const decision = decideReuse(project, evidence, reuseContext, {
-    root, env, spawn, carryAdmit, admitSibling, admitOwn, expectDerivation, ...((gradeOn || fenceScopeOn)
+    root, env, spawn: fenceScopeOn ? observeReader : spawn, carryAdmit, admitSibling, admitOwn, expectDerivation, ...((gradeOn || fenceScopeOn)
       ? { observe: read => { observedSiblings = read; } } : {}),
   });
   // The reason a reuse was declined, said the moment it is decided and under the evidence line's
@@ -2440,7 +2445,7 @@ export function runProject(project, printOnly, namesOnly, {
   // what it would have done. It receives only the observer copy decideReuse already exposes. The
   // paid verdict is added to its child gate-reading row only after this gate finishes.
   let fenceScopeReading = null;
-  // The two readings share this raw diff and their existing push budget.
+  // Grade retains its integration-base diff and budget.
   let modes;
   const withModes = (range, bounded) => {
     if (!range?.base || !range.files.length) return range;
@@ -2455,26 +2460,49 @@ export function runProject(project, printOnly, namesOnly, {
     const state = { dropped: false };
     let began = false;
     let spentBefore = 0;
+    let fenceBudget;
     try {
-      sharedReadShadowBudget ||= readShadowPushBudget(env, clock);
-      sharedReadShadowBudget.check('fence-scope');
-      spentBefore = sharedReadShadowBudget.spentMs();
-      sharedReadShadowBudget.begin();
+      const settings = { ...env, GATE_READ_SHADOW_BUDGET_MS: env.GATE_FENCE_SCOPE_BUDGET_MS };
+      delete settings.GATE_READ_SHADOW_LEDGER;
+      if (env.GATE_FENCE_SCOPE_LEDGER) settings.GATE_READ_SHADOW_LEDGER = env.GATE_FENCE_SCOPE_LEDGER;
+      fenceBudget = readShadowPushBudget(settings, clock);
+      fenceBudget.check('fence-scope');
+      spentBefore = fenceBudget.spentMs();
+      fenceBudget.begin();
       began = true;
       const bounded = (command, args, options) =>
-        sharedReadShadowBudget.spawn(spawn, 'fence-scope', command, args, options);
-      const range = pushRange({ root, gateCommit, spawn: bounded });
-      sharedReadShadowBudget.check('fence-scope');
-      const result = fenceScopeShadow({
-        project: project.name, key: evidence.key, inputs: evidence.fenceInputs,
-        range: evidence.fenceInputs?.reads?.scope === 'paths' ? withModes(range, bounded) : range,
-        candidates: observedSiblings.candidates, root, env, spawn: bounded,
+        fenceBudget.spawn(spawn, 'fence-scope', command, args, options);
+      let reader = null;
+      try {
+        const installed = deviceHead({ env });
+        if (installed.path === peerReader) {
+          const release = JSON.parse(readFileSync(join(dirname(peerReader), 'record.json'), 'utf8'));
+          if (release.cid === installed.cid && release.treeClean === true && release.tool === 'epr') {
+            reader = { cid: installed.cid, commit: release.sourceCommit };
+          }
+        }
+      } catch { /* missing release evidence refuses the shadow */ }
+      const bind = row => computedBinding(row, expectDerivation());
+      const result = pushFenceReading({
+        project: project.name, key: evidence.key, inputs: evidence.fenceInputs, reader,
+        head: gateCommit, candidates: observedSiblings.candidates, root, env, spawn: bounded,
+        inventory: (id, run) => gateMachineryInventoryAt(root, id, project.run.recipe, {
+          file: project.run.kind === 'just' ? join(project.dir, 'justfile') : 'justfile',
+          project, env: childEnv, spawn: run, fresh: true,
+        }),
+        binding: row => bind(row).ok,
+        eligible: (row, run) => reusableHit(evidence, {
+          ...reuseContext, candidates: [row], admitCandidate: () => true, bindDerivation: bind,
+          selectorCheck: reuseSelector(project, gateCommit, { root, env: childEnv, spawn: run, inputs: inputsClass }),
+        }).row === row,
+        admit: (row, run) => grantAdmission({ root, project: project.name, closure: evidence.key,
+          commit: row.commit, device: row.device, env, spawn: run, epr: peerReader }),
       });
-      sharedReadShadowBudget.check('fence-scope');
+      fenceBudget.check('fence-scope');
       if (result) {
         write(`${fenceScopeLine(project.name, result)}\n`);
         const endedAt = wallClock();
-        const seconds = Math.max(0, (sharedReadShadowBudget.spentMs() - spentBefore) / 1000);
+        const seconds = Math.max(0, (fenceBudget.spentMs() - spentBefore) / 1000);
         fenceScopeReading = { result, endedAt, seconds };
       }
     } catch (error) {
@@ -2482,8 +2510,8 @@ export function runProject(project, printOnly, namesOnly, {
     } finally {
       if (began) {
         try {
-          sharedReadShadowBudget.end();
-          sharedReadShadowBudget.recordSpent(sharedReadShadowBudget.spentMs() - spentBefore);
+          fenceBudget.end();
+          fenceBudget.recordSpent(fenceBudget.spentMs() - spentBefore);
         } catch { /* a shadow is never a red */ }
       }
     }
@@ -2493,6 +2521,10 @@ export function runProject(project, printOnly, namesOnly, {
   const recordFenceScope = (outcome, status) => {
     if (!fenceScopeReading) return;
     const { result, endedAt, seconds } = fenceScopeReading;
+    if (result.answer === 'would-admit') {
+      const comparison = outcome !== 'ran' ? 'unpaid' : status === 'green' ? 'match' : 'different';
+      write(`[gate] ${project.name} fence comparison: ${comparison} candidate=${gateCommit} mint=${result.mint} key=${evidence.key}\n`);
+    }
     try {
       emitGateReading({
         ...reading, step: fenceScopeStep(project.name, result), parent: project.name,
@@ -2880,6 +2912,13 @@ export function runProject(project, printOnly, namesOnly, {
     - finiteSeconds(reading.waitedSeconds));
   // A suite's named half is recordable only on its own bytes, with HEAD and view unchanged.
   const suiteCheck = outcome;
+  if (env.JENKINS_GATE_OBSERVATION === 'doorway' && !recording && suiteCheck.record &&
+      !answer?.unanswered && !result.signal && !result.error && [0, 1].includes(result.status)) {
+    try {
+      const receipt = sponsoredReceipt({ project: project.name, commit: gateCommit, evidence, status, env });
+      if (receipt) writeFileSync(join(root, 'sponsored-gate.json'), JSON.stringify(receipt), { flag: 'wx' });
+    } catch { write('[gate] sponsored observation unavailable\n'); }
+  }
   writeSampleResult(env, {
     session: sampleSession(childEnv),
     project: project.name,
@@ -3074,10 +3113,9 @@ function shadowRustStyle(projects, { base, head, full = false, root = ROOT } = {
     .map(project => project.dir));
   if (full) scopes.add('.');
   if (!scopes.size) return null;
-  // The landing already pays v1 and both companion verdicts. Pairing
-  // again here rebuilds the same snapshots for every scope. Reserve
-  // --paired for standalone qualification against the unshared binaries.
-  const args = [resolve(root, 'genesis/orchestrator/rust-style.sh'), '--prepare-v2', '--companions'];
+  const trial = process.env.RUST_STYLE_TRIAL === '1';
+  const args = [resolve(root, 'genesis/orchestrator/rust-style.sh'), '--prepare-v2',
+    ...(trial ? ['--paired'] : []), '--companions'];
   let checker;
   try { checker = checkerDigest(root); } catch { return null; }
   if (base) args.push('--base', base);
@@ -3085,10 +3123,10 @@ function shadowRustStyle(projects, { base, head, full = false, root = ROOT } = {
   for (const scope of scopes) args.push('--scope', scope);
   const result = spawnSync('bash', args, {
     cwd: root, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
-    timeout: 120000, killSignal: 'SIGKILL',
+    timeout: trial ? 900000 : 120000, killSignal: 'SIGKILL',
   });
   if (result.error?.code === 'ETIMEDOUT') {
-    console.error('[rust-style-shadow] timed out after 120s; v1 remains authoritative');
+    console.error(`[rust-style-shadow] timed out after ${trial ? 900 : 120}s; v1 remains authoritative`);
     return null;
   }
   if (result.status === 124) return null; // The wrapper already reported its timeout.
@@ -3098,19 +3136,12 @@ function shadowRustStyle(projects, { base, head, full = false, root = ROOT } = {
   }
   try {
     const prepared = JSON.parse(result.stdout);
-    if (checker !== checkerDigest(root) || prepared.preparations !== 1 ||
-        new Set(prepared.scopes.map(row => row.scope)).size !== prepared.scopes.length) {
+    if (checker !== checkerDigest(root) || !preparedBatch(prepared, scopes, base, head, result.status)) {
       throw Error('inconsistent preparation');
     }
-    prepared.scopes = prepared.scopes.filter(row => scopes.has(row.scope) &&
-      [0, 1].includes(row.status) && row.report && row.checks?.['RS-SAF-01'] && row.checks?.['RS-FMT-02']);
-    for (const scope of scopes) {
-      if (!prepared.scopes.some(row => row.scope === scope)) {
-        console.error(`[rust-style-shadow] scope=${JSON.stringify(scope)} unavailable; v1 remains authoritative`);
-      }
-    }
+    if (trial) console.error(`[rust-style-shadow] paired reports and exits match base=${base} head=${head} uid=${process.getuid?.()} checker=${checker} scopes=${JSON.stringify([...scopes])}`);
     console.error(`[rust-style-shadow] method=${prepared.method} preparations=${prepared.preparations} parsed_sources=${prepared.parsed_sources} companion_parses=${prepared.companion_parses} prepared_ms=${prepared.prepared_ms} scopes=${prepared.scopes.length}`);
-    return { ...prepared, checker };
+    return sealPreparation({ ...prepared, checker });
   } catch {
     console.error('[rust-style-shadow] invalid prepared report; v1 remains authoritative');
     return null;
@@ -3123,7 +3154,7 @@ function reportPreparedRustStyle(project, verdict, { root, env, preparedStyle, w
     const head = env.GATE_COMMIT;
     const merged = spawnSync('git', ['merge-base', 'origin/dev', head], { cwd: root, encoding: 'utf8' });
     const scoped = prepared.scopes.find(entry => entry.scope === project.dir);
-    if (prepared.checker === checkerDigest(root) && merged.status === 0 && scoped?.report?.base === merged.stdout.trim() && scoped?.report?.head === head) {
+    if (intactPreparation(prepared) && prepared.checker === checkerDigest(root) && merged.status === 0 && scoped?.report?.base === merged.stdout.trim() && scoped?.report?.head === head) {
       write(`[rust-style-shadow] ${project.name}: v1=${verdict} prepared-v2=${scoped.status} verdict=${verdict === scoped.status ? 'match' : 'different'}\n`);
       return;
     }

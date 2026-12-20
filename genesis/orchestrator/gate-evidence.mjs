@@ -1667,7 +1667,8 @@ export function gateEvidence(project, { env = process.env, root, commit, cargoEn
     britBin,
     fingerprints,
     // Reuse the key's declarations in the shadow without changing the key material.
-    fenceInputs: suite || dirty?.length !== 0 || checkoutMismatch ? null : {
+    fenceInputs: dirty?.length !== 0 || checkoutMismatch ? null : {
+      matcher: suite?.matcher,
       dir: project.dir, recipePath, reads, sources, steps: closure.steps, gate: project.inputs,
     },
     rows: found.rows,

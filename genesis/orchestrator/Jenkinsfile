@@ -2339,12 +2339,17 @@ def withClosureFields(String name, Map result) {
         def target = "downstream-artifacts/gate-${result.buildNumber}"
         try {
             copyArtifacts(projectName: "elohim-edge/${branch}", selector: specific(result.buildNumber.toString()),
-                filter: 'gate-execution.txt', target: target, optional: true, fingerprintArtifacts: false)
+                filter: 'gate-execution.txt,sponsored-gate.json', target: target, optional: true, fingerprintArtifacts: false)
             def path = "${target}/gate-execution.txt"
             def files = findFiles(glob: path)
             if (files.size() == 1 && !files[0].directory && files[0].length <= 4096) {
                 def receipt = readFile(path).trim()
                 if (receipt.size() <= 4096) fields.gateExecution = [receipt: receipt, branch: branch]
+            }
+            def unsignedPath = "${target}/sponsored-gate.json"
+            def unsignedFiles = findFiles(glob: unsignedPath)
+            if (unsignedFiles.size() == 1 && !unsignedFiles[0].directory && unsignedFiles[0].length <= 4096) {
+                fields.sponsoredGate = [receipt: readFile(unsignedPath).trim(), branch: branch]
             }
         } catch (Exception e) {
             if (e.toString().contains('Interrupted')) throw e

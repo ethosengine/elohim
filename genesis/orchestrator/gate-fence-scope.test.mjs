@@ -194,3 +194,52 @@ test('the shadow leaves decideReuse decision objects unchanged', () => {
   assert.deepEqual(before, snapshot);
   assert.deepEqual(decideReuse({ name: project }, evidence, context), snapshot);
 });
+
+import { pushDestination, pushFenceReading, scopeClass } from './gate-fence-scope.mjs';
+
+test('actual push objects, immutable judge, reader, mint, selector and native admission all bind', () => {
+  const head = 'a'.repeat(40), tip = 'b'.repeat(40), mint = 'c'.repeat(40);
+  const refs = 'refs/heads/dev ' + head + ' ' + tip;
+  assert.equal(pushDestination(refs, head), tip);
+  for (const bad of ['', refs + '\n' + refs, refs.replace(tip, '0'.repeat(40)), refs.replace(head, mint)]) {
+    assert.equal(pushDestination(bad, head), null);
+  }
+  const inputs = { dir: 'fixture', recipePath: 'justfile', reads: { scope: 'paths', oids: [] } };
+  const program = 'scripts/gate-doorway.sh';
+  const crossing = 'elohim/eprfs/epr-cli/src/peer/verdict_derivation.rs';
+  const paths = ['.husky/pre-push.bash', FENCE_SCOPE_TABLE, 'genesis/orchestrator/gate-fence-scope.mjs',
+    'genesis/orchestrator/gate-bootstrap-inventory.json', crossing, 'elohim/epr-rea/src/store.rs',
+    'justfile', program, 'notes.md'];
+  assert.deepEqual(paths.map(p => scopeClass(p, destination, new Set([program]), inputs, {})),
+    ['D','D','D','D','S','S','K','J','U']);
+  const raw = names => names.map(p => ':100644 100644 a b M\0' + p + '\0').join('');
+  const inventory = () => ({ digest: 'same', paths: [program], lookupInventory: {}, unresolved: [] });
+  const check = (changed, extra = {}) => {
+    resetFenceScopeCache();
+    return pushFenceReading({
+      head, project, key, inputs, candidates: [{ ...green, commit: mint }], reader: { cid: 'release', commit: tip },
+      root: '/binding', env: { GATE_PUSH_REFS: refs }, inventory, eligible: () => true,
+      admit: () => ({ admit: true }), binding: () => false,
+      spawn: (_, args) => {
+        if (args[0] === 'show') {
+          assert.ok(args[1].startsWith(tip + ':'));
+          return { status: 0, stdout: args[1].endsWith('.json') ? JSON.stringify(TABLE) : '' };
+        }
+        return { status: 0, stdout: args[0] === 'diff' ? raw(args.at(-2) === mint ? [] : changed)
+          : args[0] === 'cat-file' ? 'commit' : tip };
+      }, ...extra,
+    });
+  };
+  assert.equal(check(['notes.md']).answer, 'would-admit');
+  for (const p of paths.slice(0, 6).concat(program)) assert.equal(check(['notes.md', p]).answer, 'would-refuse');
+  for (const path of ['crates/elohim-address/src/lib.rs', 'crates/seam-contracts/src/lib.rs',
+    'elohim/elohim-live-session/src/lib.rs', 'elohim/placement/core/src/lib.rs']) {
+    assert.equal(check([path]).reason, 'legacy crossing');
+    assert.equal(check([path, '.husky/pre-push']).reason, 'shared judge');
+  }
+  for (const patch of [{ reader: null }, { inventory: () => ({ digest: null }) },
+    { candidates: [green] }, { eligible: () => false }, { admit: () => ({ admit: false, reason: 'denied' }) },
+    { inventory: id => ({ ...inventory(), digest: id }) }]) {
+    assert.equal(check(['notes.md'], patch).answer, 'would-refuse');
+  }
+});

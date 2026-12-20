@@ -3223,3 +3223,63 @@ fn the_supervisors_tick_lowers_the_passport_tier_through_the_bounding_driver() {
     let outcome = running.join().unwrap().unwrap();
     assert_eq!(outcome.exit_code, 0, "nothing required the tier");
 }
+
+#[test]
+fn carry_watch_survives_three_ref_updates_then_detects_a_stuck_ref() {
+    let data = tempfile::tempdir().unwrap();
+    let script = format!(
+        r#"
+        set -eu
+        cd '{}'
+        export GIT_AUTHOR_NAME=fixture GIT_COMMITTER_NAME=fixture
+        export GIT_AUTHOR_EMAIL=test@example.org GIT_COMMITTER_EMAIL=test@example.org
+        git init -q
+        tree=$(git mktree </dev/null)
+        for generation in one two three; do
+            if ! test -f "$generation"; then
+                git update-ref refs/heads/disposable "$(git commit-tree "$tree" -m "$generation")"
+                touch "$generation"
+                break
+            fi
+        done
+        echo launcher >&2
+        echo "held-tool-watch carry-watch: refresh-generation root $(git rev-parse refs/heads/disposable)"
+        exit 4
+    "#,
+        data.path().display()
+    );
+    let manifest = RuntimeManifest {
+        processes: vec![child("carry-watch", &script, Vec::new(), policy(0, 1000))],
+        ..RuntimeManifest::default()
+    };
+    let berth = berth_for(&manifest, data.path().into(), &["carry-watch"]);
+    let spool = reader(&berth, &manifest);
+    let supervisor = supervisor_for(&manifest, &berth);
+    let shutdown = supervisor.shutdown_flag();
+    let running = thread::spawn(move || supervisor.run());
+    let rows = wait_until(
+        "three generations and a stuck ref",
+        Duration::from_secs(15),
+        || {
+            let rows = decided(&spool, "carry-watch");
+            (rows.len() >= 5 || running.is_finished()).then_some(rows)
+        },
+    );
+    shutdown.store(true, Ordering::SeqCst);
+    let _outcome = running.join().unwrap();
+    for row in &rows {
+        let witness = spool.read_witness(&row.cid).unwrap();
+        println!(
+            "refresh witness {:?} {:?} {:?}",
+            row.cid, witness.last_stdout, row.verdict
+        );
+        assert_eq!(row.exit, ExitClass::Exited { code: 4 });
+    }
+    assert_eq!(rows.len(), 5);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| matches!(row.verdict, Some(RestartVerdict::Restart { .. })))
+            .count(),
+        4
+    );
+}

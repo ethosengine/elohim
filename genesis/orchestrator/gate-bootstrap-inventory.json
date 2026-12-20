@@ -75,7 +75,7 @@
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "ffaf7aa55b8957de48a7058a752dd66a695385859f78ca097eaa95bc78c40cf2",
+      "sha256": "cce81fb1d3cdf2b1178d7cfad7629f6c94ab20cabc371820200c968421db962f",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -175,7 +175,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "5e8a16e92488d63ad0fc7d6638316a59988e69548231c808adcfc82a728f9a9d",
+      "sha256": "9a192e25d07f9bf244ec18a90ccd044f904769e7b4cd115d53d78bf18d992cf2",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -185,7 +185,7 @@
     },
     "genesis/orchestrator/gate-fence-scope.mjs": {
       "mode": "100644",
-      "sha256": "9bddbdbfc71fc4b0553b95d55702c763ef6f6267ef29e9ff64cdf397bf583d95",
+      "sha256": "5542537da137388737aa8e318e5f83363aab9bac5306e1905e0e3fd51d6fa1ed",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
@@ -215,7 +215,7 @@
     },
     "genesis/orchestrator/gate-jenkins-shadow.mjs": {
       "mode": "100644",
-      "sha256": "0d4d30b0d39209d38e0cf59ea4a7b52fa8a37f3d57edaa1a104ad016ecd0b179",
+      "sha256": "57cd7153327d6c374858708642b14f3556cefee0c9525a03652b26871bee4277",
       "site": "literal live-stop and cost imports, and the default berth path at 860"
     },
     "genesis/orchestrator/gate-live.mjs": {
@@ -265,12 +265,12 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "e0a2c4c87a34592cc05de479f812741fdb6c0f23b938c1c8e7f5c6fefab22c50",
+      "sha256": "6b7698061ab634bfe26851f8d87a1cfafe4c5f10ad048aba5c324f5e8df97e47",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
       "mode": "100644",
-      "sha256": "68f32c3b57416e809e6b746c793cd7b7f7d67c4812c48f83e488656611f34806",
+      "sha256": "68ca6cd10204064b71560f3f10a5b350ced760db71844f58943aa8d1d3a48af3",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-source-state.mjs": {
@@ -325,7 +325,7 @@
     },
     "genesis/orchestrator/rust-style-build-env.sh": {
       "mode": "100644",
-      "sha256": "9874e451814c4c0bca9ca54778f44d0490029c5608de11546e7a4078b8dfa349",
+      "sha256": "3856d2cae08f79128ec0e980760ec196fa8646ccae4d0f7278c649dc56c9ede5",
       "site": "default local Rust style compiler environment"
     },
     "genesis/orchestrator/rust-style.sh": {
@@ -410,7 +410,7 @@
     },
     "genesis/orchestrator/scripts/brit-attest.mjs": {
       "mode": "100644",
-      "sha256": "1d3bf1970814188265ebb5e3bda8764705911d75c3c16c90530582d4d3125488",
+      "sha256": "6a8b0cd5031b23f07cd6527eb4ff0581beff5aa4e2219801df2bf47db02aec90",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/station-check-guard.mjs": {
@@ -941,7 +941,7 @@
         },
         "genesis/orchestrator/Jenkinsfile": {
           "mode": "100644",
-          "sha256": "cc8e268d372f5001acf02aa4622bcbde2cbcaa6f5d9a9cd9098f2c56cad1478c"
+          "sha256": "0d831aab60f34729b5853ff610add92bccf771167a935fbdecee4d76fb2dea1e"
         }
       }
     }

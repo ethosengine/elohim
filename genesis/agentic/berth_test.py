@@ -2511,6 +2511,17 @@ class BerthInboxTest(unittest.TestCase):
         self.berth.channel_root = str(self.checkout)
         self.berth.moor(self.SESSION)
 
+    def test_inbox_wait_does_not_extend_answerer_visibility(self):
+        self.berth.pid_alive = lambda pid: True
+        self.berth.pid_start = lambda pid: 70101093
+        self.berth.moor(self.SESSION, pid=3898, ttl_s=10800)
+        self.clock[0] += 10799
+        self.assertTrue(self.berth.is_live(self.berth._read_mooring(self.SESSION)))
+        self.berth.reader_claim(self.SESSION, "main", lease_s=30.0)
+        self.clock[0] += 1
+        self.assertFalse(self.berth.is_live(self.berth._read_mooring(self.SESSION)))
+        self.assertTrue(self.berth.is_live(self.berth.touch(self.SESSION, pid=3898)))
+
     def folded(self, cid, at, *, sender=None, to=None, text="hello", via=DEVICE_A, dseq=1):
         tags = ["run:observation", ".", "reason:note", "measure:dev-berth-events@1",
                 f"env:at={at}", f"env:dseq={dseq}", "env:kind=note",

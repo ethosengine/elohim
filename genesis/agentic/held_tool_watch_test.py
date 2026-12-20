@@ -5887,6 +5887,14 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         self.assertIn(f"held-tool-watch carry-watch: grant {GRANT} unreadable at start; not ready, exiting 1",
                       lines)
 
+    def test_distinct_refreshes_have_distinct_restart_causes(self):
+        for digit in "abc":
+            self.exec_root = digit * 40
+            self.root_heads = [self.exec_root, "f" * 40]
+            code, lines = self.supervised(passes=3)
+            self.assertEqual(code, 4, lines)
+            self.assertEqual(lines[-1], f"held-tool-watch carry-watch: refresh-generation root {self.exec_root}")
+
     def test_p_a_refresh_ends_the_run_at_once(self):
         self.root_heads = [self.exec_root, "f" * 40]
         code, lines = self.supervised(passes=3, every=1)
@@ -6048,7 +6056,8 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
             code, lines = self.supervised()
         self.assertEqual(code, W["CARRY_REFRESH_EXIT"], lines)
         self.assertIn(f"held-tool-watch carry-watch: ready under grant {GRANT}", lines)
-        self.assertEqual(lines[-1], "held-tool-watch carry-watch: the watcher's own bytes on disk differ from "
+        self.assertIn("refresh-generation script ", lines[-1])
+        self.assertEqual(lines[-2], "held-tool-watch carry-watch: the watcher's own bytes on disk differ from "
                                     "those it runs; exiting 4 to restart on them")
         self.assertFalse(any("carry receipt" in line or " pass E=" in line for line in lines), lines)
         self.assertEqual((len(self.dev_fetches()), self.abnormal()), (1, "1"))
@@ -6605,6 +6614,7 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         code, lines = self.supervised()
         self.assertEqual(code, W["CARRY_REFRESH_EXIT"], lines)
         self.assertIn(f"held-tool-watch carry-watch: follow epr adopted {CID_OLD} (restart deferred)", lines)
+        self.assertIn("refresh-generation tools ", lines[-1])
         self.assertIn("held-tool-watch carry-watch: device tools adopted; exiting 4 to run on them", lines)
         self.assertFalse(any(" pass E=" in line for line in lines), lines)
         self.assertEqual(self.granted_claims(), [])
@@ -6690,6 +6700,12 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
         self.assertEqual([f["argv"][3] for f in self.follows], ["brit"])
         self.assertFalse(any(" pass E=" in line for line in lines), lines)
         self.assertEqual(self.granted_claims(), [])
+
+    def test_absent_tool_is_not_progress(self):
+        self.on_sleep = lambda: self.set_head("brit", "baf" + "a" * 56)
+        code, lines = self.supervised(passes=3, every=1)
+        self.assertEqual(code, 4)
+        self.assertNotIn("refresh-generation", lines[-1])
 
     def test_f1_brit_change_refreshes_a_pass_supervised(self):
         self.on_sleep = lambda: self.set_head("brit", CID_BRIT2)

@@ -510,6 +510,19 @@ if [ "${GATE_READ_SHADOW:-on}" != "off" ] || [ "${GATE_GRADE:-shadow}" != "off" 
 fi
 # ── Read-shadow push ledger end ─────────────────────────────────
 
+# Fence observation has its own push budget. Its reads must never
+# consume the time reserved for grading or the existing closure shadows.
+unset GATE_FENCE_SCOPE_LEDGER
+if [ "${GATE_FENCE_SCOPE:-shadow}" != off ]; then
+  if GATE_FENCE_SCOPE_LEDGER=$(mktemp 2>/dev/null); then
+    gate_remove_fence_ledger() { rm -f -- "$GATE_FENCE_SCOPE_LEDGER"; }
+    HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_fence_ledger"
+  else
+    GATE_FENCE_SCOPE_LEDGER="$HOOK_WORK_TREE/.gate-fence-ledger-unavailable-$BASHPID"
+  fi
+  export GATE_FENCE_SCOPE_LEDGER
+fi
+
 BERTH_BIN="$HOOK_WORK_TREE/genesis/agentic/bin/berth"
 BERTH_TTL_S="${BERTH_PREPUSH_TTL_S:-600}"
 
