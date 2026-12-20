@@ -411,10 +411,14 @@ fn verified_build(
     closure: &str,
     attestation: &BlobCid,
 ) -> FlowResult<Build> {
-    let gate: Build = serde_json::from_str(
+    let note: serde_json::Value = serde_json::from_str(
         &super::brit(root, &["build", "get", "--step", step, "--commit", commit])
             .map_err(invalid)?,
     )?;
+    if !super::build_note_for_commit(&note, commit) {
+        return Err(invalid("gate attestation lacks a matching signed commit"));
+    }
+    let gate: Build = serde_json::from_value(note)?;
     let signer: serde_json::Value =
         serde_json::from_str(&super::brit(root, &["signer", "--json"]).map_err(invalid)?)?;
     if &gate.cid != attestation

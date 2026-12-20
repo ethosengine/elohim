@@ -150,7 +150,9 @@ fn inspect_commit(
     let Ok(body) = serde_json::from_str::<serde_json::Value>(&stdout) else {
         return Ok(held_newer(&stderr).map_or(Standing::Open, Standing::Newer));
     };
-    if binds(&body, step, &key.key_cid, &key.method, output, agent) {
+    if build_note_for_commit(&body, commit)
+        && binds(&body, step, &key.key_cid, &key.method, output, agent)
+    {
         return Ok(Standing::Same);
     }
     match body["epoch"].as_u64() {
@@ -233,14 +235,16 @@ pub(super) fn storage_note(
         .agent_id
         .as_deref()
         .ok_or_else(|| unrecorded("missing agent"))?;
-    if !binds(
-        &body,
-        step,
-        &key_cid(&key).map_err(unrecorded)?,
-        &key.method,
-        output,
-        agent,
-    ) {
+    if !build_note_for_commit(&body, &row.commit)
+        || !binds(
+            &body,
+            step,
+            &key_cid(&key).map_err(unrecorded)?,
+            &key.method,
+            output,
+            agent,
+        )
+    {
         return Err(unrecorded("unverified storage build"));
     }
     let note = body["cid"]
