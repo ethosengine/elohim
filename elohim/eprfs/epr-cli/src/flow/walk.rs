@@ -1302,6 +1302,10 @@ fn attested_builds_read_by(root: &Path, brit: Option<&Path>) -> Vec<AttestedBuil
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).to_string())
     };
+    let Some(head) = git(&["rev-parse", "--verify", "HEAD"]) else {
+        return Vec::new();
+    };
+    let head = head.trim();
     let Some(refs) = git(&[
         "for-each-ref",
         "--format=%(refname)",
@@ -1313,11 +1317,11 @@ fn attested_builds_read_by(root: &Path, brit: Option<&Path>) -> Vec<AttestedBuil
     for refname in refs.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let step = decode_brit_segment(refname.trim_start_matches("refs/notes/brit/build/"));
         let (body, brit_read) = match brit {
-            Some(bin) => match verified_note(bin, root, &step, refname) {
+            Some(bin) => match verified_note(bin, root, &step, refname, head) {
                 Some(body) => (body, true),
                 None => continue,
             },
-            None => match git(&["notes", "--ref", refname, "show", "HEAD"]) {
+            None => match git(&["notes", "--ref", refname, "show", head]) {
                 Some(body) => (body, false),
                 None => continue,
             },
@@ -1325,6 +1329,19 @@ fn attested_builds_read_by(root: &Path, brit: Option<&Path>) -> Vec<AttestedBuil
         let Ok(v) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
             continue;
         };
+        // The raw envelope carries its epoch outside the signed body.
+        let v = if brit_read {
+            v
+        } else {
+            let Some(mut body) = v.get("body").filter(|b| b.is_object()).cloned() else {
+                continue;
+            };
+            body["epoch"] = v["epoch"].clone();
+            body
+        };
+        if !crate::artifact::build_note_for_commit(&v, head) {
+            continue;
+        }
         let Some(ms) = v
             .get("buildDurationMs")
             .or_else(|| v.get("build_duration_ms"))
@@ -1353,12 +1370,12 @@ fn attested_builds_read_by(root: &Path, brit: Option<&Path>) -> Vec<AttestedBuil
 /// with an empty stdout is absent — a note brit refused is named on stderr as `unverifiable:
 /// <commit> <reason>` and said here once with its ref; a miss says nothing. A read brit could
 /// not make (exit 1) is named too, so no note disappears without a word, and is never read raw.
-fn verified_note(bin: &Path, root: &Path, step: &str, refname: &str) -> Option<String> {
+fn verified_note(bin: &Path, root: &Path, step: &str, refname: &str, head: &str) -> Option<String> {
     let mut command = Command::new(bin);
     command
         .arg("--repo")
         .arg(root)
-        .args(["build", "get", "--step", step, "--commit", "HEAD"])
+        .args(["build", "get", "--step", step, "--commit", head])
         .current_dir(root);
     for key in crate::process::GIT_LOCATION_ENV {
         command.env_remove(key);
@@ -1916,6 +1933,13 @@ mod attested_build_tests {
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
+    fn bound_note(repo: &Path) -> String {
+        let mut body: serde_json::Value = serde_json::from_str(NOTE).unwrap();
+        body["commit"] = git(repo, &["rev-parse", "HEAD"]).into();
+        body["epoch"] = 3.into();
+        body.to_string()
+    }
+
     /// A repository with one commit and brit's `gate:x` note on it.
     fn repo_with_note() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
@@ -1923,7 +1947,26 @@ mod attested_build_tests {
         git(dir.path(), &["commit", "-q", "--allow-empty", "-m", "a"]);
         git(
             dir.path(),
-            &["notes", "--ref", STEP_REF, "add", "-f", "-m", NOTE, "HEAD"],
+            &[
+                "notes",
+                "--ref",
+                STEP_REF,
+                "add",
+                "-f",
+                "-m",
+                &serde_json::json!({
+                    "epoch": 3,
+                    "body": {
+                        "commit": git(dir.path(), &["rev-parse", "HEAD"]),
+                        "stepName": "gate:x",
+                        "buildDurationMs": 1200,
+                        "builtAt": "2026-10-26T10:00:00Z",
+                        "success": true
+                    }
+                })
+                .to_string(),
+                "HEAD",
+            ],
         );
         dir
     }
@@ -1968,16 +2011,29 @@ mod attested_build_tests {
     fn brit_reads_the_note_for_the_decoded_step() {
         let repo = repo_with_note();
         let bin_dir = tempfile::tempdir().unwrap();
-        let bin = stub(bin_dir.path(), NOTE, "", 0);
+        let head = git(repo.path(), &["rev-parse", "HEAD"]);
+        let bin = stub(bin_dir.path(), &bound_note(repo.path()), "", 0);
         let builds = attested_builds_read_by(repo.path(), Some(bin.as_path()));
         assert_eq!(builds.len(), 1);
         assert!(builds[0].brit_read);
         assert_eq!(builds[0].step, "gate:x");
         let args = std::fs::read_to_string(bin_dir.path().join("args")).unwrap();
         assert!(
-            args.contains("--step\ngate:x\n--commit\nHEAD\n"),
+            args.contains(&format!("--step\ngate:x\n--commit\n{head}\n")),
             "the ref suffix is decoded back to the step: {args}"
         );
+    }
+
+    #[test]
+    fn legacy_and_copied_notes_do_not_attest_head() {
+        let repo = repo_with_note();
+        let mut moved: serde_json::Value = serde_json::from_str(&bound_note(repo.path())).unwrap();
+        moved["commit"] = "a".repeat(40).into();
+        for text in [NOTE, &moved.to_string()] {
+            let bin_dir = tempfile::tempdir().unwrap();
+            let bin = stub(bin_dir.path(), text, "", 0);
+            assert!(attested_builds_read_by(repo.path(), Some(&bin)).is_empty());
+        }
     }
 
     #[test]

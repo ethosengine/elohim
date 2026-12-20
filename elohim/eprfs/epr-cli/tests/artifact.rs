@@ -2635,6 +2635,7 @@ struct Standing {
 
 /// The CIDs a standing note is compared against.
 struct Ids {
+    head: String,
     key_cid: String,
     output: String,
     method: String,
@@ -2686,6 +2687,7 @@ fn put_against(standing: impl FnOnce(&Ids) -> Standing, parent_epoch: Option<&st
     let key: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let input = key["input"].as_str().unwrap().to_string();
     let ids = Ids {
+        head: key["head"].as_str().unwrap().to_string(),
         key_cid: key["keyCid"].as_str().unwrap().to_string(),
         output: BlobCid::compute_bytes(&artifact).to_string(),
         method: descriptor.cid().unwrap().to_string(),
@@ -2782,6 +2784,7 @@ fn refused_with(run: &PutRun, needle: &str) {
 
 fn matching_body(ids: &Ids, epoch: u64) -> String {
     serde_json::json!({
+        "commit": ids.head,
         "stepName": "mesh-build:elohim-storage",
         "inputsHash": ids.key_cid,
         "agentId": AGENT_ID,
@@ -2892,10 +2895,42 @@ fn a_readable_newer_note_that_differs_in_output_is_refused_and_records_nothing()
 }
 
 #[test]
-fn an_identical_standing_note_of_a_newer_epoch_is_the_idempotent_path() {
+fn legacy_and_copied_attestations_do_not_satisfy_a_fresh_put() {
+    for epoch in [2, 3] {
+        let run = put_against(
+            |ids| Standing {
+                get_stdout: matching_body(ids, epoch).replace(&ids.head, &"b".repeat(40)),
+                get_stderr: String::new(),
+                put_exit: 0,
+                put_stderr: String::new(),
+            },
+            None,
+        );
+        assert!(run.out.status.success(), "{}", text(&run.out));
+        assert_eq!(run.puts, ["put epoch=3"]);
+    }
+}
+
+#[test]
+fn an_identical_standing_note_of_a_newer_epoch_is_held() {
     let run = put_against(
         |ids| Standing {
             get_stdout: matching_body(ids, 4),
+            get_stderr: String::new(),
+            put_exit: 3,
+            put_stderr: "must not be reached".into(),
+        },
+        None,
+    );
+    refused_with(&run, "holds a brit.build@4 note");
+    assert!(run.puts.is_empty());
+}
+
+#[test]
+fn an_identical_commit_bound_note_is_the_idempotent_path() {
+    let run = put_against(
+        |ids| Standing {
+            get_stdout: matching_body(ids, 3),
             get_stderr: String::new(),
             put_exit: 3,
             put_stderr: "must not be reached\n".into(),
