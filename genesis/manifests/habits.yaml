@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-20 (one train, status unchanged). Thinkpad's C follow-up (nine commits) and private rungs (eleven commits), Ethosengine's paid-evidence comparison (one commit) and two epr-cli timing commits were assembled on Shem over dev 6679558ca3df and gated once. Thinkpad and Ethosengine both changed the present-skip condition in `scripts/brit-attest.mjs`; Shem kept both terms, `commitBound(...)` and `!sponsorChanged`, and re-pinned that file in gate-bootstrap-inventory.json. Thinkpad reports, at its tip 3cfab04b, `pnpm run test:f3` 9 passed (19:57:45–19:58:11Z) and the tool-release and brit-private-release node suites 10 passed (19:58:11–47Z); no gate runs those three suites yet (backlog `steward-device-arrival-open-items` Row 270). The gate runs at the assembled head are in this device's push log, not in this line, which was written before them.
-    evidence-fingerprint: sha256:8413eeeec8e6c516
-    evidence-bytes: 144280
-    evidence-entries: 197
+      DELTA 2026-12-20 (K3, RED preserved). At 19:54 UTC three ThinkPad runs of `cargo test --locked -p elohim-epr-cli --test artifact family_fetch_installs -- --nocapture` selected v3 from v2 and v3 marker payloads. Two loopback daemons drew the chosen method and nine bytes under its reconstructed key. The holder recorded no v2 draw. Substituting the original key CID made the daemon refuse installation. The v2 host check and independent review remain open. The shared source fixture does not resolve the distinct storage input roots from 12 December.
+    evidence-fingerprint: sha256:eaad4082c81c8cec
+    evidence-bytes: 144831
+    evidence-entries: 198
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
