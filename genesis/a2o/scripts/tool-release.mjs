@@ -1,0 +1,250 @@
+// Private publication and fresh-store retrieval. No adoption or head discovery.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { encode } from '@ipld/dag-cbor';
+import {
+  blob,
+  manifest,
+  project,
+  publishRelease,
+  recordCid,
+  toolValidator,
+} from './brit-private-release.mjs';
+
+const tools = {
+  brit: {
+    files: ['brit', 'brit-build-ref', 'brit-rebase-retained', 'brit-verify'],
+    isa: 'x86-64-v2',
+  },
+  ark: { files: ['ark'], gate: 'elohim-ark', isa: 'x86-64' },
+  epr: { files: ['epr', 'bin-launch'], gate: 'eprfs', isa: 'x86-64' },
+};
+const triple = 'x86_64-unknown-linux-gnu';
+const read = path => JSON.parse(readFileSync(path));
+const record = value => recordCid(encode(value));
+const run = (cwd, command, args) => execFileSync(command, args, { cwd, encoding: 'utf8' }).trim();
+
+function descriptor(tool) {
+  assert(Object.hasOwn(tools, tool), 'unknown tool');
+  return tools[tool];
+}
+
+// The local gate and artifact tools supply the evidence. A release document cannot
+// vouch for its own source, method, target, or passing test status.
+export function nativeEvidence(tool, repo, methods) {
+  const { files, gate, isa } = descriptor(tool);
+  assert(gate);
+  const commit = run(repo, 'brit', ['rev-parse', 'HEAD']);
+  assert.match(commit, /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+  const step = 'gate:' + gate;
+  const note = JSON.parse(
+    run(repo, 'brit-build-ref', [
+      '--repo',
+      repo,
+      'build',
+      'get',
+      '--step',
+      step,
+      '--commit',
+      commit,
+    ])
+  );
+  const signer = JSON.parse(run(repo, 'brit-build-ref', ['--repo', repo, 'signer', '--json']));
+  assert(
+    note.agentId &&
+      note.agentId === signer.agentId &&
+      note.epoch === 3 &&
+      note.commit === commit &&
+      note.success === true &&
+      note.stepName === step &&
+      note.cid &&
+      note.inputsHash,
+    'missing verified green'
+  );
+  const workspace = tool === 'ark' ? 'elohim' : 'elohim/eprfs';
+  const slot = run(repo, 'bash', [
+    '-ec',
+    'source genesis/agentic/bin/pool-lib.sh; slot_path "$(detect_family "$PWD")" "$1" dev',
+    'slot',
+    workspace,
+  ]);
+  const inventory = files.map(filename => {
+    const path = join(methods, filename + '.json');
+    const method = read(path);
+    const key = JSON.parse(
+      run(repo, 'epr', ['artifact', 'key', '--repo', repo, '--method', path, '--json'])
+    );
+    assert.deepEqual(key, read(path + '.key'));
+    assert.equal(key.method, readFileSync(path + '.cid', 'utf8').trim());
+    assert.deepEqual(key.dirty, []);
+    assert.equal(key.head, commit);
+    assert(key.keyCid && key.input && key.method);
+    assert.equal(method.name, 'mesh-build');
+    assert.equal(method.step, 'mesh-build:' + gate);
+    for (const flag of ['--bin=' + filename, '--profile=dev', '--target=' + triple])
+      assert(method.flags.includes(flag));
+    if (filename === 'epr') assert(method.flags.includes('--features=blob-store'));
+    assert.equal(method.nonPathInputs.CFLAGS_x86_64_unknown_linux_gnu, '-march=' + isa);
+    assert.equal(method.tools.rustc, run(repo, 'rustc', ['-vV']));
+    assert.equal(method.nonPathInputs.RUSTFLAGS, '');
+    assert.equal(method.nonPathInputs.CXXFLAGS_x86_64_unknown_linux_gnu, '-march=' + isa);
+    assert.equal(method.nonPathInputs.CARGO_PROFILE_DEV_DEBUG, '0');
+    const output = blob(readFileSync(join(slot, 'debug', filename)));
+    return {
+      filename,
+      output,
+      method: key.method,
+      input: key.input,
+      keyCid: key.keyCid,
+      compiler: method.tools.rustc,
+      profile: 'dev',
+      flags: method.flags,
+    };
+  });
+  return {
+    commit,
+    inventory,
+    builderAgent: note.agentId,
+    tests: { status: 'passed', step, attestation: note.cid, closure: note.inputsHash },
+  };
+}
+
+export function describe(tool, dir, rows, evidence) {
+  if (tool === 'brit') return manifest(dir, project(rows));
+  const { files, isa, gate } = descriptor(tool);
+  const { commit, inventory, builderAgent, tests } = evidence;
+  assert.equal(tests.step, 'gate:' + gate);
+  assert.equal(tests.status, 'passed');
+  assert(tests.attestation && tests.closure && builderAgent && commit);
+  assert.deepEqual(
+    inventory.map(item => item.filename),
+    files
+  );
+  const appliesTo = { tool, triple, isa };
+  const artifacts = files.map((filename, i) => {
+    const data = readFileSync(join(dir, filename));
+    assert(data.length > 0);
+    const item = inventory[i];
+    assert(
+      item.compiler && item.input && item.method && item.keyCid && item.profile === 'dev',
+      'incomplete derivation'
+    );
+    assert.equal(blob(data), item.output, 'different executable from gate slot');
+    return { filename, blobCid: item.output, bytes: data.length, profile: { epoch: 0 } };
+  });
+  const closure = record(Object.fromEntries(artifacts.map(a => [a.filename, a.blobCid])));
+  const source = { repository: 'ethosengine/elohim', commit };
+  const keyCid = record({ source, inventory, closure, appliesTo });
+  const channelId = 'runtime:tool-binary:private:' + tool + '-trial-' + keyCid;
+  const changes = project(rows, commit);
+  const release = {
+    kind: 'release-manifest',
+    manifestVersion: '2.0',
+    artifactClass: 'tool-binary',
+    channelId,
+    declaredReach: 'private',
+    appliesTo,
+    artifacts,
+    closure,
+    derivation: { source, inventory, keyCid },
+    envelope: { wireEpochs: [0], lineageParentCid: null, additiveOnly: true },
+    provenance: {
+      builderAgent,
+      toolchain: inventory[0].compiler,
+      buildInfo: { profile: 'dev' },
+      builtFrom: { gitCommit: commit, dirty: false },
+    },
+    adoptionDiscipline: { soakSecs: 0, attestationThreshold: 1, canaryOrder: [] },
+    changes,
+    provenanceGap: changes.length === 0,
+    tests,
+  };
+  const validate = toolValidator(channelId, appliesTo);
+  assert(validate(release), JSON.stringify(validate.errors));
+  return release;
+}
+
+// The expected manifest comes from the builder's independent evidence path.
+// Verify the entire inventory before creating a single executable.
+export function retrieve(store, destination, expected, target, signal) {
+  const { tool } = expected.appliesTo;
+  const { files, isa } = descriptor(tool);
+  assert.deepEqual(target, { tool, triple, isa });
+  assert.deepEqual(expected.appliesTo, target);
+  assert.deepEqual(
+    expected.artifacts.map(a => a.filename),
+    files
+  );
+  assert.match(expected.channelId, /^runtime:tool-binary:private:[a-z0-9-]+$/);
+  const head = read(join(store, expected.channelId));
+  assert.deepEqual(head, {
+    key: expected.derivation.keyCid,
+    cid: blob(Buffer.from(JSON.stringify(expected))),
+  });
+  assert.match(head.key, /^bafyrei[a-z2-7]{52}$/);
+  assert.deepEqual(read(join(store, head.key)), head);
+  const body = readFileSync(join(store, head.cid));
+  assert.equal(blob(body), head.cid);
+  assert.deepEqual(JSON.parse(body), expected);
+  const verified = expected.artifacts.map(({ filename, blobCid, bytes }) => {
+    assert.match(blobCid, /^bafkr4i[a-z2-7]{52}$/);
+    const data = readFileSync(join(store, blobCid));
+    assert.equal(data.length, bytes);
+    assert.equal(blob(data), blobCid);
+    return { filename, data };
+  });
+  mkdirSync(destination, { mode: 0o700 });
+  const stage = mkdtempSync(join(destination, '.partial-'));
+  try {
+    for (const { filename, data } of verified) {
+      signal?.throwIfAborted();
+      writeFileSync(join(stage, filename), data, { flag: 'wx', mode: 0o700 });
+    }
+    signal?.throwIfAborted();
+    writeFileSync(join(stage, 'release.json'), body, { flag: 'wx' });
+    renameSync(stage, join(destination, 'verified'));
+  } catch (error) {
+    rmSync(stage, { recursive: true, force: true });
+    rmdirSync(destination);
+    throw error;
+  }
+  return head;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [tool, repo, methods, dir, ledger, store, destination] = process.argv.slice(2);
+  const rows = readFileSync(ledger, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map(line => JSON.parse(line));
+  const expected = describe(
+    tool,
+    dir,
+    rows,
+    tool === 'brit' ? null : nativeEvidence(tool, repo, methods)
+  );
+  console.log(
+    JSON.stringify({
+      tool,
+      tests: expected.tests,
+      changes: expected.changes,
+      provenanceGap: expected.provenanceGap,
+    })
+  );
+  console.log(
+    JSON.stringify({ publication: publishRelease(store, dir, expected), closure: expected.closure })
+  );
+  const head = retrieve(store, destination, expected, { tool, triple, isa: descriptor(tool).isa });
+  console.log(JSON.stringify({ retrieval: head, reproducibility: 'unmeasured' }));
+}
