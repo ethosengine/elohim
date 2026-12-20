@@ -697,7 +697,8 @@ pub struct CurrentOutcome {
     /// Always `null` beside a present claim: the session's own claim is the answer then.
     pub standing: Option<Standing>,
     /// When the device would stand but the roster's chain root differs from the root this
-    /// device pinned (ruling R-P15): the handle and both roots. Omitted otherwise.
+    /// device pinned (ruling R-P15): the handle and both roots. Beside a standing on another
+    /// handle it is present too, so a standing never hides a contest. Omitted otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contested: Option<RootContest>,
 }
@@ -720,7 +721,14 @@ impl CurrentOutcome {
             None => {
                 println!("actor   session {session} → (no claim registered)");
                 match (&self.standing, &self.contested) {
-                    (Some(standing), _) => println!("        {}", standing.describe()),
+                    (Some(standing), contested) => {
+                        println!("        {}", standing.describe());
+                        // A contest on another handle is shown beside the standing, never hidden.
+                        if let Some(contest) = contested {
+                            println!("        beside it, {CONTESTED_ROOT_LINE}");
+                            println!("        {}", contest.describe());
+                        }
+                    }
                     (None, Some(contest)) => {
                         println!("        {CONTESTED_ROOT_LINE}");
                         println!("        {}", contest.describe());
@@ -827,11 +835,12 @@ pub(crate) fn current_on_device_scoped(
             definition_cid: claim.definition_cid,
             record_cid: cid.to_string(),
         });
-    let state = match (&claim, key_file) {
-        (None, Some(key_file)) => device_state(root, key_file),
-        _ => DeviceState::Unwitnessed,
+    let (state, beside) = match (&claim, key_file) {
+        (None, Some(key_file)) => read_device_state_beside(root, key_file, true),
+        _ => (DeviceState::Unwitnessed, Beside::default()),
     };
     let (standing, contested) = state.split();
+    let contested = contested.or(beside.contested);
     Ok(CurrentOutcome {
         session: Some(session.to_string()),
         claim,
@@ -842,8 +851,11 @@ pub(crate) fn current_on_device_scoped(
 
 /// `epr actor current --device`: this device's standing alone, consulting no session (M8).
 pub fn device_current(root: &Path, key_file: Option<&Path>) -> CurrentOutcome {
-    let state = key_file.map_or(DeviceState::Unwitnessed, |k| device_state(root, k));
+    let (state, beside) = key_file.map_or((DeviceState::Unwitnessed, Beside::default()), |k| {
+        read_device_state_beside(root, k, true)
+    });
     let (standing, contested) = state.split();
+    let contested = contested.or(beside.contested);
     CurrentOutcome {
         session: None,
         claim: None,
@@ -938,6 +950,15 @@ impl DeviceState {
     }
 }
 
+/// What a standing read found beside its answer. A standing on one handle is read and shown
+/// with a contest on another, never in its place.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Beside {
+    /// The first handle whose roster root differs from this device's pin, when the device
+    /// stands on another handle. (When it stands on none, the contest is the state itself.)
+    pub(crate) contested: Option<RootContest>,
+}
+
 /// The standing human of THIS device, resolving the key the way every command does
 /// (`ELOHIM_DEVICE_KEY_FILE`, then the config home). The attribution arms read this.
 pub fn standing_here(root: &Path) -> Option<Standing> {
@@ -976,17 +997,27 @@ pub(crate) fn device_state_read_only(root: &Path, key_file: &Path) -> DeviceStat
 }
 
 fn read_device_state(root: &Path, key_file: &Path, pin_missing: bool) -> DeviceState {
+    read_device_state_beside(root, key_file, pin_missing).0
+}
+
+/// [`read_device_state`] with what the read found beside its answer.
+fn read_device_state_beside(
+    root: &Path,
+    key_file: &Path,
+    pin_missing: bool,
+) -> (DeviceState, Beside) {
+    let none = || (DeviceState::Unwitnessed, Beside::default());
     let handles = roster_handles(root);
     if handles.is_empty() || !key_file.is_file() {
-        return DeviceState::Unwitnessed;
+        return none();
     }
     let Ok(key) = DeviceKey::load(key_file) else {
-        return DeviceState::Unwitnessed;
+        return none();
     };
     let records = if root.join(ACTOR_LOG_REL).is_file() {
         match SidecarActorStore::open(root).and_then(|store| store.records()) {
             Ok(records) => records,
-            Err(_) => return DeviceState::Unwitnessed,
+            Err(_) => return none(),
         }
     } else {
         Vec::new()
@@ -1006,6 +1037,14 @@ fn read_device_state(root: &Path, key_file: &Path, pin_missing: bool) -> DeviceS
 /// is written. `Err` names why standing could not be read; `Ok(Unwitnessed)` is a read that found
 /// none.
 pub(crate) fn device_state_snapshot(root: &Path, key_file: &Path) -> Result<DeviceState, String> {
+    device_standing_snapshot(root, key_file).map(|(state, _)| state)
+}
+
+/// [`device_state_snapshot`] with what the read found beside its answer.
+pub(crate) fn device_standing_snapshot(
+    root: &Path,
+    key_file: &Path,
+) -> Result<(DeviceState, Beside), String> {
     let handles = roster_handles(root);
     if handles.is_empty() {
         return Err(format!("no roster under {PARTICIPANTS_REL}"));
@@ -1057,6 +1096,7 @@ pub(crate) fn inspect_steward(root: &Path, session: &str) -> Result<Option<Strin
         &roster_handles(root),
         &records,
     )
+    .0
     .split()
     .0
     .map(|standing| standing.subject))
@@ -1068,7 +1108,7 @@ fn device_standing_from_snapshot(
     did: &str,
     handles: &[String],
     records: &[(Cid, ActorRecord)],
-) -> DeviceState {
+) -> (DeviceState, Beside) {
     let snapshot_roster = |root: &Path, handle: &str| -> ActorResult<Roster> {
         match std::fs::read_to_string(roster_file(root, handle)) {
             Ok(text) => Ok(warn_set_aside(root, Roster::from_jsonl(handle, &text)?)),
@@ -1098,7 +1138,7 @@ fn device_state_for(
     did: &str,
     key_file: Option<&Path>,
     pin_missing: bool,
-) -> DeviceState {
+) -> (DeviceState, Beside) {
     device_state_with(
         root,
         handles,
@@ -1120,7 +1160,7 @@ fn device_state_with(
     key_file: Option<&Path>,
     pin_missing: bool,
     read_roster: &dyn Fn(&Path, &str) -> ActorResult<Roster>,
-) -> DeviceState {
+) -> (DeviceState, Beside) {
     let verifier = verifier();
     let plain: Vec<ActorRecord> = records.iter().map(|(_, r)| r.clone()).collect();
     let mut best: Option<(usize, Standing)> = None;
@@ -1178,9 +1218,10 @@ fn device_state_with(
         }
     }
     match (best, contested) {
-        (Some((_, standing)), _) => DeviceState::Standing(standing),
-        (None, Some(contest)) => DeviceState::RootContested(contest),
-        (None, None) => DeviceState::Unwitnessed,
+        // A contest on another handle is carried beside the standing; it is never hidden by it.
+        (Some((_, standing)), contested) => (DeviceState::Standing(standing), Beside { contested }),
+        (None, Some(contest)) => (DeviceState::RootContested(contest), Beside::default()),
+        (None, None) => (DeviceState::Unwitnessed, Beside::default()),
     }
 }
 
@@ -1978,7 +2019,9 @@ fn standing_for_handle(
             did,
             Some(key_file),
             true,
-        ) {
+        )
+        .0
+        {
             DeviceState::Standing(standing) => Some(standing),
             _ => None,
         },
@@ -2966,6 +3009,100 @@ mod tests {
         assert!(
             err.to_string().contains("enroll | authorize | bind"),
             "got: {err}"
+        );
+    }
+
+    /// A committed tempdir repo where one temp device key has witnessed each of `subjects`, so
+    /// the device is the chain root of each roster. Never the real key or sidecar.
+    fn witnessed_root(subjects: &[&str]) -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".epr-meta")).unwrap();
+        std::fs::write(
+            root.join(".epr-meta/repository.yaml"),
+            "version: 1\nagent: repo:ethosengine/elohim\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("README.md"), "fixture\n").unwrap();
+        for args in [
+            vec!["init", "-q"],
+            vec!["add", "-A"],
+            vec!["commit", "-qm", "fixture"],
+        ] {
+            let result = crate::process::build_command("git", &args, root, &[])
+                .env("GIT_AUTHOR_NAME", "Fixture")
+                .env("GIT_COMMITTER_NAME", "Fixture")
+                .env("GIT_AUTHOR_EMAIL", "fixture@example.test")
+                .env("GIT_COMMITTER_EMAIL", "fixture@example.test")
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "git {args:?}");
+        }
+        let keys = tempfile::tempdir().unwrap();
+        let key_file = keys.path().join("a/ed25519.seed");
+        let key = DeviceKey::load_or_generate(&key_file).unwrap();
+        for subject in subjects {
+            witness(
+                root,
+                subject,
+                "agent:orchestrator@claude-fable-5-1",
+                "witness-session",
+                "operator of this stewarded device",
+                false,
+                &key,
+            )
+            .unwrap();
+        }
+        (dir, keys, key_file)
+    }
+
+    #[test]
+    fn a_contest_on_one_handle_is_shown_beside_a_standing_on_another() {
+        let (dir, keys, key_file) = witnessed_root(&["human:adam", "human:matthew"]);
+        let root = dir.path();
+        let device = DeviceKey::load(&key_file).unwrap().did_key();
+        // This device pinned another root for adam on an earlier read; matthew's root matches.
+        let eve = DeviceKey::load_or_generate(&keys.path().join("eve/ed25519.seed"))
+            .unwrap()
+            .did_key();
+        device_key::write_root_pin(&key_file, "adam", &eve).unwrap();
+        device_key::write_root_pin(&key_file, "matthew", &device).unwrap();
+
+        let reads = [
+            ("store", read_device_state_beside(root, &key_file, false)),
+            (
+                "snapshot",
+                device_standing_snapshot(root, &key_file).unwrap(),
+            ),
+        ];
+        for (how, (state, beside)) in reads {
+            let DeviceState::Standing(standing) = state else {
+                panic!("{how}: matthew's verified standing still reads: {state:?}");
+            };
+            assert_eq!(standing.subject, "human:matthew", "{how}");
+            let contest = beside
+                .contested
+                .unwrap_or_else(|| panic!("{how}: the standing hid adam's contest"));
+            assert_eq!(contest.subject, "human:adam", "{how}");
+            assert_eq!(contest.pinned, eve, "{how}");
+            assert_eq!(contest.found, device, "{how}");
+        }
+        // `epr actor current --device` carries both.
+        let current = device_current(root, Some(&key_file));
+        assert_eq!(
+            current.standing.map(|s| s.subject).as_deref(),
+            Some("human:matthew")
+        );
+        assert_eq!(
+            current.contested.map(|c| c.subject).as_deref(),
+            Some("human:adam")
+        );
+        // Attribution still reads the standing, as before.
+        assert_eq!(
+            standing_on_device(root, &key_file)
+                .map(|s| s.subject)
+                .as_deref(),
+            Some("human:matthew")
         );
     }
 

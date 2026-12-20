@@ -31,7 +31,7 @@ use consent_grant::{
     StandingView,
 };
 
-use crate::actor::DeviceState;
+use crate::actor::{Beside, DeviceState};
 use crate::device::{capable, http_timed, http_with, json_call_with, refusal_text, NodeRefusal};
 use crate::device_key;
 
@@ -585,11 +585,13 @@ const NODE_NEEDED: &str = "Your identity's authority (the nodes that speak for y
      speaks for you with --node.";
 
 /// This device's key, as the roster read found it: absent (where it was
-/// looked for), unreadable (and why), or read against the roster.
+/// looked for), unreadable (and why), or read against the roster (with what
+/// the read found beside its answer).
 enum KeyRead {
     Absent(String),
     Unreadable(String),
-    Read(DeviceState),
+    /// Boxed: the read and what it found beside it are larger than the other cases.
+    Read(Box<(DeviceState, Beside)>),
 }
 
 /// What `epr identity standing` says when no node of this machine answers,
@@ -609,8 +611,8 @@ fn standing_without_node(no_node: &str, read: Option<(PathBuf, KeyRead)>) -> Out
         ));
     };
     let roster = root.join(crate::actor::PARTICIPANTS_REL);
-    let state = match state {
-        KeyRead::Read(state) => state,
+    let (state, beside) = match state {
+        KeyRead::Read(read) => *read,
         KeyRead::Unreadable(reason) => {
             return Err(format!(
                 "{no_node}\nThis device's standing could not be read ({reason}); unknown is not \
@@ -625,19 +627,36 @@ fn standing_without_node(no_node: &str, read: Option<(PathBuf, KeyRead)>) -> Out
         }
     };
     match state {
-        DeviceState::Standing(standing) => Ok(vec![
-            format!(
-                "No node of this machine answers, so this device's standing is read from the \
-                 participant roster at {}, not from a node.",
-                roster.display()
-            ),
-            standing.describe(),
-            "The roster says which person this device speaks for; it says nothing about \
-             whether that person is distinct from any other, nor whether this device was \
-             retired after this checkout's roster was last updated."
-                .to_string(),
-            NODE_NEEDED.to_string(),
-        ]),
+        DeviceState::Standing(standing) => {
+            let mut lines = vec![
+                format!(
+                    "No node of this machine answers, so this device's standing is read from the \
+                     participant roster at {}, not from a node.",
+                    roster.display()
+                ),
+                standing.describe(),
+            ];
+            // A contest on another handle is shown beside the standing, never hidden by it.
+            if let Some(contest) = beside.contested {
+                lines.push(format!(
+                    "Beside it, the participant roster at {} roots {} at {}, but this device \
+                     pinned {} ({}); a contested root is not standing.",
+                    roster.display(),
+                    contest.subject,
+                    contest.found,
+                    contest.pinned,
+                    contest.pin_path
+                ));
+            }
+            lines.push(
+                "The roster says which person this device speaks for; it says nothing about \
+                 whether that person is distinct from any other, nor whether this device was \
+                 retired after this checkout's roster was last updated."
+                    .to_string(),
+            );
+            lines.push(NODE_NEEDED.to_string());
+            Ok(lines)
+        }
         DeviceState::RootContested(contest) => Err(format!(
             "{no_node}\nThe participant roster at {} roots {} at {}, but this device pinned {} \
              ({}); a contested root is not standing.\n{NODE_NEEDED}",
@@ -666,8 +685,8 @@ fn roster_read() -> Option<(PathBuf, KeyRead)> {
     let key = match device_key::resolve_path() {
         // The snapshot reads captured bytes, compares any root pin without writing one, and
         // says why when it cannot read: that is unknown, never "stands for no one".
-        Ok(key) if key.is_file() => match crate::actor::device_state_snapshot(&root, &key) {
-            Ok(state) => KeyRead::Read(state),
+        Ok(key) if key.is_file() => match crate::actor::device_standing_snapshot(&root, &key) {
+            Ok(read) => KeyRead::Read(Box::new(read)),
             Err(reason) => KeyRead::Unreadable(reason),
         },
         Ok(key) => KeyRead::Absent(key.display().to_string()),
@@ -1794,7 +1813,10 @@ mod tests {
             NO_NODE,
             Some((
                 PathBuf::from("/repo"),
-                KeyRead::Read(DeviceState::Standing(roster_standing())),
+                KeyRead::Read(Box::new((
+                    DeviceState::Standing(roster_standing()),
+                    Beside::default(),
+                ))),
             )),
         )
         .expect("a device the roster names has a standing to read with no node");
@@ -1823,7 +1845,7 @@ mod tests {
             NO_NODE,
             Some((
                 PathBuf::from("/repo"),
-                KeyRead::Read(DeviceState::Unwitnessed),
+                KeyRead::Read(Box::new((DeviceState::Unwitnessed, Beside::default()))),
             )),
         )
         .expect_err("unknown standing is never read as standing");
@@ -1847,7 +1869,10 @@ mod tests {
             NO_NODE,
             Some((
                 PathBuf::from("/repo"),
-                KeyRead::Read(DeviceState::RootContested(contest)),
+                KeyRead::Read(Box::new((
+                    DeviceState::RootContested(contest),
+                    Beside::default(),
+                ))),
             )),
         )
         .expect_err("a contested root is not standing");
@@ -1855,6 +1880,42 @@ mod tests {
         assert!(refusal.contains("bafyreipinned"), "{refusal}");
         assert!(refusal.contains("bafyreifound"), "{refusal}");
         names_the_node(&refusal);
+    }
+
+    #[test]
+    fn with_no_node_a_contest_on_another_handle_is_printed_beside_the_standing() {
+        let contest = crate::actor::RootContest {
+            subject: "human:adam".into(),
+            handle: "adam".into(),
+            pinned: "did:key:z6Mkpinned".into(),
+            found: "did:key:z6Mkfound".into(),
+            pin_path: "/home/pins/adam.root".into(),
+            device: "did:key:z6Mkdevice".into(),
+        };
+        let lines = standing_without_node(
+            NO_NODE,
+            Some((
+                PathBuf::from("/repo"),
+                KeyRead::Read(Box::new((
+                    DeviceState::Standing(roster_standing()),
+                    Beside {
+                        contested: Some(contest),
+                    },
+                ))),
+            )),
+        )
+        .expect("the standing on the other handle is still read");
+        assert!(lines.contains(&roster_standing().describe()), "{lines:?}");
+        let text = lines.join("\n");
+        assert!(
+            text.contains(
+                "Beside it, the participant roster at /repo/.eprfs/status/participants roots \
+                 human:adam at did:key:z6Mkfound, but this device pinned did:key:z6Mkpinned \
+                 (/home/pins/adam.root); a contested root is not standing."
+            ),
+            "{text}"
+        );
+        names_the_node(&text);
     }
 
     #[test]
