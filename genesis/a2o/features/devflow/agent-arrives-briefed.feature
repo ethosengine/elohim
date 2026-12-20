@@ -1,5 +1,5 @@
 # Tags: @devflow, developer-workflow suite; @concern, the habit this checks; @act:host, one host, no network peers;
-# @requires:epr-cli, skipped without `epr`; @wip, no steps yet.
+# @requires:epr-cli, skipped without `epr`; @wip, its steps have no definitions yet.
 @e2e @devflow @concern:agents-arrive-briefed @act:host @requires:epr-cli @wip
 Feature: An agent arrives briefed at its target, so Matthew does not have to repeat himself
   As an agent arriving to do one piece of work
@@ -12,6 +12,9 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
   Vocabulary:
   - Device: one workspace bound to Matthew, keeping its own `epr` notes; his roster, carried by git, lists them.
   - Runtime: the program hosting an agent, whose hooks can show it text.
+  - Checkout: a working copy of the repository on a device. A device has one main checkout and may have worktrees: further checkouts linked to it,
+    each made for one line of work and removed when that work lands. A worktree is not a device: it has no roster entry and no note store of its own.
+    A note written from a worktree goes to the device's one note store, kept with its main checkout, so removing the worktree loses no note.
   - Conductor: an agent that dispatches others. Seat: the role an agent is dispatched to fill, such as implementer; an isolated seat judges unaided.
   - Target: the directory the work is about. Governance package: a directory's governed files (purpose, rules, habits). Habit: a promise bound to a runnable check, the scenario tagged with its name.
   - Task: one piece of work, given by a prompt, a dispatch, a commitment (a unit of work in the device's ledger) or a contract, recorded when given.
@@ -180,6 +183,17 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
     Then the brief pushed before the second implementer's first act gives that cause as the latest finding in the task's working record, with the note's address, naming the commitment it is on
     And it still lists the open correction on the garden import script, marked as written against earlier content of that script
     And its directory guide-stars give that rule with its reason, and the garden governance package's address as the source of both
+
+  Scenario: A finding on a commitment, recorded from a worktree, is read from the main checkout after that worktree is removed
+    Given "device-a" holds its main checkout and a worktree linked to it, made for the import task
+    And a conductor holding a covenant from Matthew dispatches an implementer, working in that worktree, with the import task at the garden directory
+    When that implementer records a cause as a finding on the import task's commitment, running `epr` inside the worktree
+    Then the note store kept with the main checkout holds that finding, and the worktree holds no note store of its own
+    When that implementer, still in the worktree, asks for its brief
+    Then the brief gives that finding as the latest finding in the task's working record
+    When the worktree is removed, as it is once the import task's work lands
+    And the conductor dispatches a second implementer, working in the main checkout, with the import task at the garden directory
+    Then the brief pushed before the second implementer's first act gives that finding as the latest finding in the task's working record, with the note's address
 
   Scenario: A task reported done lists the findings left open on it, and is not held back by them
     Given an implementer holds the import task's commitment, and recorded a cause as a finding on it, which no later note closes
