@@ -60,12 +60,21 @@ of the placement design's landing L1 and its landing L2, declared as stations so
 claimed.
 
 - [ ] **Finding-on-the-work** — the guidance an agent receives for a diagnosed cause is one note addressed to its claimed station (serves agents-arrive-briefed)
-- [ ] **Notes-by-subject** — the context read gathers a target's notes by address and by subject, marks a note written against different bytes, and omits closed corrections (serves agents-arrive-briefed)
-- [ ] **Position-reason-read** — the placement read shows, for a target, the governing position's own reason and any open correction against it, each with its source address, once notes are gathered by subject (serves agents-arrive-briefed)
+- [x] **Notes-by-subject** — the context read gathers a target's notes by address and by subject, marks a note written against different bytes, and omits closed corrections (serves agents-arrive-briefed)
+- [x] **Position-reason-read** — the placement read shows, for a target, the governing position's own reason and any open correction against it, each with its source address, once notes are gathered by subject (serves agents-arrive-briefed)
 - [ ] **One-note-store** — a note written in a worktree is read from the main checkout and survives the worktree's removal (serves agents-arrive-briefed)
-- [ ] **Findings-closed-at-fulfilment** — a fulfilment report dispositions each open finding on its station as became a position, superseded, or understood with no action (serves agents-arrive-briefed)
+- [x] **Findings-closed-at-fulfilment** — a fulfilment report dispositions each open finding on its station as became a position, superseded, or understood with no action (serves agents-arrive-briefed)
 
 Notes-cross is declared and is not told here; it is a later sprint.
+
+### Follow-on stations (declared 2026-12-20)
+
+Attribution-fail-closed exists because a ruling to fail closed inside epr-cli was withdrawn on 2026-12-20: the actor reader takes its lock with try_shared and rejects the whole log on any decode error, so a probe in epr-cli is racy. The work is kept on local branch `feat/attribution-fail-closed` (commit 5867870100). The fix belongs in the reader (epr-rea), which selects an Edge roll and is the steward's call to schedule.
+
+Reads-write-nothing exists because two device-runtime reads write, so a Codex read-only sandbox cannot run epr, and `Finding-on-the-work` is only partly verified for Codex.
+
+- [ ] **Attribution-fail-closed** — an attributed record is refused, naming the store and the cause, when the device actor store is present and cannot be read, and the reader waits a bounded time for the lock before it says so (serves agents-arrive-briefed)
+- [ ] **Reads-write-nothing** — a read-only epr command writes nothing on the device, so a seat in a read-only sandbox can run it (serves agents-arrive-briefed)
 
 ## Order of work
 
