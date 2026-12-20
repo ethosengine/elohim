@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: build-earns-reach-by-attestation
-version: 1
+version: 4
 ---
 
 - **F6-standing** — the standing record and council roster are redrafted as a Claude-ruled integrity design
@@ -26,3 +26,21 @@ version: 1
   Verify: `epr identity standing` on ethosengine with no node answers or names the node.
 
 - **3D** — **Reuse builds both ways in a granted multi-steward rehearsal.** A workspace and a CI peer reuse one another’s eligible outputs, reject stale inputs or invalid authority, and record avoided execution and transfer.
+
+- **F6-standing-port** — a recorded storage port that does not answer reads as no node: `epr identity standing` probes the port `.hc_ports` records, and when it does not answer refuses with the no-node refusal naming `.hc_ports`, without sweeping the other ports
+
+  After: F6-standing-local
+
+  Verify: a test in which `.hc_ports` records a port nothing answers on yields the no-node refusal naming `.hc_ports`, and no other port is probed.
+
+- **F6-standing-contest** — a root contest on any pinned handle is shown beside a standing read on another handle, and a standing never hides it
+
+  After: F6-standing-local
+
+  Verify: a test with two handles, one standing and one whose root pin mismatches, prints both; today the final match in `device_state_with` lets the standing hide the contest.
+
+- **F6-standing-unreadable** — a roster file or root pin that cannot be read is named in the refusal and is never skipped silently
+
+  After: F6-standing-local
+
+  Verify: a test with one unreadable roster file, and one with an unreadable pin, each yields the "could not be read" refusal naming the path.

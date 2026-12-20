@@ -2535,10 +2535,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-20 (status unchanged) — F6-k1 renewed on corrected storage totals (5,945 unfiltered, 58 ignored, one nested), both focused tests green and independent review bafyreihh6q233. Shadow only. Appointment pending.
-    evidence-fingerprint: sha256:01f3c135d4d76747
-    evidence-bytes: 14406
-    evidence-entries: 33
+      DELTA 2026-12-20 (status unchanged; station F6-standing-local fulfilled and approved in technical review, verdict bafyreieaui237aoxtnik2dkzrovw5ezt2ojvkjxeguoa7q6z6ff4qg7bxu by another seat; acceptance not yet appointed). `epr identity standing` answers on a device that runs no node: landed at 12c501bfbedc in three epr-cli commits. On Ethosengine at 03:19Z, with no node, no `.hc_ports` and `ELOHIM_NODE_URL` unset, it exited 0 and named human:matthew from the tracked roster (Ethosengine's report; its transcript is at `genesis/a2o/reports/recovery/ci-six/standing/device-transcript` on that device). The roster is read only on a typed no-node refusal, because the first form matched the refusal's opening words and a `--node` value that began with them reached the roster and exited 0. A device key that cannot be read now prints "could not be read", because "stands for no one" was a claim the read did not support. Shem did not run eprfs for this head: the landing reused Ethosengine's green of 1192 s for the same closure. The review deferred three things, now declared as stations: F6-standing-port, F6-standing-contest and F6-standing-unreadable.
+    evidence-fingerprint: sha256:c3adbe8eae3468f9
+    evidence-bytes: 15563
+    evidence-entries: 34
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;

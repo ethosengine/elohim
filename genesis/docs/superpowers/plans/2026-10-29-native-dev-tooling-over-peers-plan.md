@@ -831,9 +831,15 @@ Preflight passed its submodule and pin checks and found the push hook executable
 The registered actor's fulfilment is `bafyreidpat5ok2awe54xztcmdjbhnnkttbjrcrim2ipzbpghxaefkb3czm`.
 The pin comparison and command output are in `genesis/a2o/reports/recovery/f3-local-pins/`.
 
-- [ ] **F6-standing-local — an agent's standing is readable on a device that runs no storage node (from its fold or a sibling's), or the refusal names the node it needs** (serves build-earns-reach-by-attestation)
+- [x] **F6-standing-local — an agent's standing is readable on a device that runs no storage node (from its fold or a sibling's), or the refusal names the node it needs** (serves build-earns-reach-by-attestation)
 
 F6-probe's first refusal: `epr identity standing` needs a running storage node. Layer (b), the brit signer to `agent_cid` binding, is F6's existing part and is not this station.
+
+Three stations named by the F6-standing-local review of 2026-12-20 (each waits on F6-standing-local; none blocked its landing at `12c501bfbedc`):
+
+- [ ] **F6-standing-port — a recorded storage port that does not answer reads as no node: `epr identity standing` probes the port `.hc_ports` records, and when it does not answer refuses with the no-node refusal naming `.hc_ports`, without sweeping the other ports** (serves build-earns-reach-by-attestation)
+- [ ] **F6-standing-contest — a root contest on any pinned handle is shown beside a standing read on another handle, and a standing never hides it** (serves build-earns-reach-by-attestation)
+- [ ] **F6-standing-unreadable — a roster file or root pin that cannot be read is named in the refusal and is never skipped silently** (serves build-earns-reach-by-attestation)
 
 Four stations named by the F4-ask Verify of 2026-11-23 (appended; the order above is unchanged):
 
