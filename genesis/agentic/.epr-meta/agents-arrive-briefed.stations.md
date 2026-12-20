@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 17
+version: 27
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -89,3 +89,57 @@ version: 17
 - **Reads-write-nothing** — a read-only epr command writes nothing on the device, so a seat in a read-only sandbox can run it
 
   Verify: epr flow context and epr session id run to exit 0 inside a Codex read-only sandbox
+
+- **Rollup-cost** — the seconds of the all-stations read and of the plan-level context read are attributed to their legs before any roll-up is built
+
+  Verify: a profile on Shem names the share of ledger decode, declaration history, binding verification, actor-store decode and per-station evidence in each of the two reads, recorded as a delta in this habit's atom
+
+- **Presence-declared** — the brief presence read shows a sibling's record against the station it belongs to, and reads not declared here only for a station this device does not declare
+
+  Verify: with push-gate-pays-once/A declared on this device, the brief presence read shows the sibling's fulfilment against A and not as undeclared, inside the seven seconds its hook allows
+
+- **Read-computes-once** — within one read, a judgment over the same records is computed once and the actor store is decoded once
+
+  After: Rollup-cost
+
+  Verify: with the timing switch on, the all-stations read decodes the actor store once and validates each record once; its output is byte-identical to the read before the change on the same ledger; nothing is kept after the read ends
+
+- **Established-once** — a commitment's evidence is established when it is acted on and attested, and a read takes that attestation at its word while the records under it are unchanged
+
+  After: Read-computes-once
+
+  Verify: in shadow first: over every commitment on Shem's ledger and on a second device, the attested result equals the result established afresh, and a fixture that changes each input the judgment reads in turn changes the key; an attestation whose signed result was altered is found on a controlled draw; a disagreement is appended by an explicit act and never by a read; restoration needs the disputed key established again and the steward's ruling; an attestation from a device the steward has not admitted counts for nothing
+
+- **Rollup-scope** — the station read takes a habit or a plan as its scope and prints every station that scope refers to, each with this device's own state
+
+  After: Rollup-cost
+
+  Verify: for a plan that refers to 39 stations across nine habits, one read prints 39 rows with none left for a further request, a station of an inactive habit with no claim included, and each state equals the context read's state for that station
+
+- **Rollup-witnesses** — a sibling's record beside a station names the store it belongs to and every admitted device that serves it, and reads crossed, not bound when no serving device binds
+
+  Verify: where two admitted devices serve one store the row names the store and both devices; a station with records from two stores shows both; an unbound record leaves this device's action as it was and reads crossed, not bound with its reason; the crossing record gains no field
+
+- **Rollup-why** — each roll-up row carries the count and addresses of its station's open findings and rulings, from the one selection the fulfilment report uses
+
+  After: Notes-by-subject, Rollup-scope
+
+  Verify: the fulfilment report and the roll-up call one shared selection and for one station list the same open findings; a steward's ruling prints in its own words and another session's as an address; the read stores nothing and says its notes are this device's only
+
+- **Rollup-household** — the station read gives two readings side by side, what this device's own records hold and what the steward's admitted devices hold between them, and names the stations where the two differ
+
+  After: Rollup-scope, Rollup-witnesses, Cross-live-proof, Read-computes-once
+
+  Verify: run on Shem and on a second device: each habit shows the device reading, the household reading from bound records and the stations that differ; a sibling's fulfilment moves the household reading and the difference and changes no state, review or acceptance on this device; each device shows the age of its last folded head and the age of each sibling record reads unknown
+
+- **Rollup-view** — the Avodah progress view reads a plan's roll-up through the reconciliation reader it reads today, with the household reading beside the device's
+
+  After: Rollup-scope
+
+  Verify: the view renders a plan's stations from the roll-up, and a sibling's record arriving moves the household reading and is not reported as this device's evidence changing
+
+- **Rollup-in-seconds** — a steward asks where a plan stands and gets every station, what this device holds, what the household holds and where the two differ, in one read, in seconds
+
+  After: Rollup-household, Rollup-why, Rollup-view
+
+  Verify: the two scenarios tagged @concern:agents-arrive-briefed in station-identity.feature pass, and the read of the 39-station plan completes within the seconds the design states, three times on Shem and once on a second device
