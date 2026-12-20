@@ -22,6 +22,8 @@ retire-when: >
   in the arc doc — the CI roll is then no longer a delivery path for the class and the
   register describes a product, not a practice.
 ---
+DELTA 2026-12-20 (F5, method check). Shem #9753–9754 reported that all four native device-follow executables at 8cc1150d differed from the release despite matching compiler and profile. Only the release recipe with its pinned Linux image reproduced the published closure. A native build cannot stand in for that comparison.
+
 DELTA 2026-12-20 (private F5 correction). Shem #9717 independently matched the four release files and alias closure. The first manifest incorrectly named the verifier as builder. A separate head bafkr4igarixe43x2oxyhrmcfcva4nzh6mj6lncamykvebg3imzcvsinwiu names the GitHub release workflow and passed the round trip and refusal tests before Berth #713–717.
 
 DELTA 2026-12-20 (status unchanged). Private Brit 0.4.3 test head bafkr4igyylvn4v63ife6tvvla6xpitflw74iw6yk6wkh62iza2kupuaqnq reached Shem via Berth #697–701. Shem verified 2,215 bytes and the manifest CID in #9712. Two local tests cover staging, refusal and changelog projection. No fulfilled commitment named the release commit. This trial extends the schema only in memory and elects no production head.
