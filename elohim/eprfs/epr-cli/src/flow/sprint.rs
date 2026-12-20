@@ -36,6 +36,15 @@ pub(crate) fn household_state(local: &str, contacts: &[&crossing::CrossedReading
         .unwrap_or(STATES[0])
 }
 
+// A stale local record still contributes to the historical count. Only a
+// delivery against the current wording can account for a checked box.
+fn current_delivery(local: &str, contacts: &[&crossing::CrossedReading]) -> bool {
+    matches!(local, "fulfilled" | "accepted")
+        || contacts
+            .iter()
+            .any(|peer| peer.bound && matches!(peer.recorded_state, Some("fulfilled" | "accepted")))
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Counts {
@@ -307,6 +316,7 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
         let state = timing::time("sprint.stations.reading", || readings.state(s));
         let device = device_state(&state);
         let household = household_state(&state, &contacts);
+        let unsupported_tick = tick == Some(true) && !current_delivery(&state, &contacts);
         total.add(&s.address, device, household);
         by_habit
             .entry(&s.habit)
@@ -401,7 +411,7 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
             }
             if let Some(ticked) = tick {
                 line.push_str(if ticked { " [x]" } else { " [ ]" });
-                if ticked && !matches!(household, "fulfilled" | "accepted") {
+                if unsupported_tick {
                     line.push_str(" tick without current delivery");
                 }
             }
@@ -436,7 +446,7 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
             highlights.push((priority, line));
         }
         rows.push(json!({
-            "address": s.address, "tick": tick, "deviceState": device, "householdState": household,
+            "address": s.address, "tick": tick, "unsupportedTick": unsupported_tick, "deviceState": device, "householdState": household,
             "intentions": intentions, "why": why, "peerReviews": peer_reviews.get(&s.address),
             "title": s.title, "verify": s.declaration.as_ref().and_then(|d| d.verify.as_deref()),
             "path": s.path, "line": s.line, "activeHabit": active, "state": state,
@@ -524,6 +534,32 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stale_local_delivery_needs_a_current_bound_copy_to_support_a_tick() {
+        let mut peer = super::crossing::CrossedReading {
+            address: "tend/A".into(),
+            device: "sibling".into(),
+            served_by: vec![],
+            recorded_state: Some("fulfilled"),
+            lines: vec![],
+            claimed: false,
+            complete_claim: false,
+            provider: None,
+            bound: false,
+            store: "store".into(),
+        };
+        for state in ["fulfilled", "accepted"] {
+            let stale = format!("{state}, {}", super::rec::STALE_READING);
+            assert_eq!(super::household_state(&stale, &[]), state);
+            assert!(super::current_delivery(state, &[]));
+            assert!(!super::current_delivery(&stale, &[]));
+            peer.bound = false;
+            assert!(!super::current_delivery(&stale, &[&peer]));
+            peer.bound = true;
+            assert!(super::current_delivery(&stale, &[&peer]));
+        }
+    }
+
     #[test]
     fn remote_evidence_requires_coordination_and_never_grants_local_acceptance() {
         assert_eq!(
