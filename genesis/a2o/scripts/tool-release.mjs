@@ -21,6 +21,7 @@ import {
   publishRelease,
   recordCid,
   toolValidator,
+  verifyArchivedBrit,
 } from './brit-private-release.mjs';
 
 const tools = {
@@ -34,7 +35,8 @@ const tools = {
 const triple = 'x86_64-unknown-linux-gnu';
 const read = path => JSON.parse(readFileSync(path));
 const record = value => recordCid(encode(value));
-const run = (cwd, command, args) => execFileSync(command, args, { cwd, encoding: 'utf8' }).trim();
+const runCommand = (cwd, command, args) =>
+  execFileSync(command, args, { cwd, encoding: 'utf8' }).trim();
 
 function descriptor(tool) {
   assert(Object.hasOwn(tools, tool), 'unknown tool');
@@ -62,7 +64,7 @@ export function verifyProduction(receipt, gate, key, note, bytes) {
 
 // The local gate and artifact tools supply the evidence. A release document cannot
 // vouch for its own source, method, target, or passing test status.
-export function nativeEvidence(tool, repo, methods, dir) {
+export function nativeEvidence(tool, repo, methods, dir, run = runCommand) {
   const { files, gate, isa } = descriptor(tool);
   assert(gate);
   const commit = run(repo, 'brit', ['rev-parse', 'HEAD']);
@@ -220,8 +222,26 @@ export function retrieve(store, destination, expected, target, signal) {
     const data = readFileSync(join(store, blobCid));
     assert.equal(data.length, bytes);
     assert.equal(blob(data), blobCid);
-    return { filename, data };
+    return { filename, data, blobCid };
   });
+  const outputs = Object.fromEntries(verified.map(({ filename, blobCid }) => [filename, blobCid]));
+  if (tool === 'brit') verifyArchivedBrit(expected, outputs);
+  else {
+    const { source, inventory, keyCid } = expected.derivation;
+    const closure = record(outputs);
+    assert.equal(expected.closure, closure, 'different executable closure');
+    assert.deepEqual(
+      inventory.map(({ filename, output }) => [filename, output]),
+      Object.entries(outputs),
+      'different producer inventory'
+    );
+    assert.equal(
+      keyCid,
+      record({ source, inventory, closure, appliesTo: target }),
+      'different derivation key'
+    );
+    assert.equal(source.commit, expected.provenance.builtFrom.gitCommit);
+  }
   mkdirSync(destination, { mode: 0o700 });
   const stage = mkdtempSync(join(destination, '.partial-'));
   try {

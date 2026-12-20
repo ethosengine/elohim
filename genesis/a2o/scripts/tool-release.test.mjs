@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { blob, publishRelease } from './brit-private-release.mjs';
-import { describe, retrieve, verifyProduction } from './tool-release.mjs';
+import { describe, retrieve, verifyProduction, nativeEvidence } from './tool-release.mjs';
 
 function fixture(t, tool) {
   const dir = mkdtempSync(join(tmpdir(), 'private-tools-'));
@@ -122,4 +122,61 @@ test('the native producer must bind each output to the actual gate inputs and bu
     assert.throws(() => verify({ ...receipt, [field]: undefined }));
   }
   assert.throws(() => verifyProduction(receipt, 'eprfs', key, note, Buffer.alloc(bytes.length)));
+});
+
+test('a consistent store cannot certify its own false closure or release key', t => {
+  for (const field of ['closure', 'keyCid']) {
+    const { dir, store, release, draw } = fixture(t, 'ark');
+    if (field === 'closure') release.closure = 'wrong';
+    else release.derivation.keyCid = 'bafyrei' + 'b'.repeat(52);
+    publishRelease(store, dir, release);
+    assert.throws(draw, /closure|derivation key/);
+  }
+});
+
+test('nativeEvidence admits only a verified green bound to this signer, step and full commit', t => {
+  const { dir } = fixture(t, 'ark');
+  const commit = 'c'.repeat(40);
+  const note = {
+    commit,
+    agentId: 'builder',
+    epoch: 3,
+    scheme: 0,
+    key: [1],
+    sig: [2],
+    success: true,
+    stepName: 'gate:elohim-ark',
+    cid: 'note',
+    inputsHash: 'closure',
+  };
+  function probe(row) {
+    return nativeEvidence('ark', dir, dir, dir, (_repo, command, args) => {
+      if (command === 'brit') return commit;
+      assert.equal(command, 'brit-build-ref');
+      if (args.includes('signer')) return JSON.stringify({ agentId: 'builder' });
+      assert.deepEqual(args.slice(2), [
+        'build',
+        'get',
+        '--step',
+        note.stepName,
+        '--commit',
+        commit,
+      ]);
+      return row ? JSON.stringify(row) : '';
+    });
+  }
+  assert.throws(() => probe(null), /no verified gate evidence/);
+  for (const change of [
+    { epoch: 2 },
+    { epoch: 4 },
+    { sig: [] },
+    { commit: 'd'.repeat(40) },
+    { commit: undefined },
+    { success: false },
+    { agentId: 'other' },
+    { stepName: 'gate:eprfs' },
+  ])
+    assert.throws(() => probe({ ...note, ...change }), /missing verified green/);
+  // Only a matching row reaches the independent method read.
+  assert.throws(() => probe(note), /ENOENT.*ark.json/);
 });
