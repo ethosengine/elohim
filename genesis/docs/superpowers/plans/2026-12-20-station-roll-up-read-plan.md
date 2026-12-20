@@ -39,31 +39,31 @@ design with its date:
 
 ## Order of attack
 
-- [ ] **Rollup-scope** — the station read takes a habit or a plan as its scope and prints every station that scope refers to, each with this device's own state (serves agents-arrive-briefed)
+- [x] **Rollup-scope** — the station read takes a habit or a plan as its scope and prints every station that scope refers to, each with this device's own state (serves agents-arrive-briefed)
 
   Start here: this is the steward's question. Give the all-stations read `--sprint --on <habit atom | plan>`; a scope prints every station it refers to and lifts the inactive-habit skip. Keep `station-sprint@1` readable by `genesis/orchestrator/sprint.mjs`. It answers the question on one device even before anything is faster.
 
-- [ ] **Presence-declared** — the brief presence read shows a sibling's record against the station it belongs to, and reads not declared here only for a station this device does not declare (serves agents-arrive-briefed)
+- [x] **Presence-declared** — the brief presence read shows a sibling's record against the station it belongs to, and reads not declared here only for a station this device does not declare (serves agents-arrive-briefed)
 
   Small, and it is what an arriving agent sees first. The brief presence read passes an empty declaration set, so every sibling record reads not declared here.
 
-- [ ] **Rollup-witnesses** — a sibling's record beside a station names the store it belongs to and every admitted device that serves it, and reads crossed, not bound when no serving device binds (serves agents-arrive-briefed)
+- [x] **Rollup-witnesses** — a sibling's record beside a station names the store it belongs to and every admitted device that serves it, and reads crossed, not bound when no serving device binds (serves agents-arrive-briefed)
 
   Who in the household vouches for a record. Expose beside `CrossedReading.device` the set of admitted devices that passed copies of a store, and the replayed state. Add no field to the crossing record and do not repurpose `device`.
 
-- [ ] **Rollup-household** — the station read gives two readings side by side, what this device's own records hold and what the steward's admitted devices hold between them, and names the stations where the two differ (serves agents-arrive-briefed)
+- [x] **Rollup-household** — the station read gives two readings side by side, what this device's own records hold and what the steward's admitted devices hold between them, and names the stations where the two differ (serves agents-arrive-briefed)
 
   The two readings side by side and the stations where they differ: the picture a household shares. A sibling's record changes no state, review or acceptance here. Needs a second device for its Verify.
 
-- [ ] **Rollup-why** — each roll-up row carries the count and addresses of its station's open findings and rulings, from the one selection the fulfilment report uses (serves agents-arrive-briefed)
+- [x] **Rollup-why** — each roll-up row carries the count and addresses of its station's open findings and rulings, from the one selection the fulfilment report uses (serves agents-arrive-briefed)
 
   What is open on a station and why, so an agent arrives knowing the reasons and not only the states. Extract the selection the fulfilment report already makes (`fulfill.rs:574-609`), share one closure index across rows, add ruling selection. If it filters the ledger itself it is a second read and will drift.
 
-- [ ] **Rollup-view** — the Avodah progress view reads a plan's roll-up through the reconciliation reader it reads today, with the household reading beside the device's (serves agents-arrive-briefed)
+- [x] **Rollup-view** — the Avodah progress view reads a plan's roll-up through the reconciliation reader it reads today, with the household reading beside the device's (serves agents-arrive-briefed)
 
   The same picture for a person who is not at a terminal. Decide whether the household reading travels as a separate reading or the Avodah view compares the device reading only (`work-progress.ts:71-72` compares the whole of a subject's readings today).
 
-- [ ] **Plan-stands-answered** — a steward asks where a plan stands and gets every station, what this device holds, what the household holds and where the two differ, with what is open on each and why, in one read, and can act on it without reconciling records by hand (serves agents-arrive-briefed)
+- [x] **Plan-stands-answered** — a steward asks where a plan stands and gets every station, what this device holds, what the household holds and where the two differ, with what is open on each and why, in one read, and can act on it without reconciling records by hand (serves agents-arrive-briefed)
 
   The finish line: the two scenarios in `genesis/a2o/features/devflow/station-identity.feature` pass, and a session that did not do the work can answer from one read. The seconds are one clause of its check.
 
@@ -74,11 +74,11 @@ all-stations read is this device establishing again the evidence of its own comm
 everything done with sibling records costs under 0.3 s. That finding says the household picture
 is cheap to add; it is not why the picture is built.
 
-- [ ] **Rollup-cost** — the seconds of the all-stations read and of the plan-level context read are attributed to their legs before any roll-up is built (serves agents-arrive-briefed)
+- [x] **Rollup-cost** — the seconds of the all-stations read and of the plan-level context read are attributed to their legs before any roll-up is built (serves agents-arrive-briefed)
 
   The timing switch is built on branch `feat/rollup-cost-profile` and three runs are in the design's section 10. What is owed is the landing of that branch and the shares as a delta in the habit atom.
 
-- [ ] **Read-computes-once** — within one read, a judgment over the same records is computed once and the actor store is decoded once (serves agents-arrive-briefed)
+- [x] **Read-computes-once** — within one read, a judgment over the same records is computed once and the actor store is decoded once (serves agents-arrive-briefed)
 
   One read decodes the actor store 3,849 times and validates 152 records 608 times; compute each once and keep nothing after the read ends. Only the finish line's seconds clause waits on it.
 
