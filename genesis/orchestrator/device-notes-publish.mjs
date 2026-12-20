@@ -41,7 +41,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveBin } from './gate-evidence.mjs';
-import { encodeRefSegment } from './scripts/brit-attest.mjs';
+import { BUILD_NOTE_EPOCHS, encodeRefSegment } from './scripts/brit-attest.mjs';
 
 export const LOCAL_PREFIX = 'refs/notes/brit/build/';
 
@@ -210,8 +210,9 @@ function checkEpochs(root, before, after, opts) {
     if (!blob) throw new Error('removed attachment');
     const body = JSON.parse(mustGit(root, ['cat-file', 'blob', blob], opts));
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('invalid note');
-    if (!Object.hasOwn(body, 'epoch')) return 1;
-    if (!Number.isSafeInteger(body.epoch) || body.epoch < 1) throw new Error('invalid epoch');
+    const first = Math.min(...BUILD_NOTE_EPOCHS);
+    if (!Object.hasOwn(body, 'epoch')) return first;
+    if (!Number.isSafeInteger(body.epoch) || body.epoch < first) throw new Error('invalid epoch');
     return body.epoch;
   };
   const next = attachments(after);
