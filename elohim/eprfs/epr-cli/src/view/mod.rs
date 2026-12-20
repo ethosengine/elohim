@@ -5,6 +5,7 @@ pub mod declaration;
 mod evidence;
 mod readings;
 mod snapshot;
+mod station_rollup;
 
 use declaration::{CaptureSelection, Declaration};
 use eprfs_core::BlobCid;
@@ -109,6 +110,21 @@ fn project_checked(
         &mut diagnostics,
     )?;
     // The repository's station declarations at this commit, captured whole (P1d, review #3).
+    if declaration
+        .readings
+        .values()
+        .any(|reading| reading.reader == declaration::NativeReader::Reconciliation)
+    {
+        for (name, spec) in &declaration.sources {
+            if spec.reader == declaration::ArtifactReader::Habit {
+                for path in &files[name] {
+                    if let Some(atom) = path.strip_suffix(".habit.md") {
+                        capture.read(&format!("{atom}.stations.md"), true)?;
+                    }
+                }
+            }
+        }
+    }
     let stations = readings::capture_stations(root, &mut capture);
     let inputs = readings::Inputs::new(&declaration, &capture.bytes, &files, &stations)?;
     let mut subjects = Vec::new();
@@ -274,6 +290,10 @@ fn project_checked(
                     include_str!("declaration.rs"),
                     include_str!("capture.rs"),
                     include_str!("readings.rs"),
+                    include_str!("station_rollup.rs"),
+                    include_str!("../flow/station_crossing.rs"),
+                    include_str!("../flow/station_files.rs"),
+                    include_str!("../flow/sprint.rs"),
                     include_str!("evidence.rs"),
                     include_str!("snapshot.rs")
                 ),

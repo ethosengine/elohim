@@ -55,6 +55,13 @@ export default function () {
       paths: ['features/devflow/build-forecast.feature'],
       format: ['progress'],
     },
+    'station-rollup': {
+      requireModule: ['tsx'],
+      require: ['steps/devflow/station-rollup.steps.ts'],
+      paths: ['features/devflow/station-identity.feature'],
+      tags: '@concern:agents-arrive-briefed',
+      format: ['progress'],
+    },
     'standing-presence': {
       requireModule: ['tsx'],
       require: ['steps/compute/standing-presence.steps.ts'],

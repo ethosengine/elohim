@@ -11,6 +11,7 @@ import {
   evidenceSummary,
   movement,
   remainingActions,
+  stationRollup,
   strings,
 } from './work-progress';
 
@@ -27,8 +28,11 @@ import type { Subject } from './view-contract';
 export class DeclaredViewComponent implements OnInit {
   readonly view = inject(DeclaredViewService);
   private readonly route = inject(ActivatedRoute);
+  readonly hasStationProgress = computed(() =>
+    this.current()?.projection.subjects.some(subject => stationRollup(subject).length > 0)
+  );
   readonly tab = linkedSignal({
-    source: () => Boolean(this.current()?.projection.composition),
+    source: () => Boolean(this.current()?.projection.composition ?? this.hasStationProgress()),
     computation: (composed, previous): string => {
       if (previous?.source === composed) return previous.value;
       return composed ? 'Progress' : 'Board';
@@ -67,24 +71,33 @@ export class DeclaredViewComponent implements OnInit {
       ]
   );
   readonly tabs = computed(
-    () => this.current()?.projection.composition?.views ?? ['Board', 'Burndown', 'Sources']
+    () =>
+      this.current()?.projection.composition?.views ??
+      (this.hasStationProgress()
+        ? ['Progress', 'Board', 'Burndown', 'Sources']
+        : ['Board', 'Burndown', 'Sources'])
   );
   readonly board = computed(() =>
     this.current() ? collection(this.current(), this.group()) : undefined
   );
   readonly progressQuery = signal('');
-  readonly focusSubjects = computed(
-    () =>
-      this.current()?.projection.subjects.filter(s =>
-        this.current()?.projection.composition?.groups.some(
-          g => g.role === 'focus' && field(s, '$group') === g.id
-        )
-      ) ?? []
-  );
+  readonly focusSubjects = computed(() => {
+    const projection = this.current()?.projection;
+    if (!projection) return [];
+    const groups = projection.composition?.groups;
+    return projection.subjects.filter(subject =>
+      groups
+        ? groups.some(group => group.role === 'focus' && field(subject, '$group') === group.id)
+        : stationRollup(subject).length > 0
+    );
+  });
+  progressTitle(subject: Subject): string {
+    return field(subject, this.current().presentation.titleField) || subject.identity;
+  }
   readonly progressSubjects = computed(() => {
     const query = this.progressQuery().trim().toLowerCase();
     return this.focusSubjects().filter(subject =>
-      `${field(subject, '$title')} ${subject.identity} ${subject.source}`
+      `${this.progressTitle(subject)} ${subject.identity} ${subject.source}`
         .toLowerCase()
         .includes(query)
     );
@@ -93,6 +106,7 @@ export class DeclaredViewComponent implements OnInit {
   readonly strings = strings;
   readonly evidenceSummary = evidenceSummary;
   readonly remainingActions = remainingActions;
+  readonly stationRollup = stationRollup;
   change(subject: Subject): string {
     return movement(subject, this.current(), this.previous());
   }

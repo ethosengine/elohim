@@ -3937,7 +3937,7 @@ fn a_fulfil_on_a_station_lists_the_findings_left_open_on_it() {
         .to_string_of_base(cid::multibase::Base::Base58Btc)
         .unwrap();
     assert_ne!(became_base58, became);
-    note(
+    let ruling = note(
         "ruling",
         "became genesis/orchestrator/.epr-meta#gate-reads",
         Some(&became_base58),
@@ -3954,6 +3954,23 @@ fn a_fulfil_on_a_station_lists_the_findings_left_open_on_it() {
         "a fulfil with an open finding is still recorded: {outcome}"
     );
     let findings = outcome["open_findings"].as_array().expect("open findings");
+    let before = fx.records().len();
+    let sprint = fx.ok(&["flow", "stations", "--sprint", "--on", PLAN, "--json"]);
+    assert_eq!(fx.records().len(), before, "a read appended to the ledger");
+    let station = sprint["stations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["address"] == A)
+        .expect("station in scoped sprint");
+    let why = &station["why"];
+    assert_eq!(why["openFindingCount"], findings.len());
+    assert_eq!(
+        why["openFindings"],
+        serde_json::json!(findings.iter().map(|f| &f["cid"]).collect::<Vec<_>>())
+    );
+    assert_eq!(why["rulingCount"], 1);
+    assert_eq!(why["rulings"], serde_json::json!([{ "cid": ruling }]));
     let listed: Vec<(&str, &str)> = findings
         .iter()
         .map(|f| (f["cid"].as_str().unwrap(), f["kind"].as_str().unwrap()))
@@ -4043,3 +4060,72 @@ fn one_command(line: &str) -> bool {
     }
     !quoted
 }
+
+#[test]
+fn sprint_scope_matches_context_for_all_39_stations_of_nine_inactive_habits() {
+    let fx = Fixture::new();
+    let mut plan =
+        String::from("---\nid: parent\nkind: work\nstatus: open\n---\n\n## Stations\n\n");
+    for n in 0..9 {
+        let id = format!("inactive-{n}");
+        write(&fx.root, &format!(".epr-meta/{id}.habit.md"), &habit(&id));
+        let mut file = format!("---\nepr-stations-version: 1\nhabit: {id}\nversion: 1\n---\n\n");
+        for i in (n..39).step_by(9) {
+            let title = format!("deliver number {i}");
+            plan.push_str(&format!("- [ ] **S{i}** — {title} (serves {id})\n\n"));
+            file.push_str(&format!(
+                "- **S{i}** — {title}\n\n  Verify: check delivery {i}\n\n"
+            ));
+        }
+        file.push_str(
+            "- **Outside** — outside the plan\n\n  Verify: only the habit includes this\n",
+        );
+        write(&fx.root, &format!(".epr-meta/{id}.stations.md"), &file);
+    }
+    fx.edit(PLAN, &plan);
+    fx.claim("inactive-0/S0");
+    let read = fx.ok(&["flow", "stations", "--sprint", "--on", PLAN, "--json"]);
+    let rows = read["stations"].as_array().unwrap();
+    assert_eq!(rows.len(), 39);
+    assert_eq!(read["habits"].as_object().unwrap().len(), 9);
+    assert_eq!(read["skipped"], 0);
+    let expected = station_rows(&fx.context(PLAN).reconciliation);
+    assert_eq!(expected.len(), 39);
+    for (address, _, state, _) in expected {
+        let row = rows.iter().find(|r| r["address"] == address).unwrap();
+        assert_eq!(row["state"], state);
+        assert_eq!(row["activeHabit"], false);
+    }
+    let plain = fx.epr(&["flow", "stations", "--sprint", "--on", PLAN]);
+    assert!(plain.status.success());
+    let output = String::from_utf8(plain.stdout).unwrap();
+    assert_eq!(
+        output.lines().filter(|line| line.starts_with('[')).count(),
+        39
+    );
+    assert!(!output.contains("more ·"));
+    let atom = fx.ok(&[
+        "flow",
+        "stations",
+        "--sprint",
+        "--on",
+        ".epr-meta/inactive-0.habit.md",
+        "--json",
+    ]);
+    assert_eq!(atom["stations"].as_array().unwrap().len(), 6);
+    assert!(atom["stations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["address"] == "inactive-0/Outside"));
+    let bare = fx.ok(&["flow", "stations", "--sprint", "--json"]);
+    assert_eq!(bare["version"], "station-sprint@1");
+    assert_eq!(bare["skipped"], 47);
+    assert!(!fx
+        .epr(&["flow", "stations", "--sprint", "--on", "missing.md"])
+        .status
+        .success());
+}
+
+#[path = "support/station_rollup.rs"]
+mod station_rollup;

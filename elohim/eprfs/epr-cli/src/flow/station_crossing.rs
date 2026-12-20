@@ -1429,6 +1429,10 @@ pub struct CrossedReading {
     /// The station address as declared here, else as the envelope labels it.
     pub address: String,
     pub device: String,
+    /// Admitted senders of these copies whose verified statements list this store.
+    pub served_by: Vec<String>,
+    /// Current bound prefix, as recorded there. Never input to local evidence or choices.
+    pub recorded_state: Option<&'static str>,
     /// The lines this station reads, in the order §8 lists them.
     pub lines: Vec<String>,
     /// Bound standing claim. A local claim always remains possible.
@@ -1682,7 +1686,9 @@ fn visit_chains(
         let label = short_device(&shown);
         let mut reading = CrossedReading {
             address,
-            device: shown.clone(),
+            device: shown,
+            served_by: bound_devices.iter().cloned().collect(),
+            recorded_state: None,
             lines: Vec::new(),
             claimed: false,
             complete_claim: false,
@@ -1747,13 +1753,13 @@ fn visit_chains(
                 reading.lines.extend(state.lines(&label));
                 // Review of 592cddbc25, finding 10: a claim made against other wording of the
                 // station does not take it off this device's work.
-                if let (true, Some(sealed)) = (state.claimed, state.wording.as_deref()) {
-                    if !wording.is_empty() && sealed != wording {
-                        reading.claimed = false;
-                        reading.lines.push(format!(
-                            "claimed on {label} against other wording; actionable here"
-                        ));
-                    }
+                if !wording.is_empty() && state.wording.as_ref().is_some_and(|w| w != wording) {
+                    reading.claimed = false;
+                    reading.lines.push(format!(
+                        "claimed on {label} against other wording; actionable here"
+                    ));
+                } else {
+                    reading.recorded_state = state.recorded_state();
                 }
                 if pending > 0 {
                     reading
@@ -1863,6 +1869,20 @@ struct State {
 }
 
 impl State {
+    /// Replay already joins each event to the current claim. Neither a technical review
+    /// nor an appointment is an acceptance, and a refused acceptance leaves delivery intact.
+    fn recorded_state(&self) -> Option<&'static str> {
+        if self.acceptance.as_deref() == Some("approved") {
+            Some("accepted")
+        } else if self.fulfilled {
+            Some("fulfilled")
+        } else if self.claimed {
+            Some("claimed")
+        } else {
+            None
+        }
+    }
+
     fn lines(&self, device: &str) -> Vec<String> {
         let mut lines = Vec::new();
         if self.claimed {

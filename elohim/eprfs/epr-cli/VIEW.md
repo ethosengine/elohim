@@ -71,6 +71,29 @@ edge carries the exact target byte CID.
 - `habit`: the existing habit reading from its declared input. An optional
   `relationship` limits it to targets resolved by that relationship.
 
+For a private plan view on the checkout holding the ledger, run
+`just dev view genesis/agentic/.epr-meta/station-rollup.view.json`. Progress
+shows each station on this device and across the household. An admitted
+sibling's delivery or acceptance is shown as recorded there. Only this
+device's reconciliation affects the evidence and acceptance indicators.
+The example captures the two named plans, their habit declarations, the
+local ledger and actors, and the repository, serving and roster bindings.
+Only linked reports and their named evidence under the five declared
+`evidence_roots` are followed. Add a root for a new review directory or
+its acceptances will require revalidation in the view. Treat retained
+copies as private, including their evidence. A linked worktree without the device's
+ledger cannot substitute a second checkout's files during capture.
+
+When a reconciliation source includes a habit atom, the view also captures
+its sibling stations file if present. A plan line refers to that declaration,
+so differing plan text does not change the wording used to verify a record.
+The reader has no earlier revisions of a captured declaration. The
+`stationRollup` array travels beside `value` and never enters its assertions.
+For a crossed record to count, the binding cache, the roster it names and
+the repository declaration must all be in the capture. Missing bindings
+leave the record visible as unbound. Reopening a retained view does not
+consult a live roster.
+
 Absent structured evidence is unavailable, even if a narrative says work passed.
 `required: true` makes such absence a diagnostic failure. Declarations cannot
 promote an authored status, measurement, or technical approval into acceptance.

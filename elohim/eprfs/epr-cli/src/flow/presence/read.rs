@@ -103,7 +103,7 @@ fn siblings(
     heads: &mut BTreeMap<String, Value>,
     issues: &mut Vec<String>,
     include_contacts: bool,
-) {
+) -> Option<String> {
     let _leg = timing::leg("presence.siblings");
     let fold = timing::time("device-fold.read", || {
         crate::flow::carry::DeviceFold::read(root)
@@ -113,7 +113,7 @@ fn siblings(
     let now = arrival::now();
     let Some(table) = &fold.heads else {
         issues.push("peer view unavailable".into());
-        return;
+        return fold.me;
     };
     if include_contacts
         && (repo.is_none()
@@ -166,6 +166,36 @@ fn siblings(
         let Some(d) = s.awareness_v1 else { continue };
         facts(rows, &did, d.offers, Vec::new(), live);
     }
+    fold.me
+}
+
+/// Reuse folded heads and peer offers without opening a second presence ledger.
+#[derive(Default)]
+pub(in crate::flow) struct SprintPresence {
+    pub here: Option<String>,
+    pub offers: Vec<Value>,
+    pub heads: BTreeMap<String, Value>,
+    pub warnings: Vec<String>,
+}
+
+pub(in crate::flow) fn sprint_presence(root: &Path) -> SprintPresence {
+    let mut view = SprintPresence::default();
+    #[cfg(feature = "peer")]
+    {
+        view.here = siblings(
+            root,
+            &mut view.offers,
+            &mut view.heads,
+            &mut view.warnings,
+            false,
+        );
+    }
+    #[cfg(not(feature = "peer"))]
+    {
+        let _ = root;
+        view.warnings.push("peer support disabled".into());
+    }
+    view
 }
 
 // Keep an advisory history edge for each contributor. A review is never promoted
@@ -308,17 +338,20 @@ impl Query<'_> {
     pub fn prepare(self) -> FlowResult<Prepared> {
         let Self { root, brief, .. } = self;
         let (input, end) = raw(root, brief)?;
-        let declared = if brief {
-            stations::Declared::default()
-        } else {
-            stations::declared(root)
-        };
         let mut rows = vec![];
         let (envelopes, raw): (Vec<_>, Vec<_>) = timing::time("ledger.local-records", || {
             input
                 .into_iter()
                 .partition(|(_, record)| crossing::is_envelope_record(record))
         });
+        // Only the crossed replay needs declarations in an advisory brief.
+        let declared = if brief && envelopes.is_empty() {
+            stations::Declared::default()
+        } else if brief {
+            stations::for_brief(root)
+        } else {
+            stations::declared(root)
+        };
         timing::time("presence.offers", || {
             facts(
                 &mut rows,
@@ -393,7 +426,7 @@ impl Query<'_> {
             scope.spawn(|| {
                 let include_contacts =
                     path.is_none() && on.is_none_or(|s| s.starts_with("session:"));
-                siblings(root, &mut rows, &mut heads, &mut issues, include_contacts);
+                let _ = siblings(root, &mut rows, &mut heads, &mut issues, include_contacts);
             });
             let local = scope.spawn(contacts);
             let input = ready.is_none().then(|| self.prepare()).transpose();
@@ -404,7 +437,14 @@ impl Query<'_> {
             .or(built.as_ref())
             .ok_or_else(|| invalid("missing local presence fold"))?;
         let end = base.end;
-        let peers = crossing::readings(root, &base.envelopes, &base.declared);
+        // The binding statements accompany the device ledger. The checkout supplies
+        // declarations only. The advisory brief never makes a work choice.
+        let binding_root = if brief {
+            crate::flow::plane::store_root(root)?
+        } else {
+            root.to_owned()
+        };
+        let peers = crossing::readings(&binding_root, &base.envelopes, &base.declared);
         let omit = (!brief).then(|| crossing::fresh_claims(root, &peers, end, arrival::now()));
         if let Some(issue) = &base.declared.read_issue {
             issues.push(issue.clone());

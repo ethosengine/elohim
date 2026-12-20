@@ -178,6 +178,13 @@ impl History {
         history
     }
 
+    /// Presence compares current wording only. No lineage is inferred from this snapshot.
+    pub(super) fn working_only(root: &Path) -> Self {
+        let mut history = Self::none();
+        history.add_working(root, &discover(root));
+        history
+    }
+
     fn add_working(&mut self, root: &Path, working: &[String]) {
         let mut now: BTreeMap<String, Vec<&String>> = BTreeMap::new();
         for rel in working {

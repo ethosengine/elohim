@@ -41,6 +41,59 @@ function assertions(subject: Subject | undefined): Map<string, string> {
   }
   return out;
 }
+// The household projection travels beside reconciliation, never inside its assertions.
+// Only this extra projection is omitted from the device evidence comparison.
+function localReadings(subject: Subject): string {
+  const readings = { ...subject.readings };
+  for (const [name, reading] of Object.entries(readings)) {
+    const entry = object(reading);
+    if (entry['reader'] !== 'reconciliation' || !('stationRollup' in entry)) continue;
+    const local = { ...entry };
+    delete local['stationRollup'];
+    readings[name] = local;
+  }
+  return JSON.stringify(readings);
+}
+
+export function stationRollup(subject: Subject): {
+  address: string;
+  device: string;
+  household: string;
+  witnesses: string[];
+}[] {
+  return Object.values(subject.readings).flatMap(reading => {
+    const r = object(reading);
+    const rows = r['stationRollup'];
+    if (r['reader'] !== 'reconciliation' || r['state'] !== 'available' || !Array.isArray(rows))
+      return [];
+    return rows.flatMap(row => {
+      const item = object(row);
+      const address = item['address'];
+      const device = item['device'];
+      const household = item['household'];
+      if (
+        typeof address !== 'string' ||
+        typeof device !== 'string' ||
+        typeof household !== 'string'
+      )
+        return [];
+      const peers = item['peers'];
+      const witnesses = Array.isArray(peers)
+        ? peers.flatMap(peer => {
+            const contact = object(peer);
+            const store = contact['store'];
+            if (typeof store !== 'string') return [];
+            const servedBy = strings(contact['servedBy']);
+            const notes = strings(contact['lines']);
+            if (servedBy.length > 0) notes.unshift('served by ' + servedBy.join(', '));
+            return [[store, ...notes].join(' · ')];
+          })
+        : [];
+      return [{ address, device, household, witnesses }];
+    });
+  });
+}
+
 export function movement(subject: Subject, current: Reading, previous?: Reading): string {
   if (!previous) return 'Baseline established';
   if (
@@ -68,7 +121,7 @@ export function movement(subject: Subject, current: Reading, previous?: Reading)
   )
     return 'Authored claims changed';
   if (before.version !== subject.version) return 'Authored source changed';
-  if (JSON.stringify(before.readings) !== JSON.stringify(subject.readings))
+  if (localReadings(before) !== localReadings(subject))
     return 'Evidence changed — inspect readings';
   return 'Unchanged reading';
 }

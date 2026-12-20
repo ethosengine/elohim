@@ -214,7 +214,7 @@ impl PlanLine {
 pub const DIFFERS: &str = "differs from the declaration";
 
 /// Each habit's stations file in the working tree, read with its history.
-pub fn read_files(_root: &Path, history: &History) -> Vec<DeclaringFile> {
+pub fn read_files(history: &History) -> Vec<DeclaringFile> {
     let mut out = Vec::new();
     for habit in history.habits.keys() {
         let Some(step) = history.current(habit) else {
@@ -327,7 +327,6 @@ fn removed_reading(history: &History, habit: &str, name: &str, at: usize) -> Str
 /// Read each named plan line of a habit that has a stations file by §8's table (rows 4 to 8;
 /// rows 1 to 3 are the first slice's and are read before a line reaches here).
 pub fn classify(
-    _root: &Path,
     files: &[DeclaringFile],
     history: &History,
     named: Vec<(String, gaps::StationLine)>,
@@ -421,17 +420,19 @@ fn differs(line: &gaps::StationLine, declared: &stations_file::DeclaredStation) 
 
 /// Each live station of each file that parses, as a [`Station`].
 pub fn stations_of(
-    root: &Path,
+    root: Option<&Path>,
     files: &[DeclaringFile],
     history: &History,
     lines: &[PlanLine],
 ) -> Vec<Station> {
-    let mut checks = CheckIndex::new(root);
+    let mut checks = root.map(CheckIndex::new);
     let mut out = Vec::new();
     for file in files {
         let Some(parsed) = &file.file else {
             continue;
         };
+        // Every station in this file shares the same revision history.
+        let specs = known_specs(history, &file.habit);
         for declared in &parsed.stations {
             let Ok((intent, _)) = intent_for(&file.habit, &declared.name) else {
                 continue;
@@ -449,7 +450,21 @@ pub fn stations_of(
                 spec: file.spec.clone(),
                 spec_cid: file.spec_cid.clone(),
                 file_requires_env: file.requires_env.clone(),
-                checks: declared.checks.iter().map(|id| checks.read(id)).collect(),
+                checks: declared
+                    .checks
+                    .iter()
+                    .map(|id| {
+                        // A captured view has no checkout in which to resolve a live command.
+                        checks.as_mut().map_or_else(
+                            || CheckReading {
+                                id: id.to_owned(),
+                                command: None,
+                                reading: Some("check command not captured"),
+                            },
+                            |index| index.read(id),
+                        )
+                    })
+                    .collect(),
                 checked: (declared.checks.is_empty() && declared.verify.is_some())
                     .then_some(CHECKED_BY_READING),
                 after: declared.after.clone(),
@@ -459,7 +474,7 @@ pub fn stations_of(
                     .filter(|l| l.class == LineClass::Reference && l.address == addr)
                     .map(|l| format!("{}:{}", l.path, l.line))
                     .collect(),
-                known_specs: known_specs(history, &file.habit),
+                known_specs: specs.clone(),
             };
             out.push(Station {
                 habit: file.habit.clone(),

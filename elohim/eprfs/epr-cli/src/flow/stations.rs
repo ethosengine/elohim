@@ -835,9 +835,36 @@ fn declared_from(root: &Path, documents: Vec<String>) -> Declared {
         let working = super::station_history::discover(root);
         super::station_history::History::read(root, &working)
     });
+    with_history(root, documents, history)
+}
+
+/// Advisory presence needs all current declarations (including plan-only stations
+/// and collisions), but it never folds historical names or chooses work.
+pub(super) fn for_brief(root: &Path) -> Declared {
+    let documents = Registry::load(&super::default_recipes(root))
+        .map_err(|error| format!("recipe registry unreadable: {error}"))
+        .and_then(|registry| station_documents(root, &registry));
+    match documents {
+        Ok(paths) => with_history(
+            root,
+            paths,
+            super::station_history::History::working_only(root),
+        ),
+        Err(issue) => Declared {
+            read_issue: Some(issue),
+            ..Declared::default()
+        },
+    }
+}
+
+fn with_history(
+    root: &Path,
+    documents: Vec<String>,
+    history: super::station_history::History,
+) -> Declared {
     let mut resolver = HabitResolver::new(root);
     let files = super::timing::time("declared.files", || {
-        super::station_files::read_files(root, &history)
+        super::station_files::read_files(&history)
     });
     let read = super::timing::leg("declared.read");
     let with_file: BTreeSet<String> = files.iter().map(|f| f.habit.clone()).collect();
@@ -876,9 +903,12 @@ fn declared_from(root: &Path, documents: Vec<String>) -> Declared {
     drop(read);
     let _classify = super::timing::leg("declared.classify");
     let (mut stations, mut collisions) = refuse_collisions(found);
-    let lines = super::station_files::classify(root, &files, &history, named);
+    let lines = super::station_files::classify(&files, &history, named);
     stations.extend(super::station_files::stations_of(
-        root, &files, &history, &lines,
+        Some(root),
+        &files,
+        &history,
+        &lines,
     ));
     let (superseded, named_not_station) =
         positions(&texts, &stations, &unplaced, &collisions, &lines);
@@ -1151,24 +1181,38 @@ pub fn declared_captured(
     documents: &[(String, String)],
     resolve: &mut dyn FnMut(&str) -> Result<(), String>,
 ) -> Declared {
+    declared_captured_with_history(documents, resolve, super::station_history::History::none())
+}
+
+/// A view can capture the habit's stations file along with the documents referring to it.
+pub(crate) fn declared_captured_with_history(
+    documents: &[(String, String)],
+    resolve: &mut dyn FnMut(&str) -> Result<(), String>,
+    history: super::station_history::History,
+) -> Declared {
     let mut found = Vec::new();
     let mut unplaced = Vec::new();
     let mut named = Vec::new();
-    let none = BTreeSet::new();
+    let files = super::station_files::read_files(&history);
+    let with_file = files.iter().map(|f| f.habit.clone()).collect();
     for (rel, text) in documents {
         read_document(
             rel,
             text,
             resolve,
-            &none,
+            &with_file,
             &mut found,
             &mut unplaced,
             &mut named,
         );
     }
-    let (stations, collisions) = refuse_collisions(found);
+    let (mut stations, collisions) = refuse_collisions(found);
+    let lines = super::station_files::classify(&files, &history, named);
+    stations.extend(super::station_files::stations_of(
+        None, &files, &history, &lines,
+    ));
     let (superseded, named_not_station) =
-        positions(documents, &stations, &unplaced, &collisions, &[]);
+        positions(documents, &stations, &unplaced, &collisions, &lines);
     Declared {
         stations,
         unplaced,
@@ -1182,9 +1226,9 @@ pub fn declared_captured(
             .collect(),
         mapped: HashSet::new(),
         mappings: Vec::new(),
-        files: Vec::new(),
-        lines: Vec::new(),
-        history: super::station_history::History::none(),
+        files,
+        lines,
+        history,
     }
 }
 

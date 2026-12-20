@@ -154,6 +154,22 @@ pub fn decode(contents: &str) -> Result<Vec<(Cid, FlowRecord)>> {
     Ok(local_records(decode_for_crossing(contents)?))
 }
 
+/// Decode one captured ledger, separating transport before local reconciliation sees it.
+pub(crate) fn decode_with_crossings(
+    contents: &str,
+    envelopes: &mut Vec<(Cid, FlowRecord)>,
+) -> Result<Vec<(Cid, FlowRecord)>> {
+    let mut local = Vec::new();
+    for row in decode_for_crossing(contents)? {
+        if is_envelope_record(&row.1) {
+            envelopes.push(row);
+        } else {
+            local.push(row);
+        }
+    }
+    Ok(local)
+}
+
 /// Decode an in-memory snapshot without opening a store or creating a missing ledger.
 /// Only crossing projections may inspect this view. Local evidence must use `decode`.
 pub(super) fn decode_for_crossing(contents: &str) -> Result<Vec<(Cid, FlowRecord)>> {

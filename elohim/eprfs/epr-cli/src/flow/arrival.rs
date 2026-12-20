@@ -770,6 +770,8 @@ pub fn arrival(root: &Path, session: &str) -> Vec<String> {
                         super::station_crossing::CrossedReading {
                             address: claim.address.clone(),
                             device: claim.device.clone(),
+                            served_by: vec![claim.device.clone()],
+                            recorded_state: Some("claimed"),
                             store: claim.store.clone(),
                             claimed: true,
                             bound: true,
@@ -906,12 +908,13 @@ fn presence(root: &Path, on: Option<&str>, json: bool) -> FlowResult<ExitCode> {
 pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, rest) = super::parse_global(args)?;
     if rest.first().is_some_and(|a| a == "--sprint") && !super::wants_help(&rest) {
-        if rest.len() != 1 {
+        let on = super::take_opt(&rest, "--on")?;
+        if rest.len() != if on.is_some() { 3 } else { 1 } {
             return Err(super::FlowError::InvalidArguments(
-                "expected --sprint [--json] [--root DIR]".into(),
+                "expected --sprint [--on HABIT_OR_PLAN] [--json] [--root DIR]".into(),
             ));
         }
-        return super::sprint::run(&opts.root, opts.json);
+        return super::sprint::run(&opts.root, opts.json, on.as_deref());
     }
     if !super::wants_help(&rest) && rest.iter().any(|a| a == "--presence") {
         let on = super::take_opt(&rest, "--on")?;
@@ -926,7 +929,7 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
     }
     if super::wants_help(&rest) || !rest.iter().any(|a| a == "--arrival") {
         println!(
-            "usage: epr flow stations --sprint [--json] [--root DIR]\n  epr flow stations --presence [--on habit/station] [--json] [--root DIR]\n  epr flow stations --arrival [--refresh] [--session <id>] [--root DIR]\n  \
+            "usage: epr flow stations --sprint [--on HABIT_OR_PLAN] [--json] [--root DIR]\n  epr flow stations --presence [--on habit/station] [--json] [--root DIR]\n  epr flow stations --arrival [--refresh] [--session <id>] [--root DIR]\n  \
              The stations this session holds, its predecessor's (not inherited), and the next \
              unclaimed station under an active habit, as of the last SessionStart headline pass \
              on this device."

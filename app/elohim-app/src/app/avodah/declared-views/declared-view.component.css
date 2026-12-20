@@ -59,6 +59,7 @@ select:focus-visible {
 }
 nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.4rem;
 }
 button[aria-current] {
@@ -67,6 +68,7 @@ button[aria-current] {
 }
 label {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   font-size: 0.85rem;
@@ -245,4 +247,27 @@ caption {
 }
 .composition-context {
   color: var(--lamad-text-secondary, #586174);
+}
+
+.station-rollup {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.station-rollup caption {
+  text-align: left;
+  padding-block: 0.5rem;
+}
+.station-rollup :is(th, td) {
+  border-bottom: 1px solid var(--lamad-border, #d8dae3);
+  padding: 0.5rem;
+  vertical-align: top;
+}
+.station-rollup details {
+  margin: 0.25rem 0 0;
+}
+.station-rollup small {
+  display: block;
 }

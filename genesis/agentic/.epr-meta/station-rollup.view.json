@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "purpose": "Station progress across this household",
+  "sources": {
+    "plans": {
+      "path": [
+        "genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md",
+        "genesis/docs/superpowers/plans/2026-12-20-station-roll-up-read-plan.md"
+      ],
+      "reader": "frontmatter"
+    },
+    "habits": {
+      "path": [
+        ".epr-meta/ledgers-fold-once.habit.md",
+        ".epr-meta/workspace-device-arrival.habit.md",
+        "elohim/elohim-storage/.epr-meta/runtime-upgrade-propagation.habit.md",
+        "genesis/agentic/.epr-meta/agents-arrive-briefed.habit.md",
+        "genesis/agentic/.epr-meta/devices-share-one-berth.habit.md",
+        "genesis/agentic/.epr-meta/measure-runs-on-a-peer.habit.md",
+        "genesis/orchestrator/.epr-meta/build-earns-reach-by-attestation.habit.md",
+        "genesis/orchestrator/.epr-meta/pin-attestation.habit.md",
+        "genesis/orchestrator/.epr-meta/push-gate-pays-once.habit.md",
+        "genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md"
+      ],
+      "reader": "habit"
+    },
+    "ledger": { "path": ".eprfs/status/flows.jsonl", "reader": "flows" },
+    "actors": { "path": ".eprfs/status/actors.jsonl", "reader": "actors", "optional": true },
+    "identity": { "path": ".epr-meta/repository.yaml", "reader": "bytes" },
+    "bindings": { "path": ".eprfs/status/crossing-binding.json", "reader": "bytes", "optional": true },
+    "participants": {
+      "path": ".eprfs/status/participants",
+      "pattern": "*.jsonl",
+      "reader": "bytes",
+      "optional": true
+    }
+  },
+  "evidence_roots": [
+    "genesis/local-dev/station-review-20261213/acceptance",
+    "genesis/local-dev/station-catch-up",
+    "genesis/local-dev/swarm-1219",
+    "genesis/local-dev/swarm-1220",
+    "genesis/a2o/reports/recovery/station-fulfilments-1217"
+  ],
+  "subjects": "plans",
+  "identity": "id",
+  "select": { "op": "exists", "field": "id" },
+  "fields": ["title", "status"],
+  "readings": { "progress": { "reader": "reconciliation", "input": "ledger" } },
+  "bounds": { "max_files": 100000, "max_bytes": 268435456, "max_depth": 12 },
+  "capture": "selected",
+  "presentation": {
+    "titleField": "title",
+    "statusField": "status",
+    "columns": [],
+    "terminalValues": [],
+    "readings": ["progress"],
+    "reconciliationReading": "progress"
+  }
+}

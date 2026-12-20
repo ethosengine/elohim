@@ -55,7 +55,7 @@ pub mod retract;
 pub mod scope;
 pub mod seal;
 pub mod sense;
-mod sprint;
+pub(crate) mod sprint;
 mod sprint_draws;
 pub mod stasis;
 pub mod station_check;

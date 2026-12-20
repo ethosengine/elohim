@@ -137,18 +137,63 @@
         @if (missing().length) {
           <p>{{ missing().length }} subjects missing since comparison; none count as completed.</p>
         }
+        <ng-template #stationTable let-plan>
+          @let rows = stationRollup(plan);
+          @if (rows.length) {
+            <table class="station-rollup" data-testid="station-rollup">
+              <caption>
+                {{ rows.length }} stations · The household includes work recorded and checked on
+                other devices.
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Station</th>
+                  <th scope="col">This device</th>
+                  <th scope="col">Household</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of rows; track $index) {
+                  <tr>
+                    <th scope="row">{{ row.address }}</th>
+                    <td>{{ row.device }}</td>
+                    <td>
+                      @if (row.device !== row.household) {
+                        <strong>{{ row.household }} · differs</strong>
+                      } @else {
+                        {{ row.household }}
+                      }
+                      @if (row.witnesses.length) {
+                        <details>
+                          <summary [attr.aria-label]="'Peer records for ' + row.address">
+                            Records
+                          </summary>
+                          @for (witness of row.witnesses; track $index) {
+                            <small>{{ witness }}</small>
+                          }
+                        </details>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </ng-template>
         @for (subject of progressSubjects(); track subject.identity) {
           <article class="progress-card" data-testid="progress-card">
             <h3>
               <button type="button" (click)="detail.set(subject)">
-                {{ field(subject, '$title') }}
+                {{ progressTitle(subject) }}
               </button>
             </h3>
             <p>
-              <strong>{{ field(subject, '$nativeIdentity') }}</strong>
-              · Declared: {{ field(subject, '$status') }} · {{ change(subject) }}
+              <strong>{{ field(subject, '$nativeIdentity') || subject.identity }}</strong>
+              · Declared: {{ field(subject, reading.presentation.statusField) }} ·
+              {{ change(subject) }}
             </p>
             <p>{{ evidenceSummary(subject) }} · {{ unresolved(subject) }} unresolved links</p>
+            <ng-container *ngTemplateOutlet="stationTable; context: { $implicit: subject }" />
             @if (strings(subject.fields['$conditions']).length) {
               <details>
                 <summary>Declared conditions (verification shown separately)</summary>
@@ -172,23 +217,27 @@
                 }
               </details>
             }
-            <ul class="linked-work">
-              @for (work of linked(subject); track work.identity) {
-                <li>
-                  <button type="button" (click)="detail.set(work)">
-                    {{ field(work, '$title') || work.identity }}
-                  </button>
-                  <p>
-                    {{ field(work, '$status') }} · {{ change(work) }} · {{ evidenceSummary(work) }}
-                  </p>
-                  @for (action of remainingActions(work); track $index) {
-                    <p>Remaining: {{ action }}</p>
-                  }
-                </li>
-              } @empty {
-                <li>No resolved work links. Evidence coverage is incomplete.</li>
-              }
-            </ul>
+            @if (reading.projection.composition) {
+              <ul class="linked-work">
+                @for (work of linked(subject); track work.identity) {
+                  <li>
+                    <button type="button" (click)="detail.set(work)">
+                      {{ field(work, '$title') || work.identity }}
+                    </button>
+                    <p>
+                      {{ field(work, '$status') }} · {{ change(work) }} ·
+                      {{ evidenceSummary(work) }}
+                    </p>
+                    <ng-container *ngTemplateOutlet="stationTable; context: { $implicit: work }" />
+                    @for (action of remainingActions(work); track $index) {
+                      <p>Remaining: {{ action }}</p>
+                    }
+                  </li>
+                } @empty {
+                  <li>No resolved work links. Evidence coverage is incomplete.</li>
+                }
+              </ul>
+            }
             <button type="button" (click)="showSource(subject.source)">Captured source</button>
           </article>
         }

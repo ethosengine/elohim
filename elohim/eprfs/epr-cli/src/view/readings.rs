@@ -16,6 +16,7 @@ pub struct Inputs<'a> {
     pub bytes: &'a BTreeMap<String, Vec<u8>>,
     pub files: &'a BTreeMap<String, Vec<String>>,
     pub flows: BTreeMap<String, Vec<(Cid, FlowRecord)>>,
+    contacts: BTreeMap<String, Vec<flow::station_crossing::CrossedReading>>,
     pub actors: BTreeMap<Cid, String>,
     /// The session each captured actor claim scopes, for the station acceptance replay.
     pub actor_sessions: BTreeMap<Cid, String>,
@@ -42,6 +43,7 @@ impl<'a> Inputs<'a> {
             bytes,
             files,
             flows: BTreeMap::new(),
+            contacts: BTreeMap::new(),
             actors: BTreeMap::new(),
             actor_sessions: BTreeMap::new(),
             labels: BTreeMap::new(),
@@ -51,6 +53,7 @@ impl<'a> Inputs<'a> {
             declared: flow::stations::Declared::default(),
             declared_inputs: Vec::new(),
         };
+        let mut crossings = BTreeMap::new();
         for (name, binding) in &declaration.sources {
             for path in &files[name] {
                 if !matches!(
@@ -64,11 +67,13 @@ impl<'a> Inputs<'a> {
                 }
                 let text = std::str::from_utf8(&bytes[path]).map_err(invalid)?;
                 match binding.reader {
-                    ArtifactReader::Flows => input
-                        .flows
-                        .entry(name.clone())
-                        .or_default()
-                        .extend(crate::flow::ledger_view::decode(text).map_err(invalid)?),
+                    ArtifactReader::Flows => input.flows.entry(name.clone()).or_default().extend(
+                        crate::flow::ledger_view::decode_with_crossings(
+                            text,
+                            crossings.entry(name.clone()).or_default(),
+                        )
+                        .map_err(invalid)?,
+                    ),
                     ArtifactReader::Actors => {
                         for (cid, record) in
                             elohim_epr_rea::decode_actor_records(text).map_err(invalid)?
@@ -98,7 +103,12 @@ impl<'a> Inputs<'a> {
                 }
             }
         }
-        let (declared, declared_inputs) = captured_declarations(stations, &input.habits);
+        let (declared, declared_inputs) = captured_declarations(stations, &input.habits, bytes);
+        for (name, envelopes) in crossings {
+            let contacts =
+                super::station_rollup::contacts(&input, &stations.root, &declared, &envelopes);
+            input.contacts.insert(name, contacts);
+        }
         input.declared = declared;
         input.declared_inputs = declared_inputs;
         input.folds = input
@@ -139,6 +149,7 @@ impl<'a> Inputs<'a> {
             .unwrap_or(&[]);
         let text = self.read_text(path).map_err(invalid)?;
         let scope = flow::body_cid(&text);
+        let mut rollup = Vec::new();
         let value = match spec.reader {
             NativeReader::Reconciliation => {
                 // The stations the captured document declares, read from its captured bytes; a
@@ -188,6 +199,13 @@ impl<'a> Inputs<'a> {
                         "no structured workflow evidence for this source version",
                     );
                 }
+                rollup = super::station_rollup::rows(
+                    &result,
+                    self.contacts
+                        .get(&spec.input)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default(),
+                );
                 serde_json::to_value(result).map_err(invalid)?
             }
             NativeReader::Notes => {
@@ -225,7 +243,12 @@ impl<'a> Inputs<'a> {
             }
             NativeReader::Habit => unreachable!(),
         };
-        Ok(json!({"state":"available", "reader":spec.reader, "inputs":paths, "value":value}))
+        let mut reading =
+            json!({"state":"available", "reader":spec.reader, "inputs":paths, "value":value});
+        if !rollup.is_empty() {
+            reading["stationRollup"] = Value::Array(rollup);
+        }
+        Ok(reading)
     }
 }
 impl EvidenceResources for Inputs<'_> {
@@ -320,7 +343,7 @@ pub fn capture_stations(
         Ok(documents)
     })();
     StationCapture {
-        root: root.to_path_buf(),
+        root: capture.root.clone(),
         documents,
         registry: Some(registry),
         walked,
@@ -347,6 +370,7 @@ pub fn stations_changed(stations: &StationCapture, bytes: &BTreeMap<String, Vec<
 fn captured_declarations(
     stations: &StationCapture,
     habits: &BTreeMap<String, flow::registers::HabitEntry>,
+    bytes: &BTreeMap<String, Vec<u8>>,
 ) -> (flow::stations::Declared, Vec<String>) {
     let mut inputs: Vec<String> = stations.registry.iter().cloned().collect();
     let declared = match &stations.documents {
@@ -359,7 +383,8 @@ fn captured_declarations(
         Ok(documents) => {
             let mut resolve = |habit: &str| captured_habit(&stations.root, habits, habit);
             inputs.extend(documents.iter().map(|(path, _)| path.clone()));
-            flow::stations::declared_captured(documents, &mut resolve)
+            let history = super::station_rollup::declarations(habits, bytes, &mut inputs);
+            flow::stations::declared_captured_with_history(documents, &mut resolve, history)
         }
     };
     inputs.extend(habits.keys().cloned());
@@ -446,7 +471,7 @@ pub fn fields(reader: &ArtifactReader, bytes: &[u8]) -> Result<Value> {
 }
 
 #[cfg(test)]
-mod feedback_isolation_tests {
+mod captured_input_tests {
     use super::*;
 
     #[test]
@@ -469,5 +494,62 @@ mod feedback_isolation_tests {
             .to_string()
             .contains("private feedback resource not captured"));
         assert!(inputs.used.borrow().is_empty());
+    }
+
+    #[test]
+    fn captured_plan_separates_household_progress_from_local_evidence() {
+        let mut template: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/views/workshop/view.json"
+        ))
+        .unwrap();
+        let atom = ".epr-meta/tend.habit.md";
+        let plan = "tasks/plan.md";
+        let ledger = "evidence/acts.jsonl";
+        template["sources"]["habits"] = json!({"path":atom, "reader":"habit"});
+        let declaration: Declaration = serde_json::from_value(template).unwrap();
+        let text = "---\nid: plan\nserves: [tend]\n---\n\n- [x] **B** — different plan wording (serves tend)\n";
+        let bytes = BTreeMap::from([
+            (plan.to_owned(), text.as_bytes().to_vec()),
+            (ledger.to_owned(), Vec::new()),
+            (atom.to_owned(), b"---\nepr-habit-version: 1\nid: tend\nstatus: unwired\ninvariant: Tend the orchard\nretire-when: Orchard closes\n---\n".to_vec()),
+            (".epr-meta/tend.stations.md".into(), "---\nepr-stations-version: 1\nhabit: tend\nversion: 1\n---\n\n- **B** — water the trees\n\n  Verify: trees watered\n".as_bytes().to_vec()),
+        ]);
+        let files = BTreeMap::from([
+            ("items".into(), vec![plan.to_owned()]),
+            ("ledger".into(), vec![ledger.to_owned()]),
+            ("habits".into(), vec![atom.to_owned()]),
+        ]);
+        let mut stations = StationCapture::unavailable(std::path::Path::new("."), "test");
+        stations.documents = Ok(vec![(plan.to_owned(), text.to_owned())]);
+        let mut inputs = Inputs::new(&declaration, &bytes, &files, &stations).unwrap();
+        let read = |input: &Inputs<'_>| {
+            input
+                .read(&declaration.readings["experience"], &Value::Null, plan, &[])
+                .unwrap()
+        };
+        let before = read(&inputs);
+        assert_eq!(before["stationRollup"][0]["device"], "no claim", "{before}");
+        assert_eq!(
+            before["value"]["assertions"][0]["station"]["title"],
+            "water the trees"
+        );
+        let peer = flow::station_crossing::CrossedReading {
+            address: "tend/B".into(),
+            device: "Ethosengine".into(),
+            store: "ethos".into(),
+            served_by: vec!["Ethosengine".into()],
+            recorded_state: Some("fulfilled"),
+            bound: true,
+            lines: vec![],
+            claimed: false,
+            complete_claim: false,
+            provider: None,
+        };
+        inputs.contacts.insert("ledger".into(), vec![peer]);
+        let after = read(&inputs);
+        assert_eq!(before["value"], after["value"]);
+        assert_eq!(after["stationRollup"][0]["device"], "no claim");
+        assert_eq!(after["stationRollup"][0]["household"], "fulfilled");
+        assert_eq!(after["stationRollup"][0]["peers"][0]["store"], "ethos");
     }
 }

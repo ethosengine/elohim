@@ -5,10 +5,82 @@ use super::{
 };
 use elohim_epr_rea::FlowRecord;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
+
+mod readings;
+use readings::Readings;
+
+const STATES: [&str; 4] = ["no claim", "claimed", "fulfilled", "accepted"];
+
+pub(crate) fn device_state(local: &str) -> &'static str {
+    let base = local.split(',').next().unwrap_or_default();
+    STATES.into_iter().find(|s| *s == base).unwrap_or(STATES[0])
+}
+
+/// The household is a display projection. Never feed this result to action or waiting_on.
+pub(crate) fn household_state(local: &str, contacts: &[&crossing::CrossedReading]) -> &'static str {
+    let here = device_state(local);
+    STATES
+        .into_iter()
+        .rev()
+        .find(|&state| {
+            state == here
+                || contacts
+                    .iter()
+                    .any(|p| p.bound && p.recorded_state == Some(state))
+        })
+        .unwrap_or(STATES[0])
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Counts {
+    device_counts: BTreeMap<&'static str, usize>,
+    household_counts: BTreeMap<&'static str, usize>,
+    differ: Vec<String>,
+}
+
+impl Counts {
+    fn new() -> Self {
+        let zero = || STATES.map(|s| (s, 0)).into_iter().collect();
+        Self {
+            device_counts: zero(),
+            household_counts: zero(),
+            differ: vec![],
+        }
+    }
+
+    fn add(&mut self, address: &str, device: &'static str, household: &'static str) {
+        *self.device_counts.entry(device).or_default() += 1;
+        *self.household_counts.entry(household).or_default() += 1;
+        if device != household {
+            self.differ.push(address.to_owned());
+        }
+    }
+
+    fn print(&self, name: &str) {
+        let show = |counts: &BTreeMap<&str, usize>| {
+            STATES
+                .iter()
+                .rev()
+                .map(|s| format!("{} {s}", counts[s]))
+                .collect::<Vec<_>>()
+                .join(" · ")
+        };
+        println!(
+            "{name} · device {} · household {}",
+            show(&self.device_counts),
+            show(&self.household_counts)
+        );
+        if !self.differ.is_empty() {
+            println!("  differ · {}", self.differ.join(", "));
+        }
+    }
+}
 
 pub(super) fn ledger_root(root: &Path) -> FlowResult<PathBuf> {
     if !root.join(".git").is_file() {
@@ -33,36 +105,149 @@ fn action(state: &str, draft: bool, excluded: bool, waiting: bool, peer: bool) -
     }
 }
 
-pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
+// Use the declaration walk's classification. A plan can mix legacy declarations
+// and references, and a repeated reference still names just one station.
+struct Scope {
+    path: String,
+    members: std::collections::BTreeMap<String, Option<bool>>,
+    issues: Vec<String>,
+}
+
+impl Scope {
+    fn read(
+        root: &Path,
+        on: &str,
+        declared: &stations::Declared,
+        habits: &[registers::HabitEntry],
+    ) -> FlowResult<Self> {
+        let root = root.canonicalize()?;
+        let file = super::confine_under(&root, &root.join(on))?;
+        let path = super::rel_to_root(&root, &file);
+        let mut members = std::collections::BTreeMap::new();
+        let mut issues = Vec::new();
+        if let Some(h) = habits.iter().find(|h| h.source.as_deref() == Some(&path)) {
+            issues.extend(
+                declared
+                    .files
+                    .iter()
+                    .filter(|f| f.atom == path)
+                    .filter_map(|f| f.unreadable.clone()),
+            );
+            for s in &declared.stations {
+                if s.habit == h.id {
+                    members.insert(s.address.clone(), None);
+                }
+            }
+        } else {
+            if path.ends_with(".stations.md") {
+                return Err(FlowError::InvalidArguments(
+                    "use the habit atom beside the stations file".into(),
+                ));
+            }
+            for s in declared.shown_at(&path) {
+                members.insert(s.address.clone(), Some(s.ticked));
+            }
+            for line in declared.lines.iter().filter(|l| l.path == path) {
+                if line.class == stations::LineClass::Reference {
+                    if let Some(tick) = members.get_mut(&line.address) {
+                        *tick = Some(line.ticked);
+                    }
+                    if let Some(reason) = &line.differs {
+                        issues.push(format!("{}:{} {reason}", line.address, line.line));
+                    }
+                } else {
+                    issues.push(format!("{}:{} {}", line.address, line.line, line.reading));
+                }
+            }
+            issues.extend(
+                declared
+                    .unplaced_in(&path)
+                    .map(|l| format!("line {}: {}", l.line, l.reason)),
+            );
+            issues.extend(
+                declared
+                    .collisions_in(&path)
+                    .map(|c| format!("collision: {}", c.address)),
+            );
+            if members.is_empty() && issues.is_empty() {
+                return Err(FlowError::InvalidArguments(format!(
+                    "expected a declared habit atom or plan with stations: {path}"
+                )));
+            }
+        }
+        Ok(Self {
+            path,
+            members,
+            issues,
+        })
+    }
+}
+
+pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<ExitCode> {
     let _read = timing::read();
     let ledger = ledger_root(root)?;
-    let declared = stations::declared(root);
+    // These inputs are independent. In particular, the bounded berth query must
+    // not add its timeout to the history walk on a busy device.
+    let (declared, activity, ledger_read) = std::thread::scope(|threads| {
+        let contacts = threads.spawn(presence::activity);
+        let raw = threads.spawn(|| presence::raw(&ledger, false));
+        let declarations = stations::declared(root);
+        (declarations, contacts.join().ok().flatten(), raw.join())
+    });
     stations::require_complete(&declared)?;
     let habits = timing::time("habits", || registers::read_habits(root))?;
-    let (raw, end) = presence::raw(&ledger, false)?;
+    let scope = on
+        .map(|path| Scope::read(root, path, &declared, &habits))
+        .transpose()?;
+    let mut skipped = 0usize;
+    let (raw, end) = ledger_read
+        .map_err(|_| FlowError::Unavailable("station ledger reader failed".into()))??;
     let mut peer_reviews = std::collections::BTreeMap::new();
     let (peers, reports) = crossing::sprint_reports(&ledger, &raw, &declared, &mut peer_reviews);
     let fresh = crossing::fresh_claims(&ledger, &peers, end, arrival::now());
     let records = timing::time("ledger.local-records", || crossing::local_records(raw));
-    let requests = timing::time("sprint.requests", || {
-        misses::requests_with_reports(&ledger, &records, || reports)
-    });
-    let draws = timing::time("sprint.draws", || {
-        super::sprint_draws::summary(&ledger, &records)
-    });
+    // Gate draws and landing history are unrelated to a single plan or habit.
+    let requests = if scope.is_none() {
+        timing::time("sprint.requests", || {
+            misses::requests_with_reports(&ledger, &records, || reports)
+        })
+    } else {
+        Vec::new()
+    };
+    let draws = if scope.is_none() {
+        timing::time("sprint.draws", || {
+            super::sprint_draws::summary(&ledger, &records)
+        })
+    } else {
+        serde_json::Value::Null
+    };
     #[cfg(feature = "peer")]
-    let landings = timing::time("sprint.landings", || {
-        super::sprint_draws::landings(&records, &requests)
-    });
+    let landings = if scope.is_none() {
+        timing::time("sprint.landings", || {
+            super::sprint_draws::landings(&records, &requests)
+        })
+    } else {
+        Vec::new()
+    };
     #[cfg(not(feature = "peer"))]
     let landings = json!([]);
-    let activity = presence::activity();
+    let mut total = Counts::new();
+    let mut by_habit = BTreeMap::new();
+    let notes = timing::time("sprint.notes", || {
+        super::fulfill::StationNotes::new(&ledger, &records)
+    });
+    let presence::read::SprintPresence {
+        here,
+        offers,
+        heads,
+        warnings,
+    } = presence::read::sprint_presence(&ledger);
     let plate = timing::time("sprint.plate", || super::scope::Plate::load(root));
     let mut rows = Vec::new();
     let mut highlights = Vec::new();
     let mut counts = std::collections::BTreeMap::new();
     let render = timing::leg("render");
-    if !as_json {
+    if !as_json && scope.is_none() {
         println!(
             "Sprint · {} declarations · {} ledger",
             root.display(),
@@ -93,24 +278,20 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
     }
     drop(render);
     let stations_leg = timing::leg("sprint.stations");
+    let readings = Readings::new(&ledger, &records);
     for s in &declared.stations {
-        let links = stations::folded_intents(s);
-        let claims: Vec<_> = timing::time("sprint.stations.claims", || {
-            records
-                .iter()
-                .filter_map(|(id, r)| match r {
-                    FlowRecord::Commitment(c)
-                        if links.iter().any(|(i, _)| c.satisfies.contains(i)) =>
-                    {
-                        Some((id, c))
-                    }
-                    _ => None,
-                })
-                .collect()
-        });
+        if scope
+            .as_ref()
+            .is_some_and(|q| !q.members.contains_key(&s.address))
+        {
+            continue;
+        }
+        let tick = scope.as_ref().and_then(|q| q.members[&s.address]);
+        let claims = timing::time("sprint.stations.claims", || readings.claims(s));
         let contacts: Vec<_> = peers.iter().filter(|p| p.address == s.address).collect();
         let active = habits.iter().any(|h| h.id == s.habit && h.active);
-        if !active
+        if scope.is_none()
+            && !active
             && !matches!(
                 s.habit.as_str(),
                 "sprint-lands-each-closure-once"
@@ -120,17 +301,27 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
             && claims.is_empty()
             && contacts.is_empty()
         {
+            skipped += 1;
             continue;
         }
-        let state = timing::time("sprint.stations.reading", || {
-            rec::station_reading(ledger.as_path(), &records, s, &[])
-        });
+        let state = timing::time("sprint.stations.reading", || readings.state(s));
+        let device = device_state(&state);
+        let household = household_state(&state, &contacts);
+        total.add(&s.address, device, household);
+        by_habit
+            .entry(&s.habit)
+            .or_insert_with(Counts::new)
+            .add(&s.address, device, household);
+        let why = notes.why(&s.intent);
+        let subject = format!("station:{}", s.address);
+        let intentions: Vec<_> = offers
+            .iter()
+            .filter(|o| o["subject"] == subject && o["currentView"] == true)
+            .collect();
         let waiting = timing::time("sprint.stations.waiting-on", || {
-            station_order::waiting_on(&declared, s, |p| {
-                rec::station_reading(ledger.as_path(), &records, p, &[])
-            })
-            .map(|w| w.on())
-            .unwrap_or_default()
+            station_order::waiting_on(&declared, s, |p| readings.state(p))
+                .map(|w| w.on())
+                .unwrap_or_default()
         });
         let requirements = s.declaration.as_ref().map_or_else(
             || plate.doc_requires(&root.join(&s.path)),
@@ -161,7 +352,7 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
                 })
             };
             let evidence = timing::time("sprint.stations.claim-evidence", || {
-                rec::commitment_evidence(ledger.as_path(), id, c, &records, vec![])
+                readings.evidence(id, c)
             });
             if current {
                 owner = format!(
@@ -194,32 +385,79 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
                 "available" => 4,
                 _ => 5,
             };
-            let mut line = format!(
-                "[{next}] {} · {}{owner}{wait}",
-                s.address,
+            let title = if scope.is_some() {
+                s.title.clone()
+            } else {
                 s.title
                     .split_whitespace()
                     .take(14)
                     .collect::<Vec<_>>()
                     .join(" ")
-            );
+            };
+            let mut line = format!("[{next}] {} · {title}{owner}{wait}", s.address);
+            line.push_str(&format!(" · device {device} · household {household}"));
+            if state.contains("stale") || state.starts_with("discharged") {
+                line.push_str(&format!(" ({state})"));
+            }
+            if let Some(ticked) = tick {
+                line.push_str(if ticked { " [x]" } else { " [ ]" });
+                if ticked && !matches!(household, "fulfilled" | "accepted") {
+                    line.push_str(" tick without current delivery");
+                }
+            }
+            if let Some(reason) = why.line() {
+                line.push_str(&format!("\n  {reason}"));
+            }
+            for offer in &intentions {
+                line.push_str(&format!(
+                    "\n  {} session {} intends this station",
+                    offer["device"], offer["session"]
+                ));
+            }
             for p in &contacts {
                 line.push_str(&format!(
-                    "\n  {} · {}",
-                    crossing::short_device(&p.device),
+                    "\n  store {} · {} · {}",
+                    p.store,
+                    if p.served_by.is_empty() {
+                        format!("passed by {}", crossing::short_device(&p.device))
+                    } else {
+                        format!(
+                            "served by {}",
+                            p.served_by
+                                .iter()
+                                .map(|d| crossing::short_device(d))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    },
                     p.lines.join(", ")
                 ));
             }
             highlights.push((priority, line));
         }
-        rows.push(json!({"address":s.address,"peerReviews":peer_reviews.get(&s.address),"title":s.title,"verify":s.declaration.as_ref().and_then(|d|d.verify.as_deref()),"path":s.path,"line":s.line,"activeHabit":active,"state":state,"action":next,"waitingOn":waiting,"contributions":history,"freshClaim":fresh.contains(&s.address),"peers":contacts}));
+        rows.push(json!({
+            "address": s.address, "tick": tick, "deviceState": device, "householdState": household,
+            "intentions": intentions, "why": why, "peerReviews": peer_reviews.get(&s.address),
+            "title": s.title, "verify": s.declaration.as_ref().and_then(|d| d.verify.as_deref()),
+            "path": s.path, "line": s.line, "activeHabit": active, "state": state,
+            "action": next, "waitingOn": waiting, "contributions": history,
+            "freshClaim": fresh.contains(&s.address), "peers": contacts
+        }));
     }
     drop(stations_leg);
     let _render = timing::leg("render");
+    let basis = "Sibling fulfilments and acceptances are as recorded there, checked there only. This device's notes only. Crossed record ages and records not yet folded are unknown.";
     if as_json {
         println!(
             "{}",
-            json!({"version":"station-sprint@1","root":root,"ledgerRoot":ledger,"counts":counts,"stations":rows,"verificationRequests":requests,"draws":draws,"landings":landings})
+            json!({
+                "version": "station-sprint@1", "basis": basis, "here": here, "heads": heads, "issues": warnings,
+                "deviceCounts": total.device_counts, "householdCounts": total.household_counts,
+                "differ": total.differ, "habits": by_habit, "scope": scope.as_ref().map(|q| &q.path),
+                "scopeIssues": scope.as_ref().map(|q| &q.issues), "skipped": skipped,
+                "root": root, "ledgerRoot": ledger, "counts": counts, "stations": rows,
+                "verificationRequests": requests, "draws": draws, "landings": landings
+            })
         );
     } else {
         println!(
@@ -230,11 +468,51 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
                 .collect::<Vec<_>>()
                 .join(" · ")
         );
-        highlights.sort_by_key(|(rank, _)| *rank);
-        for (_, line) in highlights.iter().take(16) {
+        if let Some(q) = &scope {
+            println!("{} · {} stations · working tree", q.path, rows.len());
+            println!("A plan tick [x] marks fulfilment. Acceptance is separate. Actions and prerequisites use this device’s records. A claim against other wording leaves that local action unchanged.");
+            for issue in &q.issues {
+                println!("  {issue}");
+            }
+        } else {
+            println!("{skipped} skipped (inactive, no claim or contact)");
+        }
+        println!(
+            "Here {} · evidence from {}",
+            here.as_deref()
+                .map(crossing::short_device)
+                .unwrap_or_else(|| "unknown".into()),
+            ledger.display()
+        );
+        println!("{basis}");
+        total.print("All");
+        for (habit, counts) in by_habit {
+            counts.print(habit);
+        }
+        for (did, head) in heads {
+            println!(
+                "{} · head folded {}",
+                crossing::short_device(&did),
+                head["ageS"]
+                    .as_u64()
+                    .map_or_else(|| "at unknown time".into(), |s| format!("{s} s ago"))
+            );
+        }
+        for warning in warnings {
+            println!("{warning}");
+        }
+        let limit = if scope.is_some() {
+            highlights.len()
+        } else {
+            16
+        };
+        if scope.is_none() {
+            highlights.sort_by_key(|(rank, _)| *rank);
+        }
+        for (_, line) in highlights.iter().take(limit) {
             println!("{line}");
         }
-        if highlights.len() > 16 {
+        if highlights.len() > limit {
             println!(
                 "{} more · epr flow stations --sprint --json",
                 highlights.len() - 16

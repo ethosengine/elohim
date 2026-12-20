@@ -2,6 +2,8 @@ import { Injectable } from '@angular/core';
 
 import { verifyByteCid } from '@app/elohim/utils/raw-cid-verify';
 
+import { addressForm, verifyAddress } from '@elohim/epr';
+
 import type { Observation, Projection, SnapshotBundle } from './view-contract';
 
 export interface OfflineCopy {
@@ -26,8 +28,16 @@ export function openViewDatabase(): Promise<IDBDatabase> {
 export function decodeObject(encoded: string): Uint8Array {
   return Uint8Array.from(atob(encoded), c => c.codePointAt(0) ?? 0);
 }
+// Native epr view snapshots use BlobCid::compute_raw. Retained byte-profile
+// snapshots also remain readable. Build assets still require byte CIDs.
+async function verifySnapshotObject(bytes: Uint8Array, cid: string): Promise<boolean> {
+  const form = addressForm(cid);
+  return (form === 'raw' || form === 'bytes') && (await verifyAddress(cid, bytes));
+}
 export async function verifyBundle(bundle: SnapshotBundle): Promise<Projection> {
-  if (!(await verifyByteCid(new TextEncoder().encode(bundle.envelope), bundle.snapshotCid))) {
+  if (
+    !(await verifySnapshotObject(new TextEncoder().encode(bundle.envelope), bundle.snapshotCid))
+  ) {
     throw new Error('Corrupt snapshot envelope');
   }
   const snapshot = JSON.parse(bundle.envelope) as { version: number; projection: Projection };
@@ -43,7 +53,7 @@ export async function verifyBundle(bundle: SnapshotBundle): Promise<Projection> 
     if (
       object === undefined ||
       p.input_versions[path] !== cid ||
-      !(await verifyByteCid(decodeObject(object), cid))
+      !(await verifySnapshotObject(decodeObject(object), cid))
     ) {
       throw new Error(`Corrupt or missing captured source: ${path}`);
     }

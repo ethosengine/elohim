@@ -381,6 +381,8 @@ fn reading(
     elohim_epr_cli::flow::station_crossing::CrossedReading {
         address: address.into(),
         device: SIBLING.into(),
+        served_by: vec![SIBLING.into()],
+        recorded_state: claimed.then_some("claimed"),
         lines: vec![line.into()],
         claimed,
         complete_claim: false,

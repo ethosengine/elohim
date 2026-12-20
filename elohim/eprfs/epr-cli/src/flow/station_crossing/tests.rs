@@ -522,26 +522,17 @@ fn the_cache_takes_only_a_verified_statement_from_a_higher_seq() {
 
 // --- how a receiver reads -----------------------------------------------------------------------
 
-struct Read {
-    lines: Vec<String>,
-    claimed: bool,
-    bound: bool,
-}
-
-fn read(records: &[(Cid, FlowRecord)], cache: &BindingCache, admitted: bool) -> Vec<Read> {
+fn read(
+    records: &[(Cid, FlowRecord)],
+    cache: &BindingCache,
+    admitted: bool,
+) -> Vec<CrossedReading> {
     let declared: BTreeMap<String, String> = [
         ("h/a".to_string(), String::new()),
         ("h/b".to_string(), String::new()),
     ]
     .into();
     readings_with(records, &declared, cache, &|_| admitted, Some(REPO))
-        .into_iter()
-        .map(|r| Read {
-            lines: r.lines,
-            claimed: r.claimed,
-            bound: r.bound,
-        })
-        .collect()
 }
 
 /// B's store with `build` run on it, repaired; A's view of it with B's statement cached.
@@ -582,6 +573,8 @@ fn a_bound_chain_reads_each_kind_and_counts_nothing() {
     assert_eq!(readings.len(), 1);
     let reading = &readings[0];
     assert!(reading.bound);
+    assert_eq!(reading.recorded_state, Some("accepted"));
+    assert_eq!(reading.served_by, [did]);
     assert!(!reading.claimed, "a fulfilled claim is not standing");
     assert_eq!(
         reading.lines,
@@ -668,7 +661,9 @@ fn changes_requested_reads_refused_and_a_superseded_acceptance_is_history() {
     let (records, cache, did) = crossed(|b| {
         five_kinds(b, "changes-requested");
     });
-    let lines = &read(&records, &cache, true)[0].lines;
+    let rows = read(&records, &cache, true);
+    assert_eq!(rows[0].recorded_state, Some("fulfilled"));
+    let lines = &rows[0].lines;
     assert!(lines.contains(&format!(
         "acceptance refused on {}: changes requested",
         short_device(&did)
@@ -683,6 +678,8 @@ fn unbound_records_only_inform() {
     // Not admitted now: a contested or revoked device's folded records stop binding.
     let readings = read(&records, &cache, false);
     assert!(!readings[0].bound && !readings[0].claimed);
+    assert!(readings[0].served_by.is_empty());
+    assert_eq!(readings[0].recorded_state, None);
     assert!(readings[0].lines[0].starts_with("crossed, not bound"));
     // No statement at all.
     let readings = read(&records, &BindingCache::default(), true);
@@ -707,6 +704,7 @@ fn an_undeclared_station_reads_not_declared_here() {
     });
     let readings = read(&records, &cache, true);
     assert!(readings[0].lines[0].starts_with("not declared here"));
+    assert_eq!(readings[0].recorded_state, None);
     assert!(!readings[0].claimed);
 }
 
@@ -745,6 +743,10 @@ fn a_gap_holds_the_prefix_and_a_fork_reads_contested() {
         count
     };
     assert_eq!(report_count(&records, true), 1);
+    assert_eq!(
+        read(&records, &cache, true)[0].recorded_state,
+        Some("fulfilled")
+    );
     assert_eq!(report_count(&records, false), 0);
     // Reversed delivery reads the same state.
     let mut reversed = records.clone();
@@ -782,6 +784,7 @@ fn a_gap_holds_the_prefix_and_a_fork_reads_contested() {
     assert_eq!(report_count(&records, true), 0);
     let readings = read(&records, &cache, true);
     assert_eq!(readings[0].lines, vec![format!("contested on {device}")]);
+    assert_eq!(readings[0].recorded_state, None);
     assert!(!readings[0].claimed, "a fork withdraws what it had shown");
 }
 
@@ -897,11 +900,44 @@ fn copies_served_by_two_devices_read_as_one_lineage() {
     let readings = read(&records, &cache, true);
     assert_eq!(readings.len(), 1, "one lineage");
     assert!(readings[0].bound && readings[0].claimed);
+    assert_eq!(readings[0].store, store);
+    assert_eq!(readings[0].recorded_state, Some("claimed"));
+    assert_eq!(
+        readings[0].served_by,
+        cache.devices.keys().cloned().collect::<Vec<_>>()
+    );
+    let one = &readings[0].served_by[1];
+    let declared = [("h/a".into(), String::new())].into();
+    let restricted = readings_with(&records, &declared, &cache, &|d| d == one, Some(REPO));
+    assert_eq!(restricted[0].served_by, std::slice::from_ref(one));
+    assert_eq!(restricted[0].recorded_state, Some("claimed"));
     assert!(
         readings[0].lines[0].starts_with("served by 2 devices"),
         "{:?}",
         readings[0].lines
     );
+}
+
+#[test]
+fn a_delivery_on_other_wording_only_informs() {
+    let (records, cache, _) = crossed(|b| {
+        let mut record = claim("h/a", "2026-12-13T10:00:00Z", None);
+        if let FlowRecord::Commitment(c) = &mut record {
+            c.resource_spec
+                .classified_as
+                .push(format!("{}earlier", stations::WORDING_SLOT));
+        }
+        let id = append(b, record);
+        append(b, fulfil(&id, "2026-12-13T10:01:00Z"));
+    });
+    let declared = [("h/a".into(), "changed".into())].into();
+    let rows = readings_with(&records, &declared, &cache, &|_| true, Some(REPO));
+    assert!(rows[0].bound);
+    assert_eq!(rows[0].recorded_state, None);
+    assert!(rows[0]
+        .lines
+        .iter()
+        .any(|line| line.contains("against other wording")));
 }
 
 /// Finding 10: the byte bound is on the origin's bytes, so an envelope just under it still reads
@@ -942,6 +978,8 @@ fn the_bound_is_on_origin_bytes_and_other_wording_does_not_take_the_station() {
     let matching = [("h/a".to_string(), "sealed-elsewhere".to_string())].into();
     let current = readings_with(&records, &matching, &cache, &|_| true, Some(REPO));
     assert!(current[0].complete_claim);
+    assert_eq!(current[0].recorded_state, Some("claimed"));
+    assert_eq!(readings[0].recorded_state, None);
     assert!(current[0].provider.is_some());
     assert!(!readings[0].claimed, "{:?}", readings[0].lines);
     assert!(readings[0]
@@ -993,6 +1031,10 @@ fn expiry_reconnect_and_two_simultaneous_contacts_do_not_change_local_evidence()
     let rows = readings_with(&all, &declared, &bindings, &|_| true, Some(REPO));
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|row| row.bound && row.complete_claim));
+    assert_ne!(rows[0].store, rows[1].store);
+    assert!(rows
+        .iter()
+        .all(|row| row.served_by.len() == 1 && row.recorded_state == Some("claimed")));
     assert_eq!(claimed_elsewhere(&rows)["h/a"].split(", ").count(), 2);
     assert!(observed_recently(109, 100_000, 10));
     assert!(!observed_recently(110, 100_000, 10));

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { claims, collection, evidenceSummary, movement, remainingActions } from './work-progress';
+import {
+  claims,
+  collection,
+  evidenceSummary,
+  movement,
+  remainingActions,
+  stationRollup,
+} from './work-progress';
 import { presentation, type Reading } from './view-reading';
 import type { Subject } from './view-contract';
 function subject(acceptance?: string): Subject {
@@ -78,6 +85,38 @@ describe('domain-neutral progress', () => {
     expect(movement(accepted, changed, before)).toBe('Interpretation changed — review evidence');
     expect(remainingActions(subject('revalidation-required'))).toEqual(['Revalidate source']);
   });
+  it('shows household progress without claiming a change in local evidence', () => {
+    const before = subject('remaining');
+    const row = { address: 'tend/B', device: 'no claim', household: 'no claim', peers: [] };
+    const evidence = before.readings['evidence'];
+    if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence))
+      throw new Error('invalid fixture');
+    before.readings['evidence'] = { ...evidence, reader: 'reconciliation', stationRollup: [row] };
+    const after = structuredClone(before);
+    after.readings['evidence'] = {
+      ...evidence,
+      reader: 'reconciliation',
+      stationRollup: [
+        { ...row, household: 'accepted', peers: [{ store: 'ethos', servedBy: ['Ethosengine'] }] },
+      ],
+    };
+    expect(stationRollup(after)).toEqual([
+      {
+        address: 'tend/B',
+        device: 'no claim',
+        household: 'accepted',
+        witnesses: ['ethos · served by Ethosengine'],
+      },
+    ]);
+    expect(movement(after, reading(after), reading(before))).toBe('Unchanged reading');
+    expect(evidenceSummary(after)).toEqual(evidenceSummary(before));
+    expect(remainingActions(after)).toEqual(remainingActions(before));
+    after.readings['other'] = { state: 'available', value: 1 };
+    expect(movement(after, reading(after), reading(before))).toBe(
+      'Evidence changed — inspect readings'
+    );
+  });
+
   it('tracks native orphan commitments without gap labels or intents', () => {
     const before = subject('remaining');
     before.readings = {

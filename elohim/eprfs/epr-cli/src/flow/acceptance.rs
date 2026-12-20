@@ -25,7 +25,7 @@ pub struct AcceptanceOptions {
     pub wording: Option<String>,
 }
 
-fn refused(message: impl Into<String>) -> FlowError {
+pub(super) fn refused(message: impl Into<String>) -> FlowError {
     FlowError::InvalidArguments(format!("acceptance: {}", message.into()))
 }
 
@@ -81,7 +81,7 @@ fn actor_identity(root: &Path, id: &Cid) -> FlowResult<String> {
 
 /// Every registered actor claim: the actor store opened and its whole log decoded, timed as one
 /// leg so a read can say how many decodes it made.
-fn actor_claims(root: &Path) -> FlowResult<Vec<(Cid, elohim_epr_rea::ActorClaim)>> {
+pub(super) fn actor_claims(root: &Path) -> FlowResult<Vec<(Cid, elohim_epr_rea::ActorClaim)>> {
     let _leg = super::timing::leg("actor-store.decode");
     Ok(super::plane::open_actors(root)?.claims()?)
 }
@@ -738,6 +738,15 @@ pub fn validate_record(
 ) -> FlowResult<()> {
     let _leg = super::timing::leg("evidence.validate-record");
     validate_structure(root, records, current)?;
+    validate_artifacts(root, records, current)
+}
+
+/// Called only after validate_structure. A missing artifact must not undo a supersession.
+pub(super) fn validate_artifacts(
+    root: &(impl EvidenceResources + ?Sized),
+    records: &[(Cid, FlowRecord)],
+    current: &FlowEvent,
+) -> FlowResult<()> {
     if slot(current, "appoint:").is_some() || slot(current, "bind-actor:").is_some() {
         return Ok(());
     }

@@ -187,6 +187,7 @@ pub fn context(root: &Path, target: &str) -> FlowResult<ContextResult> {
 
 /// `context`, with the `--notes N` window the CLI passes through.
 pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<ContextResult> {
+    let _read = super::timing::read();
     let (repository_agent, repository_identity_issue) = match super::repository_agent(root) {
         Ok(agent) => (Some(agent.0), None),
         Err(error) => (None, Some(error.to_string())),
@@ -195,7 +196,7 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
     // Envelopes are read only by the crossing readings; every other section reads the local
     // ledger (station-records-cross design §3).
     let ledger_end = super::station_crossing::ledger_len(root);
-    let all_records = store.records()?;
+    let all_records = super::timing::time("ledger.decode", || store.records())?;
     let records = super::station_crossing::local_records(all_records.clone());
     let (cid, path) = resolve_target(root, target, &records)?;
 

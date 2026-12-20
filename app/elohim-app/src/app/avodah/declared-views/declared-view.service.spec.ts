@@ -1,13 +1,42 @@
 import { TestBed } from '@angular/core/testing';
+import { CID } from 'multiformats/cid';
+import { sha256 } from 'multiformats/hashes/sha2';
 import { describe, expect, it, vi } from 'vitest';
 
 import { byteCidOfText } from '@app/testing/byte-cid';
 
 import { DeclaredViewService, PROJECTION_FEED } from './declared-view.service';
-import { OfflineViewRepository } from './offline-view.repository';
+import { OfflineViewRepository, verifyBundle } from './offline-view.repository';
 
 const address = async (text: string) => byteCidOfText(text);
 describe('replaceable projection feed', () => {
+  it('verifies native raw snapshot and source CIDs and rejects altered bytes', async () => {
+    const raw = async (text: string) =>
+      CID.createV1(
+        0x55,
+        await sha256.digest(new Uint8Array(new TextEncoder().encode(text)))
+      ).toString();
+    const source = '{}';
+    const cid = await raw(source);
+    const projection = {
+      version: 1,
+      declaration: 'view.json',
+      declaration_cid: cid,
+      sources: { 'view.json': cid },
+      input_versions: { 'view.json': cid },
+      subjects: [],
+    };
+    const envelope = JSON.stringify({ version: 1, projection });
+    const bundle = { snapshotCid: await raw(envelope), envelope, objects: { [cid]: btoa(source) } };
+    await expect(verifyBundle(bundle)).resolves.toEqual(projection);
+    await expect(verifyBundle({ ...bundle, envelope: envelope + ' ' })).rejects.toThrow(
+      'Corrupt snapshot'
+    );
+    await expect(verifyBundle({ ...bundle, objects: { [cid]: btoa('x') } })).rejects.toThrow(
+      'Corrupt or missing'
+    );
+  });
+
   it('captures once on open and manual refresh, reads history after failed capture, and never captures on selection', async () => {
     const source = JSON.stringify({
       presentation: { titleField: '$identity', statusField: '$identity' },

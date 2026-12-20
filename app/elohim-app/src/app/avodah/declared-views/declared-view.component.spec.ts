@@ -9,6 +9,98 @@ import { presentation, type Reading } from './view-reading';
 import type { Subject } from './view-contract';
 
 describe('observation-bound detail selection', () => {
+  it('renders a plan and keeps sibling delivery separate when a new capture arrives', async () => {
+    const capture = (sequence: number, household: string): Reading => ({
+      observation: {
+        sequence,
+        snapshotCid: 's' + sequence,
+        declarationCid: 'd1',
+        observedAt: '2026-12-20T00:00:00Z',
+      },
+      presentation: presentation({ titleField: 'title', statusField: 'status' }),
+      projection: {
+        version: 1,
+        purpose: 'Orchard',
+        declaration: 'view.json',
+        declaration_cid: 'd1',
+        method: 'native',
+        reader_versions: {},
+        sources: {},
+        input_versions: {},
+        governance: {},
+        diagnostics: [],
+        subjects: [
+          {
+            identity: 'orchard',
+            source: 'orchard.md',
+            version: 'v1',
+            fields: { title: 'Water the trees', status: 'active' },
+            relationships: {},
+            readings: {
+              evidence: {
+                reader: 'reconciliation',
+                state: 'available',
+                value: { assertions: [] },
+                stationRollup: [
+                  {
+                    address: 'tend/B',
+                    device: 'no claim',
+                    household,
+                    peers:
+                      sequence > 1
+                        ? [{ store: 'orchard-store', lines: ['fulfilled on North'] }]
+                        : [],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+    const readings = signal([capture(1, 'no claim')]);
+    const selected = signal(0);
+    const view = {
+      readings,
+      selected,
+      open: vi.fn(),
+      busy: signal(false),
+      offline: signal(false),
+      retained: signal(false),
+      error: signal(''),
+    };
+    await TestBed.configureTestingModule({
+      imports: [DeclaredViewComponent],
+      providers: [
+        { provide: ActivatedRoute, useValue: { snapshot: { paramMap: { get: () => 'plan' } } } },
+      ],
+    })
+      .overrideComponent(DeclaredViewComponent, {
+        set: { providers: [{ provide: DeclaredViewService, useValue: view }] },
+      })
+      .compileComponents();
+    const fixture = TestBed.createComponent(DeclaredViewComponent);
+    fixture.detectChanges();
+    const page: HTMLElement = fixture.nativeElement;
+    expect(page.querySelector('h3')?.textContent).toContain('Water the trees');
+    expect(page.querySelector('[data-testid="station-rollup"] tbody')?.textContent).toContain(
+      'tend/B'
+    );
+    readings.update(history => [...history, capture(2, 'fulfilled')]);
+    selected.set(1);
+    fixture.detectChanges();
+    const cells = page.querySelectorAll('[data-testid="station-rollup"] td');
+    expect(cells[0].textContent).toContain('no claim');
+    expect(cells[1].textContent).toContain('fulfilled · differs');
+    const records = cells[1].querySelector('details');
+    expect(records?.open).toBe(false);
+    records?.querySelector('summary')?.click();
+    expect(records?.open).toBe(true);
+    expect(records?.textContent).toContain('fulfilled on North');
+    expect(page.textContent).toContain('Unchanged reading');
+    expect(page.textContent).not.toContain('Evidence changed');
+  });
+
   it('clears open card and source when refresh replaces the reading and removes that source', () => {
     const subject: Subject = {
       identity: 'north',

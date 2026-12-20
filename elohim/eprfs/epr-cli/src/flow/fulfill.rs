@@ -571,43 +571,8 @@ const DISPOSITION_PLACEHOLDER: &str = "<disposition>";
 const DISPOSITIONS: &str = "became <policy id@version, guard or .epr-meta path> · superseded by \
                             <CID> · understood, no action: <why>";
 
-/// The observations and corrections standing on a station (on its intent or any commitment that
-/// satisfies it) that no later note under the same subject closes, in record order.
-fn open_findings(records: &[(Cid, FlowRecord)], intent: Cid) -> Vec<OpenFinding> {
-    let on_station: std::collections::BTreeSet<String> = std::iter::once(intent)
-        .chain(records.iter().filter_map(|(cid, record)| match record {
-            FlowRecord::Commitment(c) if c.satisfies.contains(&intent) => Some(*cid),
-            _ => None,
-        }))
-        .map(|cid| cid.to_string())
-        .collect();
-    let index = super::closures::index(records);
-    let mut open: Vec<(&str, &super::closures::CorrectionRecord)> = index
-        .open()
-        .map(|row| ("run:correction", row))
-        .chain(
-            index
-                .open_observations()
-                .map(|row| ("run:observation", row)),
-        )
-        .filter(|(_, row)| on_station.contains(&row.resource))
-        .collect();
-    open.sort_by_key(|(_, row)| row.index);
-    open.into_iter()
-        .map(|(kind, row)| OpenFinding {
-            cid: row.cid.clone(),
-            kind: kind.to_string(),
-            subject: row.target.clone(),
-            reason: row.reason.clone(),
-            close: format!(
-                "epr flow note --on {} --kind observation --closes {} --reason {}",
-                super::shell_quote(&row.target),
-                super::shell_quote(&row.cid),
-                super::shell_quote(DISPOSITION_PLACEHOLDER)
-            ),
-        })
-        .collect()
-}
+mod station_notes;
+pub(super) use station_notes::StationNotes;
 
 /// Normalize and gate `--status`.
 ///
@@ -825,7 +790,8 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
     // the snapshot after the transaction is released, so the listing holds no lock; the one record
     // this call may have appended is a fulfilment, which is no finding and closes none.
     if let Some(intent) = station_intent {
-        outcome.open_findings = open_findings(&records, intent);
+        outcome.open_findings =
+            StationNotes::new(root, &records).open_findings(&intent.to_string());
     }
     Ok(outcome)
 }

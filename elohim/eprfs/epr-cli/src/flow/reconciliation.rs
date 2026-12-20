@@ -1156,7 +1156,7 @@ pub fn station_state_folded(
 /// A station's state as its row reads it, from the evidence its state is computed from: the
 /// newest commitment's state, then `stale: revalidate` when that claim's sealed wording no longer
 /// matches the station (P2b ruling 7).
-fn station_reading_of(
+pub(super) fn station_reading_of(
     root: &(impl acceptance::EvidenceResources + ?Sized),
     records: &[(Cid, FlowRecord)],
     station: &Station,
@@ -1267,6 +1267,7 @@ pub(super) fn commitment_evidence(
     let mut technical_reviews = Vec::new();
     let mut unrecognized_records = Vec::new();
     let mut decisions = Vec::new();
+    let mut superseded = HashSet::<String>::new();
     for (index, (cid, record)) in records.iter().enumerate() {
         let FlowRecord::Event(e) = record else {
             continue;
@@ -1308,17 +1309,19 @@ pub(super) fn commitment_evidence(
             technical_reviews.push(cid.to_string());
         }
         if purpose == Some("acceptance") {
-            let error = acceptance::validate_record(root, records, e)
+            let _validation = super::timing::leg("evidence.validate-record");
+            let error = acceptance::validate_structure(root, records, e)
+                .and_then(|()| {
+                    if let Some(pin) = slot(e, "supersedes:") {
+                        superseded.insert(pin.to_owned());
+                    }
+                    acceptance::validate_artifacts(root, records, e)
+                })
                 .err()
                 .map(|err| err.to_string());
             decisions.push((index, *cid, e, error));
         }
     }
-    let superseded: HashSet<String> = decisions
-        .iter()
-        .filter(|(_, _, event, _)| acceptance::validate_structure(root, records, event).is_ok())
-        .filter_map(|(_, _, e, _)| slot(e, "supersedes:").map(str::to_string))
-        .collect();
     let leaves: Vec<_> = decisions
         .iter()
         .filter(|(_, cid, _, _)| !superseded.contains(&cid.to_string()))
