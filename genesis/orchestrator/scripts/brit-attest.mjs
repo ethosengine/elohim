@@ -402,6 +402,15 @@ export function planAttestations(graph, ctx) {
     };
     // Relay only opaque, bounded gate-only artifacts. This device signs provenance,
     // not execution. The shadow independently checks the supervisor and its grant.
+    const sponsor = r.sponsoredGate;
+    if (pipeline === 'elohim-edge' && buildNumber(r.buildNumber) && object(sponsor)
+        && typeof sponsor.receipt === 'string' && sponsor.receipt.length <= 4096
+        && typeof sponsor.branch === 'string' && /^[a-zA-Z0-9_./-]{1,200}$/.test(sponsor.branch)
+        && !['dev', 'main'].includes(sponsor.branch)) {
+      try {
+        hardware.sponsoredGate = { row: JSON.parse(sponsor.receipt), branch: sponsor.branch, build: Number(r.buildNumber) };
+      } catch { /* a malformed observation cannot interrupt the harvest */ }
+    }
     const gate = r.gateExecution;
     if (pipeline === 'elohim-edge' && buildNumber(r.buildNumber) && object(gate)
         && typeof gate.receipt === 'string' && gate.receipt.length <= 4096
@@ -418,6 +427,7 @@ export function planAttestations(graph, ctx) {
     });
     plan(`ci:${pipeline}`, 'tree', ['--output-json', JSON.stringify(record)], ctx.tree, SUCCEEDED.has(result));
     delete hardware.gateExecution;
+    delete hardware.sponsoredGate;
     for (const [step, closure] of Object.entries(r.closure ?? {})) {
       if (r.closureHit?.[step] === true) {
         skipped.push({ pipeline, step, why: 'closure hit: nothing produced' });
@@ -575,11 +585,17 @@ export async function main(argv, { env = process.env } = {}) {
             incoming.gateExecution = previous.gateExecution;
             p.args[p.args.indexOf('--hardware') + 1] = JSON.stringify(incoming);
           }
+          if (previous?.sponsoredGate && (!incoming.sponsoredGate ||
+              incoming.orchestratorBuild < previous.orchestratorBuild)) {
+            incoming.sponsoredGate = previous.sponsoredGate;
+            p.args[p.args.indexOf('--hardware') + 1] = JSON.stringify(incoming);
+          }
+          const sponsorChanged = JSON.stringify(incoming.sponsoredGate) !== JSON.stringify(previous?.sponsoredGate);
           const gateChanged = incoming.gateExecution
             && incoming.orchestratorBuild >= (previous?.orchestratorBuild ?? 0)
             && ['receipt', 'branch', 'build', 'result'].some(field =>
               incoming.gateExecution?.[field] !== previous?.gateExecution?.[field]);
-          if (commitBound(p.step, existing.node, commit) && !gateChanged
+          if (commitBound(p.step, existing.node, commit) && !sponsorChanged && !gateChanged
               && existing.node.inputsHash === inputs && existing.node.success === success) {
             report.present.push(entry);
             console.error(`[brit-attest] present ${p.step}`);

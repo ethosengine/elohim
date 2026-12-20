@@ -175,3 +175,33 @@ export function writeStyleResult(dir, named, result) {
     return false;
   }
 }
+
+// The paired oracle compares serialized reports in the checker itself. Refuse
+// the whole batch on an omitted scope or a red hidden by an aggregate green.
+export function preparedBatch(batch, scopes, base, head, exit) {
+  if (batch?.preparations !== 1 || !batch.method || !Array.isArray(batch.scopes)
+      || batch.scopes.length !== scopes.size || ![0, 1].includes(exit)) return false;
+  const pending = new Set(scopes);
+  let worst = 0;
+  for (const row of batch.scopes) {
+    if (!pending.delete(row?.scope) || row.error || row.checks_error ||
+        (base && row.report?.base !== base) || (head && row.report?.head !== head)) return false;
+    const reports = [row.report, row.checks?.['RS-SAF-01'], row.checks?.['RS-FMT-02']];
+    if (!reports.every(report => report?.version === 1 && Array.isArray(report.failures) &&
+        Array.isArray(report.findings) && Number.isSafeInteger(report.scanned_files) && report.scanned_files >= 0 &&
+        report.crates && typeof report.crates === 'object' && !Array.isArray(report.crates) &&
+        report.base === row.report.base && report.head === row.report.head)) return false;
+    const status = Number(reports.some(report => report.failures.length));
+    if (row.primary_status !== Number(row.report.failures.length > 0) || row.status !== status) return false;
+    worst = Math.max(worst, status);
+  }
+  return worst === exit && pending.size === 0;
+}
+
+export function sealPreparation(batch) {
+  return { ...batch, digest: sha256(JSON.stringify(batch)) };
+}
+
+export function intactPreparation({ digest, ...batch }) {
+  return digest === sha256(JSON.stringify(batch));
+}

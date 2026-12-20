@@ -62,7 +62,7 @@ test('an archived supervisor receipt survives harvest, requires a separate scope
   const env = { GATE_JENKINS_SPONSOR: steward, GATE_JENKINS_GRANT: grant, GATE_JENKINS_SERVICE: runner, EPR_STORE: root };
   const bound = { kind: 'service-grant@1', service: 'service:jenkins', mode: 'gate-only', steward,
     runner, projects: [project], refs: [branch], validFrom: '2026-01-01T00:00:00Z', validUntil: '2100-01-01T00:00:00Z' };
-  function read({ change, scope, status = 0, checks = [{ passed: true }], pins, success = true, corrupt = false } = {}) {
+  function read({ change, scope, sponsoredGate, status = 0, checks = [{ passed: true }], pins, success = true, corrupt = false } = {}) {
     const payload = Buffer.from(JSON.stringify({
       ...green, method: jenkinsMethod(material), type: 'jenkins-gate-execution@1', pipeline: 'elohim-edge',
       runner, grant, branch, build, validFrom: bound.validFrom, validUntil: bound.validUntil, startedAt: bound.validFrom, exitedAt: '2026-01-02T00:00:00Z', ...change,
@@ -71,7 +71,7 @@ test('an archived supervisor receipt survives harvest, requires a separate scope
     if (corrupt) signature[0] ^= 1;
     const receipt = payload.toString('base64url') + '.' + signature.toString('base64url');
     const graph = { commitSha: commit, buildNumber: 52, results: {
-      'elohim-edge': { result: 'SUCCESS', buildNumber: build, gateExecution: { branch, receipt } },
+      'elohim-edge': { result: 'SUCCESS', buildNumber: build, sponsoredGate, gateExecution: { branch, receipt } },
     } };
     const { planned: [{ args }] } = planAttestations(graph, { commit, manifestBytes: () => manifest, tree: 'c'.repeat(40) });
     const node = {
@@ -89,6 +89,11 @@ test('an archived supervisor receipt survives harvest, requires a separate scope
       project: { name: project, manifestPath: 'build-manifest.json' }, evidence: { key, material, dirty: false, buildRefBin: 'brit' } });
   }
   assert.match(read(), /holds a green/);
+  const sponsoredGate = { branch, receipt: JSON.stringify({ ...green, branch, build, pipeline: 'elohim-edge',
+    type: 'jenkins-sponsored-gate@1', method: jenkinsMethod(material), result: 'FAILURE' }) };
+  assert.match(read({ sponsoredGate }), /holds a green.*counted zero.*exact closure red/);
+  assert.match(read({ sponsoredGate, corrupt: true }), /signature unverified.*counted zero.*exact closure red/);
+  assert.equal(read({ sponsoredGate: { branch, receipt: '{' } }), read());
   assert.match(read({ success: false }), /gate-only build #73: Jenkins holds a green/);
   for (const input of [
     { pins: { GATE_JENKINS_GRANT: '' } }, { corrupt: true }, { status: 1 }, { checks: [] },
@@ -140,4 +145,22 @@ test('trusted executor must return fresh matching material before signing', asyn
     assert.ok(verify(null, body, publicKey, signature));
     assert.equal(JSON.parse(body).result, exitCode ? 'FAILURE' : 'SUCCESS');
   }
+});
+
+import { sponsoredReceipt, sponsoredReading } from './gate-jenkins-shadow.mjs';
+
+test('unsigned Doorway execution has zero standing', () => {
+  const material = JSON.stringify({ v: 3, project: 'doorway', run: {}, runner: 'r', recipeFile: 'f', manifest: 'm' });
+  const evidence = { dirty: false, material, key: createHash('sha256').update(material).digest('hex') };
+  const env = { BRANCH_NAME: 'self/proof', BUILD_NUMBER: '28', JENKINS_GATE_OBSERVATION: 'doorway' };
+  const request = { ...local, evidence, env, status: 0 };
+  const row = sponsoredReceipt(request);
+  const read = change => sponsoredReading(row, { row: { ...row, grantVerified: true, ...change }, build: 28, branch: 'self/proof' });
+  assert.match(read({}), /counted zero.*exact closure green/);
+  assert.match(read({ result: 'FAILURE' }), /exact closure red/);
+  for (const field of ['commit', 'project', 'method', 'key', 'build', 'branch', 'gateOnly', 'result']) {
+    assert.doesNotMatch(read({ [field]: null }), /exact closure/);
+  }
+  assert.equal(sponsoredReceipt({ ...request, evidence: { ...evidence, key: 'fake' } }), null);
+  assert.equal(sponsoredReceipt({ ...request, env: { ...env, BRANCH_NAME: 'dev' } }), null);
 });

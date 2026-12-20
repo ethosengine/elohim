@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-20 (A, status unchanged). On Ethosengine the EPRFS core run passed 156 tests including projection and retained witness bytes. The orchestrator now resolves its named suite through genesis/orchestrator/.epr-meta by default. The native fixture restored committed files and verified a signed result with the device-head Brit binary, and runner plus bootstrap passed 183 tests.
-    evidence-fingerprint: sha256:d48c3e7ecac6c4d1
-    evidence-bytes: 88589
-    evidence-entries: 117
+      DELTA 2026-12-20 (Ethosengine, status unchanged). At base 6ebc832cf the paired advisory checker matched primary and companion reports on Doorway and Ark in one preparation. The local fence, sponsored observation and scoped comparison tests passed 24 cases. No landing credit, admission change, artifact reuse or style cutover. Backlog row 269 records zero savings under the EPRFS grant.
+    evidence-fingerprint: sha256:88b41beabe0d6eff
+    evidence-bytes: 88977
+    evidence-entries: 118
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-20 (F3 private restart, 12325d3ce). Berth 9958, 755–756 and 9961 bind the two devices to a fresh 1307150-byte pack. After receiver exit Shem reused 326788 bytes and fetched only 980362. Ten offline races reconciled after restart with both tips retained, quarantine empty and replay refused. Paired push p90 was 619 ms. F3-authority and F3-recovery still precede a live switch. Run pnpm run test:f3 in genesis/a2o with F3_BIN and Brit 0.4.3.
-    evidence-fingerprint: sha256:01995ae1db934742
-    evidence-bytes: 141410
-    evidence-entries: 193
+      DELTA 2026-12-20 (Ethosengine, status unchanged). The 11:22 miss crossed but found no moored answerer. An inbox wait leaves the heartbeat unchanged. The TTL regression passed. Ark's isolated supervisor restarted across three disposable target generations and stopped on a repeated target. The 89 watcher and fast-forward tests passed, as did just gate elohim-ark. Device report genesis/a2o/reports/recovery/ethos-1220/incident.md. No live restart.
+    evidence-fingerprint: sha256:c92513ed0ba73f2b
+    evidence-bytes: 141859
+    evidence-entries: 194
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

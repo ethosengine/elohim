@@ -1614,7 +1614,12 @@ impl Worker {
             uptime_ms: witness.uptime_ms,
             // The oldest RETAINED stderr line: for a child that dies fast the ring holds
             // everything it ever said, which is exactly the case same-cause coalescing is for.
-            first_stderr_line: witness.last_stderr.first().cloned(),
+            first_stderr_line: restart_cause(
+                &self.spec.name,
+                witness.exit,
+                &witness.last_stdout,
+                &witness.last_stderr,
+            ),
         };
 
         // The governor's context is defined to already contain the death being judged.
@@ -2102,9 +2107,68 @@ fn merge_samples(live: ProcessSample, accounted: ProcessSample) -> ProcessSample
     }
 }
 
+// A probe-less carry watcher never resets its tally. Only its explicit refresh
+// exit can substitute a generation for the invariant launcher banner.
+fn restart_cause(
+    name: &str,
+    exit: ExitClass,
+    stdout: &[String],
+    stderr: &[String],
+) -> Option<String> {
+    if name == "carry-watch" && exit == (ExitClass::Exited { code: 4 }) {
+        if let Some(line) = stdout.last() {
+            if let Some((kind, id)) = line
+                .strip_prefix("held-tool-watch carry-watch: refresh-generation ")
+                .and_then(|s| s.split_once(' '))
+            {
+                if matches!(
+                    (kind, id.len()),
+                    ("root", 40 | 64) | ("tools" | "script", 64)
+                ) && id.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Some(line.clone());
+                }
+            }
+        }
+    }
+    stderr.first().cloned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_generations_separate_only_valid_watcher_restarts() {
+        let mut tally = DeathTally::default();
+        for (at, digit) in ["a", "b", "c", "c", "c"].iter().enumerate() {
+            let stdout = [format!(
+                "held-tool-watch carry-watch: refresh-generation root {}",
+                digit.repeat(40)
+            )];
+            let stderr = ["launcher".to_string()];
+            let class = ExitClass::Exited { code: 4 };
+            let cause = restart_cause("carry-watch", class, &stdout, &stderr);
+            tally.record(DeathRecord {
+                at_epoch_s: at as u64,
+                class,
+                uptime_ms: 6000,
+                first_stderr_line: cause,
+            });
+            assert_eq!(tally.same_cause_run(), [1, 1, 1, 2, 3][at]);
+            assert_eq!(tally.deaths_within(5, 10), at as u32 + 1);
+            for (name, code, lines) in [
+                ("other", 4, &stdout),
+                ("carry-watch", 1, &stdout),
+                ("carry-watch", 4, &stderr),
+            ] {
+                assert_eq!(
+                    restart_cause(name, ExitClass::Exited { code }, lines, &stderr),
+                    Some(stderr[0].clone())
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_departed_or_replaced_child_cannot_take_a_stale_request() {

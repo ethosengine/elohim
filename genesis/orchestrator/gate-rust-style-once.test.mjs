@@ -171,3 +171,23 @@ test('only a measured green or red is written', t => {
   assert.equal(writeStyleResult(join(dir, 'missing'), k, { ...base, status: 0 }), false, 'an absent directory is not created');
   assert.deepEqual(readdirSync(dir), []);
 });
+
+import { preparedBatch, sealPreparation, intactPreparation } from './gate-rust-style-once.mjs';
+
+test('paired preparation requires all scopes and propagates safety-only failures', () => {
+  const clean = { version: 1, base: 'old', head: 'new', failures: [], findings: [], crates: {}, scanned_files: 1 };
+  const row = { scope: 'a', report: { ...clean, base: 'old', head: 'new' }, primary_status: 0,
+    checks: { 'RS-SAF-01': { ...clean, failures: ['unsafe'] }, 'RS-FMT-02': clean }, status: 1 };
+  const batch = { method: 'checker', preparations: 1, scopes: [row, { ...row, scope: 'b' }] };
+  const valid = (scopes, exit = 1) => preparedBatch({ ...batch, scopes }, new Set(['a', 'b']), 'old', 'new', exit);
+  assert.ok(valid(batch.scopes));
+  assert.ok(!valid(batch.scopes, 0));
+  for (const change of [{ status: 0 }, { checks: {} }, { checks: { ...row.checks, 'RS-FMT-02': { ...clean, head: 'stale' } } }, { scope: 'b' }, { report: { base: 'stale' } }]) {
+    assert.ok(!valid([{ ...row, ...change }, batch.scopes[1]]));
+  }
+  assert.ok(!valid([row]));
+  const sealed = sealPreparation(batch);
+  assert.ok(intactPreparation(sealed));
+  sealed.scopes[0].status = 0;
+  assert.ok(!intactPreparation(sealed));
+});

@@ -3883,6 +3883,7 @@ class CarryWatch:
                         or os.environ.get("HELD_TOOL_CARRY") == "off")
         self.head = None
         self.bin_store = None
+        self.refresh_generation = None
         self.barrier_heads = None  # F1: the Brit and epr heads the follow barrier qualified  # F1: where the device head is resolved again after a follow
         self.bound = None
         self.exec_root = None
@@ -4254,7 +4255,10 @@ class CarryWatch:
     def own_bytes_changed(self):
         """Whether this script's bytes on disk differ from the bytes it was loaded from."""
         try:
-            same = LOADED_SHA256 is not None and _script_sha256() == LOADED_SHA256
+            current = _script_sha256()
+            same = LOADED_SHA256 is not None and current == LOADED_SHA256
+            if not same and LOADED_SHA256 and current:
+                self.refresh_generation = f"script {current}"
         except OSError:
             same = False
         if not same:
@@ -4553,6 +4557,24 @@ class CarryWatch:
                 return f"device {tool} head is {now[tool]}, not {expected[tool]}"
         return None
 
+    def note_tool_refresh(self, start):
+        now = self.heads()
+        for tool in CARRY_FOLLOW_TOOLS:
+            if not all(_CID.fullmatch(pair.get(tool, "")) for pair in (start, now)):
+                return
+            binary = os.path.join(self.bin_store, tool, now[tool], tool)
+            if not os.path.isfile(binary) or not os.access(binary, os.X_OK):
+                return
+        if now != start:
+            generation = hashlib.sha256(json.dumps(now, sort_keys=True).encode()).hexdigest()
+            self.refresh_generation = f"tools {generation}"
+
+    def finish_refresh(self):
+        # Emit only after cleanup and signal handling, as the final stdout line.
+        if self.refresh_generation:
+            self.line(f"refresh-generation {self.refresh_generation}")
+        return CARRY_REFRESH_EXIT
+
     def follow_tools(self):
         """F1, after the refresh and before the sweep and any pass: the device head follows each
         tool from R (`--repo R`), S answering health (`--health-repo S`), Brit first, then epr. A
@@ -4575,6 +4597,7 @@ class CarryWatch:
 
         def moved_line(why):
             self.line(f"{why} during the follow barrier; no carry; exiting 4 to refresh")
+            self.note_tool_refresh(start)
             return CARRY_REFRESH_EXIT
         for tool in CARRY_FOLLOW_TOOLS:
             argv = [self.head, "bin", "--tool", tool, "follow", "--repo", self.repo, "--health-repo",
@@ -4631,6 +4654,7 @@ class CarryWatch:
                 return moved_line(moved)
         if adopted or self.head_moved():
             self.line("device tools adopted; exiting 4 to run on them")
+            self.note_tool_refresh(start)
             return CARRY_REFRESH_EXIT
         self.barrier_heads = expected
         return None
@@ -4672,6 +4696,7 @@ class CarryWatch:
             if moved:
                 self.line(f"pre-F1 follow of {', '.join(followed)} moved the device head of "
                           f"{', '.join(moved)}; exiting 4 to run on the new bytes")
+                self.note_tool_refresh(start)
                 return CARRY_REFRESH_EXIT
         self.line(f"pre-F1 follow of {', '.join(followed)} did not move the device head "
                   f"({'; '.join(answers)}); cure by hand from a clean worktree at origin/dev: "
@@ -4696,6 +4721,8 @@ class CarryWatch:
             head = self.root_head()
             if head != exec_root:
                 self.line(f"dev is at {exec_root}, the code root at {head or '?'}; exiting 4 to refresh")
+                if head and _OID.fullmatch(head) and _OID.fullmatch(exec_root):
+                    self.refresh_generation = f"root {exec_root}"
                 return "refresh"
             moved = self.head_moved()  # F1: nothing carries on a head the device has left
             if moved:
@@ -5847,7 +5874,7 @@ def _carry_watch_run(args, watch, runner, pycache):
                 if stop is None:
                     _carry_start_sweep(watch)
             if stop is not None:
-                return stop
+                return watch.finish_refresh() if stop == CARRY_REFRESH_EXIT else stop
         passes = 0
         outcome = None
         previous = {sig: signal.signal(sig, watch.on_signal) for sig in (signal.SIGTERM, signal.SIGINT)}
@@ -5881,7 +5908,9 @@ def _carry_watch_run(args, watch, runner, pycache):
             watch.line(f"received {watch.signalled}; exiting")
             return 128 + int(getattr(signal, watch.signalled))
         if outcome == "refresh":
-            return CARRY_REFRESH_EXIT
+            if watch.barrier_heads and not watch.refresh_generation:
+                watch.note_tool_refresh(watch.barrier_heads)
+            return watch.finish_refresh()
         if outcome in CARRY_ABNORMAL:
             if watch.unattended and not watch.count_abnormal():
                 return 0  # C3 R4 M3
