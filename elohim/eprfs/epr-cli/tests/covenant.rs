@@ -66,7 +66,15 @@ def load(session):
 
 if verb == "put":
     rows = load(opts["session"])
-    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f+00:00")
+    pinned = os.environ.get("COVENANT_STUB_NOW")
+    at = (datetime.datetime.fromisoformat(pinned) if pinned
+          else datetime.datetime.now(datetime.timezone.utc))
+    # Spelled as brit spells it (chrono's `to_rfc3339`: the sub-second width is automatic, so a
+    # whole millisecond is three digits and a whole second none), never with a fixed width.
+    micros = at.microsecond
+    fraction = ("" if micros == 0 else
+                f".{micros // 1000:03d}" if micros % 1000 == 0 else f".{micros:06d}")
+    now = at.strftime("%Y-%m-%dT%H:%M:%S") + fraction + "+00:00"
     clause = {
         "kind": opts["kind"], "session": opts["session"], "party": opts["party"],
         "quote": opts["quote"], "payload": json.loads(opts.get("payload-json", "{}")),
@@ -1212,6 +1220,70 @@ fn grants_carry_refuses_missing_unknown_or_unbound_moorings() {
     assert!(why.contains("grantsCarry"), "{why}");
     assert!(why.contains("could not be read"), "{why}");
     assert_eq!(f.stored(), 1);
+}
+
+/// One instant has one spelling: a grant recorded at a whole millisecond (its microseconds end in
+/// 000) writes the same `validFrom` string in the clause and in the grant Cite's `valid_from=`
+/// and `clause_at=` slots. A stand-in that spelled it with a fixed width failed this one time in a
+/// thousand (Jenkins elohim-eprfs/dev #356).
+#[test]
+fn a_grant_recorded_at_a_whole_millisecond_spells_its_instant_once() {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let until = grant_until(TimeDelta::hours(1));
+    let mut millis = (Utc::now() - TimeDelta::seconds(1)).timestamp_millis();
+    if millis % 1000 == 0 {
+        millis += 1;
+    }
+    let at = chrono::DateTime::<Utc>::from_timestamp_millis(millis).expect("an instant");
+    let out = f
+        .cmd(
+            "record",
+            &[
+                "--kind",
+                "grantsCarry",
+                "--party",
+                MATTHEW,
+                "--quote",
+                "whole millisecond words",
+                "--valid-until",
+                &until,
+                "--project",
+                "eprfs",
+                "--ref",
+                "self/*",
+            ],
+        )
+        .env(
+            "COVENANT_STUB_NOW",
+            at.format("%Y-%m-%dT%H:%M:%S%.6f+00:00").to_string(),
+        )
+        .output()
+        .expect("epr runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let recorded: Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+    let valid_from = recorded["clause"]["validFrom"].as_str().unwrap();
+    let records = SidecarFlowStore::open(f.root()).unwrap().records().unwrap();
+    let slots: Vec<&str> = records
+        .iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(event) if event.classified_as.iter().any(|s| s == "reason:grant") => {
+                Some(event)
+            }
+            _ => None,
+        })
+        .flat_map(|event| event.classified_as.iter())
+        .filter_map(|slot| {
+            slot.strip_prefix("env:valid_from=")
+                .or_else(|| slot.strip_prefix("env:clause_at="))
+        })
+        .collect();
+    assert_eq!(slots, vec![valid_from, valid_from], "record {valid_from}");
 }
 
 #[test]
