@@ -37,7 +37,7 @@ import { deviceEprResolution } from './device-epr.mjs';
 import { deviceRoot, gateEvidence, resolveBin, selfAgentId, siblingVerdicts } from './gate-evidence.mjs';
 import { gateChildEnv } from './gate-runner.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
-import { readBuildNote } from './scripts/brit-attest.mjs';
+import { commitBound, readCommitNote } from './scripts/brit-attest.mjs';
 
 export const HANDOVER_SCHEMA = 'handover-record@1';
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -389,12 +389,12 @@ export function inventory(head, { root, buildRefBin, spawn = spawnSync, lookup =
   const unreadable = [];
   for (const step of steps) {
     const project = step.slice('gate:'.length);
-    const note = readBuildNote(step, head, { buildRefBin, root, spawn, timeout: 30_000 });
+    const note = readCommitNote(step, head, { buildRefBin, root, spawn, timeout: 30_000 });
     if (note.state === 'absent') {
       // Advisory, like the record: a lookup that cannot run lists nothing, never refuses.
       let found = null;
       try { found = lookup ? lookup(project, head) : null; } catch { found = null; }
-      if (found?.row) {
+      if (found?.row && commitBound(step, found.row.attestation, found.row.commit)) {
         const { attestation } = found.row;
         verdicts.push({
           project,

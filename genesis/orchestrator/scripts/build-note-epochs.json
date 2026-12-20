@@ -8,5 +8,6 @@
     "read this file and fail on any drift. Held at 2 while readers land and devices take a brit that reads @3."
   ],
   "epochs": [1, 2, 3],
+  "commitReadFloor": { "gate": 3, "ci": 3 },
   "writer": 2
 }

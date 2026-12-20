@@ -37,7 +37,7 @@ import {
   fenceScopeLine, fenceScopeMode, fenceScopeShadow, fenceScopeStep,
 } from './gate-fence-scope.mjs';
 import { jenkinsLine, jenkinsShadowMode } from './gate-jenkins-shadow.mjs';
-import { readBuildNote } from './scripts/brit-attest.mjs';
+import { readCommitNote } from './scripts/brit-attest.mjs';
 import { CLAIMED_EXIT_CODE, runAttested } from './gate-attest.mjs';
 import { affectedPackages, loadMetadata, metadataToolchain } from './cargo-affected.mjs';
 import { declaredReadSelection, DEVICE_EPR_MARKER, isReadPattern, SUITE_READ_LISTS, readSet } from './gate-input-audit.mjs';
@@ -2543,7 +2543,7 @@ export function runProject(project, printOnly, namesOnly, {
       let pipeline = null;
       try { pipeline = JSON.parse(readFileSync(resolve(root, project.manifestPath), 'utf8')).pipeline || null; } catch { pipeline = null; }
       if (pipeline && evidence.buildRefBin) {
-        const note = readBuildNote(`ci:${pipeline}`, gateCommit, { buildRefBin: evidence.buildRefBin, root, spawn: bounded });
+        const note = readCommitNote(`ci:${pipeline}`, gateCommit, { buildRefBin: evidence.buildRefBin, root, spawn: bounded });
         check();
         carriers.push({
           name: 'jenkins', state: note.state, reason: note.reason,

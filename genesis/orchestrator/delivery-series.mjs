@@ -52,7 +52,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { resolveBin, signerIdentity } from './gate-evidence.mjs';
-import { unverifiableNotes } from './scripts/brit-attest.mjs';
+import { commitBound, unverifiableNotes } from './scripts/brit-attest.mjs';
 
 const JENKINS = process.env.JENKINS || 'https://jenkins.ethosengine.com';
 const JOB = '/job/elohim-orchestrator/job/dev';
@@ -185,7 +185,7 @@ function listBuildNotes(repo, prefix) {
 function attestationRow(node, commit, prefix, { verified, reader }) {
   // brit serializes BuildAttestationContentNode camelCase (stepName, buildDurationMs, builtAt).
   if (!node || typeof node.stepName !== 'string' || typeof node.success !== 'boolean') return null;
-  if (!seriesStep(node.stepName, prefix)) return null;
+  if (!seriesStep(node.stepName, prefix) || !commitBound(node.stepName, node, commit)) return null;
   return {
     step: node.stepName.slice(prefix.length),
     commit,

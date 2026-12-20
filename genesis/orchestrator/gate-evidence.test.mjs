@@ -505,16 +505,16 @@ test('a note brit reports unverifiable is absent to findEvidence, and named once
   assert.equal(warnings.length, 1);
 });
 
-const epochRow = (commit, epoch) => ({ commit, attestation: { ...greenRow.attestation, signature: undefined, epoch, scheme: 0, key: [237, 1, 109], sig: [146, 50, 191] } });
+const epochRow = (commit, epoch) => ({ commit, attestation: { ...legacyGreen.attestation, epoch, scheme: 0, key: [237, 1, 109], sig: [146, 50, 191] } });
 
 test('epoch-1 rows are read unchanged: no epoch key, hex signature, no held', () => {
   const warnings = [];
-  const { spawn } = fakeSpawn([[isFind, { status: 0, stdout: `[${JSON.stringify(greenRow)}]\n`, stderr: '' }]]);
+  const { spawn } = fakeSpawn([[isFind, { status: 0, stdout: `[${JSON.stringify(legacyGreen)}]\n`, stderr: '' }]]);
   const found = findEvidence(project, 'k', { buildRefBin: '/x/brit-build-ref', root: '/repo', spawn, warn: l => warnings.push(l) });
-  assert.deepEqual(found.rows, [greenRow]);
+  assert.deepEqual(found.rows, [legacyGreen]);
   assert.deepEqual(found.held, []);
   assert.deepEqual(warnings, []);
-  assert.deepEqual(noteEpoch(greenRow.attestation), { epoch: 1 });
+  assert.deepEqual(noteEpoch(legacyGreen.attestation), { epoch: 1 });
   assert.deepEqual(noteEpoch({ epoch: 1 }), { epoch: 1 });
 });
 
@@ -527,16 +527,16 @@ test('an epoch-2 row is admitted, with sig/key/scheme carried and no signature',
   assert.equal(found.rows[0].attestation.signature, undefined);
   assert.deepEqual(noteEpoch(found.rows[0].attestation), { epoch: 2, scheme: 0, key: [237, 1, 109], sig: [146, 50, 191] });
   assert.equal(noteSignature(found.rows[0].attestation), 'brit@2/0/ed016d/9232bf');
-  assert.equal(noteSignature(greenRow.attestation), greenRow.attestation.signature ?? '');
+  assert.equal(noteSignature(legacyGreen.attestation), legacyGreen.attestation.signature ?? '');
 });
 
 test('an unknown epoch is held: reported once, never a row, never a veto-by-unverifiable', () => {
   const warnings = [];
   const future = epochRow('b'.repeat(40), 4);
   const stderr = `held: ${'c'.repeat(40)} note epoch 9 is not implemented by this reader\n`;
-  const { spawn } = fakeSpawn([[isFind, { status: 0, stdout: `[${JSON.stringify(greenRow)},${JSON.stringify(future)}]\n`, stderr }]]);
+  const { spawn } = fakeSpawn([[isFind, { status: 0, stdout: `[${JSON.stringify(legacyGreen)},${JSON.stringify(future)}]\n`, stderr }]]);
   const found = findEvidence(project, 'k', { buildRefBin: '/x/brit-build-ref', root: '/repo', spawn, warn: l => warnings.push(l) });
-  assert.deepEqual(found.rows, [greenRow], 'a held epoch is never a row');
+  assert.deepEqual(found.rows, [legacyGreen], 'a held epoch is never a row');
   assert.deepEqual(found.held, [
     { commit: 'c'.repeat(40), reason: 'note epoch 9 is not implemented by this reader' },
     { commit: 'b'.repeat(40), reason: 'note epoch 4 is not implemented by this reader' },
@@ -693,7 +693,7 @@ test('recordEvidence never writes over a note naming a newer epoch or an unknown
   assert.match(newerNoteThan({ state: 'held', reason: 'note epoch 4 is not implemented by this reader' }, 3), /brit\.build@4/);
   assert.equal(newerNoteThan({ state: 'held', reason: 'note epoch 30 is not implemented by this reader, and more' }), null, 'one anchored spelling');
   assert.equal(newerNoteThan({ state: 'verified', node: at3Row(sha).attestation }, 3), null);
-  assert.equal(newerNoteThan({ state: 'verified', node: greenRow.attestation }), null);
+  assert.equal(newerNoteThan({ state: 'verified', node: legacyGreen.attestation }), null);
 });
 
 test('brit 0.3.16 refusing to replace a newer note (exit 3, or "refusing to replace") is "a newer note stands", not a failed put', () => {
@@ -1523,7 +1523,8 @@ test('selfAgentId runs the real signer streams through the pinned and the new br
 
 // A CIDv1 (dag-cbor 0x71, sha2-256 0x12, 32 bytes): the attested output a row must carry to be reused.
 const OUTPUT_CID = [1, 0x71, 0x12, 0x20, ...Array(32).fill(7)];
-const greenRow = { commit: `aaaaaaaaa1${'0'.repeat(30)}`, attestation: { success: true, agentId: publicKey, builtAt: '2026-10-24T12:00:00Z', outputCid: OUTPUT_CID } };
+const legacyGreen = { commit: `aaaaaaaaa1${'0'.repeat(30)}`, attestation: { success: true, agentId: publicKey, builtAt: '2026-10-24T12:00:00Z', outputCid: OUTPUT_CID } };
+const greenRow = at3Row(legacyGreen.commit);
 // brit at 7e4a83115e: `signer --json` names the repository key; the pinned 76ba95d8a0 has no such subcommand.
 const signerReply = [isSigner, { status: 0, stdout: `{"agentId":"${publicKey}"}\n`, stderr: '' }];
 const OLD_BRIT_SIGNER = { status: 2, stdout: '', stderr: "error: unrecognized subcommand 'signer'\n\nUsage: brit-build-ref [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n" };
@@ -1570,6 +1571,21 @@ test('reusableHit refuses dirty declared inputs before consulting the selector',
 test('reusableHit refuses unknown working tree state before consulting the selector', () => {
   for (const dirty of [null, undefined]) {
     assert.deepEqual(reusableHit({ ...cleanEvidence, dirty }, { ...reuseContext, selectorCheck: unexpectedSelector }), { reuse: false, why: 'working tree state unknown' });
+  }
+});
+
+test('a legacy signature never supplies a diff base, even on an apparently matching attachment', () => {
+  for (const row of [legacyGreen, epochRow(legacyGreen.commit, 2), epochRow('b'.repeat(40), 2)]) {
+    const evidence = { ...cleanEvidence, project: project.name, rows: [row] };
+    const miss = reusableHit(evidence, { ...reuseContext, selectorCheck: unexpectedSelector });
+    assert.equal(miss.reuse, false);
+    assert.match(miss.why, /no signed commit/);
+    const sibling = reusableHit(evidence, { ...reuseContext, candidates: [siblingGreen],
+      admitCandidate: () => true, selectorCheck: commit => {
+        assert.equal(commit, siblingGreen.commit);
+        return { ok: true };
+      } });
+    assert.equal(sibling.row, siblingGreen);
   }
 });
 
@@ -4056,7 +4072,7 @@ test('a named run is decided from its written result, through runProject', async
 });
 
 for (const [name, stored, success, kept] of [
-  ['same green survives red', { inputsHash: 'closure', success: true }, false, true],
+  ['same green survives red', { inputsHash: 'closure', success: true }, false, WRITER_BUILD_EPOCH < 3],
   ['different green is replaced by red', { inputsHash: 'other', success: true }, false, false],
   ['red without green is recorded', null, false, false],
   ['green always replaces', { inputsHash: 'closure', success: true }, true, false],

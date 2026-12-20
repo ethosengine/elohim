@@ -36,6 +36,7 @@
 // Exit: 0 published, up to date, or dry run; 1 an error (no device, git failed); 2 refused.
 
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -188,6 +189,41 @@ export function plan({ locals, held, did, remote, has, isAncestor }) {
   return { actions, refusals };
 }
 
+// Notes trees can change fanout without changing an attachment. Compare by
+// full object name at the two immutable tips, never by directory layout.
+// This is a downgrade guard only. Brit still owns signature verification.
+function checkEpochs(root, before, after, opts) {
+  const attachments = tip => {
+    const map = new Map();
+    const tree = mustGit(root, ['ls-tree', '-rz', tip], opts);
+    for (const entry of tree.split('\0').filter(Boolean)) {
+      const match = /^100644 blob ([0-9a-f]+)\t([0-9a-f/]+)$/.exec(entry);
+      const oid = match?.[2].replaceAll('/', '');
+      if (!oid || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid) || map.has(oid)) {
+        throw new Error('unreadable or ambiguous note attachment');
+      }
+      map.set(oid, match[1]);
+    }
+    return map;
+  };
+  const epoch = blob => {
+    if (!blob) throw new Error('removed attachment');
+    const body = JSON.parse(mustGit(root, ['cat-file', 'blob', blob], opts));
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('invalid note');
+    if (!Object.hasOwn(body, 'epoch')) return 1;
+    if (!Number.isSafeInteger(body.epoch) || body.epoch < 1) throw new Error('invalid epoch');
+    return body.epoch;
+  };
+  const next = attachments(after);
+  for (const [oid, old] of attachments(before)) {
+    const current = next.get(oid);
+    if (current === old) continue;
+    const from = epoch(old);
+    const to = epoch(current);
+    if (to < from) throw new Error(oid + ' would drop from ' + from + ' to ' + to);
+  }
+}
+
 const short = sha => String(sha || '').slice(0, 12);
 
 /** Run one publish. Returns the exit code; `log` receives every line. */
@@ -222,6 +258,14 @@ export function publish({ root, remote = 'origin', did: explicit, dryRun = false
   const has = sha => git(root, ['cat-file', '-e', `${sha}^{commit}`], opts).status === 0;
   const isAncestor = (a, b) => git(root, ['merge-base', '--is-ancestor', a, b], opts).status === 0;
   const { actions, refusals } = plan({ locals, held, did: who.did, remote, has, isAncestor });
+  for (const action of actions) {
+    if (action.kind !== 'fast-forward' || !action.ref.startsWith(LOCAL_PREFIX)) continue;
+    try {
+      checkEpochs(root, action.forge, action.sha, opts);
+    } catch (error) {
+      refusals.push({ ...action, kind: 'epoch', cure: 'inspect both note trees: ' + error.message });
+    }
+  }
   const localDests = new Set(locals.map(({ ref }) => destinationOf(ref, who.did)));
   for (const dest of held.keys()) if (!localDests.has(dest)) log(`device-notes: kept ${dest} (forge only; never deleted)`);
 
@@ -241,8 +285,26 @@ export function publish({ root, remote = 'origin', did: explicit, dryRun = false
 
   // Refspecs carry no `+`: the push program refuses a non-fast-forward on its own too.
   const program = (env.DEVICE_NOTES_PUSH || 'git').trim() === 'brit' ? 'brit' : 'git';
-  const args = ['push', ...(atomic ? ['--atomic'] : []), remote, ...moving.map(a => `${a.ref}:${a.dest}`)];
-  const r = spawn(program, args, { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  // Pin exactly the inspected tip even if another gate writes during
+  // pre-push. Brit requires a named source. Its temporary ref is outside
+  // both publication prefixes and deleted only if it still has our value.
+  const pinned = [];
+  let r;
+  try {
+    const specs = moving.map(({ sha, dest }) => {
+      if (program === 'git') return `${sha}:${dest}`;
+      const ref = `refs/notes/publish-snapshot/${randomUUID()}`;
+      mustGit(root, ['update-ref', '--no-deref', ref, sha, ''], opts);
+      pinned.push({ ref, sha });
+      return `${ref}:${dest}`;
+    });
+    const args = ['push', ...(atomic ? ['--atomic'] : []), remote, ...specs];
+    r = spawn(program, args, { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } finally {
+    for (const { ref, sha } of pinned) {
+      mustGit(root, ['update-ref', '--no-deref', '-d', ref, sha], opts);
+    }
+  }
   for (const line of `${r.stdout || ''}${r.stderr || ''}`.split('\n').filter(Boolean)) log(`device-notes: ${program}: ${line}`);
   if (r.status !== 0) {
     log(`device-notes: REFUSED ${program} push exited ${r.status ?? 'without a status'}; the forge refused or was unreachable `

@@ -34,6 +34,7 @@ import {
   planAttestations,
   rawCid,
   readBuildNote,
+  readCommitNote,
   unverifiableNotes,
 } from './scripts/brit-attest.mjs';
 import { attestationRuns, readBuildAttestations } from './delivery-series.mjs';
@@ -751,4 +752,20 @@ test('only a gate branch relays a bounded receipt and later build provenance ref
   input.buildNumber++;
   writeFileSync(w.graphPath, JSON.stringify(input));
   assert.equal(run(hardware), false);
+});
+
+test('CI and gate commit lookups require a signed matching commit even after signature verification', () => {
+  const commit = 'a'.repeat(40);
+  const envelope = { scheme: 0, key: [1], sig: [2], success: true };
+  for (const step of ['ci:fixture', 'gate:fixture']) {
+    for (const [note, state] of [
+      [{ success: true }, 'held'],
+      [{ ...envelope, epoch: 2, commit }, 'held'],
+      [{ ...envelope, epoch: 3, commit: 'b'.repeat(40) }, 'misplaced'],
+      [{ ...envelope, epoch: 3, commit }, 'verified'],
+    ]) {
+      const spawn = () => ({ status: 0, stdout: JSON.stringify(note), stderr: '' });
+      assert.equal(readCommitNote(step, commit, { buildRefBin: 'fixture', root: '/r', spawn }).state, state);
+    }
+  }
 });
