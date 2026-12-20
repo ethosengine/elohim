@@ -1110,3 +1110,7 @@ fn method_fetch_refuses_unverified_family_variants_before_requesting_an_install(
         assert!(!queue.exists() || std::fs::read_dir(queue).unwrap().next().is_none());
     }
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[path = "artifact_family.rs"]
+mod family;
