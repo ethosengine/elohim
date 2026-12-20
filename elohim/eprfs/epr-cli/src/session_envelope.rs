@@ -786,7 +786,7 @@ fn berth(record: &Envelope, verb: &str) -> Result<Value> {
     }
 }
 fn claims(record: &Envelope) -> Result<Vec<Value>> {
-    if !record.repository.join(".eprfs/status/flows.jsonl").exists() {
+    if !crate::flow::plane::flows_present(&record.repository) {
         return Ok(vec![]);
     }
     let store = LocalFlowStore::open(&record.repository).map_err(err)?;

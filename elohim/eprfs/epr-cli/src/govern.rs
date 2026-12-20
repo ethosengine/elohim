@@ -38,11 +38,6 @@ use crate::{
     repository_validators::ElohimRepositoryValidators,
 };
 
-/// The actor sidecar, relative to the repo root. Checked for EXISTENCE before it is opened:
-/// [`elohim_epr_rea::SidecarActorStore::open`] creates the tree, and a decision that merely READ the identity
-/// plane must not leave one behind in a repository that never had one.
-const ACTOR_LOG_REL: &str = ".eprfs/status/actors.jsonl";
-
 /// Content address of THIS evaluator build.
 ///
 /// A decision that does not name its evaluator cannot be disputed precisely:
@@ -188,7 +183,9 @@ fn actor_stamp(root: &Path, session: &str) -> Value {
 
 /// The claim current for `session`, or `None` for every reason there is not one.
 fn claimed_for(root: &Path, session: &str) -> Option<(cid::Cid, ActorClaim)> {
-    if !root.join(ACTOR_LOG_REL).exists() {
+    // Checked for EXISTENCE before it is opened: the actor store's open creates the tree, and a
+    // decision that merely READ the identity plane must not leave one behind.
+    if !crate::flow::plane::actors_present(root) {
         return None;
     }
     crate::actor::current_claim(root, session).ok().flatten()
@@ -406,7 +403,7 @@ mod tests {
         // Rewrite the claimed identity in place, leaving the stored CID untouched — the shape an
         // impersonation edit takes. `records()` refuses the line; the stamp must not refuse the
         // decision.
-        let log = root.join(ACTOR_LOG_REL);
+        let log = root.join(crate::flow::plane::ACTORS_REL);
         let text = std::fs::read_to_string(&log)
             .unwrap()
             .replace(CLAIMED, "agent:storyteller@opus-5");

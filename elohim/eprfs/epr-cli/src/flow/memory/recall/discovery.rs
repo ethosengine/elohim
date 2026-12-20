@@ -1247,9 +1247,10 @@ fn first_path_token(text: &str) -> Option<String> {
 // Bootstrap — the session's own top red as its intent (governed-discovery station 2.1)
 // ───────────────────────────────────────────────────────────────────────────────────────────────
 
-/// Where the flows sidecar is projected. Read, never written, by this executor — the second of the
-/// two well-known inputs a `--purpose bootstrap` open declares.
-pub const FLOWS_REL: &str = ".eprfs/status/flows.jsonl";
+// Where the flows sidecar is projected. Read, never written, by this executor — the second of the
+// two well-known inputs a `--purpose bootstrap` open declares. It is the device store's, under the
+// main checkout for a linked worktree (placement design 2026-11-23 §2.3).
+use crate::flow::plane::FLOWS_REL;
 
 /// A bounded whole-file read of one FIXED, well-known register — never gated by `source_roots`
 /// (those bound what a QUESTION may traverse; `habits.yaml` and `flows.jsonl` are cross-cutting
@@ -1316,7 +1317,20 @@ fn read_bootstrap_flows(
     usage: &mut Value,
     omissions: &mut Vec<String>,
 ) -> FlowResult<Option<Vec<u8>>> {
-    if confine_under(root, &root.join(FLOWS_REL)).is_err() {
+    // Confined under the device store root it resolves to, not this checkout.
+    let confined = match (
+        crate::flow::plane::store_root(root),
+        crate::flow::plane::flows_path(root),
+    ) {
+        (Ok(store), Ok(log)) => confine_under(&store, &log).is_ok(),
+        (Err(error), _) | (_, Err(error)) => {
+            omissions.push(format!(
+                "{FLOWS_REL} could not be resolved ({error}); omitted from projection inputs"
+            ));
+            return Ok(None);
+        }
+    };
+    if !confined {
         omissions.push(format!(
             "{FLOWS_REL} escapes the repository; omitted from projection inputs"
         ));

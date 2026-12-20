@@ -165,11 +165,6 @@ pub(crate) const JOURNEY_ENV_KEY: &str = "journey";
 pub(crate) const SAMPLE_QUESTION_ENV_KEY: &str = "question";
 pub(crate) const SAMPLE_METHOD_ENV_KEY: &str = "recipe";
 
-/// The actor sidecar, relative to the root. Its EXISTENCE is checked before it is opened, because
-/// [`elohim_epr_rea::SidecarActorStore::open`] creates the tree — and a read path that leaves `.eprfs/` behind on
-/// a repository that never had one has written a record of having looked.
-const ACTOR_LOG_REL: &str = ".eprfs/status/actors.jsonl";
-
 /// The closed triad of run-scale observation kinds.
 ///
 /// Closed on purpose. The vocabulary is the semantics of every downstream read — the projection
@@ -1081,16 +1076,18 @@ fn note_with_claim_guard_with_runner(
     let verdict = resolve_verdict(kind, verdict)?;
     let closes = resolve_closes(kind, closes)?;
     let named = named_identity(actor.as_ref.as_deref())?;
-    // Acceptance is always the main ledger's (§7.1): an appointment or an acceptance written in a
-    // linked worktree's store would be lost with it, and would never meet the main ledger's
-    // review and fulfilment records. Refused before the store opens, naming where to run it.
+    // Acceptance is always the main checkout's (§7.1): an appointment or an acceptance is judged
+    // against the main checkout's tree, never a branch's bytes. A worktree's records reach the
+    // device store too (placement design 2026-11-23 §2.3), so the refusal is about the tree it
+    // judges, not where it would be written. Refused before the store opens, naming where to run it.
     if options.appoint.is_some() || options.purpose.as_deref() == Some("acceptance") {
         if let Some(main) =
             super::acceptance::linked_worktree_main(root).map_err(FlowError::InvalidArguments)?
         {
             return Err(FlowError::InvalidArguments(format!(
-                "{} is recorded only in the main checkout's ledger, and `{}` is a linked \
-                 worktree; run it there: `epr flow note --root {} …` (the same arguments)",
+                "{} is judged against the main checkout's tree, never a branch's bytes, and `{}` \
+                 is a linked worktree; run it there: `epr flow note --root {} …` (the same \
+                 arguments)",
                 if options.appoint.is_some() {
                     "an appointment"
                 } else {
@@ -1738,7 +1735,9 @@ pub(crate) fn collective_steward(root: &Path) -> String {
 /// from "attributed to the wrong one" in the record itself, so the only place a caller can learn
 /// that its session was not found is at the moment it was not found.
 fn claimed_for_session(root: &Path, session: &str) -> Option<(Cid, String)> {
-    if !root.join(ACTOR_LOG_REL).exists() {
+    // The actor log's EXISTENCE is checked before it is opened, because the open creates the tree,
+    // and a read path that leaves `.eprfs/` behind has written a record of having looked.
+    if !crate::flow::plane::actors_present(root) {
         eprintln!(
             "note: session `{session}` has no actor sidecar — \
              the note stays attributed to the commit author"

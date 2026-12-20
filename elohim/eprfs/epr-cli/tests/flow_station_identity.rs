@@ -2385,7 +2385,7 @@ fn an_acceptance_or_appointment_from_a_linked_worktree_is_refused_with_the_main_
     assert!(!out.status.success());
     let err = stderr(&out);
     assert!(
-        err.contains("an appointment is recorded only in the main checkout"),
+        err.contains("an appointment is judged against the main checkout's tree"),
         "{err}"
     );
     assert!(
@@ -2407,7 +2407,7 @@ fn an_acceptance_or_appointment_from_a_linked_worktree_is_refused_with_the_main_
         "acceptance",
     ]);
     assert!(!out.status.success());
-    assert!(stderr(&out).contains("an acceptance is recorded only in the main checkout"));
+    assert!(stderr(&out).contains("an acceptance is judged against the main checkout's tree"));
 }
 
 /// §13 readers: the placement budget reads a named station's column from the ledger, never its

@@ -16,7 +16,7 @@ use super::{Brit, Clause, CovResult, AFFIRMS, PURPOSE, REVOKES};
 /// The ledger itself, as a write-set must name it: an exact entry. A glob such as
 /// `.eprfs/status/**` covers the file but does not qualify (§7.2): a clause granted only to edit a
 /// plan's prose does not authorize reconciliation.
-pub(crate) const LEDGER_ENTRY: &str = ".eprfs/status/flows.jsonl";
+pub(crate) const LEDGER_ENTRY: &str = crate::flow::plane::FLOWS_REL;
 
 /// One affirmation of the clause's party in the clause's own session.
 #[derive(Debug, Clone)]

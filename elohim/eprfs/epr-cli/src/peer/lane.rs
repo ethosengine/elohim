@@ -327,7 +327,7 @@ impl<'a> Agreement<'a> {
 }
 
 fn lane_events(root: &Path) -> PeerResult<eprfs_peer::LeaseStore> {
-    if !root.join(".eprfs/status/flows.jsonl").is_file() {
+    if !crate::flow::plane::flows_present(root) {
         return Err(invalid(
             "no served flow log to inspect for outstanding leases",
         ));

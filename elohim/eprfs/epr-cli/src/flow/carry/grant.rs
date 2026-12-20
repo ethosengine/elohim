@@ -816,7 +816,7 @@ impl SessionRefusal {
 pub(crate) fn session_standing(root: &Path, session: &str) -> Result<String, SessionRefusal> {
     let runner =
         session_envelope::require_live_on_this_device(session).map_err(SessionRefusal::Envelope)?;
-    if !root.join(".eprfs/status/actors.jsonl").is_file() {
+    if !crate::flow::plane::actors_present(root) {
         return Err(SessionRefusal::ActorSidecarAbsent);
     }
     match actor::current_claim(root, session) {
@@ -1137,7 +1137,7 @@ fn verify_missing_clause_commitment(
 /// Read the flow log as bytes. Verification must not open the sidecar store because opening it
 /// advances its verified-prefix cache; slice 1a's verifier is intentionally side-effect free.
 pub(crate) fn read_records(root: &Path) -> FlowResult<Vec<(Cid, FlowRecord)>> {
-    let path = root.join(".eprfs/status/flows.jsonl");
+    let path = crate::flow::plane::flows_path(root)?;
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

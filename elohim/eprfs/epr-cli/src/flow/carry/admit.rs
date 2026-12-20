@@ -581,7 +581,6 @@ impl Failures {
     }
 }
 
-const ACTOR_LOG: &str = ".eprfs/status/actors.jsonl";
 const WINDOW_CHECK: &str = "the carrier saw the run exit inside the grant's window";
 const REVOKED_CHECK: &str = "the carrier saw the run exit before the grant was revoked";
 
@@ -601,7 +600,7 @@ fn local_reading(
     source: VerdictSource<'_>,
 ) -> FlowResult<Reading> {
     let mut failures = Failures::default();
-    if !root.join(ACTOR_LOG).is_file() {
+    if !crate::flow::plane::actors_present(root) {
         failures.push("this checkout has an actor log", Class::Verify);
         return Ok(Reading {
             failures,

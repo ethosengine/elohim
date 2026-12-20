@@ -19,8 +19,6 @@ use super::validation::{
 };
 use super::{refused, FlowResult, Options};
 
-const ACTORS_PATH: &str = ".eprfs/status/actors.jsonl";
-
 fn member_kind(value: &str) -> FlowResult<MemberKind> {
     match value {
         "person" => Ok(MemberKind::Person),
@@ -64,7 +62,7 @@ pub fn run(root: &Path, opts: &Options) -> FlowResult<Value> {
 
     let _envelope = crate::session_envelope::live_guard(Some(session), root).map_err(refused)?;
     // The sponsor must claim in this generation before it can reach Fold::admit.
-    let claim = if root.join(ACTORS_PATH).exists() {
+    let claim = if crate::flow::plane::actors_present(root) {
         crate::actor::current_claim(root, session)
             .map_err(|e| refused(e.to_string()))?
             .map(|(_, claim)| claim)

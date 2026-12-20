@@ -564,7 +564,7 @@ pub fn ensure_crossings(
     nonce: impl FnOnce() -> [u8; 16],
 ) -> FlowResult<Repair> {
     // A check writes nothing: no log is created, and no coordination lock is taken.
-    if mode == Mode::Check && !root.join(".eprfs/status/flows.jsonl").is_file() {
+    if mode == Mode::Check && !crate::flow::plane::flows_present(root) {
         return Ok(Repair {
             unassessed: true,
             ..Repair::default()
@@ -906,7 +906,7 @@ pub fn served_store_authority_in(
             requested.display()
         )));
     }
-    let own_log = requested.join(".eprfs/status/flows.jsonl");
+    let own_log = super::plane::flows_path(&requested)?;
     let recorded = std::fs::canonicalize(&served.log).ok();
     if recorded.is_none() || recorded != std::fs::canonicalize(&own_log).ok() {
         return Err(FlowError::Unavailable(format!(
@@ -920,7 +920,9 @@ pub fn served_store_authority_in(
 
 /// The flow log's length in bytes; 0 when it is absent.
 pub fn ledger_len(root: &Path) -> u64 {
-    std::fs::metadata(root.join(".eprfs/status/flows.jsonl")).map_or(0, |m| m.len())
+    super::plane::flows_path(root)
+        .and_then(std::fs::metadata)
+        .map_or(0, |m| m.len())
 }
 
 /// Whether a station record was appended at or after byte `before` of the store at `root`. When the

@@ -949,8 +949,7 @@ fn submodule_paths(root: &Path) -> BTreeSet<String> {
 /// `context-coverage-baseline.json`.
 pub fn baselines(root: &Path) -> FlowResult<BTreeMap<String, f64>> {
     let mut out = BTreeMap::new();
-    let sidecar = root.join(".eprfs/status/flows.jsonl");
-    if !sidecar.exists() {
+    if !crate::flow::plane::flows_present(root) {
         // Asking a question must not create a store.
         return Ok(out);
     }

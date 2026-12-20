@@ -167,7 +167,7 @@ pub fn ruling_reason(measure: &MeasureRef, class: Classification, why: &str) -> 
 /// re-classification supersedes the earlier answer without deleting it.
 pub fn rulings(root: &Path) -> FlowResult<BTreeMap<(String, String), Ruling>> {
     let mut out: BTreeMap<(String, String), Ruling> = BTreeMap::new();
-    if !root.join(".eprfs/status/flows.jsonl").exists() {
+    if !crate::flow::plane::flows_present(root) {
         return Ok(out);
     }
     let records = LocalFlowStore::open(root)?.records()?;

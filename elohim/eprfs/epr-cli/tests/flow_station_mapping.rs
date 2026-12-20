@@ -937,7 +937,7 @@ fn mappings_are_made_only_in_the_main_checkout() {
         .unwrap();
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(
-        !out.status.success() && error.contains("only in the main checkout"),
+        !out.status.success() && error.contains("judged against the main checkout's tree"),
         "{error}"
     );
 }

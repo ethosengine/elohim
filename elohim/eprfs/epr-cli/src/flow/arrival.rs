@@ -695,8 +695,9 @@ fn unchanged_claims(root: &Path, before: u64, end: u64) -> bool {
         return true;
     }
     let mut suffix = String::new();
-    let read =
-        std::fs::File::open(root.join(super::participate::FLOW_LOG_REL)).and_then(|mut file| {
+    let read = super::plane::flows_path(root)
+        .and_then(std::fs::File::open)
+        .and_then(|mut file| {
             file.seek(SeekFrom::Start(before))?;
             file.take(end - before).read_to_string(&mut suffix)
         });
@@ -817,7 +818,7 @@ fn presence(root: &Path, on: Option<&str>, json: bool) -> FlowResult<ExitCode> {
     let ledger = super::sprint::ledger_root(root)?;
     let root = ledger.as_path();
     let activity = super::presence::activity();
-    let log = match std::fs::read_to_string(root.join(super::participate::FLOW_LOG_REL)) {
+    let log = match super::plane::flows_path(root).and_then(std::fs::read_to_string) {
         Ok(log) => log,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.into()),

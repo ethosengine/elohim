@@ -234,7 +234,7 @@ pub fn retract(
     })?;
 
     // Asking a question must not create a store (the discipline `concerns` already holds).
-    if !root.join(".eprfs/status/flows.jsonl").exists() {
+    if !crate::flow::plane::flows_present(root) {
         return Err(FlowError::InvalidArguments(format!(
             "no flows sidecar under `{}` — there is no record to withdraw",
             root.display()

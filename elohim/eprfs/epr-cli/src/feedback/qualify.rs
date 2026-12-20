@@ -522,8 +522,9 @@ fn check_outcomes(list: &Value, probe: &Probe, pair: bool) -> Checked<(Vec<Strin
 }
 
 fn check_private_bytes(root: &Path) -> Checked<()> {
-    let files = std::fs::read_dir(root.join(".eprfs/status/feedback"))
+    let dir = crate::flow::plane::feedback_dir(root)
         .map_err(|_| failed("Retained evidence is unavailable."))?;
+    let files = std::fs::read_dir(dir).map_err(|_| failed("Retained evidence is unavailable."))?;
     for entry in files {
         let path = entry
             .map_err(|_| failed("Retained evidence is unreadable."))?

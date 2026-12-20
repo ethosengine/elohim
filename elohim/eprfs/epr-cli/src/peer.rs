@@ -84,7 +84,7 @@ const DEV_LANDING_INTENT_KINDS: [&str; 2] = ["grant", "carried"];
 fn withheld_crossings(root: &Path, allow: &CrossingAllowList) -> PeerResult<Vec<WithheldCrossing>> {
     // A checkout with no flow log withholds nothing: the count never creates one (confirm review
     // of the Phase B fixes: serve startup created a foreign root's log here).
-    if !root.join(".eprfs/status/flows.jsonl").exists() {
+    if !crate::flow::plane::flows_present(root) {
         return Ok(Vec::new());
     }
     let store = crate::flow::ledger_view::open_raw_for_crossing(root)
@@ -759,7 +759,7 @@ fn checked_executable() -> PeerResult<String> {
 }
 
 fn flow_store_probe(root: &Path) -> PeerResult<&'static str> {
-    elohim_epr_rea::SidecarFlowStore::probe(root)
+    crate::flow::ledger_view::LocalFlowStore::probe(root)
         .map(|present| if present { "readable" } else { "absent" })
         .map_err(|error| PeerCliError::Peer(PeerError::FlowStore(error)))
 }
@@ -2281,7 +2281,7 @@ fn leases(options: &Options) -> PeerResult<ExitCode> {
             "no PeerEndpoint row names this device's peer (run: epr actor device endpoint)",
         );
     }
-    let log = root.join(".eprfs/status/flows.jsonl");
+    let log = crate::flow::plane::flows_path(&root)?;
     if !log.is_file() {
         return Err(PeerCliError::InvalidArguments(format!(
             "this checkout has no flow store at `{}`; nothing of this device's channel is here",
@@ -2669,7 +2669,7 @@ pub(crate) fn sibling_verdicts(
             "no PeerEndpoint row names this device's peer (run: epr actor device endpoint)".into(),
         ));
     }
-    let log = root.join(".eprfs/status/flows.jsonl");
+    let log = crate::flow::plane::flows_path(&root)?;
     if !log.is_file() {
         return Err(PeerCliError::InvalidArguments(format!(
             "this checkout has no flow store at `{}`; nothing of this device's channel is here",
@@ -2946,7 +2946,7 @@ pub fn custody_artifacts(root: &Path, handle: Option<&str>) -> PeerResult<Siblin
         }
     };
     let did = device.key.did_key();
-    let log = root.join(".eprfs/status/flows.jsonl");
+    let log = crate::flow::plane::flows_path(&root)?;
     if !log.is_file() {
         return Ok(SiblingArtifacts {
             rows: Vec::new(),
@@ -3156,7 +3156,7 @@ fn intents(options: &Options) -> PeerResult<ExitCode> {
             )))
         }
     };
-    let log = root.join(".eprfs/status/flows.jsonl");
+    let log = crate::flow::plane::flows_path(&root)?;
     match std::fs::metadata(&log) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let error = (standing_word == "device").then(|| {

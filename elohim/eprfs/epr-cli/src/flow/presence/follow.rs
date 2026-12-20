@@ -99,7 +99,9 @@ fn inputs(root: &Path) -> Vec<PathBuf> {
         paths.push(dir.join(eprfs_peer::HeadTable::FILE_NAME));
         let fold = crate::flow::carry::DeviceFold::read(root);
         paths.push(fold.root.join(crossing::BINDING_CACHE_REL));
-        paths.push(fold.root.join(super::super::participate::FLOW_LOG_REL));
+        if let Ok(log) = crate::flow::plane::flows_path(&fold.root) {
+            paths.push(log);
+        }
         if let Some(roster) = crossing::BindingCache::load(&fold.root).roster {
             paths.push(roster);
         }
@@ -152,7 +154,7 @@ pub(super) fn run(query: read::Query<'_>, since: Option<&str>, json: bool) -> Fl
     let mut stdout = io::stdout().lock();
     let mut last = None;
     let mut prepared = None;
-    let mut files = vec![query.root.join(super::super::participate::FLOW_LOG_REL)];
+    let mut files = vec![crate::flow::plane::flows_path(&query.root)?];
     let mut local = vec![];
     let mut recent = Instant::now();
     let mut view = Value::Null;

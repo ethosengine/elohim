@@ -111,7 +111,7 @@ pub fn concerns_with(
     let directory = path.is_dir();
     let scope = rel_to_root(&root, &path);
     let scope = if scope.is_empty() { ".".into() } else { scope };
-    let sidecar_present = root.join(".eprfs/status/flows.jsonl").exists();
+    let sidecar_present = super::plane::flows_present(&root);
     let index = if sidecar_present {
         EdgeIndex::build(&root, &LocalFlowStore::open(&root)?)?
     } else {
@@ -348,8 +348,7 @@ pub fn corrections(root: &Path, since: Option<&str>) -> FlowResult<Corrections> 
     use elohim_epr_rea::FlowStore;
 
     validate_since(since)?;
-    let sidecar = root.join(".eprfs/status/flows.jsonl");
-    if !sidecar.exists() {
+    if !super::plane::flows_present(root) {
         // Asking a question must not create a store.
         let mut read = corrections_from_records(&[], since)?;
         read.issues

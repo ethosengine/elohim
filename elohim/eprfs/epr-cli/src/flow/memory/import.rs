@@ -62,7 +62,7 @@ use crate::flow::ledger_view::LocalFlowStore;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
-use elohim_epr_rea::{ActorStore, SidecarActorStore};
+use elohim_epr_rea::ActorStore;
 use eprfs_agent::memory::{Contribution, FileRef, Imported, Locality, Source};
 use eprfs_core::BlobCid;
 use serde_json::{json, Value};
@@ -1157,7 +1157,7 @@ struct Misattributed {
 
 fn misattributed_migrations(root: &Path) -> FlowResult<Vec<Misattributed>> {
     use elohim_epr_rea::{FlowRecord, FlowStore, ReaVerb};
-    if !root.join(".eprfs/status/flows.jsonl").exists() {
+    if !crate::flow::plane::flows_present(root) {
         return Ok(Vec::new());
     }
     // manifest cid → (count, misattributed act CIDs, any act correctly attributed)
@@ -1191,7 +1191,7 @@ fn misattributed_migrations(root: &Path) -> FlowResult<Vec<Misattributed>> {
         };
         // This is a persisted execution label, never today's current envelope namespace.
         let expected = executing_session(slot).and_then(|s| {
-            SidecarActorStore::open(root)
+            crate::flow::plane::open_actors(root)
                 .ok()?
                 .current_for(s)
                 .ok()?
@@ -1257,7 +1257,7 @@ pub(super) fn claim_as_of_bound(
             "--as-of `{at}` is not an RFC 3339 instant"
         )));
     }
-    let store = SidecarActorStore::open(root)?;
+    let store = crate::flow::plane::open_actors(root)?;
     let Some((cid, claim, _basis)) =
         store.current_for_at(session, at, &super::attribution::compare)?
     else {

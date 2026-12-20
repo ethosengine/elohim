@@ -240,7 +240,7 @@ fn pinned_cid(root: &Path, is_steward: &dyn Fn(&str) -> bool) -> Pin {
 
     use crate::flow::read::{is_note, note_view};
 
-    if !root.join(".eprfs/status/flows.jsonl").exists() {
+    if !crate::flow::plane::flows_present(root) {
         return Pin::None;
     }
     let records = match LocalFlowStore::open(root).and_then(|s| s.records()) {
@@ -301,7 +301,7 @@ fn away_rulings(root: &Path, is_steward: &dyn Fn(&str) -> bool) -> Vec<AwayRulin
 
     use crate::flow::read::{is_note, note_view};
 
-    if !root.join(".eprfs/status/flows.jsonl").exists() {
+    if !crate::flow::plane::flows_present(root) {
         return Vec::new();
     }
     let Ok(records) = LocalFlowStore::open(root).and_then(|s| s.records()) else {

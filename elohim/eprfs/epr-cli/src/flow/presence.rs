@@ -52,7 +52,7 @@ pub struct Disclosure {
 }
 
 pub(super) fn raw(root: &Path, brief: bool) -> FlowResult<(Vec<(Cid, FlowRecord)>, u64)> {
-    let text = match std::fs::read_to_string(root.join(super::participate::FLOW_LOG_REL)) {
+    let text = match super::plane::flows_path(root).and_then(std::fs::read_to_string) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.into()),

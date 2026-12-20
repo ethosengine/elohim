@@ -1,7 +1,7 @@
 //! FB-4a. Only explicitly declared steward summaries leave the private feedback
 //! store. A folded report is historical evidence about one sibling, never a
 //! local experience, a repair request or another independent principal.
-use super::{load_policy, readings, spool, FeedbackStore, Result};
+use super::{load_policy, readings, spool, Result};
 use crate::flow::{carry::DeviceFold, ledger_view, station_crossing};
 use chrono::NaiveDate;
 use cid::Cid;
@@ -138,7 +138,7 @@ fn collect(root: &Path) -> Result<(Vec<Summary>, Value)> {
         .ok_or("unknown Brit version")?;
     let landed = record["landedAt"].as_str().ok_or("missing landing")?;
     let policy = load_policy(root)?;
-    let mut entries = FeedbackStore::new(root, policy.clone())?.read()?;
+    let mut entries = crate::flow::plane::open_feedback(root, policy.clone())?.read()?;
     let scan = spool::scan(&spool::dir(&|k| std::env::var_os(k)).ok_or("no spool")?)?;
     let mut known: BTreeSet<_> = entries.iter().map(|e| e.cid).collect();
     let release_id = format!("release:{cid}");

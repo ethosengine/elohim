@@ -43,8 +43,8 @@ use elohim_epr_rea::{
     endpoint_admission, parse_acting_participant, parse_participant_ref, record_signing_message,
     refuse_degenerate_did_key, standing_human_pinned, verify_binding, verify_peer_endpoint,
     ActorClaim, ActorRecord, ActorStore, ActorWitness, FabricError, ParticipantRef, ParticipantRow,
-    RecordSignature, Roster, RosterStanding, RosterVia, SetAsideRow, SidecarActorStore,
-    SidecarRoster, SignatureVerifier,
+    RecordSignature, Roster, RosterStanding, RosterVia, SetAsideRow, SidecarRoster,
+    SignatureVerifier,
 };
 use eprfs_meta::hex_lower;
 use rand_core::{OsRng, RngCore};
@@ -53,10 +53,6 @@ use sha2::{Digest, Sha256};
 
 use crate::device_key::{self, DeviceKey};
 use crate::flow::{head_commit_provenance, short_cid};
-
-/// The actor sidecar, relative to the repo root — opened only once it is known to exist on the
-/// read paths, because [`SidecarActorStore::open`] creates it.
-const ACTOR_LOG_REL: &str = ".eprfs/status/actors.jsonl";
 
 /// Where the tracked participant rosters live, one `<handle>.jsonl` per human handle.
 pub(crate) const PARTICIPANTS_REL: &str = ".eprfs/status/participants";
@@ -575,7 +571,7 @@ fn claim_bound(
     let base = claim.clone();
     let claim = claim.recorded_at(&recorded_at)?;
 
-    let mut store = SidecarActorStore::open(root)?.transaction()?;
+    let mut store = crate::flow::plane::open_actors(root)?.transaction()?;
     let prior = store.current_for(session)?;
     // A re-claim of what is ALREADY current is a no-op — and "the same claim" ignores only the
     // instant it was recorded: re-stamping an unchanged claim would re-address it and move its
@@ -814,7 +810,7 @@ pub(crate) fn current_claim_scoped(
     root: &Path,
     facet_session: &str,
 ) -> ActorResult<Option<(Cid, ActorClaim)>> {
-    Ok(SidecarActorStore::open(root)?.current_for(facet_session)?)
+    Ok(crate::flow::plane::open_actors(root)?.current_for(facet_session)?)
 }
 
 /// The caller already holds the lifecycle lock and resolved the generation key. Closure
@@ -824,7 +820,7 @@ pub(crate) fn current_on_device_scoped(
     session: &str,
     key_file: Option<&Path>,
 ) -> ActorResult<CurrentOutcome> {
-    let store = SidecarActorStore::open(root)?;
+    let store = crate::flow::plane::open_actors(root)?;
     let claim = store
         .current_for(session)?
         .map(|(cid, claim)| CurrentClaim {
@@ -1017,8 +1013,9 @@ fn read_device_state_beside(
     let Ok(key) = DeviceKey::load(key_file) else {
         return none();
     };
-    let records = if root.join(ACTOR_LOG_REL).is_file() {
-        match SidecarActorStore::open(root).and_then(|store| store.records()) {
+    // Opened only once it is known to exist on a read path, because the open creates it.
+    let records = if crate::flow::plane::actors_present(root) {
+        match crate::flow::plane::open_actors(root).and_then(|store| store.records()) {
             Ok(records) => records,
             Err(_) => return none(),
         }
@@ -1073,12 +1070,13 @@ pub(crate) fn device_standing_snapshot(
 }
 
 fn actor_records_snapshot(root: &Path) -> Result<Vec<(Cid, ActorRecord)>, String> {
-    let log = root.join(ACTOR_LOG_REL);
+    use crate::flow::plane::ACTORS_REL;
+    let log = crate::flow::plane::actors_path(root).map_err(|error| error.to_string())?;
     Ok(match std::fs::read_to_string(&log) {
         Ok(text) => elohim_epr_rea::decode_actor_records(&text)
-            .map_err(|error| format!("{ACTOR_LOG_REL} could not be decoded: {error}"))?,
+            .map_err(|error| format!("{ACTORS_REL} could not be decoded: {error}"))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(format!("{ACTOR_LOG_REL} could not be read: {error}")),
+        Err(error) => return Err(format!("{ACTORS_REL} could not be read: {error}")),
     })
 }
 
@@ -1710,7 +1708,7 @@ pub fn witness_answering(
     let did = device.did_key();
 
     // ── Phase 2: the actor sidecar's lock, then the roster's — held together to the end. ──
-    let mut store = SidecarActorStore::open(root)?.transaction()?;
+    let mut store = crate::flow::plane::open_actors(root)?.transaction()?;
     let mut roster_tx = SidecarRoster::open(root, &handle)?.transaction()?;
     let records = store.records()?;
     let roster = warn_set_aside(root, roster_tx.read()?);
@@ -2046,8 +2044,8 @@ fn standing_for_handle(
     if !roster_file(root, handle).is_file() {
         return Ok(None);
     }
-    let records = if root.join(ACTOR_LOG_REL).is_file() {
-        SidecarActorStore::open(root)?.records()?
+    let records = if crate::flow::plane::actors_present(root) {
+        crate::flow::plane::open_actors(root)?.records()?
     } else {
         Vec::new()
     };

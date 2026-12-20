@@ -108,7 +108,7 @@ pub fn run(args: &[String]) -> Result<()> {
     {
         return Err("local policy does not allow automatic Brit feedback".into());
     }
-    let store = FeedbackStore::new(&root, policy.clone())?;
+    let store = crate::flow::plane::open_feedback(&root, policy.clone())?;
     let value = match command.as_str() {
         "measure" => {
             let report = serde_json::to_value(store.capacity()?)?;
@@ -404,7 +404,7 @@ pub(crate) fn capture_carry_grant_unverified(
     verifying_session: &str,
 ) -> Result<Cid> {
     let policy = load_policy(root)?;
-    let store = FeedbackStore::new(root, policy)?;
+    let store = crate::flow::plane::open_feedback(root, policy)?;
     let emitter = claim::current_emitter()?;
     let occurrence = Occurrence {
         source: Source {

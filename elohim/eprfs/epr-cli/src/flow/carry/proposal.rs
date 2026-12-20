@@ -223,7 +223,7 @@ fn inspector() -> Result<Inspector, String> {
         .store
         .ok_or("this device has no recorded served flow store")?;
     let root = store.root;
-    let expected_log = root.join(".eprfs/status/flows.jsonl");
+    let expected_log = crate::flow::plane::flows_path(&root).map_err(|e| e.to_string())?;
     let log = store
         .log
         .canonicalize()

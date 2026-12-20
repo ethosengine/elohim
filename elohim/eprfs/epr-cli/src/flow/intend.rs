@@ -312,9 +312,7 @@ pub fn intend(root: &Path, request: &IntendRequest<'_>) -> FlowResult<IntendOutc
     let receiver = repository_agent(root)?;
     let scope = repository_scope(root)?;
 
-    if !matches!(&request.mode, IntendMode::Raise(_))
-        && !root.join(".eprfs/status/flows.jsonl").is_file()
-    {
+    if !matches!(&request.mode, IntendMode::Raise(_)) && !super::plane::flows_present(root) {
         return Err(FlowError::UnknownResource(
             "no flow store exists yet; raise the intent before settling or verifying it"
                 .to_string(),

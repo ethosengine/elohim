@@ -28,8 +28,6 @@ const MAX_NESTING: usize = 8;
 const MAX_BYTES: usize = 262144;
 /// The local read budget of one native sidecar, in bytes (32 MiB).
 const LOCAL_READ_BUDGET: u64 = 33554432;
-/// The flow ledger, relative to the repository root.
-const FLOWS_LOG: &str = ".eprfs/status/flows.jsonl";
 const MAX_FILES: usize = 32;
 
 #[derive(Clone)]
@@ -591,17 +589,17 @@ impl Reader {
         })
     }
 
+    /// A path that stays with this checkout, with no symlinked component under its root.
     fn path(&self, path: &str) -> FlowResult<PathBuf> {
-        let rel = normalized(path)?;
-        let mut full = self.root.clone();
-        for part in rel.components() {
-            full.push(part);
-            let meta = std::fs::symlink_metadata(&full)?;
-            if meta.file_type().is_symlink() {
-                return Err(refused("symlink source paths are refused"));
-            }
-        }
-        Ok(full)
+        unlinked(&self.root, path)
+    }
+
+    /// A flow-plane path (the flow or the actor log), with no symlinked component under the
+    /// device store root it resolves to: a linked worktree's main checkout (placement design
+    /// 2026-11-23 §2.3). Everything else this reader reads stays under [`Self::path`].
+    fn plane_path(&self, rel: &str) -> FlowResult<PathBuf> {
+        let store = crate::flow::plane::store_root(&self.root)?.canonicalize()?;
+        unlinked(&store, rel)
     }
 
     pub fn read(&mut self, path: &str) -> FlowResult<ReadFile> {
@@ -664,11 +662,17 @@ impl Reader {
     }
 
     pub fn sidecar(&self, path: &str) -> FlowResult<()> {
-        let full = self.path(path)?;
-        if std::fs::metadata(full)?.len() > LOCAL_READ_BUDGET {
-            return Err(refused("native sidecar exceeds 32MiB local read budget"));
+        within_budget(&self.path(path)?)
+    }
+
+    /// The device's actor log within the local read budget. A checkout with no actor log has
+    /// nothing to bound: a worktree that never claimed reads the main checkout's log, and with
+    /// none anywhere the claim lookup that follows finds none.
+    pub fn actor_log_within_budget(&self) -> FlowResult<()> {
+        if !crate::flow::plane::actors_present(&self.root) {
+            return Ok(());
         }
-        Ok(())
+        within_budget(&self.plane_path(crate::flow::plane::ACTORS_REL)?)
     }
 
     /// The local and transport bytes of the flow ledger, refused when the local bytes exceed the
@@ -685,7 +689,7 @@ impl Reader {
     /// exceed it. The budget is on local bytes, read line by line and stopped at the budget;
     /// transport bytes are reported apart and never refuse (confirm review of the Phase B fixes).
     fn bounded_flows(&self) -> FlowResult<Option<crate::flow::ledger_view::LocalText>> {
-        self.path(FLOWS_LOG)?;
+        self.plane_path(crate::flow::plane::FLOWS_REL)?;
         match crate::flow::ledger_view::local_text_within(&self.root, LOCAL_READ_BUDGET)? {
             None => Ok(None),
             Some(crate::flow::ledger_view::Bounded::Within(text)) => Ok(Some(text)),
@@ -975,10 +979,10 @@ impl Reader {
         let Some(session) = session else {
             return Ok(());
         };
-        if !self.root.join(".eprfs/status/actors.jsonl").exists() {
+        if !crate::flow::plane::actors_present(&self.root) {
             return Ok(());
         }
-        self.sidecar(".eprfs/status/actors.jsonl")?;
+        self.actor_log_within_budget()?;
         let Some((_, claim)) =
             crate::actor::current_claim(&self.root, session).map_err(|e| refused(e.to_string()))?
         else {
@@ -1321,6 +1325,27 @@ fn declaration_dir(path: &str) -> Option<String> {
     }
     path.strip_suffix(&format!("/{DECLARATION_TAIL}"))
         .map(str::to_string)
+}
+
+/// `path` under `base`, refused when any component under `base` is a symlink.
+fn unlinked(base: &Path, path: &str) -> FlowResult<PathBuf> {
+    let rel = normalized(path)?;
+    let mut full = base.to_path_buf();
+    for part in rel.components() {
+        full.push(part);
+        let meta = std::fs::symlink_metadata(&full)?;
+        if meta.file_type().is_symlink() {
+            return Err(refused("symlink source paths are refused"));
+        }
+    }
+    Ok(full)
+}
+
+fn within_budget(full: &Path) -> FlowResult<()> {
+    if std::fs::metadata(full)?.len() > LOCAL_READ_BUDGET {
+        return Err(refused("native sidecar exceeds 32MiB local read budget"));
+    }
+    Ok(())
 }
 
 fn normalized(path: &str) -> FlowResult<&Path> {

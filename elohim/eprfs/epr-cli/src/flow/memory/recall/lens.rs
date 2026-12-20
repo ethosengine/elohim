@@ -177,12 +177,6 @@ pub(super) enum ReaderRef {
     Unknown,
 }
 
-/// The actor sidecar log, relative to root. Existence is checked before opening — the same
-/// read-only discipline `note::claimed_for_session` and `flow::acceptance` already hold — so a
-/// bare lens resolution never leaves `.eprfs/status/actors.jsonl` behind in a repository that
-/// never had one.
-const ACTOR_LOG_REL: &str = ".eprfs/status/actors.jsonl";
-
 /// WHO is reading in `session`: the actor sidecar's current claim, or [`ReaderRef::Unknown`].
 /// `held_scope` is the session's generation key when the caller already holds the lifecycle
 /// guard (`session open`); the claim is then read under that guard instead of a second one.
@@ -191,7 +185,9 @@ pub(super) fn reader_from_session(
     session: &str,
     held_scope: Option<&str>,
 ) -> ReaderRef {
-    if session.trim().is_empty() || !root.join(ACTOR_LOG_REL).is_file() {
+    // Existence is checked before opening, the same read-only discipline `note::claimed_for_session`
+    // and `flow::acceptance` hold, so a bare lens resolution never leaves an actor log behind.
+    if session.trim().is_empty() || !crate::flow::plane::actors_present(root) {
         return ReaderRef::Unknown;
     }
     let claim = match held_scope {

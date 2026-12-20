@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use cid::Cid;
-use elohim_epr_rea::{ActorStore, Commitment, FlowEvent, FlowRecord, ReaVerb, SidecarActorStore};
+use elohim_epr_rea::{ActorStore, Commitment, FlowEvent, FlowRecord, ReaVerb};
 use serde::Deserialize;
 
 use super::{body_cid_of_file, confine_under, rel_to_root, FlowError, FlowResult};
@@ -69,10 +69,10 @@ fn event<'a>(records: &'a [(Cid, FlowRecord)], id: &Cid) -> FlowResult<&'a FlowE
 }
 
 fn actor_identity(root: &Path, id: &Cid) -> FlowResult<String> {
-    if !root.join(".eprfs/status/actors.jsonl").is_file() {
+    if !super::plane::actors_present(root) {
         return Err(refused("registered actor claim required"));
     }
-    SidecarActorStore::open(root)?
+    super::plane::open_actors(root)?
         .claims()?
         .into_iter()
         .find(|(c, _)| c == id)
@@ -284,10 +284,10 @@ impl EvidenceResources for Path {
         actor_identity(self, id)
     }
     fn actor_session(&self, id: &Cid) -> FlowResult<String> {
-        if !self.join(".eprfs/status/actors.jsonl").is_file() {
+        if !super::plane::actors_present(self) {
             return Err(refused("registered actor claim required"));
         }
-        SidecarActorStore::open(self)?
+        super::plane::open_actors(self)?
             .claims()?
             .into_iter()
             .find(|(c, _)| c == id)
@@ -298,7 +298,7 @@ impl EvidenceResources for Path {
         let policy = crate::feedback::load_policy(self).map_err(|error| {
             FlowError::Unavailable(format!("contextual feedback policy unavailable: {error}"))
         })?;
-        elohim_epr_rea::feedback_store::FeedbackStore::new(self, policy)?
+        super::plane::open_feedback(self, policy)?
             .read()?
             .into_iter()
             .find(|entry| entry.cid == *id)

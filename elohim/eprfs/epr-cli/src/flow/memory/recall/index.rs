@@ -54,7 +54,6 @@ pub const BUSY: &str = "busy: another fold holds the store";
 
 const STORE_FILE: &str = "fold.sqlite";
 const LOCK_FILE: &str = "fold.lock";
-const ACTOR_LOG_REL: &str = ".eprfs/status/actors.jsonl";
 const CHUNK_RULE_MISMATCH: &str = "chunk rule on disk does not hash to the measure";
 
 // ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -501,7 +500,7 @@ pub enum FoldRun {
 /// Who attests: the session's current claim in its participant form, or [`UNCLAIMED`].
 fn attested_by(root: &Path, session: Option<&str>) -> AgentRef {
     let claimed = session
-        .filter(|s| !s.trim().is_empty() && root.join(ACTOR_LOG_REL).is_file())
+        .filter(|s| !s.trim().is_empty() && crate::flow::plane::actors_present(root))
         .and_then(|s| crate::actor::current(root, s).ok())
         .and_then(|outcome| outcome.claim)
         .map(|claim| claim.claimed)

@@ -430,7 +430,7 @@ fn tally(items: &[Reading]) -> (BTreeMap<String, usize>, BTreeMap<String, usize>
 /// The ledger's records, without creating a ledger that is absent (a read verb writes nothing).
 fn ledger_records(root: &Path) -> (Option<Vec<(Cid, elohim_epr_rea::FlowRecord)>>, String) {
     use elohim_epr_rea::FlowStore;
-    if !root.join(".eprfs/status/flows.jsonl").exists() {
+    if !crate::flow::plane::flows_present(root) {
         return (Some(Vec::new()), "absent".to_string());
     }
     match LocalFlowStore::open(root).and_then(|s| s.records()) {

@@ -50,7 +50,7 @@ const BERTH_STATUS_CONTRACT: &str = "status-json@1";
 /// The one caller cut 1 serves (P14), as the first line names it.
 pub const CALLER: &str = "this device's own records, for its steward's session";
 
-pub(crate) const FLOW_LOG_REL: &str = ".eprfs/status/flows.jsonl";
+use super::plane::FLOWS_REL as FLOW_LOG_REL;
 const LABELS_REL: &str = ".eprfs/status/labels.json";
 const BERTH_REL: &str = "genesis/agentic/bin/berth";
 const NOT_CLAIMABLE: &str = "not applicable (presence is a signal, not claimable work)";
@@ -359,7 +359,7 @@ pub fn participate_with(
             // A ledger that does not exist holds no record, so every station is truly unclaimed.
             // One that exists and cannot be read or decoded may hold a claim on any of them.
             let absent = matches!(
-                std::fs::metadata(canonical_root.join(FLOW_LOG_REL)),
+                super::plane::flows_path(&canonical_root).and_then(std::fs::metadata),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound
             );
             let ctx = FlowCtx {
@@ -656,7 +656,7 @@ fn read_flows(
     contacts: &mut BTreeMap<String, String>,
     reports: &mut super::misses::Reports,
 ) -> FlowSnapshot {
-    let text = match std::fs::read_to_string(root.join(FLOW_LOG_REL)) {
+    let text = match super::plane::flows_path(root).and_then(std::fs::read_to_string) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Err(format!("no flow store at {FLOW_LOG_REL}"))

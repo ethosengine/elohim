@@ -676,7 +676,7 @@ fn record(
     reason: &str,
 ) -> FlowResult<Value> {
     // Bound the existing note reader too, not just projection's cached sidecar fold.
-    if reader.root.join(".eprfs/status/flows.jsonl").exists() {
+    if crate::flow::plane::flows_present(&reader.root) {
         reader.check_flows_budget()?;
     }
     // Validate the exact target again immediately before the existing write boundary.
@@ -684,7 +684,8 @@ fn record(
     let session = session.ok_or_else(|| {
         refused("write needs a registered --session; identity remains a local claim")
     })?;
-    reader.sidecar(".eprfs/status/actors.jsonl")?;
+    // A worktree with no actor log of its own reads the device's; none at all is no claim.
+    reader.actor_log_within_budget()?;
     let outcome = match as_of {
         Some(claim) => note::note_for_session_as_of(
             &reader.root,
@@ -794,7 +795,7 @@ impl ContributionActs {
         let mut keys = std::collections::BTreeSet::new();
         let mut lineages = Vec::new();
         let mut verdicts = Vec::new();
-        if !root.join(".eprfs/status/flows.jsonl").exists() {
+        if !crate::flow::plane::flows_present(root) {
             return Ok(Self { keys, verdicts });
         }
         for (record_cid, record) in LocalFlowStore::open(root)?.records()? {

@@ -58,7 +58,8 @@ pub(super) fn payload(path: &Path) -> ArtifactResult<()> {
 }
 
 pub(super) fn flow(root: &Path) -> ArtifactResult<()> {
-    let path = root.join(".eprfs/status/flows.jsonl");
+    // The device store (placement design 2026-11-23 §2.3): a linked worktree's main checkout.
+    let path = crate::flow::plane::flows_path(root)?;
     writable(&path, false)?;
     if path.exists() {
         let file = std::fs::File::open(&path)?;

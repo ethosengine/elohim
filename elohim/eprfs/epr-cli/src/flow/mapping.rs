@@ -61,8 +61,7 @@ pub fn batch_id(pairs: &BTreeSet<(String, String)>, clause: &str, session: &str)
     super::body_cid(&text).to_string()
 }
 
-const FLOW_LOG_REL: &str = ".eprfs/status/flows.jsonl";
-const ACTOR_LOG_REL: &str = ".eprfs/status/actors.jsonl";
+use super::plane::{ACTORS_REL, FLOWS_REL};
 const RETIRED_REL: &str = ".eprfs/status/retired";
 
 // ---------------------------------------------------------------------------
@@ -132,7 +131,7 @@ fn other_stores(main: &Path) -> Vec<(Provenance, PathBuf)> {
             let Some(checkout) = Path::new(gitdir.trim()).parent() else {
                 continue;
             };
-            let ledger = checkout.join(FLOW_LOG_REL);
+            let ledger = checkout.join(FLOWS_REL); // plane-raw: a stranded worktree log
             if ledger.is_file() {
                 let name = checkout
                     .file_name()
@@ -276,7 +275,7 @@ struct Claimed {
 /// Every actor claim the reader can resolve a pin against: the main checkout's actor log, and the
 /// actor log beside each other store's ledger.
 fn claim_book(main: &Path) -> HashMap<Cid, Claimed> {
-    let mut logs = vec![main.join(ACTOR_LOG_REL)];
+    let mut logs = vec![main.join(ACTORS_REL)]; // plane-raw: `main` is the resolved store root
     for (_, ledger) in other_stores(main) {
         if let Some(dir) = ledger.parent() {
             logs.push(dir.join("actors.jsonl"));
@@ -432,8 +431,9 @@ pub fn map(
         Ok(None) => {}
         Ok(Some(main)) => {
             return Err(refuse(format!(
-                "mappings live only in the main checkout's ledger, and `{}` is a linked \
-                 worktree; run it there: `epr flow note --root {} …` (the same arguments)",
+                "a mapping is judged against the main checkout's tree, never a branch's bytes, \
+                 and `{}` is a linked worktree; run it there: `epr flow note --root {} …` (the \
+                 same arguments)",
                 root.display(),
                 super::shell_quote(&main.display().to_string())
             )))
@@ -1353,7 +1353,7 @@ pub fn gap_id_station_here(root: &Path, on: &str) -> FlowResult<Option<String>> 
     if on.parse::<Cid>().is_ok() || on.contains('/') || !on.contains('#') {
         return Ok(None);
     }
-    let Ok(bytes) = std::fs::read(root.join(FLOW_LOG_REL)) else {
+    let Ok(bytes) = std::fs::read(super::plane::flows_path(root)?) else {
         return Ok(None);
     };
     let needle = serde_json::to_string(&format!("{LEGACY_ID_SLOT}{on}")).unwrap_or_default();

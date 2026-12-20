@@ -1066,7 +1066,7 @@ fn release_record(
 ///
 /// The store's own read errors.
 pub fn fold_records(root: &Path) -> FlowResult<Vec<(Cid, FlowRecord)>> {
-    if root.join(".eprfs/status/flows.jsonl").is_file() {
+    if crate::flow::plane::flows_present(root) {
         Ok(LocalFlowStore::open(root)?.records()?)
     } else {
         Ok(Vec::new())

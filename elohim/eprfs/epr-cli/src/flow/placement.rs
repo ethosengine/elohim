@@ -29,7 +29,7 @@ use serde::Serialize;
 
 use super::env_scope;
 use super::gaps;
-use super::participate::FLOW_LOG_REL;
+use super::plane::FLOWS_REL as FLOW_LOG_REL;
 use super::scope;
 use super::{parse_frontmatter, FlowError, FlowResult};
 
@@ -971,7 +971,7 @@ fn count_declared_files(
 /// The ledger's records, an absent ledger read as empty; why, when it cannot be read or decoded.
 /// An unterminated last line (an append in progress) is not decoded.
 fn ledger_records(root: &Path) -> Result<Vec<(cid::Cid, elohim_epr_rea::FlowRecord)>, String> {
-    let text = match std::fs::read_to_string(root.join(FLOW_LOG_REL)) {
+    let text = match super::plane::flows_path(root).and_then(std::fs::read_to_string) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(format!("{FLOW_LOG_REL} could not be read: {error}")),

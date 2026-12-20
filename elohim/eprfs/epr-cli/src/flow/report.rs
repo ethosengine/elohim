@@ -2018,7 +2018,7 @@ fn admissible(bound: &Bound, fold: &Fold) -> bool {
 /// fresh clone's report a wall of `skipped` rather than a crash, which is the correct first answer:
 /// nothing has been measured here yet.
 pub(super) fn read_folds(root: &Path) -> FlowResult<Vec<Fold>> {
-    if !root.join(".eprfs/status/flows.jsonl").exists() {
+    if !crate::flow::plane::flows_present(root) {
         return Ok(Vec::new());
     }
     let records = LocalFlowStore::open(root)?.records()?;

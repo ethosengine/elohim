@@ -62,7 +62,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use elohim_epr_rea::{ActorClaim, ActorStore, AsOfBasis, MemoryActorStore, SidecarActorStore};
+use elohim_epr_rea::{ActorClaim, ActorStore, AsOfBasis, MemoryActorStore};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -136,8 +136,10 @@ pub(super) struct Evidence {
 impl Evidence {
     pub fn load(root: &Path) -> FlowResult<Self> {
         let mut claims = MemoryActorStore::new();
-        if root.join(".eprfs/status/actors.jsonl").exists() {
-            for (_, record) in SidecarActorStore::open(root)?.records()? {
+        // The actor log is the device store's (placement design 2026-11-23 §2.3); the witness log
+        // stays with this checkout.
+        if crate::flow::plane::actors_present(root) {
+            for (_, record) in crate::flow::plane::open_actors(root)?.records()? {
                 claims.append(record)?;
             }
         }

@@ -12,6 +12,9 @@
 //! [`open_raw_for_crossing`]. A structural test below refuses a
 //! direct `SidecarFlowStore::open` or `decode_flow_records` anywhere else in this crate's
 //! non-test code.
+//!
+//! Every entry point resolves its root through [`super::plane::store_root`] once: the store a
+//! linked worktree reads and writes is its main checkout's (placement design 2026-11-23 §2.3).
 
 use std::path::Path;
 
@@ -29,15 +32,16 @@ pub struct LocalFlowStore {
 }
 
 impl LocalFlowStore {
-    /// Open the store under `root` exactly as [`SidecarFlowStore::open`] does (creating the log
-    /// when it is absent and no feedback state exists).
+    /// Open the device store for `root` ([`super::plane::store_root`]: a linked worktree's main
+    /// checkout) exactly as [`SidecarFlowStore::open`] does (creating the log when it is absent and
+    /// no feedback state exists).
     ///
     /// # Errors
     ///
     /// When the store cannot be opened.
     pub fn open(root: &Path) -> Result<Self> {
         Ok(Self {
-            raw: SidecarFlowStore::open(root)?,
+            raw: open_at_store(root)?,
         })
     }
 
@@ -47,7 +51,7 @@ impl LocalFlowStore {
     ///
     /// When an existing log cannot be read.
     pub fn probe(root: &Path) -> Result<bool> {
-        SidecarFlowStore::probe(root)
+        SidecarFlowStore::probe(&super::plane::store_root(root)?)
     }
 
     /// The log's path.
@@ -166,9 +170,6 @@ impl LocalText {
     }
 }
 
-/// The flow log, relative to a checkout root (the store's own path).
-const LOG_REL: &str = ".eprfs/status/flows.jsonl";
-
 /// What [`local_text_within`] read.
 #[derive(Debug)]
 pub enum Bounded {
@@ -198,7 +199,7 @@ pub fn local_text_within(root: &Path, budget: u64) -> Result<Option<Bounded>> {
     use std::io::{BufRead as _, Read as _};
     // Neither the store's probe nor its open: the probe reads the whole log, and the open creates
     // an absent one.
-    let file = match std::fs::File::open(root.join(LOG_REL)) {
+    let file = match std::fs::File::open(super::plane::flows_path(root)?) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
@@ -256,7 +257,15 @@ pub fn local_text_within(root: &Path, budget: u64) -> Result<Option<Bounded>> {
 ///
 /// When the store cannot be opened.
 pub fn open_raw_for_crossing(root: &Path) -> Result<SidecarFlowStore> {
-    SidecarFlowStore::open(root)
+    open_at_store(root)
+}
+
+/// The one open of the sidecar: at the device store for `root` (placement design 2026-11-23
+/// §2.3), a linked worktree's main checkout, never the worktree's own store. A refusal for
+/// permission from a worktree names the sandbox cure.
+fn open_at_store(root: &Path) -> Result<SidecarFlowStore> {
+    let store = super::plane::store_root(root)?;
+    SidecarFlowStore::open(&store).map_err(|error| super::plane::unwritable(root, &store, error))
 }
 
 #[cfg(test)]
@@ -272,6 +281,41 @@ mod tests {
         // eprfs-peer's transport read is crate-private there; it is never a way around this view.
         "open_transport_store",
     ];
+
+    /// The forms that name a flow-plane store's path or open one around [`super::super::plane`]
+    /// (placement design 2026-11-23 §2.3): a linked worktree's flow, actor and feedback stores are
+    /// its main checkout's, and only the plane resolves them.
+    const PLANE_FORMS: [&str; 12] = [
+        "\".eprfs/status/flows.jsonl\"",
+        "\".eprfs/status/actors.jsonl\"",
+        "\".eprfs/status/feedback\"",
+        "\".eprfs/status/feedback.jsonl\"",
+        "\".eprfs/status/feedback.lock\"",
+        // A nested feedback path (`.eprfs/status/feedback/state.json`, ...).
+        "\".eprfs/status/feedback/",
+        // The feedback store's names joined onto a status directory.
+        ".join(\"feedback.jsonl\")",
+        ".join(\"feedback.lock\")",
+        ".join(\"feedback\")",
+        "SidecarActorStore::open(",
+        "FeedbackStore::new(",
+        "SidecarFlowStore::probe(",
+    ];
+
+    /// A path joined onto a root from one of the plane's relative names.
+    fn joins_a_plane_name(code: &str) -> bool {
+        code.contains(".join(")
+            && [
+                "FLOWS_REL)",
+                "ACTORS_REL)",
+                "FEEDBACK_DIR_REL)",
+                "FEEDBACK_LOG_REL)",
+                "FEEDBACK_LOCK_REL)",
+                "FLOW_LOG_REL)",
+            ]
+            .iter()
+            .any(|name| code.contains(name))
+    }
 
     fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -420,7 +464,9 @@ mod tests {
     }
 
     /// Every CLI reader goes through this module: no other non-test source opens or decodes the
-    /// flow store directly (review of 592cddbc25, findings 1, 2 and 11).
+    /// flow store directly (review of 592cddbc25, findings 1, 2 and 11), and no source outside
+    /// `flow::plane` forms a flow, actor or feedback store path or opens one (placement design
+    /// 2026-11-23 §2.3).
     #[test]
     fn no_reader_opens_or_decodes_the_flow_store_around_the_boundary() {
         // gate-reads: elohim/eprfs/epr-cli/src
@@ -437,6 +483,7 @@ mod tests {
             if rel == "flow/ledger_view.rs" || rel.ends_with("/tests.rs") {
                 continue;
             }
+            let plane = rel == "flow/plane.rs";
             let text = std::fs::read_to_string(&file).unwrap();
             let lines: Vec<&str> = text.lines().collect();
             // A `#[cfg(test)]` module is fixture code: it is skipped to its closing brace.
@@ -462,14 +509,24 @@ mod tests {
                 if code.starts_with("//") {
                     continue;
                 }
-                if RAW_FORMS.iter().any(|form| code.contains(form)) {
+                if !plane && RAW_FORMS.iter().any(|form| code.contains(form)) {
+                    found.push(format!("{rel}:{}: {}", number + 1, code));
+                }
+                // A transition reader of a stranded log says so on its line.
+                let marked = code.contains("// plane-raw: ");
+                if !plane
+                    && !marked
+                    && (PLANE_FORMS.iter().any(|form| code.contains(form))
+                        || joins_a_plane_name(code))
+                {
                     found.push(format!("{rel}:{}: {}", number + 1, code));
                 }
             }
         }
         assert!(
             found.is_empty(),
-            "read the flow store through flow::ledger_view (or its named raw read):\n{}",
+            "read the flow store through flow::ledger_view (or its named raw read), and form a \
+             flow, actor or feedback path only through flow::plane:\n{}",
             found.join("\n")
         );
     }

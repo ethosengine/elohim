@@ -258,7 +258,10 @@ pub fn project_with(root: &Path, recipes: &Path, mint: Mint) -> FlowResult<Proje
         counts,
         unresolvable_cites: deriv.unresolvable,
         sidecar: sidecar.as_ref().map_or_else(
-            || root.join(".eprfs/status/flows.jsonl").display().to_string(),
+            || {
+                super::plane::flows_path(root)
+                    .map_or_else(|e| e.to_string(), |p| p.display().to_string())
+            },
             |sidecar| sidecar.log_path().display().to_string(),
         ),
         labels_path: labels_path.display().to_string(),

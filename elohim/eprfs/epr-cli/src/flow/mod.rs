@@ -38,6 +38,7 @@ pub mod note;
 pub mod parity;
 pub mod participate;
 pub mod placement;
+pub mod plane;
 pub mod presence;
 pub mod project;
 pub mod published_head;
@@ -758,7 +759,7 @@ fn run_context(args: &[String]) -> FlowResult<ExitCode> {
         println!("{}", serde_json::to_string_pretty(&result)?);
     } else {
         result.render();
-        if opts.root.join(participate::FLOW_LOG_REL).exists() {
+        if plane::flows_present(&opts.root) {
             if let Ok(view) =
                 presence::read::snapshot(&opts.root, None, None, Some(&target), None, None, true)
             {
@@ -3177,8 +3178,8 @@ fn run_note(args: &[String]) -> FlowResult<ExitCode> {
                 i += 1;
             }
             return Err(FlowError::InvalidArguments(format!(
-                "{} is recorded only in the main checkout's ledger, and `{}` is a linked \
-                 worktree; run it from the main checkout:\n  {}",
+                "{} is judged against the main checkout's tree, never a branch's bytes, and `{}` \
+                 is a linked worktree; run it from the main checkout:\n  {}",
                 if acceptance.appoint.is_some() {
                     "an appointment"
                 } else {
