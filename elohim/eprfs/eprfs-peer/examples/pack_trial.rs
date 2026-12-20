@@ -139,7 +139,7 @@ async fn main() -> Result<()> {
                 basis: DerivationBasis::Computed,
                 deterministic: false,
                 witness: Witness::Attestation {
-                    epr: format!("f3:{binding}"),
+                    epr: format!("f3:{binding}").into(),
                 },
             };
             let put = put_tier_blob(&store, record, Bytes::copy_from_slice(data)).await?;
