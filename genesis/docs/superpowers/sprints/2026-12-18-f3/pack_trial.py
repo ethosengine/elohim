@@ -1,0 +1,294 @@
+"""Disposable ThinkPad/Shem trial. Run from a Berth checkout with Brit 0.4.3.
+
+Shem: advertise NEW_DIRECTORY. ThinkPad: send NEW_DIRECTORY NONCE.
+Shem: receive SAME_DIRECTORY. Only the admitted fold supplies incoming
+messages. Protect the local directories and keep failed trials for inspection.
+"""
+import base64
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+
+from receive import SENDER
+from request import DEVICE, PEER, SCOPE
+
+AUTHOR = '01a28ebe-3897-7d31-a9f5-eef3a9c16770'
+REFS = [f'refs/heads/fixture-{i:02}' for i in range(1, 11)]
+TTL = 7200
+CHUNK = 600
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def unique(path, value):
+    with path.open('x') as out:
+        json.dump(value, out, sort_keys=True)
+
+
+def inbox(receiver):
+    return json.loads(subprocess.check_output(
+        ['berth', 'inbox', '--session', receiver, '--all', '--peek', '--json'], timeout=30))
+
+
+def say(sender, receiver, body):
+    require(len(body) <= 700, 'oversized note')
+    subprocess.run(['berth', 'say', '--session', sender, '--to', receiver, body],
+                   timeout=60, check=True)
+
+
+def observations(notes, device, sender, target, prefix):
+    return [n for n in notes if n.get('from_device') == device and n.get('session') == sender
+            and n.get('to') == target and n.get('cid') and n.get('text', '').startswith(prefix)]
+
+
+def run(repo, *args, data=b'', check=True):
+    env = dict(PATH=os.environ['PATH'], HOME=str(repo), GIT_CONFIG_NOSYSTEM='1',
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL='file', LC_ALL='C',
+               GIT_AUTHOR_NAME='F3', GIT_COMMITTER_NAME='F3',
+               GIT_AUTHOR_EMAIL='f3@example.invalid', GIT_COMMITTER_EMAIL='f3@example.invalid',
+               GIT_AUTHOR_DATE='1700000000 +0000', GIT_COMMITTER_DATE='1700000000 +0000')
+    return subprocess.run(args, cwd=repo, input=data, capture_output=True, check=check,
+                          timeout=30, env=env)
+
+
+def plumbing(repo, *args, **kw):
+    return run(repo, 'git', *args, **kw).stdout.decode().strip()
+
+
+def seed(repo, nonce):
+    repo.mkdir()
+    plumbing(repo, 'init', '--bare', '-q', '--object-format=sha1')
+    tree = plumbing(repo, 'mktree')
+    base = plumbing(repo, 'commit-tree', tree, '-m', 'F3 base ' + nonce)
+    plumbing(repo, 'update-ref', 'refs/heads/base', base)
+    return tree, base
+
+
+def advertise(root):
+    root.mkdir(mode=0o700)
+    nonce = secrets.token_hex(16)
+    repo = root / 'peer'
+    _, base = seed(repo, nonce)
+    for ref in REFS:
+        plumbing(repo, 'update-ref', ref, base)
+    shutil.copytree(repo, root / 'offline')
+    body = f'F3-head@2 {nonce} {SCOPE} {base} {int(time.time()) + TTL}'
+    unique(root / 'challenge', body)
+    say(PEER, AUTHOR, body)
+    print(body)
+
+
+def offer(root, nonce, notes):
+    require(re.fullmatch('[0-9a-f]{32}', nonce), 'bad nonce')
+    heads = observations(notes, DEVICE, PEER, AUTHOR, f'F3-head@2 {nonce} ')
+    require(len(heads) == 1, 'missing or ambiguous advertisement')
+    head = heads[0]['text']
+    _, _, scope, expected, expiry = head.split()
+    require(scope == SCOPE and time.time() < int(expiry) <= time.time() + TTL, 'scope or expiry')
+    root.mkdir(mode=0o700)
+    repo = root / 'source'
+    tree, base = seed(repo, nonce)
+    require(expected == base, 'unexpected base')
+    unique(root / 'head', heads[0])
+
+    def commit(label, *parents):
+        args = [arg for parent in parents for arg in ('-p', parent)]
+        return plumbing(repo, 'commit-tree', tree, *args, '-m', label + ' ' + secrets.token_hex(32))
+
+    left, right = commit('left', base), commit('right', base)
+    merge = commit('merge', left, right)
+    pack = run(repo, 'git', 'pack-objects', '--window=0', '--stdout',
+               data=f'{left}\n{right}\n{merge}\n'.encode()).stdout
+    require(len(pack) <= 4096, 'oversized pack')
+    (root / 'source.pack').write_bytes(pack)
+    encoded = base64.b64encode(pack).decode()
+    parts = [encoded[i:i+CHUNK] for i in range(0, len(encoded), CHUNK)]
+    body = f'F3-pack@2 {nonce} {digest(head.encode())} {base} {left} {right} {merge} {digest(pack)} {len(parts)}'
+    messages = [f'F3-part@2 {nonce} {i} {part}' for i, part in enumerate(parts)] + [body]
+    unique(root / 'sent', messages)
+    return messages
+
+
+def decode(head, notes):
+    _, nonce, scope, base, expiry = head.split()
+    require(scope == SCOPE and time.time() < int(expiry) <= time.time() + TTL, 'expired or wrong scope')
+    requests, parts = [observations(notes, SENDER, AUTHOR, PEER, f'F3-{kind}@2 {nonce} ')
+                       for kind in ('pack', 'part')]
+    require(len(requests) == 1, 'missing or ambiguous request')
+    request = requests[0]
+    _, _, challenge, old, left, right, merge, sha, count = request['text'].split()
+    require(challenge == digest(head.encode()) and old == base, 'wrong challenge or base')
+    tips = [base, left, right, merge]
+    require(len(set(tips)) == 4 and all(re.fullmatch('[0-9a-f]{40}', t) for t in tips), 'bad tips')
+    require(0 < len(parts) == int(count) <= 10, 'incomplete transfer')
+    chunks = {}
+    for note in parts:
+        _, _, index, chunk = note['text'].split()
+        require(len(chunk) <= CHUNK and index not in chunks, 'duplicate or oversized part')
+        chunks[index] = chunk
+    require(set(chunks) == set(map(str, range(len(parts)))), 'missing part')
+    pack = base64.b64decode(''.join(chunks[str(i)] for i in range(len(parts))), validate=True)
+    require(len(pack) <= 4096 and digest(pack) == sha, 'pack digest')
+    require(pack[:12] == b'PACK\0\0\0\2\0\0\0\3', 'expected three commits')
+    # The sender disables deltas. Bound expansion before handing bytes to Git.
+    remaining = pack[12:-20]
+    for _ in range(3):
+        require(len(remaining) >= 2 and remaining[0] & 0xF0 == 0x90
+                and 0 < remaining[1] < 64, 'expected small undeltified commit')
+        size = (remaining[0] & 15) + (remaining[1] << 4)
+        stream = zlib.decompressobj()
+        body = stream.decompress(remaining[2:], size + 1)
+        require(stream.eof and len(body) == size, 'invalid commit length')
+        remaining = stream.unused_data
+    require(not remaining, 'extra objects')
+    return request, tips, pack
+
+
+def objects(repo):
+    return set(plumbing(repo, 'cat-file', '--batch-all-objects', '--batch-check=%(objectname)').split())
+
+
+def stage(repo, nonce, tips, pack):
+    tree, base = seed(repo, nonce)
+    require(tips[0] == base, 'base mismatch')
+    before = objects(repo)
+    require(before == {base, tree}, 'unexpected initial objects')
+    plumbing(repo, 'index-pack', '--stdin', '--strict', '--max-input-size=4096', data=pack)
+    require(objects(repo) - before == set(tips[1:]), 'wrong imported objects')
+    for label, tip, parents in zip(('left', 'right', 'merge'), tips[1:], ([base], [base], tips[1:3])):
+        require(plumbing(repo, 'show', '-s', '--format=%T %P', tip) == ' '.join([tree, *parents]),
+                'unexpected tree or parents')
+        plumbing(repo, 'update-ref', 'refs/heads/' + label, tip)
+    plumbing(repo, 'fsck', '--strict')
+
+
+def read_ref(repo, name):
+    return run(repo, 'brit', 'rev-parse', name).stdout.decode().strip()
+
+
+def guard(root, lines):
+    state = json.loads((root / 'accepted').read_text())
+    head = json.loads((root / 'challenge').read_text())
+    request, tips, _ = decode(head, state['notes'])
+    require(request['cid'] == state['receipt'], 'request changed')
+    base, left, right, merge = tips
+    for name, tip in [('left', left), ('right', right)]:
+        require(read_ref(root / 'peer', 'refs/keep/' + name) == tip, 'missing retained tip')
+    require(len(lines) == 1, 'one ref only')
+    old, new, ref = lines[0].split()
+    require(ref in REFS and ((old == base and new in (left, right))
+                             or (old in (left, right) and new == merge)), 'private edge refused')
+
+
+def push(source, dest, ref, old, label):
+    return run(source, 'brit', 'push', '--ff-only', f'--force-with-lease={ref}:{old}',
+               str(dest), f'refs/heads/{label}:{ref}', check=False)
+
+
+def clean(repo):
+    require(not list((repo / 'objects').glob('tmp_objdir-incoming-*')), 'abandoned quarantine')
+
+
+def receive(root, notes):
+    head = json.loads((root / 'challenge').read_text())
+    nonce = head.split()[1]
+    request, tips, pack = decode(head, notes)
+    base, left, right, merge = tips
+    peer = root / 'peer'
+    require(not (root / 'accepted').exists(), 'replay')
+    before = objects(peer)
+    require(not before.intersection(tips[1:]), 'tips already present')
+    with tempfile.TemporaryDirectory(dir=root) as scratch:
+        source = Path(scratch) / 'stage'
+        stage(source, nonce, tips, pack)
+        # Freeze only the signed observations used by this request. O_EXCL
+        # consumes the challenge before any receiver mutation.
+        selected = [n for n in notes if n.get('text', '').startswith(
+            (f'F3-pack@2 {nonce} ', f'F3-part@2 {nonce} ')) and n.get('from_device') == SENDER]
+        unique(root / 'accepted', dict(notes=selected, receipt=request['cid'], before=sorted(before)))
+        source.rename(root / 'source')
+    source = root / 'source'
+    other = root / 'other'
+    shutil.copytree(source, other)
+    hook = peer / 'hooks/pre-receive'
+    hook.write_text('#!/bin/sh\nexec ' + shlex.join(
+        [sys.executable, '-B', str(Path(__file__).resolve()), 'guard', str(root)]) + '\n')
+    hook.chmod(0o700)
+    rejected = push(source, peer, REFS[0], base, 'left')
+    require(rejected.returncode and b'pre-receive hook declined' in rejected.stderr
+            and objects(peer) == before and read_ref(peer, REFS[0]) == base, 'missing retention accepted')
+    clean(peer)
+    run(peer, 'brit', 'fetch', '--remote', str(source),
+        'refs/heads/left:refs/keep/left', 'refs/heads/right:refs/keep/right')
+    races = {}
+    with ThreadPoolExecutor(2) as pool:
+        for ref in REFS:
+            start = time.monotonic()
+            jobs = [pool.submit(push, repo, peer, ref, base, label)
+                    for repo, label in [(source, 'left'), (other, 'right')]]
+            results = [job.result() for job in jobs]
+            elapsed = round((time.monotonic() - start) * 1000)
+            require(sum(r.returncode == 0 for r in results) == 1, [r.stderr for r in results])
+            winner = left if results[0].returncode == 0 else right
+            loser = 'right' if winner == left else 'left'
+            require(read_ref(peer, ref) == winner, 'winner mismatch')
+            for old in [base, winner]:
+                refusal = push(source, peer, ref, old, loser)
+                require(refusal.returncode and read_ref(peer, ref) == winner, 'stale or divergent moved')
+            clean(peer)
+            races[ref] = dict(winner=winner, ms=elapsed)
+    unique(root / 'races', races)
+    plumbing(peer, 'fsck', '--strict')
+    for ref in REFS:
+        require(read_ref(root / 'offline', ref) == base, 'mirror moved early')
+        require(push(source, peer, ref, races[ref]['winner'], 'merge').returncode == 0
+                and read_ref(peer, ref) == merge, 'merge failed')
+    clean(peer)
+    mirror = root / 'mirror'
+    (root / 'offline').rename(mirror)
+    for ref in REFS:
+        run(peer, 'brit', 'push', '--ff-only', f'--force-with-lease={ref}:{base}', str(mirror), f'{ref}:{ref}')
+        require(read_ref(mirror, ref) == merge, 'mirror failed')
+    for repo in [peer, mirror]:
+        clean(repo)
+        plumbing(repo, 'fsck', '--strict')
+    result = f'F3-result@2 {nonce} {request["cid"]} {digest(pack)} {merge} 10/10 {digest((root / "races").read_bytes())}'
+    unique(root / 'result', result)
+    return result
+
+
+if __name__ == '__main__':
+    mode, directory, *extra = sys.argv[1:]
+    path = Path(directory).absolute()
+    if mode == 'advertise':
+        advertise(path)
+    elif mode == 'send':
+        for message in offer(path, extra[0], inbox(AUTHOR)):
+            say(AUTHOR, PEER, message)
+            print(message[:48])
+    elif mode == 'receive':
+        result = receive(path, inbox(PEER))
+        print(result)
+        say(PEER, AUTHOR, result)
+    elif mode == 'guard':
+        guard(path, sys.stdin.read().splitlines())
+    else:
+        sys.exit('expected advertise, send or receive')
