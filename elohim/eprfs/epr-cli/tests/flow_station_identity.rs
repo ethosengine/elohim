@@ -3889,12 +3889,13 @@ fn a_note_on_a_station_reads_back_after_the_stations_file_is_reworded() {
 }
 
 /// Findings-closed-at-fulfilment: a fulfil on a station reports each finding still open on it,
-/// with the note that would disposition it. A closed finding is not listed, the fulfil is recorded
-/// either way, and a station with nothing open reports nothing.
+/// with the note that would disposition it. A finding on the station's intent (written before any
+/// claim) counts, an open correction counts, a closed finding is not listed whatever spelling of
+/// its CID the closure used, the fulfil is recorded either way, and a station with nothing open
+/// reports nothing.
 #[test]
 fn a_fulfil_on_a_station_lists_the_findings_left_open_on_it() {
     let fx = Fixture::new();
-    fx.claim(A);
     let note = |kind: &str, reason: &str, closes: Option<&str>| -> String {
         let mut args = vec![
             "flow",
@@ -3914,17 +3915,32 @@ fn a_fulfil_on_a_station_lists_the_findings_left_open_on_it() {
         }
         fx.ok(&args)["record_cid"].as_str().unwrap().to_string()
     };
+    // Before any claim, the station has only its intent: the note stands on that.
+    let early = note(
+        "observation",
+        "the intent was written before its brief",
+        None,
+    );
+    fx.claim(A);
     let open = note(
         "observation",
         "the root keys on closure metadata because material.rs reads field names",
         None,
     );
+    let stale = note("correction", "STALE: the brief names a retired gate", None);
     let corrected = note("correction", "STALE: the brief names the old path", None);
     let became = note("observation", "a cause that became a rule", None);
+    // The closure names the finding in another valid spelling of the same CID.
+    let became_base58 = became
+        .parse::<cid::Cid>()
+        .unwrap()
+        .to_string_of_base(cid::multibase::Base::Base58Btc)
+        .unwrap();
+    assert_ne!(became_base58, became);
     note(
         "ruling",
         "became genesis/orchestrator/.epr-meta#gate-reads",
-        Some(&became),
+        Some(&became_base58),
     );
     note(
         "observation",
@@ -3938,19 +3954,72 @@ fn a_fulfil_on_a_station_lists_the_findings_left_open_on_it() {
         "a fulfil with an open finding is still recorded: {outcome}"
     );
     let findings = outcome["open_findings"].as_array().expect("open findings");
-    let listed: Vec<&str> = findings
+    let listed: Vec<(&str, &str)> = findings
         .iter()
-        .map(|f| f["cid"].as_str().unwrap())
+        .map(|f| (f["cid"].as_str().unwrap(), f["kind"].as_str().unwrap()))
         .collect();
-    assert_eq!(listed, vec![open.as_str()], "{outcome}");
-    assert_eq!(findings[0]["kind"], "run:observation");
-    assert_eq!(findings[0]["subject"], A);
-    let close = findings[0]["close"].as_str().unwrap();
+    assert_eq!(
+        listed,
+        vec![
+            (early.as_str(), "run:observation"),
+            (open.as_str(), "run:observation"),
+            (stale.as_str(), "run:correction"),
+        ],
+        "{outcome}"
+    );
+    for (finding, cid) in findings.iter().zip([&early, &open, &stale]) {
+        assert_eq!(finding["subject"], A);
+        let close = finding["close"].as_str().unwrap();
+        assert_eq!(
+            close,
+            format!(
+                "epr flow note --on {A} --kind observation --closes {cid} --reason '<disposition>'"
+            )
+        );
+        assert!(one_command(close), "{close}");
+    }
+
+    // The same listing, as a person reads it: each close is one command, and the reason forms
+    // stand apart as text. The station form is refused once its commitment is fulfilled, so the
+    // repeat names the commitment by its CID; it appends nothing and still lists the findings.
+    let commitment = outcome["commitment"].as_str().unwrap().to_string();
+    let human = fx.epr(&[
+        "flow",
+        "fulfill",
+        "--on",
+        &commitment,
+        "--report",
+        "reports/a.md",
+        "--status",
+        "DONE",
+        "--session",
+        SESSION,
+    ]);
+    assert!(human.status.success(), "{human:?}");
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.contains("findings left open: 3"), "{human}");
     assert!(
-        close.starts_with(&format!(
-            "epr flow note --on {A} --kind observation --closes {open} --reason "
-        )),
-        "{close}"
+        human.contains(
+            "reason, one of: became <policy id@version, guard or .epr-meta path> · superseded \
+             by <CID> · understood, no action: <why>"
+        ),
+        "{human}"
+    );
+    let commands: Vec<&str> = human
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("epr flow note"))
+        .collect();
+    assert_eq!(commands.len(), 3, "{human}");
+    assert!(commands.iter().all(|line| one_command(line)), "{human}");
+
+    // A valid closure of an observation is no corrections-ledger issue.
+    let concerns = fx.epr(&["flow", "concerns", "--corrections", "--json"]);
+    assert!(concerns.status.success(), "{concerns:?}");
+    let concerns = String::from_utf8(concerns.stdout).unwrap();
+    assert!(
+        !concerns.contains("closure names unknown correction"),
+        "{concerns}"
     );
 
     let quiet = Fixture::new();
@@ -3960,4 +4029,17 @@ fn a_fulfil_on_a_station_lists_the_findings_left_open_on_it() {
         outcome.get("open_findings").is_none(),
         "nothing open, nothing reported: {outcome}"
     );
+}
+
+/// Whether a printed line is one shell command: no `|`, `;`, `&` or newline outside single quotes.
+fn one_command(line: &str) -> bool {
+    let mut quoted = false;
+    for c in line.chars() {
+        match c {
+            '\'' => quoted = !quoted,
+            '|' | ';' | '&' | '\n' if !quoted => return false,
+            _ => {}
+        }
+    }
+    !quoted
 }

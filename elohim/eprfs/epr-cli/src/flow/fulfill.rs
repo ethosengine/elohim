@@ -515,7 +515,8 @@ pub struct OpenFinding {
     /// The subject label the finding was written under, which its closure must repeat.
     pub subject: String,
     pub reason: String,
-    /// The closing note to run: became a position, superseded, or understood with no action.
+    /// The closing note to run: one shell command whose `--reason` is a placeholder for one of
+    /// the three dispositions (became a position, superseded, or understood with no action).
     pub close: String,
 }
 
@@ -547,6 +548,7 @@ impl FulfillOnOutcome {
                  a position, superseded, or understood with no action",
                 self.open_findings.len()
             );
+            println!("          reason, one of: {DISPOSITIONS}");
             for finding in &self.open_findings {
                 let reason: String = finding.reason.chars().take(120).collect();
                 let cut = if finding.reason.chars().count() > 120 {
@@ -560,6 +562,14 @@ impl FulfillOnOutcome {
         }
     }
 }
+
+/// The reason a printed closing command carries until its reader writes the disposition.
+const DISPOSITION_PLACEHOLDER: &str = "<disposition>";
+
+/// The three dispositions a closing note's reason takes, as text for a person to choose from. They
+/// stay out of the command itself, so a copied command is one command.
+const DISPOSITIONS: &str = "became <policy id@version, guard or .epr-meta path> · superseded by \
+                            <CID> · understood, no action: <why>";
 
 /// The observations and corrections standing on a station (on its intent or any commitment that
 /// satisfies it) that no later note under the same subject closes, in record order.
@@ -590,10 +600,10 @@ fn open_findings(records: &[(Cid, FlowRecord)], intent: Cid) -> Vec<OpenFinding>
             subject: row.target.clone(),
             reason: row.reason.clone(),
             close: format!(
-                "epr flow note --on {} --kind observation --closes {} --reason 'became <policy \
-                 id@version | guard | .epr-meta path>' | 'superseded by <CID>' | 'understood, no \
-                 action: <why>'",
-                row.target, row.cid
+                "epr flow note --on {} --kind observation --closes {} --reason {}",
+                super::shell_quote(&row.target),
+                super::shell_quote(&row.cid),
+                super::shell_quote(DISPOSITION_PLACEHOLDER)
             ),
         })
         .collect()
@@ -787,10 +797,7 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
         already_fulfilled,
         ticked: None,
         tick_missing: None,
-        // Reported on a station, never refused: a finding is dispositioned by a closing note.
-        open_findings: station_intent
-            .map(|intent| open_findings(&records, intent))
-            .unwrap_or_default(),
+        open_findings: Vec::new(),
     };
 
     if appended {
@@ -814,6 +821,12 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
         );
     }
     drop(store);
+    // Reported on a station, never refused: a finding is dispositioned by a closing note. Read from
+    // the snapshot after the transaction is released, so the listing holds no lock; the one record
+    // this call may have appended is a fulfilment, which is no finding and closes none.
+    if let Some(intent) = station_intent {
+        outcome.open_findings = open_findings(&records, intent);
+    }
     Ok(outcome)
 }
 

@@ -9,7 +9,8 @@
 //!
 //! An observation is closed by the same rule, so a fulfilment can say which findings on its
 //! station are still open. Its closures are kept apart from the corrections' `resolved`, which the
-//! corrections ledger serializes.
+//! corrections ledger serializes. "Its exact CID" is the CID, not its text: a closure written in
+//! another multibase spelling of the same CID closes the same finding.
 
 use std::collections::BTreeMap;
 
@@ -186,6 +187,12 @@ pub fn index(records: &[(Cid, FlowRecord)]) -> ClosureIndex {
         let Some(closed) = slot(event, CLOSES_SLOT_PREFIX) else {
             continue;
         };
+        // The writer accepts any spelling `Cid` parses and stores it as typed, so the slot is read
+        // as a CID and compared in its canonical spelling, the one every finding is keyed by. A
+        // slot that does not parse keeps its text and names an unknown correction, as before.
+        let closed = closed
+            .parse::<Cid>()
+            .map_or(closed, |parsed| parsed.to_string());
         let Some(correction) = by_cid.get(closed.as_str()) else {
             // A closure of an observation on the same subject, later than it, discharges that
             // finding. It is no corrections-ledger issue; any other unknown target still is.
@@ -401,5 +408,64 @@ mod tests {
             closed.issues, open.issues,
             "a valid closure of an observation adds no issue"
         );
+    }
+
+    /// The writer accepts any spelling `Cid` parses, so the index reads the CID, not its text.
+    #[test]
+    fn a_closure_in_another_spelling_of_the_cid_closes_the_same_finding() {
+        use cid::multibase::Base;
+        let correction = cid_of("correction");
+        let finding = cid_of("finding");
+        let spelled = |cid: &Cid| cid.to_string_of_base(Base::Base58Btc).expect("base58btc");
+        assert_ne!(spelled(&correction), correction.to_string());
+        let records = vec![
+            (
+                correction,
+                note(
+                    &["run:correction", "docs/a.md", "reason:STALE: wrong"],
+                    "2026-09-01T00:00:00Z",
+                ),
+            ),
+            (
+                finding,
+                note(
+                    &["run:observation", "hab/A", "reason:a cause"],
+                    "2026-09-01T00:00:00Z",
+                ),
+            ),
+            (
+                cid_of("repair"),
+                note(
+                    &[
+                        "run:observation",
+                        "docs/a.md",
+                        "reason:repaired",
+                        &format!("closes:{}", spelled(&correction)),
+                    ],
+                    "2026-09-02T00:00:00Z",
+                ),
+            ),
+            (
+                cid_of("disposition"),
+                note(
+                    &[
+                        "run:ruling",
+                        "hab/A",
+                        "reason:became x@1",
+                        &format!("closes:{}", spelled(&finding)),
+                    ],
+                    "2026-09-02T00:00:00Z",
+                ),
+            ),
+        ];
+        let index = index(&records);
+        assert!(index.is_closed(&correction), "{:?}", index.issues);
+        assert_eq!(
+            index.resolved.keys().collect::<Vec<_>>(),
+            vec![&correction.to_string()],
+            "resolved is keyed by the canonical spelling"
+        );
+        assert_eq!(index.open_observations().count(), 0);
+        assert!(index.issues.is_empty(), "{:?}", index.issues);
     }
 }
