@@ -154,7 +154,7 @@ pub(super) fn run(query: read::Query<'_>, since: Option<&str>, json: bool) -> Fl
     let mut stdout = io::stdout().lock();
     let mut last = None;
     let mut prepared = None;
-    let mut files = vec![crate::flow::plane::flows_path(&query.root)?];
+    let mut files = vec![crate::flow::plane::flows_path(query.root)?];
     let mut local = vec![];
     let mut recent = Instant::now();
     let mut view = Value::Null;
