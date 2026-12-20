@@ -2123,6 +2123,14 @@ mod tests {
     const QUICK: Duration = Duration::from_millis(500);
 
     #[test]
+    fn identity_standing_falls_back_on_exactly_this_refusal() {
+        // `epr identity standing` reads the roster only when discovery finds no node; it knows
+        // that refusal by `NO_NODE_ANSWERS`, so the producer and the reader stay one text.
+        let refusal = find_node(None, None, None, &[], QUICK).unwrap_err();
+        assert!(crate::approver::no_node_answers(&refusal), "{refusal}");
+    }
+
+    #[test]
     fn discovery_uses_the_one_node_that_answers_and_never_guesses() {
         let (one, served_one) = stub(a_node);
         let (two, served_two) = stub(a_node);

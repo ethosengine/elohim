@@ -577,6 +577,13 @@ const NODE_NEEDED: &str = "Your identity's authority (the nodes that speak for y
      (`epr identity begin --name <your name>`), or name a node of this machine that already \
      speaks for you with --node.";
 
+/// This device's key, as the roster read found it: absent (where it was
+/// looked for), or read against the roster.
+enum KeyRead {
+    Absent(String),
+    Read(DeviceState),
+}
+
 /// What `epr identity standing` says when no node of this machine answers,
 /// given what this device's participant roster says of its key.
 ///
@@ -585,10 +592,7 @@ const NODE_NEEDED: &str = "Your identity's authority (the nodes that speak for y
 /// speaks for, and nothing more: a device it does not name, or one whose
 /// roster root is contested, has unknown standing, and unknown is refused,
 /// never read as standing.
-fn standing_without_node(
-    no_node: &str,
-    read: Option<(PathBuf, DeviceState)>,
-) -> Outcome<Vec<String>> {
+fn standing_without_node(no_node: &str, read: Option<(PathBuf, KeyRead)>) -> Outcome<Vec<String>> {
     let Some((root, state)) = read else {
         return Err(format!(
             "{no_node}\nNo participant roster ({}) was found above this directory to read this \
@@ -597,6 +601,15 @@ fn standing_without_node(
         ));
     };
     let roster = root.join(crate::actor::PARTICIPANTS_REL);
+    let state = match state {
+        KeyRead::Read(state) => state,
+        KeyRead::Absent(place) => {
+            return Err(format!(
+                "{no_node}\nThere is no device key at {place}, so this device's standing is \
+                 unknown here, and unknown is not standing.\n{NODE_NEEDED}"
+            ))
+        }
+    };
     match state {
         DeviceState::Standing(standing) => Ok(vec![
             format!(
@@ -630,22 +643,26 @@ fn standing_without_node(
 /// Whether a node lookup's refusal says no node of this machine answers. Only
 /// that refusal falls back to the roster: a named node that does not answer,
 /// or more than one that does, is the caller's to settle.
-fn no_node_answers(refusal: &str) -> bool {
+pub(crate) fn no_node_answers(refusal: &str) -> bool {
     refusal.starts_with(crate::device::NO_NODE_ANSWERS)
 }
 
 /// This device's standing as the nearest participant roster above the
 /// working directory holds it. The read writes no root pin and mints no key.
-fn roster_read() -> Option<(PathBuf, DeviceState)> {
+fn roster_read() -> Option<(PathBuf, KeyRead)> {
     let here = std::env::current_dir().ok()?;
     let root = here
         .ancestors()
         .find(|dir| dir.join(crate::actor::PARTICIPANTS_REL).is_dir())?
         .to_path_buf();
-    let state = device_key::resolve_path().map_or(DeviceState::Unwitnessed, |key| {
-        crate::actor::device_state_read_only(&root, &key)
-    });
-    Some((root, state))
+    let key = match device_key::resolve_path() {
+        Ok(key) if key.is_file() => {
+            KeyRead::Read(crate::actor::device_state_read_only(&root, &key))
+        }
+        Ok(key) => KeyRead::Absent(key.display().to_string()),
+        Err(e) => KeyRead::Absent(format!("any path (no device key home: {e})")),
+    };
+    Some((root, key))
 }
 
 /// A TOML string, quoted.
@@ -1766,7 +1783,7 @@ mod tests {
             NO_NODE,
             Some((
                 PathBuf::from("/repo"),
-                DeviceState::Standing(roster_standing()),
+                KeyRead::Read(DeviceState::Standing(roster_standing())),
             )),
         )
         .expect("a device the roster names has a standing to read with no node");
@@ -1786,7 +1803,10 @@ mod tests {
     fn with_no_node_an_unwitnessed_device_is_refused_and_the_refusal_names_the_node() {
         let refusal = standing_without_node(
             NO_NODE,
-            Some((PathBuf::from("/repo"), DeviceState::Unwitnessed)),
+            Some((
+                PathBuf::from("/repo"),
+                KeyRead::Read(DeviceState::Unwitnessed),
+            )),
         )
         .expect_err("unknown standing is never read as standing");
         assert!(refusal.starts_with(NO_NODE), "{refusal}");
@@ -1807,7 +1827,10 @@ mod tests {
         };
         let refusal = standing_without_node(
             NO_NODE,
-            Some((PathBuf::from("/repo"), DeviceState::RootContested(contest))),
+            Some((
+                PathBuf::from("/repo"),
+                KeyRead::Read(DeviceState::RootContested(contest)),
+            )),
         )
         .expect_err("a contested root is not standing");
         assert!(refusal.contains("contested"), "{refusal}");
@@ -1822,6 +1845,26 @@ mod tests {
             standing_without_node(NO_NODE, None).expect_err("nothing on this device can answer");
         assert!(refusal.starts_with(NO_NODE), "{refusal}");
         assert!(refusal.contains(".eprfs/status/participants"), "{refusal}");
+        names_the_node(&refusal);
+    }
+
+    #[test]
+    fn with_no_node_and_no_device_key_the_refusal_says_where_the_key_was_looked_for() {
+        let refusal = standing_without_node(
+            NO_NODE,
+            Some((
+                PathBuf::from("/repo"),
+                KeyRead::Absent("/home/steward/.config/elohim/device.key".into()),
+            )),
+        )
+        .expect_err("no key is unknown standing, and unknown is never read as standing");
+        assert!(refusal.starts_with(NO_NODE), "{refusal}");
+        assert!(
+            refusal.contains("no device key at /home/steward/.config/elohim/device.key"),
+            "{refusal}"
+        );
+        // A key that does not exist is not a key that stands for no one.
+        assert!(!refusal.contains("stands for no one"), "{refusal}");
         names_the_node(&refusal);
     }
 
