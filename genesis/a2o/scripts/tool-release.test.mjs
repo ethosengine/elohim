@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { blob, publishRelease } from './brit-private-release.mjs';
-import { describe, retrieve } from './tool-release.mjs';
+import { describe, retrieve, verifyProduction } from './tool-release.mjs';
 
 function fixture(t, tool) {
   const dir = mkdtempSync(join(tmpdir(), 'private-tools-'));
@@ -100,4 +100,26 @@ test('an interruption after staging epr exposes no launcher or executable and al
   });
   assert(!existsSync(dest));
   assert.deepEqual(draw(), head);
+});
+
+test('the native producer must bind each output to the actual gate inputs and builder', () => {
+  const key = { method: 'gate-method', input: 'input', keyCid: 'key' };
+  const note = { agentId: 'agent', commit: 'commit' };
+  const bytes = Buffer.from('tested executable');
+  const receipt = {
+    ...note,
+    project: 'eprfs',
+    key: key.keyCid,
+    input: key.input,
+    method: key.method,
+    bytes: bytes.length,
+    output: blob(bytes),
+  };
+  const verify = row => verifyProduction(row, 'eprfs', key, note, bytes);
+  assert.equal(verify(receipt), receipt.output);
+  for (const field of Object.keys(receipt)) {
+    assert.throws(() => verify({ ...receipt, [field]: 'other' }));
+    assert.throws(() => verify({ ...receipt, [field]: undefined }));
+  }
+  assert.throws(() => verifyProduction(receipt, 'eprfs', key, note, Buffer.alloc(bytes.length)));
 });

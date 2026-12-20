@@ -40,9 +40,28 @@ function descriptor(tool) {
   return tools[tool];
 }
 
+// A slot can change between a cargo build and a cargo test. Use the producer's
+// original method and put-<bin>.json receipt, never a guessed build recipe.
+export function verifyProduction(receipt, gate, key, note, bytes) {
+  const expected = {
+    project: gate,
+    agentId: note.agentId,
+    commit: note.commit,
+    method: key.method,
+    input: key.input,
+    key: key.keyCid,
+    bytes: bytes.length,
+    output: blob(bytes),
+  };
+  for (const [field, value] of Object.entries(expected)) {
+    assert.equal(receipt[field], value, 'producer mismatch in ' + field);
+  }
+  return expected.output;
+}
+
 // The local gate and artifact tools supply the evidence. A release document cannot
 // vouch for its own source, method, target, or passing test status.
-export function nativeEvidence(tool, repo, methods) {
+export function nativeEvidence(tool, repo, methods, dir) {
   const { files, gate, isa } = descriptor(tool);
   assert(gate);
   const commit = run(repo, 'brit', ['rev-parse', 'HEAD']);
@@ -72,13 +91,6 @@ export function nativeEvidence(tool, repo, methods) {
       note.inputsHash,
     'missing verified green'
   );
-  const workspace = tool === 'ark' ? 'elohim' : 'elohim/eprfs';
-  const slot = run(repo, 'bash', [
-    '-ec',
-    'source genesis/agentic/bin/pool-lib.sh; slot_path "$(detect_family "$PWD")" "$1" dev',
-    'slot',
-    workspace,
-  ]);
   const inventory = files.map(filename => {
     const path = join(methods, filename + '.json');
     const method = read(path);
@@ -100,7 +112,13 @@ export function nativeEvidence(tool, repo, methods) {
     assert.equal(method.nonPathInputs.RUSTFLAGS, '');
     assert.equal(method.nonPathInputs.CXXFLAGS_x86_64_unknown_linux_gnu, '-march=' + isa);
     assert.equal(method.nonPathInputs.CARGO_PROFILE_DEV_DEBUG, '0');
-    const output = blob(readFileSync(join(slot, 'debug', filename)));
+    const output = verifyProduction(
+      read(join(methods, 'put-' + filename + '.json')),
+      gate,
+      key,
+      note,
+      readFileSync(join(dir, filename))
+    );
     return {
       filename,
       output,
@@ -140,7 +158,7 @@ export function describe(tool, dir, rows, evidence) {
       item.compiler && item.input && item.method && item.keyCid && item.profile === 'dev',
       'incomplete derivation'
     );
-    assert.equal(blob(data), item.output, 'different executable from gate slot');
+    assert.equal(blob(data), item.output, 'different executable from producer receipt');
     return { filename, blobCid: item.output, bytes: data.length, profile: { epoch: 0 } };
   });
   const closure = record(Object.fromEntries(artifacts.map(a => [a.filename, a.blobCid])));
@@ -241,7 +259,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       tool,
       dir,
       rows,
-      tool === 'brit' ? null : nativeEvidence(tool, repo, methods)
+      tool === 'brit' ? null : nativeEvidence(tool, repo, methods, dir)
     );
     Object.assign(report, {
       tests: expected.tests,
