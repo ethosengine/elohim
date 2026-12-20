@@ -506,7 +506,7 @@ function fleetRepo(t) {
   const base = git('rev-parse', 'HEAD');
   const commit = (path, message) => { put(dir, path, 'x\n'); git('add', '-A'); git('commit', '--quiet', '-m', message); return git('rev-parse', 'HEAD'); };
   const spawn = (cmd, args, opts) => spawnSync(cmd, args, { ...opts, env });
-  return { dir, base, commit, spawn };
+  return { dir, base, commit, spawn, git };
 }
 
 test('fleet-roll: an undeclared Edge selection on a dev push is a preflight row, and its REFUSED reaches the live run', (t) => {
@@ -765,11 +765,14 @@ test('ark: required only by agentic-shift, satisfied by ARK_BIN, PATH or the dev
 test('ark: family slot follows this checkout and executable overrides take precedence', t => {
   const pool = mkdtempSync(join(tmpdir(), 'ark-pool-'));
   t.after(() => rmSync(pool, { recursive: true, force: true }));
-  const root = join(pool, '.worktrees/dev');
+  const { git } = fleetRepo(t);
+  const root = join(pool, '.worktrees/linked');
+  git('worktree', 'add', '--quiet', '-b', 'dev-ark', root, 'HEAD');
   mkdirSync(join(root, 'genesis/agentic/bin'), { recursive: true });
   symlinkSync(fileURLToPath(new URL('../agentic/bin/pool-lib.sh', import.meta.url)),
     join(root, 'genesis/agentic/bin/pool-lib.sh'));
-  const env = { PATH: '/usr/bin:/bin', CARGO_TARGET_POOL_ROOT: pool };
+  // Keep host tools available to bash without offering a host ark to the resolver.
+  const env = { CARGO_TARGET_POOL_ROOT: pool };
   const projects = [{ name: 'agentic-shift' }];
   for (const family of ['dev', 'ethos', 'shem']) {
     if (family === 'ethos') writeFileSync(join(root, '.family'), family);
@@ -783,6 +786,7 @@ test('ark: family slot follows this checkout and executable overrides take prece
     assert.equal(resolveArk({ root, env }).path, expected);
   }
   const executable = () => true;
+  env.PATH = '/usr/bin:/bin';
   assert.equal(resolveArk({ root, env, executable }).path, '/usr/bin/ark');
   assert.equal(resolveArk({ root, env: { ...env, ARK_BIN: '/chosen' }, executable }).path, '/chosen');
 });
