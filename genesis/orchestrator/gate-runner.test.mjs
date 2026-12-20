@@ -2957,7 +2957,10 @@ test('a red run keeps its non-zero status when its same-device green note is kep
     if (args[0] === 'grep') return { status: 1, stdout: '', stderr: '' }; // no device-epr reader
     if (args[1] === 'fingerprint') return ok(JSON.stringify({ fingerprints: [{ step: 'build', fingerprint: 'fp' }] }));
     if (args[3] === 'find') { key = args[args.indexOf('--inputs-hash') + 1]; return ok('[]'); }
-    if (args[3] === 'get') return ok(JSON.stringify({ inputsHash: key, success: true, agentId, stepName: 'gate:fixture' }));
+    if (args[3] === 'get') return ok(JSON.stringify({
+      epoch: 3, scheme: 0, key: [1], sig: [2], commit: 'a'.repeat(40),
+      inputsHash: key, success: true, agentId, stepName: 'gate:fixture',
+    }));
     if (args[2] === 'signer') return ok(JSON.stringify({ agentId }));
     if (args[3] === 'put') { puts++; return ok('written'); }
     return { status: 7, stdout: '', stderr: '' };
