@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 16
+version: 17
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -85,3 +85,7 @@ version: 16
   After: One-note-store
 
   Verify: with an undecodable actor log, epr flow note, claim and fulfil each refuse naming the store; under ordinary lock contention the same commands succeed
+
+- **Reads-write-nothing** — a read-only epr command writes nothing on the device, so a seat in a read-only sandbox can run it
+
+  Verify: epr flow context and epr session id run to exit 0 inside a Codex read-only sandbox
