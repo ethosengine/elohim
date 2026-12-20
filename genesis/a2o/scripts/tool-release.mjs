@@ -13,6 +13,7 @@ import {
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encode } from '@ipld/dag-cbor';
+import { commitBound } from '../../orchestrator/scripts/brit-attest.mjs';
 import {
   blob,
   manifest,
@@ -83,8 +84,7 @@ export function nativeEvidence(tool, repo, methods, dir) {
   assert(
     note.agentId &&
       note.agentId === signer.agentId &&
-      note.epoch === 3 &&
-      note.commit === commit &&
+      commitBound(step, note, commit) &&
       note.success === true &&
       note.stepName === step &&
       note.cid &&
