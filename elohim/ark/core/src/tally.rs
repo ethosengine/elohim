@@ -16,7 +16,7 @@ pub struct DeathRecord {
     pub class: ExitClass,
     /// How long the child lived before this death.
     pub uptime_ms: u64,
-    /// First structured standard-error line, when one was observed.
+    /// First stderr line, or the validated final stdout refresh marker for carry-watch exit 4.
     pub first_stderr_line: Option<String>,
 }
 

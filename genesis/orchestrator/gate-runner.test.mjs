@@ -3228,7 +3228,7 @@ function gradeFixture(t) {
   const run = ({
     grade = 'shadow', fence = 'off', evidence = 'off', budget = null, changed = ['fixture/test.rs'],
     local = [], siblings = [], ci = null, flowLog = '', flowError = null, gateExit = 0, modes = {},
-    env = {}, acceptEvidence = false, detachedSpawn, verifyJenkinsExecution,
+    env = {}, acceptEvidence = false, detachedSpawn, verifyJenkinsExecution, fenceInventoryAt,
   } = {}) => {
     const calls = [];
     const rows = [];
@@ -3260,7 +3260,10 @@ function gradeFixture(t) {
       }
       if (acceptEvidence && args[0] === 'peer' && args[1] === 'leases') return ok(JSON.stringify({ standing: 'device' }));
       if (acceptEvidence && args.includes('--help') && args[1] === 'note') return ok('--dated-by');
-      if (command === 'epr' && args[0] === 'peer' && args[1] === 'verdicts') {
+      if (command === env.EPR_BIN && args[2] === 'admit-verdict') {
+        return ok(JSON.stringify({ admit: true, reason: 'steward-device' }));
+      }
+      if ((command === 'epr' || command === env.EPR_BIN) && args[0] === 'peer' && args[1] === 'verdicts') {
         const key = args[args.indexOf('--closure') + 1];
         return ok(JSON.stringify(siblings.map(row => ({
           device: sibling, project: 'fixture', closure: key, commit: current, seconds: 9, at: 'x', ...row,
@@ -3276,8 +3279,9 @@ function gradeFixture(t) {
         return ok(governance.length ? `${governance.join('\n')}\n` : '');
       }
       if (command === 'git' && args[0] === 'diff') return ok('');
+      if (command === 'git' && args[0] === 'cat-file' && args[1] === '-t') return ok('commit');
       if (command === 'git' && args[0] === 'show') {
-        if (args[1] === `origin/dev:${FENCE_SCOPE_TABLE}`) {
+        if (args[1] === `${base}:${FENCE_SCOPE_TABLE}`) {
           clockNs += 2_000_000_000n;
           return ok(JSON.stringify({
             version: 1,
@@ -3286,7 +3290,7 @@ function gradeFixture(t) {
             substrate: { prefixes: ['elohim/eprfs/eprfs-peer/'], exact: [] },
           }));
         }
-        if (args[1] === 'origin/dev:genesis/orchestrator/fixture-judge.mjs') {
+        if (args[1] === `${base}:genesis/orchestrator/fixture-judge.mjs`) {
           clockNs += 2_000_000_000n;
           return ok('export const fixtureJudge = true;\n');
         }
@@ -3311,7 +3315,7 @@ function gradeFixture(t) {
         ...(budget === null ? {} : { GATE_READ_SHADOW_BUDGET_MS: budget }),
       },
       inputsPolicy: { cls: { britArgs: [] } },
-      spawn, detachedSpawn, tap: false, clock: () => clockNs, verifyJenkinsExecution,
+      spawn, detachedSpawn, tap: false, clock: () => clockNs, verifyJenkinsExecution, fenceInventoryAt,
       write: text => { output += text; }, warn: text => { output += text; },
       readingCollector: rows,
       gradeDeps: {
@@ -3348,7 +3352,7 @@ function gradeFixture(t) {
       gradeLines: output.split('\n').filter(line => / grade \(shadow/.test(line)),
     };
   };
-  return { run, self, sibling, root };
+  return { run, self, sibling, root, current, base };
 }
 
 test('a carried gate keeps the live verdict, stages its attestation for its carrier instead of recording it, and leaves measurements alone', t => {
@@ -3421,6 +3425,36 @@ test('fence-scope shadow and off preserve runProject exit, reuse and recorded se
   assert.match(shadow.fenceLines[0], /would refuse: .*destination unavailable/);
   assert.deepEqual(off.fenceRows, []);
   assert.deepEqual(off.fenceLines, []);
+});
+
+test('fence-scope follows the destination, installed reader, machinery and sibling admission', t => {
+  const { run, root, current, base } = gradeFixture(t);
+  const cid = 'bfixture';
+  const release = resolve(root, cid);
+  mkdirSync(release);
+  const reader = resolve(release, 'epr');
+  writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid }));
+  writeFileSync(reader, '', { mode: 0o755 });
+  const record = resolve(release, 'record.json');
+  const inspected = [];
+  const scene = {
+    grade: 'off', evidence: 'reuse', siblings: [{ success: true }], changed: ['docs/readme.md'],
+    env: { EPR_STORE: root, EPR_BIN: reader, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}` },
+    fenceInventoryAt: (_root, id, recipe, options) => {
+      inspected.push([id, recipe, options.fresh]);
+      return { paths: [], digest: 'same', lookupInventory: true, unresolved: [] };
+    },
+  };
+  const shadow = () => run({ ...scene, fence: 'shadow' });
+  assert.match(shadow().fenceLines[0], /reader provenance unavailable/);
+  writeFileSync(record, JSON.stringify({ cid, tool: 'epr', sourceCommit: base, treeClean: true }));
+  inspected.length = 0;
+  const result = shadow();
+  assert.match(result.fenceLines[0], /would admit .*"reader":"bfixture"/);
+  assert.match(result.output, /fence comparison: unpaid candidate=/);
+  assert.deepEqual(inspected, [[base, 'gate', true], [current, 'gate', true]]);
+  assert.ok(result.calls.some(({ command, args }) => command === reader && args[2] === 'admit-verdict'));
+  assert.equal(result.reused, run({ ...scene, fence: 'off' }).reused);
 });
 
 test('grade shadow: on, off, failing and over budget keep the same decision, evidence arguments, cycle arguments, exit and recorded seconds', t => {
