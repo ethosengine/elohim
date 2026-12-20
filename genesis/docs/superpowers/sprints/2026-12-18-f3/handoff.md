@@ -164,3 +164,22 @@ Shem #9321 used fresh advertisement #9280 and request #673 once. Ten private rac
 Shem landed the three handoffs through 30af7566, e982eab3 and e98e9ce4. #2717 and #2718 still archived v1. The first five verified v2 successes are #2719, #2721, #2722, #2723 and #2724. All five stages ran on each. #2720 was unstable and excluded. #2721 correctly looked back to #2719 despite matching #2720. Only #2724 proposed skipping Rust, with the same input lists, tool identities and settings as #2723 and key `925d4a5ad63fd16f3b7bc99e2c5ec71b0c8f8677f41a98d33f2883286decab4c`. The paid check passed. Continue with natural builds. No skips are enforced.
 
 Recovery files on ThinkPad are under `.worktrees/ci-v2/genesis/a2o/reports/recovery/ci-v2/`. See published.log, published-closure.log, full-registry.log, shem2.json and paid-*.json. Run audit.py from that checkout after fetching dev. The audit checks the checkout and effective base, reconstructs both snapshots, verifies each key and predecessor, predicts before examining the paid result and checks all five decisions.
+
+### Ten verified advisory executions, December 20 UTC
+
+Shem landed the verified gitlink in 3791a4a6a and the unprivileged fixture fix in 8c6ddfe66. [Jenkins #2727](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2727/) passed on that head. The comparison counted ten successful natural runs through #2729. Each ran Deduplication Guard, Checkout, Rust Style Gate, Post-flight Health Check and P2P Validation (Advisory). All 50 decisions were checked. The four stages that require fresh information always predicted a run. Rust predicted seven runs and three skips. All ten paid Rust checks passed, with zero incorrect skips.
+
+| Build and receipt | Previous success | Checkout | Key prefix | Rust prediction |
+|---|---|---|---|---|
+| [#2719](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2719/artifact/comparison.json) | 2718 | `775fc562c89c` | `a20b1cece412` | run |
+| [#2721](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2721/artifact/comparison.json) | 2719 | `1f6514835547` | `65afa4638d1b` | run |
+| [#2722](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2722/artifact/comparison.json) | 2721 | `e125f7b5125b` | `1b9f2ac23e50` | run |
+| [#2723](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2723/artifact/comparison.json) | 2722 | `8cbe3cac4199` | `925d4a5ad63f` | run |
+| [#2724](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2724/artifact/comparison.json) | 2723 | `3574d36d5f3c` | `925d4a5ad63f` | skip |
+| [#2725](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2725/artifact/comparison.json) | 2724 | `48e38756ad50` | `925d4a5ad63f` | skip |
+| [#2726](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2726/artifact/comparison.json) | 2725 | `d831c60040d1` | `925d4a5ad63f` | skip |
+| [#2727](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2727/artifact/comparison.json) | 2726 | `8c6ddfe66fdc` | `51929c298577` | run |
+| [#2728](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2728/artifact/comparison.json) | 2727 | `d3619bc5a135` | `ea3933da9b2b` | run |
+| [#2729](https://jenkins.ethosengine.com/job/elohim-orchestrator/job/dev/2729/artifact/comparison.json) | 2728 | `12c501bfbedc` | `051917bb2d71` | run |
+
+The full key above held across #2723–2726. For each proposed skip the previous build had paid for identical effective baseline and head snapshots, tool versions and settings. The checkout changed on every run. #2727 changed a checker test, and #2728 changed the baseline even though it only edited documentation. Both correctly proposed running. This completes the advisory check for CD-ci-stage-selection. Enforcement and CD-jenkins-shadow remain separate.

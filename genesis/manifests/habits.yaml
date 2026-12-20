@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-20 (status unchanged) — Fence-scope review at d831c60040d1 covers 65 gates and 371 focused checks. The reader module escapes the current path list. See ci-fence-scope.md for the ruling needed. Build deferred and shadow unchanged.
-    evidence-fingerprint: sha256:7e268e0793cf3c2f
-    evidence-bytes: 87868
-    evidence-entries: 115
+      DELTA 2026-12-20 UTC (CD-ci-stage-selection verified in advisory mode). Jenkins #2719 and #2721–2729 verified 10/10 natural executions and 50 decisions. #2724–2726 matched their immediately preceding successes and all three paid Rust checks passed. No incorrect skips. #2720 was unstable and excluded. Enforcement remains off.
+    evidence-fingerprint: sha256:d518a7e9133a5833
+    evidence-bytes: 88200
+    evidence-entries: 116
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

@@ -248,3 +248,5 @@ DELTA 2026-12-19 (causes found on Shem's landing of 19ce2f8be9aa). The first pus
 DELTA 2026-12-19 (CD-key-moves, fulfilled on Ethosengine). At 48e38756ad50 all 25 input probes and 22 nonempty read probes moved. Both broken controls were caught. The steward accepts opt-in sampling for eligible landings on Ethosengine and Shem. The three unattended agreements, two preserved disagreements, Shem prerequisite acceptance and pending Rust authority decision are recorded in ci-qualification.md, ci-acceptance.md and ci-rust-style-decision.md. No default changed.
 
 DELTA 2026-12-19 (CD-ci-stage-selection open). Jenkins #2719 and #2721–2724 verified 5/10 with all stages paid. #2720 unstable was excluded. #2724 matched #2723 across distinct commits and correctly proposed a Rust skip. Zero incorrect skips.
+
+DELTA 2026-12-20 UTC (CD-ci-stage-selection verified in advisory mode). Jenkins #2719 and #2721–2729 verified 10/10 natural executions and 50 decisions. #2724–2726 matched their immediately preceding successes and all three paid Rust checks passed. No incorrect skips. #2720 was unstable and excluded. Enforcement remains off.
