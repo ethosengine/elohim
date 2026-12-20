@@ -501,5 +501,164 @@ class ContractFixture(unittest.TestCase):
             launcher.resume(self.directory)
 
 
+class NoteRelay(unittest.TestCase):
+    """Contract flow-note-relay@1: a sandboxed agent step's `epr flow note` reaches the device
+    store through the launcher, which records each deferred request after the step."""
+
+    AGENT = '''import json,os,sys,uuid
+from pathlib import Path
+name=Path(sys.argv[0]).name; session=str(uuid.uuid4())
+print(json.dumps({'type':'thread.started','thread_id':session} if name=='codex' else {'type':'system','session_id':session}),flush=True)
+relay=os.environ.get('EPR_FLOW_NOTE_RELAY')
+Path(os.environ['RELAY_SEEN']).write_text(json.dumps({'relay':relay,'cwd':os.getcwd()}))
+for i,request in enumerate(json.loads(os.environ.get('RELAY_REQUESTS','[]'))):
+ Path(relay,'%020d-1.json'%i).write_text(json.dumps(request))
+print(json.dumps({'type':'turn.completed'} if name=='codex' else {'type':'result','session_id':session,'is_error':False}),flush=True)
+sys.exit(int(os.environ.get('RELAY_AGENT_EXIT','0')))
+'''
+    EPR = '''import json,os,sys
+from pathlib import Path
+with open(os.environ['RELAY_EPR_LOG'],'a') as log:
+ log.write(json.dumps({'argv':sys.argv[1:],'cwd':os.getcwd(),'relay':os.environ.get('EPR_FLOW_NOTE_RELAY')})+'\\n')
+if sys.argv[1:3]!=['flow','note']:
+ sys.exit(2)
+if os.environ.get('RELAY_EPR_FAIL'):
+ print('epr flow: refused', file=sys.stderr); sys.exit(1)
+print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
+'''
+
+    def setUp(self):
+        self.fixture = ContractFixture(methodName='runTest')
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.tearDown)
+        self.root, self.directory, self.contract = self.fixture.root, self.fixture.directory, self.fixture.contract
+        self.bin = self.directory / 'bin'
+        self.bin.mkdir()
+        for name, source in [('codex', self.AGENT), ('claude', self.AGENT), ('epr', self.EPR)]:
+            path = self.bin / name
+            path.write_text(f'#!{sys.executable}\n' + source)
+            path.chmod(0o700)
+        self.seen = self.directory / 'seen.json'
+        self.epr_log = self.directory / 'epr.jsonl'
+        self.enterContext(patch.dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
+                                     RELAY_SEEN=str(self.seen), RELAY_EPR_LOG=str(self.epr_log)))
+        os.environ.pop('EPR_FLOW_NOTE_RELAY', None)
+        os.environ.pop('RELAY_EPR_FAIL', None)
+
+    def request(self, **changes):
+        value = {'contract': 'flow-note-relay@1',
+                 'args': ['--on', 'agents-arrive-briefed/One-note-store', '--kind', 'observation',
+                          '--reason', 'RELAY-PROBE fixture'],
+                 'session': 'codex-1-2', 'worktree': str(self.root), 'requestedAt': '2026-12-20T00:00:00Z'}
+        value.update(changes)
+        return value
+
+    def run_agent(self, requests, runtime='codex', agent_exit=0):
+        self.fixture.checkpoint['runtime'] = runtime
+        state.atomic(self.directory / 'checkpoint.json', self.fixture.checkpoint)
+        step = self.contract['steps'][0]
+        with patch.dict(os.environ, RELAY_REQUESTS=json.dumps(requests), RELAY_AGENT_EXIT=str(agent_exit)):
+            pending = ops.prepare(self.directory, self.contract, self.fixture.checkpoint, step)
+            ops.execute(self.directory, step['id'])
+        operation = self.directory / 'operations' / step['id']
+        return operation, pending, state.read(operation / 'receipt.json')
+
+    def epr_calls(self):
+        if not self.epr_log.exists():
+            return []
+        return [json.loads(line) for line in self.epr_log.read_text().splitlines()]
+
+    def assert_empty_relay(self, runtime):
+        operation, pending, receipt = self.run_agent([], runtime=runtime)
+        seen = json.loads(self.seen.read_text())
+        relay = operation / f"note-relay-{pending['attempt']}"
+        self.assertEqual(seen['relay'], str(relay))
+        self.assertTrue(relay.is_dir())
+        self.assertTrue(relay.resolve().is_relative_to(self.root.resolve()))
+        self.assertEqual(list(relay.iterdir()), [])
+        self.assertEqual(receipt['exit'], 0)
+        self.assertEqual(self.epr_calls(), [], 'nothing to relay runs nothing')
+
+    def test_a_codex_step_gets_an_empty_relay_inside_its_operation(self):
+        self.assert_empty_relay('codex')
+
+    def test_a_claude_step_gets_the_relay_too(self):
+        self.assert_empty_relay('claude')
+
+    def test_a_deferred_note_is_recorded_after_the_step_and_kept_in_the_receipt(self):
+        operation, pending, receipt = self.run_agent([self.request()])
+        calls = self.epr_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]['argv'], ['flow', 'note', *self.request()['args'],
+                                            '--session', 'codex-1-2', '--json'])
+        self.assertEqual(Path(calls[0]['cwd']).resolve(), self.root.resolve())
+        self.assertIsNone(calls[0]['relay'], 'the launcher runs the real verb outside the relay')
+        self.assertEqual(receipt['exit'], 0, receipt)
+        relay = operation / f"note-relay-{pending['attempt']}"
+        request, outcome = relay / f'{0:020d}-1.json', relay / f'{0:020d}-1.outcome.json'
+        paths = [row['path'] for row in receipt['evidence']]
+        self.assertIn(str(request.relative_to(self.root)), paths)
+        self.assertIn(str(outcome.relative_to(self.root)), paths)
+        recorded = state.read(outcome)
+        self.assertEqual((recorded['exit'], recorded['record_cid']), (0, 'bafyfixturenote'))
+        # The evidence is digest-bound like any other receipt evidence.
+        ops.receipt_history(self.directory, self.contract, self.contract['steps'][0])
+
+    def test_requests_drain_in_name_order_even_after_a_failed_step(self):
+        first = self.request(args=['--on', 'a', '--kind', 'observation', '--reason', 'first'])
+        second = self.request(args=['--on', 'b', '--kind', 'observation', '--reason', 'second'])
+        _, _, receipt = self.run_agent([first, second], agent_exit=3)
+        self.assertEqual([call['argv'][3] for call in self.epr_calls()], ['a', 'b'])
+        self.assertEqual(receipt['exit'], 3, 'a failed step keeps its own exit')
+
+    def test_a_request_that_fails_a_check_runs_nothing_and_refuses_the_operation(self):
+        _, _, receipt = self.run_agent([self.request(worktree='/elsewhere')])
+        self.assertEqual(self.epr_calls(), [], 'a refused request never runs epr')
+        self.assertEqual(receipt['exit'], 125, receipt)
+        self.assertIn(f'note relay request {0:020d}-1.json', receipt['refusal'])
+        self.assertIn("not this contract's worktree", receipt['refusal'])
+        cases = {
+            'contract': self.request(contract='flow-note-relay@0'),
+            'root': self.request(args=['--root', '/elsewhere', '--on', 'a', '--kind', 'observation',
+                                       '--reason', 'x']),
+            'root-equals': self.request(args=['--root=/elsewhere', '--on', 'a']),
+            'session': self.request(session=''),
+            'unreadable': '{broken',
+        }
+        for name, bad in cases.items():
+            with self.subTest(case=name):
+                relay = self.directory / f'relay-{name}'
+                relay.mkdir()
+                (relay / 'r.json').write_text(bad if isinstance(bad, str) else json.dumps(bad))
+                sources, refusal = ops.drain_note_relay(self.contract, relay)
+                self.assertIn('note relay request r.json', refusal)
+                self.assertEqual([p.name for p in sources], ['r.json', 'r.outcome.json'])
+                self.assertIsNone(state.read(relay / 'r.outcome.json')['exit'])
+        self.assertEqual(self.epr_calls(), [])
+
+    def test_a_note_the_real_verb_refuses_makes_the_operation_a_refusal(self):
+        with patch.dict(os.environ, RELAY_EPR_FAIL='1'):
+            operation, pending, receipt = self.run_agent([self.request()])
+        self.assertEqual(receipt['exit'], 125, receipt)
+        self.assertIn('epr flow note exited 1', receipt['refusal'])
+        outcome = state.read(operation / f"note-relay-{pending['attempt']}" / f'{0:020d}-1.outcome.json')
+        self.assertIn('refused', outcome['stderr'])
+        # A drained request is never run again.
+        sources, refusal = ops.drain_note_relay(self.contract, operation / f"note-relay-{pending['attempt']}")
+        self.assertEqual(len(self.epr_calls()), 1)
+        self.assertEqual(len(sources), 2)
+        self.assertIsNotNone(refusal)
+
+    def test_only_epr_flow_note_is_ever_built_from_a_request(self):
+        argv = ops.check_note_request(self.contract, self.request(args=['--on', 'x', '--kind', 'observation',
+                                                                         '--reason', 'r', '--session', 's']))
+        self.assertEqual(argv[:3], ['epr', 'flow', 'note'])
+        self.assertEqual(argv.count('--session'), 1, 'an explicit session is not passed twice')
+        for bad in [None, [], 'string', {'contract': 'flow-note-relay@1', 'args': [1], 'session': 's',
+                                         'worktree': str(self.root)}]:
+            with self.subTest(bad=bad), self.assertRaises(state.Refused):
+                ops.check_note_request(self.contract, bad if bad != [] else self.request(args=[]))
+
+
 if __name__ == '__main__':
     unittest.main()

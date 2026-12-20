@@ -20,6 +20,13 @@ from shift_state import (Refused, atomic, authority, ci_policy, digest, finite_n
 
 KINDS = {'agent', 'measure', 'gate', 'household', 'lifecycle', 'native', 'commit', 'land', 'push', 'ci'}
 
+# Contract flow-note-relay@1 (SHIFT.md "Notes from a sandboxed step"): an agent step's sandbox admits
+# its worktree, not the device flow store, so `epr flow note` there leaves a request in this
+# directory and the launcher records it after the step. Only `epr flow note` is ever run from one.
+NOTE_RELAY_ENV = 'EPR_FLOW_NOTE_RELAY'
+NOTE_RELAY_CONTRACT = 'flow-note-relay@1'
+NOTE_RELAY_TIMEOUT = 300
+
 
 def validate_steps(spec):
     ci_policy(spec)
@@ -368,6 +375,74 @@ def reconcile_operation(directory, contract, step, checkpoint=None):
     return 'receipt'
 
 
+def note_relay_dir(operation, attempt):
+    return operation / f'note-relay-{attempt}'
+
+
+def note_relay_requests(relay):
+    if not relay.is_dir():
+        return []
+    return sorted(path for path in relay.iterdir()
+                  if path.suffix == '.json' and not path.name.startswith('.')
+                  and not path.name.endswith('.outcome.json'))
+
+
+def check_note_request(contract, request):
+    """The checks a request passes before the launcher runs anything for it."""
+    if not isinstance(request, dict) or request.get('contract') != NOTE_RELAY_CONTRACT:
+        raise Refused(f'not a {NOTE_RELAY_CONTRACT} request')
+    args, session = request.get('args'), request.get('session')
+    if not isinstance(args, list) or not args or not all(isinstance(arg, str) for arg in args):
+        raise Refused('request arguments are not a list of strings')
+    if any(arg == '--root' or arg.startswith('--root=') for arg in args):
+        raise Refused('a relayed note names no --root')
+    if not isinstance(session, str) or not session.strip():
+        raise Refused('request carries no session')
+    worktree = request.get('worktree')
+    if not isinstance(worktree, str) or Path(worktree).resolve() != Path(contract['worktree']).resolve():
+        raise Refused(f"request root {worktree!r} is not this contract's worktree")
+    argv = ['epr', 'flow', 'note', *args]
+    if '--session' not in args:
+        argv += ['--session', session]
+    return argv + ['--json']
+
+
+def drain_note_relay(contract, relay):
+    """Record, from outside the sandbox, each note the step deferred; whatever the step's exit.
+
+    Returns the evidence paths (each request beside its outcome) and a refusal naming every
+    request that failed a check or whose verb failed, or None. A request whose outcome exists was
+    already drained and is never run again.
+    """
+    worktree = Path(contract['worktree']).resolve()
+    environment = {key: value for key, value in os.environ.items() if key != NOTE_RELAY_ENV}
+    evidence, refusals = [], []
+    for path in note_relay_requests(relay):
+        outcome_path = path.with_name(path.stem + '.outcome.json')
+        if not outcome_path.exists():
+            outcome = {'contract': NOTE_RELAY_CONTRACT, 'request': path.name}
+            try:
+                argv = check_note_request(contract, json.loads(path.read_text()))
+                outcome['argv'] = argv
+                proc = subprocess.run(argv, cwd=worktree, env=environment, text=True,
+                                      capture_output=True, timeout=NOTE_RELAY_TIMEOUT)
+                outcome.update(exit=proc.returncode, stdout=proc.stdout, stderr=proc.stderr, record_cid=None)
+                if proc.returncode == 0:
+                    try:
+                        outcome['record_cid'] = json.loads(proc.stdout).get('record_cid')
+                    except (ValueError, AttributeError):
+                        pass
+            except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
+                outcome.update(exit=None, refusal=str(error), record_cid=None)
+            atomic(outcome_path, outcome, exclusive=True)
+        outcome = read(outcome_path)
+        if outcome.get('exit') != 0 or not outcome.get('record_cid'):
+            why = outcome.get('refusal') or f"epr flow note exited {outcome.get('exit')}"
+            refusals.append(f'note relay request {path.name}: {why}')
+        evidence += [path, outcome_path]
+    return evidence, '; '.join(refusals) or None
+
+
 def execute(directory, step_id):
     """Run as a guardian-owned worker, independent of the controller's lifetime."""
     contract, state = load(directory)
@@ -403,11 +478,18 @@ def execute(directory, step_id):
     }
     dispatch_path = operation / f"dispatch-{pending['attempt']}.json"
     atomic(dispatch_path, dispatch, exclusive=True)
+    relay = note_relay_dir(operation, pending['attempt'])
     with open(operation / pending['log'], 'ab', buffering=0) as output:
         from shift_supervisor import spawn_owned
         environment = {**os.environ, 'SHIFT_CONTRACT_SHA256': pending['contract_sha256'],
                        'SHIFT_OPERATION': step_id, 'SHIFT_ATTEMPT': str(pending['attempt']),
                        'SHIFT_PREPARED_AT': str(pending['prepared_at']), 'SHIFT_REVISION': before}
+        environment.pop(NOTE_RELAY_ENV, None)
+        if step['kind'] == 'agent':
+            # Every runtime gets the relay; only a step the device store refuses uses it. A
+            # recovered re-dispatch of the same attempt keeps its earlier requests; none reruns.
+            relay.mkdir(mode=0o700, exist_ok=True)
+            environment[NOTE_RELAY_ENV] = str(relay)
         if step.get('proof'):
             environment['SHIFT_PROOF_PATH'] = str(under(contract['worktree'], step['proof']))
         process = spawn_owned(argv, cwd=contract['worktree'], stdin=subprocess.PIPE,
@@ -435,6 +517,15 @@ def execute(directory, step_id):
     }
     if lease_expired:
         result['refusal'] = 'operation lease expired before completion'
+    if step['kind'] == 'agent':
+        sources, refusal = drain_note_relay(contract, relay)
+        for source in sources:
+            result['evidence'].append({'path': str(source.relative_to(contract['worktree'])),
+                                       'sha256': digest(source)})
+        if refusal and result['exit'] == 0:
+            result.update(exit=125, refusal=refusal)
+        elif refusal:
+            result['refusal'] = '; '.join(filter(None, [result.get('refusal'), refusal]))
     if pending.get('repair_for'):
         result['repair_for'] = pending['repair_for']
         if step['kind'] == 'agent':

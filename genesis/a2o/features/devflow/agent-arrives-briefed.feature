@@ -195,6 +195,19 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
     And the conductor dispatches a second implementer, working in the main checkout, with the import task at the garden directory
     Then the brief pushed before the second implementer's first act gives that finding as the latest finding in the task's working record, with the note's address
 
+  Scenario: A finding recorded in a sandbox that cannot reach the device's note store waits for the scripted run, and the next agent reads it from the main checkout
+    Given "device-a" holds its main checkout and a worktree linked to it, made for the import task
+    And a scripted run's contract gives the import task to an unattended step working in that worktree, inside a sandbox that lets it write only within the worktree
+    And so the note store kept with the main checkout is out of the step's reach, and its launcher, outside the sandbox, has given the step an empty place inside the worktree for notes it cannot record
+    When the step records a cause as a finding on the import task's commitment, running `epr` inside the sandbox
+    Then `epr` checks the finding as it checks any note, and answers that it is deferred: it waits in that place as one request, the launcher records it when the step ends, and it has no address yet
+    And the note store kept with the main checkout does not hold it yet, and the worktree holds no note store of its own
+    When the step ends, and the launcher records each request the step left, under the step's session
+    Then the note store kept with the main checkout holds that finding, attributed to the step's session
+    And the scripted run's record of the step keeps the request beside the finding's address
+    When a conductor holding a covenant from Matthew dispatches an implementer, working in the main checkout, with the import task at the garden directory
+    Then the brief pushed before the implementer's first act gives that finding as the latest finding in the task's working record, with the note's address
+
   Scenario: A task reported done lists the findings left open on it, and is not held back by them
     Given an implementer holds the import task's commitment, and recorded a cause as a finding on it, which no later note closes
     When it reports the import task done at its target rung

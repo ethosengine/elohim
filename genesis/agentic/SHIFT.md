@@ -274,6 +274,41 @@ ark and namespace support and fails explicitly if either is unavailable. Process
 tests use deterministic adapter executables; readiness canaries exercise the
 authenticated real CLIs. Keep both forms of evidence distinct in sprint reports.
 
+## Notes from a sandboxed step
+
+An agent step's sandbox admits its worktree and not the device's flow store, which
+sits in the main checkout's `.eprfs/status/`. The sandbox is never widened to that
+store. Contract `flow-note-relay@1` carries one verb across instead:
+
+1. Before every `agent` step the launcher makes an empty directory,
+   `operations/<step>/note-relay-<attempt>`, inside the worktree and exports its path
+   as `EPR_FLOW_NOTE_RELAY`. Every runtime gets it.
+2. In the step, `epr flow note` asks first whether the device store is writable.
+   When it is not, the verb runs every check it can without writing: arguments,
+   target, attribution and the record's address. A bad note is refused there, where
+   its author can fix it. A good one is written as one request file in the relay
+   directory. The file carries the contract id, the verb's arguments as given, the
+   resolved session, the worktree and the time. The verb exits 0 and prints a
+   `DEFERRED:` line; no CID exists yet. A prose note relays; a `--measure`, a
+   mapping (`--station`, `--covenant`), a `--root`, a step with no resolved
+   session, or a relay outside the worktree refuses. So do `epr flow claim`,
+   `epr flow fulfill` and `epr actor claim`: in a shift those are `native` steps
+   the launcher runs itself.
+3. After the step, whatever its exit, the launcher reads the requests in name
+   order. It checks the contract id, that the request's worktree is this
+   contract's, that the arguments name no `--root`, and that a session is present.
+   Then it runs `epr flow note <arguments> --session <session> --json` in the
+   worktree, outside the sandbox, with `EPR_FLOW_NOTE_RELAY` removed. Nothing but
+   `epr flow note` is ever run from a request. The outcome (exit, output, the
+   note's CID) is written beside each request, and both files join the receipt's
+   evidence. A request that fails a check, or whose verb fails, makes the
+   operation a refusal that names it. A request with an outcome is never run again.
+
+The request is transient. The only durable record is the ordinary flow note the
+launcher writes, read from the main checkout like any other. The note is dated by
+the worktree's HEAD when the launcher runs it, so a step that commits after its
+note is dated by its last commit.
+
 ## Ubuntu hosts with restricted user namespaces
 
 If the containment probe reports a refusal writing `/proc/self/uid_map`, check
