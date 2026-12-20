@@ -121,6 +121,11 @@ _SKIP_DIR_NAMES = {
     ".git", "node_modules", "target", "target-pool", "dist", "build", "__pycache__",
     ".angular", ".pnpm-store", ".venv", "venv", ".cargo-target-pool", "coverage",
     "out-tsc", ".worktrees", "bindings", ".mempalace", ".eprfs", ".idea", ".vscode",
+    # local-dev/ is scratch by rule (.gitignore `**/local-dev/`; nothing under it is
+    # tracked). A native gate Task keeps a full checkout copy under
+    # genesis/local-dev/ark/tasks/<task>/checkout/, a duplicate of every read and write
+    # site in this tree, like the sibling worktrees pruned below.
+    "local-dev",
 }
 # Specific REL-PATH trees that are vendored/generated per .gitignore but whose directory
 # NAME alone (e.g. "repos") is too generic to prune everywhere — pruned by exact

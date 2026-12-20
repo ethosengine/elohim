@@ -422,7 +422,33 @@ with tempfile.TemporaryDirectory() as td:
     # worktree), which reads as "N deployment surfaces set this" for a single manifest.
     write(tmp, ".claude/worktrees/agent-deadbeef/src/keep.rs",
           'let a = std::env::var("ELOHIM_TEST_WORKTREE_DUPE");\n')
+    # local-dev/ is scratch by rule (.gitignore `**/local-dev/`, nothing tracked). A native
+    # gate Task keeps a full checkout copy under genesis/local-dev/ark/tasks/<task>/checkout/
+    # (genesis/orchestrator/gate-task.mjs), so unpruned, one local `just gate orchestrator`
+    # makes every manifest a second surface: a push that changed .claude/scripts/ was
+    # refused on 2026-12-20 for a "duplicate checkout" that was the gate's own copy.
+    write(tmp, "genesis/local-dev/ark/tasks/20261220T000000000Z-orchestrator-1/checkout/src/keep.rs",
+          'let a = std::env::var("ELOHIM_TEST_LOCAL_DEV_READ");\n')
+    write(tmp, "genesis/local-dev/ark/tasks/20261220T000000000Z-orchestrator-1/checkout/manifests/deploy.yaml",
+          '\n'.join([
+              "apiVersion: apps/v1",
+              "kind: Deployment",
+              "spec:",
+              "  template:",
+              "    spec:",
+              "      containers:",
+              "        - name: app",
+              "          env:",
+              "            - name: ELOHIM_TEST_LOCAL_DEV_WRITE",
+              "              value: \"copy\"",
+              "",
+          ]))
     reads = cp.scan_reads(tmp)
+    writes = cp.scan_writes(tmp)
+    check("local-dev/ (scratch, holds gate Task checkout copies) is pruned from the read walk",
+          "ELOHIM_TEST_LOCAL_DEV_READ" not in reads)
+    check("local-dev/ (scratch, holds gate Task checkout copies) is pruned from the write walk",
+          "ELOHIM_TEST_LOCAL_DEV_WRITE" not in writes, str(writes_for(writes, "ELOHIM_TEST_LOCAL_DEV_WRITE")))
     check("node_modules/ is pruned from the walk", "ELOHIM_TEST_SHOULD_BE_PRUNED" not in reads)
     check("target/ is pruned from the walk", "ELOHIM_TEST_ALSO_PRUNED" not in reads)
     check(".claude/worktrees/ (sibling checkouts) is pruned from the walk",
