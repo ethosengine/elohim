@@ -23,6 +23,7 @@ fn serve(device: &Device, dir: &Path, peer: Option<&str>) -> (Server, String) {
     let mut command = device.command();
     command
         .current_dir(device.root())
+        .env("EPR_PEER_RELAYS", "off")
         .env("BIN_STORE", device.config.path().join("bins"))
         .env("ELOHIM_STATE_DIR", device.config.path().join("state"))
         .env_remove("EPR_INSTALL_ROOTS")
@@ -263,5 +264,64 @@ fn family_fetch_installs_only_the_host_variant_through_the_daemon() {
         );
         std::thread::sleep(Duration::from_millis(25));
     }
+    refuse_original_key(&receiver, &report, dir);
     eprintln!("K3 host={} v2={v2} v3={v3} fetch={report}", expected.name);
+}
+
+/// Reuse a successful draw's actual key, output and holder. Queue a fresh
+/// install with the original miss CID in place of the reconstructed key CID.
+/// The filename is derived *after* the substitution, so only the daemon's
+/// independent key check can explain this particular refusal.
+fn refuse_original_key(receiver: &Device, report: &serde_json::Value, dir: &Path) {
+    use elohim_epr_cli::{artifact::wait_for_answer, flow::repository::repository_scope};
+    use eprfs_peer::{
+        fetch_done_path, fetch_queue_dir, fetch_request_path, write_queue_file, FetchAuthority,
+        FetchGap, FetchTransport, RequestedHolder,
+    };
+
+    let mut authority: FetchAuthority =
+        serde_json::from_value(report["authority"].clone()).unwrap();
+    let FetchAuthority::Derivation { key_cid, .. } = &mut authority else {
+        panic!("expected a derivation")
+    };
+    *key_cid = serde_json::from_value(report["requestedKey"].clone()).unwrap();
+    let request = FetchRequest {
+        nonce: FetchRequest::fresh_nonce(),
+        conformance_copy: false,
+        inputs_only: false,
+        document: None,
+        authority,
+        output: serde_json::from_value(report["output"].clone()).unwrap(),
+        expect_output: None,
+        holders: vec![RequestedHolder {
+            device: report["fetchedFrom"][0].as_str().unwrap().to_owned(),
+            manifest: serde_json::from_value(report["manifest"].clone()).unwrap(),
+        }],
+        dest: dir.join("wrong-key"),
+        scope: repository_scope(receiver.root()).unwrap().to_string(),
+        transport: FetchTransport::Tier,
+        stall_s: 5,
+        total_s: 10,
+    };
+    let queue = fetch_queue_dir(&receiver.config.path().join("epr/peer"));
+    let stem = request.stem();
+    let done = fetch_done_path(&queue, &stem);
+    let uses = || {
+        events(receiver.root())
+            .into_iter()
+            .filter(|e| e.action == ReaVerb::Use)
+            .count()
+    };
+    let before = uses();
+    write_queue_file(&fetch_request_path(&queue, &stem), &request).unwrap();
+    let answer = wait_for_answer(&done, &FetchFor::of(&request), Duration::from_secs(15));
+    assert!(
+        matches!(&answer, Some(FetchDone::Gap {
+        gap: FetchGap::InstallRefused { reason, .. }, ..
+    }) if reason.contains("key and nonce")),
+        "{answer:?}"
+    );
+    assert!(!request.dest.try_exists().unwrap());
+    assert_eq!(uses(), before);
+    eprintln!("K3 original key refused, no install or additional Use");
 }
