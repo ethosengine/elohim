@@ -54,7 +54,7 @@ and the standing-consent clause) and all mishpat changes (batched re-genesis).
 
 ## Stations
 
-Declared in `genesis/agentic/.epr-meta/agents-arrive-briefed.stations.md` (version 15), which is
+Declared in `genesis/agentic/.epr-meta/agents-arrive-briefed.stations.md` (version 15 when this plan was written), which is
 the declaration; these lines refer to it. Notes-by-subject and One-note-store are the notes slice
 of the placement design's landing L1 and its landing L2, declared as stations so the work can be
 claimed.
