@@ -1612,8 +1612,20 @@ pub(crate) fn served_store_guard(root: &Path) -> FlowResult<()> {
         })?;
         Ok(std::fs::canonicalize(&at).unwrap_or(at))
     };
-    let requested = store(root)?;
+    // The recorded root must itself be a store root: a daemon started from a linked worktree
+    // before the store was shared recorded that worktree and serves its raw log, which no
+    // record written through the device store reaches.
+    let recorded = std::fs::canonicalize(&served.root).unwrap_or_else(|_| served.root.clone());
     let served_root = store(&served.root)?;
+    if served_root != recorded {
+        return Err(FlowError::Unavailable(format!(
+            "this device's peer recorded {} as its channel store root and serves {}, but that checkout's store is {}; a record written now would not reach the log the running daemon serves — restart epr peer serve",
+            recorded.display(),
+            served.log.display(),
+            served_root.display()
+        )));
+    }
+    let requested = store(root)?;
     if requested != served_root {
         return Err(FlowError::Unavailable(format!(
             "this device's peer serves the channel store at {}; an intent written to {} is read by no sibling and by no epr peer intents — pass --root {}",

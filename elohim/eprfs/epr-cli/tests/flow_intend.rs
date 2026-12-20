@@ -948,6 +948,65 @@ fn an_intent_from_a_linked_worktree_reaches_the_store_served_for_its_main_checko
 }
 
 #[test]
+fn a_daemon_that_recorded_a_linked_worktree_as_its_root_refuses_until_it_restarts() {
+    // A daemon started from a linked worktree before the store was shared recorded that
+    // worktree and serves its raw log; an intent written through the device store would not
+    // reach that log, so the guard refuses and names the cure.
+    let fixture = Fixture::new();
+    let peer_dir = fixture.config.path().join("epr/peer");
+    let main = fixture.root.path().canonicalize().unwrap();
+    let main_log = main.join(".eprfs/status/flows.jsonl");
+    std::fs::create_dir_all(main_log.parent().unwrap()).unwrap();
+    std::fs::write(&main_log, "").unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    let worktree = parent.path().join("wt");
+    run_git(
+        &main,
+        &["worktree", "add", "--detach", worktree.to_str().unwrap()],
+    );
+    let worktree = worktree.canonicalize().unwrap();
+    let raw_log = worktree.join(".eprfs/status/flows.jsonl");
+    std::fs::create_dir_all(raw_log.parent().unwrap()).unwrap();
+    std::fs::write(&raw_log, "").unwrap();
+    eprfs_peer::HeadTable {
+        store: Some(eprfs_peer::StorePlace {
+            root: worktree.clone(),
+            log: raw_log.clone(),
+        }),
+        ..eprfs_peer::HeadTable::default()
+    }
+    .save(&peer_dir)
+    .unwrap();
+    let output = fixture.epr_at(
+        &worktree,
+        &[
+            "--change",
+            CHANGE,
+            "--tree",
+            TREE,
+            "--base",
+            BASE,
+            "--class",
+            "low",
+            "--closure",
+            "eprfs=abcdef",
+            "--predicted-base",
+            BASE,
+            "--chain-len",
+            "2",
+            "--session",
+            "landing-test",
+        ],
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("restart epr peer serve"), "{stderr}");
+    assert!(stderr.contains(&worktree.display().to_string()), "{stderr}");
+    assert_eq!(std::fs::read_to_string(&main_log).unwrap(), "");
+    assert_eq!(std::fs::read_to_string(&raw_log).unwrap(), "");
+}
+
+#[test]
 fn stale_allow_list_refuses_the_row_and_the_current_one_folds_it() {
     let fixture = Fixture::new();
     let raised = fixture.raise(CHANGE);
