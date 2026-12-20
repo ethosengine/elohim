@@ -270,6 +270,12 @@ mod tests {
         let declared: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(declared["writer"].as_u64(), Some(WRITER_BUILD_EPOCH));
+        for scope in ["gate", "ci"] {
+            assert_eq!(
+                declared["commitReadFloor"][scope],
+                crate::flow::walk::COMMIT_EPOCH
+            );
+        }
         let epochs: Vec<u64> = declared["epochs"]
             .as_array()
             .unwrap()
