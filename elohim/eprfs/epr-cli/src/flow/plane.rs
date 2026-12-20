@@ -152,6 +152,126 @@ pub fn unwritable(
     ))
 }
 
+/// A checkout's OWN flow-plane stores, wherever the plane resolves it: for a linked worktree,
+/// the logs it stranded before one store served every checkout. Only the fold and the
+/// [`notice_stranded`] stat read these.
+pub struct OwnStore {
+    pub flows: PathBuf,
+    pub actors: PathBuf,
+    /// The feedback store: its directory, and the legacy single log and lock beside it.
+    pub feedback_dir: PathBuf,
+    pub feedback_log: PathBuf,
+    pub feedback_lock: PathBuf,
+}
+
+/// The legacy single feedback log, relative to a checkout.
+pub const FEEDBACK_LOG_REL: &str = ".eprfs/status/feedback.jsonl";
+/// The feedback store's lock, relative to a checkout.
+pub const FEEDBACK_LOCK_REL: &str = ".eprfs/status/feedback.lock";
+
+/// The stores under `checkout`'s own `.eprfs/status/`.
+pub fn own_store(checkout: &Path) -> OwnStore {
+    OwnStore {
+        flows: checkout.join(FLOWS_REL),
+        actors: checkout.join(ACTORS_REL),
+        feedback_dir: checkout.join(FEEDBACK_DIR_REL),
+        feedback_log: checkout.join(FEEDBACK_LOG_REL),
+        feedback_lock: checkout.join(FEEDBACK_LOCK_REL),
+    }
+}
+
+/// Where `epr flow store fold --apply` records what it folded, one marker per worktree, in the
+/// device store's status directory.
+const FOLD_MARKERS_REL: &str = ".eprfs/status/store-fold";
+
+/// What the fold saw of one worktree's own flow log when it folded it: the byte length and the
+/// last line's CID. A cache, never a record: deleting a marker only brings the REVALIDATE notice
+/// back until the next `epr flow store fold --apply`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoldMarker {
+    pub worktree: String,
+    pub length: u64,
+    pub last_cid: Option<String>,
+}
+
+/// The marker file for the worktree at `checkout` under the device store `store`, named by a
+/// digest of the worktree's canonical path.
+fn fold_marker_path(store: &Path, checkout: &Path) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let canonical = checkout
+        .canonicalize()
+        .unwrap_or_else(|_| checkout.to_path_buf());
+    let digest = Sha256::digest(canonical.to_string_lossy().as_bytes());
+    let name: String = digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    store.join(FOLD_MARKERS_REL).join(format!("{name}.json"))
+}
+
+/// Record that the worktree at `checkout` was folded into the device store `store`.
+///
+/// # Errors
+///
+/// When the marker cannot be written.
+pub fn write_fold_marker(
+    store: &Path,
+    checkout: &Path,
+    marker: &FoldMarker,
+) -> std::io::Result<()> {
+    let path = fold_marker_path(store, checkout);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string(marker).map_err(std::io::Error::other)?;
+    std::fs::write(path, format!("{text}\n"))
+}
+
+/// The marker the fold left for the worktree at `checkout`, if any.
+pub fn fold_marker(store: &Path, checkout: &Path) -> Option<FoldMarker> {
+    let text = std::fs::read_to_string(fold_marker_path(store, checkout)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+static NOTICED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Once per invocation, on stderr: a linked worktree with a non-empty flow log of its own that
+/// `epr flow store fold --apply` has not folded at its current length. It may hold records the
+/// device store lacks; the exact count is the dry fold's to say. Write verbs and the two reads
+/// that show notes (`flow context`, `flow concerns`) call this; it never refuses (the write still
+/// goes to the device store). The automatic fold on write that the design names is deferred.
+///
+/// Cost: the resolver's reads, one stat of the worktree's own log and one read of a small marker.
+/// A main checkout, a submodule or a plain directory stops after the resolver.
+pub fn notice_stranded(root: &Path) {
+    if NOTICED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let Ok(store) = crate::git::main_checkout(root) else {
+        return;
+    };
+    if same_place(root, &store) {
+        return;
+    }
+    let Ok(metadata) = std::fs::metadata(own_store(root).flows) else {
+        return;
+    };
+    let length = metadata.len();
+    if length == 0 || fold_marker(&store, root).is_some_and(|marker| marker.length == length) {
+        return;
+    }
+    eprintln!(
+        "REVALIDATE: this worktree has its own flow log ({length} bytes) that may hold records \
+         the device store lacks; see: epr flow store fold"
+    );
+}
+
+/// The fold is the cure, so it never prints the notice.
+pub fn quiet_stranded_notice() {
+    NOTICED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn same_place(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
@@ -208,6 +328,26 @@ mod tests {
             !worktree.join(ACTORS_REL).exists(),
             "no worktree store is created"
         );
+    }
+
+    #[test]
+    fn a_fold_marker_at_the_current_length_silences_the_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        let (main, worktree) = linked(dir.path());
+        let own = own_store(&worktree).flows;
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "{\"cid\":\"x\"}\n").unwrap();
+        assert_eq!(fold_marker(&main, &worktree), None);
+        let marker = FoldMarker {
+            worktree: worktree.display().to_string(),
+            length: std::fs::metadata(&own).unwrap().len(),
+            last_cid: Some("x".into()),
+        };
+        write_fold_marker(&main, &worktree, &marker).unwrap();
+        assert_eq!(fold_marker(&main, &worktree), Some(marker));
+        // The marker lives in the device store, never in the worktree.
+        assert!(main.join(FOLD_MARKERS_REL).is_dir());
+        assert!(!worktree.join(FOLD_MARKERS_REL).exists());
     }
 
     #[test]

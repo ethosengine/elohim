@@ -3585,3 +3585,36 @@ decisionPoints:
   - {path: elohim/eprfs/epr-cli/src/device/supervise/tests.rs, testName: a_landing_restart_from_under_ark_ignores_ark_bin_and_says_so, kind: unit}
   - {path: elohim/eprfs/epr-cli/tests/device_supervise.rs, testName: a_landing_from_a_declared_child_with_ark_bin_is_carried_and_a_new_ark_comes_up, kind: integration}
   gapNote: The deferred worker's line lands in restart-after.log beside ark.log (AD 7). Which ark binary runs is still not verified against the bin store.
+- name: flow::plane::store_root
+  kind: verdict-fn
+  sourceLocation: {file: src/flow/plane.rs, modulePath: elohim_epr_cli::flow::plane}
+  summary: 'One flow store per repository on a device (placement design 2026-11-23 §2.3). A linked worktree reads and writes the flow log, the actor log and the feedback store of its main checkout; --root still names the checkout for tree reads, and gap-items/, memory/, balance/, participants/, labels.json, index/, affiliations.jsonl, memory-writes.jsonl, witnesses and the import log stay per checkout. The root comes from one resolver, git::main_checkout, read from files only: a .git directory or none keeps root; a gitdir file whose commondir canonicalizes to a directory named .git gives that main checkout; a gitdir with no commondir (a submodule) keeps root; anything unreadable or unresolvable refuses naming the path, for reads and writes alike, and never falls back to the worktree''s own store (stricter than the design''s "an unreadable step keeps root"). Every flow, actor and feedback path is formed in flow::plane; ledger_view opens through it once, and a structural test refuses any other form outside a line marked plane-raw. Write verbs and the two note-showing reads (flow context, flow concerns) print one REVALIDATE line per invocation in a linked worktree whose own non-empty flow log the fold has not marked at its current length; the check is one stat and one small marker read, never a read of the device log, and the count stays with the dry fold. epr flow store fold --apply plans under the locks it appends under and leaves a per-worktree marker (a cache) in the device store. The automatic fold on write is deferred.'
+  concernIds:
+  - {id: C0, status: answered, justification: 'Repository-local sidecar placement on one device; no DHT entity, head or transport. Records keep their CIDs.'}
+  - {id: C1, status: answered, justification: 'Attribution is unchanged: notes pin the claims they were attributed through, and claims travel with the flow log so a pin resolves from any checkout.'}
+  - {id: C2, status: answered, justification: 'Append-only: nothing is rewritten; the fold appends only what the device store lacks, deduplicated by CID.'}
+  - {id: C3, status: partial, justification: 'The resolver reads .git and commondir with no git spawn. Concurrent writers from several checkouts share the store''s own locks; the REVALIDATE check costs one stat of the worktree''s own log and one marker read, and a fold recomputes what is missing under the actor and flow locks, so two folds never append a record twice.'}
+  - {id: C4, status: answered, justification: 'An unresolvable link refuses naming the path; a denied open from a worktree names the sandbox writable-root cure; no write lands in a worktree store.'}
+  - {id: C5, status: answered, justification: 'Folding the existing stranded logs is the steward''s act: epr flow store fold is dry by default and never deletes or renames a worktree file.'}
+  - {id: C6a, status: answered, justification: 'One resolution per plane access; the REVALIDATE check runs at most once per invocation and never reads the device log.'}
+  - {id: C6b, status: answered, justification: 'A second fold finds nothing missing; appends are deduplicated by CID against the device store and every earlier worktree.'}
+  - {id: C7, status: answered, justification: 'The non-Rust readers (shift_state, shift_reconcile, habits-project, saga-status, gate-impact, memory-index-projection, local-view-browser) resolve the same store in the same landing.'}
+  - {id: C8, status: answered, justification: 'The fold reports per worktree, crossing kinds skipped, repairs without a referent, inversions and the gate-cycle rows entering the newest-20 window.'}
+  - {id: C9, status: answered, justification: 'Record and claim CIDs are content addresses and are carried unchanged.'}
+  - {id: C10, status: answered, justification: 'A main checkout and a plain directory behave as before; only a linked worktree''s plane moves.'}
+  - {id: C11, status: n-a, justification: 'No network.'}
+  - {id: C12, status: answered, justification: 'Appointments, acceptances and mappings stay refused in a linked worktree, because they are judged against the main checkout''s tree, not a branch''s bytes.'}
+  - {id: C13, status: n-a, justification: 'No authority graduates.'}
+  - {id: C14, status: answered, justification: 'The fold refuses closure-before-correction inversions on --apply unless --accept-inversions, and refuses a checkout whose repository agent differs.'}
+  contractTests:
+  - {path: elohim/eprfs/epr-cli/tests/flow_store_shared.rs, testName: a_note_written_in_a_worktree_is_read_from_main_and_survives_its_removal, kind: integration}
+  - {path: elohim/eprfs/epr-cli/tests/flow_store_shared.rs, testName: an_actor_claim_made_in_a_worktree_is_the_main_checkouts, kind: integration}
+  - {path: elohim/eprfs/epr-cli/tests/flow_store_shared.rs, testName: an_unresolvable_worktree_link_refuses_and_writes_nowhere, kind: integration}
+  - {path: elohim/eprfs/epr-cli/tests/flow_store_shared.rs, testName: fold_carries_the_claims_its_notes_pin, kind: integration}
+  - {path: elohim/eprfs/epr-cli/tests/flow_store_shared.rs, testName: an_inversion_refuses_apply_unless_accepted, kind: integration}
+  - {path: elohim/eprfs/epr-cli/tests/flow_store_shared.rs, testName: a_read_in_a_worktree_with_a_stranded_log_says_revalidate, kind: integration}
+  - {path: elohim/eprfs/epr-cli/src/flow/plane.rs, testName: an_unresolvable_link_refuses_and_never_names_the_worktree_store, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/plane.rs, testName: a_fold_marker_at_the_current_length_silences_the_notice, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/store_fold.rs, testName: a_second_fold_planned_from_the_same_reading_appends_nothing, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/git.rs, testName: a_dangling_or_empty_link_fails_closed, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/ledger_view.rs, testName: no_reader_opens_or_decodes_the_flow_store_around_the_boundary, kind: unit}

@@ -29,6 +29,8 @@ use super::station_crossing::{is_envelope_record, local_records};
 #[derive(Debug)]
 pub struct LocalFlowStore {
     raw: SidecarFlowStore,
+    /// The checkout the store was opened for, which a write names to the stranded-log notice.
+    checkout: std::path::PathBuf,
 }
 
 impl LocalFlowStore {
@@ -42,6 +44,7 @@ impl LocalFlowStore {
     pub fn open(root: &Path) -> Result<Self> {
         Ok(Self {
             raw: open_at_store(root)?,
+            checkout: root.to_path_buf(),
         })
     }
 
@@ -65,6 +68,7 @@ impl LocalFlowStore {
     ///
     /// When the coordination lock cannot be taken.
     pub fn transaction(&self) -> Result<LocalFlowTransaction> {
+        super::plane::notice_stranded(&self.checkout);
         Ok(LocalFlowTransaction {
             raw: self.raw.transaction()?,
         })
@@ -87,10 +91,12 @@ impl LocalFlowStore {
 
 impl FlowStore for LocalFlowStore {
     fn append(&mut self, record: FlowRecord) -> Result<Cid> {
+        super::plane::notice_stranded(&self.checkout);
         self.raw.append(record)
     }
 
     fn append_batch(&mut self, records: Vec<FlowRecord>) -> Result<Vec<Cid>> {
+        super::plane::notice_stranded(&self.checkout);
         self.raw.append_batch(records)
     }
 
@@ -257,6 +263,7 @@ pub fn local_text_within(root: &Path, budget: u64) -> Result<Option<Bounded>> {
 ///
 /// When the store cannot be opened.
 pub fn open_raw_for_crossing(root: &Path) -> Result<SidecarFlowStore> {
+    super::plane::notice_stranded(root);
     open_at_store(root)
 }
 

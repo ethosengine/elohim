@@ -47,6 +47,7 @@ pub mod reading;
 pub mod reconciliation;
 pub mod registers;
 pub mod repository;
+pub mod store_fold;
 pub use repository::{repository_agent, repository_scope};
 pub mod registry;
 pub mod report;
@@ -190,6 +191,7 @@ const SUBCOMMANDS: &[&str] = &[
     "stations",
     "presence",
     "reconcile",
+    "store",
 ];
 
 /// Entry point invoked by `main` for `epr flow …`.
@@ -420,6 +422,7 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "stations" => arrival::run(&args[1..]),
         "reconcile" => run_reconcile(&args[1..]),
         "station" => run_station(&args[1..]),
+        "store" => store_fold::run(&args[1..]),
         other => Err(FlowError::InvalidArguments(format!(
             "unknown flow subcommand `{other}`{}\n{}",
             crate::hint::did_you_mean(other, "epr flow", SUBCOMMANDS),
@@ -443,6 +446,7 @@ fn run_concerns(args: &[String]) -> FlowResult<ExitCode> {
         );
         return Ok(ExitCode::SUCCESS);
     }
+    plane::notice_stranded(&opts.root);
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
@@ -624,6 +628,7 @@ fn run_context(args: &[String]) -> FlowResult<ExitCode> {
     };
     let target = target.clone();
     let (opts, rest) = parse_global(&args[1..])?;
+    plane::notice_stranded(&opts.root);
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
@@ -3786,6 +3791,9 @@ fn usage() -> String {
      status:/path: — dry run unless --write, and the verdict is the same derive_verdict the \
      concern view shows; `migrate [--apply]` is the corpus sweep. `epr flow cites --help` prints \
      the per-verb contract)\n  \
+     | store fold [--apply] [--accept-inversions] [--json] [--root DIR] \
+     (dry by default: count the records linked worktrees stranded in their own flow logs before \
+     one store served every checkout, and --apply append them to the device store)\n  \
      | fold --from <device-did> --root <channel-root-cid> [--repo DIR] [--handle H] \
      [--peer NODE_ID@IP:PORT]... [--policy PATH] [--json] \
      (fold one channel root from one admitted device into this device's flow store: each \

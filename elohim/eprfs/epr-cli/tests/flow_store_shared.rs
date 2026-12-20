@@ -11,7 +11,11 @@
 use std::path::{Path, PathBuf};
 
 use elohim_epr_cli::flow::note::{self, NoteActor};
-use elohim_epr_rea::{ActorStore, FlowStore, SidecarActorStore, SidecarFlowStore};
+use elohim_epr_cli::flow::store_fold;
+use elohim_epr_rea::{
+    ActorStore, AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb, SidecarActorStore,
+    SidecarFlowStore,
+};
 use tempfile::TempDir;
 
 const FIXTURE_DATE: &str = "2026-12-19T00:00:00+00:00";
@@ -167,4 +171,203 @@ fn an_unresolvable_worktree_link_refuses_and_writes_nowhere() {
     );
     assert!(!worktree.join(".eprfs/status/flows.jsonl").exists());
     assert!(!main.join(".eprfs/status/flows.jsonl").exists());
+}
+
+// ── The fold: records stranded before one store served every checkout ─────────────────────────
+
+/// What an older epr left in a worktree's own `.eprfs/status/`: logs written in a plain checkout
+/// of the same repository, copied in byte for byte.
+fn strand(from: &Path, worktree: &Path) {
+    let status = worktree.join(".eprfs/status");
+    std::fs::create_dir_all(&status).unwrap();
+    for log in ["flows.jsonl", "actors.jsonl"] {
+        let source = from.join(".eprfs/status").join(log);
+        if source.exists() {
+            std::fs::copy(&source, status.join(log)).unwrap();
+        }
+    }
+}
+
+fn event(slots: &[&str], text: &str) -> FlowRecord {
+    FlowRecord::Event(FlowEvent {
+        action: ReaVerb::Cite,
+        provider: AgentRef("agent:fixture@test".into()),
+        receiver: AgentRef("repo:ethosengine/elohim".into()),
+        resource: elohim_epr_cli::flow::body_cid(text),
+        quantity: Magnitude::Count {
+            value: 1.0,
+            unit: "note".into(),
+        },
+        process: None,
+        in_scope_of: elohim_epr_cli::flow::body_cid("scope"),
+        fulfills: vec![],
+        satisfies: vec![],
+        occurred_at: "2026-12-19T00:00:00Z".into(),
+        classified_as: slots.iter().map(|slot| slot.to_string()).collect(),
+    })
+}
+
+#[test]
+fn fold_carries_the_claims_its_notes_pin() {
+    let (dir, main, worktree) = main_and_worktree();
+    std::fs::create_dir_all(main.join("genesis/agentic")).unwrap();
+    std::fs::write(
+        main.join("genesis/agentic/pool-policy.json"),
+        r#"{"berth":{"channel":{"crosses":{"dev-landing@1":["intent"]}}}}"#,
+    )
+    .unwrap();
+    // An older epr wrote these in the worktree's own store: a claim, a note attributed through
+    // it, and a record of a kind that crosses rather than folds.
+    let old = dir.path().join("old");
+    seed(&old);
+    elohim_epr_cli::actor::claim(&old, CLAIMED, SESSION).expect("claim registers");
+    let pinned = note::note_with_options_closing(
+        &old,
+        "docs/a.md",
+        "correction",
+        "STALE: stranded in a worktree",
+        None,
+        None,
+        None,
+        &NoteActor {
+            as_ref: None,
+            session: Some(SESSION.into()),
+        },
+        &Default::default(),
+    )
+    .expect("an attributed note");
+    let claim = pinned.actor_claim.clone().expect("the note pins its claim");
+    SidecarFlowStore::open(&old)
+        .unwrap()
+        .append(event(
+            &["run:dev-landing", "measure:dev-landing@1"],
+            "crossing",
+        ))
+        .unwrap();
+    strand(&old, &worktree);
+    let stranded_bytes = std::fs::read(worktree.join(".eprfs/status/flows.jsonl")).unwrap();
+
+    // Dry by default: counted, nothing written anywhere.
+    let dry = store_fold::fold(&worktree, false, false).unwrap();
+    assert_eq!((dry.records, dry.claims), (1, 1), "{dry:?}");
+    assert_eq!(dry.crossing.get("dev-landing@1"), Some(&1));
+    assert_eq!(
+        elohim_epr_cli::flow::plane::fold_marker(&main, &worktree),
+        None,
+        "a dry run leaves no fold marker"
+    );
+    assert!(
+        !main.join(".eprfs/status/flows.jsonl").exists(),
+        "a dry run writes nothing"
+    );
+    assert!(
+        !main.join(".eprfs/status/actors.jsonl").exists(),
+        "a dry run writes nothing"
+    );
+
+    let applied = store_fold::fold(&worktree, true, false).unwrap();
+    assert!(applied.applied);
+    assert!(recorded(&main).contains(&pinned.record_cid));
+    let claims: Vec<String> = SidecarActorStore::open(&main)
+        .unwrap()
+        .records()
+        .unwrap()
+        .into_iter()
+        .map(|(cid, _)| cid.to_string())
+        .collect();
+    assert!(
+        claims.contains(&claim),
+        "the pinned claim folded first: {claims:?}"
+    );
+    assert_eq!(
+        std::fs::read(worktree.join(".eprfs/status/flows.jsonl")).unwrap(),
+        stranded_bytes,
+        "no worktree file is changed"
+    );
+    let marker = elohim_epr_cli::flow::plane::fold_marker(&main, &worktree)
+        .expect("an apply leaves a fold marker in the device store");
+    assert_eq!(
+        marker.length,
+        stranded_bytes.len() as u64,
+        "the marker holds the folded log's length, so the notice stays silent"
+    );
+    assert!(marker.last_cid.is_some());
+    // Folded once: a second fold finds nothing missing.
+    let again = store_fold::fold(&main, true, false).unwrap();
+    assert_eq!((again.records, again.claims), (0, 0), "{again:?}");
+}
+
+#[test]
+fn an_inversion_refuses_apply_unless_accepted() {
+    let (dir, main, worktree) = main_and_worktree();
+    let old = dir.path().join("old");
+    seed(&old);
+    let correction = write_note(&old, "STALE: closed from the device store");
+    strand(&old, &worktree);
+    // The device store already holds a note closing that correction.
+    SidecarFlowStore::open(&main)
+        .unwrap()
+        .append(event(
+            &[
+                "run:note",
+                format!("closes:{}", correction.record_cid).as_str(),
+            ],
+            "closure",
+        ))
+        .unwrap();
+    let dry = store_fold::fold(&main, false, false).unwrap();
+    assert_eq!(dry.inversions, 1, "{dry:?}");
+    let refused = store_fold::fold(&main, true, false).expect_err("an inversion refuses");
+    assert!(
+        refused.to_string().contains("--accept-inversions"),
+        "{refused}"
+    );
+    assert!(!recorded(&main).contains(&correction.record_cid));
+    store_fold::fold(&main, true, true).expect("accepted");
+    assert!(recorded(&main).contains(&correction.record_cid));
+}
+
+#[test]
+fn a_read_in_a_worktree_with_a_stranded_log_says_revalidate() {
+    let (dir, main, worktree) = main_and_worktree();
+    let old = dir.path().join("old");
+    seed(&old);
+    write_note(&old, "STALE: stranded");
+    strand(&old, &worktree);
+    let config = tempfile::tempdir().unwrap();
+    let concerns = |root: &std::path::Path| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_epr"))
+            .args(["flow", "concerns", "--corrections", "--root"])
+            .arg(root)
+            .current_dir(root)
+            .env_remove("BERTH_BIN")
+            .env_remove("EPR_BIN")
+            .env_remove("ELOHIM_DEVICE_KEY_FILE")
+            .env("XDG_CONFIG_HOME", config.path().join("xdg-config"))
+            .env("HOME", config.path().join("home"))
+            .env("XDG_CACHE_HOME", config.path().join("xdg-cache"))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stderr).to_string()
+    };
+    let bytes = std::fs::metadata(worktree.join(".eprfs/status/flows.jsonl"))
+        .unwrap()
+        .len();
+    let stderr = concerns(&worktree);
+    let line = format!(
+        "REVALIDATE: this worktree has its own flow log ({bytes} bytes) that may hold records \
+         the device store lacks; see: epr flow store fold"
+    );
+    assert_eq!(
+        stderr.matches(&line).count(),
+        1,
+        "once per invocation: {stderr}"
+    );
+    // The main checkout never pays for, or prints, the notice.
+    assert!(!concerns(&main).contains("REVALIDATE"));
+    // Folded at this length: silent. Deleting the marker (a cache) brings the notice back.
+    store_fold::fold(&worktree, true, false).unwrap();
+    assert!(!concerns(&worktree).contains("REVALIDATE"));
+    std::fs::remove_dir_all(main.join(".eprfs/status/store-fold")).unwrap();
+    assert_eq!(concerns(&worktree).matches(&line).count(), 1);
 }

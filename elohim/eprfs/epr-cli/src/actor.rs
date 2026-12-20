@@ -571,6 +571,7 @@ fn claim_bound(
     let base = claim.clone();
     let claim = claim.recorded_at(&recorded_at)?;
 
+    crate::flow::plane::notice_stranded(root);
     let mut store = crate::flow::plane::open_actors(root)?.transaction()?;
     let prior = store.current_for(session)?;
     // A re-claim of what is ALREADY current is a no-op — and "the same claim" ignores only the
@@ -1708,6 +1709,7 @@ pub fn witness_answering(
     let did = device.did_key();
 
     // ── Phase 2: the actor sidecar's lock, then the roster's — held together to the end. ──
+    crate::flow::plane::notice_stranded(root);
     let mut store = crate::flow::plane::open_actors(root)?.transaction()?;
     let mut roster_tx = SidecarRoster::open(root, &handle)?.transaction()?;
     let records = store.records()?;
