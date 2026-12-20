@@ -15,15 +15,22 @@ pub fn run(root: &Path, path: &Path) -> Result<Report> {
     let authority = AuthorityIndex::load(root)?;
     let package = authority.find(Path::new(&normalized)).cloned();
     let mut resolution = eprfs_meta::resolve_path(root, &target)?;
-    // A bound policy's reason is the binding's own `why`, else its registry row's; `governance`
-    // carries that resolved reason, and `policyReasons` says where each was authored.
-    let policy_reasons = crate::policy_reason::bound_policy_reasons(root, &resolution, None);
-    for (binding, reason) in resolution
-        .effective_policies
-        .iter_mut()
-        .zip(&policy_reasons)
-    {
-        binding.why.clone_from(&reason.why);
+    // A bound policy's reason is the one the evaluator expands its rule with: the binding's own
+    // `why`, else its policy's. `governance` carries that reason, and `policyReasons` says where
+    // each was authored.
+    let policy_reasons = crate::policy_reason::bound_policy_reasons(
+        root,
+        &eprfs_meta::GovernanceWrite::new(normalized.as_str()),
+        false,
+    );
+    for binding in &mut resolution.effective_policies {
+        if let Some(why) = policy_reasons
+            .iter()
+            .find(|reason| reason.rule_id == binding.id && reason.policy == binding.policy)
+            .and_then(|reason| reason.why.clone())
+        {
+            binding.why = Some(why);
+        }
     }
 
     let mut report = Report::new("explain", root);

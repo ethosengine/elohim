@@ -128,8 +128,8 @@ pub struct Governance {
     pub cascade_depth: usize,
     /// How many inline rules those manifests put in force.
     pub rule_count: usize,
-    /// Each bound policy whose rule matches this path, with the reason it stands on (the
-    /// binding's own `why`, else the registry row's) and the address that reason was read from.
+    /// Each bound policy whose rule matches this path, with the reason the evaluator expands it
+    /// with (the binding's own `why`, else its policy's) and the address that reason was read from.
     pub reasons: Vec<crate::policy_reason::BoundPolicyReason>,
     /// Open corrections against the policy registry, read through the same closure index as
     /// NOTES, when a matching rule binds a registry policy.
@@ -851,7 +851,7 @@ fn governance_for(
         content: std::fs::read_to_string(root.join(rel)).ok(),
         ..eprfs_meta::GovernanceWrite::new(rel)
     };
-    let reasons = crate::policy_reason::bound_policy_reasons(root, &resolution, Some(&write));
+    let reasons = crate::policy_reason::bound_policy_reasons(root, &write, true);
     let registry_corrections = if reasons.is_empty() {
         Vec::new()
     } else {

@@ -66,7 +66,7 @@ const GOSPEL_EXCLUDE_DIRS: &[&str] = &[
 ];
 
 /// The raw multicodec (0x55) — the codec every canonical document body carries.
-const RAW_CODEC: u64 = 0x55;
+pub(crate) const RAW_CODEC: u64 = 0x55;
 
 /// Suffixes that make a `|`-less cite string a path rather than a bare slug.
 const PATH_EXTS: &[&str] = &[

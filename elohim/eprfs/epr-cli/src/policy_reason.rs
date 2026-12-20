@@ -1,13 +1,13 @@
 //! The reason each bound policy stands on, and where that reason was authored.
 //!
 //! `epr flow context` prints it on the GOVERNANCE lines and `epr explain --json` carries it, so a
-//! policy bound without its own `why` reads its registry row's reason rather than `null`.
+//! policy bound without its own `why` reads the reason its policy carries rather than `null`.
 //!
-//! Two rules here restate private rules of `eprfs-meta`'s evaluator: the reason fallback
-//! ([`policy_binding_why`]) and the `when` match ([`when_matches`]). The unit tests below hold
-//! each against what `eprfs_meta::evaluate_path` itself surfaces for the same fixture.
+//! The reason text is the one `eprfs_meta::evaluate_path` expands each bound rule with, so an
+//! imported policy's reason comes from its verified content as the evaluator reads it. What the
+//! evaluator does not expose is added here: where the reason was authored, and whether a rule's
+//! `when` admits a write ([`when_matches`], held against the evaluator's verdicts below).
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use eprfs_core::{EprMetaResolution, GovernancePolicyBinding};
@@ -15,7 +15,6 @@ use eprfs_meta::GovernanceWrite;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::flow::concern::{scalar, yaml_rows};
 use crate::flow::measures::POLICIES_REL;
 
 /// Where a bound policy's reason was authored.
@@ -24,7 +23,7 @@ use crate::flow::measures::POLICIES_REL;
 pub enum PolicyWhyOrigin {
     /// The binding's own `why:` in the `.epr-meta` that binds the policy.
     Binding,
-    /// The `why:` of the registry row the binding names.
+    /// The policy the binding names: its registry row, or the verified content that row imports.
     Registry,
 }
 
@@ -36,57 +35,46 @@ pub struct BoundPolicyReason {
     pub rule_id: String,
     /// The bound registry key, `id@version`.
     pub policy: String,
-    /// The resolved reason, or `None` when neither the binding nor the registry row carries one.
+    /// The reason the evaluator expanded the rule with, or `None` when it carries none.
     pub why: Option<String>,
     pub origin: Option<PolicyWhyOrigin>,
-    /// `<manifest>#<rule id>` for a binding's own reason, `<registry>#<id@version>` for the row's.
+    /// `<manifest>#<rule id>` for a binding's own reason, `<registry>#<id@version>` for the policy's.
     pub source: Option<String>,
 }
 
-/// One registry row, as far as a reason read needs it.
-struct RegistryRow {
-    why: Option<String>,
-    scope: Option<Value>,
-}
-
-// The single shared function belongs in eprfs-meta and moves there with the next eprfs-meta version bump, because a bump today moves the two bridge lockfiles and selects Edge.
-/// The reason a policy binding stands on: the binding's own `why` when its author wrote one, else
-/// the registry row's.
-pub fn policy_binding_why(
-    binding: &GovernancePolicyBinding,
-    registry_why: Option<&str>,
-) -> Option<(String, PolicyWhyOrigin)> {
-    match &binding.why {
-        Some(why) => Some((why.clone(), PolicyWhyOrigin::Binding)),
-        None => registry_why.map(|why| (why.to_owned(), PolicyWhyOrigin::Registry)),
-    }
-}
-
-/// The reason of every bound policy in `resolution`, in its order. With `write`, only the bindings
-/// whose `when` (the binding's, else the registry row's `scope`) matches that write.
+/// The reason of every bound policy at `write.path`, in the resolution's order. With `matching`,
+/// only the bindings whose expanded `when` admits that write; a binding the evaluator did not
+/// expand (a refused import, a failed pin) is then left out, and without `matching` it carries no
+/// reason. An evaluation that fails yields nothing, so a screen that prints these never fails on
+/// them.
 pub fn bound_policy_reasons(
     root: &Path,
-    resolution: &EprMetaResolution,
-    write: Option<&GovernanceWrite>,
+    write: &GovernanceWrite,
+    matching: bool,
 ) -> Vec<BoundPolicyReason> {
-    let registry = registry_rows(root);
+    let Ok(evaluation) = eprfs_meta::evaluate_path(root, root.join(&write.path), write) else {
+        return Vec::new();
+    };
+    let resolution = &evaluation.resolution;
     resolution
         .effective_policies
         .iter()
         .filter_map(|binding| {
-            let row = registry.get(&binding.policy);
-            if let Some(write) = write {
-                let when = binding
-                    .when
-                    .clone()
-                    .or_else(|| row.and_then(|row| row.scope.clone()))
-                    .unwrap_or(Value::Null);
-                if !when_matches(&when, write) {
-                    return None;
-                }
+            let expanded = evaluation.rules.iter().find(|rule| {
+                rule.id == binding.id && rule.policy_ref.as_deref() == Some(binding.policy.as_str())
+            });
+            if matching && !expanded.is_some_and(|rule| when_matches(&rule.when, write)) {
+                return None;
             }
-            let resolved = policy_binding_why(binding, row.and_then(|row| row.why.as_deref()));
-            let source = resolved.as_ref().map(|(_, origin)| match origin {
+            let why = expanded.and_then(|rule| rule.why.clone());
+            let origin = why.as_ref().map(|_| {
+                if binding.why.is_some() {
+                    PolicyWhyOrigin::Binding
+                } else {
+                    PolicyWhyOrigin::Registry
+                }
+            });
+            let source = origin.map(|origin| match origin {
                 PolicyWhyOrigin::Binding => format!(
                     "{}#{}",
                     binding_manifest(resolution, binding).unwrap_or_else(|| ".epr-meta".into()),
@@ -94,8 +82,6 @@ pub fn bound_policy_reasons(
                 ),
                 PolicyWhyOrigin::Registry => format!("{POLICIES_REL}#{}", binding.policy),
             });
-            let (why, origin) =
-                resolved.map_or((None, None), |(why, origin)| (Some(why), Some(origin)));
             Some(BoundPolicyReason {
                 rule_id: binding.id.clone(),
                 policy: binding.policy.clone(),
@@ -103,24 +89,6 @@ pub fn bound_policy_reasons(
                 origin,
                 source,
             })
-        })
-        .collect()
-}
-
-/// The registry's rows keyed `id@version`; a later duplicate wins, as in the evaluator's load.
-fn registry_rows(root: &Path) -> BTreeMap<String, RegistryRow> {
-    yaml_rows(root, POLICIES_REL, "policies")
-        .iter()
-        .filter_map(|row| {
-            let key = format!("{}@{}", scalar(row, "id")?, scalar(row, "version")?);
-            let why = row
-                .get("why")
-                .and_then(serde_yaml::Value::as_str)
-                .map(str::to_owned);
-            let scope = row
-                .get("scope")
-                .and_then(|scope| serde_json::to_value(scope).ok());
-            Some((key, RegistryRow { why, scope }))
         })
         .collect()
 }
@@ -233,10 +201,10 @@ mod tests {
         dir
     }
 
-    /// The three reason outcomes, held against the reason eprfs-meta's own evaluation expands
-    /// each bound policy with.
+    /// The three reason outcomes: the binding's own, the policy's, and none, each with the address
+    /// it was authored at.
     #[test]
-    fn the_reason_fallback_agrees_with_the_evaluators_expanded_policy() {
+    fn a_reason_names_the_binding_when_it_wrote_one_else_the_policy() {
         let dir = repo(
             "  - id: own\n    policy: with-why@1\n    why: the binding's reason\n  \
              - id: row\n    policy: with-why@1\n  \
@@ -245,41 +213,106 @@ mod tests {
              - id: no-why\n    version: 1\n    class: inject\n    require-frontmatter: [id]\n",
         );
         let root = dir.path();
-        let resolution = eprfs_meta::resolve_path(root, root.join("note.md")).unwrap();
-        let ours = bound_policy_reasons(root, &resolution, None);
-        let outcomes: Vec<(&str, Option<&str>, Option<PolicyWhyOrigin>)> = ours
+        let ours = bound_policy_reasons(root, &GovernanceWrite::new("note.md"), false);
+        let outcomes: Vec<(&str, Option<&str>, Option<PolicyWhyOrigin>, Option<&str>)> = ours
             .iter()
-            .map(|r| (r.rule_id.as_str(), r.why.as_deref(), r.origin))
+            .map(|r| {
+                (
+                    r.rule_id.as_str(),
+                    r.why.as_deref(),
+                    r.origin,
+                    r.source.as_deref(),
+                )
+            })
             .collect();
         assert_eq!(
             outcomes,
             // The resolver keeps effective policies in rule-id order, not authored order.
             vec![
-                ("none", None, None),
+                ("none", None, None, None),
                 (
                     "own",
                     Some("the binding's reason"),
-                    Some(PolicyWhyOrigin::Binding)
+                    Some(PolicyWhyOrigin::Binding),
+                    Some(".epr-meta#own")
                 ),
                 (
                     "row",
                     Some("the row's reason"),
-                    Some(PolicyWhyOrigin::Registry)
+                    Some(PolicyWhyOrigin::Registry),
+                    Some(".claude/epr-meta/policies.yaml#with-why@1")
                 ),
             ]
         );
+    }
 
-        let evaluation =
-            eprfs_meta::evaluate_path(root, root.join("note.md"), &GovernanceWrite::new("note.md"))
-                .unwrap();
-        for reason in &ours {
-            let expanded = evaluation
-                .rules
-                .iter()
-                .find(|rule| rule.id == reason.rule_id)
-                .unwrap_or_else(|| panic!("{} expanded", reason.rule_id));
-            assert_eq!(expanded.why, reason.why, "{}", reason.rule_id);
-        }
+    /// An imported policy's reason lives in its verified portable content; the evaluator refuses a
+    /// `why` on the local import row, so a reader of that row alone would print no reason.
+    #[test]
+    fn an_imported_policys_reason_is_the_one_its_verified_content_carries() {
+        use sha2::Digest;
+
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join(".epr-meta"),
+            "---\nepr-meta-version: 1\nid: root\nroot: true\nrules:\n  - id: imported\n    policy: shared@1\n---\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join(".claude/epr-meta")).unwrap();
+        fs::create_dir(root.join("objects")).unwrap();
+        let portable = eprfs_meta::portable_policy::PortablePolicy {
+            format: eprfs_meta::portable_policy::PORTABLE_POLICY_FORMAT.into(),
+            semantics: serde_yaml::from_str(
+                "id: shared\nversion: 1\nwhy: the imported reason\nrequire-frontmatter: [id]\n",
+            )
+            .unwrap(),
+        };
+        let cid = portable.cid().unwrap();
+        fs::write(
+            root.join("objects/policy.json"),
+            portable.canonical_bytes().unwrap(),
+        )
+        .unwrap();
+        let mut row: serde_yaml::Value = serde_yaml::from_str(&format!(
+            "id: shared\nversion: 1\nclass: inject\nscope: {{ write: '*.md' }}\ncontent: {{ cid: {cid}, path: objects/policy.json }}\n"
+        ))
+        .unwrap();
+        let body = eprfs_meta::canonical_body(row.as_mapping().unwrap()).unwrap();
+        let pin = format!(
+            "sha256:{}",
+            eprfs_meta::hex_lower(&sha2::Sha256::digest(body))
+        );
+        row.as_mapping_mut()
+            .unwrap()
+            .insert("contentHash".into(), pin.into());
+        let registry = serde_json::json!({"epr-meta-policies-version": 1, "policies": [row]});
+        fs::write(
+            root.join(POLICIES_REL),
+            serde_yaml::to_string(&registry).unwrap(),
+        )
+        .unwrap();
+
+        let write = GovernanceWrite::new("note.md");
+        let evaluation = eprfs_meta::evaluate_path(root, root.join("note.md"), &write).unwrap();
+        assert!(
+            evaluation.diagnostics.is_empty(),
+            "the fixture imports cleanly: {:?}",
+            evaluation.diagnostics
+        );
+        let ours = bound_policy_reasons(root, &write, true);
+        assert_eq!(ours.len(), 1, "{ours:?}");
+        assert_eq!(ours[0].why.as_deref(), Some("the imported reason"));
+        assert_eq!(ours[0].origin, Some(PolicyWhyOrigin::Registry));
+        assert_eq!(
+            ours[0].source.as_deref(),
+            Some(".claude/epr-meta/policies.yaml#shared@1")
+        );
+        let rs = GovernanceWrite::new("lib.rs");
+        assert!(
+            bound_policy_reasons(root, &rs, true).is_empty(),
+            "the imported row's scope still decides which writes it governs"
+        );
     }
 
     /// A route-to rule fires exactly when its `when` admits the write, so the evaluator's verdicts
@@ -317,8 +350,7 @@ mod tests {
             },
         ];
         for write in &writes {
-            let resolution = eprfs_meta::resolve_path(root, root.join(&write.path)).unwrap();
-            let mut ours: Vec<String> = bound_policy_reasons(root, &resolution, Some(write))
+            let mut ours: Vec<String> = bound_policy_reasons(root, write, true)
                 .into_iter()
                 .map(|r| r.rule_id)
                 .collect();

@@ -477,6 +477,67 @@ fn the_closes_slot_is_additive_and_leaves_existing_addresses_alone() {
     assert!(format!("{refused}").contains("is not a CID"));
 }
 
+/// `epr flow concerns --corrections --json` for the fixture of
+/// `corrections_from_records_equals_corrections`, record CIDs replaced by their notes' names.
+const PINNED_CORRECTIONS_JSON: &str = r#"{
+  "since": null,
+  "counts": {
+    "corrections": 2,
+    "unresolved": 1,
+    "resolved": 1,
+    "stale_unresolved": 1,
+    "omitted_by_since": 0,
+    "surfaces": 1
+  },
+  "surfaces": {
+    "docs/a.md": [
+      {
+        "cid": "<open>",
+        "target": "docs/a.md",
+        "resource": "bafkreigeq7nrlgggkmmz3xk7zl2lgmd577soilxm7cj4p6z3n7kjvbusqe",
+        "occurred_at": "2026-09-10T00:00:00Z",
+        "date": "2026-09-10",
+        "reason": "STALE: open",
+        "stale": true,
+        "closure_template": [
+          "epr",
+          "flow",
+          "note",
+          "--on",
+          "docs/a.md",
+          "--kind",
+          "correction",
+          "--closes",
+          "<open>",
+          "--reason",
+          "<the observed repair and the evidence that shows it>"
+        ]
+      }
+    ]
+  },
+  "resolved": {
+    "<closed>": [
+      {
+        "correction_cid": "<closed>",
+        "closed_by": "<repaired>",
+        "kind": "run:observation",
+        "occurred_at": "2026-09-10T00:00:00Z",
+        "reason": "Repaired"
+      }
+    ]
+  },
+  "issues": [
+    "ledger record 3: closure for <open> names a different subject"
+  ],
+  "selection_rule": "Every run:correction record with no LATER observation/ruling/verdict/correction note carrying closes:<its exact CID> under the same subject label. The label, not the resource CID: a repair changes the bytes the correction pinned.",
+  "omissions": [
+    "Closure is an explicit act by identity. A ceremony that ran afterwards, a dated chronicle entry and a passing test close nothing.",
+    "Only the local flow plane is read; corrections recorded on another peer's chain are outside this view.",
+    "--since filters the DISPLAY list only; suppressed rows are counted, never resolved."
+  ]
+}
+"#;
+
 /// The ledger read from a store and the same read over its records are one reading: both go through
 /// the one closure index the context read uses, issues and order included.
 #[test]
@@ -485,7 +546,7 @@ fn corrections_from_records_equals_corrections() {
     let root = dir.path();
     let open = write_note(root, "docs/a.md", "correction", "STALE: open", None);
     let closed = write_note(root, "docs/b.md", "correction", "STALE: closed", None);
-    write_note(
+    let repaired = write_note(
         root,
         "docs/b.md",
         "observation",
@@ -493,13 +554,39 @@ fn corrections_from_records_equals_corrections() {
         Some(&closed.record_cid),
     );
     // A near miss: a closure under another label leaves the correction open and names an issue.
-    write_note(
+    let near_miss = write_note(
         root,
         "docs/b.md",
         "observation",
         "wrong surface",
         Some(&open.record_cid),
     );
+
+    // The CLI's bytes, pinned: a change to the shared serialization fails here, which comparing two
+    // readings of one function cannot see. Record CIDs carry the provider the environment names, so
+    // they are replaced by the note they belong to before the comparison.
+    let out = Command::new(env!("CARGO_BIN_EXE_epr"))
+        .args([
+            "flow",
+            "concerns",
+            "--corrections",
+            "--json",
+            "--root",
+            &root.to_string_lossy(),
+        ])
+        .output()
+        .expect("epr runs");
+    let mut pinned = String::from_utf8(out.stdout).expect("utf-8");
+    for (cid, name) in [
+        (&open.record_cid, "<open>"),
+        (&closed.record_cid, "<closed>"),
+        (&repaired.record_cid, "<repaired>"),
+        (&near_miss.record_cid, "<near-miss>"),
+    ] {
+        pinned = pinned.replace(cid.as_str(), name);
+    }
+    pinned = pinned.replace(&*root.to_string_lossy(), "<root>");
+    assert_eq!(pinned, PINNED_CORRECTIONS_JSON, "{pinned}");
 
     let records = SidecarFlowStore::open(root)
         .expect("store")
