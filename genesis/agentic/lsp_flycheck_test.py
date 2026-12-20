@@ -117,10 +117,10 @@ def running_heavy():
         return subprocess.run([str(BIN / 'berth'), *args], cwd=self.root,
                               env=self.env, text=True, capture_output=True, timeout=10)
 
-    def run_check(self, saved=None, **env):
+    def run_check(self, saved=None, timeout=10, **env):
         return subprocess.run([str(self.flycheck), 'rust', str(saved or self.saved)],
                               cwd=self.root, env={**self.env, **env}, text=True,
-                              capture_output=True, timeout=10)
+                              capture_output=True, timeout=timeout)
 
     def holders(self):
         result = self.berth('who', 'cargo')
@@ -128,10 +128,10 @@ def running_heavy():
         rows = json.loads(result.stdout)
         return ([rows] if isinstance(rows, dict) else rows) or []
 
-    def run_build_scripts(self, **env):
+    def run_build_scripts(self, timeout=10, **env):
         return subprocess.run([str(self.flycheck), 'rust', '--build-scripts'],
                               cwd=self.saved.parents[2], env={**self.env, **env},
-                              text=True, capture_output=True, timeout=10)
+                              text=True, capture_output=True, timeout=timeout)
 
     def test_build_scripts_waits_for_lease_then_runs_once_from_workspace_root(self):
         result = self.berth('claim', 'cargo', '--session', 'gate-session')
@@ -319,14 +319,25 @@ def running_heavy():
         self.assertEqual(self.holders(), [])
 
     def test_timeout_stops_cargo_and_children_and_releases_for_both_modes(self):
+        seen = set()
         for run in (self.run_check, self.run_build_scripts):
             with self.subTest(mode=run.__name__):
-                result = run(LSP_FLYCHECK_TTL_S='14', LSP_FLYCHECK_MARGIN_S='12',
+                # Each mode must start its own cargo: a capture left by the
+                # other mode would stand in for one that never started.
+                self.capture.unlink(missing_ok=True)
+                # The wrapper never starts cargo on a spent budget, and admission
+                # (claim, session read, contention scan) draws on the same lease.
+                # A 2 s budget was spent before cargo started on a device at load
+                # 20, one run in three; 12 s leaves room for a busy device.
+                result = run(timeout=40, LSP_FLYCHECK_TTL_S='24', LSP_FLYCHECK_MARGIN_S='12',
                              CARGO_SLEEP='30', CARGO_CHILD='1')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 row = json.loads(self.capture.read_text())
                 leases = row['leases'].get('cargo/slots') or [row['leases']['cargo']]
-                self.assertEqual(leases[0]['ttl_s'], 14)
+                self.assertEqual(leases[0]['ttl_s'], 24)
+                self.assertIsNotNone(row['child'])
+                self.assertTrue(seen.isdisjoint({row['pid'], row['child']}), row)
+                seen.update({row['pid'], row['child']})
                 warnings = [json.loads(line) for line in result.stdout.splitlines()
                             if json.loads(line)['reason'] == 'compiler-message']
                 self.assertEqual(len(warnings), 1, result.stdout)
