@@ -32,7 +32,7 @@ use consent_grant::{
 };
 
 use crate::actor::DeviceState;
-use crate::device::{capable, http_timed, http_with, json_call_with, refusal_text};
+use crate::device::{capable, http_timed, http_with, json_call_with, refusal_text, NodeRefusal};
 use crate::device_key;
 
 type Outcome<T> = Result<T, String>;
@@ -136,7 +136,11 @@ impl Options {
     /// elsewhere is refused: it would not sign for this terminal anyway, and
     /// its answers would not be about this person.
     fn node(&self) -> Outcome<String> {
-        let node = crate::device::this_node(self.node.as_deref())?;
+        Self::local(crate::device::this_node(self.node.as_deref())?)
+    }
+
+    /// `node`, when it is on this machine; a node elsewhere is refused.
+    fn local(node: String) -> Outcome<String> {
         if !names_this_machine(&node) {
             return Err(format!(
                 "{node}: these steps talk only to this machine's own node (127.0.0.1, ::1 or localhost)"
@@ -529,16 +533,19 @@ fn begin(args: &[String]) -> Outcome<ExitCode> {
 
 fn standing(args: &[String]) -> Outcome<ExitCode> {
     let opts = Options::parse(args)?;
-    let node = match opts.capable_node() {
-        Ok(node) => node,
-        Err(refusal) if no_node_answers(&refusal) => {
-            for line in standing_without_node(&refusal, roster_read())? {
+    // Only finding no node falls back to the roster; a named node, a node elsewhere, more than
+    // one node or a node too old to ask are refused as before.
+    let node = match crate::device::this_node(opts.node.as_deref()) {
+        Ok(node) => Options::local(node)?,
+        Err(refusal @ NodeRefusal::NoneAnswer { .. }) => {
+            for line in standing_without_node(&refusal.to_string(), roster_read())? {
                 println!("{line}");
             }
             return Ok(ExitCode::SUCCESS);
         }
-        Err(refusal) => return Err(refusal),
+        Err(refusal) => return Err(refusal.into()),
     };
+    capable(&node)?;
     let cookie = session_cookie();
     let (status, _, bytes) = http_with(
         "GET",
@@ -578,9 +585,10 @@ const NODE_NEEDED: &str = "Your identity's authority (the nodes that speak for y
      speaks for you with --node.";
 
 /// This device's key, as the roster read found it: absent (where it was
-/// looked for), or read against the roster.
+/// looked for), unreadable (and why), or read against the roster.
 enum KeyRead {
     Absent(String),
+    Unreadable(String),
     Read(DeviceState),
 }
 
@@ -603,6 +611,12 @@ fn standing_without_node(no_node: &str, read: Option<(PathBuf, KeyRead)>) -> Out
     let roster = root.join(crate::actor::PARTICIPANTS_REL);
     let state = match state {
         KeyRead::Read(state) => state,
+        KeyRead::Unreadable(reason) => {
+            return Err(format!(
+                "{no_node}\nThis device's standing could not be read ({reason}); unknown is not \
+                 standing.\n{NODE_NEEDED}"
+            ))
+        }
         KeyRead::Absent(place) => {
             return Err(format!(
                 "{no_node}\nThere is no device key at {place}, so this device's standing is \
@@ -619,7 +633,8 @@ fn standing_without_node(no_node: &str, read: Option<(PathBuf, KeyRead)>) -> Out
             ),
             standing.describe(),
             "The roster says which person this device speaks for; it says nothing about \
-             whether that person is distinct from any other."
+             whether that person is distinct from any other, nor whether this device was \
+             retired after this checkout's roster was last updated."
                 .to_string(),
             NODE_NEEDED.to_string(),
         ]),
@@ -640,13 +655,6 @@ fn standing_without_node(no_node: &str, read: Option<(PathBuf, KeyRead)>) -> Out
     }
 }
 
-/// Whether a node lookup's refusal says no node of this machine answers. Only
-/// that refusal falls back to the roster: a named node that does not answer,
-/// or more than one that does, is the caller's to settle.
-pub(crate) fn no_node_answers(refusal: &str) -> bool {
-    refusal.starts_with(crate::device::NO_NODE_ANSWERS)
-}
-
 /// This device's standing as the nearest participant roster above the
 /// working directory holds it. The read writes no root pin and mints no key.
 fn roster_read() -> Option<(PathBuf, KeyRead)> {
@@ -656,9 +664,12 @@ fn roster_read() -> Option<(PathBuf, KeyRead)> {
         .find(|dir| dir.join(crate::actor::PARTICIPANTS_REL).is_dir())?
         .to_path_buf();
     let key = match device_key::resolve_path() {
-        Ok(key) if key.is_file() => {
-            KeyRead::Read(crate::actor::device_state_read_only(&root, &key))
-        }
+        // The snapshot reads captured bytes, compares any root pin without writing one, and
+        // says why when it cannot read: that is unknown, never "stands for no one".
+        Ok(key) if key.is_file() => match crate::actor::device_state_snapshot(&root, &key) {
+            Ok(state) => KeyRead::Read(state),
+            Err(reason) => KeyRead::Unreadable(reason),
+        },
         Ok(key) => KeyRead::Absent(key.display().to_string()),
         Err(e) => KeyRead::Absent(format!("any path (no device key home: {e})")),
     };
@@ -1796,6 +1807,13 @@ mod tests {
         assert!(lines.contains(&roster_standing().describe()), "{text}");
         // What the roster cannot say, and the node that can.
         assert!(text.contains("distinct"), "{text}");
+        // A roster carried by git cannot say it is current.
+        assert!(
+            text.contains(
+                "nor whether this device was retired after this checkout's roster was last updated"
+            ),
+            "{text}"
+        );
         names_the_node(&text);
     }
 
@@ -1849,6 +1867,44 @@ mod tests {
     }
 
     #[test]
+    fn with_no_node_an_unreadable_standing_is_refused_with_its_reason() {
+        let refusal = standing_without_node(
+            NO_NODE,
+            Some((
+                PathBuf::from("/repo"),
+                KeyRead::Unreadable("the device key could not be read: bad bytes".into()),
+            )),
+        )
+        .expect_err("standing that could not be read is unknown, and unknown is refused");
+        assert!(refusal.starts_with(NO_NODE), "{refusal}");
+        assert!(
+            refusal.contains(
+                "This device's standing could not be read (the device key could not be read: \
+                 bad bytes); unknown is not standing."
+            ),
+            "{refusal}"
+        );
+        assert!(!refusal.contains("stands for no one"), "{refusal}");
+        names_the_node(&refusal);
+    }
+
+    #[test]
+    fn a_named_node_that_reads_like_the_no_node_refusal_never_reaches_the_roster() {
+        // `--node` is returned unprobed; a value that happens to begin with the no-node words
+        // is still a named node, refused as not this machine's, and the roster is not read.
+        let refusal = standing(&[
+            "--node".into(),
+            "no node of this machine answers on 8090; start one".into(),
+        ])
+        .expect_err("a node that is not this machine's is refused");
+        assert!(
+            refusal.contains("these steps talk only to this machine's own node"),
+            "{refusal}"
+        );
+        assert!(!refusal.contains("roster"), "{refusal}");
+    }
+
+    #[test]
     fn with_no_node_and_no_device_key_the_refusal_says_where_the_key_was_looked_for() {
         let refusal = standing_without_node(
             NO_NODE,
@@ -1866,17 +1922,5 @@ mod tests {
         // A key that does not exist is not a key that stands for no one.
         assert!(!refusal.contains("stands for no one"), "{refusal}");
         names_the_node(&refusal);
-    }
-
-    #[test]
-    fn only_the_no_node_refusal_falls_back_to_the_roster() {
-        assert!(no_node_answers(NO_NODE));
-        assert!(!no_node_answers(
-            "more than one node of this machine answers (127.0.0.1:8090, 127.0.0.1:8095); \
-             name the one to use with --node"
-        ));
-        assert!(!no_node_answers(
-            "http://127.0.0.1:8090: the node did not answer (connection refused)"
-        ));
     }
 }
