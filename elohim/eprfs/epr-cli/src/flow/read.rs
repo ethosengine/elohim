@@ -198,12 +198,12 @@ pub struct NoteView {
     /// un-rolled note's payload is byte-identical to the one emitted before this field existed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
-    /// For a note on the target itself, read through [`notes_across_with`]: whether the bytes it
-    /// was written against are the bytes this checkout holds. Omitted everywhere else.
+    /// For a note on a path target itself, read through [`notes_across_with`]: whether the bytes
+    /// it was written against are the bytes this checkout holds. Omitted everywhere else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bytes: Option<NoteBytes>,
-    /// For a note on the target itself, read through [`notes_across_with`]: the full resource CID
-    /// the note was written against. Omitted everywhere else.
+    /// For a note on a path target itself, read through [`notes_across_with`]: the full resource
+    /// CID the note was written against. Omitted everywhere else.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub written_against: Option<String>,
     /// Slots this parser did not recognise, carried through verbatim. The vocabulary is
@@ -322,11 +322,13 @@ pub fn notes_across(
 /// The notes standing on any of several addresses OR carrying a source's subject label, newest
 /// first, truncated to `limit` after the filter.
 ///
-/// A label-only match that carries a `measure:` slot is dropped: measure observations are folded
-/// arithmetically and would crowd the subject window. A correction the filter's index marks closed
-/// is dropped however it matched; a closure note (one carrying `closes:`) stays. A note matched
-/// both ways appears once with the address match's `via`. A note with no `via` carries the full
-/// resource CID it was written against.
+/// A label matches only a note written against file bytes (a raw-codec resource), never one on a
+/// flow record that shares the label. A label-only match that carries a `measure:` slot after its
+/// subject is dropped: measure observations are folded arithmetically and would crowd the subject
+/// window. A correction the filter's index marks closed is dropped however it matched; a closure
+/// note (one carrying `closes:`) stays. A note matched both ways appears once with the address
+/// match's `via`. A note found at the labelled source, with no `via`, carries the full resource
+/// CID it was written against; a source with no label names no bytes.
 pub fn notes_across_with(
     root: &Path,
     records: &[(Cid, FlowRecord)],
@@ -359,6 +361,11 @@ fn collect_notes(
         {
             Some(source) => source,
             None => {
+                // A path's label matches only a note written against file bytes: a station or a
+                // gap id may share the path's label, and its notes stand on a flow record.
+                if event.resource.codec() != super::cites::RAW_CODEC {
+                    continue;
+                }
                 let label = event.classified_as.get(1).map(String::as_str);
                 let Some(source) = sources.iter().find(|source| {
                     source
@@ -369,9 +376,11 @@ fn collect_notes(
                 }) else {
                     continue;
                 };
+                // The tag and the subject come first; a subject that reads `measure:…` is a path.
                 if event
                     .classified_as
                     .iter()
+                    .skip(2)
                     .any(|slot| slot.starts_with(MEASURE_SLOT_PREFIX))
                 {
                     continue;
@@ -390,7 +399,7 @@ fn collect_notes(
         }
         let mut view = note_view(cid, event);
         view.via.clone_from(&source.via);
-        if filter.is_some() && view.via.is_none() {
+        if source.label.is_some() && view.via.is_none() {
             view.written_against = Some(event.resource.to_string());
         }
         let order = root
@@ -542,6 +551,11 @@ mod tests {
 
     fn cid_of(seed: &str) -> Cid {
         atom_cid(&seed.to_string()).expect("cid")
+    }
+
+    /// A file body's content address (raw codec), as `--on <path>` writes it.
+    fn bytes_cid(seed: &str) -> Cid {
+        super::super::body_cid(seed)
     }
 
     fn event(
@@ -725,8 +739,8 @@ mod tests {
 
     #[test]
     fn a_label_arm_finds_a_note_pinned_to_other_bytes() {
-        let now = cid_of("bytes-now");
-        let before = cid_of("bytes-before");
+        let now = bytes_cid("bytes-now");
+        let before = bytes_cid("bytes-before");
         let records = vec![(
             cid_of("n0"),
             note_at(
@@ -763,7 +777,7 @@ mod tests {
 
     #[test]
     fn a_measure_observation_is_admitted_by_address_only() {
-        let now = cid_of("bytes-now");
+        let now = bytes_cid("bytes-now");
         let slots = [
             "run:observation",
             "docs/a.md",
@@ -773,7 +787,7 @@ mod tests {
         ];
         let by_label = vec![(
             cid_of("m0"),
-            note_at(cid_of("bytes-before"), &slots, "2026-09-01T00:00:00Z"),
+            note_at(bytes_cid("bytes-before"), &slots, "2026-09-01T00:00:00Z"),
         )];
         assert!(
             read(&by_label, &[own(now, "docs/a.md")], None).is_empty(),
@@ -785,7 +799,7 @@ mod tests {
 
     #[test]
     fn a_closed_correction_is_dropped_before_the_window() {
-        let now = cid_of("bytes-now");
+        let now = bytes_cid("bytes-now");
         let correction = cid_of("correction");
         let closes = format!("closes:{correction}");
         let mut records = vec![(
@@ -809,7 +823,7 @@ mod tests {
         records.push((
             cid_of("closure"),
             note_at(
-                cid_of("bytes-after"),
+                bytes_cid("bytes-after"),
                 &["run:observation", "docs/a.md", "reason:repaired", &closes],
                 "2026-09-02T00:00:00Z",
             ),
@@ -835,6 +849,79 @@ mod tests {
             read(&records, &[own(now, "docs/a.md")], None).len(),
             5,
             "without an index nothing is dropped"
+        );
+    }
+
+    #[test]
+    fn a_flow_record_under_a_paths_label_is_not_that_files_note() {
+        let now = bytes_cid("bytes-now");
+        let slots = ["run:observation", "hab/Station", "reason:on the station"];
+        // A station `hab/Station` (or a gap id) and a file `hab/Station` share the label; the
+        // station's note stands on an intent or commitment, never on file bytes.
+        let on_a_record = vec![(
+            cid_of("n0"),
+            note_at(cid_of("commitment"), &slots, "2026-09-01T00:00:00Z"),
+        )];
+        assert!(
+            read(&on_a_record, &[own(now, "hab/Station")], None).is_empty(),
+            "a note on a flow record is not the file's note"
+        );
+        let on_earlier_bytes = vec![(
+            cid_of("n1"),
+            note_at(bytes_cid("bytes-before"), &slots, "2026-09-01T00:00:00Z"),
+        )];
+        assert_eq!(
+            read(&on_earlier_bytes, &[own(now, "hab/Station")], None).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_subject_named_like_a_measure_slot_is_not_a_measure() {
+        let now = bytes_cid("bytes-now");
+        let records = vec![(
+            cid_of("n0"),
+            note_at(
+                bytes_cid("bytes-before"),
+                &[
+                    "run:correction",
+                    "measure:notes.md",
+                    "reason:STALE: drifted",
+                ],
+                "2026-09-01T00:00:00Z",
+            ),
+        )];
+        assert_eq!(
+            read(&records, &[own(now, "measure:notes.md")], None).len(),
+            1,
+            "only a measure slot marks a measure, not a subject that reads like one"
+        );
+    }
+
+    #[test]
+    fn a_source_with_no_path_label_names_no_bytes() {
+        let commitment = cid_of("commitment");
+        let records = vec![(
+            cid_of("n0"),
+            note_at(
+                commitment,
+                &["run:observation", "epic#1", "reason:on the commitment"],
+                "2026-09-01T00:00:00Z",
+            ),
+        )];
+        let found = read(
+            &records,
+            &[NoteSource {
+                resource: commitment,
+                via: None,
+                label: None,
+            }],
+            None,
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].written_against, None,
+            "a target with no path has no file bytes to name"
         );
     }
 

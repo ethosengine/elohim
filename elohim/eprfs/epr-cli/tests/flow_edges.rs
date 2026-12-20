@@ -1414,6 +1414,31 @@ fn measure_folds_do_not_crowd_the_subject_window() {
 }
 
 #[test]
+fn a_target_named_by_its_commitment_cid_marks_no_bytes() {
+    let dir = valueflow_fixture();
+    let root = dir.path();
+    let commitment = claimed(root, "epic#1", &actor("agent:implementer@claude-opus-5"));
+    let written = note::note(
+        root,
+        &commitment,
+        "observation",
+        "the work is under way",
+        None,
+        None,
+        &NoteActor::default(),
+    )
+    .expect("note runs");
+    let result = context::context(root, &commitment).expect("context runs");
+    let shown = result
+        .notes
+        .iter()
+        .find(|n| n.cid == written.record_cid)
+        .expect("the commitment's own note is on its screen");
+    assert_eq!(shown.bytes, None, "a target with no path has no file bytes");
+    assert_eq!(shown.written_against, None);
+}
+
+#[test]
 fn the_subject_window_stays_bounded() {
     let dir = valueflow_fixture();
     let root = dir.path();
