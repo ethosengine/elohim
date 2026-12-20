@@ -19,6 +19,9 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
   - Contract: an unattended scripted run's fixed declaration of its objective and the grant its steps act under.
   - Rung: one check on a task's done ladder, each stricter than the last. Acceptance of a done task is Matthew's alone.
   - Appreciation seat: a seat that did no part of the work, judging a done task from its artifact and trail (its evidence, commands and steering).
+  - Note: a record `epr` keeps on a file or on a commitment: a ruling (a decision, with its reason), a correction (what a surface got wrong, and the truth), a steering
+    (what an agent was told to do differently) or a finding (a cause an agent worked out). A note on a file is held to the file's content when it was written; one on a commitment, to the commitment.
+  - Rule: a standing instruction a governance package declares, with its reason. A rule is tracked and git carries it; a ruling is a note and stays on its device.
 
   The brief, under a heading naming the agent's level ("minimal" or "detail", bound to its model by its runtime's table) and seat, if any, has four parts:
   1. Goal, from the record that gave the task; rung: the done ladder its commitment or contract declares, target marked, else the covering habit's check.
@@ -29,6 +32,7 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
      at level "minimal" only, a course of action: one path from the rung's check, the file the goal names and the ruling on it, ending at the authority's stop-and-ask clause.
   - Each line carries its source's address and content identifier: a record, or one declared entry in a governance package or build manifest. A README is not shown.
   - A line with no source reads a marker, such as "unmeasured", with its reason; a taskless agent's goal reads "untasked".
+  - A note on a file that was edited after the note was written is still listed, marked as written against earlier content of that file.
   - Pushed: at an agent's start, before its first act; at its claim of a task; right after a context reset; once after a line's source changes or its marker is replaced,
     that line marked as changed. Otherwise composed only when the agent, its conductor or Matthew asks. A taskless agent is pushed none; hooks off, it comes once, in the launch prompt.
     An isolated seat is pushed none and composed none.
@@ -167,6 +171,23 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
     When Matthew steers it so again, and it records no steering note, and then steers it elsewhere, and it records a steering note citing no correction
     Then the count stays at one
 
+  Scenario: An agent that learns a cause leaves it on the work, and the next agent reads it there
+    Given the garden governance package holds a rule on the garden import script, "run the import through the garden gate", with its reason, "a hand-run import twice skipped the empty-date fixture"
+    And an implementer holds the import task's commitment, and finds the cause: the script drops a row whose date is empty, as its parser returns nothing for an empty field
+    When it records that cause as a note on the import task's commitment, and not on the garden import script
+    And it edits the garden import script, so the open correction note on that script was written against the script's earlier content
+    And a conductor holding a covenant from Matthew dispatches a second implementer with the import task at the garden directory
+    Then the brief pushed before the second implementer's first act gives that cause as the latest finding in the task's working record, with the note's address, naming the commitment it is on
+    And it still lists the open correction on the garden import script, marked as written against earlier content of that script
+    And its directory guide-stars give that rule with its reason, and the garden governance package's address as the source of both
+
+  Scenario: A task reported done lists the findings left open on it, and is not held back by them
+    Given an implementer holds the import task's commitment, and recorded a cause as a finding on it, which no later note closes
+    When it reports the import task done at its target rung
+    Then the commitment shows the task done at that rung
+    And `epr`'s answer to the report lists that finding as left open, with its address
+    And it gives the form of the note that closes a finding: one saying what the finding became, what superseded it, or why no action follows
+
   Scenario: A context reset mid-task keeps the goal, the rung and the next action
     Given an agent works the garden task, having written its latest finding, open question and next action to the garden task's working record
     When its runtime resets its context, and it continues
@@ -217,6 +238,8 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
     An open claim lasts until fulfilled or superseded. Landing code alone does neither.
     A device folds a record when it verifies the sender and incorporates the record locally.
     A head is a signed summary of the records a device has announced.
+    The station view (what a session holds, what is unclaimed, what is next, and whom to contact) is shown to a session at its start, beside its brief:
+    it is how an arriving agent learns who else holds work at its target, which the brief's four parts do not say.
 
     Background:
       Given Matthew adds "device-b" to the roster and my colleague works there
