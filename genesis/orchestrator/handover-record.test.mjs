@@ -132,20 +132,25 @@ const CURE = 'restart this device\'s peer daemon (dry run first: genesis/agentic
 function postingRun({
   verdicts = [], projects = ['green', 'miss-a', 'miss-b'], message = `subject\n\nChange-Id: ${CHANGE}\n`,
   env = {}, lookup = name => ({ closure: `${name.charCodeAt(0).toString(16)}`.repeat(64).slice(0, 64), row: null }),
-  eprStatus = 0, incumbent = null, p90 = name => ({ 'miss-a': 901, 'miss-b': 77 }[name] ?? null), commonDir = null,
+  writeFailure = null, eprStatus = 0, incumbent = null, p90 = name => ({ 'miss-a': 901, 'miss-b': 77 }[name] ?? null), commonDir = null,
   peerStatus = { status: 0, stdout: JSON.stringify(FRESH), stderr: '' },
 } = {}) {
   const calls = [];
   const written = [];
   const stdout = [];
   const stderr = [];
-  const spawn = (bin, args) => {
+  const spawn = (bin, args, options) => {
+    if (bin === '/stub/epr' && args[1] === 'intend') assert.equal(options.timeout, 90_000);
     calls.push([bin, [...args]]);
     if (bin === 'git' && args[0] === 'show') return { status: 0, stdout: message, stderr: '' };
     if (bin === 'git' && args[0] === 'rev-parse' && args.includes('--git-common-dir')) {
       return { status: 0, stdout: `${commonDir ?? TREE}\n`, stderr: '' };
     }
     if (bin === 'git' && args[0] === 'rev-parse') return { status: 0, stdout: args[1] === BASE + '^{tree}' ? BASE_TREE : TREE, stderr: '' };
+    if (bin === '/stub/epr' && writeFailure && args.includes(writeFailure.flag)) {
+      if (writeFailure.result instanceof Error) throw writeFailure.result;
+      return writeFailure.result;
+    }
     if (bin === '/stub/epr' && eprStatus !== 0) return { status: eprStatus, stdout: '', stderr: 'native write failed\n' };
     if (bin === '/stub/epr' && args[0] === 'peer') {
       if (peerStatus instanceof Error) throw peerStatus;
@@ -297,6 +302,36 @@ test('an epr failure is one advisory line and never loses the hand-over record',
   assert.equal(r.code, 0);
   assert.equal(r.written.length, 1);
   assert.deepEqual(r.stderr, ['[pre-push] hand-over: misses not posted: native write failed']);
+});
+
+test('a timed-out native write identifies the phase and never retries an uncertain result', () => {
+  for (const [flag, phase] of [['--change', 'raise intent'], ['--misses', 'post misses']]) {
+    const stderr = flag === '--change'
+      ? `already has live intent ${INTENT}; pass --supersedes ${INTENT} to replace it`
+      : 'warning';
+    const result = { status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT' }, stderr };
+    const r = postingRun({ writeFailure: { flag, result } });
+    assert.equal(r.code, 0);
+    assert.equal(r.written.length, 1);
+    assert.equal(r.calls.filter(([, args]) => args.includes(flag)).length, 1);
+    assert.deepEqual(r.stderr, [
+      `[pre-push] hand-over: posting unconfirmed: ${phase} timed out after 90 s. Check epr peer intents ${flag === '--change' ? '--all --json' : '--misses'} before retrying.`,
+    ]);
+  }
+});
+
+test('a thrown timeout cannot be mistaken for an incumbent refusal', () => {
+  const result = Object.assign(new Error(`already has live intent ${INTENT}; pass --supersedes ${INTENT} to replace it`),
+    { code: 'ETIMEDOUT' });
+  const r = postingRun({ writeFailure: { flag: '--change', result } });
+  assert.equal(r.calls.filter(([, args]) => args.includes('--change')).length, 1);
+  assert.match(r.stderr[0], /posting unconfirmed: raise intent timed out/);
+});
+
+test('a signalled miss write never reports an exit code of null', () => {
+  const r = postingRun({ writeFailure: { flag: '--misses', result: { status: null, signal: 'SIGKILL' } } });
+  assert.equal(r.code, 0);
+  assert.match(r.stderr[0], /posting unconfirmed: post misses stopped by SIGKILL/);
 });
 
 test('HANDOVER_MISSES=off records without inspecting or posting misses', () => {

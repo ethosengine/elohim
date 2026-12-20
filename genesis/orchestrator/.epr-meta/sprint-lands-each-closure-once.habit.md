@@ -23,6 +23,8 @@ retire-when: >
   dataplane in a collective space (S2), so this repo-local queue adds no information; or it retires
   together with push-delivers-within-budget.
 ---
+DELTA 2026-12-20 (status unchanged) — Shem reused Ethosengine’s 1,192 s eprfs green on 12c501bfbedc after advance notice. Blind pickup edeba6cca577 found a lint error. Interrupted intent writes now report uncertainty and a phase-specific inspection command. 196 tests passed, including declared reads and bootstrap.
+
 DELTA 2026-12-20 (status unchanged) — F1 and F3b revalidated with independent approvals bafyreidftyziy and bafyreid57676b. Staged recovery to held bytes and 25/25 enrolled inventories. ThinkPad dc2b31288102 produced both greens itself, leaving F4-ask open.
 
 DELTA 2026-12-17 (K7, RED preserved). Two local queue tests and two focused unit tests passed. A conformance copy left the next fetch cold, recorded a labelled Use without custody, refused an occupied destination and cleaned up on cancellation. Live reciprocal method draws remain open.

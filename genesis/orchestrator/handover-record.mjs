@@ -155,12 +155,29 @@ function firstLine(value, fallback) {
   return String(value || '').trim().split('\n').pop() || fallback;
 }
 
-function run(spawn, bin, args, root, timeout = 30_000) {
+// An interrupted writer may already have appended the event. Keep the handover
+// advisory and let the operator inspect the fold before another write.
+class UnconfirmedWrite extends Error {}
+
+function run(spawn, bin, args, root, timeout) {
+  const writing = args[0] === 'flow' && args[1] === 'intend';
+  // On a loaded lander the native writes exceeded the 30 s read budget.
+  // This is per invocation, independent of the sibling's waitUntil.
+  timeout ??= writing ? 90_000 : 30_000;
   let result;
   try {
     result = spawn(bin, args, { cwd: root, encoding: 'utf8', timeout });
   } catch (error) {
-    throw new Error(String(error?.message || error).split('\n')[0]);
+    if (!writing) throw error;
+    result = { error };
+  }
+  if (writing && (result.error || result.signal)) {
+    const posting = args.includes('--misses');
+    const phase = posting ? 'post misses' : 'raise intent';
+    const inspect = posting ? '--misses' : '--all --json';
+    const reason = result.error?.code === 'ETIMEDOUT' ? `timed out after ${timeout / 1000} s`
+      : result.signal ? `stopped by ${result.signal}` : `failed with ${result.error.code || 'spawn error'}`;
+    throw new UnconfirmedWrite(`${phase} ${reason}. Check epr peer intents ${inspect} before retrying.`);
   }
   if (result.status !== 0) throw new Error(firstLine(result.stderr, `${bin} exited ${result.status}`));
   return String(result.stdout || '');
@@ -315,6 +332,7 @@ export function postMisses(record, projects, {
   try {
     raisedText = run(spawn, epr, raiseArgs, root);
   } catch (error) {
+    if (error instanceof UnconfirmedWrite) throw error;
     const incumbent = INCUMBENT.exec(String(error?.message || ''))?.[1];
     if (!incumbent) throw error;
     raisedText = run(spawn, epr, [...raiseArgs, '--supersedes', incumbent], root);
@@ -498,7 +516,8 @@ export function main(argv, {
       });
       if (line) for (const each of line.split('\n')) out(each);
     } catch (error) {
-      err(`[pre-push] hand-over: misses not posted: ${String(error?.message || error).split('\n')[0]}`);
+      const outcome = error instanceof UnconfirmedWrite ? 'posting unconfirmed' : 'misses not posted';
+      err(`[pre-push] hand-over: ${outcome}: ${String(error?.message || error).split('\n')[0]}`);
     }
   }
   return 0;

@@ -29,7 +29,7 @@ For each row, the steward can appoint an independent acceptor on the newest comm
 
 The renewed F6-k1 commitment `bafyreicxqalrg4sptu5liq3rdsgm7redmublr4poycy36l3lyhqm6kowym` retains correction `bafyreibxvitbvvo7egoyjlllqx6tghweihys52x5xly7777ywmuapqxj3u` on the previous record. The storage log has 5,945 unfiltered passes and 58 ignored, plus one nested pass. Both required tests passed again at d831c60040d1. F1 and F3b retained their original fulfilments after wording review. F1 recovered within 80 seconds after a staged regression. The watcher restarted abnormally, and the test did not need to acquire new bytes. F3b verified 29 of 62 local projects, excluding 33 incomplete inventories and three upstream attestations. Ethosengine retains the logs and main-ledger snapshots under `genesis/a2o/reports/recovery/ci-six/`.
 
-[The Fence-scope review](ci-fence-scope.md) leaves the build deferred. F4-ask still needs a second device's pickup and a matching reuse line. Neither is in the eight.
+[The Fence-scope review](ci-fence-scope.md) leaves the build deferred. F4-ask remains outside the eight. Shem reused Ethosengine’s signed green on 12c501bfbedc after a status note named the candidate. A separate blind pickup on edeba6cca577 caught a Clippy error. The station requires discovery without a cue and reuse on the same landing. See `ci-six/f4/` in the recovery directory above.
 
 The [qualification report](ci-qualification.md) fulfils commitment `bafyreigwuisg365a4exlq7xdukvdoreuwh6a5tlzisj6igifdpefjj3qjm` with record `bafyreidrkj6vfvmxzkih3ibxumqt35fgldoydz22atw54v6cmwy4l3aroy`. Independent review `bafyreieqxjpg4act5gpceq5g4xfwcz55octsip76vmktdquzwkcmctndri` found no actionable issues.
 

@@ -505,6 +505,14 @@ Feature: The landing queue — each change is checked once, against the dev it w
       And A's change lands
 
     @wip
+    Scenario: An interrupted hand-over write leaves the result uncertain
+      Given device A has recorded a hand-over for a change with one missing gate
+      When the native command posting the misses times out after 90 seconds with only a warning on stderr
+      Then the hook reports that posting is unconfirmed and names the timed-out step and its duration
+      And it points to "epr peer intents --misses" without retrying the write
+      And it keeps the hand-over record and permits the hand-over push
+
+    @wip
     Scenario: A hand-over names the checks it still needs, and the other device reads them from its own records with no note sent
       Given device A holds no verdict for "app" at the key of a change to "app/a.txt"
       When session "claude-1" on device A pushes that change to the hand-over branch "a1"
