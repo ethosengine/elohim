@@ -192,9 +192,9 @@ impl Attestation {
     }
 }
 
-/// `reusableHit`, rule for rule and in its order: the mode, the policy list and the signer key,
-/// then the newest attestation (green, signed by this workspace), clean declared inputs, and a
-/// selector check over the attested commit. A refusal says why in `reusableHit`'s own words.
+/// Follow `reusableHit` through the mode, policy, signer, newest verdict and clean-input checks.
+/// Before selection, require a signed commit matching the attachment. This refusal uses the
+/// wording of gate Produce.
 pub fn reusable<'r>(
     rows: &'r [Row],
     ctx: &ReuseContext,
@@ -1264,7 +1264,6 @@ mod tests {
         }));
     }
 
-    /// Each refusal `reusableHit` makes, in its order and its words.
     fn bound_green(commit: &str) -> Row {
         let mut green = row("me", "2026-10-26T11:00:00Z", true, commit);
         green.attestation.epoch = Some(3.into());
@@ -1380,6 +1379,12 @@ mod tests {
                 }
             ),
             "working tree state unknown"
+        );
+        let mut copied = bound_green(&"a".repeat(40));
+        copied.attestation.commit = Some("b".repeat(40));
+        assert_eq!(
+            refused(&[copied], &ctx()),
+            "gate attestation lacks a matching signed commit"
         );
         assert_eq!(
             reusable(&green, &ctx(), |_| Err("changed".into())).unwrap_err(),

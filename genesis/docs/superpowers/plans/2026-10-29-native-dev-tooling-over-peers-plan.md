@@ -448,6 +448,7 @@ The gate runner decides reuse itself and gives Ark no reuse mode. Before Ark can
 that decision, its selector must reject a legacy green or a signed commit that differs
 from the attachment. Test both refusals alongside a matching epoch 3 note and keep
 the runner’s current choice of mode.
+Run the Jenkins harvest twice against verified archived evidence. Check that the first pass upgrades an identical legacy CI note to epoch 3 and the second preserves its bytes and timestamp.
 
 - [x] **D — honesty: `claimed` has its own exit code, a mix of passed and skipped reads `partly-measured`, and an integrity-marked rule declared below `ask` fails validation** (serves pin-attestation)
 
