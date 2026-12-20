@@ -124,8 +124,8 @@ step=""; commit=""
 while [ $# -gt 0 ]; do case "$1" in --step) step=$2; shift ;; --commit) commit=$2; shift ;; esac; shift; done
 if [ "$commit" = "${one}" ]; then
   case "$step" in
-    gate:alpha) echo '{"agentId":"aa","inputsHash":"closure-alpha","success":true,"outputCid":${JSON.stringify(verdictBytes)}}'; exit 0 ;;
-    gate:beta) echo '{"agentId":"aa","inputsHash":"closure-beta","success":false,"outputCid":${JSON.stringify(verdictBytes)}}'; exit 0 ;;
+    gate:alpha) echo '{"epoch":3,"scheme":0,"key":[1],"sig":[2],"commit":"${one}","agentId":"aa","inputsHash":"closure-alpha","success":true,"outputCid":${JSON.stringify(verdictBytes)}}'; exit 0 ;;
+    gate:beta) echo '{"epoch":3,"scheme":0,"key":[1],"sig":[2],"commit":"${one}","agentId":"aa","inputsHash":"closure-beta","success":false,"outputCid":${JSON.stringify(verdictBytes)}}'; exit 0 ;;
     gate:gamma) echo "unverifiable: ${one} bad signature" >&2; exit 0 ;;
   esac
 fi

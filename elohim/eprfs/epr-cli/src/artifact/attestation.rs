@@ -6,7 +6,7 @@ use super::*;
 /// `BRIT_BUILD_EPOCH`, never taken from the inherited environment (the repository decides, not a
 /// shell). Held in step with `writer` in `genesis/orchestrator/scripts/build-note-epochs.json`
 /// (the drift test in this module reads that file). A brit older than 0.3.16 ignores the variable.
-pub(super) const WRITER_BUILD_EPOCH: u64 = 2;
+pub(super) const WRITER_BUILD_EPOCH: u64 = 3;
 
 /// What stands on the step and commit this run would attest.
 #[derive(Debug, PartialEq, Eq)]
@@ -282,8 +282,8 @@ mod tests {
     fn held_epoch_above_the_writer_or_any_scheme_is_newer_and_the_rest_is_not() {
         let held = |reason: &str| held_newer(&format!("held: {} {reason}", "a".repeat(40)));
         assert_eq!(
-            held("note epoch 3 is not implemented by this reader"),
-            Some(Newer::Epoch(3))
+            held("note epoch 4 is not implemented by this reader"),
+            Some(Newer::Epoch(4))
         );
         assert_eq!(held("note epoch 2 is not implemented by this reader"), None);
         assert_eq!(held("note epoch 0 is not implemented by this reader"), None);
@@ -295,8 +295,8 @@ mod tests {
         assert_eq!(held_newer("unverifiable: abc bad"), None);
         assert_eq!(
             held_newer("misplaced-attestation: aaaa signed commit bbbb"),
-            Some(Newer::Epoch(3)),
-            "a misplaced @3 under a writer at 2 is refused, as brit's own put would"
+            None,
+            "a fresh run can replace a misplaced @3 at the same epoch"
         );
     }
 

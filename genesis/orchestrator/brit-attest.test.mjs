@@ -34,6 +34,8 @@ import {
   planAttestations,
   rawCid,
   readBuildNote,
+  britWriterEnv, WRITER_BUILD_EPOCH,
+  readCommitNote,
   unverifiableNotes,
 } from './scripts/brit-attest.mjs';
 import { attestationRuns, readBuildAttestations } from './delivery-series.mjs';
@@ -291,12 +293,16 @@ test('real brit notes stay on the device and a second run preserves builtAt',
     assert.equal(JSON.parse(second.stdout).present.length, 2, second.stderr);
     assert.equal(note().builtAt, before.builtAt);
     const runs = attestationRuns(readBuildAttestations(w.dir, options));
-    assert.equal(runs.length, 1);
-    assert.equal(runs[0].number, 2179);
-    assert.deepEqual(runs[0].outcome, { 'elohim-edge': 'SUCCESS', elohim: 'FAILURE' });
+    if (WRITER_BUILD_EPOCH < 3) {
+      assert.deepEqual(runs, [], "legacy CI notes cannot establish a commit");
+    } else {
+      assert.equal(runs.length, 1);
+      assert.equal(runs[0].number, 2179);
+      assert.deepEqual(runs[0].outcome, { 'elohim-edge': 'SUCCESS', elohim: 'FAILURE' });
+    }
     const args = planAttestations(graph, { ...ctx, commit: w.sha }).planned[0].args;
     const started = performance.now();
-    execFileSync(realBuildRef, ['--repo', w.dir, ...args], { env });
+    execFileSync(realBuildRef, ['--repo', w.dir, ...args], { env: britWriterEnv(env) });
     t.diagnostic(`real build put: ${(performance.now() - started).toFixed(3)} ms (one fixture call, including launcher)`);
   });
 
@@ -451,7 +457,7 @@ case "$cmd" in
       gitfail) echo "Error: git command failed: git notes --ref $ref list: fatal: not a notes commit" >&2; exit 1;;
       junk) echo bafystub;;
       stdout-miss) echo "no build ref found for step=$step commit=$commit";;
-      held3) echo "no build ref found for step=$step commit=$commit" >&2; echo "held: $commit note epoch 3 is not implemented by this reader" >&2;;
+      held4) echo "no build ref found for step=$step commit=$commit" >&2; echo "held: $commit note epoch 4 is not implemented by this reader" >&2;;
       misplaced) echo "no build ref found for step=$step commit=$commit" >&2; echo "misplaced-attestation: $commit signed commit $SIGNED" >&2;;
     esac;;
   "build find")
@@ -651,34 +657,32 @@ test('a note this device could not read is named, and its write is deferred rath
   assert.equal(report.deferred.length, 2, 'the harvest retries both notes');
 });
 
-test('the harvest writes at the held build-note epoch: every brit-build-ref call carries BRIT_BUILD_EPOCH=2, over a shell value', async t => {
+test('the harvest writes at the signed commit epoch: every brit-build-ref call carries BRIT_BUILD_EPOCH=3, over a shell value', async t => {
   const w = workspace();
   const stub = installStub(t);
   stub.set({ GET: 'miss', PUT: 'ok' });
-  await attest(w, stub, { BRIT_BUILD_EPOCH: '3' });
+  await attest(w, stub, { BRIT_BUILD_EPOCH: '2' });
   assert.deepEqual(puts(stub), ['ci:elohim-edge', 'ci:elohim']);
-  assert.ok(stub.epochs().length >= 4 && stub.epochs().every(e => e === '2'), 'WRITER_BUILD_EPOCH, not the shell\'s 3');
+  assert.ok(stub.epochs().length >= 4 && stub.epochs().every(e => e === '3'), 'WRITER_BUILD_EPOCH, not the shell\'s 2');
 });
 
-test('the harvest never writes over a newer note: held @3, a verified @3 above the writer epoch, or a misplaced @3', async t => {
+test('the harvest holds @4 and refreshes changed or misplaced @3 notes', async t => {
   const w = workspace();
   const stub = installStub(t);
-  stub.set({ GET: 'held3', PUT: 'ok' });
+  stub.set({ GET: 'held4', PUT: 'ok' });
   let run = await attest(w, stub);
   assert.deepEqual(puts(stub), []);
-  assert.match(run.text, /WARN: refs\/notes\/brit\/build\/ci%3Aelohim-edge on [0-9a-f]{12} holds a note this reader does not implement \(note epoch 3 is not implemented by this reader\); ci:elohim-edge not written/);
+  assert.match(run.text, /WARN: refs\/notes\/brit\/build\/ci%3Aelohim-edge on [0-9a-f]{12} holds a note this reader does not implement \(note epoch 4 is not implemented by this reader\); ci:elohim-edge not written/);
   assert.equal(run.report.deferred.length, 2);
 
   stub.set({ GET: 'hit', PUT: 'ok' });
   stub.getJson(getJson({ inputsHash: 'another-tree', signature: undefined, epoch: 3, scheme: 0, key: [237, 1], sig: [1, 2], commit: w.sha }));
   run = await attest(w, stub);
-  assert.deepEqual(puts(stub), []);
-  assert.match(run.text, /holds a brit\.build@3 note, newer than this writer's brit\.build@2; ci:elohim-edge not written/);
+  assert.deepEqual(puts(stub), ['ci:elohim-edge', 'ci:elohim']);
 
   stub.set({ GET: 'misplaced', SIGNED: 'f'.repeat(40), PUT: 'ok' });
   run = await attest(w, stub);
-  assert.deepEqual(puts(stub), []);
-  assert.match(run.text, /holds a misplaced brit\.build@3 note \(signed for f{40}\), newer than this writer's brit\.build@2; ci:elohim-edge not written/);
+  assert.deepEqual(puts(stub), ['ci:elohim-edge', 'ci:elohim']);
 });
 
 test('brit 0.3.16 refusing to replace a newer note (exit 3) is an expected refusal: warned, counted, never a failure', async t => {
@@ -751,4 +755,20 @@ test('only a gate branch relays a bounded receipt and later build provenance ref
   input.buildNumber++;
   writeFileSync(w.graphPath, JSON.stringify(input));
   assert.equal(run(hardware), false);
+});
+
+test('CI and gate commit lookups require a signed matching commit even after signature verification', () => {
+  const commit = 'a'.repeat(40);
+  const envelope = { scheme: 0, key: [1], sig: [2], success: true };
+  for (const step of ['ci:fixture', 'gate:fixture']) {
+    for (const [note, state] of [
+      [{ success: true }, 'held'],
+      [{ ...envelope, epoch: 2, commit }, 'held'],
+      [{ ...envelope, epoch: 3, commit: 'b'.repeat(40) }, 'misplaced'],
+      [{ ...envelope, epoch: 3, commit }, 'verified'],
+    ]) {
+      const spawn = () => ({ status: 0, stdout: JSON.stringify(note), stderr: '' });
+      assert.equal(readCommitNote(step, commit, { buildRefBin: 'fixture', root: '/r', spawn }).state, state);
+    }
+  }
 });

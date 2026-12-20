@@ -235,6 +235,12 @@ test('DEVICE_NOTES_PUSH=brit publishes through brit push', { skip: brit.status !
   assert.equal(r.code, 0, r.text);
   assert.equal(refAt(forge, destinationOf(STEP_REF, SHEM)), refAt(a, STEP_REF));
   assert.equal(refAt(forge, STEP_REF), legacy);
+  assert.equal(git(a, 'for-each-ref', 'refs/notes/publish-snapshot'), '');
+  note(a, '{"n":2}');
+  const failed = run(a, { did: SHEM, env: { ...ENV, DEVICE_NOTES_PUSH: 'brit' },
+    spawn: (bin, args, opts) => bin === 'brit' ? { status: 1 } : spawnSync(bin, args, opts) });
+  assert.equal(failed.code, 2);
+  assert.equal(git(a, 'for-each-ref', 'refs/notes/publish-snapshot'), '');
 });
 
 test('the note retention is a declared positive integer, printed as declared and not enforced', () => {
@@ -271,4 +277,19 @@ test("this device's derivation ref publishes to itself, fast-forward only, besid
   const rewound = run(a, { did: SHEM });
   assert.equal(rewound.code, 2, rewound.text);
   assert.match(rewound.text, /REFUSED rewound \S+\/derivation/);
+});
+
+test('a fast-forward of a device ref cannot lower the epoch on an attached commit', () => {
+  const { forge, clones: [a] } = world('shem');
+  note(a, '{"epoch":3}');
+  assert.equal(run(a, { did: SHEM }).code, 0);
+  const dest = destinationOf(STEP_REF, SHEM);
+  const before = refAt(forge, dest);
+  for (const body of ['{"epoch":2}', '{}', 'broken']) {
+    note(a, body);
+    const result = run(a, { did: SHEM });
+    assert.equal(result.code, 2, result.text);
+    assert.match(result.text, /epoch/);
+    assert.equal(refAt(forge, dest), before);
+  }
 });

@@ -2801,13 +2801,13 @@ fn a_put_brit_refuses_as_newer_is_refused_and_records_nothing() {
             get_stdout: String::new(),
             get_stderr: String::new(),
             put_exit: 3,
-            put_stderr: "brit build put: refusing to replace a brit.build@3 note on abc with brit.build@2; the existing note is newer\n".into(),
+            put_stderr: "brit build put: refusing to replace a brit.build@4 note on abc with brit.build@3; the existing note is newer\n".into(),
         }
         },
         None,
     );
-    refused_with(&run, "holds a brit.build@3 note");
-    assert_eq!(run.puts, ["put epoch=2"], "brit was asked once, at epoch 2");
+    refused_with(&run, "holds a brit.build@4 note");
+    assert_eq!(run.puts, ["put epoch=3"], "brit was asked once, at epoch 3");
     // The note was only found newer at the put, after the store writes: no Produce was appended
     // (the custody blobs may remain, and the refusal says so).
     assert!(events(&run.root).is_empty(), "a Produce was written");
@@ -2819,7 +2819,7 @@ fn a_held_newer_note_is_refused_before_any_put_or_store_write() {
         |_| Standing {
             get_stdout: String::new(),
             get_stderr: format!(
-                "held: {} note epoch 3 is not implemented by this reader\n",
+                "held: {} note epoch 4 is not implemented by this reader\n",
                 "a".repeat(40)
             ),
             put_exit: 0,
@@ -2827,7 +2827,7 @@ fn a_held_newer_note_is_refused_before_any_put_or_store_write() {
         },
         None,
     );
-    refused_with(&run, "holds a brit.build@3 note");
+    refused_with(&run, "holds a brit.build@4 note");
     assert!(
         run.puts.is_empty(),
         "brit was not asked to put: {:?}",
@@ -2837,7 +2837,7 @@ fn a_held_newer_note_is_refused_before_any_put_or_store_write() {
 }
 
 #[test]
-fn a_misplaced_newer_note_is_refused_under_a_writer_at_two() {
+fn a_fresh_put_replaces_a_misplaced_note_at_the_writer_epoch() {
     let run = put_against(
         |_| Standing {
             get_stdout: String::new(),
@@ -2847,9 +2847,8 @@ fn a_misplaced_newer_note_is_refused_under_a_writer_at_two() {
         },
         None,
     );
-    refused_with(&run, "holds a brit.build@3 note");
-    assert!(run.puts.is_empty());
-    assert_nothing_recorded(&run);
+    assert!(run.out.status.success(), "{}", text(&run.out));
+    assert_eq!(run.puts, ["put epoch=3"]);
 }
 
 #[test]
@@ -2875,7 +2874,7 @@ fn a_held_signature_scheme_is_refused_and_records_nothing() {
 fn a_readable_newer_note_that_differs_in_output_is_refused_and_records_nothing() {
     let run = put_against(
         |ids| {
-            let mut body: serde_json::Value = serde_json::from_str(&matching_body(ids, 3)).unwrap();
+            let mut body: serde_json::Value = serde_json::from_str(&matching_body(ids, 4)).unwrap();
             body["outputCid"] =
                 serde_json::json!("bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
             Standing {
@@ -2887,7 +2886,7 @@ fn a_readable_newer_note_that_differs_in_output_is_refused_and_records_nothing()
         },
         None,
     );
-    refused_with(&run, "holds a brit.build@3 note");
+    refused_with(&run, "holds a brit.build@4 note");
     assert!(run.puts.is_empty());
     assert_nothing_recorded(&run);
 }
@@ -2896,7 +2895,7 @@ fn a_readable_newer_note_that_differs_in_output_is_refused_and_records_nothing()
 fn an_identical_standing_note_of_a_newer_epoch_is_the_idempotent_path() {
     let run = put_against(
         |ids| Standing {
-            get_stdout: matching_body(ids, 3),
+            get_stdout: matching_body(ids, 4),
             get_stderr: String::new(),
             put_exit: 3,
             put_stderr: "must not be reached\n".into(),
@@ -2920,8 +2919,8 @@ fn the_put_child_gets_the_writers_epoch_not_the_shells() {
             put_exit: 0,
             put_stderr: String::new(),
         },
-        Some("3"),
+        Some("2"),
     );
     assert!(run.out.status.success(), "{}", text(&run.out));
-    assert_eq!(run.puts, ["put epoch=2"]);
+    assert_eq!(run.puts, ["put epoch=3"]);
 }

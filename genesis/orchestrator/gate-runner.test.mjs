@@ -3243,14 +3243,14 @@ function gradeFixture(t) {
         const key = args[args.indexOf('--inputs-hash') + 1];
         return ok(JSON.stringify(local.map(row => ({
           commit: current,
-          attestation: { agentId: self, inputsHash: key, builtAt: '2026-11-25T00:00:00Z', outputCid, ...row },
+          attestation: { epoch: 3, scheme: 0, key: [237, 1], sig: [146], commit: current, agentId: self, inputsHash: key, builtAt: '2026-11-25T00:00:00Z', outputCid, ...row },
         }))));
       }
       if (command === buildRef && args[3] === 'get') {
         const step = args[args.indexOf('--step') + 1];
         const requested = calls.find(call => call.command === buildRef && call.args[3] === 'find')?.args;
         const row = typeof ci === 'function' ? ci(requested?.[requested.indexOf('--inputs-hash') + 1]) : ci;
-        return ok(step.startsWith('ci:') && row ? JSON.stringify(row) : '');
+        return ok(step.startsWith('ci:') && row ? JSON.stringify({ epoch: 3, scheme: 0, key: [237, 1], sig: [146], commit: current, ...row }) : '');
       }
       if (command === buildRef && args[3] === 'put') {
         return acceptEvidence ? ok('fixture-attestation') : { status: 1, stdout: '', stderr: 'fixture refuses writes' };
