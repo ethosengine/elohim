@@ -22,27 +22,30 @@ const device = 'did:key:z6MkgHjuD5WZ3JFJFv51NZwN61LYaDowFfm3REjiqSuYxMbu';
 const files = ['brit', 'brit-build-ref', 'brit-rebase-retained', 'brit-verify'];
 const target = { triple: 'x86_64-unknown-linux-gnu', isa: 'x86-64-v2' };
 const sha = bytes => createHash('sha256').update(bytes).digest();
-const recordCid = bytes => base32.encode(Buffer.from([1, 0x71, 0x12, 32, ...sha(bytes)]));
-const blob = bytes => base32.encode(Buffer.from([1, 0x55, 0x1e, 32, ...blake3(bytes)]));
+export const recordCid = bytes => base32.encode(Buffer.from([1, 0x71, 0x12, 32, ...sha(bytes)]));
+export const blob = bytes => base32.encode(Buffer.from([1, 0x55, 0x1e, 32, ...blake3(bytes)]));
 const json = value => Buffer.from(JSON.stringify(value));
 
 // Apply only to the private fixture. Keep the complete shared v2 envelope and
 // artifact constraints. A CLI executable has no installed DNA roles to bind.
-const schema = JSON.parse(
-  readFileSync(join(root, 'elohim/rakia/schemas/v1/release-manifest.schema.json'))
-);
-schema.properties.artifactClass = { const: 'tool-binary' };
-schema.properties.channelId = { const: channel };
-schema.properties.declaredReach = { const: 'private' };
-schema.properties.appliesTo = { const: { tool: 'brit', ...target } };
-const roleCheck = schema.allOf.find(rule =>
-  rule.else?.properties.appliesTo.required.includes('roles')
-);
-assert.equal(roleCheck.if.properties.artifactClass.const, 'app-bundle');
-delete roleCheck.else;
-const validate = new Ajv({ strict: false }).compile(schema);
+export function toolValidator(channel, appliesTo) {
+  const schema = JSON.parse(
+    readFileSync(join(root, 'elohim/rakia/schemas/v1/release-manifest.schema.json'))
+  );
+  schema.properties.artifactClass = { const: 'tool-binary' };
+  schema.properties.channelId = { const: channel };
+  schema.properties.declaredReach = { const: 'private' };
+  schema.properties.appliesTo = { const: appliesTo };
+  const roleCheck = schema.allOf.find(rule =>
+    rule.else?.properties.appliesTo.required.includes('roles')
+  );
+  assert.equal(roleCheck.if.properties.artifactClass.const, 'app-bundle');
+  delete roleCheck.else;
+  return new Ajv({ strict: false }).compile(schema);
+}
+const validate = toolValidator(channel, { tool: 'brit', ...target });
 
-export function project(rows) {
+export function project(rows, source = commit) {
   const commitments = new Set(rows.filter(r => r.record.kind === 'commitment').map(r => r.cid));
   const changes = new Map();
   for (const { cid, record: r } of rows) {
@@ -51,9 +54,9 @@ export function project(rows) {
     const [status, station, ...tags] = r.classifiedAs;
     if (
       !['report:DONE', 'report:DONE_WITH_CONCERNS'].includes(status) ||
-      !tags.includes('commit:' + commit) ||
+      !tags.includes('commit:' + source) ||
       !station ||
-      !tags.some(t => t.startsWith('evidence:'))
+      !tags.some(t => /^evidence:\S+/.test(t))
     )
       continue;
     for (const key of r.fulfills ?? []) {
@@ -122,17 +125,27 @@ export function manifest(dir, changes) {
 }
 
 export function publish(store, dir, changes) {
-  const release = manifest(dir, changes);
+  return publishRelease(store, dir, manifest(dir, changes));
+}
+
+export function publishRelease(store, dir, release) {
+  const channel = release.channelId;
   const body = json(release);
   const cid = blob(body);
   const key = release.derivation.keyCid;
+  assert.equal(release.declaredReach, 'private');
+  assert.match(channel, /^runtime:tool-binary:private:[a-z0-9-]+$/);
+  assert.match(key, /^bafyrei[a-z2-7]{52}$/);
   mkdirSync(store, { recursive: true, mode: 0o700 });
   const stage = mkdtempSync(join(store, '.stage-'));
   try {
     for (const { filename, blobCid } of release.artifacts) {
+      assert.match(filename, /^[a-z][a-z0-9-]*$/);
+      assert.match(blobCid, /^bafkr4i[a-z2-7]{52}$/);
       const path = join(stage, blobCid);
-      writeFileSync(path, readFileSync(join(dir, filename)), { flag: 'wx' });
-      assert.equal(blob(readFileSync(path)), blobCid);
+      const bytes = readFileSync(join(dir, filename));
+      assert.equal(blob(bytes), blobCid);
+      writeFileSync(path, bytes, { flag: 'wx' });
     }
     writeFileSync(join(stage, cid), body, { flag: 'wx' });
     writeFileSync(join(stage, 'head'), json({ key, cid }), { flag: 'wx' });
