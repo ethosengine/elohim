@@ -576,7 +576,7 @@ async function runGate(t, w, repo, mode, extraEnv = {}) {
   return { status, text, lines: text.split('\n').filter(Boolean) };
 }
 
-const green = (commit, extra = {}) => ({ commit, attestation: { success: true, agentId: PUBLIC_KEY, builtAt: '2026-11-21T00:00:00Z', outputCid: OUTPUT_CID, ...extra } });
+const green = (commit, extra = {}) => ({ commit, attestation: { epoch: 3, scheme: 0, key: [1], sig: [2], commit, success: true, agentId: PUBLIC_KEY, builtAt: '2026-11-21T00:00:00Z', outputCid: OUTPUT_CID, ...extra } });
 
 for (const reuse of [false, true]) {
   test(`GATE_INPUTS=shadow and off decide, record and time identically (${reuse ? 'a reused green' : 'a run that records'})`, async function shadow_equals_off(t) {

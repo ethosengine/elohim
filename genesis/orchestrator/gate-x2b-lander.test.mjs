@@ -807,7 +807,7 @@ test('F3 review (2): a carried green after a carried red: the green is recorded 
 test('F3 review (4): the lander\'s own evidence beside a published carried verdict', async t => {
   const own = (closure, success) => [{
     commit: F3_HEAD,
-    attestation: { inputsHash: closure, success, agentId: 'f3-lander-self', builtAt: '2026-12-04T10:00:00Z',
+    attestation: { epoch: 3, scheme: 0, key: [1], sig: [2], commit: F3_HEAD, inputsHash: closure, success, agentId: 'f3-lander-self', builtAt: '2026-12-04T10:00:00Z',
       outputCid: [0x12, 0x20, ...Array(32).fill(7)] },
   }];
   await t.test('an own green and a carried red: the red refuses', t2 => {
