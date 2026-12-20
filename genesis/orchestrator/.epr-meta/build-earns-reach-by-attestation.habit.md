@@ -36,6 +36,8 @@ retire-when: >
   builds, releases and content graduate through one reach verb enforced by the DNA and a single
   habit states that verb for every kind of artifact, so a build-specific statement adds nothing.
 ---
+DELTA 2026-12-20 (status unchanged) — F6-k1 renewed on corrected storage totals (5,945 unfiltered, 58 ignored, one nested), both focused tests green and independent review bafyreihh6q233. Shadow only. Appointment pending.
+
 DELTA 2026-12-02 (unwired, X1): five gate-evidence checks pass on Ethosengine for sibling reuse inventory, including separate eprfs helper edits changing the closure key and an unchanged pinned gate consuming a changed parent step. The pin fixture also verifies refusal when the module store is missing.
 
 DELTA 2026-11-25 (still UNWIRED, inactive; no check added to this habit): the acts a device performs for its other devices (a gate verdict crossing and the sibling verdict read, a hand-over's intent and misses, the lander's carry read, the household head landing, berth's steward lease view) now run the device's head epr through one resolver, `genesis/orchestrator/device-epr.mjs`, whatever release the invoking session is pinned to; readings, cycle timing and session identity keep the session's pin. After review the rule is the landed head, full stop: neither `EPR_BIN` nor the session's pin is consulted and no age is compared (a rolled-back head is the device's decision); the head is admitted only as a regular executable file inside the bin store, is re-read on every resolution, and an unreadable head keeps the old resolution with one line. Evidence: `device-epr.test.mjs` 11/11 against a fake bin store, berth's enabled-resolver tests 4/4. Not shown: a crossing on two real devices.

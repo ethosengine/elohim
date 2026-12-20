@@ -1,0 +1,122 @@
+---
+id: ci-fence-scope-2026-12-20
+status: Draft
+cites: []
+---
+
+# When can a sibling green cover a governance change?
+
+**Keep the build deferred.** The [18 December design](../docs/superpowers/specs/2026-12-18-fence-scope-per-gate-rule-design.md) records yes on questions 1–6, 8 and 9. Question 7 remains for Matthew at build time. Should the native decision be a leg of `epr flow carry admit-verdict` or a dedicated verb? Prefer the existing admission call if it can pin the same reader and remote objects and explain each row. A separate verb would need to prove identical bindings at the point of use.
+
+At `d831c60040d1`, `governanceChangeAt` still rejects sibling reuse across the push with `governance-class change: <path>`. The J/K/S shadow reads local origin/dev, uses a literal import walk and recognizes an admitted reader head. It cannot certify remote ancestry. Its answers never authorize reuse. Even the proposed rule leaves the ordinary manifest, pin, recipe, selector, red, dirt, grant and derivation checks intact. A refusal means run the selected gate if no other valid evidence survives. An upstream check stays upstream.
+
+## Decision table for a selected gate
+
+Read each row against a candidate and **one** sibling result. The symbols below expand into the proposed log text prefixed by the project name and `fence-scope (shadow): `. These are review expectations. The current shadow has different output.
+
+- **D** — `would refuse: shared judge <path>` for all enrolled gates, including edits to classification, key computation, signing decisions, hook or table. Compare both ends using installed code. Take T from push stdin for the actual target. An all-zero tip keeps the whole fence. Compute the merge-base range from objects without grafts or replacements and include submodules. Check shared decision paths even if absent from today's governance list.
+- **J** — `would refuse: machinery outside the key <path>` for an unkeyed judge or program in this gate's inventory. For bytes in the key use **K** — `would admit (K: <path>)` only with equal key. An obsolete key misses. A changed recipe still faces the ordinary recipe check, including `gate recipe program changed: <path>`. A keyed file cannot exempt a shared judge.
+- **S** — crossing changes require a verified typed derivation. For ordinary rows expect `would refuse: substrate, legacy row`. **S1** identifies orchestrator's native source view. **S2** identifies a successful clean grant-backed eprfs-live-corpus carry with driver and target counts. See gate-task.mjs, gate-runner.mjs and gate-evidence.mjs (recordEvidence and derivation binding). These are conditional producer paths, with no assertion that a qualifying sibling row exists. A signed Brit note alone is insufficient. The ordinary eprfs gate and the corpus are separate.
+- **U** — `would admit (not run or keyed by this gate)` only for a path outside both the key and machinery, with complete inventory and audited path reads. A whole-tree key uses K for covered changes. Missing proof gives `would refuse: incomplete coverage <path>`. Recompute for every changed path, including removals under the destination rules.
+- **Run** means outside the reuse list regardless of inventory. **Upstream** means inspect the pin's attestation. Neither reaches a sibling fence or generates a hypothetical admission.
+
+For any possible admission verify the row's minting commit against the candidate. Missing objects give `would refuse: minting commit unavailable <commit>`. Changed decision bytes or machinery digest give `would refuse: row minted under different machinery at <commit>`. Try the next row only where normal selection allows. A dropped read is `unobserved: <budget | error>` in shadow and a refusal for **every gate in the push** under enforcement (§2.2 step 6). The specific §3.4 exception is an absent minting commit, which eliminates only that row. For mixed changes report all affected paths, with shared refusal first, then crossing, then local checks. Never let an admission cancel a refusal.
+
+The snapshot joins loadGateRegistry, pool-policy.json gate_reuse.projects, gateMachineryInventoryAt and execRootExpectation at the revision above. A digest prefix marks a complete execution inventory. A dash marks missing coverage or an upstream check. Of 65 projects, 29 passed the execution check, including all 25 enrolled projects. Four more have coverage without enrollment. The other 33 local projects and three upstream checks are excluded. The recipe is relative to the declared working directory for local justfiles.
+
+| Gate | Recipe | Inventory | Own judge | Recipe edit | Shared | Crossing | Unrelated |
+|---|---|---|---|---|---|---|---|
+| address-profile-lint | `_gate-address-profile-lint` | — | Run | Run | Run | Run | Run |
+| agentic-shift | `_gate-agentic-shift` | — | Run | Run | Run | Run | Run |
+| agentic-tools | `_gate-agentic-tools` | — | Run | Run | Run | Run | Run |
+| app-lifecycle-contracts | `gate` | — | Run | Run | Run | Run | Run |
+| brit | `attested` | — | Upstream | Upstream | Upstream | Upstream | Upstream |
+| browser-bridge | `gate` | 56c0ee811a | J/K | J/K | D | S | U/K |
+| cargo-bridge | `gate` | eccf86ebd4 | Run | Run | Run | Run | Run |
+| cargo-coverage | `_gate-cargo-coverage` | — | Run | Run | Run | Run | Run |
+| consent-grant | `_gate-consent-grant` | daff71d046 | J/K | J/K | D | S | U/K |
+| constants-sync | `_gate-constants-sync` | — | Run | Run | Run | Run | Run |
+| dialogue-stasis | `_gate-dialogue-stasis` | — | Run | Run | Run | Run | Run |
+| dna-extern-lints | `_gate-dna-extern-lints` | — | Run | Run | Run | Run | Run |
+| domain-types | `_gate-domain-types` | — | Run | Run | Run | Run | Run |
+| doorway | `_gate-doorway` | b795c3bda9 | J/K | J/K | D | S | U/K |
+| doorway-app | `gate` | — | Run | Run | Run | Run | Run |
+| elements-codegen | `_gate-elements-codegen` | — | Run | Run | Run | Run | Run |
+| elohim-address | `_gate-elohim-address` | — | Run | Run | Run | Run | Run |
+| elohim-app | `gate` | — | Run | Run | Run | Run | Run |
+| elohim-ark | `_gate-elohim-ark` | 9c5a4b7351 | J/K | J/K | D | S | U/K |
+| elohim-blob-store | `gate` | bad76326c9 | Run | Run | Run | Run | Run |
+| elohim-compute | `_gate-elohim-compute` | 17166bdc97 | J/K | J/K | D | S | U/K |
+| elohim-epr | `_gate-elohim-epr` | af0368adba | J/K | J/K | D | S | U/K |
+| elohim-error | `gate` | 4ba22513d2 | J/K | J/K | D | S | U/K |
+| elohim-library | `_gate-elohim-library` | — | Run | Run | Run | Run | Run |
+| elohim-live-session | `_gate-elohim-live-session` | 2cbf8b73ed | J/K | J/K | D | S | U/K |
+| elohim-placement | `gate` | 3961a06e94 | J/K | J/K | D | S | U/K |
+| elohim-sdk | `_gate-elohim-sdk` | — | Run | Run | Run | Run | Run |
+| elohim-settings | `gate` | 4ba22513d2 | J/K | J/K | D | S | U/K |
+| elohim-storage | `_gate-elohim-storage` | d0fb109624 | J/K | J/K | D | S | U/K |
+| elohim-storage-client | `_gate-elohim-storage-client` | 3039efa60e | Run | Run | Run | Run | Run |
+| elohim-storybook | `_gate-elohim-storybook` | — | Run | Run | Run | Run | Run |
+| epr-app-package | `_gate-epr-app-package` | — | Run | Run | Run | Run | Run |
+| epr-storage | `_gate-epr-storage` | — | Run | Run | Run | Run | Run |
+| epr-ts | `_gate-epr-ts` | 09a25d5b6f | J/K | J/K | D | S | U/K |
+| eprfs | `_gate-eprfs` | d58e9b0b8d | J/K | J/K | D | S | U/K |
+| eprfs-live-corpus | `_gate-eprfs-live-corpus` | 9ab91fe80f | J/K | J/K | D | S2 | U/K |
+| eprfs-ts | `gate` | — | Run | Run | Run | Run | Run |
+| genesis | `gate` | 9f9af8e7d9 | J/K | J/K | D | S | U/K |
+| genesis-a2o | `_gate-genesis-a2o` | — | Run | Run | Run | Run | Run |
+| gherkin-prepush-lint | `_gate-gherkin-prepush-lint` | — | Run | Run | Run | Run | Run |
+| hc-dbtool | `_gate-hc-dbtool` | 67c8477ed8 | J/K | J/K | D | S | U/K |
+| host-contract | `gate` | — | Run | Run | Run | Run | Run |
+| jenkins-bridge | `gate` | ff8269af67 | J/K | J/K | D | S | U/K |
+| k8s-bridge | `gate` | fcfcdb3558 | J/K | J/K | D | S | U/K |
+| manifest-hygiene | `_gate-manifest-hygiene` | — | Run | Run | Run | Run | Run |
+| memory-ceremony | `_gate-memory-ceremony` | — | Run | Run | Run | Run | Run |
+| orchestrator | `gate` | 2fe266044c | J/K | J/K | D | S1 | U/K |
+| orchestrator-tree | `gate-tree` | c10f7ee19c | J/K | J/K | D | S | U/K |
+| pipeline-list-fresh | `_gate-pipeline-list-fresh` | — | Run | Run | Run | Run | Run |
+| rakia | `attested` | — | Upstream | Upstream | Upstream | Upstream | Upstream |
+| rakia-codegen | `_gate-rakia-codegen` | — | Run | Run | Run | Run | Run |
+| rakia-validate | `_gate-rakia-validate` | — | Run | Run | Run | Run | Run |
+| reach-drift | `_gate-reach-drift` | c08a7d0c2d | Run | Run | Run | Run | Run |
+| rust-style | `_gate-rust-style` | — | Run | Run | Run | Run | Run |
+| rust-style-checker | `_gate-rust-style-checker` | b26a3a5dc5 | J/K | J/K | D | S | U/K |
+| schema-codegen | `_gate-schema-codegen` | — | Run | Run | Run | Run | Run |
+| schema-dna | `_gate-schema-dna` | 4ed3a40caf | J/K | J/K | D | S | U/K |
+| schema-validate | `_gate-schema-validate` | — | Run | Run | Run | Run | Run |
+| seam-contracts | `_gate-seam-contracts` | 55f4c6a21a | J/K | J/K | D | S | U/K |
+| seam-guidance-contracts | `_gate-seam-guidance-contracts` | — | Run | Run | Run | Run | Run |
+| sophia | `attested` | — | Upstream | Upstream | Upstream | Upstream | Upstream |
+| steward-node | `_gate-steward-node` | d58d6acbef | J/K | J/K | D | S | U/K |
+| storage-client-ts | `gate` | — | Run | Run | Run | Run | Run |
+| sweettest-check | `_gate-sweettest-check` | — | Run | Run | Run | Run | Run |
+| workspace-bridge | `gate` | a2845ea96b | J/K | J/K | D | S | U/K |
+
+## Adversarial walkthrough
+
+At the snapshot, 280 tests passed across gate-fence-scope, gate-evidence, gate-governance-paths and gate-recipe-key. Another 91 passed across gate-bootstrap-inventory, gate-input-audit and gate-key-moves-read. Reproduce with Node's test runner on those seven .test.mjs files. The examples apply the proposed decisions by hand to those controls. They do not count as shadow landings.
+
+| Attempt | Control exercised | Required outcome |
+|---|---|---|
+| Candidate deletes its classifier entry and alters the hook | Destination-only table and missing-table tests | D for every enrolled gate. The current governance list omits some design paths including the hook. A future implementation must test DEC before any no-GOV return. |
+| Replace the peer reader after a failed local push | Store-release check in shadow | Pin one reader CID for lookup and admission. Even S1/S2 get `would refuse: substrate, reader release <cid> from <commit> not on the destination` unless its source is an ancestor of T. |
+| Omit a loader, dependency or pinned manifest | Bootstrap shadowing and missing-store tests, ignored-read mutation fixture | No U. Refuse incomplete coverage for that gate. A stale digest cannot replace an audited inventory. |
+| Replay signed bytes for an older input alongside a legacy green | Wrong commit, refused typed row and derivation mismatch tests | `would refuse: substrate, derivation mismatch <commit>` for a stale binding. Preserve signature refusal from the native reader. Never downgrade the rejected row. |
+| Change gate-doorway.sh and a peer substrate file together | Program inventory and S classification tests | Assuming the program is an explicit per-gate exception, Doorway fails S on an ordinary row even when K matches. A valid S1 row still needs U or K for the script and the mint check. Adding gate-runner.mjs yields D for both. |
+| Omit reader provenance or time out before lookup | Missing reader and failed range controls | `would refuse: substrate, missing reader provenance <cid>` for unknown source. A timeout is unobserved and earns no credit. |
+
+## Independent review and disposition
+
+The reviewer exercised the path classifier and sibling fallback with controlled inputs. The following findings are incorporated. Probe output is in Ethosengine’s ci-six/fence-probes.txt.
+
+1. **Scope gap, open for Matthew.** The current list matches peer.rs but misses peer/verdict_derivation.rs, whose judge peer.rs calls. The approved crossing list names peer.rs and eprfs-peer/**. A change confined to the judge module escapes it. Propose covering the verifier and its transitive inputs as crossing code before any build. Until ruled, give no readiness credit for this case. The hook also misses today's list. Ruling 6 already adds .husky/** to DEC. The proposed ordering above resolves the tension with §2.2's governance-only precondition by including DEC in the trigger. Check this explicitly before implementation.
+2. **Scope of failure, corrected.** Read failures affect the entire push apart from the missing-commit exception above.
+3. **Separate legacy fallback, corrected.** reusableHit accepted a separate legacy green alongside an unbound or held typed result, and rejected signature refusal and red. Under crossing changes reject **every** legacy candidate before fallback. The unbound typed row and the separate legacy row each get their own reason.
+4. **Commit equivalence, corrected.** Compare machinery and inputs at both commits. Requiring identical commit IDs would exclude legitimate reuse.
+5. **Ruling boundaries, clarified.** All of pool-policy.json remains D. Treat suite-reads.json and gate test modules as per-gate only after proving suite key coverage and excluding shared decision reads. Keep D on uncertainty. A candidate can still remove the call itself. Ruling 8 accepts this residual with a structural call-site test and ledger reconciliation for omitted readings. Neither is an installed hook.
+
+## Evidence required before changing authority
+
+First demonstrate independent signed results for the expensive gates, including ordinary EPRFS, storage, Doorway and steward-node. Require verifiable result bytes, admitted distinct signer, a signed minting commit, exact method and equivalent candidate inputs and closure (the two commits may differ), and refusal on tampering and missing provenance. Recheck producer and verifier coverage when the registry changes. The corpus path expands the design's one-producer inventory but cannot answer for those gates.
+
+Only after the steward releases the build, run the revised shadow alongside paid execution. Count ten landings with at least one would-admit each, report gate total separately, compare every admitted result and fail on any difference. Report dropped reads separately. Require identical readings on Ethosengine and Shem for the same candidate, destination and rows, independent review of the built code and the outstanding interface ruling. Fence-scope and CD-fence-scope remain open.

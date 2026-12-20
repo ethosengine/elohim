@@ -23,6 +23,8 @@ retire-when: >
   dataplane in a collective space (S2), so this repo-local queue adds no information; or it retires
   together with push-delivers-within-budget.
 ---
+DELTA 2026-12-20 (status unchanged) — F1 and F3b revalidated with independent approvals bafyreidftyziy and bafyreid57676b. Staged recovery to held bytes and 25/25 enrolled inventories. ThinkPad dc2b31288102 produced both greens itself, leaving F4-ask open.
+
 DELTA 2026-12-17 (K7, RED preserved). Two local queue tests and two focused unit tests passed. A conformance copy left the next fetch cold, recorded a labelled Use without custody, refused an occupied destination and cleaned up on cancellation. Live reciprocal method draws remain open.
 
 DELTA 2026-12-17 (RED preserved, K7) — 202 artifact tests and five receipt checks passed locally. QEMU Nehalem admitted K6 storage and refused the higher ISA diagnostic. F2r and F1r await live receipts. After two concurrent fixtures shared a relay DID and counted two releases, a distinct RoundTripHost DID restored one release. Two four-thread live_room runs passed all six active tests.

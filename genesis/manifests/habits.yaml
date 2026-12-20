@@ -2535,10 +2535,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-19 (status unchanged). The checker tampering fixture reproduced EACCES on a mode 0500 file as an unprivileged owner. Replacing the disposable file with the same mode reached all three damage assertions. Both advisory test files passed 32/32.
-    evidence-fingerprint: sha256:b3dcaac3c194e5cc
-    evidence-bytes: 14181
-    evidence-entries: 32
+      DELTA 2026-12-20 (status unchanged) — F6-k1 renewed on corrected storage totals (5,945 unfiltered, 58 ignored, one nested), both focused tests green and independent review bafyreihh6q233. Shadow only. Appointment pending.
+    evidence-fingerprint: sha256:01f3c135d4d76747
+    evidence-bytes: 14406
+    evidence-entries: 33
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-19 (CD-ci-stage-selection open). Jenkins #2719 and #2721–2724 verified 5/10 with all stages paid. #2720 unstable was excluded. #2724 matched #2723 across distinct commits and correctly proposed a Rust skip. Zero incorrect skips.
-    evidence-fingerprint: sha256:90304e957de7de5e
-    evidence-bytes: 87621
-    evidence-entries: 114
+      DELTA 2026-12-20 (status unchanged) — Fence-scope review at d831c60040d1 covers 65 gates and 371 focused checks. The reader module escapes the current path list. See ci-fence-scope.md for the ruling needed. Build deferred and shadow unchanged.
+    evidence-fingerprint: sha256:7e268e0793cf3c2f
+    evidence-bytes: 87868
+    evidence-entries: 115
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-19 (private F3). Shem #9321 on released 8cc1150d with fresh request #673 passed 10 races, 12 refusals, 3 restarts and 4 offline recoveries with empty quarantine. Pack transfer remained device-local.
-    evidence-fingerprint: sha256:2567d72f62075ef8
-    evidence-bytes: 136533
-    evidence-entries: 181
+      DELTA 2026-12-20 (status unchanged) — F1 and F3b revalidated with independent approvals bafyreidftyziy and bafyreid57676b. Staged recovery to held bytes and 25/25 enrolled inventories. ThinkPad dc2b31288102 produced both greens itself, leaving F4-ask open.
+    evidence-fingerprint: sha256:c76591747e81f309
+    evidence-bytes: 136793
+    evidence-entries: 182
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
