@@ -849,7 +849,8 @@ fn task_run_reuses_an_admitted_attestation_and_runs_nothing() {
     let output = elohim_epr::cid::compute_cid(b"verdict").to_bytes();
     let rows = json!([{"commit": head, "attestation": {
         "agentId": "me", "builtAt": "2026-10-26T10:00:00Z", "success": true,
-        "outputCid": output, "signature": "sig",
+        "outputCid": output, "epoch": 3, "scheme": 0, "commit": head,
+        "key": [237, 1], "sig": [1, 2],
     }}]);
     let task = task_fixture(root.path(), "brit-gate:fixture", "touch ran; exit 0", &rows);
     let reuse =
@@ -908,7 +909,8 @@ fn task_run_reuses_under_a_brit_without_signer() {
     let output = elohim_epr::cid::compute_cid(b"verdict").to_bytes();
     let rows = json!([{"commit": head, "attestation": {
         "agentId": "me", "builtAt": "2026-10-26T10:00:00Z", "success": true,
-        "outputCid": output, "signature": "sig",
+        "outputCid": output, "epoch": 3, "scheme": 0, "commit": head,
+        "key": [237, 1], "sig": [1, 2],
     }}]);
     let task = task_fixture_with(
         root.path(),
@@ -966,7 +968,8 @@ fn task_run_does_not_reuse_beside_an_unverifiable_note() {
     let output = elohim_epr::cid::compute_cid(b"verdict").to_bytes();
     let rows = json!([{"commit": head, "attestation": {
         "agentId": "me", "builtAt": "2026-10-26T10:00:00Z", "success": true,
-        "outputCid": output, "signature": "sig",
+        "outputCid": output, "epoch": 3, "scheme": 0, "commit": head,
+        "key": [237, 1], "sig": [1, 2],
     }}]);
     let task = task_fixture_with(
         root.path(),
