@@ -355,7 +355,7 @@ function repoWithNotes(inherited = process.env) {
     return git('rev-parse', 'HEAD');
   };
   const note = (step, sha, body) =>
-    git('-c', 'user.name=brit', '-c', 'user.email=b@b', 'notes', '--ref', `refs/notes/brit/build/${encodeURIComponent(step)}`, 'add', '-f', '-m', JSON.stringify(body), sha);
+    git('-c', 'user.name=brit', '-c', 'user.email=b@b', 'notes', '--ref', `refs/notes/brit/build/${encodeURIComponent(step)}`, 'add', '-f', '-m', JSON.stringify({ ...body, epoch: 3, scheme: 0, key: [1], sig: [2], commit: sha }), sha);
   // The payload brit-build-ref writes: the whole BuildAttestationContentNode, camelCase, with
   // each CID serialized as its bytes.
   const cid = [1, 85, 18, 32, ...Array(32).fill(0)];
@@ -518,7 +518,7 @@ const refuse = reason => { process.stderr.write(miss + '\\nunverifiable: ' + sha
 if (body === null) { process.stderr.write(miss + '\\n'); process.exit(0); }
 let node;
 try { node = JSON.parse(body); } catch (e) { refuse('does not decode: ' + e.message); }
-const fields = ['agentId','buildDurationMs','builtAt','hardwareProfile','inputsHash','manifestCid','outputCid','signature','stepName','success'];
+const fields = ['epoch','scheme','key','sig','commit','agentId','buildDurationMs','builtAt','hardwareProfile','inputsHash','manifestCid','outputCid','signature','stepName','success'];
 const extra = Object.keys(node).find(k => !fields.includes(k));
 if (extra) refuse('does not decode: unknown field \`' + extra + '\`, expected one of ' + fields.map(f => '\`' + f + '\`').join(', ') + ' at line 1 column 1');
 if (!/^[0-9a-f]{128}$/.test(String(node.signature))) refuse('signature does not verify: invalid signature hex');
@@ -563,7 +563,7 @@ const showNote = (dir, step, sha) => JSON.parse(fixtureGit(dir, ['notes', '--ref
 /** repoWithNotes plus one ci: note the NEW brit refuses (bad signature) and one gate: note outside the series. */
 function repoWithRefusedNote() {
   const r = repoWithNotes();
-  const body = { manifestCid: [1], stepName: 'ci:elohim-edge', inputsHash: 't', outputCid: [1], agentId: '00', hardwareProfile: {}, buildDurationMs: 60_000, builtAt: '2026-09-24T10:05:00+00:00', success: true, signature: 'f'.repeat(128) };
+  const body = { epoch: 3, scheme: 0, key: [1], sig: [2], commit: r.c1, manifestCid: [1], stepName: 'ci:elohim-edge', inputsHash: 't', outputCid: [1], agentId: '00', hardwareProfile: {}, buildDurationMs: 60_000, builtAt: '2026-09-24T10:05:00+00:00', success: true, signature: 'f'.repeat(128) };
   addNote(r.dir, 'ci:elohim-edge', r.c1, body);
   addNote(r.dir, 'gate:x', r.c2, { ...body, stepName: 'gate:x', signature: 'ab'.repeat(64), builtAt: '2026-09-24T11:30:00+00:00' });
   return r;
@@ -738,4 +738,14 @@ test('the series carries the verification label into runs and the CLI output', (
   const failed = spawnSync('node', [cli, '--from', 'attestations', '--repo', dir], { encoding: 'utf8', env: { ...fixtureGitEnv(dir), BRIT_BUILD_REF_BIN: NEW_BRIT, BRIT_STUB_GIT_FAIL: '1' } });
   assert.equal(failed.status, 2, 'a git failure is NOT MEASURED, not a fallback to Jenkins');
   assert.match(failed.stderr, /NOT MEASURED/);
+});
+
+test('legacy CI attachments and copied @3 notes supply no commit for the series', () => {
+  const { dir, c1, c2 } = repoWithNotes();
+  const original = showNote(dir, 'ci:elohim', c1);
+  addNote(dir, 'ci:elohim', c2, original);
+  addNote(dir, 'ci:elohim', c1, { ...original, epoch: 2 });
+  for (const buildRefBin of [null, NEW_BRIT]) {
+    assert.deepEqual(readBuildAttestations(dir, { buildRefBin }).map(a => a.step), ['elohim-edge']);
+  }
 });

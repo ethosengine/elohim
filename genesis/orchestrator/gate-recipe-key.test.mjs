@@ -1412,7 +1412,7 @@ async function runFixture(t, mode, { reuse }) {
   const deviceBin = join(store, 'current', 'epr');
   mkdirSync(dirname(deviceBin), { recursive: true });
   writeFileSync(deviceBin, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  const green = { commit: head, attestation: { success: true, agentId: PUBLIC_KEY, builtAt: '2026-11-21T00:00:00Z', outputCid: OUTPUT_CID } };
+  const green = { commit: head, attestation: { epoch: 3, scheme: 0, key: [1], sig: [2], commit: head, success: true, agentId: PUBLIC_KEY, builtAt: '2026-11-21T00:00:00Z', outputCid: OUTPUT_CID } };
   let now = 0n;
   const recorded = [];
   const unexpected = [];

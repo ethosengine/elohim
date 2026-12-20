@@ -2428,17 +2428,24 @@ def _carrier_attestation(trusted_root, project, commit, runner, success=None):
             [binary, "--repo", trusted_root, "build", "get", "--step", f"gate:{project}",
              "--commit", commit], timeout=60, cwd=trusted_root)
         node = json.loads(out) if code == 0 else None
-        values = tuple(node.get(name) for name in ("inputsHash", "builtAt", "agentId"))
-        if (not isinstance(node, dict)
-                or any(not isinstance(value, str) or not value for value in values)):
+        # Read the watcher's own policy, never a candidate-supplied floor.
+        with open(os.path.join(REPO_ROOT, "genesis/orchestrator/scripts/build-note-epochs.json"),
+                  encoding="utf-8") as policy:
+            floor = json.load(policy)["commitReadFloor"]["gate"]
+        if (not isinstance(node, dict) or type(node.get("epoch")) is not int
+                or node["epoch"] != floor or node.get("commit") != commit
+                or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit)):
             return None
-        if success is not None and isinstance(node.get("success"), bool) and node["success"] is not success:
+        values = tuple(node.get(name) for name in ("inputsHash", "builtAt", "agentId"))
+        if any(not isinstance(value, str) or not value for value in values):
+            return None
+        if success is not None and node.get("success") is not success:
             return None
         built_at = datetime.datetime.fromisoformat(values[1].replace("Z", "+00:00"))
         if built_at.tzinfo is None:
             return None
         return dict(zip(("inputsHash", "builtAt", "agentId"), values))
-    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, AttributeError):
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, AttributeError, KeyError, TypeError):
         return None
 
 

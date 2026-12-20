@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-20 (F3-transport DONE_WITH_CONCERNS, bafyreiaqln2wqpl5n37um2x57fhiritbdb4mxmkrpuhi6cpxuhs7ssouhu). ThinkPad sent a 600-byte pack in two Berth notes after Shem #9725. Signed result #9727 matched the digest and merge 91594c0827ca8da0a8518bf6fca8200b8fbc8f6d. Shem #9728 reopened peer and mirror at 10/10 each with both tips retained, empty quarantine and replay refused. Only disposable fixture refs moved. A resumable transfer sized for real landings remains open before any live dev switch.
-    evidence-fingerprint: sha256:6fdfdd553a255072
-    evidence-bytes: 138012
-    evidence-entries: 185
+      DELTA 2026-12-20 (C, combined candidate). Live session pins on ThinkPad, Shem and Ethosengine all read epoch 3 (Berth 9775 and 9777 and local PID/start-time check). The disposable mirror accepted a fast-forward from epoch 2 to 3 after a fresh gate. Storage, gate Produce, walk and carrier now check the signed commit. 94 artifact integration and 211 focused library tests passed. The carrier execution-root group passed after committing its inventory pin. Joint review and device rehearsals remain open.
+    evidence-fingerprint: sha256:a6ac62bf68a14bba
+    evidence-bytes: 139249
+    evidence-entries: 188
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

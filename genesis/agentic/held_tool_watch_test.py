@@ -566,6 +566,7 @@ class CarryFixture(Fixture, NoStateDir):
         self.publish_result = (0, "[gate] eprfs evidence (carried, published after the end check): recorded\n", "")
         self.exited_at = "2030-03-17T17:46:40.123Z"
         self.attestation = {
+            "epoch": 3, "commit": self.commit, "success": True,
             "inputsHash": self.closure,
             "builtAt": "2030-03-17T17:45:00.456Z",
             "agentId": "ab" * 32,
@@ -1593,6 +1594,15 @@ class CarryTest(CarryFixture):
             self.commit, 17, self.exited_at, "a stop nobody named", self.runner)
         self.assertIn("unknown carrier stop reason", error)
         self.assertEqual(self.records(), [])
+
+    def test_legacy_or_misplaced_note_cannot_supply_carrier_evidence(self):
+        for override in ({"epoch": 2}, {"epoch": 4}, {"commit": "b" * 40}, {"success": None}):
+            with self.subTest(override=override):
+                def read(*args, **kwargs):
+                    return 0, json.dumps({**self.attestation, **override}), ""
+                with mock.patch.dict(os.environ, {"BRIT_BUILD_REF_BIN": "brit-build-ref"}):
+                    self.assertIsNone(W["_carrier_attestation"](
+                        W["REPO_ROOT"], "eprfs", self.commit, read, success=True))
 
     def test_failed_attestation_read_omits_all_three_attestation_flags(self):
         self.attestation_code = 1

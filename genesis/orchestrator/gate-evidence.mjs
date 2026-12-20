@@ -38,7 +38,7 @@ import { ciGlobMatch } from './graph-walker.mjs';
 import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, declaresDeviceEpr, deviceEprReaders, globCovers, isReadPattern, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
 import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory, TREE_TSX_ENV, treeLoaderDigest } from './suite-inventory.mjs';
 import {
-  britWriterEnv, buildNotesRef, expectedRefusal, heldNotes, misplacedLine, misplacedNotes, newerNoteThan, noteEpoch,
+  WRITER_BUILD_EPOCH, britWriterEnv, buildNotesRef, commitBound, expectedRefusal, heldNotes, misplacedLine, misplacedNotes, newerNoteThan, noteEpoch,
   readBuildNote, signedFor, unverifiableNotes,
 } from './scripts/brit-attest.mjs';
 import { LEGACY_ALL, refusesInputsFlag } from './gate-inputs.mjs';
@@ -1291,9 +1291,18 @@ export function reusableHit(evidence, {
   let ownWhy = null;
   if (row?.attestation?.success === true && row.attestation.agentId === selfId) {
     if (evidence.dirty !== false) return { reuse: false, why: evidence.dirty === true ? 'declared inputs dirty' : 'working tree state unknown' };
-    const selected = selectorCheck(row.commit);
-    if (selected.ok) return { reuse: true, row };
-    ownWhy = selected.message;
+    // Only @3 signs the tested commit. An @1/@2 attachment can be copied
+    // without invalidating the signature. Keep the row for history and red
+    // vetoes, but never pass that attachment to the path selector. A miss
+    // falls through to siblings or the normal gate and its fresh put.
+    const signed = noteEpoch(row.attestation).commit;
+    if (commitBound('gate:' + evidence.project, row.attestation, row.commit)) {
+      const selected = selectorCheck(signed);
+      if (selected.ok) return { reuse: true, row };
+      ownWhy = selected.message;
+    } else {
+      ownWhy = 'no signed commit matching this attachment; fresh gate required unless a sibling qualifies';
+    }
   }
   const refuse = why => ({ reuse: false, why: ownWhy == null ? why : `${ownWhy}; no sibling verdict stands in (${why})` });
 
@@ -1711,6 +1720,7 @@ export function recordEvidence(project, key, { corpus = null, success, seconds, 
   const ref = attestationRef(project);
   const existing = readBuildNote(attestationStep(project), commit, { buildRefBin, root, spawn });
   if (success === false && existing.state === 'verified'
+      && (WRITER_BUILD_EPOCH < 3 || commitBound(attestationStep(project), existing.node, commit))
       && existing.node.success === true && existing.node.inputsHash === key
       && typeof existing.node.agentId === 'string'
       && existing.node.agentId === selfAgentId(root, spawn, { env, buildRefBin })) {

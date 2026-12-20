@@ -179,6 +179,21 @@ export function signedFor(note, attachedTo) {
   return read.commit === attachedTo ? null : read.commit;
 }
 
+// A verified legacy signature can describe a closure but never proves
+// which commit ran it. Raw diagnostic readers must also check the shape,
+// and separately label their output as unverified.
+export function commitBound(step, note, commit) {
+  const floor = NOTE_EPOCH_FILE.commitReadFloor[step.split(':', 1)[0]];
+  const parsed = noteEpoch(note);
+  return Number.isInteger(floor) && parsed.epoch >= floor && !!parsed.commit && parsed.commit === commit;
+}
+
+export function readCommitNote(step, commit, options) {
+  const read = readBuildNote(step, commit, options);
+  if (read.state !== 'verified' || commitBound(step, read.node, commit)) return read;
+  return { state: 'held', commit, reason: 'no signed commit matching this attachment' };
+}
+
 /** The one line a misplaced note is reported with, by every reader that meets one. */
 export function misplacedLine(ref, note) {
   return `misplaced note on ${ref} at ${note.commit}: signed for commit ${note.signed}; read and not counted (a moved note does not veto)`;
@@ -195,8 +210,7 @@ export function noteSignature(note) {
 }
 
 /**
- * The build-note epoch this repository's writers write: held at 2 during the brit.build@3
- * rollout, so readers land and every device runs a brit that reads @3 before anything writes it.
+ * Fresh build notes bind their commit. Legacy notes stay readable without a backfill.
  * THE SWITCH IS THE `writer` VALUE of build-note-epochs.json (ruled 2026-11-30: not a pool-policy key, which would re-key every
  * gate that reads that file; only gates whose closure reads this file re-key when it changes).
  * The Rust readers and writers pin the same values with tests that read that file.

@@ -22,7 +22,7 @@ function buildRef() {
     if (args.includes('list')) return { status: 0, stdout: 'gate:fresh\ngate:reused\ngate:never\nother\n', stderr: '' };
     const step = args[args.indexOf('--step') + 1];
     if (step === 'gate:fresh') {
-      return { status: 0, stdout: JSON.stringify({ inputsHash: 'k-fresh', outputCid: [1, 2], agentId: 'me', success: true }), stderr: '' };
+      return { status: 0, stdout: JSON.stringify({ epoch: 3, scheme: 0, key: [1], sig: [2], commit: HEAD, inputsHash: 'k-fresh', outputCid: [1, 2], agentId: 'me', success: true }), stderr: '' };
     }
     return { status: 0, stdout: '', stderr: '' }; // absent at HEAD
   };
@@ -33,7 +33,7 @@ test('a verdict attested at another commit for the same closure is listed, with 
   const lookup = (project, head) => {
     asked.push([project, head]);
     if (project === 'reused') {
-      return { closure: 'k-reused', row: { commit: OLD, attestation: { agentId: 'me', success: true, outputCid: [3] } } };
+      return { closure: 'k-reused', row: { commit: OLD, attestation: { epoch: 3, scheme: 0, key: [1], sig: [2], commit: OLD, agentId: 'me', success: true, outputCid: [3] } } };
     }
     return { closure: 'k-never', row: null };
   };
@@ -50,7 +50,7 @@ test('a verdict attested at another commit for the same closure is listed, with 
 
 test('every listed verdict names its closure and the commit it was minted at', () => {
   const lookup = project => (project === 'reused'
-    ? { closure: 'k-reused', row: { commit: OLD, attestation: { agentId: 'me', success: true, outputCid: [3] } } }
+    ? { closure: 'k-reused', row: { commit: OLD, attestation: { epoch: 3, scheme: 0, key: [1], sig: [2], commit: OLD, agentId: 'me', success: true, outputCid: [3] } } }
     : { closure: 'k-never', row: null });
   const got = inventory(HEAD, { root: '/r', buildRefBin: '/bin/brit-build-ref', spawn: buildRef(), lookup });
   assert.deepEqual(got.verdicts.map(v => [v.project, v.closure, v.mintedAt]), [
@@ -430,4 +430,15 @@ test('freshness is the policy the daemon loaded (berth.channel.freshness_s), 90 
   assert.equal(channelFreshness({}, '/device', read), 45);
   assert.equal(channelFreshness({}, '/nowhere', read), 90);
   assert.equal(channelFreshness({}, REPO), 90, 'the committed policy');
+});
+
+test('closure fallback omits a legacy attachment and a copied signed verdict', () => {
+  for (const attestation of [
+    { success: true },
+    { epoch: 3, scheme: 0, key: [1], sig: [2], commit: HEAD, success: true },
+  ]) {
+    const lookup = () => ({ closure: 'k', row: { commit: OLD, attestation } });
+    const got = inventory(HEAD, { root: '/r', buildRefBin: 'fixture', spawn: buildRef(), lookup });
+    assert.deepEqual(got.verdicts.map(v => v.project), ['fresh']);
+  }
 });
