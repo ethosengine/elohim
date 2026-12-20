@@ -1,5 +1,5 @@
 use super::*;
-use crate::flow::{reconciliation as rec, stations};
+use crate::flow::{reconciliation as rec, stations, timing};
 use sha2::{Digest, Sha256};
 
 fn overlap(pattern: &str, path: &str) -> bool {
@@ -104,7 +104,10 @@ fn siblings(
     issues: &mut Vec<String>,
     include_contacts: bool,
 ) {
-    let fold = crate::flow::carry::DeviceFold::read(root);
+    let _leg = timing::leg("presence.siblings");
+    let fold = timing::time("device-fold.read", || {
+        crate::flow::carry::DeviceFold::read(root)
+    });
     let cache = crossing::BindingCache::load(&fold.root);
     let repo = crate::flow::repository_agent(root).ok().map(|r| r.0);
     let now = arrival::now();
@@ -115,7 +118,10 @@ fn siblings(
     if include_contacts
         && (repo.is_none()
             || repo != crate::flow::repository_agent(&fold.root).ok().map(|r| r.0)
-            || peer_contacts(&fold, rows, issues).is_none())
+            || timing::time("presence.siblings.contacts", || {
+                peer_contacts(&fold, rows, issues)
+            })
+            .is_none())
     {
         issues.push("peer contacts unavailable".into());
     }
@@ -123,8 +129,9 @@ fn siblings(
         if !fold.admits(&did) {
             continue;
         }
-        let Ok(signed) = crossing::SignedStatement::verified(&cached.statement.to_bytes(), &did)
-        else {
+        let Ok(signed) = timing::time("presence.siblings.verify", || {
+            crossing::SignedStatement::verified(&cached.statement.to_bytes(), &did)
+        }) else {
             continue;
         };
         let s = signed.statement;
@@ -205,6 +212,7 @@ fn station_rows(
     declared: &stations::Declared,
     rows: &mut Vec<Value>,
 ) {
+    let _leg = timing::leg("presence.station-rows");
     let mut by_intent = BTreeMap::new();
     for (cid, r) in records {
         if let FlowRecord::Commitment(c) = r {
@@ -218,7 +226,9 @@ fn station_rows(
         if !station.ticked && !links.iter().any(|(i, _)| by_intent.contains_key(i)) {
             continue;
         }
-        let state = rec::station_state_folded(root, records, station);
+        let state = timing::time("presence.station-rows.state", || {
+            rec::station_state_folded(root, records, station)
+        });
         let mut contributions = Vec::new();
         for (id, c) in links
             .iter()
@@ -229,10 +239,17 @@ fn station_rows(
                 .classified_as
                 .iter()
                 .find_map(|t| t.strip_prefix("session:"));
-            let evidence = rec::commitment_evidence(root, id, c, records, vec![]);
-            contributions.push(json!({"provider":c.provider.0,"session":session,"satisfies":c.satisfies.iter().map(ToString::to_string).collect::<Vec<_>>(),"evidence":evidence,"state":rec::commitment_state_of(root,records,id,c)}));
+            let evidence = timing::time("presence.station-rows.claim-evidence", || {
+                rec::commitment_evidence(root, id, c, records, vec![])
+            });
+            let state = timing::time("presence.station-rows.claim-state", || {
+                rec::commitment_state_of(root, records, id, c)
+            });
+            contributions.push(json!({"provider":c.provider.0,"session":session,"satisfies":c.satisfies.iter().map(ToString::to_string).collect::<Vec<_>>(),"evidence":evidence,"state":state}));
         }
-        let reading = rec::station_reading(root, records, station, &[]);
+        let reading = timing::time("presence.station-rows.reading", || {
+            rec::station_reading(root, records, station, &[])
+        });
         rows.push(json!({"subject":format!("station:{}",station.address),"relation":state,"path":station.path,
             "device":"local","intent":station.intent,"reading":reading,"contributions":contributions,
             "missingFulfilment":station.ticked&&!matches!(state,"fulfilled"|"accepted")}));
@@ -297,20 +314,24 @@ impl Query<'_> {
             stations::declared(root)
         };
         let mut rows = vec![];
-        let (envelopes, raw): (Vec<_>, Vec<_>) = input
-            .into_iter()
-            .partition(|(_, record)| crossing::is_envelope_record(record));
-        facts(
-            &mut rows,
-            "local",
-            work::open(&raw).into_values().collect(),
-            vec![],
-            true,
-        );
+        let (envelopes, raw): (Vec<_>, Vec<_>) = timing::time("ledger.local-records", || {
+            input
+                .into_iter()
+                .partition(|(_, record)| crossing::is_envelope_record(record))
+        });
+        timing::time("presence.offers", || {
+            facts(
+                &mut rows,
+                "local",
+                work::open(&raw).into_values().collect(),
+                vec![],
+                true,
+            );
+        });
         #[cfg(feature = "peer")]
-        lanes(&raw, &mut rows);
+        timing::time("presence.lanes", || lanes(&raw, &mut rows));
         if brief {
-            brief_claims(&raw, &mut rows);
+            timing::time("presence.brief-claims", || brief_claims(&raw, &mut rows));
         } else {
             station_rows(root, &raw, &declared, &mut rows);
         }
@@ -396,11 +417,15 @@ impl Query<'_> {
         for p in peers {
             rows.push(json!({"subject":format!("station:{}",p.address),"relation":"peerEvidence","device":p.device,"evidence":p}));
         }
-        live_rows(root, &mut rows, &mut issues);
-        self.select(&mut rows);
+        timing::time("presence.live-rows", || {
+            live_rows(root, &mut rows, &mut issues);
+        });
+        timing::time("presence.select", || self.select(&mut rows));
         let mut view = json!({"version":"work-presence@1","advisoryBrief":brief,"rows":rows,"issues":issues,"localRevision":end,"heads":heads,"omitFromSuggestions":omit});
         let scope = serde_json::to_vec(&("work-presence@1", brief, on, who, path))?;
-        changes(root, &mut view, since, remember, &scope)?;
+        timing::time("presence.changes", || {
+            changes(root, &mut view, since, remember, &scope)
+        })?;
         Ok(view)
     }
 }

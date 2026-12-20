@@ -810,7 +810,8 @@ pub fn arrival(root: &Path, session: &str) -> Vec<String> {
 /// A read-only snapshot. Session labels only come from our own ledger. A peer provider
 /// is a contact hint, never authority to claim or to represent the named person.
 fn presence(root: &Path, on: Option<&str>, json: bool) -> FlowResult<ExitCode> {
-    use super::station_crossing as crossing;
+    use super::{station_crossing as crossing, timing};
+    let _read = timing::read();
     let declared = stations::declared(root);
     if let Some(issue) = &declared.read_issue {
         return Err(super::FlowError::Unavailable(issue.clone()));
@@ -818,20 +819,27 @@ fn presence(root: &Path, on: Option<&str>, json: bool) -> FlowResult<ExitCode> {
     let ledger = super::sprint::ledger_root(root)?;
     let root = ledger.as_path();
     let activity = super::presence::activity();
+    let read = timing::leg("ledger.read");
     let log = match super::plane::flows_path(root).and_then(std::fs::read_to_string) {
         Ok(log) => log,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.into()),
     };
-    let raw = super::ledger_view::decode_for_crossing(&log)?;
+    drop(read);
+    let raw = timing::time("ledger.decode", || {
+        super::ledger_view::decode_for_crossing(&log)
+    })?;
     let mut peers = crossing::readings(root, &raw, &declared);
     peers.retain(|r| on.is_none_or(|address| address == r.address));
     let fresh = crossing::fresh_claims(root, &peers, log.len() as u64, now());
-    let records = crossing::local_records(raw);
+    let records = timing::time("ledger.local-records", || crossing::local_records(raw));
+    let local_leg = timing::leg("presence.local-claims");
     let mut local = Vec::new();
     for station in &declared.stations {
         if on.is_some_and(|address| address != station.address)
-            || reconciliation::station_state_folded(root, &records, station) != "claimed"
+            || timing::time("presence.local-claims.state", || {
+                reconciliation::station_state_folded(root, &records, station)
+            }) != "claimed"
         {
             continue;
         }
@@ -841,6 +849,8 @@ fn presence(root: &Path, on: Option<&str>, json: bool) -> FlowResult<ExitCode> {
             reconciliation::newest_commitment_among(&records, &intents).map(|cid| cid.to_string());
         local.push((&station.address, session, commitment));
     }
+    drop(local_leg);
+    let _render = timing::leg("render");
     let status = |session: &Option<String>| {
         activity.as_ref().map_or("unknown", |a| {
             session

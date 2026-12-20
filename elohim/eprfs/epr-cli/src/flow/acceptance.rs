@@ -72,12 +72,18 @@ fn actor_identity(root: &Path, id: &Cid) -> FlowResult<String> {
     if !super::plane::actors_present(root) {
         return Err(refused("registered actor claim required"));
     }
-    super::plane::open_actors(root)?
-        .claims()?
+    actor_claims(root)?
         .into_iter()
         .find(|(c, _)| c == id)
         .map(|(_, claim)| claim.claimed.0)
         .ok_or_else(|| refused("actor claim is not registered"))
+}
+
+/// Every registered actor claim: the actor store opened and its whole log decoded, timed as one
+/// leg so a read can say how many decodes it made.
+fn actor_claims(root: &Path) -> FlowResult<Vec<(Cid, elohim_epr_rea::ActorClaim)>> {
+    let _leg = super::timing::leg("actor-store.decode");
+    Ok(super::plane::open_actors(root)?.claims()?)
 }
 
 /// The main checkout, when `root` is a linked worktree of it; `Ok(None)` in the main checkout
@@ -287,14 +293,14 @@ impl EvidenceResources for Path {
         if !super::plane::actors_present(self) {
             return Err(refused("registered actor claim required"));
         }
-        super::plane::open_actors(self)?
-            .claims()?
+        actor_claims(self)?
             .into_iter()
             .find(|(c, _)| c == id)
             .map(|(_, claim)| claim.session)
             .ok_or_else(|| refused("actor claim is not registered"))
     }
     fn feedback_entry(&self, id: &Cid) -> FlowResult<elohim_epr_rea::feedback::Entry> {
+        let _leg = super::timing::leg("feedback-store.decode");
         let policy = crate::feedback::load_policy(self).map_err(|error| {
             FlowError::Unavailable(format!("contextual feedback policy unavailable: {error}"))
         })?;
@@ -366,6 +372,7 @@ pub fn report_dependencies(text: &str) -> FlowResult<Vec<String>> {
 }
 
 fn pinned_file(root: &Path, path: &str, pin: Option<&str>) -> FlowResult<(String, Cid)> {
+    let _leg = super::timing::leg("evidence.report-read");
     let root = std::fs::canonicalize(root)?;
     let path = confine_under(&root, &root.join(path))?;
     if !path.is_file() {
@@ -566,6 +573,7 @@ pub fn validate_structure(
     records: &[(Cid, FlowRecord)],
     current: &FlowEvent,
 ) -> FlowResult<()> {
+    let _leg = super::timing::leg("evidence.validate-structure");
     validate_note_shape(current)?;
     if slot(current, "bind-actor:").is_some() {
         validate_binding(root, records, current)?;
@@ -728,6 +736,7 @@ pub fn validate_record(
     records: &[(Cid, FlowRecord)],
     current: &FlowEvent,
 ) -> FlowResult<()> {
+    let _leg = super::timing::leg("evidence.validate-record");
     validate_structure(root, records, current)?;
     if slot(current, "appoint:").is_some() || slot(current, "bind-actor:").is_some() {
         return Ok(());

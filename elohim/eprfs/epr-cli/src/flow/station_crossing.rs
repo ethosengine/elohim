@@ -1555,9 +1555,12 @@ fn read_chains(
     declared: &stations::Declared,
     visit: &mut dyn FnMut(&str, &[Crossed]),
 ) -> Vec<CrossedReading> {
+    let _leg = super::timing::leg("crossed");
+    let inputs = super::timing::leg("crossed.binding-inputs");
     let cache = BindingCache::load(root);
     let admitted = admission_now(&cache);
     let repository = super::repository_agent(root).map(|a| a.0).ok();
+    drop(inputs);
     let addresses: BTreeMap<String, String> = declared
         .stations
         .iter()
@@ -1615,6 +1618,7 @@ fn visit_chains(
     repository: Option<&str>,
     visit: &mut dyn FnMut(&str, &[Crossed]),
 ) -> Vec<CrossedReading> {
+    let collect = super::timing::leg("crossed.collect");
     let mut chains: BTreeMap<(Cid, Cid), Vec<Crossed>> = BTreeMap::new();
     let mut labels: HashMap<Cid, String> = HashMap::new();
     for (_, record) in records {
@@ -1646,6 +1650,7 @@ fn visit_chains(
                 .map(|(cid, _)| (cid, (address.clone(), wording.clone())))
         })
         .collect();
+    drop(collect);
     let mut out = Vec::new();
     for ((store, intent), chain) in chains {
         let here = declared_here.get(&intent);
@@ -1700,6 +1705,7 @@ fn visit_chains(
             out.push(reading);
             continue;
         };
+        let _replay = super::timing::leg("crossed.replay");
         // Only bound senders' envelopes read; a copy of one origin envelope is one record.
         let mut lineage: Vec<Crossed> = Vec::new();
         for crossed in chain {
@@ -1782,14 +1788,17 @@ fn binding_of(
     admitted: &dyn Fn(&str) -> bool,
     repository: Option<&str>,
 ) -> Result<(), &'static str> {
+    let _leg = super::timing::leg("crossed.binding");
     if !admitted(device) {
         return Err("its device is not admitted now");
     }
     let Some(cached) = cache.devices.get(device) else {
         return Err("no serve statement from its device");
     };
-    let statement = SignedStatement::verified(&cached.statement.to_bytes(), device)
-        .map_err(|_| "its device's statement does not verify")?;
+    let statement = super::timing::time("crossed.binding.verify", || {
+        SignedStatement::verified(&cached.statement.to_bytes(), device)
+    })
+    .map_err(|_| "its device's statement does not verify")?;
     if Some(statement.statement.repository.as_str()) != repository {
         return Err("its device's statement names another repository");
     }
@@ -1960,6 +1969,7 @@ pub fn fresh_claims(
     ledger_end: u64,
     now: u64,
 ) -> BTreeSet<String> {
+    let _leg = super::timing::leg("fresh-claims");
     #[cfg(not(feature = "peer"))]
     {
         let _ = (root, rows, ledger_end, now);
@@ -1970,7 +1980,7 @@ pub fn fresh_claims(
         if !rows.iter().any(|r| r.complete_claim) || ledger_end == 0 {
             return BTreeSet::new();
         }
-        let fold = super::carry::DeviceFold::read(root);
+        let fold = super::timing::time("device-fold.read", || super::carry::DeviceFold::read(root));
         let cache = BindingCache::load(root);
         if !matches!((fold.root.canonicalize(), root.canonicalize()), (Ok(a), Ok(b)) if a == b)
             || ledger_len(root) != ledger_end

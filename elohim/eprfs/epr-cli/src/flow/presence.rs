@@ -52,11 +52,13 @@ pub struct Disclosure {
 }
 
 pub(super) fn raw(root: &Path, brief: bool) -> FlowResult<(Vec<(Cid, FlowRecord)>, u64)> {
+    let read = super::timing::leg("ledger.read");
     let text = match super::plane::flows_path(root).and_then(std::fs::read_to_string) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.into()),
     };
+    drop(read);
     let end = text.len() as u64;
     // A brief only observes claims, their evidence, offers and integration activity.
     // Do not consult this reduced input for acceptance, lease decisions or suggestions.
@@ -78,10 +80,14 @@ pub(super) fn raw(root: &Path, brief: bool) -> FlowResult<(Vec<(Cid, FlowRecord)
     } else {
         text
     };
-    Ok((super::ledger_view::decode_for_crossing(&selected)?, end))
+    let decoded = super::timing::time("ledger.decode", || {
+        super::ledger_view::decode_for_crossing(&selected)
+    })?;
+    Ok((decoded, end))
 }
 
 fn contacts() -> Option<Vec<Contact>> {
+    let _leg = super::timing::leg("berth-status");
     // Only use the installed runtime. Never run a script supplied by the target checkout.
     let result = super::participate::run_bounded(
         Path::new("berth"),
@@ -223,6 +229,7 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
             id,
             rolling: updates,
         });
+        let _read = super::timing::read();
         let result = query.report(None, get("--since"), reader)?;
         if updates
             && result["baseline"] == false
@@ -231,6 +238,7 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
         {
             return Ok(ExitCode::SUCCESS);
         }
+        let _render = super::timing::leg("render");
         if opts.json {
             println!("{result}");
         } else {

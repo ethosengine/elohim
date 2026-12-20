@@ -1,7 +1,7 @@
 //! A read of the checkout's declarations against the device's durable contribution history.
 use super::{
     acceptance, arrival, misses, presence, reconciliation as rec, registers,
-    station_crossing as crossing, station_order, stations, FlowError, FlowResult,
+    station_crossing as crossing, station_order, stations, timing, FlowError, FlowResult,
 };
 use elohim_epr_rea::FlowRecord;
 use serde_json::json;
@@ -34,26 +34,34 @@ fn action(state: &str, draft: bool, excluded: bool, waiting: bool, peer: bool) -
 }
 
 pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
+    let _read = timing::read();
     let ledger = ledger_root(root)?;
     let declared = stations::declared(root);
     stations::require_complete(&declared)?;
-    let habits = registers::read_habits(root)?;
+    let habits = timing::time("habits", || registers::read_habits(root))?;
     let (raw, end) = presence::raw(&ledger, false)?;
     let mut peer_reviews = std::collections::BTreeMap::new();
     let (peers, reports) = crossing::sprint_reports(&ledger, &raw, &declared, &mut peer_reviews);
     let fresh = crossing::fresh_claims(&ledger, &peers, end, arrival::now());
-    let records = crossing::local_records(raw);
-    let requests = misses::requests_with_reports(&ledger, &records, || reports);
-    let draws = super::sprint_draws::summary(&ledger, &records);
+    let records = timing::time("ledger.local-records", || crossing::local_records(raw));
+    let requests = timing::time("sprint.requests", || {
+        misses::requests_with_reports(&ledger, &records, || reports)
+    });
+    let draws = timing::time("sprint.draws", || {
+        super::sprint_draws::summary(&ledger, &records)
+    });
     #[cfg(feature = "peer")]
-    let landings = super::sprint_draws::landings(&records, &requests);
+    let landings = timing::time("sprint.landings", || {
+        super::sprint_draws::landings(&records, &requests)
+    });
     #[cfg(not(feature = "peer"))]
     let landings = json!([]);
     let activity = presence::activity();
-    let plate = super::scope::Plate::load(root);
+    let plate = timing::time("sprint.plate", || super::scope::Plate::load(root));
     let mut rows = Vec::new();
     let mut highlights = Vec::new();
     let mut counts = std::collections::BTreeMap::new();
+    let render = timing::leg("render");
     if !as_json {
         println!(
             "Sprint · {} declarations · {} ledger",
@@ -83,17 +91,23 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
             );
         }
     }
+    drop(render);
+    let stations_leg = timing::leg("sprint.stations");
     for s in &declared.stations {
         let links = stations::folded_intents(s);
-        let claims: Vec<_> = records
-            .iter()
-            .filter_map(|(id, r)| match r {
-                FlowRecord::Commitment(c) if links.iter().any(|(i, _)| c.satisfies.contains(i)) => {
-                    Some((id, c))
-                }
-                _ => None,
-            })
-            .collect();
+        let claims: Vec<_> = timing::time("sprint.stations.claims", || {
+            records
+                .iter()
+                .filter_map(|(id, r)| match r {
+                    FlowRecord::Commitment(c)
+                        if links.iter().any(|(i, _)| c.satisfies.contains(i)) =>
+                    {
+                        Some((id, c))
+                    }
+                    _ => None,
+                })
+                .collect()
+        });
         let contacts: Vec<_> = peers.iter().filter(|p| p.address == s.address).collect();
         let active = habits.iter().any(|h| h.id == s.habit && h.active);
         if !active
@@ -108,12 +122,16 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
         {
             continue;
         }
-        let state = rec::station_reading(ledger.as_path(), &records, s, &[]);
-        let waiting = station_order::waiting_on(&declared, s, |p| {
-            rec::station_reading(ledger.as_path(), &records, p, &[])
-        })
-        .map(|w| w.on())
-        .unwrap_or_default();
+        let state = timing::time("sprint.stations.reading", || {
+            rec::station_reading(ledger.as_path(), &records, s, &[])
+        });
+        let waiting = timing::time("sprint.stations.waiting-on", || {
+            station_order::waiting_on(&declared, s, |p| {
+                rec::station_reading(ledger.as_path(), &records, p, &[])
+            })
+            .map(|w| w.on())
+            .unwrap_or_default()
+        });
         let requirements = s.declaration.as_ref().map_or_else(
             || plate.doc_requires(&root.join(&s.path)),
             |d| d.file_requires_env.clone(),
@@ -142,7 +160,9 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
                         .map_or("unobserved", String::as_str)
                 })
             };
-            let evidence = rec::commitment_evidence(ledger.as_path(), id, c, &records, vec![]);
+            let evidence = timing::time("sprint.stations.claim-evidence", || {
+                rec::commitment_evidence(ledger.as_path(), id, c, &records, vec![])
+            });
             if current {
                 owner = format!(
                     " · {} ({status}) · {} fulfillment(s), {} review(s), {} acceptance record(s)",
@@ -194,6 +214,8 @@ pub(super) fn run(root: &Path, as_json: bool) -> FlowResult<ExitCode> {
         }
         rows.push(json!({"address":s.address,"peerReviews":peer_reviews.get(&s.address),"title":s.title,"verify":s.declaration.as_ref().and_then(|d|d.verify.as_deref()),"path":s.path,"line":s.line,"activeHabit":active,"state":state,"action":next,"waitingOn":waiting,"contributions":history,"freshClaim":fresh.contains(&s.address),"peers":contacts}));
     }
+    drop(stations_leg);
+    let _render = timing::leg("render");
     if as_json {
         println!(
             "{}",

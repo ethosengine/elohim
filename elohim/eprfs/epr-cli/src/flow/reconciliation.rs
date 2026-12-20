@@ -783,6 +783,7 @@ pub fn station_state_of(
     commitments: &[CommitmentEvidence],
     records: &[(Cid, FlowRecord)],
 ) -> &'static str {
+    let _leg = super::timing::leg("evidence.station-state");
     // One rule (P2d ruling 1): the newest commitment on the station, by ledger order, decides its
     // state. Every older commitment is history, listed with its own state.
     let position = |c: &CommitmentEvidence| {
@@ -1085,6 +1086,7 @@ pub fn station_stale(
     records: &[(Cid, FlowRecord)],
     station: &Station,
 ) -> bool {
+    let _leg = super::timing::leg("evidence.stale-check");
     let folded = stations::folded_intents(station);
     records
         .iter()
@@ -1259,6 +1261,7 @@ pub(super) fn commitment_evidence(
     records: &[(Cid, FlowRecord)],
     mut issues: Vec<String>,
 ) -> CommitmentEvidence {
+    let _leg = super::timing::leg("evidence.commitment");
     let mut fulfillments = Vec::new();
     let mut produced = Vec::new();
     let mut technical_reviews = Vec::new();

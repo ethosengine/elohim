@@ -725,6 +725,7 @@ pub fn last_declared_in(records: &[(Cid, FlowRecord)], intent: &Cid) -> Option<S
 
 /// The one declaration lookup, over the default recipe registry.
 pub fn declared(root: &Path) -> Declared {
+    let _leg = super::timing::leg("declared");
     match Registry::load(&super::default_recipes(root)) {
         Ok(registry) => declared_with(root, &registry),
         Err(error) => {
@@ -819,7 +820,8 @@ pub(crate) fn documents_from(
 
 /// [`declared`] over an explicit registry (the projector passes the one it was given).
 pub fn declared_with(root: &Path, registry: &Registry) -> Declared {
-    match station_documents(root, registry) {
+    let documents = super::timing::time("declared.documents", || station_documents(root, registry));
+    match documents {
         Ok(documents) => declared_from(root, documents),
         Err(issue) => Declared {
             read_issue: Some(issue),
@@ -829,10 +831,15 @@ pub fn declared_with(root: &Path, registry: &Registry) -> Declared {
 }
 
 fn declared_from(root: &Path, documents: Vec<String>) -> Declared {
-    let working = super::station_history::discover(root);
-    let history = super::station_history::History::read(root, &working);
+    let history = super::timing::time("declared.history", || {
+        let working = super::station_history::discover(root);
+        super::station_history::History::read(root, &working)
+    });
     let mut resolver = HabitResolver::new(root);
-    let files = super::station_files::read_files(root, &history);
+    let files = super::timing::time("declared.files", || {
+        super::station_files::read_files(root, &history)
+    });
+    let read = super::timing::leg("declared.read");
     let with_file: BTreeSet<String> = files.iter().map(|f| f.habit.clone()).collect();
     let mut found: Vec<Station> = Vec::new();
     let mut unplaced: Vec<Unplaced> = Vec::new();
@@ -866,6 +873,8 @@ fn declared_from(root: &Path, documents: Vec<String>) -> Declared {
         );
         texts.push((rel, text));
     }
+    drop(read);
+    let _classify = super::timing::leg("declared.classify");
     let (mut stations, mut collisions) = refuse_collisions(found);
     let lines = super::station_files::classify(root, &files, &history, named);
     stations.extend(super::station_files::stations_of(
