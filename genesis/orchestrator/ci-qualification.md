@@ -11,6 +11,11 @@ This report preserves the initial measurements and subsequent findings. The qual
 
 ## CD-jenkins-shadow
 
+The non-Edge revision has a reader for unsigned sponsored observations but no active Jenkins producer.
+The Edge job here neither sets `JENKINS_GATE_OBSERVATION=doorway` nor archives `sponsored-gate.json`.
+Both steps require separate Edge wiring. A missing artifact supplies no observation. Even when supplied,
+an unsigned observation counts zero toward independent verification and cannot authorize reuse.
+
 The operator must provision a separate Ed25519 service key and a steward-authorized
 `grantsCarry` clause and Commitment on the auditing steward's device. Brit's closed
 payload is unchanged. The proposed signed project convention is

@@ -1691,7 +1691,7 @@ export function runProject(project, printOnly, namesOnly, {
   readsOf, recipe = null, tap = spawn === spawnSync, clock = () => process.hrtime.bigint(),
   wallClock = () => new Date(), inputsPolicy = null, readingCollector = invocationGateReadings,
   readShadowOf = readShadowComparison, readShadowBudget = null, gradeDeps = {}, verifyJenkinsExecution, carryStage = null,
-  preparedStyle = null,
+  preparedStyle = null, fenceInventoryAt = gateMachineryInventoryAt,
 } = {}) {
   const recording = gateRecordingEnabled(env);
   const carried = env.GATE_RUN_KIND === 'carried';
@@ -2486,7 +2486,7 @@ export function runProject(project, printOnly, namesOnly, {
       const result = pushFenceReading({
         project: project.name, key: evidence.key, inputs: evidence.fenceInputs, reader,
         head: gateCommit, candidates: observedSiblings.candidates, root, env, spawn: bounded,
-        inventory: (id, run) => gateMachineryInventoryAt(root, id, project.run.recipe, {
+        inventory: (id, run) => fenceInventoryAt(root, id, project.run.recipe, {
           file: project.run.kind === 'just' ? join(project.dir, 'justfile') : 'justfile',
           project, env: childEnv, spawn: run, fresh: true,
         }),

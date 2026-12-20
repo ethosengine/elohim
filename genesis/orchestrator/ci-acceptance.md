@@ -4,28 +4,22 @@ status: Draft
 cites: []
 ---
 
-# Ethosengine acceptance queue, 20 December
+# Ethosengine acceptance register, 20 December
 
-These eight Ethosengine station reports all match the newest commitment and its registered claimant. Each approval below pins a different actor in a different session. No local row has a matching appointment or recorded acceptance. Evidence columns give the commit, fulfilment and review CID prefixes. Resolve full identifiers with `epr flow context <stations-file> --json` on the main checkout. Do not use earlier claims or a checked box for acceptance.
+These eight Ethosengine station reports all match the newest commitment and its registered claimant. Each approval below pins a different actor in a different session. Each acceptance below references the listed fulfilment and review in the Ethosengine flow ledger. Scope limits remain in force.
 
-## Ready for steward acceptance
+## Accepted on Ethosengine
 
-None with an applicable appointment.
-
-## Approved and awaiting appointment
-
-For each row, the steward can appoint an independent acceptor on the newest commitment. That person should verify the stated evidence and record the decision with the appointment, fulfilment, review and a JSON report on this device.
-
-| Station | Fulfilment | Evidence | Review | Next action |
+| Station | Fulfilment | Evidence | Review | Acceptance CID |
 |---|---|---|---|---|
-| build-earns-reach-by-attestation/F6-standing | Redrafted the standing and council roster design | ec7a53431d · bafyreidcvddu6 | Approved · bafyreiepigpsi | Appoint for the design only |
-| devices-share-one-berth/Crossing-drop-seen | Both ends expose refused events | e05458011f · bafyreice2eyzp | Approved · bafyreih56pqaq | Appoint to verify the signed refusal pair |
-| push-gate-pays-once/CD-reading | Recorded gate keys or explicit reasons across ten runs | 144ffb9cd1 · bafyreihnladdj | Approved · bafyreies5pd3y | Appoint to check 541 rows and 43 unchanged names |
-| push-gate-pays-once/CD-rust-style-once | Computed each distinct scoped comparison once | ec7a53431d · bafyreicn2wuam | Approved · bafyreibtawd5e | Appoint for scoped reuse only, excluding checker cutover |
-| push-gate-pays-once/CD-key-moves | All 25 input identities and 22 nonempty read sets moved, with two broken controls caught | 48e38756ad · bafyreidrkj6vf | Approved · bafyreieqxjpg4 | Appoint under the named-device opt-in ruling |
-| build-earns-reach-by-attestation/F6-k1 | Counted one principal across three keys with fixture standing and preserved issuer attestations | d6b2059931 · bafyreiaqfajtt | Approved · bafyreihh6q233 | Appoint for shadow behavior only |
-| sprint-lands-each-closure-once/F1 | Followed Brit then EPR and refused obsolete heads | 063f6a6de · bafyreifar2qjs | Approved · bafyreidftyziy | Appoint for staged recovery to a held release |
-| sprint-lands-each-closure-once/F3b-exec-root | Verified execution inventories for all 25 enrolled gates | 74116c6782 · bafyreiam2dfvl | Approved · bafyreid57676b | Appoint for inventory coverage only |
+| build-earns-reach-by-attestation/F6-standing | Redrafted the standing and council roster design. Limited to the design only | ec7a53431d · bafyreidcvddu6 | Approved · bafyreiepigpsi | bafyreifoknjkwftluvihigb7pklmxpbyij2xehk5ptnb5lzx5bbg73grju |
+| devices-share-one-berth/Crossing-drop-seen | Both ends expose refused events. Verified the signed refusal pair | e05458011f · bafyreice2eyzp | Approved · bafyreih56pqaq | bafyreidzu745wc3pqsnyv7fmosiz4hxmtz4x6ojnzmh3emdfwvw4a7whuy |
+| push-gate-pays-once/CD-reading | Recorded gate keys or explicit reasons across ten runs. Checked 541 rows and 43 unchanged names | 144ffb9cd1 · bafyreihnladdj | Approved · bafyreies5pd3y | bafyreifmabtyas7e3ffrnxgss3hx3sc2rfoq25z5woy24lbmtgeeb63f5u |
+| push-gate-pays-once/CD-rust-style-once | Computed each distinct scoped comparison once. Limited to scoped reuse only, excluding checker cutover | ec7a53431d · bafyreicn2wuam | Approved · bafyreibtawd5e | bafyreifw6gqb2hupugqpp3c7o7peqiipqviwi6afynvabd6qvqiizjco3m |
+| push-gate-pays-once/CD-key-moves | All 25 input identities and 22 nonempty read sets moved, with two broken controls caught. Under the named-device opt-in ruling | 48e38756ad · bafyreidrkj6vf | Approved · bafyreieqxjpg4 | bafyreiequulncpph2dc7gj6kavsx477hop5befnyhp2sox24yblcx5nd2a |
+| build-earns-reach-by-attestation/F6-k1 | Counted one principal across three keys with fixture standing and preserved issuer attestations. Limited to shadow behavior only | d6b2059931 · bafyreiaqfajtt | Approved · bafyreihh6q233 | bafyreidmxmbgjxszkxcgotolxrhpgz2ldyvapn5eovhrxmgk5axl4eld34 |
+| sprint-lands-each-closure-once/F1 | Followed Brit then EPR and refused obsolete heads. Limited to staged recovery to a held release | 063f6a6de · bafyreifar2qjs | Approved · bafyreidftyziy | bafyreicon2qzqh7zpc2scpll7p62hnj6htxtwrkidf7z34kir3g57cilr4 |
+| sprint-lands-each-closure-once/F3b-exec-root | Verified execution inventories for all 25 enrolled gates. Limited to inventory coverage only | 74116c6782 · bafyreiam2dfvl | Approved · bafyreid57676b | bafyreibdu7nxhhca64irgrbxejjkawrjfcsi3fq4xne6ryqq7rhpxrtqf4 |
 
 The renewed F6-k1 commitment `bafyreicxqalrg4sptu5liq3rdsgm7redmublr4poycy36l3lyhqm6kowym` retains correction `bafyreibxvitbvvo7egoyjlllqx6tghweihys52x5xly7777ywmuapqxj3u` on the previous record. The storage log has 5,945 unfiltered passes and 58 ignored, plus one nested pass. Both required tests passed again at d831c60040d1. F1 and F3b retained their original fulfilments after wording review. F1 recovered within 80 seconds after a staged regression. The watcher restarted abnormally, and the test did not need to acquire new bytes. F3b verified 29 of 62 local projects, excluding 33 incomplete inventories and three upstream attestations. Ethosengine retains the logs and main-ledger snapshots under `genesis/a2o/reports/recovery/ci-six/`.
 
