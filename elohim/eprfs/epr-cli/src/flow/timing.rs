@@ -8,13 +8,55 @@
 //! nothing else, no file and no record, and never writes to standard output.
 //!
 //! Legs nest and may run on more than one thread, so their sum can exceed the total: a dotted name
-//! (`declared.history`) is a part of the leg its prefix names. The switch is read once per process;
-//! when it is off a guard holds no start time and its drop does nothing.
+//! (`declared.history`) is a part of the leg its prefix names. A leg's ms are inclusive of the legs
+//! nested in it, and a leg entered inside itself (recursion) is timed once: on a thread only the
+//! outermost entry of a name adds time, a nested entry adds a call. The summary's first line says
+//! so. The switch is read once per process; when it is off a guard holds no start time, touches no
+//! thread-local and its drop does nothing.
 
 use std::{
+    cell::RefCell,
+    io::Write,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
+
+const NOTE: &str = "timing note: legs nest, ms are inclusive of nested legs; a leg entered inside itself is timed once\n";
+
+thread_local! {
+    /// Per leg name, how many entries of it are open on this thread.
+    static DEPTH: RefCell<Vec<(&'static str, u32)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Open an entry of `name` on this thread; true when it is the outermost one.
+fn enter(name: &'static str) -> bool {
+    DEPTH
+        .try_with(|d| {
+            let mut d = d.borrow_mut();
+            if let Some(entry) = d.iter_mut().find(|(n, _)| *n == name) {
+                entry.1 += 1;
+                false
+            } else {
+                d.push((name, 1));
+                true
+            }
+        })
+        .unwrap_or(false)
+}
+
+/// Close an entry of `name` on this thread.
+fn exit(name: &'static str) {
+    let _ = DEPTH.try_with(|d| {
+        let mut d = d.borrow_mut();
+        if let Some(i) = d.iter().position(|(n, _)| *n == name) {
+            if d[i].1 <= 1 {
+                d.swap_remove(i);
+            } else {
+                d[i].1 -= 1;
+            }
+        }
+    });
+}
 
 /// Accumulated legs, in first-entered order: name, calls, total wall time.
 pub(crate) struct Tally {
@@ -48,7 +90,7 @@ impl Tally {
             .lock()
             .map(|mut legs| std::mem::take(&mut *legs))
             .unwrap_or_default();
-        let mut out = String::new();
+        let mut out = String::from(NOTE);
         for (name, calls, elapsed) in legs {
             out.push_str(&format!(
                 "timing {name} calls={calls} ms={}\n",
@@ -74,21 +116,30 @@ pub(crate) struct Leg {
     tally: &'static Tally,
     name: &'static str,
     start: Option<Instant>,
+    outermost: bool,
 }
 
 impl Drop for Leg {
     fn drop(&mut self) {
         if let Some(start) = self.start {
-            self.tally.add(self.name, start.elapsed());
+            let elapsed = if self.outermost {
+                start.elapsed()
+            } else {
+                Duration::ZERO
+            };
+            exit(self.name);
+            self.tally.add(self.name, elapsed);
         }
     }
 }
 
 fn leg_in(tally: &'static Tally, enabled: bool, name: &'static str) -> Leg {
+    let outermost = enabled && enter(name);
     Leg {
         tally,
         name,
         start: enabled.then(Instant::now),
+        outermost,
     }
 }
 
@@ -122,7 +173,8 @@ impl Read {
 impl Drop for Read {
     fn drop(&mut self) {
         if let Some(text) = self.report() {
-            eprint!("{text}");
+            // A closed standard error must not panic a drop; the summary is then lost.
+            let _ = std::io::stderr().write_all(text.as_bytes());
         }
     }
 }
@@ -157,12 +209,32 @@ mod tests {
         T.add("declared", Duration::from_millis(4));
         let text = read.report().expect("an enabled read reports");
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 3);
-        assert!(lines[0].starts_with("timing ledger.decode calls=2 ms="));
-        assert_eq!(lines[1], "timing declared calls=2 ms=7");
-        assert!(lines[2].starts_with("timing total ms="));
+        assert_eq!(lines.len(), 4);
+        assert_eq!(format!("{}\n", lines[0]), NOTE);
+        assert!(lines[1].starts_with("timing ledger.decode calls=2 ms="));
+        assert_eq!(lines[2], "timing declared calls=2 ms=7");
+        assert!(lines[3].starts_with("timing total ms="));
         assert!(read.report().is_none(), "a read reports once");
-        assert_eq!(T.drain(Duration::ZERO), "timing total ms=0\n");
+        assert_eq!(
+            T.drain(Duration::ZERO),
+            format!("{NOTE}timing total ms=0\n")
+        );
+    }
+
+    #[test]
+    fn a_leg_entered_inside_itself_is_timed_once() {
+        static T: Tally = Tally::new();
+        let outer = Instant::now();
+        {
+            let _a = leg_in(&T, true, "recursive");
+            let _b = leg_in(&T, true, "recursive");
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        let elapsed = outer.elapsed();
+        let legs = T.legs.lock().unwrap();
+        let (_, calls, time) = legs[0];
+        assert_eq!(calls, 2);
+        assert!(time <= elapsed, "{time:?} counted more than {elapsed:?}");
     }
 
     #[test]
