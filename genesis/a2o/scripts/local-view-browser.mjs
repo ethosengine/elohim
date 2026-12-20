@@ -76,7 +76,10 @@ export function flowStoreRoot(root) {
   } catch (error) {
     throw refuse(error.message);
   }
-  if (basename(resolved) !== '.git') throw refuse(`${resolved} is not a checkout's .git`);
+  // A checkout's .git directory, as the native resolver requires: a regular file named .git is
+  // a linked checkout's marker, never a common directory.
+  if (basename(resolved) !== '.git' || !statSync(resolved).isDirectory())
+    throw refuse(`${resolved} is not a checkout's .git`);
   return dirname(resolved);
 }
 export async function runLocalViewBrowser(kind = 'orchard') {

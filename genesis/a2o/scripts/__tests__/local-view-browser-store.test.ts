@@ -49,6 +49,14 @@ void describe('the local-view browser check reads the device flow store', () => 
       symlinkSync(join(base, 'nowhere'), join(privateDir, 'commondir'));
       assert.throws(() => flowStoreRoot(linked), refused, 'a dangling commondir');
       unlinkSync(join(privateDir, 'commondir'));
+      // A common directory that is a regular file named .git (another linked checkout's
+      // marker) is no checkout's .git directory.
+      const decoy = join(base, 'decoy');
+      mkdirSync(decoy);
+      writeFileSync(join(decoy, '.git'), `gitdir: ${privateDir}\n`);
+      writeFileSync(join(privateDir, 'commondir'), `${join(decoy, '.git')}\n`);
+      assert.throws(() => flowStoreRoot(linked), refused, 'a regular file named .git');
+      unlinkSync(join(privateDir, 'commondir'));
       assert.equal(flowStoreRoot(linked), linked, 'no commondir is a submodule');
       unlinkSync(dotGit);
       symlinkSync(join(base, 'nowhere'), dotGit);
