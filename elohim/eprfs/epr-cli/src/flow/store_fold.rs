@@ -333,41 +333,74 @@ fn refuse_inversions(count: usize) -> FlowError {
 
 /// The actor claims of `stranded` to carry against the device's actor log `held`.
 ///
-/// The current claim for a session is the last one appended for it, so a fold never appends a
-/// claim for a session the device already holds a claim for: those stranded claims stay in their
-/// worktree, counted as superseded on the device (one the device holds already, by CID, is not
-/// counted). For a session the device holds no claim for, the worktree's claims are carried
-/// whole, in the worktree's order, so a re-claim (A, then B, then A again, whose last claim has
-/// the first one's CID) keeps the worktree's current claim current. Worktrees are taken in fold
-/// order, and a session carried from one is held for the next.
+/// The current claim for a session is the last one appended for it, and each claim is appended
+/// and synced on its own, so a fold compares, per session, the device's claims with the
+/// worktree's by CID in order:
+///
+/// - the device holds none for the session: the worktree's claims are carried whole, in the
+///   worktree's order, so a re-claim (A, then B, then A again, whose last claim has the first
+///   one's CID) keeps the worktree's current claim current;
+/// - the device's claims for it are a strict prefix of the worktree's: the remainder is carried
+///   (an interrupted fold resuming, so the claim current in the worktree becomes current);
+/// - otherwise nothing is carried, since the device's current claim was not reached through
+///   the worktree's sequence, and the worktree's claims stay where they are, counted as
+///   superseded on the device (one the device holds already, by CID, is not counted).
+///
+/// Worktrees are taken in fold order, and what is carried from one is part of the device's
+/// sequence for the next.
 fn plan_claims(held: &[(Cid, ActorRecord)], stranded: &[Stranded]) -> ClaimPlan {
-    let held_cids: HashSet<Cid> = held.iter().map(|(cid, _)| *cid).collect();
-    let mut claimed: HashSet<&str> = held
-        .iter()
-        .filter_map(|(_, record)| match record {
-            ActorRecord::Claim(claim) => Some(claim.session.as_str()),
-            _ => None,
-        })
-        .collect();
+    let mut present: HashSet<Cid> = held.iter().map(|(cid, _)| *cid).collect();
+    let mut device: HashMap<&str, Vec<Cid>> = HashMap::new();
+    for (cid, record) in held {
+        if let ActorRecord::Claim(claim) = record {
+            device.entry(claim.session.as_str()).or_default().push(*cid);
+        }
+    }
     let mut plan = ClaimPlan::default();
     for logs in stranded {
-        let mut carried = HashSet::new();
+        let mut sequences: HashMap<&str, Vec<Cid>> = HashMap::new();
+        for (cid, record) in &logs.actors {
+            if let ActorRecord::Claim(claim) = record {
+                sequences
+                    .entry(claim.session.as_str())
+                    .or_default()
+                    .push(*cid);
+            }
+        }
+        // Per session, the index in the worktree's sequence from which its claims are carried;
+        // a session absent here carries nothing.
+        let carry_from: HashMap<&str, usize> = sequences
+            .iter()
+            .filter_map(|(session, sequence)| {
+                let held = device.get(session).map(Vec::as_slice).unwrap_or_default();
+                (held.len() < sequence.len() && sequence[..held.len()] == *held)
+                    .then_some((*session, held.len()))
+            })
+            .collect();
+        let mut index: HashMap<&str, usize> = HashMap::new();
         for (cid, record) in &logs.actors {
             let ActorRecord::Claim(claim) = record else {
                 continue;
             };
-            if claimed.contains(claim.session.as_str()) {
-                if !held_cids.contains(cid) {
+            let session = claim.session.as_str();
+            let at = index.entry(session).or_default();
+            let position = *at;
+            *at += 1;
+            match carry_from.get(session) {
+                Some(from) if position >= *from => {
+                    plan.claims.push(record.clone());
+                    *plan.per_worktree.entry(logs.report).or_default() += 1;
+                    device.entry(session).or_default().push(*cid);
+                    present.insert(*cid);
+                }
+                Some(_) => {}
+                None if !present.contains(cid) => {
                     plan.superseded += 1;
                     *plan.superseded_per_worktree.entry(logs.report).or_default() += 1;
                 }
-                continue;
+                None => {}
             }
-            carried.insert(claim.session.as_str());
-            plan.claims.push(record.clone());
-            *plan.per_worktree.entry(logs.report).or_default() += 1;
         }
-        claimed.extend(carried);
     }
     plan
 }
@@ -803,9 +836,7 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elohim_epr_rea::{
-        ActorStore as _, AgentRef, FlowEvent, Magnitude, ReaVerb, SidecarFlowStore,
-    };
+    use elohim_epr_rea::{AgentRef, FlowEvent, Magnitude, ReaVerb, SidecarFlowStore};
 
     fn event(text: &str) -> FlowRecord {
         FlowRecord::Event(FlowEvent {
@@ -935,6 +966,48 @@ mod tests {
         assert_eq!(applied.claims.claims.len(), 3);
         assert_eq!(applied.claims.superseded, 0);
         assert_eq!(current(&main, "s").as_deref(), Some("agent:a@fixture"));
+    }
+
+    /// Review 3, finding B: a fold of a new session's A then B interrupted after A was appended
+    /// leaves the device holding a strict prefix of the worktree's sequence; the retry carries
+    /// the remainder, so B becomes current.
+    #[test]
+    fn an_interrupted_fold_resumes_and_carries_the_rest_of_the_sequence() {
+        let (_dir, main, worktree) = linked();
+        let a = claim("agent:a@fixture", "s");
+        own_claims(&worktree, &[a.clone(), claim("agent:b@fixture", "s")]);
+        // The interrupted fold: A reached the device, B did not.
+        plane::open_actors(&main).unwrap().append(a).unwrap();
+        assert_eq!(current(&main, "s").as_deref(), Some("agent:a@fixture"));
+        let reading = vec![read_stranded(&worktree).unwrap().unwrap()];
+        let applied = append_missing(&main, &reading, &HashSet::new(), false).unwrap();
+        assert_eq!(applied.claims.claims.len(), 1);
+        assert_eq!(applied.claims.superseded, 0);
+        assert_eq!(current(&main, "s").as_deref(), Some("agent:b@fixture"));
+        // A third fold finds the sequences equal and appends nothing.
+        let again = append_missing(&main, &reading, &HashSet::new(), false).unwrap();
+        assert_eq!(again.claims.claims.len(), 0);
+        assert_eq!(again.claims.superseded, 0);
+        assert_eq!(current(&main, "s").as_deref(), Some("agent:b@fixture"));
+    }
+
+    /// Review 3, finding B, the counter-case: the device holds A then C, the worktree A then B.
+    /// The device's claims are not a prefix of the worktree's, so nothing is carried, B is
+    /// counted superseded and C stays current.
+    #[test]
+    fn a_device_sequence_that_diverged_from_the_worktrees_carries_nothing() {
+        let (_dir, main, worktree) = linked();
+        let a = claim("agent:a@fixture", "s");
+        own_claims(&worktree, &[a.clone(), claim("agent:b@fixture", "s")]);
+        let mut device = plane::open_actors(&main).unwrap();
+        device.append(a).unwrap();
+        device.append(claim("agent:c@fixture", "s")).unwrap();
+        drop(device);
+        let reading = vec![read_stranded(&worktree).unwrap().unwrap()];
+        let applied = append_missing(&main, &reading, &HashSet::new(), false).unwrap();
+        assert_eq!(applied.claims.claims.len(), 0);
+        assert_eq!(applied.claims.superseded, 1);
+        assert_eq!(current(&main, "s").as_deref(), Some("agent:c@fixture"));
     }
 
     /// Review 2, finding 4: a relative `gitdir` is read against its administrative directory,
