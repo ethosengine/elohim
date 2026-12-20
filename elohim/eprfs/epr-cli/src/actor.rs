@@ -991,6 +991,19 @@ pub fn device_state(root: &Path, key_file: &Path) -> DeviceState {
     read_device_state(root, key_file, true)
 }
 
+/// Why the device actor store at `root` cannot be read, when it is there and cannot be (an
+/// unresolvable worktree link, a dangling link, a directory in its place, a log that does not
+/// decode); `None` when it is absent or reads. Standing reads such a store as no standing at all.
+pub(crate) fn actor_store_unreadable(root: &Path) -> Option<String> {
+    if !crate::flow::plane::actors_present(root) {
+        return None;
+    }
+    crate::flow::plane::open_actors(root)
+        .and_then(|store| store.records())
+        .err()
+        .map(|error| error.to_string())
+}
+
 /// Read standing without creating the first-observation root pin (arrival is observational).
 pub(crate) fn device_state_read_only(root: &Path, key_file: &Path) -> DeviceState {
     read_device_state(root, key_file, false)

@@ -1137,6 +1137,62 @@ fn first_device(base: &Path) {
         String::from_utf8_lossy(&witnessed.stderr)
     );
 }
+/// A device actor store that is there and cannot be read stops no command that needs no identity:
+/// the lazy session open warns and the command runs, while `epr session open` still refuses
+/// (review 2 of the one-note store, finding 10).
+#[test]
+fn an_unreadable_actor_store_warns_a_lazy_open_and_refuses_an_explicit_one() {
+    let temp = fixture();
+    let base = temp.path();
+    first_device(base);
+    let actors = base.join("repo/.eprfs/status/actors.jsonl");
+    assert!(
+        actors.is_file(),
+        "the fixture device witnessed into its store"
+    );
+    fs::remove_file(&actors).unwrap();
+    fs::create_dir(&actors).unwrap();
+    // The fixture's key and config live under its $HOME, which an open refuses as ephemeral before
+    // standing is read; here $HOME is elsewhere, and a workspace host's markers are cleared.
+    let away = base.join("home-elsewhere");
+    fs::create_dir(&away).unwrap();
+    let away = away.to_str().unwrap();
+    let host = [
+        ("HOME", away),
+        ("DEVWORKSPACE_ID", ""),
+        ("CHE_WORKSPACE_ID", ""),
+        ("DEVWORKSPACE_NAMESPACE", ""),
+    ];
+    let mut lazy_env = host.to_vec();
+    lazy_env.push(("EPR_SESSION_LAZY", "1"));
+    let lazy = epr_with_env(base, &["flow", "--help"], &lazy_env);
+    let stderr = String::from_utf8_lossy(&lazy.stderr);
+    assert!(lazy.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("envelope-actor-store-unreadable"),
+        "{stderr}"
+    );
+    let explicit = epr_with_env(base, &["session", "open", "--model", "fixture"], &host);
+    let stderr = String::from_utf8_lossy(&explicit.stderr);
+    assert!(!explicit.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("envelope-actor-store-unreadable"),
+        "{stderr}"
+    );
+    // Any other refusal still stops a lazy open: the ephemeral home's (the fixture's own $HOME),
+    // with the store unreadable all the same.
+    let refused = epr_with_env(
+        base,
+        &["flow", "--help"],
+        &[("EPR_SESSION_LAZY", "1"), ("DEVWORKSPACE_ID", "fixture")],
+    );
+    assert!(
+        !refused.status.success(),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+}
+
 fn line(base: &Path, name: &str) -> Value {
     checks(base)
         .1

@@ -51,6 +51,10 @@ pub(crate) fn on_ephemeral_home_platform() -> bool {
         .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
+/// The refusal of an open whose standing read met a device actor store it cannot read; a lazy
+/// open warns on it and continues.
+const ACTOR_STORE_UNREADABLE: &str = "envelope-actor-store-unreadable";
+
 const PERSISTENT_CONFIG_REQUIRED: &str = "envelope-persistent-config-required: set XDG_CONFIG_HOME to an absolute persistent config directory outside $HOME";
 
 /// The named basis on which this device's envelope store is accepted as persistent.
@@ -284,11 +288,21 @@ pub fn open(model: Option<&str>) -> Result<Envelope> {
     let key = device_key::DeviceKey::load(&key_path).map_err(err)?;
     let steward = match actor::device_state_read_only(&root, &key_path) {
         actor::DeviceState::Standing(s) => s.subject,
-        _ => {
-            return Err(
-                "device has no standing human; epr device arrive names the enrollment cure".into(),
-            )
-        }
+        // Standing reads an actor store it cannot read as no standing: say which it was.
+        _ => match actor::actor_store_unreadable(&root) {
+            Some(why) => {
+                return Err(format!(
+                    "{ACTOR_STORE_UNREADABLE}: the device actor store cannot be read ({why}), so \
+                     this device's standing is unknown"
+                ))
+            }
+            None => {
+                return Err(
+                    "device has no standing human; epr device arrive names the enrollment cure"
+                        .into(),
+                )
+            }
+        },
     };
     let identity = session::resolve();
     // A model the caller names on this call (`--model`), as opposed to one a runtime export
@@ -690,14 +704,31 @@ pub fn open_lazily() -> Result<()> {
     // A closed record needs the exclusive opener's successor admission. Ordinary facet
     // validation never performs a takeover and continues to require the current owner.
     if closed {
-        return open(None).map(drop);
+        return lazily(open(None));
     }
     if let Some(record) = device_scoped_binding(&id)? {
         if root().ok().as_deref() != Some(record.repository.as_path()) {
             return Ok(());
         }
     }
-    open(None).map(drop)
+    lazily(open(None))
+}
+
+/// A lazy open refused only because the device actor store cannot be read warns and lets the
+/// command run: a command that needs no identity is never stopped by it. `epr session open`
+/// stays strict, and so does every other failure here.
+fn lazily(opened: Result<Envelope>) -> Result<()> {
+    match opened {
+        Ok(_) => Ok(()),
+        Err(error) if error.starts_with(ACTOR_STORE_UNREADABLE) => {
+            eprintln!(
+                "epr session: warning: this session's envelope was not opened: {error}; \
+                 continuing, and epr session open refuses until the store reads"
+            );
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Berth's store is device-scoped: a lease taken from any checkout, the main one or a linked
