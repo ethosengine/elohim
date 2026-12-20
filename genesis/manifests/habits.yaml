@@ -2352,10 +2352,10 @@ habits:
       - "epr flow report --bound session-open-context-bytes-ceiling (soft 95000, hard 100000 over session-open-context-bytes@1, the declared sum load-project-context.py folds once per session; first ratchet step, to be moved DOWN as root instructions are cut)"
       - "root-instruction size check — pre-push refuses a projected root CLAUDE.md/AGENTS.md that grows past its declared bound. OWED: no such check exists yet"
     evidence: >
-      DELTA 2026-12-20e (RED preserved; branch docs/station-rollup-purpose, not landed): the steward read the plan as aimed at computation and it was. The finish line was named for seconds, the plan led with a profile and a speed-up, and the household reading waited on a cost station. Corrected: the finish line is Plan-stands-answered (renamed by verb from Rollup-in-seconds) and its Verify asks whether a session that did not do the work can answer from the one read, with the seconds as one clause; Rollup-scope and Rollup-household no longer wait on a cost station; the plan orders the scoped read, the household picture and the why first and lists the cost stations as supporting work. No station is claimed.
-    evidence-fingerprint: sha256:a7f59d3f6d28cfc7
-    evidence-bytes: 21835
-    evidence-entries: 26
+      DELTA 2026-12-20f (RED preserved): One-note-store is fulfilled DONE_WITH_CONCERNS (18:18Z, by its claimant), superseding the "claimed and not fulfilled" of the One-note-store delta above. Its check holds on both devices: on Shem by this device's own run, and on Ethosengine by that device's report (epr built from dev 8b8c253c93ff; a note written from a detached worktree read back from the main checkout's store after the worktree was removed). One read differed there and its cause is named: a main checkout behind the station's declaration renders no such station, though the store holds the note. Not reviewed or accepted at this writing; review is asked of a seat that did not do the work. Still open: no fold run on either device; the `--root <main checkout>` line stays in the guidance until each device's installed epr contains the landing; two findings stay open on the station (no tracked check for the three reds the first push met only in a gate; one brit write lock for the whole device).
+    evidence-fingerprint: sha256:ca65bdcd72d5c3dd
+    evidence-bytes: 22838
+    evidence-entries: 27
     guard: >
       Regression risks: (1) greening by handing every agent everything — a brief that inlines the
       whole corpus answers the five questions and defeats the habit; the context meter's ceiling is
