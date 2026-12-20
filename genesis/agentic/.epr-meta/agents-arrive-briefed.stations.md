@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 28
+version: 29
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -112,8 +112,6 @@ version: 28
 
 - **Rollup-scope** — the station read takes a habit or a plan as its scope and prints every station that scope refers to, each with this device's own state
 
-  After: Rollup-cost
-
   Verify: for a plan that refers to 39 stations across nine habits, one read prints 39 rows with none left for a further request, a station of an inactive habit with no claim included, and each state equals the context read's state for that station
 
 - **Rollup-witnesses** — a sibling's record beside a station names the store it belongs to and every admitted device that serves it, and reads crossed, not bound when no serving device binds
@@ -128,7 +126,7 @@ version: 28
 
 - **Rollup-household** — the station read gives two readings side by side, what this device's own records hold and what the steward's admitted devices hold between them, and names the stations where the two differ
 
-  After: Rollup-scope, Rollup-witnesses, Cross-live-proof, Read-computes-once
+  After: Rollup-scope, Rollup-witnesses, Cross-live-proof
 
   Verify: run on Shem and on a second device: each habit shows the device reading, the household reading from bound records and the stations that differ; a sibling's fulfilment moves the household reading and the difference and changes no state, review or acceptance on this device; each device shows the age of its last folded head and the age of each sibling record reads unknown
 
@@ -138,10 +136,10 @@ version: 28
 
   Verify: the view renders a plan's stations from the roll-up, and a sibling's record arriving moves the household reading and is not reported as this device's evidence changing
 
-- **Plan-stands-answered** — a steward asks where a plan stands and gets every station, what this device holds, what the household holds and where the two differ, in one read, in seconds
+- **Plan-stands-answered** — a steward asks where a plan stands and gets every station, what this device holds, what the household holds and where the two differ, with what is open on each and why, in one read, and can act on it without reconciling records by hand
 
   Was: Rollup-in-seconds
 
-  After: Rollup-household, Rollup-why, Rollup-view
+  After: Rollup-household, Rollup-why, Rollup-view, Read-computes-once
 
-  Verify: the two scenarios tagged @concern:agents-arrive-briefed in station-identity.feature pass, and the read of the 39-station plan completes within the seconds the design states, three times on Shem and once on a second device
+  Verify: the two scenarios tagged @concern:agents-arrive-briefed in station-identity.feature pass; on Shem and on a second device, a session that did not do the work answers from that one read which stations of the 39-station plan are done, which are held on a sibling and which are open with a finding, each answer checked against the records; and the read returns within the seconds the design states, so the question is asked as often as it is needed
