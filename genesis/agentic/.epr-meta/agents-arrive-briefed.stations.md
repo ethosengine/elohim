@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 15
+version: 16
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -79,3 +79,9 @@ version: 15
 - **One-note-store** — a note written in a worktree is read from the main checkout and survives the worktree's removal
 
   Verify: a note written in a fresh worktree reads from the main checkout after the worktree is removed, on shem and on ethosengine
+
+- **Attribution-fail-closed** — an attributed record is refused, naming the store and the cause, when the device actor store is present and cannot be read, and the reader waits a bounded time for the lock before it says so
+
+  After: One-note-store
+
+  Verify: with an undecodable actor log, epr flow note, claim and fulfil each refuse naming the store; under ordinary lock contention the same commands succeed
