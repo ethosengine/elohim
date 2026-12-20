@@ -81,6 +81,14 @@ RETIRE_WHEN = (
 
 RUN_PLANE_LINES = 6      # the block's hard cap (brief: "first 6 lines of the rendering")
 TIMEOUT_S = 6             # the measured budget this hook's binary call must fit inside
+# The whole hook, from this module's load to the end of the binary call. The harness stops the
+# hook at 8 s (`.claude/settings.json`), and what follows the call is a 0.5 s reap, the overrun
+# record and the interpreter's exit. Until 2026-12-20 only the call was budgeted: resolving the
+# binary ran before the timer started (a cache miss runs `epr bin status`, 1.4 s on a quiet
+# device), so on a device at load 20 to 34 the hook reached 8011 ms and the harness cancelled it.
+HOOK_BUDGET_S = 6.2
+MIN_CALL_S = 1.0          # with less than this left, the call is not started
+LOADED_AT = time.monotonic()  # as near the process start as this module can read
 BACKOFF_INITIAL_S = 60
 BACKOFF_MAX_S = 15 * 60
 LEDGER_MAX_BYTES = 256 * 1024
@@ -217,7 +225,7 @@ def _observation_module():
         return None
 
 
-def run_plane_lines(root: Path, payload: dict) -> list[str]:
+def run_plane_lines(root: Path, payload: dict, hook_started: float | None = None) -> list[str]:
     """The `simple` lens of `epr flow memory recall open --purpose bootstrap` — the per-turn
     half of the one bootstrapping head. No second orientation is derived here: no habits.yaml
     line-scan, no saga import, no flows.jsonl tail scan (all retired; see the module docstring).
@@ -225,9 +233,15 @@ def run_plane_lines(root: Path, payload: dict) -> list[str]:
     Honest absence on any failure: a missing `_observation` module, a missing binary, a
     non-zero exit, or a run past the budget all return a single `bootstrap: skipped —
     <reason>` line.
+
+    `hook_started` is the monotonic time the hook began (`main` passes `LOADED_AT`). The call's
+    timeout is what is left of `HOOK_BUDGET_S` from then, never more than `TIMEOUT_S`, so time
+    spent resolving the binary is taken from the call and not added to the hook.
     """
     import subprocess
     now = time.time()
+    if hook_started is None:
+        hook_started = time.monotonic()
     skipped = _breaker_skip(root, now)
     if skipped:
         return [skipped]
@@ -237,6 +251,14 @@ def run_plane_lines(root: Path, payload: dict) -> list[str]:
         return ["bootstrap: skipped — no epr binary resolved ($EPR_BIN or PATH)"]
     session = obs.bootstrap_session_id(root, payload)
     started = time.monotonic()
+    before_call = started - hook_started
+    remaining = HOOK_BUDGET_S - before_call
+    if remaining < MIN_CALL_S:
+        # Counted as an overrun, so the breaker spares the next prompts the same wait.
+        _record_overrun(root, before_call, time.time())
+        return [f"bootstrap: skipped — {before_call:.1f}s spent before recall open, "
+                f"which leaves under {MIN_CALL_S:g}s of the hook's {HOOK_BUDGET_S:g}s"]
+    call_budget = min(TIMEOUT_S, remaining)
     try:
         # Own process group, killed whole at the budget: `subprocess.run(timeout=)` kills only
         # the child and then waits for pipe EOF, which a grandchild still holding stdout delays
@@ -249,7 +271,7 @@ def run_plane_lines(root: Path, payload: dict) -> list[str]:
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
         )
         try:
-            stdout, stderr = proc.communicate(timeout=TIMEOUT_S)
+            stdout, stderr = proc.communicate(timeout=call_budget)
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
@@ -262,7 +284,8 @@ def run_plane_lines(root: Path, payload: dict) -> list[str]:
             except Exception:  # noqa: BLE001 — reaping is best effort; the skip line still prints
                 pass
             _record_overrun(root, time.monotonic() - started, time.time())
-            return [f"bootstrap: skipped — recall open exceeded the {TIMEOUT_S}s budget"]
+            budget = f"{TIMEOUT_S}s" if call_budget >= TIMEOUT_S else f"{call_budget:.1f}s"
+            return [f"bootstrap: skipped — recall open exceeded the {budget} budget"]
     except Exception as exc:  # noqa: BLE001 — a per-turn hook must never block or crash a turn
         return [f"bootstrap: skipped — {exc}"]
     _reset_breaker(root)
@@ -286,7 +309,7 @@ def main() -> int:
             # docstring's DELIVERY section (fix round 1, 2026-09-11 review).
             return 0
         root = project_dir()
-        lines = run_plane_lines(root, payload)
+        lines = run_plane_lines(root, payload, hook_started=LOADED_AT)
         print("\n".join(lines))
     except Exception:  # noqa: BLE001 — a projection must never block a turn or a session start
         pass

@@ -33,9 +33,11 @@ class Process:
         self.stderr = stderr
         self.returncode = returncode
         self.calls = 0
+        self.timeouts = []
 
     def communicate(self, timeout=None):
         self.calls += 1
+        self.timeouts.append(timeout)
         if self.timeout and self.calls == 1:
             raise subprocess.TimeoutExpired("epr", timeout)
         return self.stdout, self.stderr
@@ -49,12 +51,12 @@ class RunProjectionBreakerTest(unittest.TestCase):
         self.breaker = self.root / ".eprfs/status/run-projection/breaker.json"
         self.ledger = self.root / ".eprfs/status/run-projection/overruns.jsonl"
 
-    def project(self, process):
+    def project(self, process, **kwargs):
         with mock.patch.object(RUN_PROJECTION, "_observation_module", return_value=Observation()), \
                 mock.patch("subprocess.Popen", return_value=process) as popen, \
                 mock.patch.object(RUN_PROJECTION.os, "killpg"), \
                 mock.patch.object(RUN_PROJECTION.os, "getloadavg", return_value=(21.0, 0.0, 0.0)):
-            lines = RUN_PROJECTION.run_plane_lines(self.root, {})
+            lines = RUN_PROJECTION.run_plane_lines(self.root, {}, **kwargs)
         return lines, popen
 
     def test_overrun_opens_breaker_and_records_ledger_row(self):
@@ -115,6 +117,36 @@ class RunProjectionBreakerTest(unittest.TestCase):
         self.project(Process(returncode=7, stderr="measured failure\n"))
         self.assertFalse(self.breaker.exists())
         self.assertTrue(self.ledger.exists(), "reset keeps the measurement ledger")
+
+    def test_time_spent_before_the_call_is_taken_from_the_call(self):
+        process = Process(stdout="one\n")
+        started = RUN_PROJECTION.time.monotonic() - 3.0  # three seconds went on resolving
+        lines, popen = self.project(process, hook_started=started)
+        popen.assert_called_once()
+        self.assertEqual(lines, ["one"])
+        [timeout] = process.timeouts
+        self.assertLessEqual(timeout, RUN_PROJECTION.HOOK_BUDGET_S - 3.0)
+        self.assertGreater(timeout, RUN_PROJECTION.MIN_CALL_S)
+
+    def test_a_fresh_hook_gives_the_call_its_whole_budget(self):
+        process = Process(stdout="one\n")
+        self.project(process)
+        self.assertEqual(process.timeouts, [RUN_PROJECTION.TIMEOUT_S])
+
+    def test_a_shortened_call_that_overruns_names_the_budget_it_had(self):
+        started = RUN_PROJECTION.time.monotonic() - 3.0
+        [line], _ = self.project(Process(timeout=True), hook_started=started)
+        self.assertRegex(line, r"exceeded the 3\.[0-9]s budget$")
+
+    def test_a_hook_with_no_time_left_starts_no_call_and_opens_the_breaker(self):
+        started = RUN_PROJECTION.time.monotonic() - RUN_PROJECTION.HOOK_BUDGET_S
+        lines, popen = self.project(Process(), hook_started=started)
+        popen.assert_not_called()
+        [line] = lines
+        self.assertIn("spent before recall open", line)
+        state = json.loads(self.breaker.read_text())
+        self.assertEqual((state["consecutiveOverruns"], state["backoffSeconds"]), (1, 60))
+        self.assertGreaterEqual(state["elapsedSeconds"], RUN_PROJECTION.HOOK_BUDGET_S)
 
     def test_corrupt_state_is_ignored(self):
         self.breaker.parent.mkdir(parents=True)
