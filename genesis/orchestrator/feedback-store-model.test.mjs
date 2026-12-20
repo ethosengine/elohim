@@ -1829,7 +1829,8 @@ export const refusalInventory = [
       "Feedback proposal improperly admitted repair."
     ],
     "notes": [
-      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal."
+      "Propagated callee errors (including IO/Encode/Decode/CID where called); no swallowed error is a refusal.",
+      "Retained evidence is unavailable. [two sites in check_private_bytes: the fixture's feedback directory in the device store fails to resolve (flow::plane::feedback_dir), or it resolves and cannot be read]"
     ],
     "reason": "Qualification writes only a private temporary fixture, never the real store. Included for completeness; no life has qualification process/fixture inputs. failed/absent construct errors, command constructs Command (neither returns an error)."
   },
@@ -1931,6 +1932,7 @@ const refusalTextCounts = {
   "C10": {
     "Contextual feedback policy is unavailable; capture is unmeasured.": 2,
     "Brit executable is unavailable; capture is unmeasured.": 3,
+    "Retained evidence is unavailable.": 2,
     "Retained evidence is unreadable.": 2
   }
 };
