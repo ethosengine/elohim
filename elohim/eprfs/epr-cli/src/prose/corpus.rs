@@ -16,9 +16,9 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use super::extract::{DocKind, Document};
-use super::rules::{function_words, load_atom, RuleKind, PROSE_RULES_DIR};
+use super::rules::{load_atom, style_lists, RuleKind, PROSE_RULES_DIR};
 use super::style::{
-    function_words_cid, measure, side_by_side, Benchmark, Fingerprint, Measure, Sample, METHOD,
+    measure_paragraphs, side_by_side, Benchmark, Fingerprint, Lists, Measure, Sample,
 };
 use super::{collect, USAGE};
 use crate::frames::{load_ontology, Folder};
@@ -113,26 +113,25 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
 struct Measured {
     source: String,
     sample: Option<Sample>,
-    measure: Measure,
+    paragraphs: Vec<Measure>,
 }
 
 fn measure_text(
     text: &str,
     path: &Path,
-    words: &BTreeSet<String>,
+    lists: &Lists,
     folder: &Folder,
-) -> Result<Measure, String> {
+) -> Result<Vec<Measure>, String> {
     let kind = DocKind::of(path)
         .ok_or_else(|| format!("{} is not a .md, .feature or .txt file", path.display()))?;
-    Ok(measure(&Document::parse(text, kind, folder), words))
+    Ok(measure_paragraphs(
+        &Document::parse(text, kind, folder),
+        lists,
+    ))
 }
 
 /// Every sample of a manifest, verified and measured, in manifest order.
-fn read_manifest(
-    manifest: &Path,
-    words: &BTreeSet<String>,
-    folder: &Folder,
-) -> Result<Vec<Measured>, String> {
+fn read_manifest(manifest: &Path, lists: &Lists, folder: &Folder) -> Result<Vec<Measured>, String> {
     let raw = fs::read_to_string(manifest)
         .map_err(|e| format!("cannot read {}: {e}", manifest.display()))?;
     let base = manifest.parent().unwrap_or(Path::new(""));
@@ -160,7 +159,7 @@ fn read_manifest(
         }
         let text = String::from_utf8(bytes)
             .map_err(|_| at(format!("sample {} is not UTF-8", path.display())))?;
-        let measure = measure_text(&text, &path, words, folder).map_err(at)?;
+        let paragraphs = measure_text(&text, &path, lists, folder).map_err(at)?;
         out.push(Measured {
             source: entry.source.clone(),
             sample: Some(Sample {
@@ -169,9 +168,9 @@ fn read_manifest(
                 url: entry.url,
                 licence: entry.licence,
                 sha256: actual,
-                words: measure.words(),
+                words: paragraphs.iter().map(Measure::words).sum(),
             }),
-            measure,
+            paragraphs,
         });
     }
     if out.is_empty() {
@@ -185,16 +184,10 @@ fn benchmark(
     id: String,
     note: String,
     samples: &[Measured],
-    words: &BTreeSet<String>,
+    lists: &Lists,
 ) -> Result<Benchmark, String> {
-    Ok(Benchmark {
-        id,
-        built_with: METHOD.to_string(),
-        note,
-        function_words_cid: function_words_cid(words)?,
-        samples: samples.iter().filter_map(|m| m.sample.clone()).collect(),
-        fingerprint: Fingerprint::of(samples.iter().map(|m| &m.measure)),
-    })
+    let citations = samples.iter().filter_map(|m| m.sample.clone()).collect();
+    Benchmark::build(id, note, citations, &grouped(samples), lists)
 }
 
 /// The benchmark one manifest makes, built in memory.
@@ -203,24 +196,37 @@ pub(super) fn rebuild(
     manifest: &Path,
     id: &str,
     note: &str,
-    words: &BTreeSet<String>,
+    lists: &Lists,
     folder: &Folder,
 ) -> Result<Benchmark, String> {
-    let samples = read_manifest(manifest, words, folder)?;
-    benchmark(id.into(), note.into(), &samples, words)
+    let samples = read_manifest(manifest, lists, folder)?;
+    benchmark(id.into(), note.into(), &samples, lists)
+}
+
+/// Every source's paragraphs, by name, in sample order.
+fn grouped(samples: &[Measured]) -> BTreeMap<String, Vec<&Measure>> {
+    let mut sources: BTreeMap<String, Vec<&Measure>> = BTreeMap::new();
+    for m in samples {
+        sources
+            .entry(m.source.clone())
+            .or_default()
+            .extend(&m.paragraphs);
+    }
+    sources
 }
 
 /// One fingerprint per source, by name, then the pooled one.
-fn by_source(samples: &[Measured], pooled: &Fingerprint) -> Vec<(String, Fingerprint)> {
-    let mut sources: BTreeMap<&str, Vec<&Measure>> = BTreeMap::new();
-    for m in samples {
-        sources.entry(&m.source).or_default().push(&m.measure);
-    }
-    let mut rows: Vec<(String, Fingerprint)> = sources
+fn by_source(
+    samples: &[Measured],
+    pooled: &Fingerprint,
+    lists: &Lists,
+) -> Vec<(String, Fingerprint)> {
+    let mut rows: Vec<(String, Fingerprint)> = grouped(samples)
         .into_iter()
-        .map(|(source, measures)| {
-            let name = format!("{source} ({})", measures.len());
-            (name, Fingerprint::of(measures.into_iter()))
+        .map(|(source, paragraphs)| {
+            let texts = samples.iter().filter(|m| m.source == source).count();
+            let print = Fingerprint::of(paragraphs.into_iter(), lists);
+            (format!("{source} ({texts})"), print)
         })
         .collect();
     rows.push((format!("ALL ({})", samples.len()), pooled.clone()));
@@ -272,16 +278,16 @@ pub(super) fn fingerprint(args: &[String]) -> Result<ExitCode, String> {
         .unwrap_or_else(|| root.join(PROSE_RULES_DIR));
     let (ontology, _) = load_ontology(&root).map_err(|e| e.to_string())?;
     let folder = Folder::new(&ontology);
-    let words = function_words(&rules_dir).map_err(|e| e.to_string())?;
-    if words.is_empty() {
+    let lists = style_lists(&rules_dir).map_err(|e| e.to_string())?;
+    if lists.function_words.is_empty() {
         eprintln!(
             "epr prose fingerprint: no style-benchmark rule under {} lists function words, so \
-             word shapes are not measured",
+             neither they nor word shapes are measured",
             rules_dir.display()
         );
     }
     let samples = match &args.manifest {
-        Some(manifest) => read_manifest(manifest, &words, &folder)?,
+        Some(manifest) => read_manifest(manifest, &lists, &folder)?,
         None => {
             let mut files = Vec::new();
             for path in &args.paths {
@@ -297,24 +303,24 @@ pub(super) fn fingerprint(args: &[String]) -> Result<ExitCode, String> {
                     Ok(Measured {
                         source: file.display().to_string(),
                         sample: None,
-                        measure: measure_text(&text, file, &words, &folder)?,
+                        paragraphs: measure_text(&text, file, &lists, &folder)?,
                     })
                 })
                 .collect::<Result<_, String>>()?
         }
     };
-    let pooled = Fingerprint::of(samples.iter().map(|m| &m.measure));
+    let pooled = Fingerprint::of(samples.iter().flat_map(|m| &m.paragraphs), &lists);
     if args.json {
         let text = serde_json::to_string_pretty(&pooled).map_err(|e| e.to_string())?;
         println!("{text}");
     } else {
         if samples.len() > 1 {
-            println!("{}", side_by_side(&by_source(&samples, &pooled)));
+            println!("{}", side_by_side(&by_source(&samples, &pooled, &lists)));
         }
         print!("{}", pooled.text(args.top));
     }
     if let (Some(out), Some(id)) = (&args.benchmark_out, args.id) {
-        let text = benchmark(id, args.note, &samples, &words)?.file_text()?;
+        let text = benchmark(id, args.note, &samples, &lists)?.file_text()?;
         fs::write(out, &text).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
         let cid = BlobCid::compute_bytes(text.as_bytes()).to_string();
         // Apart from the measurement, so `--json` stays one JSON document on stdout.
@@ -332,8 +338,11 @@ mod tests {
     use super::*;
     use crate::prose::tests_support::folder;
 
-    fn words() -> BTreeSet<String> {
-        ["the", "not", "a", "but"].map(String::from).into()
+    fn lists() -> Lists {
+        Lists::new(
+            ["the", "not", "a", "but"].map(String::from).into(),
+            &[].into(),
+        )
     }
 
     fn line(path: &str, source: &str, text: &str) -> String {
@@ -354,18 +363,19 @@ mod tests {
         let manifest = dir.path().join("manifest.jsonl");
         let lines = [line("one.txt", "A", one), line("two.md", "B", two)];
         fs::write(&manifest, lines.join("\n")).unwrap();
-        let samples = read_manifest(&manifest, &words(), &folder()).unwrap();
-        let built = benchmark("prose-benchmark-t".into(), "n".into(), &samples, &words()).unwrap();
-        assert_eq!(built.fingerprint.words, 11);
-        assert_eq!(built.fingerprint.marks["semicolon"].count, 1);
+        let samples = read_manifest(&manifest, &lists(), &folder()).unwrap();
+        let built = benchmark("prose-benchmark-t".into(), "n".into(), &samples, &lists()).unwrap();
+        assert_eq!(built.summary.words, 11);
+        assert_eq!(built.sources, ["A", "B"]);
         assert_eq!(built.samples[0].words, 5);
-        assert_eq!(built.built_with, METHOD);
         let text = built.file_text().unwrap();
         assert!(
             !text.contains("secretword") && !text.contains("sat"),
             "{text}"
         );
-        let table = side_by_side(&by_source(&samples, &built.fingerprint));
+        let pooled = Fingerprint::of(samples.iter().flat_map(|m| &m.paragraphs), &lists());
+        assert_eq!(pooled.marks["semicolon"].count, 1);
+        let table = side_by_side(&by_source(&samples, &pooled, &lists()));
         assert!(
             table.contains("  A (1)\n") && table.contains("  ALL (2)\n"),
             "{table}"
@@ -373,14 +383,14 @@ mod tests {
 
         // Bytes that are not the ones cited, and one sample listed twice, refuse.
         fs::write(dir.path().join("one.txt"), "Other.\n").unwrap();
-        let err = read_manifest(&manifest, &words(), &folder()).err().unwrap();
+        let err = read_manifest(&manifest, &lists(), &folder()).err().unwrap();
         assert!(err.contains("line 1") && err.contains("not the"), "{err}");
         fs::write(
             &manifest,
             [line("two.md", "B", two), line("two.md", "B", two)].join("\n"),
         )
         .unwrap();
-        let err = read_manifest(&manifest, &words(), &folder()).err().unwrap();
+        let err = read_manifest(&manifest, &lists(), &folder()).err().unwrap();
         assert!(err.contains("listed twice"), "{err}");
     }
 

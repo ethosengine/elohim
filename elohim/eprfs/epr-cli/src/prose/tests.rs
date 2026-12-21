@@ -31,7 +31,7 @@ const FIXTURE_CIDS: &[(&str, &str)] = &[
     ),
     (
         "prose-style-benchmark",
-        "bafyreifbz7mig6x7x2ggk622oj5is3yknedbnwp6zvcz2ckapekpiyyk5q",
+        "bafyreiaqfp2ogolts6wiuqorc27oqgoy4jpfde5y5e2yxboxddmfcgfwze",
     ),
 ];
 
@@ -648,12 +648,12 @@ fn the_sample_sentence_glosses_none_of_its_terms() {
 #[test]
 fn the_fixture_benchmark_rebuilds_byte_for_byte() {
     let dir = fixture_dir().join("benchmarks");
-    let words = super::rules::function_words(&fixture_dir()).expect("the fixture lists them");
+    let lists = super::rules::style_lists(&fixture_dir()).expect("the fixture lists them");
     let built = super::corpus::rebuild(
         &dir.join("manifest.jsonl"),
         "prose-benchmark-fixture",
         "fixture",
-        &words,
+        &lists,
         &folder(),
     )
     .expect("the manifest measures");
@@ -696,11 +696,18 @@ fn a_style_finding_belongs_to_the_document_and_a_profile_tunes_it() {
     let report = engine.report(vec![file], None);
     let shown = report.text();
     assert!(
-        shown.contains("dashes used as asides: 18.8 per 1,000 words (6 times), benchmark 0.0"),
+        shown.contains(
+            "dashes used as asides: 18.8 per 1,000 words (6 times); benchmark mean 0.0, highest \
+             chunk 0.0, limit 2.0"
+        ),
         "{shown}"
     );
-    assert!(shown.contains("word shapes not judged"), "{shown}");
-    assert!(report.json().contains("\"benchmarkPer1k\": 0.0"));
+    assert!(
+        shown.contains("word shapes and function words not judged"),
+        "{shown}"
+    );
+    assert_eq!(shown.matches("diagnostic, not a target").count(), 1);
+    assert!(report.json().contains("\"benchmarkMaxPer1k\": 0.0"));
     // Four dashes are under the rule's five.
     assert!(style_findings(&engine, &dashed(4)).is_empty());
 
@@ -718,7 +725,7 @@ fn a_style_finding_belongs_to_the_document_and_a_profile_tunes_it() {
     for quiet in [
         serde_json::json!({"rule": rule, "off": true}),
         serde_json::json!({"rule": rule, "allow": ["em-dash"]}),
-        serde_json::json!({"rule": rule, "params": {"factor": 1, "slack_per_1k": 19}}),
+        serde_json::json!({"rule": rule, "params": {"z": 0, "slack_per_1k": 19}}),
         serde_json::json!({"rule": rule, "params": {"min_words": 400}}),
     ] {
         assert!(
@@ -726,10 +733,10 @@ fn a_style_finding_belongs_to_the_document_and_a_profile_tunes_it() {
             "{quiet}"
         );
     }
-    let err = with(serde_json::json!({"rule": rule, "params": {"factor": 0}}))
+    let err = with(serde_json::json!({"rule": rule, "params": {"z": 101}}))
         .check_text("d.md", &text, DocKind::Markdown, None, 5, None)
         .unwrap_err();
-    assert!(err.contains("must lie in 1..1000"), "{err}");
+    assert!(err.contains("must lie in 0..100"), "{err}");
 }
 
 #[test]

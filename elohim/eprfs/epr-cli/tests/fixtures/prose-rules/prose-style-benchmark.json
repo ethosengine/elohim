@@ -4,6 +4,7 @@
   "kind": "style-benchmark",
   "title": "Compare the style with good writing",
   "reason_clause": "This habit appears far more often here than in the benchmark writing. Check that each one earns its place.",
+  "note": "These counts are a diagnostic, not a target: in a published test, rewriting only to silence such alerts made judged quality worse.",
   "weight": 2,
   "sources": [
     {
@@ -15,9 +16,9 @@
   "established_by": "elohim/eprfs/epr-cli/src/prose/tests.rs",
   "benchmark_ref": {
     "path": "elohim/eprfs/epr-cli/tests/fixtures/prose-rules/benchmarks/prose-benchmark-fixture.json",
-    "cid": "bafkr4ieqmcytdozfqtsaxdbb4ro6wm7zxvs3bz65axp7dtkpx7n6ul4o64"
+    "cid": "bafkr4ifralokhkgcoby27mvd54lb43esakwqn55zypl5kcx4jwflv5ous4"
   },
-  "factor": 2,
+  "z": 3,
   "slack_per_1k": 2,
   "min_count": 5,
   "min_words": 300,
@@ -28,7 +29,9 @@
     "colon": "colons in the middle of a sentence",
     "parentheses": "asides in parentheses",
     "italic": "words in italics",
-    "bold": "words in bold"
+    "bold": "words in bold",
+    "hyphen-chain": "long hyphenated chains",
+    "candour": "phrases that announce honesty"
   },
   "function_words": [
     "a",
@@ -165,5 +168,39 @@
     "same",
     "rather",
     "instead"
+  ],
+  "candour_phrases": [
+    "to be honest",
+    "to be frank",
+    "to be clear",
+    "to be candid",
+    "in all honesty",
+    "in all candour",
+    "in all candor",
+    "frankly",
+    "candidly",
+    "truth be told",
+    "the truth is",
+    "the honest answer",
+    "the honest truth",
+    "honestly",
+    "let's be honest",
+    "let us be honest",
+    "let's be clear",
+    "let us be clear",
+    "we say it plainly",
+    "i say it plainly",
+    "say it plainly",
+    "we say so plainly",
+    "say so plainly",
+    "put plainly",
+    "stated plainly",
+    "plainly and in advance",
+    "plainly stated",
+    "we will be honest",
+    "i will be honest",
+    "i'll be honest",
+    "we are honest about",
+    "no sugarcoating"
   ]
 }

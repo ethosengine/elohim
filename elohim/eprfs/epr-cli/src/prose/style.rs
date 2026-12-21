@@ -1,25 +1,28 @@
 //! A document's style measured against a benchmark set of good writing.
 //!
-//! The other rule kinds name a fault in advance. This one names none: it measures how often a
-//! document uses each sentence mark, each kind of emphasis and each word-shape pattern, and
-//! compares the rates with the same measurements of a sample set someone chose as good writing.
-//! A habit nobody has listed yet shows up as a rate far above the benchmark's.
+//! The other rule kinds name a fault in advance. This one names almost none: it measures how
+//! often a document uses each sentence mark, each kind of emphasis, each function word and each
+//! word-shape pattern, and compares the rates with those of a sample set someone chose as good
+//! writing. A habit nobody has listed yet shows up as a rate outside that set's own spread.
 //!
-//! A [`Measure`] is one document's occurrences; a [`Fingerprint`] pools any number of them into
-//! counts and rates; a [`Benchmark`] is a pinned fingerprint with citations of the samples it
-//! came from (`epr prose fingerprint --manifest M --benchmark-out FILE --id ID`), so anyone
-//! holding the same samples can rebuild it byte for byte. [`judge`] compares.
+//! A [`Measure`] is one text's occurrences; a [`Fingerprint`] pools any number of them into
+//! counts and rates. A [`Benchmark`] splits each source of a sample set into chunks and keeps,
+//! per feature, the mean, the standard deviation and the highest chunk ([`Spread`]). Every
+//! source weighs the same in the mean, however long it is. The file cites its samples
+//! (`epr prose fingerprint --manifest M --benchmark-out FILE --id ID`), so anyone holding them
+//! can rebuild it byte for byte. [`judge`] compares.
 //!
 //! What is measured is the prose the checks read (masked text is not), without headings. A word
 //! shape is a run of two to four tokens in which the rule's function words and the punctuation
 //! are kept and every other word is `_` (`not _ but _`); masked text such as inline code ends a
-//! run. All comparisons are integer arithmetic on counts, so equal bytes give equal reports.
-//! Sentence and paragraph lengths and sentence openings are reported and never judged: length is
-//! the sentence-shape rule's, and a top-ten list does not say how rare an unlisted opening is.
+//! run. Whether a feature is over is integer arithmetic on counts and the stored thousandths.
+//! Sentence and paragraph lengths, sentence openings and the function-word distance (the mean
+//! absolute z-score of Burrows's Delta) are reported and never judged.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::{self, Write},
     path::Path,
 };
 
@@ -31,15 +34,19 @@ use crate::frames::atom_cid;
 
 /// The measuring method: a change to what is counted, or how, moves its version, and a benchmark
 /// built by another method is refused.
-pub const METHOD: &str = "epr-prose-fingerprint@1";
+pub const METHOD: &str = "epr-prose-fingerprint@2";
 /// A pattern seen fewer times than this in a sample set is left out of its fingerprint.
 const PATTERN_FLOOR: usize = 2;
 /// The most patterns a fingerprint stores, by frequency.
 const PATTERNS_STORED: usize = 4000;
 /// How many sentence openings a fingerprint lists.
 const OPENINGS: usize = 10;
-/// How many over-represented patterns one document reports.
-const PATTERNS_REPORTED: usize = 5;
+/// How many over-represented word shapes and function words one document reports.
+const SHAPES_REPORTED: usize = 5;
+/// The words a benchmark chunk aims for; a source with fewer is one chunk.
+const CHUNK_WORDS: usize = 3000;
+/// How many of the benchmark's most frequent function words the distance averages over.
+const DISTANCE_WORDS: usize = 100;
 /// How many instances a finding quotes.
 const INSTANCES: usize = 3;
 /// Characters of context on each side of a quoted mark.
@@ -47,9 +54,10 @@ const CONTEXT_CHARS: usize = 32;
 /// The longest quotation an instance carries.
 const QUOTE_CHARS: usize = 120;
 
-/// The single marks measured, each with the name a report gives it when the rule names none.
-/// `em-dash` counts the em dash and the en dash with a space on each side.
-pub const MARKS: [(&str, &str); 8] = [
+/// The single features measured, each with the name a report gives it when the rule names none.
+/// `em-dash` counts the em dash and the en dash with a space on each side; `hyphen-chain` three
+/// or more words joined by hyphens; `candour` the rule's phrases that announce honesty.
+pub const MARKS: [(&str, &str); 10] = [
     ("em-dash", "em dashes"),
     ("semicolon", "semicolons"),
     ("colon", "colons inside a sentence"),
@@ -58,6 +66,8 @@ pub const MARKS: [(&str, &str); 8] = [
     ("question-mark", "question marks"),
     ("italic", "italic spans"),
     ("bold", "bold spans"),
+    ("hyphen-chain", "chains of three or more hyphenated words"),
+    ("candour", "phrases announcing candour"),
 ];
 
 /// Whether a mark exists only in a format that carries emphasis.
@@ -83,14 +93,27 @@ impl Milli {
         Self(u64::try_from(value).unwrap_or(u64::MAX))
     }
 
+    /// The nearest thousandth of a value computed in floating point (IEEE operations in a fixed
+    /// order, so the same on every device).
+    fn nearest(value: f64) -> Self {
+        Self((value * 1000.0).round() as u64)
+    }
+
+    fn as_f64(self) -> f64 {
+        self.0 as f64 / 1000.0
+    }
+
     fn per_1k(count: usize, words: usize) -> Self {
         Self::ratio(count as u64, 1_000_000, words as u64)
     }
 
-    /// The decimal with one place, as the human reading prints it.
+    /// The decimal with one place, as the human reading prints a rate.
     pub fn short(self) -> String {
-        let tenths = self.0.saturating_add(50) / 100;
-        format!("{}.{}", tenths / 10, tenths % 10)
+        self.places(1)
+    }
+
+    pub fn places(self, places: usize) -> String {
+        format!("{:.places$}", self.as_f64())
     }
 
     /// A share as a whole percentage.
@@ -101,7 +124,7 @@ impl Milli {
 
 impl Serialize for Milli {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_f64(self.0 as f64 / 1000.0)
+        serializer.serialize_f64(self.as_f64())
     }
 }
 
@@ -149,28 +172,33 @@ pub struct Opening {
     pub share: Milli,
 }
 
-/// The style of a sample set, as counts and rates.
+/// The sizes and lengths of a sample set: reported, never judged.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Fingerprint {
-    /// Words of prose outside headings: every rate's denominator.
+pub struct Summary {
+    /// Words of prose outside headings: the denominator of every rate but emphasis.
     pub words: usize,
+    /// Words in samples whose format carries emphasis (Markdown): the denominator of the italic
+    /// and bold rates. At 0 those two are unmeasured, which is not the same as unused.
+    pub emphasis_words: usize,
     pub sentences: usize,
     pub paragraphs: usize,
     pub sentence_words: Lengths,
     pub paragraph_words_mean: Milli,
     pub paragraph_sentences_mean: Milli,
-    /// Words in samples whose format carries emphasis (Markdown): the denominator of the italic
-    /// and bold rates. At 0 those two are unmeasured, which is not the same as unused.
-    pub emphasis_words: usize,
-    /// Every mark of [`MARKS`] by id, zeros included.
-    pub marks: BTreeMap<String, Rate>,
     pub openings: Vec<Opening>,
+}
+
+/// The style of a sample set, pooled into counts and rates.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Fingerprint {
+    pub summary: Summary,
+    /// Every feature of [`MARKS`] by id, zeros included.
+    pub marks: BTreeMap<String, Rate>,
+    /// Every function word of the rule, zeros included.
+    pub function_words: BTreeMap<String, Rate>,
     /// The most frequent word-shape patterns, with their counts.
     pub patterns: BTreeMap<String, usize>,
-    /// The most times any pattern left out of `patterns` was seen (at least 1): a document's
-    /// pattern the benchmark does not list is compared as if seen this often.
-    pub unlisted_pattern_max: usize,
 }
 
 /// One text of a benchmark's sample set, cited and never stored: many good samples are not
@@ -187,6 +215,31 @@ pub struct Sample {
     pub words: usize,
 }
 
+/// How a feature's rate per 1,000 words varies over a benchmark's chunks.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spread {
+    /// The mean of the source means, so a long source counts no more than a short one.
+    pub mean: Milli,
+    /// The standard deviation about `mean`, weighted the same way.
+    pub sd: Milli,
+    /// The highest chunk.
+    pub max: Milli,
+    /// Each source's mean, in the order of the benchmark's `sources` (`null` where a source's
+    /// format cannot show the feature). Left out for patterns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub by_source: Vec<Option<Milli>>,
+}
+
+/// One chunk of a benchmark, and its own distance from the benchmark's mean.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Chunk {
+    pub source: String,
+    pub words: usize,
+    pub distance: Option<Milli>,
+}
+
 /// A benchmark file: the numbers a style-benchmark rule compares with, how they were measured
 /// and what was measured. Checking needs this file alone, never the samples.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,38 +249,323 @@ pub struct Benchmark {
     /// The measuring method ([`METHOD`]).
     pub built_with: String,
     pub note: String,
-    /// The CID of the function-word list the patterns were shaped with.
-    pub function_words_cid: String,
+    /// The CID of the word lists measured with ([`Lists::cid`]).
+    pub lists_cid: String,
     pub samples: Vec<Sample>,
-    pub fingerprint: Fingerprint,
+    pub summary: Summary,
+    pub sources: Vec<String>,
+    pub chunks: Vec<Chunk>,
+    /// Each feature of [`MARKS`]; one no sample's format can show is absent.
+    pub marks: BTreeMap<String, Spread>,
+    pub function_words: BTreeMap<String, Spread>,
+    /// The most frequent word-shape patterns.
+    pub patterns: BTreeMap<String, Spread>,
+    /// The highest rate any chunk gives a pattern left out of `patterns`.
+    pub unlisted_pattern_max: Milli,
 }
 
 impl Benchmark {
-    /// The benchmark file's exact text.
+    /// Measure a benchmark from each source's paragraphs, in sample order.
+    pub fn build(
+        id: String,
+        note: String,
+        samples: Vec<Sample>,
+        sources: &BTreeMap<String, Vec<&Measure>>,
+        lists: &Lists,
+    ) -> Result<Self, String> {
+        let pooled = Fingerprint::of(sources.values().flatten().copied(), lists);
+        let mut names = Vec::new();
+        let mut counted: Vec<Vec<Counts>> = Vec::new();
+        for (name, paragraphs) in sources {
+            let chunks = chunked(paragraphs);
+            if !chunks.is_empty() {
+                names.push(name.clone());
+                counted.push(chunks);
+            }
+        }
+        let spread = |count: &dyn Fn(&Counts) -> usize, emphasis: bool, by_source: bool| {
+            let rates: Vec<Vec<f64>> = counted
+                .iter()
+                .map(|chunks| {
+                    chunks
+                        .iter()
+                        .filter_map(|c| {
+                            let of = if emphasis { c.emphasis_words } else { c.words };
+                            (of > 0).then(|| rate(count(c), of))
+                        })
+                        .collect()
+                })
+                .collect();
+            Spread::of(&rates, by_source)
+        };
+        let marks = MARKS
+            .iter()
+            .filter_map(|(id, _)| {
+                let count = |c: &Counts| c.marks.get(*id).copied().unwrap_or(0);
+                Some((id.to_string(), spread(&count, is_emphasis(id), true)?))
+            })
+            .collect();
+        let function_words: BTreeMap<String, Spread> = lists
+            .function_words
+            .iter()
+            .filter_map(|word| {
+                let count = |c: &Counts| c.function_words.get(word).copied().unwrap_or(0);
+                Some((word.clone(), spread(&count, false, true)?))
+            })
+            .collect();
+        let patterns: BTreeMap<String, Spread> = pooled
+            .patterns
+            .keys()
+            .filter_map(|pattern| {
+                let count = |c: &Counts| c.patterns.get(pattern).copied().unwrap_or(0);
+                Some((pattern.clone(), spread(&count, false, false)?))
+            })
+            .collect();
+        let unlisted_pattern_max = counted
+            .iter()
+            .flatten()
+            .flat_map(|c| {
+                c.patterns
+                    .iter()
+                    .filter(|(pattern, _)| !patterns.contains_key(*pattern))
+                    .map(|(_, count)| Milli::per_1k(*count, c.words))
+            })
+            .max()
+            .unwrap_or_default();
+        let chunks = names
+            .iter()
+            .zip(&counted)
+            .flat_map(|(name, chunks)| chunks.iter().map(move |c| (name, c)))
+            .map(|(name, c)| Chunk {
+                source: name.clone(),
+                words: c.words,
+                distance: distance(&function_words, |word| {
+                    rate(c.function_words.get(word).copied().unwrap_or(0), c.words)
+                }),
+            })
+            .collect();
+        Ok(Self {
+            id,
+            built_with: METHOD.to_string(),
+            note,
+            lists_cid: lists.cid()?,
+            samples,
+            summary: pooled.summary,
+            sources: names,
+            chunks,
+            marks,
+            function_words,
+            patterns,
+            unlisted_pattern_max,
+        })
+    }
+
+    /// The benchmark file's exact text: one sample, chunk or feature per line.
     pub fn file_text(&self) -> Result<String, String> {
-        serde_json::to_string_pretty(self)
-            .map(|text| text + "\n")
-            .map_err(|e| e.to_string())
+        let mut out = Vec::new();
+        let mut serializer = serde_json::Serializer::with_formatter(&mut out, Lines::default());
+        self.serialize(&mut serializer).map_err(|e| e.to_string())?;
+        out.push(b'\n');
+        String::from_utf8(out).map_err(|e| e.to_string())
     }
 }
 
-/// The CID naming a function-word list (order does not matter).
-pub fn function_words_cid(words: &BTreeSet<String>) -> Result<String, String> {
-    atom_cid(&serde_json::json!({ "function_words": words })).map(|cid| cid.to_string())
+/// JSON with the outer two levels on their own lines and everything deeper on one line.
+#[derive(Default)]
+struct Lines {
+    depth: usize,
+    filled: bool,
+}
+
+impl Lines {
+    const BROKEN: usize = 2;
+
+    fn open<W: ?Sized + Write>(&mut self, writer: &mut W, bracket: &[u8]) -> io::Result<()> {
+        self.depth += 1;
+        self.filled = false;
+        writer.write_all(bracket)
+    }
+
+    fn close<W: ?Sized + Write>(&mut self, writer: &mut W, bracket: &[u8]) -> io::Result<()> {
+        self.depth -= 1;
+        if self.filled && self.depth < Self::BROKEN {
+            self.line(writer)?;
+        }
+        self.filled = true;
+        writer.write_all(bracket)
+    }
+
+    fn line<W: ?Sized + Write>(&self, writer: &mut W) -> io::Result<()> {
+        writer.write_all(b"\n")?;
+        (0..self.depth).try_for_each(|_| writer.write_all(b"  "))
+    }
+
+    fn item<W: ?Sized + Write>(&mut self, writer: &mut W, first: bool) -> io::Result<()> {
+        if !first {
+            writer.write_all(b",")?;
+        }
+        if self.depth <= Self::BROKEN {
+            self.line(writer)
+        } else if first {
+            Ok(())
+        } else {
+            writer.write_all(b" ")
+        }
+    }
+}
+
+impl serde_json::ser::Formatter for Lines {
+    fn begin_array<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.open(writer, b"[")
+    }
+
+    fn end_array<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.close(writer, b"]")
+    }
+
+    fn begin_array_value<W: ?Sized + Write>(&mut self, w: &mut W, first: bool) -> io::Result<()> {
+        self.item(w, first)
+    }
+
+    fn end_array_value<W: ?Sized + Write>(&mut self, _: &mut W) -> io::Result<()> {
+        self.filled = true;
+        Ok(())
+    }
+
+    fn begin_object<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.open(writer, b"{")
+    }
+
+    fn end_object<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.close(writer, b"}")
+    }
+
+    fn begin_object_key<W: ?Sized + Write>(&mut self, w: &mut W, first: bool) -> io::Result<()> {
+        self.item(w, first)
+    }
+
+    fn begin_object_value<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        writer.write_all(b": ")
+    }
+
+    fn end_object_value<W: ?Sized + Write>(&mut self, _: &mut W) -> io::Result<()> {
+        self.filled = true;
+        Ok(())
+    }
+}
+
+/// Occurrences per 1,000 words.
+fn rate(count: usize, words: usize) -> f64 {
+    count as f64 * 1000.0 / words as f64
+}
+
+impl Spread {
+    /// The spread of one feature's chunk rates, grouped by source; `None` when no chunk has one.
+    fn of(rates: &[Vec<f64>], by_source: bool) -> Option<Self> {
+        let average = |values: &[f64]| values.iter().sum::<f64>() / values.len() as f64;
+        let present: Vec<&Vec<f64>> = rates.iter().filter(|r| !r.is_empty()).collect();
+        if present.is_empty() {
+            return None;
+        }
+        let means: Vec<f64> = present.iter().map(|r| average(r)).collect();
+        let mean = average(&means);
+        let squares: Vec<f64> = present
+            .iter()
+            .map(|r| {
+                average(
+                    &r.iter()
+                        .map(|x| (x - mean) * (x - mean))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        Some(Self {
+            mean: Milli::nearest(mean),
+            sd: Milli::nearest(average(&squares).sqrt()),
+            max: Milli::nearest(
+                present
+                    .iter()
+                    .copied()
+                    .flatten()
+                    .copied()
+                    .fold(0.0, f64::max),
+            ),
+            by_source: if by_source {
+                rates
+                    .iter()
+                    .map(|r| (!r.is_empty()).then(|| Milli::nearest(average(r))))
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        })
+    }
+}
+
+/// The mean absolute z-score of a text's rates over the benchmark's [`DISTANCE_WORDS`] most
+/// frequent function words (Burrows's Delta against the benchmark's mean). A word whose rate
+/// never varies is left out; `None` when that leaves none, as with a one-chunk benchmark.
+fn distance(base: &BTreeMap<String, Spread>, rate: impl Fn(&str) -> f64) -> Option<Milli> {
+    let mut words: Vec<(&String, &Spread)> = base.iter().filter(|(_, s)| s.sd.0 > 0).collect();
+    words.sort_by(|a, b| b.1.mean.cmp(&a.1.mean).then(a.0.cmp(b.0)));
+    words.truncate(DISTANCE_WORDS);
+    if words.is_empty() {
+        return None;
+    }
+    let total: f64 = words
+        .iter()
+        .map(|(word, s)| (rate(word) - s.mean.as_f64()).abs() / s.sd.as_f64())
+        .sum();
+    Some(Milli::nearest(total / words.len() as f64))
+}
+
+/// The word lists a rule measures with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lists {
+    pub function_words: BTreeSet<String>,
+    /// Phrases that announce candour, as words, longest first.
+    candour: Vec<Vec<String>>,
+}
+
+impl Lists {
+    pub fn new(function_words: BTreeSet<String>, candour_phrases: &BTreeSet<String>) -> Self {
+        let mut candour: Vec<Vec<String>> = candour_phrases
+            .iter()
+            .map(|phrase| phrase.split(' ').map(str::to_string).collect())
+            .collect();
+        candour.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
+        Self {
+            function_words,
+            candour,
+        }
+    }
+
+    /// The CID naming both lists (order does not matter): a benchmark measured with others is
+    /// refused.
+    pub fn cid(&self) -> Result<String, String> {
+        let phrases: BTreeSet<String> = self.candour.iter().map(|p| p.join(" ")).collect();
+        atom_cid(&serde_json::json!({
+            "candour_phrases": phrases,
+            "function_words": self.function_words,
+        }))
+        .map(|cid| cid.to_string())
+    }
 }
 
 type Span = (usize, usize);
 
-/// One document's occurrences: every mark and pattern with where it stands.
+/// One text's occurrences: every feature and pattern with where it stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Measure {
-    /// The format carries emphasis, so its absence is a choice and not a limit of the file.
-    pub emphasis: bool,
+    /// Its words when its format carries emphasis, else 0: in plain text the absence of italics
+    /// is a limit of the file and not a choice.
+    pub emphasis_words: usize,
     pub sentence_words: Vec<usize>,
     /// Per paragraph: its words and its sentences.
     pub paragraphs: Vec<(usize, usize)>,
     pub openings: BTreeMap<String, usize>,
     pub marks: BTreeMap<&'static str, Vec<Span>>,
+    pub function_words: BTreeMap<String, Vec<Span>>,
     pub patterns: BTreeMap<String, Vec<Span>>,
 }
 
@@ -239,36 +577,170 @@ impl Measure {
     fn mark(&mut self, id: &'static str, span: Span) {
         self.marks.entry(id).or_default().push(span);
     }
-}
 
-/// Measure one document under a function-word list.
-pub fn measure(doc: &Document, function_words: &BTreeSet<String>) -> Measure {
-    let mut out = Measure {
-        emphasis: doc.kind == DocKind::Markdown,
-        ..Measure::default()
-    };
-    for paragraph in doc.paragraphs.iter().filter(|p| !p.heading) {
-        sentence_marks(doc, paragraph, &mut out);
-        if out.emphasis {
-            emphasis(doc, paragraph, &mut out);
+    fn add(&mut self, doc: &Document, paragraph: &Paragraph, lists: &Lists) {
+        sentence_marks(doc, paragraph, self);
+        hyphen_chains(doc, paragraph, self);
+        if doc.kind == DocKind::Markdown {
+            emphasis(doc, paragraph, self);
         }
         let mut words = 0;
         for sentence in &paragraph.sentences {
             words += sentence.words.len();
-            out.sentence_words.push(sentence.words.len());
+            self.sentence_words.push(sentence.words.len());
             if let Some(first) = sentence.words.first() {
-                *out.openings
+                *self
+                    .openings
                     .entry(sentence.word(first).to_string())
                     .or_default() += 1;
             }
-            patterns(doc, sentence, function_words, &mut out);
+            for word in &sentence.words {
+                let folded = sentence.word(word);
+                if lists.function_words.contains(folded) {
+                    let spans = self.function_words.entry(folded.to_string()).or_default();
+                    spans.push((word.start, word.end));
+                }
+            }
+            candour(sentence, &lists.candour, self);
+            patterns(doc, sentence, &lists.function_words, self);
         }
-        out.paragraphs.push((words, paragraph.sentences.len()));
+        if doc.kind == DocKind::Markdown {
+            self.emphasis_words += words;
+        }
+        self.paragraphs.push((words, paragraph.sentences.len()));
+    }
+}
+
+fn prose(doc: &Document) -> impl Iterator<Item = &Paragraph> {
+    doc.paragraphs.iter().filter(|p| !p.heading)
+}
+
+/// Measure one document whole.
+pub fn measure(doc: &Document, lists: &Lists) -> Measure {
+    let mut out = Measure::default();
+    for paragraph in prose(doc) {
+        out.add(doc, paragraph, lists);
     }
     for spans in out.marks.values_mut() {
         spans.sort_unstable();
     }
     out
+}
+
+/// Measure one document paragraph by paragraph, so a benchmark can cut its source into chunks.
+pub fn measure_paragraphs(doc: &Document, lists: &Lists) -> Vec<Measure> {
+    prose(doc)
+        .map(|paragraph| {
+            let mut out = Measure::default();
+            out.add(doc, paragraph, lists);
+            out
+        })
+        .collect()
+}
+
+/// Pooled counts of any number of measures.
+#[derive(Debug, Default)]
+struct Counts {
+    words: usize,
+    emphasis_words: usize,
+    marks: BTreeMap<&'static str, usize>,
+    function_words: BTreeMap<String, usize>,
+    patterns: BTreeMap<String, usize>,
+}
+
+impl Counts {
+    fn add(&mut self, m: &Measure) {
+        fn tally(into: &mut BTreeMap<String, usize>, from: &BTreeMap<String, Vec<Span>>) {
+            for (key, spans) in from {
+                match into.get_mut(key) {
+                    Some(count) => *count += spans.len(),
+                    None => {
+                        into.insert(key.clone(), spans.len());
+                    }
+                }
+            }
+        }
+        self.words += m.words();
+        self.emphasis_words += m.emphasis_words;
+        for (id, spans) in &m.marks {
+            *self.marks.entry(id).or_default() += spans.len();
+        }
+        tally(&mut self.function_words, &m.function_words);
+        tally(&mut self.patterns, &m.patterns);
+    }
+}
+
+/// One source's paragraphs in equal chunks of about [`CHUNK_WORDS`]; none when it has no words.
+fn chunked(paragraphs: &[&Measure]) -> Vec<Counts> {
+    let total: usize = paragraphs.iter().map(|m| m.words()).sum();
+    if total == 0 {
+        return Vec::new();
+    }
+    let chunks = ((total + CHUNK_WORDS / 2) / CHUNK_WORDS).max(1);
+    let mut out: Vec<Counts> = (0..chunks).map(|_| Counts::default()).collect();
+    let mut before = 0;
+    for m in paragraphs {
+        out[(before * chunks / total).min(chunks - 1)].add(m);
+        before += m.words();
+    }
+    // One paragraph longer than a chunk can leave the next one empty.
+    out.retain(|c| c.words > 0);
+    out
+}
+
+/// Chains of three or more words joined by hyphens (`no-god-mode-read`). Every part needs a
+/// letter, so a date is none, and a chain touching `/`, `_`, `@` or `#` is a name of some kind.
+fn hyphen_chains(doc: &Document, paragraph: &Paragraph, out: &mut Measure) {
+    let text = &doc.text[..paragraph.end];
+    let within = |c: char| c.is_alphanumeric() || matches!(c, '\'' | '\u{2019}');
+    let mut at = paragraph.start;
+    while let Some(c) = char_at(text, at) {
+        if !within(c) {
+            at += c.len_utf8();
+            continue;
+        }
+        let mut end = at;
+        while let Some(next) = char_at(text, end) {
+            let joins = next == '-' && char_at(text, end + 1).is_some_and(within);
+            if !(within(next) || joins) {
+                break;
+            }
+            end += next.len_utf8();
+        }
+        let parts: Vec<&str> = text[at..end].split('-').collect();
+        let named = |c: Option<char>| matches!(c, Some('/' | '_' | '@' | '#'));
+        if parts.len() >= 3
+            && parts.iter().all(|p| p.contains(char::is_alphabetic))
+            && doc.keep[at..end].iter().all(|kept| *kept)
+            && !named(char_before(text, at))
+            && !named(char_at(text, end))
+        {
+            out.mark("hyphen-chain", (at, end));
+        }
+        at = end;
+    }
+}
+
+/// The candour phrases standing in one sentence, the longest at each place.
+fn candour(sentence: &Sentence, phrases: &[Vec<String>], out: &mut Measure) {
+    let mut at = 0;
+    while at < sentence.words.len() {
+        let rest = &sentence.words[at..];
+        let found = phrases.iter().find(|phrase| {
+            phrase.len() <= rest.len()
+                && phrase
+                    .iter()
+                    .zip(rest)
+                    .all(|(want, word)| want == sentence.word(word))
+        });
+        match found {
+            Some(phrase) => {
+                out.mark("candour", (rest[0].start, rest[phrase.len() - 1].end));
+                at += phrase.len();
+            }
+            None => at += 1,
+        }
+    }
 }
 
 fn char_before(text: &str, at: usize) -> Option<char> {
@@ -494,81 +966,73 @@ fn lengths(mut words: Vec<usize>) -> Lengths {
 }
 
 impl Fingerprint {
-    /// Pool any number of documents' measures.
-    pub fn of<'a>(measures: impl Iterator<Item = &'a Measure>) -> Self {
-        let measures: Vec<&Measure> = measures.collect();
-        let words: usize = measures.iter().map(|m| m.words()).sum();
-        let emphasis_words: usize = measures
-            .iter()
-            .filter(|m| m.emphasis)
-            .map(|m| m.words())
-            .sum();
-        let sentence_words: Vec<usize> = measures
-            .iter()
-            .flat_map(|m| m.sentence_words.iter().copied())
-            .collect();
-        let sentences = sentence_words.len();
-        let paragraphs: usize = measures.iter().map(|m| m.paragraphs.len()).sum();
+    /// Pool any number of measures.
+    pub fn of<'a>(measures: impl Iterator<Item = &'a Measure>, lists: &Lists) -> Self {
+        let mut counts = Counts::default();
+        let mut sentence_words = Vec::new();
+        let mut paragraphs = 0;
         let mut openings: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut patterns: BTreeMap<&str, usize> = BTreeMap::new();
-        for m in &measures {
+        for m in measures {
+            counts.add(m);
+            sentence_words.extend_from_slice(&m.sentence_words);
+            paragraphs += m.paragraphs.len();
             for (word, count) in &m.openings {
                 *openings.entry(word).or_default() += count;
             }
-            for (pattern, spans) in &m.patterns {
-                *patterns.entry(pattern).or_default() += spans.len();
-            }
         }
+        let (words, sentences) = (counts.words, sentence_words.len());
         let mut openings: Vec<(&str, usize)> = openings.into_iter().collect();
         openings.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
         openings.truncate(OPENINGS);
-        let mut patterns: Vec<(&str, usize)> = patterns.into_iter().collect();
-        patterns.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-        let stored = patterns
-            .iter()
-            .take(PATTERNS_STORED)
-            .take_while(|(_, count)| *count >= PATTERN_FLOOR)
-            .count();
-        let unlisted_pattern_max = patterns.get(stored).map_or(1, |(_, count)| *count);
-        patterns.truncate(stored);
+        let mut patterns: Vec<(String, usize)> = counts
+            .patterns
+            .into_iter()
+            .filter(|(_, count)| *count >= PATTERN_FLOOR)
+            .collect();
+        patterns.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        patterns.truncate(PATTERNS_STORED);
+        let rated = |count: Option<&usize>, of: usize| {
+            let count = count.copied().unwrap_or(0);
+            Rate {
+                count,
+                per_1k: Milli::per_1k(count, of),
+            }
+        };
         Self {
-            words,
-            sentences,
-            paragraphs,
-            sentence_words: lengths(sentence_words),
-            paragraph_words_mean: Milli::ratio(words as u64, 1000, paragraphs as u64),
-            paragraph_sentences_mean: Milli::ratio(sentences as u64, 1000, paragraphs as u64),
-            emphasis_words,
+            summary: Summary {
+                words,
+                emphasis_words: counts.emphasis_words,
+                sentences,
+                paragraphs,
+                sentence_words: lengths(sentence_words),
+                paragraph_words_mean: Milli::ratio(words as u64, 1000, paragraphs as u64),
+                paragraph_sentences_mean: Milli::ratio(sentences as u64, 1000, paragraphs as u64),
+                openings: openings
+                    .into_iter()
+                    .map(|(word, count)| Opening {
+                        word: word.to_string(),
+                        count,
+                        share: Milli::ratio(count as u64, 1000, sentences as u64),
+                    })
+                    .collect(),
+            },
             marks: MARKS
                 .iter()
                 .map(|(id, _)| {
-                    let count = measures
-                        .iter()
-                        .filter_map(|m| m.marks.get(id))
-                        .map(Vec::len)
-                        .sum();
                     let of = if is_emphasis(id) {
-                        emphasis_words
+                        counts.emphasis_words
                     } else {
                         words
                     };
-                    let per_1k = Milli::per_1k(count, of);
-                    (id.to_string(), Rate { count, per_1k })
+                    (id.to_string(), rated(counts.marks.get(id), of))
                 })
                 .collect(),
-            openings: openings
-                .into_iter()
-                .map(|(word, count)| Opening {
-                    word: word.to_string(),
-                    count,
-                    share: Milli::ratio(count as u64, 1000, sentences as u64),
-                })
+            function_words: lists
+                .function_words
+                .iter()
+                .map(|word| (word.clone(), rated(counts.function_words.get(word), words)))
                 .collect(),
-            patterns: patterns
-                .into_iter()
-                .map(|(pattern, count)| (pattern.to_string(), count))
-                .collect(),
-            unlisted_pattern_max,
+            patterns: patterns.into_iter().collect(),
         }
     }
 
@@ -579,17 +1043,17 @@ impl Fingerprint {
              sentence length in words: mean {}, median {}, p90 {}\n\
              paragraph length: mean {} words, {} sentences\n\
              per 1,000 words:\n",
-            self.words,
-            self.sentences,
-            self.paragraphs,
-            self.sentence_words.mean.short(),
-            self.sentence_words.median.short(),
-            self.sentence_words.p90,
-            self.paragraph_words_mean.short(),
-            self.paragraph_sentences_mean.short(),
+            self.summary.words,
+            self.summary.sentences,
+            self.summary.paragraphs,
+            self.summary.sentence_words.mean.short(),
+            self.summary.sentence_words.median.short(),
+            self.summary.sentence_words.p90,
+            self.summary.paragraph_words_mean.short(),
+            self.summary.paragraph_sentences_mean.short(),
         );
         for (id, name) in MARKS {
-            if is_emphasis(id) && self.emphasis_words == 0 {
+            if is_emphasis(id) && self.summary.emphasis_words == 0 {
                 out.push_str(&format!("  {name}: not measured (plain text)\n"));
                 continue;
             }
@@ -601,6 +1065,7 @@ impl Fingerprint {
             ));
         }
         let openings: Vec<String> = self
+            .summary
             .openings
             .iter()
             .map(|o| format!("{} {}%", o.word, o.share.percent()))
@@ -615,7 +1080,7 @@ impl Fingerprint {
         for (pattern, count) in patterns.into_iter().take(top) {
             out.push_str(&format!(
                 "  \"{pattern}\": {} ({count} times)\n",
-                Milli::per_1k(*count, self.words).short()
+                Milli::per_1k(*count, self.summary.words).short()
             ));
         }
         out
@@ -624,8 +1089,8 @@ impl Fingerprint {
 
 /// Fingerprints side by side, one row each: how the sources of a sample set differ.
 pub fn side_by_side(rows: &[(String, Fingerprint)]) -> String {
-    const COLUMNS: [&str; 8] = [
-        "em-dash", "semi", "colon", "parens", "!", "?", "italic", "bold",
+    const COLUMNS: [&str; 10] = [
+        "em-dash", "semi", "colon", "parens", "!", "?", "italic", "bold", "chain", "candour",
     ];
     let mut out = format!("{:>7} {:>6} {:>5} {:>4}", "words", "sent", "mean", "p90");
     for column in COLUMNS {
@@ -635,14 +1100,14 @@ pub fn side_by_side(rows: &[(String, Fingerprint)]) -> String {
     for (name, f) in rows {
         out.push_str(&format!(
             "{:>7} {:>6} {:>5} {:>4}",
-            f.words,
-            f.sentences,
-            f.sentence_words.mean.short(),
-            f.sentence_words.p90
+            f.summary.words,
+            f.summary.sentences,
+            f.summary.sentence_words.mean.short(),
+            f.summary.sentence_words.p90
         ));
         for (id, _) in MARKS {
             let rate = f.marks.get(id).copied().unwrap_or_default();
-            let shown = if is_emphasis(id) && f.emphasis_words == 0 {
+            let shown = if is_emphasis(id) && f.summary.emphasis_words == 0 {
                 "-".to_string()
             } else {
                 rate.per_1k.short()
@@ -660,7 +1125,7 @@ pub fn load_benchmark(
     repo_root: &Path,
     path: &str,
     cid: &str,
-    function_words: &BTreeSet<String>,
+    lists: &Lists,
 ) -> Result<Benchmark, String> {
     let bytes = fs::read(repo_root.join(path))
         .map_err(|error| format!("benchmark {path} unreadable: {error}"))?;
@@ -679,30 +1144,32 @@ pub fn load_benchmark(
             benchmark.built_with
         ));
     }
-    if benchmark.function_words_cid != function_words_cid(function_words)? {
+    if benchmark.lists_cid != lists.cid()? {
         return Err(format!(
-            "benchmark {path} was built with another function-word list than the rule's; rebuild \
-             it with `epr prose fingerprint`"
+            "benchmark {path} was built with other word lists than the rule's; rebuild it with \
+             `epr prose fingerprint`"
         ));
     }
-    if benchmark.fingerprint.words == 0 {
+    if benchmark.summary.words == 0 || benchmark.chunks.is_empty() {
         return Err(format!("benchmark {path} measured no words"));
     }
     Ok(benchmark)
 }
 
-/// A rule's limits: a feature is over when its rate exceeds `benchmark × factor + slack_per_1k`.
+/// A rule's limits: a feature is over when its rate exceeds the benchmark's highest chunk and
+/// its mean plus `z` standard deviations, by more than `slack_per_1k`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
-    pub factor: u32,
+    pub z: u32,
     pub slack_per_1k: u32,
     /// Fewer occurrences than this in the document are never reported.
     pub min_count: usize,
     /// A document with fewer words is not judged.
     pub min_words: usize,
-    /// Patterns are judged only against a benchmark of at least this many words.
+    /// Function words and patterns are judged only against a benchmark of at least this many
+    /// words.
     pub min_benchmark_words: usize,
-    /// Plain names for features, by mark id or pattern.
+    /// Plain names for features, by mark id, function word or pattern.
     pub named: BTreeMap<String, String>,
     /// Features a profile exempts.
     pub allowed: BTreeSet<String>,
@@ -717,8 +1184,12 @@ pub struct Compared {
     pub count: usize,
     #[serde(rename = "per1k")]
     pub per_1k: Milli,
+    /// The benchmark's mean; `null` for a word shape it does not list.
     #[serde(rename = "benchmarkPer1k")]
-    pub benchmark_per_1k: Milli,
+    pub benchmark_per_1k: Option<Milli>,
+    /// The benchmark's highest chunk.
+    #[serde(rename = "benchmarkMaxPer1k")]
+    pub benchmark_max_per_1k: Milli,
     #[serde(rename = "limitPer1k")]
     pub limit_per_1k: Milli,
 }
@@ -743,6 +1214,17 @@ pub struct StyleFinding {
     pub instances: Vec<Instance>,
 }
 
+/// A document's function-word distance beside those of the benchmark's own chunks. Reported,
+/// never judged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Distance {
+    pub document: Milli,
+    pub chunk_min: Milli,
+    pub chunk_median: Milli,
+    pub chunk_max: Milli,
+}
+
 /// One document judged by one style-benchmark rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -752,10 +1234,15 @@ pub struct StyleBlock {
     pub benchmark: String,
     pub benchmark_ref: String,
     pub benchmark_words: usize,
+    pub benchmark_chunks: usize,
+    /// The rule's word on how to read these counts.
+    pub note: String,
     pub words: usize,
+    /// `null` when a guard or a one-chunk benchmark leaves nothing to compare.
+    pub distance: Option<Distance>,
     pub sentence_words: Lengths,
     pub benchmark_sentence_words: Lengths,
-    /// Every single mark beside the benchmark's, over or not.
+    /// Every feature of [`MARKS`] beside the benchmark's, over or not.
     pub marks: Vec<Compared>,
     /// What a guard left unjudged, and why.
     pub skipped: Vec<String>,
@@ -767,27 +1254,31 @@ pub struct RuleName<'a> {
     pub id: &'a str,
     pub cid: String,
     pub weight: u32,
+    pub note: &'a str,
     pub benchmark_cid: &'a str,
 }
 
-/// A document's count and words beside the benchmark's.
+/// A document's count and words beside the benchmark's spread.
 struct Comparison<'a> {
     count: usize,
     words: usize,
-    base: usize,
-    base_words: usize,
+    base: &'a Spread,
     limits: &'a Limits,
 }
 
 impl Comparison<'_> {
-    /// The two sides of `count/words > base/base_words × factor + slack/1000`, cross-multiplied.
+    fn limit(&self) -> Milli {
+        let z = self.base.sd.0.saturating_mul(u64::from(self.limits.z));
+        let spread = self.base.max.0.max(self.base.mean.0.saturating_add(z));
+        Milli(spread.saturating_add(u64::from(self.limits.slack_per_1k) * 1000))
+    }
+
+    /// The two sides of `count / words > limit`, cross-multiplied.
     fn sides(&self) -> (u128, u128) {
-        let wide = |n: usize| n as u128;
-        let left = wide(self.count) * wide(self.base_words) * 1_000_000;
-        let right = wide(self.words)
-            * (wide(self.base) * u128::from(self.limits.factor) * 1_000_000
-                + u128::from(self.limits.slack_per_1k) * 1000 * wide(self.base_words));
-        (left, right)
+        (
+            self.count as u128 * 1_000_000,
+            u128::from(self.limit().0) * self.words as u128,
+        )
     }
 
     fn over(&self) -> bool {
@@ -795,25 +1286,21 @@ impl Comparison<'_> {
         self.count >= self.limits.min_count && left > right
     }
 
-    /// How far over the limit, in thousandths (the ranking of patterns).
+    /// How far over the limit, in thousandths (the ranking of word shapes and function words).
     fn excess(&self) -> u128 {
         let (left, right) = self.sides();
         left * 1000 / right.max(1)
     }
 
-    fn compared(&self, feature: &str, name: String) -> Compared {
-        let base = Milli::per_1k(self.base, self.base_words);
-        let limit = base
-            .0
-            .saturating_mul(u64::from(self.limits.factor))
-            .saturating_add(u64::from(self.limits.slack_per_1k) * 1000);
+    fn compared(&self, feature: &str, name: String, listed: bool) -> Compared {
         Compared {
             feature: feature.to_string(),
             name,
             count: self.count,
             per_1k: Milli::per_1k(self.count, self.words),
-            benchmark_per_1k: base,
-            limit_per_1k: Milli(limit),
+            benchmark_per_1k: listed.then_some(self.base.mean),
+            benchmark_max_per_1k: self.base.max,
+            limit_per_1k: self.limit(),
         }
     }
 }
@@ -876,6 +1363,22 @@ fn nested(a: &str, b: &str) -> bool {
     a.contains(&b) || b.contains(&a)
 }
 
+/// The document's function-word distance and the range of the benchmark's own.
+fn distances(measured: &Measure, benchmark: &Benchmark) -> Option<Distance> {
+    let words = measured.words();
+    let document = distance(&benchmark.function_words, |word| {
+        rate(measured.function_words.get(word).map_or(0, Vec::len), words)
+    })?;
+    let mut own: Vec<Milli> = benchmark.chunks.iter().filter_map(|c| c.distance).collect();
+    own.sort_unstable();
+    Some(Distance {
+        document,
+        chunk_min: *own.first()?,
+        chunk_median: own[own.len() / 2],
+        chunk_max: *own.last()?,
+    })
+}
+
 /// Judge one document against a benchmark. With `added` (the byte ranges an edit added), a
 /// feature over its limit is reported only when the edit added one of its occurrences, and the
 /// instances quoted are those; the rate is always the whole document's.
@@ -883,18 +1386,16 @@ pub fn judge(
     doc: &Document,
     rule: &RuleName,
     benchmark: &Benchmark,
-    function_words: &BTreeSet<String>,
+    lists: &Lists,
     limits: &Limits,
     added: Option<&[Span]>,
 ) -> StyleBlock {
-    let measured = measure(doc, function_words);
-    let base = &benchmark.fingerprint;
+    let measured = measure(doc, lists);
     let words = measured.words();
-    let compare = |count: usize, base_count: usize, base_words: usize| Comparison {
+    let compare = |count: usize, base| Comparison {
         count,
         words,
-        base: base_count,
-        base_words,
+        base,
         limits,
     };
     let quoted = |spans: &[Span]| -> Vec<Span> {
@@ -914,10 +1415,13 @@ pub fn judge(
         rule_ref: rule.cid.clone(),
         benchmark: benchmark.id.clone(),
         benchmark_ref: rule.benchmark_cid.to_string(),
-        benchmark_words: base.words,
+        benchmark_words: benchmark.summary.words,
+        benchmark_chunks: benchmark.chunks.len(),
+        note: rule.note.to_string(),
         words,
+        distance: None,
         sentence_words: lengths(measured.sentence_words.clone()),
-        benchmark_sentence_words: base.sentence_words,
+        benchmark_sentence_words: benchmark.summary.sentence_words,
         marks: Vec::new(),
         skipped: Vec::new(),
         findings: Vec::new(),
@@ -933,17 +1437,11 @@ pub fn judge(
     let mut over_marks = BTreeSet::new();
     for (id, label) in MARKS {
         let spans = measured.marks.get(id).unwrap_or(&empty);
-        let base_count = base.marks.get(id).map_or(0, |rate| rate.count);
-        let base_words = if is_emphasis(id) {
-            base.emphasis_words
-        } else {
-            base.words
-        };
-        if base_words == 0 {
+        let Some(base) = benchmark.marks.get(id) else {
             continue;
-        }
-        let comparison = compare(spans.len(), base_count, base_words);
-        let compared = comparison.compared(id, named(id, label.to_string()));
+        };
+        let comparison = compare(spans.len(), base);
+        let compared = comparison.compared(id, named(id, label.to_string()), true);
         block.marks.push(compared.clone());
         if !judged || limits.allowed.contains(id) || !comparison.over() {
             continue;
@@ -961,38 +1459,54 @@ pub fn judge(
     if !judged {
         return block;
     }
-    if base.emphasis_words == 0 {
+    if benchmark.summary.emphasis_words == 0 {
         block.skipped.push(
             "italics and bold not judged: no benchmark sample's format carries emphasis".into(),
         );
     }
-    if base.words < limits.min_benchmark_words {
+    if benchmark.chunks.len() == 1 {
+        block.skipped.push(
+            "the benchmark is one chunk, so its spread is unknown and each limit is its own rate \
+             plus the slack"
+                .into(),
+        );
+    }
+    if benchmark.summary.words < limits.min_benchmark_words {
         block.skipped.push(format!(
-            "word shapes not judged: the benchmark holds {} words, under the {} the rule asks for",
-            base.words, limits.min_benchmark_words
+            "word shapes and function words not judged: the benchmark holds {} words, under the \
+             {} the rule asks for",
+            benchmark.summary.words, limits.min_benchmark_words
         ));
         return block;
     }
-    let mut over: Vec<(u128, &String, &Vec<Span>, Comparison)> = measured
+    block.distance = distances(&measured, benchmark);
+    let unlisted = Spread {
+        max: benchmark.unlisted_pattern_max,
+        ..Spread::default()
+    };
+    let shapes = measured
         .patterns
         .iter()
-        .filter(|(pattern, _)| {
-            !limits.allowed.contains(*pattern)
-                && !pattern
+        .map(|(pattern, spans)| (pattern, spans, benchmark.patterns.get(pattern)));
+    let single = measured
+        .function_words
+        .iter()
+        .map(|(word, spans)| (word, spans, benchmark.function_words.get(word)));
+    let mut over: Vec<(u128, &String, &Vec<Span>, Comparison, bool)> = shapes
+        .chain(single)
+        .filter(|(feature, _, _)| {
+            !limits.allowed.contains(*feature)
+                && !feature
                     .split(' ')
                     .filter_map(mark_of)
                     .any(|mark| over_marks.contains(mark))
         })
-        .filter_map(|(pattern, spans)| {
-            let base_count = base
-                .patterns
-                .get(pattern)
-                .copied()
-                .unwrap_or(base.unlisted_pattern_max);
-            let comparison = compare(spans.len(), base_count, base.words);
-            comparison
-                .over()
-                .then(|| (comparison.excess(), pattern, spans, comparison))
+        .filter_map(|(feature, spans, base)| {
+            let comparison = compare(spans.len(), base.unwrap_or(&unlisted));
+            comparison.over().then(|| {
+                let excess = comparison.excess();
+                (excess, feature, spans, comparison, base.is_some())
+            })
         })
         .collect();
     // Furthest over first; between shapes of one habit equally far over, the longer says more.
@@ -1003,21 +1517,25 @@ pub fn judge(
             .then_with(|| a.1.cmp(b.1))
     });
     let mut shown: Vec<&str> = Vec::new();
-    for (_, pattern, spans, comparison) in over {
-        if shown.len() == PATTERNS_REPORTED {
+    for (_, feature, spans, comparison, listed) in over {
+        if shown.len() == SHAPES_REPORTED {
             break;
         }
-        if shown.iter().any(|seen| nested(seen, pattern)) {
+        if shown.iter().any(|seen| nested(seen, feature)) {
             continue;
         }
-        shown.push(pattern);
+        shown.push(feature);
         let quoted = quoted(spans);
         if quoted.is_empty() {
             continue;
         }
+        let label = if feature.contains(' ') {
+            format!("word shape \"{feature}\"")
+        } else {
+            format!("the word \"{feature}\"")
+        };
         block.findings.push(StyleFinding {
-            compared: comparison
-                .compared(pattern, named(pattern, format!("word shape \"{pattern}\""))),
+            compared: comparison.compared(feature, named(feature, label), listed),
             weight: rule.weight,
             instances: instances(doc, &quoted),
         });
@@ -1030,16 +1548,21 @@ mod tests {
     use super::*;
     use crate::prose::tests_support::folder;
 
-    fn words() -> BTreeSet<String> {
-        ["the", "a", "is", "not", "but", "it", "it's", "and"]
-            .map(String::from)
-            .into()
+    fn lists() -> Lists {
+        Lists::new(
+            ["the", "a", "is", "not", "but", "it", "it's", "and"]
+                .map(String::from)
+                .into(),
+            &["to be honest", "honest", "frankly"]
+                .map(String::from)
+                .into(),
+        )
     }
 
     fn measured(text: &str) -> Measure {
         measure(
             &Document::parse(text, DocKind::Markdown, &folder()),
-            &words(),
+            &lists(),
         )
     }
 
@@ -1047,20 +1570,30 @@ mod tests {
         m.marks.get(id).map_or(0, Vec::len)
     }
 
+    /// A benchmark with one source per text.
+    fn sources(texts: &[(&str, DocKind)]) -> Benchmark {
+        let measured: Vec<Vec<Measure>> = texts
+            .iter()
+            .map(|(text, kind)| {
+                measure_paragraphs(&Document::parse(text, *kind, &folder()), &lists())
+            })
+            .collect();
+        let sources = measured
+            .iter()
+            .enumerate()
+            .map(|(n, m)| (format!("s{n}"), m.iter().collect()))
+            .collect();
+        let id = "prose-benchmark-t".to_string();
+        Benchmark::build(id, String::new(), vec![], &sources, &lists()).unwrap()
+    }
+
     fn benchmark(text: &str) -> Benchmark {
-        Benchmark {
-            id: "prose-benchmark-t".into(),
-            built_with: METHOD.into(),
-            note: String::new(),
-            function_words_cid: function_words_cid(&words()).unwrap(),
-            samples: vec![],
-            fingerprint: Fingerprint::of([measured(text)].iter()),
-        }
+        sources(&[(text, DocKind::Markdown)])
     }
 
     fn limits() -> Limits {
         Limits {
-            factor: 2,
+            z: 3,
             slack_per_1k: 2,
             min_count: 2,
             min_words: 1,
@@ -1075,10 +1608,11 @@ mod tests {
             id: "prose-t",
             cid: "ref".into(),
             weight: 2,
+            note: "read with care",
             benchmark_cid: "bench",
         };
         let doc = Document::parse(text, DocKind::Markdown, &folder());
-        judge(&doc, &rule, base, &words(), limits, None)
+        judge(&doc, &rule, base, &lists(), limits, None)
     }
 
     fn features(block: &StyleBlock) -> Vec<&str> {
@@ -1096,7 +1630,7 @@ mod tests {
                     The rule: sit (or stand). Is it 10:30? Go! See `a; b` and 4\u{2013}6 more; done.\n\n\
                     - ![picture](a.png) Tea &amp; bread:\n";
         let m = measured(text);
-        let print = Fingerprint::of([m.clone()].iter());
+        let print = Fingerprint::of([m.clone()].iter(), &lists());
         let counts: BTreeMap<&str, usize> = print
             .marks
             .iter()
@@ -1111,13 +1645,22 @@ mod tests {
             ("question-mark", 1),
             ("italic", 1),
             ("bold", 1),
+            ("hyphen-chain", 0),
+            ("candour", 0),
         ]
         .into();
         assert_eq!(counts, want);
-        assert_eq!((print.words, print.sentences, print.paragraphs), (29, 7, 3));
+        assert_eq!(
+            (
+                print.summary.words,
+                print.summary.sentences,
+                print.summary.paragraphs
+            ),
+            (29, 7, 3)
+        );
         assert_eq!(m.sentence_words, [7, 6, 5, 2, 1, 4, 4]);
         assert_eq!(
-            print.sentence_words,
+            print.summary.sentence_words,
             Lengths {
                 mean: Milli(4143),
                 median: Milli(4000),
@@ -1126,10 +1669,13 @@ mod tests {
         );
         assert_eq!(print.marks["em-dash"].per_1k, Milli(103_448));
         assert_eq!(
-            (print.openings[0].word.as_str(), print.openings[0].count),
+            (
+                print.summary.openings[0].word.as_str(),
+                print.summary.openings[0].count
+            ),
             ("the", 2)
         );
-        assert_eq!(print.openings[0].share, Milli(286));
+        assert_eq!(print.summary.openings[0].share, Milli(286));
         // Function words and punctuation stay; every other word and any number is `_`.
         assert!(m.patterns.contains_key("not a _ but"));
         assert!(m.patterns.contains_key("the _ : _"));
@@ -1137,7 +1683,7 @@ mod tests {
         // No shape crosses the inline code.
         assert!(!m.patterns.keys().any(|k| k.contains("_ and _")));
         assert_eq!(
-            Fingerprint::of([measured(text)].iter()),
+            Fingerprint::of([measured(text)].iter(), &lists()),
             print,
             "same bytes, same fingerprint"
         );
@@ -1150,39 +1696,115 @@ mod tests {
         let m = measured("**Label:** some text goes here.\n");
         assert_eq!((count(&m, "bold"), count(&m, "colon")), (1, 1));
         let doc = Document::parse("2 *x* here\n", DocKind::Text, &folder());
-        assert!(measure(&doc, &words()).marks.is_empty(), "markdown only");
+        assert!(measure(&doc, &lists()).marks.is_empty(), "markdown only");
     }
 
     #[test]
-    fn a_feature_is_over_only_past_factor_and_slack() {
-        // 10 dashes in 1,000 benchmark words: the limit is 10 x 2 + 2 = 22 per 1,000.
-        let make = |dashes: usize, words: usize| {
-            let mut text = "dog \u{2014} ".repeat(dashes);
-            text.push_str(&"dog ".repeat(words - dashes));
-            text.trim_end().to_string() + ".\n"
+    fn hyphen_chains_and_candour_are_counted_once_each() {
+        let m = measured(
+            "A no-god-mode-read rule, a well-made one, on 2026-12-21 in a/b-c-d or `x-y-z`.\n\n\
+             To be honest it is frankly late. Honest! We were honestly late.\n",
+        );
+        assert_eq!((count(&m, "hyphen-chain"), count(&m, "candour")), (1, 3));
+    }
+
+    /// `dashes` dashes in `words` words.
+    fn dashed(dashes: usize, words: usize) -> String {
+        let mut text = "dog \u{2014} ".repeat(dashes);
+        text.push_str(&"dog ".repeat(words - dashes));
+        text.trim_end().to_string() + ".\n"
+    }
+
+    #[test]
+    fn a_benchmark_keeps_its_own_spread_and_weighs_sources_equally() {
+        // The first source has six times the words of the second and is two chunks.
+        let long = format!("{}\n{}", dashed(30, 3000), dashed(90, 3000));
+        let base = sources(&[
+            (&long, DocKind::Markdown),
+            (&dashed(40, 1000), DocKind::Markdown),
+        ]);
+        let words: Vec<usize> = base.chunks.iter().map(|c| c.words).collect();
+        assert_eq!(words, [3000, 3000, 1000]);
+        let dash = &base.marks["em-dash"];
+        // Chunks 10 and 30 (mean 20), and 40: the mean of the source means is 30.
+        assert_eq!(dash.by_source, [Some(Milli(20_000)), Some(Milli(40_000))]);
+        assert_eq!((dash.mean, dash.max), (Milli(30_000), Milli(40_000)));
+        // Variance ((400 + 0) / 2 + 100) / 2 = 150.
+        assert_eq!(dash.sd, Milli(12_247));
+        let text = base.file_text().unwrap();
+        assert_eq!(serde_json::from_str::<Benchmark>(&text).unwrap(), base);
+        assert!(text.contains(
+            "\n    \"em-dash\": {\"mean\": 30.0, \"sd\": 12.247, \"max\": 40.0, \
+             \"by_source\": [20.0, 40.0]},\n"
+        ));
+
+        // Over needs more than the highest chunk (40) and than mean + z x sd (30 + z x 12.247),
+        // each plus the slack of 2.
+        let quiet = |z| Limits {
+            z,
+            min_benchmark_words: 1_000_000,
+            ..limits()
         };
-        let base = benchmark(&make(10, 1000));
+        let over = |dashes, z| features(&judged(&dashed(dashes, 1000), &base, &quiet(z))).len();
+        assert_eq!((over(42, 0), over(43, 0)), (0, 1), "the highest chunk");
+        assert_eq!((over(68, 3), over(69, 3)), (0, 1), "the spread");
+    }
+
+    #[test]
+    fn a_feature_is_over_only_past_the_spread_and_the_slack() {
+        // One chunk with 10 dashes in 1,000 words: the limit is 10 + 2 per 1,000.
+        let base = benchmark(&dashed(10, 1000));
         let marks_only = || Limits {
             min_benchmark_words: 2000,
             ..limits()
         };
-        assert_eq!(base.fingerprint.marks["em-dash"].per_1k, Milli(10_000));
-        assert!(features(&judged(&make(22, 1000), &base, &marks_only())).is_empty());
-        let block = judged(&make(23, 1000), &base, &marks_only());
+        assert!(features(&judged(&dashed(12, 1000), &base, &marks_only())).is_empty());
+        let block = judged(&dashed(13, 1000), &base, &marks_only());
         assert_eq!(features(&block), ["em-dash"]);
         let f = &block.findings[0];
-        assert_eq!(f.compared.count, 23);
-        assert_eq!(f.compared.per_1k, Milli(23_000));
-        assert_eq!(f.compared.limit_per_1k, Milli(22_000));
+        assert_eq!(f.compared.count, 13);
+        assert_eq!(f.compared.per_1k, Milli(13_000));
+        assert_eq!(f.compared.benchmark_per_1k, Some(Milli(10_000)));
+        assert_eq!(f.compared.benchmark_max_per_1k, Milli(10_000));
+        assert_eq!(f.compared.limit_per_1k, Milli(12_000));
         assert_eq!((f.weight, f.instances.len()), (2, 3));
         assert_eq!(f.instances[0].line, 1);
+        assert!(
+            block.skipped[0].contains("one chunk"),
+            "{:?}",
+            block.skipped
+        );
         // Exempted, or too few to mean anything.
         let mut exempt = marks_only();
         exempt.allowed.insert("em-dash".into());
-        assert!(features(&judged(&make(23, 1000), &base, &exempt)).is_empty());
+        assert!(features(&judged(&dashed(13, 1000), &base, &exempt)).is_empty());
         let mut many = marks_only();
-        many.min_count = 24;
-        assert!(features(&judged(&make(23, 1000), &base, &many)).is_empty());
+        many.min_count = 14;
+        assert!(features(&judged(&dashed(13, 1000), &base, &many)).is_empty());
+    }
+
+    #[test]
+    fn the_distance_measures_function_words_and_judges_nothing() {
+        let plain = "The dog sat. It is a cat and the hat is not here.\n";
+        let base = sources(&[
+            (plain, DocKind::Markdown),
+            (
+                "A dog and a cat. The hat is here but it is not mine.\n",
+                DocKind::Markdown,
+            ),
+        ]);
+        let block = judged(plain, &base, &limits());
+        let near = block.distance.unwrap();
+        assert_eq!(base.chunks[0].distance, Some(near.document));
+        assert!(near.chunk_min <= near.chunk_median && near.chunk_median <= near.chunk_max);
+        let far = judged("But but but but dog.\n", &base, &limits());
+        assert!(far.distance.unwrap().document > near.chunk_max);
+        assert!(
+            judged(plain, &benchmark(plain), &limits())
+                .distance
+                .is_none(),
+            "one chunk"
+        );
     }
 
     #[test]
@@ -1190,12 +1812,12 @@ mod tests {
         let base = benchmark("A dog, a cat and a car. It is a hat and a coat.\n");
         let text = "Not a dog but a cat. Not a car but a bus. Not a hat but a coat.\n";
         let block = judged(text, &base, &limits());
-        assert_eq!(features(&block)[0], "_ but a _", "{:?}", features(&block));
+        // The benchmark lists neither word, so each stands for the shapes around it.
+        assert_eq!(features(&block)[..2], ["but", "not"]);
         assert_eq!(block.findings[0].compared.count, 3);
         assert!(block.findings[0].instances[0]
             .text
             .contains("dog but a cat"));
-        assert!(block.skipped.is_empty());
         // Nested shapes of one habit are reported once.
         for (i, a) in features(&block).iter().enumerate() {
             for b in &features(&block)[i + 1..] {
@@ -1208,7 +1830,7 @@ mod tests {
         let block = judged(text, &base, &thin);
         assert!(block.findings.is_empty());
         assert!(
-            block.skipped[0].contains("word shapes not judged"),
+            block.skipped[1].contains("word shapes and function words not judged"),
             "{:?}",
             block.skipped
         );
@@ -1226,10 +1848,9 @@ mod tests {
 
     #[test]
     fn plain_text_samples_say_nothing_about_emphasis() {
-        let plain = Document::parse("The cat sat by it.\n", DocKind::Text, &folder());
-        let mut base = benchmark("x\n");
-        base.fingerprint = Fingerprint::of([measure(&plain, &words())].iter());
-        assert_eq!(base.fingerprint.emphasis_words, 0);
+        let plain = ("The cat sat by it.\n", DocKind::Text);
+        let base = sources(&[plain]);
+        assert_eq!(base.summary.emphasis_words, 0);
         let text = "**One** dog. **Two** dogs. **Six** dogs.\n";
         let block = judged(text, &base, &limits());
         assert!(
@@ -1244,9 +1865,9 @@ mod tests {
             block.skipped
         );
         // A Markdown sample that uses none is evidence, and its own words are the denominator.
-        base.fingerprint =
-            Fingerprint::of([measure(&plain, &words()), measured("The dog ran.\n")].iter());
-        assert_eq!(base.fingerprint.emphasis_words, 3);
+        let base = sources(&[plain, ("The dog ran.\n", DocKind::Markdown)]);
+        assert_eq!(base.summary.emphasis_words, 3);
+        assert_eq!(base.marks["bold"].by_source, [None, Some(Milli(0))]);
         assert!(features(&judged(text, &base, &limits())).contains(&"bold"));
     }
 

@@ -147,12 +147,17 @@ fn style_line(f: &StyleFinding, rule_id: &str) -> String {
         .iter()
         .map(|i| format!("L{} \"{}\"", i.line, i.text))
         .collect();
+    let mean = match f.compared.benchmark_per_1k {
+        Some(mean) => format!("mean {}", mean.short()),
+        None => "does not list it".to_string(),
+    };
     format!(
-        "{}: {} per 1,000 words ({} times), benchmark {}, limit {}; {} [{rule_id}]",
+        "{}: {} per 1,000 words ({} times); benchmark {mean}, highest chunk {}, limit {}; {} \
+         [{rule_id}]",
         f.compared.name,
         f.compared.per_1k.short(),
         f.compared.count,
-        f.compared.benchmark_per_1k.short(),
+        f.compared.benchmark_max_per_1k.short(),
         f.compared.limit_per_1k.short(),
         places.join("; "),
     )
@@ -175,7 +180,10 @@ pub fn advice(file: &FileReport, limit: usize) -> String {
         total,
         if total == 1 { "" } else { "s" }
     );
-    for block in &file.style {
+    for block in file.style.iter().filter(|b| !b.findings.is_empty()) {
+        if !block.note.is_empty() {
+            out.push_str(&format!("  {}\n", block.note));
+        }
         for f in &block.findings {
             out.push_str(&format!("  {}\n", style_line(f, &block.rule_id)));
         }
@@ -237,6 +245,7 @@ impl Report {
         if let Some(note) = &self.note {
             out.push_str(&format!("note: {note}\n"));
         }
+        let mut noted = std::collections::BTreeSet::new();
         for file in &self.files {
             let long = file
                 .findings
@@ -270,11 +279,27 @@ impl Report {
             });
             for block in &file.style {
                 out.push_str(&format!(
-                    "  style against {} ({} words): {} over\n",
+                    "  style against {} ({} words in {} chunk{}): {} over\n",
                     block.benchmark,
                     block.benchmark_words,
+                    block.benchmark_chunks,
+                    if block.benchmark_chunks == 1 { "" } else { "s" },
                     block.findings.len()
                 ));
+                // How to read the counts, once in the whole report.
+                if !block.note.is_empty() && noted.insert(&block.note) {
+                    out.push_str(&format!("     {}\n", block.note));
+                }
+                if let Some(d) = &block.distance {
+                    out.push_str(&format!(
+                        "     function-word distance {} (the benchmark's own chunks: {} to {}, \
+                         median {}); reported, not judged\n",
+                        d.document.places(2),
+                        d.chunk_min.places(2),
+                        d.chunk_max.places(2),
+                        d.chunk_median.places(2),
+                    ));
+                }
                 for f in &block.findings {
                     out.push_str(&format!("     {}\n", style_line(f, &block.rule_id)));
                 }

@@ -357,7 +357,7 @@ fn params_of(kind: RuleKind) -> &'static [(&'static str, u32, u32)] {
             ("max_paragraph_sentences", 1, u32::MAX),
         ],
         RuleKind::StyleBenchmark => &[
-            ("factor", 1, 1000),
+            ("z", 0, 100),
             ("slack_per_1k", 0, 1000),
             ("min_count", 1, u32::MAX),
             ("min_words", 1, u32::MAX),
@@ -485,8 +485,8 @@ pub(crate) fn apply(
                 }
             }
             Compiled::Style { limits, .. } => {
-                if let Some(value) = param("factor") {
-                    limits.factor = value;
+                if let Some(value) = param("z") {
+                    limits.z = value;
                 }
                 if let Some(value) = param("slack_per_1k") {
                     limits.slack_per_1k = value;

@@ -71,12 +71,12 @@ with their suggestions, and nothing when there are none. Always exits 0.\n\n\
 usage: epr prose fingerprint <PATH>... | --manifest M [--json] [--top N] [--rules DIR] \
 [--root DIR] [--benchmark-out FILE --id ID [--note TEXT] [--pin-rule ATOM]]\n\n\
 Measures the style of the given files as one sample set: how often they use each sentence mark, \
-each kind of emphasis and each word shape, and how long their sentences run.\n  \
+each kind of emphasis, each function word and each word shape, and how long their sentences run.\n  \
 --manifest M       read the samples from M, one JSON object per line (path relative to M, title, \
 source, url, licence, sha256, words), refuse one whose bytes are not its sha256, and show the \
 sources side by side\n  \
---benchmark-out F  write the benchmark file (numbers and citations, no sample text) to F and \
-print its CID\n  \
+--benchmark-out F  split each source into chunks of about 3,000 words, write the spread of every \
+rate over them (numbers and citations, no sample text) to F and print its CID\n  \
 --pin-rule ATOM    then write that CID into the rule atom's benchmark_ref\n  \
 --top N            word shapes listed in the human reading (default 20)";
 
@@ -233,7 +233,7 @@ fn style_blocks(
         let Compiled::Style {
             benchmark,
             benchmark_cid,
-            function_words,
+            lists,
             limits,
         } = &rule.compiled
         else {
@@ -243,16 +243,10 @@ fn style_blocks(
             id: &rule.atom.id,
             cid: rule.cid.to_string(),
             weight: rule.atom.weight,
+            note: rule.atom.note.as_deref().unwrap_or(""),
             benchmark_cid,
         };
-        out.push(style::judge(
-            doc,
-            &name,
-            benchmark,
-            function_words,
-            limits,
-            added,
-        ));
+        out.push(style::judge(doc, &name, benchmark, lists, limits, added));
     }
     out
 }

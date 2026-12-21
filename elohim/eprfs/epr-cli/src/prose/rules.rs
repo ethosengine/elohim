@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::extract::fold_phrase;
-use super::style::{load_benchmark, Benchmark, Limits, MARKS};
+use super::style::{load_benchmark, Benchmark, Limits, Lists, MARKS};
 use crate::frames::{atom_cid, Folder};
 
 /// Where the rule atoms live, relative to the repository root.
@@ -86,7 +86,7 @@ pub struct RuleAtom {
     #[serde(default)]
     pub benchmark_ref: Option<PinnedRef>,
     #[serde(default)]
-    pub factor: Option<u32>,
+    pub z: Option<u32>,
     #[serde(default)]
     pub slack_per_1k: Option<u32>,
     #[serde(default)]
@@ -97,7 +97,12 @@ pub struct RuleAtom {
     pub min_benchmark_words: Option<usize>,
     #[serde(default)]
     pub function_words: Option<Vec<String>>,
-    /// Plain names for features, by mark id or pattern. The one optional key of its kind.
+    #[serde(default)]
+    pub candour_phrases: Option<Vec<String>>,
+    /// How to read what the rule reports, printed once above it.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Plain names for features, by mark id, function word or pattern. The one optional key of its kind.
     #[serde(default)]
     pub named: Option<BTreeMap<String, String>>,
 }
@@ -175,7 +180,7 @@ pub enum Compiled {
     Style {
         benchmark: Arc<Benchmark>,
         benchmark_cid: String,
-        function_words: Arc<BTreeSet<String>>,
+        lists: Arc<Lists>,
         limits: Limits,
     },
 }
@@ -261,12 +266,14 @@ pub fn validate_atom(atom: &RuleAtom) -> Result<(), String> {
             atom.max_paragraph_sentences.is_some(),
         ),
         ("benchmark_ref", atom.benchmark_ref.is_some()),
-        ("factor", atom.factor.is_some()),
+        ("z", atom.z.is_some()),
         ("slack_per_1k", atom.slack_per_1k.is_some()),
         ("min_count", atom.min_count.is_some()),
         ("min_words", atom.min_words.is_some()),
         ("min_benchmark_words", atom.min_benchmark_words.is_some()),
         ("function_words", atom.function_words.is_some()),
+        ("candour_phrases", atom.candour_phrases.is_some()),
+        ("note", atom.note.is_some()),
     ];
     if atom.named.is_some() && atom.kind != RuleKind::StyleBenchmark {
         return Err(format!(
@@ -281,12 +288,14 @@ pub fn validate_atom(atom: &RuleAtom) -> Result<(), String> {
         RuleKind::SentenceShape => &["max_sentence_words", "max_paragraph_sentences"],
         RuleKind::StyleBenchmark => &[
             "benchmark_ref",
-            "factor",
+            "z",
             "slack_per_1k",
             "min_count",
             "min_words",
             "min_benchmark_words",
             "function_words",
+            "candour_phrases",
+            "note",
         ],
     };
     for (key, is_present) in present {
@@ -365,10 +374,11 @@ pub fn validate_atom(atom: &RuleAtom) -> Result<(), String> {
 const MAX_FUNCTION_WORDS: usize = 150;
 
 fn validate_style(atom: &RuleAtom) -> Result<(), String> {
-    if !(1..=1000).contains(&require(atom.factor, "factor")?)
-        || require(atom.slack_per_1k, "slack_per_1k")? > 1000
-    {
-        return Err("`factor` must lie in 1..1000 and `slack_per_1k` in 0..1000".into());
+    if require(atom.z, "z")? > 100 || require(atom.slack_per_1k, "slack_per_1k")? > 1000 {
+        return Err("`z` must lie in 0..100 and `slack_per_1k` in 0..1000".into());
+    }
+    if atom.note.as_ref().is_some_and(|n| n.trim().is_empty()) {
+        return Err("`note` is empty".into());
     }
     for (key, value) in [
         ("min_count", atom.min_count),
@@ -393,20 +403,36 @@ fn validate_style(atom: &RuleAtom) -> Result<(), String> {
     for word in words {
         let shape_ok = word.starts_with(|c: char| c.is_ascii_lowercase())
             && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'\'');
-        if !shape_ok {
+        if !shape_ok || MARKS.iter().any(|(id, _)| id == word) {
             return Err(format!(
-                "function word `{word}` must be lowercase a-z and apostrophe"
+                "function word `{word}` must be lowercase a-z and apostrophe, and no mark's id"
             ));
         }
         if !seen.insert(word) {
             return Err(format!("function word `{word}` is listed twice"));
         }
     }
+    let phrases = atom.candour_phrases.iter().flatten();
+    let mut seen_phrases = BTreeSet::new();
+    for phrase in phrases {
+        let words_ok = phrase.split(' ').all(|word| {
+            word.starts_with(|c: char| c.is_ascii_lowercase())
+                && word
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b == b'\'' || b == b'-')
+        });
+        if !words_ok || !seen_phrases.insert(phrase) {
+            return Err(format!(
+                "candour phrase `{phrase}` must be lowercase words with one space between them, \
+                 listed once"
+            ));
+        }
+    }
     for (feature, name) in atom.named.iter().flatten() {
         let known = MARKS.iter().any(|(id, _)| id == feature);
-        if !known && !feature.contains(' ') {
+        if !known && !seen.contains(feature) && !feature.contains(' ') {
             return Err(format!(
-                "`named` key `{feature}` is neither a measured mark nor a word shape"
+                "`named` key `{feature}` is neither a measured mark, a function word nor a word shape"
             ));
         }
         if name.trim().is_empty() {
@@ -498,14 +524,14 @@ fn compile_style(repo_root: &Path, atom: &RuleAtom) -> Result<Compiled, String> 
         .benchmark_ref
         .as_ref()
         .ok_or("`benchmark_ref` is required")?;
-    let function_words: BTreeSet<String> = atom.function_words.iter().flatten().cloned().collect();
-    let benchmark = load_benchmark(repo_root, &reference.path, &reference.cid, &function_words)?;
+    let lists = lists_of(atom);
+    let benchmark = load_benchmark(repo_root, &reference.path, &reference.cid, &lists)?;
     Ok(Compiled::Style {
         benchmark: Arc::new(benchmark),
         benchmark_cid: reference.cid.clone(),
-        function_words: Arc::new(function_words),
+        lists: Arc::new(lists),
         limits: Limits {
-            factor: atom.factor.unwrap_or_default(),
+            z: atom.z.unwrap_or_default(),
             slack_per_1k: atom.slack_per_1k.unwrap_or_default(),
             min_count: atom.min_count.unwrap_or_default(),
             min_words: atom.min_words.unwrap_or_default(),
@@ -516,17 +542,23 @@ fn compile_style(repo_root: &Path, atom: &RuleAtom) -> Result<Compiled, String> 
     })
 }
 
-/// The function words of the first style-benchmark rule under `dir`, whether or not its
-/// benchmark can be used (`epr prose fingerprint` builds that benchmark). Empty when no such
-/// rule is there.
-pub fn function_words(dir: &Path) -> Result<BTreeSet<String>, RuleError> {
+fn lists_of(atom: &RuleAtom) -> Lists {
+    Lists::new(
+        atom.function_words.iter().flatten().cloned().collect(),
+        &atom.candour_phrases.iter().flatten().cloned().collect(),
+    )
+}
+
+/// The word lists of the first style-benchmark rule under `dir`, whether or not its benchmark
+/// can be used (`epr prose fingerprint` builds that benchmark). Empty when no such rule is there.
+pub fn style_lists(dir: &Path) -> Result<Lists, RuleError> {
     for path in atom_paths(dir)?.unwrap_or_default() {
         let (atom, _) = load_atom(&path)?;
-        if let Some(words) = atom.function_words {
-            return Ok(words.into_iter().collect());
+        if atom.kind == RuleKind::StyleBenchmark {
+            return Ok(lists_of(&atom));
         }
     }
-    Ok(BTreeSet::new())
+    Ok(Lists::default())
 }
 
 /// The atom files under `dir` in file-name order, or `None` when it does not exist.
@@ -832,11 +864,11 @@ mod tests {
             ),
             (
                 load(&benchmark, None, Some(json!(["the"]))),
-                "function-word",
+                "other word lists",
             ),
             (
                 load(
-                    &benchmark.replace("fingerprint@1", "fingerprint@0"),
+                    &benchmark.replace("fingerprint@2", "fingerprint@0"),
                     None,
                     None,
                 ),
@@ -857,8 +889,12 @@ mod tests {
         )
         .unwrap();
         for (key, value, want) in [
-            ("factor", json!(0), "`factor`"),
-            ("factor", json!(1.5), "invalid type"),
+            ("z", json!(101), "`z`"),
+            ("z", json!(1.5), "invalid type"),
+            ("note", json!(" "), "`note`"),
+            ("candour_phrases", json!(["To be"]), "candour phrase"),
+            ("candour_phrases", json!(["a", "a"]), "candour phrase"),
+            ("function_words", json!(["colon"]), "no mark's id"),
             ("min_words", json!(0), "min_words"),
             ("function_words", json!(["The"]), "lowercase"),
             ("function_words", json!(["the", "the"]), "twice"),
