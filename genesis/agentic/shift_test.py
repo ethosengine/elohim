@@ -501,17 +501,24 @@ class ContractFixture(unittest.TestCase):
             launcher.resume(self.directory)
 
 
+class LauncherDied(BaseException):
+    """A launcher killed between a step's end and its drain."""
+
+
 class NoteRelay(unittest.TestCase):
     """Contract flow-note-relay@1: a sandboxed agent step's `epr flow note` reaches the device
     store through the launcher, which records each deferred request after the step."""
 
     AGENT = '''import json,os,sys,uuid
 from pathlib import Path
-name=Path(sys.argv[0]).name; session=str(uuid.uuid4())
+args=sys.argv[1:]; name=Path(sys.argv[0]).name
+session=args[args.index('resume')+1] if 'resume' in args else (args[args.index('--resume')+1] if '--resume' in args else (args[args.index('--session-id')+1] if '--session-id' in args else str(uuid.uuid4())))
 print(json.dumps({'type':'thread.started','thread_id':session} if name=='codex' else {'type':'system','session_id':session}),flush=True)
+sys.stdin.read()
 relay=os.environ.get('EPR_FLOW_NOTE_RELAY')
 Path(os.environ['RELAY_SEEN']).write_text(json.dumps({'relay':relay,'cwd':os.getcwd()}))
-for i,request in enumerate(json.loads(os.environ.get('RELAY_REQUESTS','[]'))):
+only=os.environ.get('RELAY_ONLY_ATTEMPT')
+for i,request in enumerate(json.loads(os.environ.get('RELAY_REQUESTS','[]')) if only in (None,os.environ['SHIFT_ATTEMPT']) else []):
  Path(relay,'%020d-1.json'%i).write_text(json.dumps(request))
 print(json.dumps({'type':'turn.completed'} if name=='codex' else {'type':'result','session_id':session,'is_error':False}),flush=True)
 sys.exit(int(os.environ.get('RELAY_AGENT_EXIT','0')))
@@ -562,6 +569,30 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
             ops.execute(self.directory, step['id'])
         operation = self.directory / 'operations' / step['id']
         return operation, pending, state.read(operation / 'receipt.json')
+
+    def crash_before_drain(self, requests):
+        """The step ends and leaves its requests; the launcher dies before it drains them."""
+        self.fixture.checkpoint['runtime'] = 'codex'
+        state.atomic(self.directory / 'checkpoint.json', self.fixture.checkpoint)
+        step = self.contract['steps'][0]
+        with patch.dict(os.environ, RELAY_REQUESTS=json.dumps(requests), RELAY_ONLY_ATTEMPT='1'):
+            pending = ops.prepare(self.directory, self.contract, self.fixture.checkpoint, step)
+            with patch.object(ops, 'drain_note_relay', side_effect=LauncherDied), \
+                    self.assertRaises(LauncherDied):
+                ops.execute(self.directory, step['id'])
+        operation = self.directory / 'operations' / step['id']
+        self.assertFalse((operation / 'receipt.json').exists(), 'the crash left no receipt')
+        return operation, operation / f"note-relay-{pending['attempt']}"
+
+    def recover(self):
+        """The real recovery path: select, prepare the next attempt, execute it."""
+        step = ops.next_operation(self.directory, self.contract, self.fixture.checkpoint)
+        self.assertEqual(step['id'], 'implement')
+        with patch.dict(os.environ, RELAY_ONLY_ATTEMPT='1'):
+            pending = ops.prepare(self.directory, self.contract, self.fixture.checkpoint, step)
+            ops.execute(self.directory, step['id'])
+        operation = self.directory / 'operations' / step['id']
+        return pending, state.read(operation / 'receipt.json')
 
     def epr_calls(self):
         if not self.epr_log.exists():
@@ -648,6 +679,56 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         self.assertEqual(len(self.epr_calls()), 1)
         self.assertEqual(len(sources), 2)
         self.assertIsNotNone(refusal)
+
+    def test_recovery_drains_a_request_the_dead_launcher_left(self):
+        operation, relay = self.crash_before_drain([self.request()])
+        request = relay / f'{0:020d}-1.json'
+        self.assertTrue(request.exists())
+        self.assertEqual(self.epr_calls(), [], 'the dead launcher drained nothing')
+        pending, receipt = self.recover()
+        self.assertEqual(pending['attempt'], 2)
+        calls = self.epr_calls()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(calls[0]['argv'][-3:], ['--session', 'codex-1-2', '--json'])
+        outcome = request.with_name(request.stem + '.outcome.json')
+        self.assertEqual(state.read(outcome)['record_cid'], 'bafyfixturenote')
+        self.assertEqual(receipt['attempt'], 2)
+        self.assertEqual(receipt['exit'], 0, receipt)
+        paths = [row['path'] for row in receipt['evidence']]
+        self.assertIn(str(request.relative_to(self.root)), paths)
+        self.assertIn(str(outcome.relative_to(self.root)), paths)
+        ops.receipt_history(self.directory, self.contract, self.contract['steps'][0])
+
+    def test_recovery_never_relays_a_request_twice(self):
+        first = self.request(args=['--on', 'a', '--kind', 'observation', '--reason', 'first'])
+        second = self.request(args=['--on', 'b', '--kind', 'observation', '--reason', 'second'])
+        operation, relay = self.crash_before_drain([first, second])
+        # The launcher died after recording the first request and before the second.
+        done = relay / f'{0:020d}-1.outcome.json'
+        state.atomic(done, {'contract': 'flow-note-relay@1', 'request': f'{0:020d}-1.json', 'exit': 0,
+                            'record_cid': 'bafyalreadyrecorded', 'stdout': '', 'stderr': ''}, exclusive=True)
+        _, receipt = self.recover()
+        self.assertEqual([call['argv'][3] for call in self.epr_calls()], ['b'], 'only the waiting request runs')
+        self.assertEqual(state.read(done)['record_cid'], 'bafyalreadyrecorded')
+        self.assertEqual(receipt['exit'], 0, receipt)
+        paths = [row['path'] for row in receipt['evidence']]
+        for name in [f'{0:020d}-1.json', f'{0:020d}-1.outcome.json', f'{1:020d}-1.json', f'{1:020d}-1.outcome.json']:
+            self.assertIn(str((relay / name).relative_to(self.root)), paths)
+        # A later recovery or reconcile runs nothing again.
+        ops.drain_note_relay(self.contract, relay)
+        self.assertEqual(len(self.epr_calls()), 1)
+
+    def test_a_request_that_fails_on_recovery_refuses_the_operation(self):
+        operation, relay = self.crash_before_drain([self.request()])
+        with patch.dict(os.environ, RELAY_EPR_FAIL='1'), \
+                self.assertRaisesRegex(state.Refused, f'note relay request {0:020d}-1.json: epr flow note exited 1'):
+            ops.next_operation(self.directory, self.contract, self.fixture.checkpoint)
+        self.assertEqual(len(self.epr_calls()), 1)
+        # The refusal stands on every later recovery, and the request is not relayed again.
+        with self.assertRaisesRegex(state.Refused, 'note relay request'):
+            ops.next_operation(self.directory, self.contract, self.fixture.checkpoint)
+        self.assertEqual(len(self.epr_calls()), 1)
+        self.assertFalse((operation / 'receipt.json').exists())
 
     def test_only_epr_flow_note_is_ever_built_from_a_request(self):
         argv = ops.check_note_request(self.contract, self.request(args=['--on', 'x', '--kind', 'observation',

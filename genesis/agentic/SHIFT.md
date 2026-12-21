@@ -304,6 +304,12 @@ store. Contract `flow-note-relay@1` carries one verb across instead:
    evidence. A request that fails a check, or whose verb fails, makes the
    operation a refusal that names it. A request with an outcome is never run again.
 
+When the launcher dies before it drains, recovery drains what waits as it
+reconciles the interrupted attempt, refuses there if a request fails, and carries
+the requests and outcomes into the next attempt's receipt. A request is drained at
+most once, so a crash in the middle of a drain writes no note twice. A request
+still waiting when its worktree is removed is lost: it was never a note.
+
 The request is transient. The only durable record is the ordinary flow note the
 launcher writes, read from the main checkout like any other. The note is dated by
 the worktree's HEAD when the launcher runs it, so a step that commits after its

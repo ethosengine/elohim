@@ -327,6 +327,12 @@ def reconcile_operation(directory, contract, step, checkpoint=None):
         raise Refused('pending operation contract changed')
     validate_pending(directory, contract, checkpoint, step, pending)
     if step['kind'] == 'agent':
+        # Its dispatch is durable and its launcher is gone, so the step has ended: every child is
+        # spawned to die with the launcher (spawn_owned, pdeathsig), and recovery runs only after
+        # that. Record what the step left waiting for the drain the dead launcher never reached.
+        _, refusal = drain_note_relay(contract, note_relay_dir(operation, pending['attempt']))
+        if refusal:
+            raise Refused(f'{refusal}; the outcome beside each request is kept for inspection')
         runtime = pending['runtime']
         session = session_from(runtime, operation / pending['log']) or pending.get('resume_session')
         if session and pending.get('session') and session != pending['session']:
@@ -411,8 +417,9 @@ def drain_note_relay(contract, relay):
     """Record, from outside the sandbox, each note the step deferred; whatever the step's exit.
 
     Returns the evidence paths (each request beside its outcome) and a refusal naming every
-    request that failed a check or whose verb failed, or None. A request whose outcome exists was
-    already drained and is never run again.
+    request that failed a check or whose verb failed, or None. A request is drained at most once:
+    its outcome is written whole and exclusively, and a request whose outcome exists is never run
+    again, so a launcher that dies mid-drain and a recovery that drains again write no note twice.
     """
     worktree = Path(contract['worktree']).resolve()
     environment = {key: value for key, value in os.environ.items() if key != NOTE_RELAY_ENV}
@@ -434,7 +441,10 @@ def drain_note_relay(contract, relay):
                         pass
             except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
                 outcome.update(exit=None, refusal=str(error), record_cid=None)
-            atomic(outcome_path, outcome, exclusive=True)
+            try:
+                atomic(outcome_path, outcome, exclusive=True)
+            except FileExistsError:
+                pass  # another drain recorded it first; its outcome is the one kept
         outcome = read(outcome_path)
         if outcome.get('exit') != 0 or not outcome.get('record_cid'):
             why = outcome.get('refusal') or f"epr flow note exited {outcome.get('exit')}"
@@ -518,7 +528,14 @@ def execute(directory, step_id):
     if lease_expired:
         result['refusal'] = 'operation lease expired before completion'
     if step['kind'] == 'agent':
-        sources, refusal = drain_note_relay(contract, relay)
+        # Earlier attempts' relays were drained when recovery reconciled them; draining them again
+        # runs nothing and carries their requests and outcomes into this receipt.
+        sources, refusals = [], []
+        for earlier in range(1, pending['attempt'] + 1):
+            found, refused = drain_note_relay(contract, note_relay_dir(operation, earlier))
+            sources += found
+            refusals += [refused] if refused else []
+        refusal = '; '.join(refusals) or None
         for source in sources:
             result['evidence'].append({'path': str(source.relative_to(contract['worktree'])),
                                        'sha256': digest(source)})
