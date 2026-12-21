@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 30
+version: 31
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -149,3 +149,9 @@ version: 30
   After: One-note-store
 
   Verify: one Codex step launched with the argument list shift_runtime.command builds, working in a linked worktree, records a note that then reads from the main checkout; and no setting gives that step raw write access to more of the device than the verb needs
+
+- **Review-crosses** — a review, appointment and acceptance recorded by a seat on one admitted device counts for a station fulfilled on another, so one session per device suffices
+
+  After: Cross-live-proof
+
+  Verify: in the household fixture, A fulfils and B (one session) reviews and accepts; after one fold, A reads accepted, and the acceptance names the independence criterion it met (another admitted device of the same steward). It is refused for an unadmitted or revoked sender, a reviewer device whose statement lists A's store, self-appointment, a missing or reordered prefix, a contested chain, or a superseded commitment. Live: a station fulfilled on one device is accepted by a seat on another.
