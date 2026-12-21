@@ -22,12 +22,14 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
   - Covenant: what Matthew permits one session, granted only after it opens, ending with it. Grant: a record Matthew signs letting what it names act for him, within a bound until an expiry.
   - Contract: an unattended scripted run's fixed declaration of its objective and the grant its steps act under.
   - Launcher: a scripted run's own program, outside any sandbox, that starts each of the run's steps and keeps a record of each.
-  - Request: what a step asked `epr` to keep as a note while it could not write to the note store. It is not yet a note and has no address. It waits in a place
+  - Request: a finding or a correction a step asked `epr` to keep as a note while it could not write to the note store. It is not yet a note and has no address. It waits in a place
     the step's launcher made inside the worktree, which is not a note store, until that launcher has `epr` keep it as a note; removing the worktree first loses it.
+    Only a finding or a correction can wait this way: a ruling or a steering asked for from inside the sandbox is refused, and the launcher keeps none that it finds waiting.
   - Rung: one check on a task's done ladder, each stricter than the last. Acceptance of a done task is Matthew's alone.
   - Appreciation seat: a seat that did no part of the work, judging a done task from its artifact and trail (its evidence, commands and steering).
   - Note: a record `epr` keeps on a file or on a commitment: a ruling (a decision, with its reason), a correction (what a surface got wrong, and the truth), a steering
-    (what an agent was told to do differently) or a finding (a cause an agent worked out). Every note is given with a reason in words, a finding's being its cause, and `epr` refuses one given without it. A note on a file is held to the file's content when it was written; one on a commitment, to the commitment.
+    (what an agent was told to do differently), a finding (a cause an agent worked out) or a verdict (a seat's judgment of a piece of work: that seat's testimony, which is not Matthew's acceptance).
+    Every note is given with a reason in words, a finding's being its cause, and `epr` refuses one given without it. A note on a file is held to the file's content when it was written; one on a commitment, to the commitment.
   - Rule: a standing instruction a governance package declares, with its reason. A rule is tracked and git carries it; a ruling is a note and stays on its device.
 
   The brief, under a heading naming the agent's level ("minimal" or "detail", bound to its model by its runtime's table) and seat, if any, has four parts:
@@ -148,7 +150,7 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
   Scenario: The appreciation of a done task is testimony, not acceptance
     Given the import task's commitment shows the task done at its target rung, and Matthew's acceptance awaited
     And a conductor holding a covenant from Matthew dispatched the task's implementer
-    And the appreciation seat is a fixture whose verdict is "approved"
+    And the appreciation seat is a fixture whose verdict is "approved", given with its reason
     When the conductor dispatches the appreciation seat with the import task's artifact and trail addresses
     Then `epr` records that verdict as a note under the conductor's covenant, with the seat as its provenance, citing the artifact and the trail
     And the commitment still shows the task's rung unmoved and Matthew's acceptance as awaited
@@ -207,6 +209,8 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
     And the run's launcher has made an empty place inside the worktree for requests, and told `epr` in the step where that place is
     When the step, running `epr` inside the sandbox, asks it to keep a finding on the import task's commitment and gives no reason
     Then `epr` refuses for the missing reason, and no request waits in that place
+    When the step, the same way, asks `epr` to keep a ruling on the import task's commitment, with a reason
+    Then `epr` refuses, answering that a ruling is recorded from outside the sandbox, and no request waits in that place
     When the step, the same way, asks `epr` to keep a cause it worked out as a finding on the import task's commitment
     Then `epr` answers that what it was asked waits as a request, with no address yet
     And one request waits in that place
@@ -219,6 +223,7 @@ Feature: An agent arrives briefed at its target, so Matthew does not have to rep
 
   Scenario: A task reported done lists the findings left open on it, and is not held back by them
     Given an implementer holds the import task's commitment, and recorded a cause as a finding on it, which no later note closes
+    And a pass of the commitment's target rung's check is recorded against it
     When it reports the import task done at its target rung
     Then the commitment shows the task done at that rung
     And `epr`'s answer to the report lists that finding as left open, with its address
