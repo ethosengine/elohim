@@ -651,25 +651,36 @@ impl AcceptanceOptions {
                 target.fulfilment
             )));
         }
+        // A linked record is looked up by its full CID here and among what siblings crossed bound.
+        // Not found is said apart from found and wrong (review of eaaa1163b570, T1): both refuse,
+        // but an unobserved record may still cross, while a mismatch never will.
         let local = |id: &Cid| {
             records.iter().find_map(|(c, r)| match r {
-                FlowRecord::Event(e) if c == id && e.resource == target.commitment => Some(e),
+                FlowRecord::Event(e) if c == id => Some(e),
                 _ => None,
             })
         };
-        let crossed = |id: &Cid| {
-            household
-                .attributed_on(&target.commitment)
-                .find(|a| a.record == *id)
+        let crossed = |id: &Cid| household.attributed_record(id);
+        let unobserved = |name: &str, id: &Cid| {
+            refused(format!(
+                "the {name} {id} is not observed on this device yet: it is neither recorded here \
+                 nor crossed here bound from an admitted sibling; fold its device's channel, then \
+                 record again"
+            ))
         };
         let approved_review = match (local(&review), crossed(&review)) {
             (Some(e), _) => {
-                e.classified_as.first().map(String::as_str) == Some("run:verdict")
+                e.resource == target.commitment
+                    && e.classified_as.first().map(String::as_str) == Some("run:verdict")
                     && slot(e, "verdict:") == Some("approved")
                     && slot(e, "purpose:").is_none()
             }
-            (None, Some(a)) => a.kind == "verdict" && a.verdict.as_deref() == Some("approved"),
-            (None, None) => false,
+            (None, Some(a)) => {
+                a.commitment == target.commitment
+                    && a.kind == "verdict"
+                    && a.verdict.as_deref() == Some("approved")
+            }
+            (None, None) => return Err(unobserved("review", &review)),
         };
         if !approved_review {
             return Err(refused(
@@ -679,11 +690,14 @@ impl AcceptanceOptions {
         let seat_text = seat.to_string();
         let appoints_seat = match (local(&appointment), crossed(&appointment)) {
             (Some(e), _) => {
-                e.classified_as.first().map(String::as_str) == Some("run:ruling")
+                e.resource == target.commitment
+                    && e.classified_as.first().map(String::as_str) == Some("run:ruling")
                     && slot(e, "appoint:") == Some(seat_text.as_str())
             }
-            (None, Some(a)) => a.kind == "appoint" && a.appoint == Some(*seat),
-            (None, None) => false,
+            (None, Some(a)) => {
+                a.commitment == target.commitment && a.kind == "appoint" && a.appoint == Some(*seat)
+            }
+            (None, None) => return Err(unobserved("appointment", &appointment)),
         };
         if !appoints_seat {
             return Err(refused(

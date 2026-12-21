@@ -86,12 +86,34 @@ pub struct Attributed {
     pub actor_claim: Option<Cid>,
 }
 
+/// Where one counted sibling record stands, for the home device to order it against its own
+/// records (review of eaaa1163b570, finding E2). A sibling's ledger is not interleaved with this
+/// one, so only two orders are known: its place in its own store's chain, and the home device's
+/// fulfilment it judged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    /// The store whose chain carries it.
+    pub store: Cid,
+    /// Its position in that chain's counted prefix.
+    pub order: usize,
+    /// The fulfilment of this device it judged: an acceptance's `fulfillment:` pin, or the
+    /// `evidence:` a verdict or an appointment crossed with (the newest fulfilment its author's
+    /// device had folded). `None` when it names none, and then nothing orders it before any of this
+    /// device's records.
+    pub judged: Option<Cid>,
+}
+
 /// What this device reads from its siblings' attributed records.
 #[derive(Debug, Default)]
 pub struct Household {
     /// Counted records on this device's commitments, as the notes their authors recorded, keyed
     /// by the origin record's CID.
     events: HashMap<Cid, Vec<(Cid, FlowRecord)>>,
+    /// Where each counted record of `events` stands, by its origin CID.
+    placed: HashMap<Cid, Placed>,
+    /// Why the household could not be read at all, when it could not: then nothing crossed is
+    /// known here, which is not the same as nothing having crossed (review of eaaa1163b570, T2).
+    unreadable: Option<String>,
     /// One line per attributed record on this device's commitments: counted, or why not.
     lines: HashMap<Cid, Vec<String>>,
     /// Actor claims bound attributed records name.
@@ -111,6 +133,22 @@ impl Household {
     /// One line per attributed record on `commitment`: what counted, and why the rest did not.
     pub fn lines(&self, commitment: &Cid) -> &[String] {
         self.lines.get(commitment).map_or(&[], Vec::as_slice)
+    }
+
+    /// The bound attributed record in its chain's prefix whose origin record is `record`, on any
+    /// commitment.
+    pub fn attributed_record(&self, record: &Cid) -> Option<&Attributed> {
+        self.attributed.iter().find(|a| a.record == *record)
+    }
+
+    /// Where a counted sibling record stands (see [`Placed`]).
+    pub fn placed(&self, record: &Cid) -> Option<&Placed> {
+        self.placed.get(record)
+    }
+
+    /// Why the household could not be read, when it could not.
+    pub fn unreadable(&self) -> Option<&str> {
+        self.unreadable.as_deref()
     }
 
     /// The actor a bound attributed record names by `claim`.
@@ -138,10 +176,16 @@ impl Household {
     /// Read once per command per ledger state (see [`read`]).
     fn at(root: &Path) -> Household {
         let ledger = super::super::sprint::ledger_root(root).unwrap_or_else(|_| root.to_path_buf());
-        let Ok(raw) = super::super::ledger_view::open_raw_for_crossing(&ledger)
+        let raw = match super::super::ledger_view::open_raw_for_crossing(&ledger)
             .and_then(|store| elohim_epr_rea::FlowStore::records(&store))
-        else {
-            return Household::default();
+        {
+            Ok(raw) => raw,
+            Err(error) => {
+                return Household {
+                    unreadable: Some(error.to_string()),
+                    ..Household::default()
+                }
+            }
         };
         if !raw.iter().any(|(_, r)| is_folded_crossing(r)) {
             return Household::default();
@@ -298,7 +342,11 @@ impl Household {
                     })
                 })
             });
-            for c in counted.iter().filter(|c| !c.attribution.is_empty()) {
+            for (order, c) in counted
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !c.attribution.is_empty())
+            {
                 let actor = CrossedActor {
                     identity: c.provider.clone(),
                     session: attribution(c, "session:").unwrap_or_default().to_string(),
@@ -364,6 +412,19 @@ impl Household {
                                 "{} {} from {label}: counted (independence {CRITERION_IN_FORCE})",
                                 c.kind, c.record
                             ));
+                        let judged = if c.kind == "accept" {
+                            attribution(c, "fulfillment:").and_then(|v| v.parse().ok())
+                        } else {
+                            c.evidence
+                        };
+                        household.placed.insert(
+                            c.record,
+                            Placed {
+                                store,
+                                order,
+                                judged,
+                            },
+                        );
                         household
                             .events
                             .entry(c.commitment)

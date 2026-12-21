@@ -383,6 +383,11 @@ pub(super) struct Reader {
     /// envelope labels it. Read from folded envelopes earlier in this store, so a seat's verdict,
     /// appointment or acceptance on one crosses back attributed; never local evidence.
     crossed: HashMap<Cid, (String, Cid)>,
+    /// The newest fulfilment of each crossed claim folded here so far: the home device's
+    /// fulfilment record, as its envelope's `record:` names it. A seat's verdict or appointment on
+    /// a crossed claim names it as its `evidence:`, the fulfilment it judged, exactly as a local
+    /// verdict names the local fulfilment before it (review of eaaa1163b570, finding E2).
+    crossed_fulfilled: HashMap<Cid, Cid>,
 }
 
 impl Reader {
@@ -425,10 +430,22 @@ impl Reader {
     }
 
     /// Note a claim another device's store crossed here (its first copy wins; copies of one
-    /// origin envelope carry the same station).
+    /// origin envelope carry the same station), and each fulfilment of one (the newest folded
+    /// wins: it is the one a seat acting after it could have examined).
     fn learn_crossed(&mut self, e: &FlowEvent) {
         let s = &e.classified_as;
-        if slot(s, "reason:") != Some("claim") || validate(e).is_err() {
+        let kind = slot(s, "reason:");
+        if !matches!(kind, Some("claim" | "fulfil")) || validate(e).is_err() {
+            return;
+        }
+        if kind == Some("fulfil") {
+            if let (Some(commitment), Some(record)) =
+                (cid_slot(s, "commitment:"), cid_slot(s, "record:"))
+            {
+                if self.crossed.contains_key(&commitment) {
+                    self.crossed_fulfilled.insert(commitment, record);
+                }
+            }
             return;
         }
         let (Some(commitment), Some(intent), Some(address)) = (
@@ -524,8 +541,10 @@ impl Reader {
     }
 
     /// A seat's verdict, appointment or acceptance on a claim another device's store crossed here.
-    /// It always crosses attributed, and names no fulfilment of this store as its evidence: the
-    /// commitment's home device holds that.
+    /// It always crosses attributed. A verdict or an appointment names as its `evidence:` the home
+    /// device's fulfilment it was recorded after (the newest one folded here before it; none when
+    /// none had crossed), so the home device can place it against its own productions; an
+    /// acceptance names its review, as a local one does, and its `fulfillment:` pin.
     fn read_foreign(
         &self,
         cid: &Cid,
@@ -534,13 +553,14 @@ impl Reader {
         attribution: Vec<String>,
     ) -> Option<StationRecord> {
         let purpose = slot(&e.classified_as, "purpose:");
+        let judged = self.crossed_fulfilled.get(&e.resource).copied();
         let (kind, evidence) = match (tag, purpose) {
             (Some("run:verdict"), Some("acceptance")) => {
                 ("accept", cid_slot(&e.classified_as, "review:"))
             }
-            (Some("run:verdict"), None) => ("verdict", None),
+            (Some("run:verdict"), None) => ("verdict", judged),
             (Some("run:ruling"), _) if slot(&e.classified_as, "appoint:").is_some() => {
-                ("appoint", None)
+                ("appoint", judged)
             }
             _ => return None,
         };
@@ -1142,9 +1162,14 @@ pub fn ledger_len(root: &Path) -> u64 {
 
 /// Whether a station record was appended at or after byte `before` of the store at `root`. When the
 /// store cannot be read, the answer is yes: the repair pass then says why.
+///
+/// The read is the raw ledger, envelopes included, exactly as the repair pass reads it: the
+/// [`Reader`] learns another device's claims only from the envelopes folded here, so a seat's
+/// verdict, appointment or acceptance on a crossed commitment is a station record only in that
+/// view (review of eaaa1163b570, finding E1).
 #[cfg(feature = "peer")]
 fn appended_station_record(root: &Path, before: u64) -> bool {
-    let Ok(prefix) = super::ledger_view::LocalFlowStore::open(root)
+    let Ok(prefix) = super::ledger_view::open_raw_for_crossing(root)
         .and_then(|store| store.records_with_offsets())
     else {
         return true;
