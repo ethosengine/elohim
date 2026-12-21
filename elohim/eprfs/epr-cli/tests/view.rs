@@ -507,6 +507,7 @@ fn a_folded_envelope_in_a_captured_flow_source_changes_no_reading() {
         receiver: AgentRef("owner".into()),
         in_scope_of: scope,
         occurred_at: "2026-12-13T00:00:00Z".into(),
+        attribution: Vec::new(),
     };
     let mut envelope = crossing_event(&station, &body_cid("a sibling store"), None);
     envelope

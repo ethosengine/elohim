@@ -1107,3 +1107,267 @@ fn a_remote_miss_needs_every_report_from_the_announcing_device() {
     mixed.sort();
     assert!(read(&did, vec![mixed.join(",")]).is_empty());
 }
+
+// --- Review-crosses S1: attributed envelopes (`station-record@2`) ---------------------------------
+
+/// The attribution a seat acting across devices writes on its note: its registered claim, its
+/// session and the independence criterion it states.
+fn attributed(extra: &[String]) -> Vec<String> {
+    let mut slots: Vec<String> = extra.to_vec();
+    slots.extend([
+        format!(
+            "actor-claim:{}",
+            atom_cid(&"reviewer claim".to_string()).unwrap()
+        ),
+        "session:01a2996b-e370-7ae0-b034-7ead22a8b82f".into(),
+        "independence:device@1".into(),
+    ]);
+    slots
+}
+
+/// An acceptance note across devices with every link an acceptance carries, at realistic lengths.
+fn attributed_acceptance(on: &Cid) -> FlowRecord {
+    let cid = |text: &str| atom_cid(&text.to_string()).unwrap();
+    note(
+        "run:verdict",
+        on,
+        &attributed(&[
+            "purpose:acceptance".into(),
+            "verdict:approved".into(),
+            "reason:used it against its intent and it holds".into(),
+            format!("appointment:{}", cid("appointment")),
+            format!("fulfillment:{}", cid("fulfillment")),
+            format!("review:{}", cid("review")),
+            "report-path:genesis/local-dev/review-crosses/task-Review-crosses-acceptance-report.json"
+                .into(),
+            format!("report-cid:{}", cid("report")),
+            format!("scope-cid:{}", scope()),
+            format!("supersedes:{}", cid("earlier acceptance")),
+            "steward:human:matthew".into(),
+        ]),
+        "2026-12-21T18:00:00Z",
+    )
+}
+
+#[test]
+fn an_attributed_note_crosses_as_v2_and_every_v1_envelope_keeps_its_bytes() {
+    let b = incarnated();
+    let c = five_kinds(b.path(), "approved");
+    repair(b.path(), Mode::Write, &[]);
+    let before: Vec<(Cid, FlowEvent)> = envelopes(b.path());
+    assert!(before
+        .iter()
+        .all(|(_, e)| slot(&e.classified_as, "measure:") == Some(MEASURE)));
+    // A local seat appointing a seat of another device: its note states the criterion.
+    append(
+        b.path(),
+        note(
+            "run:ruling",
+            &c,
+            &attributed(&[format!(
+                "appoint:{}",
+                atom_cid(&"acceptor claim".to_string()).unwrap()
+            )]),
+            "2026-12-13T10:05:00Z",
+        ),
+    );
+    let done = repair(b.path(), Mode::Write, &[]);
+    assert_eq!((done.appended, done.divergent), (1, 0), "{done:?}");
+    let after = envelopes(b.path());
+    assert_eq!(
+        &after[..before.len()],
+        &before[..],
+        "@1 bytes and CIDs hold"
+    );
+    let (_, v2) = after.last().unwrap();
+    validate(v2).expect("the attributed envelope holds its schema");
+    assert_eq!(slot(&v2.classified_as, "measure:"), Some(MEASURE_V2));
+    assert_eq!(slot(&v2.classified_as, "reason:"), Some("appoint"));
+    assert_eq!(slot(&v2.classified_as, "independence:"), Some("device@1"));
+    assert!(slot(&v2.classified_as, "appoint:").is_some());
+    // It chains after the station's @1 records, and a second pass derives the same bytes.
+    assert_eq!(
+        cid_slot(&v2.classified_as, "prev:"),
+        Some(before.last().unwrap().0)
+    );
+    let again = repair(b.path(), Mode::Write, &[]);
+    assert_eq!((again.appended, again.divergent), (0, 0), "{again:?}");
+    // A note stating a criterion without its claim and session never crosses.
+    append(
+        b.path(),
+        note(
+            "run:verdict",
+            &c,
+            &["verdict:approved".into(), "independence:device@1".into()],
+            "2026-12-13T10:06:00Z",
+        ),
+    );
+    assert_eq!(repair(b.path(), Mode::Write, &[]).appended, 0);
+}
+
+#[test]
+fn a_seat_on_a_crossed_claim_crosses_back_attributed_and_joins_no_chain_there() {
+    // X claims and fulfils; Y holds X's envelopes as its fold left them.
+    let x = incarnated();
+    let c = append(x.path(), claim("h/a", "2026-12-13T10:00:00Z", None));
+    append(x.path(), fulfil(&c, "2026-12-13T10:01:00Z"));
+    repair(x.path(), Mode::Write, &[]);
+    let y = checkout();
+    ensure_crossings(
+        y.path(),
+        "did:key:z6MkDeviceY",
+        Mode::Write,
+        &mut |_| Ok(BTreeSet::new()),
+        || [9; 16],
+    )
+    .unwrap();
+    for (_, record) in folded(x.path(), "did:key:z6MkDeviceX") {
+        append(y.path(), record);
+    }
+    // Y's seat reviews and accepts X's commitment; an unattributed note on it crosses nothing.
+    append(
+        y.path(),
+        note(
+            "run:verdict",
+            &c,
+            &["verdict:approved".into()],
+            "2026-12-21T17:59:00Z",
+        ),
+    );
+    append(
+        y.path(),
+        note(
+            "run:verdict",
+            &c,
+            &attributed(&[
+                "verdict:approved".into(),
+                "reason:technical review passed".into(),
+            ]),
+            "2026-12-21T17:59:30Z",
+        ),
+    );
+    append(y.path(), attributed_acceptance(&c));
+    let done = ensure_crossings(
+        y.path(),
+        "did:key:z6MkDeviceY",
+        Mode::Write,
+        &mut |_| Ok(BTreeSet::new()),
+        || [9; 16],
+    )
+    .unwrap();
+    assert_eq!(done.appended, 2, "{done:?}");
+    let own: Vec<FlowEvent> = envelopes(y.path())
+        .into_iter()
+        .map(|(_, e)| e)
+        .filter(|e| !is_folded(e))
+        .collect();
+    let kinds: Vec<_> = own
+        .iter()
+        .map(|e| {
+            validate(e).expect("valid");
+            let bytes = serde_json::to_vec(e).unwrap().len();
+            assert!(bytes <= MAX_EVENT_BYTES, "{bytes} bytes");
+            assert_eq!(slot(&e.classified_as, "measure:"), Some(MEASURE_V2));
+            assert_eq!(cid_slot(&e.classified_as, "commitment:"), Some(c));
+            assert_eq!(slot(&e.classified_as, "address:"), Some("h/a"));
+            slot(&e.classified_as, "reason:").unwrap().to_string()
+        })
+        .collect();
+    assert_eq!(kinds, ["verdict", "accept"]);
+    assert!(
+        slot(&own[1].classified_as, "report-path:").is_some()
+            && slot(&own[1].classified_as, "steward:") == Some("human:matthew"),
+        "{:?}",
+        own[1].classified_as
+    );
+    // A third device reads Y's chain: nothing claimed there, nothing unjoined.
+    let key = device_key(y.path(), "y");
+    let a = checkout();
+    let signed = statement(&key, REPO, vec![done.incarnation.clone().unwrap()]);
+    cache_statement(a.path(), &key.did_key(), 1, "r1", &signed.to_bytes(), None).unwrap();
+    let third: Vec<(Cid, FlowRecord)> = own
+        .iter()
+        .map(|e| {
+            let mut e = e.clone();
+            e.classified_as.push(format!("via:{}", key.did_key()));
+            let r = FlowRecord::Event(e);
+            (r.cid().unwrap(), r)
+        })
+        .collect();
+    let rows = read(&third, &BindingCache::load(a.path()), true);
+    let y_rows: Vec<_> = rows
+        .iter()
+        .filter(|r| r.served_by == [key.did_key()])
+        .collect();
+    assert_eq!(y_rows.len(), 1, "{rows:?}");
+    assert_eq!(y_rows[0].recorded_state, None);
+    assert!(y_rows[0].lines.is_empty(), "{:?}", y_rows[0].lines);
+}
+
+#[test]
+fn the_v2_validator_refuses_every_departure_from_its_schema() {
+    let y = incarnated();
+    let c = five_kinds(y.path(), "approved");
+    append(y.path(), attributed_acceptance(&c));
+    repair(y.path(), Mode::Write, &[]);
+    let good = envelopes(y.path()).pop().unwrap().1;
+    validate(&good).expect("the original passes");
+    let edit = |f: &dyn Fn(&mut Vec<String>)| {
+        let mut e = good.clone();
+        f(&mut e.classified_as);
+        e
+    };
+    let drop =
+        |prefix: &'static str| move |s: &mut Vec<String>| s.retain(|v| !v.starts_with(prefix));
+    let cases: Vec<(&str, FlowEvent)> = vec![
+        ("no session", edit(&drop("session:"))),
+        ("no actor claim", edit(&drop("actor-claim:"))),
+        ("no criterion", edit(&drop("independence:"))),
+        (
+            "acceptance without its report pin",
+            edit(&drop("report-cid:")),
+        ),
+        ("acceptance without its scope", edit(&drop("scope-cid:"))),
+        (
+            "acceptance naming an appointee",
+            edit(&|s: &mut Vec<String>| s.push(format!("appoint:{c}"))),
+        ),
+        (
+            "an empty session",
+            edit(&|s: &mut Vec<String>| {
+                s.retain(|v| !v.starts_with("session:"));
+                s.push("session: ".into());
+            }),
+        ),
+        (
+            "a claim kind attributed",
+            edit(&|s: &mut Vec<String>| {
+                for v in s.iter_mut() {
+                    if v.starts_with("reason:") {
+                        *v = "reason:claim".into();
+                    }
+                }
+            }),
+        ),
+        (
+            "@1 carrying attribution",
+            edit(&|s: &mut Vec<String>| {
+                for v in s.iter_mut() {
+                    if v.starts_with("measure:") {
+                        *v = format!("measure:{MEASURE}");
+                    }
+                }
+            }),
+        ),
+        (
+            "an actor claim that is no CID",
+            edit(&|s: &mut Vec<String>| {
+                s.retain(|v| !v.starts_with("actor-claim:"));
+                s.push("actor-claim:agent:reviewer".into());
+            }),
+        ),
+    ];
+    for (why, event) in cases {
+        assert!(validate(&event).is_err(), "{why} admitted");
+    }
+}
