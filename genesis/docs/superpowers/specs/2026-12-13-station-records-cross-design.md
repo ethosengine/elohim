@@ -513,8 +513,25 @@ This was read from the `eprfs-peer` code on 2026-12-13.
 - **One store per repository (§14, first half): out.** Only the served store emits crossing
   events. A record in a linked worktree's store does not cross. A station meant to be seen on a
   sibling is claimed and fulfilled against the main checkout's ledger.
-- **Acting on a crossed record: deferred.** A verdict, appointment or acceptance here over a
-  commitment held only on a sibling is refused, as today.
+- **Acting on a crossed record: built for review, appointment and acceptance (§13, ruling of
+  2026-12-21).** A seat here may record a verdict, an appointment or an acceptance on a commitment
+  that is bound, current and fulfilled on an admitted sibling and whose station is declared here,
+  by its exact CID. The record stays in this device's ledger and crosses as `station-record@2`
+  with its actor claim, session and independence criterion. Only the commitment's home device
+  counts it, after its own checks (`station_crossing/household.rs`). Every other act on a crossed
+  commitment (a fulfilment, a binding or rewording ruling, a claim) is refused, as before.
+- **Residual, one steward:** today every admitted device is the same human's, so "another device"
+  is the whole of the independence a crossed review or acceptance carries. The criterion is named
+  once (`household::CRITERION_IN_FORCE`, `device@1`); its next value is a device of another
+  steward, and an acceptance stating an older criterion stops counting when it changes.
+- **Residual, forged word:** a compromised admitted device can invent a reviewer's claim, a session
+  and the steward's word under its own signature, and they count on the home device until that
+  device is revoked. Revocation is the cure: at the next read every record from that device stops
+  counting, legitimate ones included.
+- **Residual, sibling appointment and bindings:** an appointment recorded on a sibling cannot pin
+  an `implementer-binding:` witness, so a commitment attributed by a `--bind-actor` ruling is
+  accepted only through an appointment recorded on its home device. The acceptance report's bytes
+  must be present on the home checkout for the home device to validate them.
 - **Kinds beyond the five: deferred.** A crossed claim can read `stale` after its origin has
   cleared it.
 - **Tick guard `refuse`: deferred** to the landing after the live proof. Root `CLAUDE.md` and
@@ -567,6 +584,30 @@ The items below are what was asked.
   `provider` and no `actor-claim:` slot, so a crossed verdict cannot satisfy the first slice's
   §7.5 on another device. When "acting on a crossed record" is designed (§11), the binding is
   argued again. (This is Fable's condition for accepting it, 2026-12-13.)
+- **Reopened 2026-12-21 for review, appointment and acceptance.** The steward (human:matthew)
+  answered four questions in the coordinator session of 2026-12-21
+  (`genesis/local-dev/swarm-1221/review-crosses-design.md`, "Steward's answers"):
+  1. "Inform only" and "actor claims do not cross" are overturned for the review, the appointment
+     and the acceptance of stations. A seat's verdict, appointment or acceptance crosses as
+     `station-record@2`, which adds its `actor-claim:`, `session:` and `independence:` (and, for an
+     appointment or an acceptance, its links). `station-record@1` keeps its bytes and CIDs; a record
+     carries the new slots only when its note states an independence criterion.
+  2. Independence across devices is one declared criterion, named in one place. Today it is
+     `device@1`: another admitted device of the same steward, whose serve statement does not list
+     the home device's store. Tomorrow it is a device of another steward, when other developers
+     arrive, under a council-driven layer. The role title is not consulted across devices; on one
+     device the rules stay as they are (another claim, another actor, another session). A reading
+     on the home device names the criterion the deciding acceptance met.
+  3. The steward's word is evidenced as today, under the accepting device's signature. The
+     residual is named in §11, and revocation is its cure.
+  4. A revoked device's records stop counting at the next read.
+
+  The home device reads a sibling's attributed record only when its sender is admitted now and
+  bound (§6), the record lies in its chain's gap-free uncontested prefix (§5; past a gap it reads
+  `unknown`), the sender's statement does not list the home store, it states the criterion in
+  force, its station is the commitment's and is declared here, and the commitment is current and
+  fulfilled here. It then replays the record through the same acceptance rules a local note meets.
+  A sibling's own replay of the home device's chain never reads accepted.
 - **Records made before the landing.** These precede a store's incarnation. They are backfilled
   once, in the incarnation pass, when they join a station declared at `declared-at:` (§5); Fable
   recommends this. If the steward rules against backfill, the incarnation pass crosses nothing

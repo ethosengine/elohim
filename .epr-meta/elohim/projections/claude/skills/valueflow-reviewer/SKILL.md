@@ -17,7 +17,7 @@ Judge the tree and history as-is; never demand history rewrites. Evidence pasted
 
 Tier actionable findings only as `Important` or `Minor`. A missing mandatory gate-evidence line is `Important`. So is a green cited without its source and its age: which run or report it rests on, and when that was. Do not turn process-historical facts, preferred style, or a request to amend shared history into an actionable finding. State NOTE-class observations separately from findings.
 
-End the seat by executing exactly one terminal valueflow verb: `epr flow note --on <habit>/<name> --kind verdict --verdict <approved|changes-requested> --session <id>`, under a registered session, never `--as` (an `--as` review leaves reviewer independence unmeasured); the registration sequence is in `valueflow-authoring`, "Actor binding for appointed acceptance". An unnamed checkbox is the author's draft and is not reviewed; if it needs review, it is declared as a station first (`station-keeping`).
+End the seat by executing exactly one terminal valueflow verb: `epr flow note --on <habit>/<name> --kind verdict --verdict <approved|changes-requested> --session <id>`, under a registered session, never `--as` (an `--as` review leaves reviewer independence unmeasured); the registration sequence is in `valueflow-authoring`, "Actor binding for appointed acceptance". A commitment fulfilled on another admitted device is reviewed here by its exact CID (`--on <commitment cid>`), under the same registered session; the verdict crosses attributed and counts on the commitment's home device. An unnamed checkbox is the author's draft and is not reviewed; if it needs review, it is declared as a station first (`station-keeping`).
 
 ## Reviewing a station
 
