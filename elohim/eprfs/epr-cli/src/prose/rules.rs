@@ -473,15 +473,19 @@ impl RuleSet {
         Ok(set)
     }
 
-    /// The folded words every term-needs-gloss rule lists (each word of each phrase): a
-    /// rare-word rule leaves them to the gloss rule.
-    pub fn gloss_words(&self) -> BTreeSet<String> {
+    /// The folded words every substitution and term-needs-gloss rule lists (each word of each
+    /// phrase): a rare-word rule leaves them to the rule that already names them, so one word
+    /// is never counted twice.
+    pub fn listed_words(&self) -> BTreeSet<String> {
         let mut words = BTreeSet::new();
         for rule in &self.rules {
-            if let Compiled::Gloss { entries, .. } = &rule.compiled {
-                for entry in entries {
-                    words.extend(entry.folded.split(' ').map(str::to_string));
-                }
+            let (Compiled::Gloss { entries, .. } | Compiled::Substitution { entries }) =
+                &rule.compiled
+            else {
+                continue;
+            };
+            for entry in entries {
+                words.extend(entry.folded.split(' ').map(str::to_string));
             }
         }
         words

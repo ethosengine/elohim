@@ -8,7 +8,7 @@ use serde::Deserialize;
 use super::extract::DocKind;
 use super::rules::RuleSet;
 use super::tests_support::{fixture_dir, fixture_rules, folder, repo_root};
-use super::Engine;
+use super::{report, Engine, ADVICE_LIMIT};
 
 /// The fixture atoms' CIDs by the frame recipe. A change to an atom's bytes reds this pin.
 const FIXTURE_CIDS: &[(&str, &str)] = &[
@@ -29,6 +29,12 @@ const FIXTURE_CIDS: &[(&str, &str)] = &[
         "bafyreieczkdo5ljriqft2dhblogwkvdkkdfp2iamzmvaaxqqywbfag2v7e",
     ),
 ];
+
+/// The live rule set's eval floor: in how many of the live pairs (`prose-rules/eval/pairs.jsonl`)
+/// the "before" carries strictly more finding weight per word than the "after". Measured
+/// 2026-12-21 at 4/43 with `prose-rare-words` skipped (its frequency list is not yet chosen).
+/// A rule-set version bump must not lower this score; raise the floor when a version raises it.
+const EVAL_FLOOR: usize = 4;
 
 const GOLDEN: &str = "---\ntitle: Golden prose fixture\n---\n# Golden prose fixture\n\n\
 The substrate holds every attestation in order to keep a number of records very safe. It is \
@@ -103,18 +109,16 @@ fn golden_fixture_findings() {
             4,
         ),
         ("substitution".into(), "utilize", 8, 215, 2),
-        ("rare-word".into(), "utilize", 8, 215, 1),
         ("rare-word".into(), "peculiarly", 8, 266, 1),
         ("substitution".into(), "leverage", 8, 282, 2),
-        ("rare-word".into(), "leverage", 8, 282, 1),
         ("rare-word".into(), "unexplained", 8, 298, 1),
         ("rare-word".into(), "patient", 8, 366, 1),
     ];
     assert_eq!(got, want);
-    assert_eq!((file.words, file.sentences), (68, 4));
+    assert_eq!((file.words, file.sentences, file.headings), (68, 3, 1));
     let worst: Vec<(usize, u32)> = file.worst.iter().map(|w| (w.line, w.score)).collect();
     println!("worst {worst:?}");
-    assert_eq!(worst, vec![(8, 13), (6, 12), (4, 1)]);
+    assert_eq!(worst, vec![(6, 12), (8, 11), (4, 1)]);
 }
 
 #[test]
@@ -148,7 +152,7 @@ fn net_new_counts_only_added_lines() {
     let post = "We utilize it.\n\nPlain.\n\nThey utilize it in order to win.\n";
     let all = engine.check_text("n.md", post, DocKind::Markdown, None, 5);
     let new = engine.check_text("n.md", post, DocKind::Markdown, Some(prior), 5);
-    assert_eq!(all.findings.len(), 4);
+    assert_eq!(all.findings.len(), 3);
     assert_eq!(new.findings.len(), 2);
     assert!(new.findings.iter().all(|f| f.line == 5));
     // A new file (no prior) is all added.
@@ -182,6 +186,7 @@ fn eval_pairs_score() {
     let live_dir = repo_root().join(super::rules::PROSE_RULES_DIR);
     let pairs_path: PathBuf = live_dir.join("eval/pairs.jsonl");
     // Without the live pairs, the fixture pairs keep the parse and the scoring exercised.
+    let live_pairs = pairs_path.is_file();
     let (pairs_path, raw) = match std::fs::read_to_string(&pairs_path) {
         Ok(raw) => (pairs_path, raw),
         Err(_) => {
@@ -204,7 +209,8 @@ fn eval_pairs_score() {
         })
         .collect();
     let live = RuleSet::load(&repo_root(), &live_dir, &folder()).expect("live atoms load");
-    let (rules, which) = if live.rules.is_empty() {
+    let live_rules = !live.rules.is_empty();
+    let (rules, which) = if !live_rules {
         (fixture_rules(), fixture_dir().display().to_string())
     } else {
         (live, live_dir.display().to_string())
@@ -221,6 +227,7 @@ fn eval_pairs_score() {
         (by_rule, file.words as u64)
     };
     let mut overall = 0;
+    let mut ties = 0;
     let mut per_rule: BTreeMap<String, usize> = BTreeMap::new();
     for pair in &pairs {
         let (before, nb) = score(&pair.before);
@@ -232,6 +239,8 @@ fn eval_pairs_score() {
         let total = |m: &BTreeMap<String, u64>| m.values().sum::<u64>();
         if denser((total(&before), nb), (total(&after), na)) {
             overall += 1;
+        } else if !denser((total(&after), na), (total(&before), nb)) {
+            ties += 1;
         }
         for id in &ids {
             let get = |m: &BTreeMap<String, u64>| m.get(id).copied().unwrap_or(0);
@@ -248,5 +257,31 @@ fn eval_pairs_score() {
             pairs.len()
         );
     }
-    println!("eval: overall: before worse in {overall}/{}", pairs.len());
+    println!(
+        "eval: overall: before worse in {overall}/{} ({ties} ties)",
+        pairs.len()
+    );
+    if live_pairs && live_rules {
+        assert!(
+            overall >= EVAL_FLOOR,
+            "the live rule set scores {overall}, below its floor {EVAL_FLOOR}"
+        );
+    }
+}
+
+#[test]
+fn advice_lists_only_what_an_edit_adds_and_is_empty_for_a_clean_edit() {
+    let engine = engine();
+    let prior = "A plain line.\n";
+    let text = "A plain line.\nWe utilize the substrate in order to win.\n";
+    let file = engine.check_text("doc.md", text, DocKind::Markdown, Some(prior), ADVICE_LIMIT);
+    let block = report::advice(&file, ADVICE_LIMIT);
+    assert!(block.starts_with("prose advice for doc.md ("), "{block}");
+    assert!(block.contains("  L2 score "), "{block}");
+    assert!(
+        block.contains("substitution \"utilize\" → use [prose-plain-words]"),
+        "{block}"
+    );
+    let same = engine.check_text("doc.md", text, DocKind::Markdown, Some(text), ADVICE_LIMIT);
+    assert_eq!(report::advice(&same, ADVICE_LIMIT), "");
 }

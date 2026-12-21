@@ -8,7 +8,12 @@
 //!
 //! ```text
 //! epr prose check <PATH>... [--json] [--net-new REV] [--top N] [--rules DIR] [--root DIR]
+//! epr prose advise --path P [--prior-file F | --net-new REV] [--rules DIR] [--root DIR]
 //! ```
+//!
+//! `advise` is the hook's form: at most [`ADVICE_LIMIT`] net-new worst sentences of one file as
+//! a short block, nothing when the edit adds no finding, and exit 0 whatever happens (a reason
+//! it could not run goes to stderr).
 
 pub mod checks;
 pub mod extract;
@@ -41,7 +46,14 @@ elohim/sdk/schemas/v1/prose-rules (or --rules DIR) and ranks the worst sentences
 --top N        worst sentences per file (default 5)\n  \
 --rules DIR    read rule atoms from DIR instead\n  \
 --root DIR     the repository root (default: discovered from the working directory)\n\
-Advice only: findings never change the exit code (2 means the command could not run).";
+Advice only: findings never change the exit code (2 means the command could not run).\n\n\
+usage: epr prose advise --path P [--prior-file F | --net-new REV] [--rules DIR] [--root DIR]\n\n\
+For a hook after an edit: prints at most five of P's worst sentences among the findings on \
+lines added over F's bytes (a missing F is an empty prior; without F, over REV, default HEAD), \
+with their suggestions, and nothing when there are none. Always exits 0.";
+
+/// The most worst sentences `epr prose advise` prints.
+pub const ADVICE_LIMIT: usize = 5;
 
 /// Default number of worst sentences per file.
 pub const DEFAULT_TOP: usize = 5;
@@ -103,7 +115,8 @@ impl Engine {
         FileReport {
             path: label.to_string(),
             words: doc.word_count(),
-            sentences: doc.sentences().count(),
+            sentences: doc.prose_sentences().count(),
+            headings: doc.paragraphs.iter().filter(|p| p.heading).count(),
             findings,
             worst,
         }
@@ -286,10 +299,101 @@ fn check(args: &[String]) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+struct AdviseArgs {
+    path: PathBuf,
+    prior_file: Option<PathBuf>,
+    rev: String,
+    rules: Option<PathBuf>,
+    root: Option<PathBuf>,
+}
+
+fn parse_advise(args: &[String]) -> Result<AdviseArgs, String> {
+    let (mut path, mut prior_file, mut rev, mut rules, mut root) = (None, None, None, None, None);
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let mut value = |flag: &str| {
+            iter.next()
+                .cloned()
+                .ok_or_else(|| format!("{flag} needs a value"))
+        };
+        match arg.as_str() {
+            "--path" => path = Some(PathBuf::from(value("--path")?)),
+            "--prior-file" => prior_file = Some(PathBuf::from(value("--prior-file")?)),
+            "--net-new" => rev = Some(value("--net-new")?),
+            "--rules" => rules = Some(PathBuf::from(value("--rules")?)),
+            "--root" => root = Some(PathBuf::from(value("--root")?)),
+            other => return Err(format!("unknown argument `{other}`")),
+        }
+    }
+    let path = path.ok_or("--path is required")?;
+    if prior_file.is_some() && rev.is_some() {
+        return Err("give --prior-file or --net-new, not both".into());
+    }
+    Ok(AdviseArgs {
+        path,
+        prior_file,
+        rev: rev.unwrap_or_else(|| "HEAD".into()),
+        rules,
+        root,
+    })
+}
+
+/// The advice block for one edited file, or `None` when the file is not prose.
+fn advice_for(args: &AdviseArgs) -> Result<Option<String>, String> {
+    let Some(kind) = DocKind::of(&args.path) else {
+        return Ok(None);
+    };
+    let root = match &args.root {
+        Some(root) => root.clone(),
+        None => {
+            let dir = args
+                .path
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+            crate::git::discover_root(&dir).map_err(|e| e.to_string())?
+        }
+    };
+    let text = fs::read_to_string(&args.path)
+        .map_err(|e| format!("cannot read {}: {e}", args.path.display()))?;
+    let prior = match &args.prior_file {
+        // A missing prior file is a file the edit created: every line is new.
+        Some(file) => fs::read_to_string(file).unwrap_or_default(),
+        None => {
+            let rel = relative(&root, &args.path)?;
+            crate::git::content_at(&root, &args.rev, &rel).unwrap_or_default()
+        }
+    };
+    let rules_dir = args
+        .rules
+        .clone()
+        .unwrap_or_else(|| root.join(PROSE_RULES_DIR));
+    let engine = Engine::load(&root, &rules_dir)?;
+    let label = args.path.display().to_string();
+    let file = engine.check_text(&label, &text, kind, Some(&prior), ADVICE_LIMIT);
+    Ok(Some(report::advice(&file, ADVICE_LIMIT)))
+}
+
+/// `epr prose advise`: never fails the caller. Advice goes to stdout, a reason it could not
+/// run to stderr, and the exit is 0 either way.
+fn advise(args: &[String]) -> ExitCode {
+    if args.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    match parse_advise(args).and_then(|args| advice_for(&args)) {
+        Ok(Some(block)) => print!("{block}"),
+        Ok(None) => {}
+        Err(error) => eprintln!("epr prose advise: {error}"),
+    }
+    ExitCode::SUCCESS
+}
+
 /// `epr prose …`.
 pub fn run(args: &[String]) -> Result<ExitCode, String> {
     match args.first().map(String::as_str) {
         Some("check") => check(&args[1..]),
+        Some("advise") => Ok(advise(&args[1..])),
         Some("--help" | "-h" | "help") => {
             println!("{USAGE}");
             Ok(ExitCode::SUCCESS)

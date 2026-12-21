@@ -39,7 +39,10 @@ pub struct Worst {
 pub struct FileReport {
     pub path: String,
     pub words: usize,
+    /// Sentences outside headings (the long-sentence share's denominator).
     pub sentences: usize,
+    /// Headings, counted apart: a heading is not a sentence.
+    pub headings: usize,
     pub findings: Vec<Finding>,
     pub worst: Vec<Worst>,
 }
@@ -113,6 +116,53 @@ pub fn rank(doc: &Document, findings: &[Finding], top: usize) -> Vec<Worst> {
     worst
 }
 
+/// One finding as the human reading prints it: check, matched words, suggestions, rule.
+fn finding_line(f: &Finding) -> String {
+    let suggest = if f.suggest.is_empty() {
+        String::new()
+    } else {
+        format!(" → {}", f.suggest.join(" | "))
+    };
+    let what = if f.check == SENTENCE_WORDS {
+        String::new()
+    } else {
+        format!(" \"{}\"", clip(&f.text, 60))
+    };
+    format!("{}{what}{suggest} [{}]", f.check, f.rule_id)
+}
+
+/// A hook's short advice block for one file: at most `limit` of its worst sentences (already
+/// net-new when the report was), each with the findings inside it. Empty when nothing ranks,
+/// so a hook prints nothing for a clean edit.
+pub fn advice(file: &FileReport, limit: usize) -> String {
+    let shown: Vec<&Worst> = file.worst.iter().take(limit).collect();
+    if shown.is_empty() {
+        return String::new();
+    }
+    let mut out = format!(
+        "prose advice for {} ({} new finding{}; advice only):\n",
+        file.path,
+        file.findings.len(),
+        if file.findings.len() == 1 { "" } else { "s" }
+    );
+    for worst in shown {
+        out.push_str(&format!(
+            "  L{} score {}: {}\n",
+            worst.line,
+            worst.score,
+            clip(&worst.text, 160)
+        ));
+        for f in file
+            .findings
+            .iter()
+            .filter(|f| f.start >= worst.start && f.end <= worst.end)
+        {
+            out.push_str(&format!("    {}\n", finding_line(f)));
+        }
+    }
+    out
+}
+
 fn clip(text: &str, chars: usize) -> String {
     if text.chars().count() > chars {
         text.chars().take(chars).collect::<String>() + "…"
@@ -165,10 +215,12 @@ impl Report {
                 .map(|rev| format!(" (net-new against {rev})"))
                 .unwrap_or_default();
             out.push_str(&format!(
-                "\n{}: {} words, {} sentences, {long} long ({percent}%), {} findings{scope}\n",
+                "\n{}: {} words, {} sentences (+{} headings), {long} long ({percent}%), {} \
+                 findings{scope}\n",
                 file.path,
                 file.words,
                 file.sentences,
+                file.headings,
                 file.findings.len()
             ));
             for (n, worst) in file.worst.iter().enumerate() {
@@ -184,20 +236,7 @@ impl Report {
                     .iter()
                     .filter(|f| f.start >= worst.start && f.end <= worst.end)
                 {
-                    let suggest = if f.suggest.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" → {}", f.suggest.join(" | "))
-                    };
-                    let what = if f.check == SENTENCE_WORDS {
-                        String::new()
-                    } else {
-                        format!(" \"{}\"", clip(&f.text, 60))
-                    };
-                    out.push_str(&format!(
-                        "     {}{what}{suggest} [{}]\n",
-                        f.check, f.rule_id
-                    ));
+                    out.push_str(&format!("     {}\n", finding_line(f)));
                 }
             }
         }

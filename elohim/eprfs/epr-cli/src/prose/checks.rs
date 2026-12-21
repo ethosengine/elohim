@@ -4,16 +4,17 @@
 //! - `substitution`: every word-bounded occurrence of a listed phrase, longest first where two
 //!   overlap.
 //! - `term-needs-gloss`: a listed term's FIRST use in the document (headings are not uses),
-//!   when that sentence carries no gloss marker after the term or directly before it.
+//!   when that sentence carries no gloss marker after the term or directly before it, and the
+//!   term is not the label of a link to an in-page anchor (`[steward](#steward)`).
 //! - `rare-word`: the first use of a word below the frequency floor, at least `min_len`
 //!   characters long, unless it is capitalised mid-sentence, an acronym, carries a digit or an
-//!   inner apostrophe, is a word a gloss rule lists, or is a simple inflection (`-s`, `-es`,
-//!   `-ies`, `-ed`, `-ied`, `-ing`, `'s`) of a known word. A hyphenated compound is known when
-//!   each part is.
+//!   inner apostrophe, is (or inflects) a word a substitution or gloss rule lists, or is a
+//!   simple inflection (`-s`, `-es`, `-ies`, `-ed`, `-ied`, `-ing`, `'s`) of a known word. A
+//!   hyphenated compound is known when each part is.
 //! - `sentence-shape`: a sentence over `max_sentence_words` words (`sentence-words`; weight is
 //!   the rule's per started eight words over the limit) and a paragraph over
-//!   `max_paragraph_sentences` sentences (`paragraph-sentences`; headings and Gherkin lines are
-//!   single-line paragraphs and never count).
+//!   `max_paragraph_sentences` sentences (`paragraph-sentences`; Gherkin lines are single-line
+//!   paragraphs and never count). A heading is not a sentence and is never measured.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -34,7 +35,7 @@ const PARAGRAPH_EXCERPT_CHARS: usize = 160;
 
 /// Every finding of every rule in `rules`, sorted by position, then rule and check.
 pub fn check(doc: &Document, rules: &RuleSet) -> Vec<Finding> {
-    let gloss_words = rules.gloss_words();
+    let listed = rules.listed_words();
     let mut out = Vec::new();
     for rule in &rules.rules {
         match &rule.compiled {
@@ -50,7 +51,7 @@ pub fn check(doc: &Document, rules: &RuleSet) -> Vec<Finding> {
                     floor: *floor,
                     min_len: *min_len,
                 };
-                rare(doc, rule, &list, &gloss_words, &mut out);
+                rare(doc, rule, &list, &listed, &mut out);
             }
             Compiled::Shape {
                 max_words,
@@ -158,10 +159,13 @@ fn gloss(
             };
             used[idx] = true;
             let len = entry.folded.len();
-            if glossed(&sentence.flat.text, at, len, markers) {
+            let span = sentence.flat.span(at, len);
+            // A link label to an in-page anchor points at the term's own explanation.
+            if glossed(&sentence.flat.text, at, len, markers)
+                || doc.in_anchored_label(span.0, span.1)
+            {
                 continue;
             }
-            let span = sentence.flat.span(at, len);
             let text = doc.excerpt(span.0, span.1);
             let suggest = entry.suggest.clone();
             out.push(finding(
@@ -238,7 +242,7 @@ fn rare(
     doc: &Document,
     rule: &LoadedRule,
     list: &Rare<'_>,
-    gloss_words: &BTreeSet<String>,
+    listed: &BTreeSet<String>,
     out: &mut Vec<Finding>,
 ) {
     let mut seen = BTreeSet::new();
@@ -249,7 +253,8 @@ fn rare(
             }
             let folded = sentence.word(word);
             let bare = folded.strip_suffix("'s").unwrap_or(folded);
-            if bare.chars().any(|c| c.is_numeric() || c == '\'') || gloss_words.contains(bare) {
+            let is_listed = listed.contains(bare) || stems(bare).iter().any(|s| listed.contains(s));
+            if bare.chars().any(|c| c.is_numeric() || c == '\'') || is_listed {
                 continue;
             }
             if bare.chars().count() < list.min_len || !list.rare(bare) {
@@ -280,7 +285,7 @@ fn shape(
     max_sentences: usize,
     out: &mut Vec<Finding>,
 ) {
-    for paragraph in &doc.paragraphs {
+    for paragraph in doc.paragraphs.iter().filter(|p| !p.heading) {
         for sentence in &paragraph.sentences {
             let words = sentence.words.len();
             if words <= max_words {
@@ -377,6 +382,10 @@ mod tests {
             TERM_NEEDS_GLOSS
         )
         .is_empty());
+        // A link label to an in-page anchor points at the explanation: it passes, and it was
+        // the first use, so the bare use after it passes too.
+        let findings = run("Read about the [substrate](#substrate) first. The substrate holds.");
+        assert!(of(&findings, TERM_NEEDS_GLOSS).is_empty());
         // A heading is not a use.
         let findings = run("# Substrate\n\nThe substrate is the floor.\n");
         assert!(of(&findings, TERM_NEEDS_GLOSS).is_empty());
@@ -393,6 +402,13 @@ mod tests {
             .map(|f| f.text.as_str())
             .collect();
         assert_eq!(got, ["Peculiarly", "hyperbolic-looking"]);
+        // A word a substitution rule lists is that rule's to report, never counted twice.
+        let findings = run("Peculiarly, we utilize leverage and utilized everything.");
+        let got: Vec<&str> = of(&findings, RARE_WORD)
+            .iter()
+            .map(|f| f.text.as_str())
+            .collect();
+        assert_eq!(got, ["Peculiarly"]);
         assert!(stems("happened").contains(&"happen".to_string()));
         assert!(stems("running").contains(&"run".to_string()));
         assert!(stems("studies").contains(&"study".to_string()));

@@ -130,6 +130,9 @@ pub struct Document {
     pub keep: Vec<bool>,
     pub line_starts: Vec<usize>,
     pub paragraphs: Vec<Paragraph>,
+    /// Markdown link labels whose target is an in-page anchor (`[label](#anchor)`): a term
+    /// there points at its own explanation.
+    pub anchored: Vec<(usize, usize)>,
 }
 
 impl Document {
@@ -138,6 +141,12 @@ impl Document {
             DocKind::Markdown => mask_markdown(text),
             DocKind::Feature => mask_feature(text),
             DocKind::Text => mask_text(text),
+        };
+        let mut keep = keep;
+        blank_urls_and_paths(text, &mut keep);
+        let anchored = match kind {
+            DocKind::Markdown => anchored_labels(text),
+            DocKind::Feature | DocKind::Text => Vec::new(),
         };
         let masked = apply(text, &keep);
         let lines = lines_with_offsets(text);
@@ -198,6 +207,7 @@ impl Document {
             keep,
             line_starts: lines.iter().map(|(offset, _)| *offset).collect(),
             paragraphs,
+            anchored,
         }
     }
 
@@ -212,6 +222,19 @@ impl Document {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    /// Sentences outside headings: the denominator of the long-sentence share.
+    pub fn prose_sentences(&self) -> impl Iterator<Item = &Sentence> {
+        self.paragraphs
+            .iter()
+            .filter(|p| !p.heading)
+            .flat_map(|p| p.sentences.iter())
+    }
+
+    /// Whether `[start, end)` lies inside a link label to an in-page anchor.
+    pub fn in_anchored_label(&self, start: usize, end: usize) -> bool {
+        self.anchored.iter().any(|(s, e)| *s <= start && end <= *e)
     }
 
     pub fn sentences(&self) -> impl Iterator<Item = &Sentence> {
@@ -366,6 +389,89 @@ fn blank_links_and_tags(text: &str, keep: &mut [bool], start: usize, end: usize)
         }
         i += 1;
     }
+}
+
+/// Characters stripped from the front of a token before it is judged as a URL or a path.
+const TOKEN_LEAD: &[char] = &[
+    '(', '[', '{', '<', '"', '\'', '\u{201c}', '\u{2018}', '*', '_',
+];
+/// Characters stripped from the end of a token before it is judged.
+const TOKEN_TRAIL: &[char] = &[
+    ')', ']', '}', '>', '"', '\'', '\u{201d}', '\u{2019}', '*', '_', '.', ',', ';', ':', '!', '?',
+];
+
+/// A token that names a location, not a word: a URL (`scheme://…`, `www.…`), a path (a slash
+/// with a dot, an underscore, a second slash, or a leading `/`, `./`, `../`, `~/` or trailing
+/// `/`), or a dotted name ending in a 2–10 letter label (`elohim.host`, `README.md`). A single
+/// slash between words (`and/or`) and an abbreviation (`e.g.`) are words.
+fn is_location(core: &str) -> bool {
+    if core.contains("://") || core.starts_with("www.") {
+        return true;
+    }
+    if core.contains('/') {
+        let slashes = core.matches('/').count();
+        return slashes >= 2
+            || core.contains('.')
+            || core.contains('_')
+            || core.starts_with('/')
+            || core.starts_with('~')
+            || core.ends_with('/');
+    }
+    let labels: Vec<&str> = core.split('.').collect();
+    labels.len() >= 2
+        && labels
+            .iter()
+            .all(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        && labels[0].len() >= 2
+        && labels.last().is_some_and(|l| {
+            (2..=10).contains(&l.len()) && l.chars().all(|c| c.is_ascii_alphabetic())
+        })
+}
+
+/// Blank URLs, paths and dotted names in every document kind: each run of still-kept,
+/// non-whitespace bytes is judged with its brackets and punctuation trimmed, so a term inside
+/// `https://elohim.host/epr/…` or `elohim/eprfs/epr-cli` never fires.
+fn blank_urls_and_paths(text: &str, keep: &mut [bool]) {
+    let mut run: Option<usize> = None;
+    let judge = |keep: &mut [bool], s: usize, e: usize| {
+        let token = &text[s..e];
+        let core = token.trim_start_matches(TOKEN_LEAD);
+        let lead = token.len() - core.len();
+        let core = core.trim_end_matches(TOKEN_TRAIL);
+        if !core.is_empty() && is_location(core) {
+            blank(keep, s + lead, s + lead + core.len());
+        }
+    };
+    for (at, c) in text.char_indices() {
+        let inside = keep[at] && !c.is_whitespace();
+        match (inside, run) {
+            (true, None) => run = Some(at),
+            (false, Some(s)) => {
+                judge(keep, s, at);
+                run = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = run {
+        judge(keep, s, text.len());
+    }
+}
+
+/// The label ranges of `[label](#anchor)` links, line by line.
+fn anchored_labels(text: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for (start, line) in lines_with_offsets(text) {
+        let mut from = 0;
+        while let Some(at) = line[from..].find("](#") {
+            let close = from + at;
+            if let Some(open) = line[..close].rfind('[') {
+                out.push((start + open + 1, start + close));
+            }
+            from = close + 3;
+        }
+    }
+    out
 }
 
 /// Blank `<!-- … -->` comments anywhere, across lines.
@@ -836,5 +942,47 @@ mod tests {
                 "After."
             ]
         );
+    }
+
+    #[test]
+    fn urls_paths_and_dotted_names_are_not_prose_in_every_kind() {
+        let text =
+            "See https://elohim.host/epr/evolution-of-trust and elohim/eprfs/epr-cli/src or \
+                    (./epr/x), read README.md at elohim.host. Keep and/or epr, e.g. here.";
+        for kind in [DocKind::Text, DocKind::Feature, DocKind::Markdown] {
+            let d = doc(text, kind);
+            let hits = |phrase: &str| -> usize {
+                d.sentences()
+                    .map(|s| find_bounded(&s.flat.text, phrase).len())
+                    .sum()
+            };
+            assert_eq!(hits("epr"), 1, "{kind:?}: only the bare word");
+            assert_eq!(
+                hits("and/or"),
+                1,
+                "{kind:?}: a slash between words is prose"
+            );
+            assert_eq!(hits("readme"), 0, "{kind:?}");
+            assert_eq!(hits("host"), 0, "{kind:?}");
+            assert_eq!(hits("e.g"), 1, "{kind:?}: an abbreviation is prose");
+        }
+    }
+
+    #[test]
+    fn markdown_link_targets_are_masked_and_anchor_labels_recorded() {
+        let text = "Read [the epr story](./docs/epr.md) or [why](https://x.example/epr) and \
+                    [Steward](#steward).";
+        let d = doc(text, DocKind::Markdown);
+        let s = d.sentences().next().unwrap();
+        assert_eq!(
+            find_bounded(&s.flat.text, "epr").len(),
+            1,
+            "{}",
+            s.flat.text
+        );
+        let label = text.find("Steward").unwrap();
+        assert!(d.in_anchored_label(label, label + "Steward".len()));
+        let story = text.find("epr story").unwrap();
+        assert!(!d.in_anchored_label(story, story + 3));
     }
 }
