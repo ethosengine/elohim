@@ -15,7 +15,7 @@
   "established_by": "genesis/docs/writing-style-guide.md",
   "benchmark_ref": {
     "path": "elohim/sdk/schemas/v1/prose-rules/benchmarks/prose-benchmark-public-plain.json",
-    "cid": "bafkr4ib2r7svod6rmdln7vbp2jpsdn7r4l667ihnl7wfzvtsvqpiyhtpdi"
+    "cid": "bafkr4iecyvwafxgdycipdclw57oskor23kr3terh6oqjwnhpdh36m5q5nu"
   },
   "factor": 2,
   "slack_per_1k": 2,

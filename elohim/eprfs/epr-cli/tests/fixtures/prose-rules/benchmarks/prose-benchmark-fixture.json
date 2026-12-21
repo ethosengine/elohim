@@ -24,6 +24,7 @@
     },
     "paragraph_words_mean": 31.25,
     "paragraph_sentences_mean": 3.25,
+    "emphasis_words": 0,
     "marks": {
       "bold": {
         "count": 0,

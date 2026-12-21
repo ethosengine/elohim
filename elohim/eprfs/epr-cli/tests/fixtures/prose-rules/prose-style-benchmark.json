@@ -15,7 +15,7 @@
   "established_by": "elohim/eprfs/epr-cli/src/prose/tests.rs",
   "benchmark_ref": {
     "path": "elohim/eprfs/epr-cli/tests/fixtures/prose-rules/benchmarks/prose-benchmark-fixture.json",
-    "cid": "bafkr4icoffw73cctnhebn3icmt3lr5ftxntdz6my652l3k26puols5adfi"
+    "cid": "bafkr4ieqmcytdozfqtsaxdbb4ro6wm7zxvs3bz65axp7dtkpx7n6ul4o64"
   },
   "factor": 2,
   "slack_per_1k": 2,

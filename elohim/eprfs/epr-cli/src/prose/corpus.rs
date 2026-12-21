@@ -27,9 +27,9 @@ use crate::frames::{load_ontology, Folder};
 const DEFAULT_SHAPES: usize = 20;
 
 /// One manifest line. `path` is relative to the manifest; `words` is the collector's own count
-/// and is not compared, because the benchmark records the words measured here.
+/// and is not read, because the benchmark records the words measured here. Any other key is the
+/// collector's own record keeping and is ignored: a manifest is a working file, not an atom.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Entry {
     path: PathBuf,
     title: String,
@@ -37,8 +37,6 @@ struct Entry {
     url: String,
     licence: String,
     sha256: String,
-    #[serde(default, rename = "words")]
-    _words: Option<u64>,
 }
 
 struct Args {
@@ -342,6 +340,7 @@ mod tests {
         serde_json::json!({
             "path": path, "title": path, "source": source, "url": "https://example.org/",
             "licence": "CC0-1.0", "sha256": format!("{:x}", Sha256::digest(text)), "words": 9,
+            "retrieved": "2026-12-21",
         })
         .to_string()
     }

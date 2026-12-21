@@ -31,7 +31,7 @@ const FIXTURE_CIDS: &[(&str, &str)] = &[
     ),
     (
         "prose-style-benchmark",
-        "bafyreide7v53bgcdaxyehfixiferqjtljkf25uex2m4y2yfduevvlzupne",
+        "bafyreifbz7mig6x7x2ggk622oj5is3yknedbnwp6zvcz2ckapekpiyyk5q",
     ),
 ];
 

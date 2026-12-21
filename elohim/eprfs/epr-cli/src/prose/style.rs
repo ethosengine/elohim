@@ -60,6 +60,11 @@ pub const MARKS: [(&str, &str); 8] = [
     ("bold", "bold spans"),
 ];
 
+/// Whether a mark exists only in a format that carries emphasis.
+fn is_emphasis(mark: &str) -> bool {
+    matches!(mark, "italic" | "bold")
+}
+
 /// A non-negative decimal with at most three places, held as thousandths.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Milli(pub u64);
@@ -155,6 +160,9 @@ pub struct Fingerprint {
     pub sentence_words: Lengths,
     pub paragraph_words_mean: Milli,
     pub paragraph_sentences_mean: Milli,
+    /// Words in samples whose format carries emphasis (Markdown): the denominator of the italic
+    /// and bold rates. At 0 those two are unmeasured, which is not the same as unused.
+    pub emphasis_words: usize,
     /// Every mark of [`MARKS`] by id, zeros included.
     pub marks: BTreeMap<String, Rate>,
     pub openings: Vec<Opening>,
@@ -213,6 +221,8 @@ type Span = (usize, usize);
 /// One document's occurrences: every mark and pattern with where it stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Measure {
+    /// The format carries emphasis, so its absence is a choice and not a limit of the file.
+    pub emphasis: bool,
     pub sentence_words: Vec<usize>,
     /// Per paragraph: its words and its sentences.
     pub paragraphs: Vec<(usize, usize)>,
@@ -233,10 +243,13 @@ impl Measure {
 
 /// Measure one document under a function-word list.
 pub fn measure(doc: &Document, function_words: &BTreeSet<String>) -> Measure {
-    let mut out = Measure::default();
+    let mut out = Measure {
+        emphasis: doc.kind == DocKind::Markdown,
+        ..Measure::default()
+    };
     for paragraph in doc.paragraphs.iter().filter(|p| !p.heading) {
         sentence_marks(doc, paragraph, &mut out);
-        if doc.kind == DocKind::Markdown {
+        if out.emphasis {
             emphasis(doc, paragraph, &mut out);
         }
         let mut words = 0;
@@ -485,6 +498,11 @@ impl Fingerprint {
     pub fn of<'a>(measures: impl Iterator<Item = &'a Measure>) -> Self {
         let measures: Vec<&Measure> = measures.collect();
         let words: usize = measures.iter().map(|m| m.words()).sum();
+        let emphasis_words: usize = measures
+            .iter()
+            .filter(|m| m.emphasis)
+            .map(|m| m.words())
+            .sum();
         let sentence_words: Vec<usize> = measures
             .iter()
             .flat_map(|m| m.sentence_words.iter().copied())
@@ -520,6 +538,7 @@ impl Fingerprint {
             sentence_words: lengths(sentence_words),
             paragraph_words_mean: Milli::ratio(words as u64, 1000, paragraphs as u64),
             paragraph_sentences_mean: Milli::ratio(sentences as u64, 1000, paragraphs as u64),
+            emphasis_words,
             marks: MARKS
                 .iter()
                 .map(|(id, _)| {
@@ -528,7 +547,12 @@ impl Fingerprint {
                         .filter_map(|m| m.marks.get(id))
                         .map(Vec::len)
                         .sum();
-                    let per_1k = Milli::per_1k(count, words);
+                    let of = if is_emphasis(id) {
+                        emphasis_words
+                    } else {
+                        words
+                    };
+                    let per_1k = Milli::per_1k(count, of);
                     (id.to_string(), Rate { count, per_1k })
                 })
                 .collect(),
@@ -565,6 +589,10 @@ impl Fingerprint {
             self.paragraph_sentences_mean.short(),
         );
         for (id, name) in MARKS {
+            if is_emphasis(id) && self.emphasis_words == 0 {
+                out.push_str(&format!("  {name}: not measured (plain text)\n"));
+                continue;
+            }
             let rate = self.marks.get(id).copied().unwrap_or_default();
             out.push_str(&format!(
                 "  {name}: {} ({} times)\n",
@@ -614,7 +642,12 @@ pub fn side_by_side(rows: &[(String, Fingerprint)]) -> String {
         ));
         for (id, _) in MARKS {
             let rate = f.marks.get(id).copied().unwrap_or_default();
-            out.push_str(&format!(" {:>7}", rate.per_1k.short()));
+            let shown = if is_emphasis(id) && f.emphasis_words == 0 {
+                "-".to_string()
+            } else {
+                rate.per_1k.short()
+            };
+            out.push_str(&format!(" {shown:>7}"));
         }
         out.push_str(&format!("  {name}\n"));
     }
@@ -857,11 +890,11 @@ pub fn judge(
     let measured = measure(doc, function_words);
     let base = &benchmark.fingerprint;
     let words = measured.words();
-    let compare = |count: usize, base_count: usize| Comparison {
+    let compare = |count: usize, base_count: usize, base_words: usize| Comparison {
         count,
         words,
         base: base_count,
-        base_words: base.words,
+        base_words,
         limits,
     };
     let quoted = |spans: &[Span]| -> Vec<Span> {
@@ -901,7 +934,15 @@ pub fn judge(
     for (id, label) in MARKS {
         let spans = measured.marks.get(id).unwrap_or(&empty);
         let base_count = base.marks.get(id).map_or(0, |rate| rate.count);
-        let comparison = compare(spans.len(), base_count);
+        let base_words = if is_emphasis(id) {
+            base.emphasis_words
+        } else {
+            base.words
+        };
+        if base_words == 0 {
+            continue;
+        }
+        let comparison = compare(spans.len(), base_count, base_words);
         let compared = comparison.compared(id, named(id, label.to_string()));
         block.marks.push(compared.clone());
         if !judged || limits.allowed.contains(id) || !comparison.over() {
@@ -919,6 +960,11 @@ pub fn judge(
     }
     if !judged {
         return block;
+    }
+    if base.emphasis_words == 0 {
+        block.skipped.push(
+            "italics and bold not judged: no benchmark sample's format carries emphasis".into(),
+        );
     }
     if base.words < limits.min_benchmark_words {
         block.skipped.push(format!(
@@ -943,7 +989,7 @@ pub fn judge(
                 .get(pattern)
                 .copied()
                 .unwrap_or(base.unlisted_pattern_max);
-            let comparison = compare(spans.len(), base_count);
+            let comparison = compare(spans.len(), base_count, base.words);
             comparison
                 .over()
                 .then(|| (comparison.excess(), pattern, spans, comparison))
@@ -1176,6 +1222,32 @@ mod tests {
             "{:?}",
             block.skipped
         );
+    }
+
+    #[test]
+    fn plain_text_samples_say_nothing_about_emphasis() {
+        let plain = Document::parse("The cat sat by it.\n", DocKind::Text, &folder());
+        let mut base = benchmark("x\n");
+        base.fingerprint = Fingerprint::of([measure(&plain, &words())].iter());
+        assert_eq!(base.fingerprint.emphasis_words, 0);
+        let text = "**One** dog. **Two** dogs. **Six** dogs.\n";
+        let block = judged(text, &base, &limits());
+        assert!(
+            !features(&block).contains(&"bold"),
+            "{:?}",
+            features(&block)
+        );
+        assert!(block.marks.iter().all(|m| m.feature != "bold"));
+        assert!(
+            block.skipped[0].contains("bold not judged"),
+            "{:?}",
+            block.skipped
+        );
+        // A Markdown sample that uses none is evidence, and its own words are the denominator.
+        base.fingerprint =
+            Fingerprint::of([measure(&plain, &words()), measured("The dog ran.\n")].iter());
+        assert_eq!(base.fingerprint.emphasis_words, 3);
+        assert!(features(&judged(text, &base, &limits())).contains(&"bold"));
     }
 
     #[test]
