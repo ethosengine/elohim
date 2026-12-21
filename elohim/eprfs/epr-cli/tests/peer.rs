@@ -4967,3 +4967,120 @@ fn a_sibling_seat_records_on_a_crossed_commitment_and_its_acts_cross_attributed(
     assert_eq!(slot(&on_a[0], "reason:").as_deref(), Some("appoint"));
     assert_eq!(slot(&on_a[0], "record:"), Some(fx.appointment.clone()));
 }
+
+fn store_of(device: &Device) -> String {
+    let raw = SidecarFlowStore::open(device.checkout.path())
+        .unwrap()
+        .records()
+        .unwrap();
+    elohim_epr_cli::flow::station_crossing::incarnation_of(&raw)
+        .unwrap()
+        .1
+        .to_string()
+}
+
+/// The commitment's evidence as `epr flow context` reads it on its home device.
+fn evidence_of(device: &Device, commitment: &str) -> serde_json::Value {
+    let context = serde_json::to_value(
+        elohim_epr_cli::flow::context::context(
+            device.checkout.path(),
+            ".epr-meta/work.stations.md",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    fn find(value: &serde_json::Value, commitment: &str) -> Option<serde_json::Value> {
+        match value {
+            serde_json::Value::Object(map) => {
+                if map.get("commitment").and_then(|c| c.as_str()) == Some(commitment)
+                    && map.contains_key("acceptance")
+                {
+                    return Some(value.clone());
+                }
+                map.values().find_map(|v| find(v, commitment))
+            }
+            serde_json::Value::Array(items) => items.iter().find_map(|v| find(v, commitment)),
+            _ => None,
+        }
+    }
+    find(&context, commitment).unwrap_or_else(|| panic!("no evidence for {commitment}: {context}"))
+}
+
+#[test]
+fn a_sibling_review_and_acceptance_count_on_the_home_device_with_their_criterion() {
+    let fx = cross_device_acceptance();
+    let (a, b, commitment) = (&fx.a, &fx.b, &fx.commitment);
+    let read = evidence_of(a, commitment);
+    assert!(
+        read["technical_reviews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == &serde_json::json!(fx.review)),
+        "{read}"
+    );
+    // B's own replay of A's chain never reads accepted: the acceptance lives in B's chain, on a
+    // claim B's chain does not hold, and only A judges it.
+    {
+        use elohim_epr_cli::flow::{station_crossing as crossing, stations};
+        let root = b.checkout.path();
+        let raw = SidecarFlowStore::open(root).unwrap().records().unwrap();
+        let readings = crossing::readings(root, &raw, &stations::declared(root));
+        let of_a: Vec<_> = readings.iter().filter(|r| r.address == "work/A").collect();
+        assert!(!of_a.is_empty());
+        for reading in of_a {
+            assert_ne!(
+                reading.recorded_state,
+                Some("accepted"),
+                "{:?}",
+                reading.lines
+            );
+        }
+    }
+    assert_eq!(read["acceptance"], "accepted", "{read}");
+    assert!(
+        read["independence"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("device@1")),
+        "{read}"
+    );
+    assert!(
+        read["acceptance_records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == &serde_json::json!(fx.acceptance)),
+        "{read}"
+    );
+
+    // B's statement now lists A's store: B is no longer another device for A's records.
+    cross(b, a, a, &[store_of(a)]);
+    let read = evidence_of(a, commitment);
+    assert_ne!(read["acceptance"], "accepted", "{read}");
+    assert!(
+        read["crossed"]
+            .to_string()
+            .contains("also lists this device's store"),
+        "{read}"
+    );
+    // Restored, it counts again; then B's statement is gone from A's cache and nothing counts.
+    cross(b, a, a, &[]);
+    assert_eq!(evidence_of(a, commitment)["acceptance"], "accepted");
+    let cache = a
+        .checkout
+        .path()
+        .join(".eprfs/status/crossing-binding.json");
+    let mut held: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    held["devices"]
+        .as_object_mut()
+        .unwrap()
+        .remove(&b.key.did_key());
+    std::fs::write(&cache, serde_json::to_vec(&held).unwrap()).unwrap();
+    let read = evidence_of(a, commitment);
+    assert_ne!(read["acceptance"], "accepted", "{read}");
+    assert!(
+        read["crossed"].to_string().contains("no serve statement"),
+        "{read}"
+    );
+}
