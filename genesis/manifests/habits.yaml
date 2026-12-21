@@ -2352,10 +2352,10 @@ habits:
       - "epr flow report --bound session-open-context-bytes-ceiling (soft 95000, hard 100000 over session-open-context-bytes@1, the declared sum load-project-context.py folds once per session; first ratchet step, to be moved DOWN as root instructions are cut)"
       - "root-instruction size check — pre-push refuses a projected root CLAUDE.md/AGENTS.md that grows past its declared bound. OWED: no such check exists yet"
     evidence: >
-      DELTA 2026-12-20g (RED preserved): the review of One-note-store returned changes-requested (20:19Z, a reviewer seat in another session), and its one Important finding is correct: since dev 7d3fbb828bc9 a Codex shift step working in a linked worktree has its note and fulfil writes refused, because they now go to the main checkout's store, outside that step's workspace. The cure the placement design names (the main checkout's `.eprfs/status` as one more writable root) was tried with Codex 0.179.0 and stops the sandbox from starting (`bwrap: Can't mkdir /projects/elohim/.eprfs/status/.git: Permission denied`; the store directory is owned by another user than the step's), so it was not committed. Station Sandboxed-step-writes-notes is declared for that work, after One-note-store, and waits on the steward's ruling on how such a step reaches the store. One-note-store's own check still holds on both devices; the station is fulfilled, not approved, not accepted. The plan's box for it is ticked in the tree, as the fulfil verb ticked it in the main checkout.
-    evidence-fingerprint: sha256:12e8e0bcfb1daab1
-    evidence-bytes: 25861
-    evidence-entries: 30
+      DELTA 2026-12-21b (RED preserved): on landed dev 5b674bd4043e three devices read the same household line for the 2026-10-29 native-dev-tooling plan: 27 accepted, 5 fulfilled, 2 claimed, 6 no claim of 40. Thinkpad printed it with both siblings folded 3 s and 8 s before, as Shem and Ethosengine do (observation `bafyreigfrht3oy…` on Rollup-household, by the coordinating session; not re-run by the session that wrote this line).
+    evidence-fingerprint: sha256:3312a33e2770f0b7
+    evidence-bytes: 27665
+    evidence-entries: 32
     guard: >
       Regression risks: (1) greening by handing every agent everything — a brief that inlines the
       whole corpus answers the five questions and defeats the habit; the context meter's ceiling is
