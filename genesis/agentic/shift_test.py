@@ -994,6 +994,82 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         self.assertEqual(len(self.epr_calls()), 1, 'the waiting request was recorded first')
         self.assertEqual(state.read(relay / f'{0:020d}-1.outcome.json')['record_cid'], 'bafyfixturenote')
 
+    def test_a_request_whose_target_is_not_a_small_regular_file_never_runs(self):
+        (self.root / 'small.md').write_text('a small document\n')
+        os.mkfifo(self.root / 'pipe')
+        (self.root / 'linked.md').symlink_to(self.root / 'small.md')
+        with open(self.root / 'big.md', 'wb') as big:
+            big.truncate(ops.NOTE_RELAY_MAX_TARGET_BYTES + 1)  # sparse: no real bytes written
+        with open(self.root / 'edge.md', 'wb') as edge:
+            edge.truncate(ops.NOTE_RELAY_MAX_TARGET_BYTES)
+        refused = {'fifo.json': 'pipe', 'link.json': 'linked.md', 'big.json': 'big.md',
+                   'absolute.json': str(self.root / 'pipe'), 'directory.json': '.'}
+        allowed = {'small.json': 'small.md', 'edge.json': 'edge.md',
+                   'address.json': 'agents-arrive-briefed/One-note-store'}
+        relay = self.relay('targets')
+        for name, target in {**refused, **allowed}.items():
+            (relay / name).write_text(json.dumps(self.request(
+                args=['--on', target, '--kind', 'observation', '--reason', name])))
+        sources, refusal = self.drain(relay)  # a FIFO target handed to epr would block it
+        for name in refused:
+            self.assertIn(f'note relay request {name}', refusal)
+            outcome = state.read(relay / name.replace('.json', '.outcome.json'))
+            self.assertIsNone(outcome['exit'])
+            self.assertIn('--on', outcome['refusal'])
+        for name in allowed:
+            self.assertNotIn(f'note relay request {name}', refusal)
+        self.assertEqual(sorted(call['argv'][3] for call in self.epr_calls()), sorted(allowed.values()),
+                         'epr runs only for a small regular file or an address that is no path')
+
+    def test_a_drain_stops_at_its_time_budget(self):
+        relay = self.relay('budget')
+        for name in ['a.json', 'b.json', 'c.json']:
+            (relay / name).write_text(json.dumps(self.request()))
+        ticks = [0.0, 0.0, ops.NOTE_RELAY_DRAIN_BUDGET + 1.0]
+
+        def clock():
+            return ticks.pop(0) if len(ticks) > 1 else ticks[0]
+        sources, refusal = self.drain(relay, clock=clock)
+        self.assertEqual(len(self.epr_calls()), 1, 'only the request reached within the budget runs')
+        self.assertNotIn('note relay request a.json', refusal)
+        for name in ['b.json', 'c.json']:
+            self.assertIn(f'note relay request {name}', refusal)
+            outcome = state.read(relay / name.replace('.json', '.outcome.json'))
+            self.assertIn('time budget', outcome['refusal'])
+            self.assertIsNone(outcome['exit'])
+        # A request is never given more time than the budget has left.
+        relay = self.relay('budget-left')
+        (relay / 'r.json').write_text(json.dumps(self.request()))
+        ticks = [0.0, ops.NOTE_RELAY_DRAIN_BUDGET - 100.0]
+        with patch.object(ops.subprocess, 'run', wraps=subprocess.run) as run:
+            self.drain(relay, clock=clock)
+        self.assertEqual(run.call_args.kwargs['timeout'], min(ops.NOTE_RELAY_TIMEOUT, 100.0))
+
+    def test_relay_evidence_swapped_for_a_fifo_never_blocks_the_receipt_history(self):
+        import threading
+        operation, pending, receipt = self.run_agent([self.request()])
+        self.assertEqual(receipt['exit'], 0, receipt)
+        request = operation / f"note-relay-{pending['attempt']}" / f'{0:020d}-1.json'
+        request.unlink()
+        os.mkfifo(request)
+        outcome = {}
+
+        def read_history():
+            try:
+                ops.receipt_history(self.directory, self.contract, self.contract['steps'][0])
+                outcome['result'] = 'read'
+            except state.Refused as error:
+                outcome['result'] = str(error)
+        reader = threading.Thread(target=read_history, daemon=True)
+        reader.start()
+        reader.join(10)
+        blocked = reader.is_alive()
+        if blocked:  # release the old blocking open so the test can end
+            os.close(os.open(request, os.O_WRONLY | os.O_NONBLOCK))
+            reader.join(10)
+        self.assertFalse(blocked, 'receipt_history blocked on a FIFO in the relay')
+        self.assertIn('changed receipt evidence', outcome['result'])
+
     def test_only_epr_flow_note_is_ever_built_from_a_request(self):
         argv = self.check(self.request())
         self.assertEqual(argv[:3], ['epr', 'flow', 'note'])

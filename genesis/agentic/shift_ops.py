@@ -1,5 +1,6 @@
 """Deterministic host operations and immutable evidence; arbitrary effects are not exactly-once."""
 import fnmatch
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -32,6 +33,10 @@ NOTE_RELAY_TIMEOUT = 300
 NOTE_RELAY_MAX_REQUESTS = 32
 NOTE_RELAY_MAX_REQUEST_BYTES = 64 * 1024
 NOTE_RELAY_MAX_REASON_BYTES = 16 * 1024
+# The largest file a relayed note's --on may name (the verb reads it whole, outside the sandbox).
+NOTE_RELAY_MAX_TARGET_BYTES = 16 * 1024 * 1024
+# The time one drain may take in all; requests not reached when it is spent are refused.
+NOTE_RELAY_DRAIN_BUDGET = 600
 # What a relayed request may ask, and nothing else (SHIFT.md "Notes from a sandboxed step").
 # No --closes: closing a note is a disposition a step states in its report, recorded from outside.
 NOTE_RELAY_FLAGS = ('--on', '--kind', '--reason')
@@ -107,7 +112,11 @@ def receipt_history(directory, contract, step):
                     or not 0 <= value['finished'] - value['started'] < budget):
                 raise Refused('successful operation receipt exceeded or lacks its original lease budget')
         for source in value['evidence']:
-            if digest(under(contract['worktree'], source['path'])) != source['sha256']:
+            evidence = under(contract['worktree'], source['path'])
+            # A relay stays writable by later steps: its files are read as the drain reads them,
+            # so a request swapped for a FIFO reads as changed and never blocks.
+            relayed = any(part.startswith('note-relay-') for part in Path(source['path']).parts[:-1])
+            if (digest_regular(evidence) if relayed else digest(evidence)) != source['sha256']:
                 raise Refused(f"changed receipt evidence: {source['path']}")
         if value.get('repair_for') is not None:
             validate_reference(directory, contract, value['repair_for'])
@@ -530,6 +539,42 @@ def open_relay(contract, operation, relay):
     return fd
 
 
+def digest_regular(path):
+    """The sha256 of a regular file opened as the drain opens relay files (no link followed at
+    the last component, no blocking on a FIFO), or None when it is anything else."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        value = hashlib.sha256()
+        for chunk in iter(lambda: os.read(fd, 1024 * 1024), b''):
+            value.update(chunk)
+        return value.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def check_note_target(worktree, on):
+    """When `on` names an existing path, it must be a regular file of at most
+    NOTE_RELAY_MAX_TARGET_BYTES: the verb reads it whole, outside the sandbox. An address that
+    names no path (a station, a CID, a gap id) passes; epr resolves it."""
+    path = Path(on) if Path(on).is_absolute() else Path(worktree) / on
+    try:
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    except (OSError, ValueError) as error:
+        raise Refused(f'--on {on[:200]!r} cannot be inspected ({error})') from error
+    if not stat.S_ISREG(info.st_mode):
+        raise Refused(f'--on {on[:200]!r} names a path that is not a regular file '
+                      '(a link, FIFO, device or directory); the launcher does not run it')
+    if info.st_size > NOTE_RELAY_MAX_TARGET_BYTES:
+        raise Refused(f'--on {on[:200]!r} names a file larger than {NOTE_RELAY_MAX_TARGET_BYTES} bytes')
+
+
 def read_relay_file(directory_fd, name, limit):
     """A regular file in the relay, never a link, FIFO or directory, read within `limit` bytes."""
     status = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
@@ -570,7 +615,8 @@ def write_relay_outcome(directory_fd, name, value):
     os.fsync(directory_fd)
 
 
-def drain_note_relay(contract, operation, relay, *, runtime, expected=None, observed=None, own=True):
+def drain_note_relay(contract, operation, relay, *, runtime, expected=None, observed=None, own=True,
+                     clock=time.monotonic):
     """Record, from outside the sandbox, each note the step deferred; whatever the step's exit.
 
     Returns the evidence paths (each regular request beside its outcome) and a refusal naming the
@@ -584,6 +630,11 @@ def drain_note_relay(contract, operation, relay, *, runtime, expected=None, obse
     written) and the requests past NOTE_RELAY_MAX_REQUESTS (left unrun). Any other drain, of an
     earlier and finished attempt, names only a refusal it wrote itself: what the earlier attempt
     was refused for counts against that attempt, never a later one.
+
+    Before a request runs, a `--on` that names an existing path must be a small regular file
+    (check_note_target). One drain takes at most NOTE_RELAY_DRAIN_BUDGET seconds by `clock`: a
+    request is given no more than what is left, and requests not reached when it is spent get a
+    refusal outcome saying so.
     """
     if not os.path.lexists(relay):
         return [], None
@@ -594,6 +645,7 @@ def drain_note_relay(contract, operation, relay, *, runtime, expected=None, obse
     worktree = Path(contract['worktree']).resolve()
     environment = {key: value for key, value in os.environ.items() if key != NOTE_RELAY_ENV}
     evidence, refusals = [], []
+    deadline = clock() + NOTE_RELAY_DRAIN_BUDGET
     try:
         names = sorted(name for name in os.listdir(directory_fd)
                        if name.endswith('.json') and not name.startswith('.') and not name.endswith('.outcome.json'))
@@ -628,8 +680,13 @@ def drain_note_relay(contract, operation, relay, *, runtime, expected=None, obse
                     except Exception as error:  # noqa: BLE001 - the request is untrusted input
                         raise Refused(f'cannot be read as a request ({type(error).__name__}: {error})') from error
                     outcome['argv'] = argv
+                    left = deadline - clock()
+                    if left <= 0:
+                        raise Refused(f"the drain's time budget of {NOTE_RELAY_DRAIN_BUDGET} s was spent "
+                                      'before this request was reached')
+                    check_note_target(worktree, argv[argv.index('--on') + 1])
                     proc = subprocess.run(argv, cwd=worktree, env=environment, text=True,
-                                          capture_output=True, timeout=NOTE_RELAY_TIMEOUT)
+                                          capture_output=True, timeout=min(NOTE_RELAY_TIMEOUT, left))
                     outcome.update(exit=proc.returncode, stdout=proc.stdout, stderr=proc.stderr, record_cid=None)
                     if proc.returncode == 0:
                         try:

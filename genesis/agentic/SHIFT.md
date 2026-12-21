@@ -315,7 +315,15 @@ store. Contract `flow-note-relay@1` carries one verb across instead:
    list above and builds the command itself:
    `epr flow note --on … --kind … --reason … --session <s> --json`,
    in the worktree, outside the sandbox, with `EPR_FLOW_NOTE_RELAY` removed.
-   Nothing but `epr flow note` is ever run from a request.
+   Nothing but `epr flow note` is ever run from a request. Before it runs, when the
+   `--on` value names an existing path, that path must be a regular file (checked
+   without following a link; never a link, FIFO, device or directory) of at most
+   16 MiB (`NOTE_RELAY_MAX_TARGET_BYTES`), because the verb reads it whole outside
+   the sandbox; otherwise the request gets a refusal outcome and epr is not run. An
+   address that names no path (a station, a CID) is left to epr. One drain takes at
+   most 600 s in all (`NOTE_RELAY_DRAIN_BUDGET`): a request is given no more than
+   what is left of it, within its own 300 s, and requests not reached when it is
+   spent get a refusal outcome saying so.
 5. The session is the launcher's where it knows it. For a Claude step the launcher
    gave the session (`--session-id`, or the one it resumes), and the request must
    carry exactly it. For a Codex step, epr uses the thread id the runtime exports,
