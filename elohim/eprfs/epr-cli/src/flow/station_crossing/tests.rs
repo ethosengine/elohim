@@ -1746,34 +1746,42 @@ fn a_seat_act_on_a_crossed_claim_is_an_appended_station_record_at_once() {
         .all(|(cid, record)| reader.read(cid, record).is_none()));
 }
 
+/// `slots` with the fulfilment a seat judged pinned, as `epr flow note` records it on another
+/// device's commitment.
+fn judging(fulfilment: &Cid, extra: &[String]) -> Vec<String> {
+    let mut slots = extra.to_vec();
+    slots.push(format!("{JUDGED_SLOT}{fulfilment}"));
+    attributed(&slots)
+}
+
 #[test]
-fn a_crossed_verdict_names_the_fulfilment_it_was_recorded_after() {
-    // E2, the emitter: B's verdict or appointment on A's claim crosses with `evidence:` naming A's
-    // newest fulfilment B had folded; none before any had crossed.
+fn a_crossed_verdict_carries_the_pin_its_note_was_recorded_with() {
+    // E2, the emitter (review of 627ffe224a07): a verdict or appointment on another device's claim
+    // crosses with `evidence:` naming the fulfilment its note was pinned to, and nothing else. A
+    // note without the pin crosses with none; what has folded since never moves it, and a later
+    // repair derives the same bytes.
     let a = incarnated();
     let c = append(a.path(), claim("h/a", "2026-12-13T10:00:00Z", None));
+    let f1 = append(a.path(), fulfil(&c, "2026-12-13T10:01:00Z"));
     repair(a.path(), Mode::Write, &[]);
     let (b, _, _) = sibling("B", [9; 16]);
     let a_did = "did:key:z6MkDeviceA";
     fold_into(b.path(), &own_folded(a.path(), a_did));
-    let early = append(
+    let unpinned = append(
         b.path(),
         note(
             "run:verdict",
             &c,
             &attributed(&["verdict:changes-requested".into()]),
-            "2026-12-13T10:00:30Z",
+            "2026-12-13T10:01:30Z",
         ),
     );
-    let f1 = append(a.path(), fulfil(&c, "2026-12-13T10:01:00Z"));
-    repair(a.path(), Mode::Write, &[]);
-    fold_into(b.path(), &own_folded(a.path(), a_did));
     let on_f1 = append(
         b.path(),
         note(
             "run:verdict",
             &c,
-            &attributed(&["verdict:changes-requested".into()]),
+            &judging(&f1, &["verdict:changes-requested".into()]),
             "2026-12-13T10:02:00Z",
         ),
     );
@@ -1785,24 +1793,32 @@ fn a_crossed_verdict_names_the_fulfilment_it_was_recorded_after() {
         note(
             "run:ruling",
             &c,
-            &attributed(&[format!(
-                "appoint:{}",
-                atom_cid(&"acceptor claim".to_string()).unwrap()
-            )]),
+            &judging(
+                &f2,
+                &[format!(
+                    "appoint:{}",
+                    atom_cid(&"acceptor claim".to_string()).unwrap()
+                )],
+            ),
             "2026-12-13T10:04:00Z",
         ),
     );
     let done = repair(b.path(), Mode::Write, &[]);
     assert_eq!((done.appended, done.divergent), (3, 0), "{done:?}");
-    assert_eq!(crossed_evidence(b.path(), &early), None);
+    assert_eq!(crossed_evidence(b.path(), &unpinned), None);
     assert_eq!(crossed_evidence(b.path(), &on_f1), Some(f1));
     assert_eq!(crossed_evidence(b.path(), &appoint), Some(f2));
     for (_, e) in envelopes(b.path()).iter().filter(|(_, e)| !is_folded(e)) {
         validate(e).expect("each attributed envelope holds its schema");
     }
-    // A second pass derives the same bytes.
+    // A third fulfilment folds; a later repair derives the same bytes and the same pins.
+    append(a.path(), fulfil(&c, "2026-12-13T10:05:00Z"));
+    repair(a.path(), Mode::Write, &[]);
+    fold_into(b.path(), &own_folded(a.path(), a_did));
     let again = repair(b.path(), Mode::Write, &[]);
     assert_eq!((again.appended, again.divergent), (0, 0), "{again:?}");
+    assert_eq!(crossed_evidence(b.path(), &on_f1), Some(f1));
+    assert_eq!(crossed_evidence(b.path(), &appoint), Some(f2));
 }
 
 #[test]
@@ -1813,7 +1829,7 @@ fn a_crossed_red_on_an_earlier_fulfilment_does_not_outlive_a_later_acceptance() 
     // local one after F2 each still require revalidation.
     let a = incarnated();
     let c = append(a.path(), claim("h/a", "2026-12-13T10:00:00Z", None));
-    append(a.path(), fulfil(&c, "2026-12-13T10:01:00Z"));
+    let f1 = append(a.path(), fulfil(&c, "2026-12-13T10:01:00Z"));
     repair(a.path(), Mode::Write, &[]);
     let (b, b_key, b_store) = sibling("B", [9; 16]);
     let (cc, c_key, c_store) = sibling("C", [11; 16]);
@@ -1824,21 +1840,21 @@ fn a_crossed_red_on_an_earlier_fulfilment_does_not_outlive_a_later_acceptance() 
         }
     };
     sync(a.path());
-    let red = |dir: &Path, at: &str| {
+    let red = |dir: &Path, judged: &Cid, at: &str| {
         let cid = append(
             dir,
             note(
                 "run:verdict",
                 &c,
-                &attributed(&["verdict:changes-requested".into()]),
+                &judging(judged, &["verdict:changes-requested".into()]),
                 at,
             ),
         );
         repair(dir, Mode::Write, &[]);
         cid
     };
-    let b_red_f1 = red(b.path(), "2026-12-13T10:02:00Z");
-    let c_red_f1 = red(cc.path(), "2026-12-13T10:02:30Z");
+    let b_red_f1 = red(b.path(), &f1, "2026-12-13T10:02:00Z");
+    let c_red_f1 = red(cc.path(), &f1, "2026-12-13T10:02:30Z");
     let f2 = append(a.path(), fulfil(&c, "2026-12-13T10:03:00Z"));
     repair(a.path(), Mode::Write, &[]);
     sync(a.path());
@@ -1847,7 +1863,7 @@ fn a_crossed_red_on_an_earlier_fulfilment_does_not_outlive_a_later_acceptance() 
         note(
             "run:verdict",
             &c,
-            &attributed(&["verdict:approved".into()]),
+            &judging(&f2, &["verdict:approved".into()]),
             "2026-12-13T10:04:00Z",
         ),
     );
@@ -1915,13 +1931,13 @@ fn a_crossed_red_on_an_earlier_fulfilment_does_not_outlive_a_later_acceptance() 
     );
 
     // C requests changes on F2: unordered against B's acceptance of F2, so it counts.
-    let c_red_f2 = red(cc.path(), "2026-12-13T10:06:00Z");
+    let c_red_f2 = red(cc.path(), &f2, "2026-12-13T10:06:00Z");
     let read = home_evidence(a.path(), &c, &both());
     assert!(subsequent(&read, &c_red_f2), "{:?}", read.issues);
     assert!(!subsequent(&read, &c_red_f1), "{:?}", read.issues);
 
     // B requests changes after its own acceptance: later in B's chain.
-    let b_red_after = red(b.path(), "2026-12-13T10:07:00Z");
+    let b_red_after = red(b.path(), &f2, "2026-12-13T10:07:00Z");
     let read = home_evidence(a.path(), &c, &b_only());
     assert!(subsequent(&read, &b_red_after), "{:?}", read.issues);
     assert!(!subsequent(&read, &b_red_f1), "{:?}", read.issues);
@@ -1938,6 +1954,303 @@ fn a_crossed_red_on_an_earlier_fulfilment_does_not_outlive_a_later_acceptance() 
     );
     let read = home_evidence(a.path(), &c, &b_only());
     assert!(subsequent(&read, &local_red), "{:?}", read.issues);
+}
+
+#[test]
+fn a_red_pinned_by_chain_order_counts_whatever_order_its_device_folded_in() {
+    // E2 (review of 627ffe224a07): C folds A's records as claim, F2, F1 for A's chain
+    // claim -> F1 -> F2. The pin `epr flow note` records is the household's current fulfilment,
+    // read in chain order: F2, not the last to arrive. C's red on F2 then counts on A against B's
+    // acceptance of F2, and a later repair on C emits the same pin.
+    let (a, a_key, a_store) = sibling("A", [7; 16]);
+    let c = append(a.path(), claim("h/a", "2026-12-13T10:00:00Z", None));
+    let f1 = append(a.path(), fulfil(&c, "2026-12-13T10:01:00Z"));
+    let f2 = append(a.path(), fulfil(&c, "2026-12-13T10:03:00Z"));
+    repair(a.path(), Mode::Write, &[]);
+    let (b, b_key, b_store) = sibling("B", [9; 16]);
+    let (cc, c_key, c_store) = sibling("C", [11; 16]);
+    let a_did = a_key.did_key();
+    let mut arriving = own_folded(a.path(), &a_did);
+    let at = |records: &[(Cid, FlowRecord)], fulfilment: &Cid| {
+        records
+            .iter()
+            .position(|(_, r)| {
+                matches!(r, FlowRecord::Event(e)
+                    if cid_slot(&e.classified_as, "record:") == Some(*fulfilment))
+            })
+            .unwrap()
+    };
+    let (i1, i2) = (at(&arriving, &f1), at(&arriving, &f2));
+    assert!(i1 < i2);
+    arriving.swap(i1, i2);
+    fold_into(cc.path(), &arriving);
+    let order: Vec<Cid> = records(cc.path())
+        .iter()
+        .filter_map(|(_, r)| match r {
+            FlowRecord::Event(e) if is_folded(e) => cid_slot(&e.classified_as, "record:"),
+            _ => None,
+        })
+        .filter(|r| *r == f1 || *r == f2)
+        .collect();
+    assert_eq!(order, [f2, f1], "C folded F2 before F1");
+    fold_into(b.path(), &own_folded(a.path(), &a_did));
+    // The pin, as each device's household reads it: what `epr flow note` writes on its note.
+    let declared = intent_for("h", "a").unwrap().0;
+    let pin_on = |dir: &Path| {
+        let signed = statement(&a_key, REPO, vec![a_store.clone()]);
+        cache_statement(dir, &a_did, 1, "r1", &signed.to_bytes(), None).unwrap();
+        household::Household::from_records(
+            &records(dir),
+            &BindingCache::load(dir),
+            &|_| true,
+            Some(REPO),
+            &|intent| *intent == declared,
+        )
+        .commitment(&c)
+        .map(|target| target.fulfilment)
+    };
+    assert_eq!(pin_on(cc.path()), Some(f2));
+    assert_eq!(pin_on(b.path()), Some(f2));
+    let cid = |text: &str| atom_cid(&text.to_string()).unwrap();
+    let approve = append(
+        b.path(),
+        note(
+            "run:verdict",
+            &c,
+            &judging(&f2, &["verdict:approved".into()]),
+            "2026-12-13T10:04:00Z",
+        ),
+    );
+    let accept = append(
+        b.path(),
+        note(
+            "run:verdict",
+            &c,
+            &attributed(&[
+                "purpose:acceptance".into(),
+                "verdict:approved".into(),
+                format!("appointment:{}", cid("appointment")),
+                format!("fulfillment:{f2}"),
+                format!("review:{approve}"),
+                "report-path:reports/a.json".into(),
+                format!("report-cid:{}", cid("report")),
+                format!("scope-cid:{}", scope()),
+            ]),
+            "2026-12-13T10:05:00Z",
+        ),
+    );
+    repair(b.path(), Mode::Write, &[]);
+    let pin = pin_on(cc.path()).unwrap();
+    let c_red = append(
+        cc.path(),
+        note(
+            "run:verdict",
+            &c,
+            &judging(&pin, &["verdict:changes-requested".into()]),
+            "2026-12-13T10:06:00Z",
+        ),
+    );
+    repair(cc.path(), Mode::Write, &[]);
+    assert_eq!(crossed_evidence(cc.path(), &c_red), Some(f2));
+    let siblings = || {
+        [
+            (
+                &b_key,
+                b_store.as_str(),
+                own_folded(b.path(), &b_key.did_key()),
+            ),
+            (
+                &c_key,
+                c_store.as_str(),
+                own_folded(cc.path(), &c_key.did_key()),
+            ),
+        ]
+    };
+    let read = home_evidence(a.path(), &c, &siblings());
+    assert!(
+        read.acceptance_records.contains(&accept.to_string()),
+        "{read:?}"
+    );
+    assert!(subsequent(&read, &c_red), "{:?}", read.issues);
+    assert_ne!(read.acceptance, "accepted", "{read:?}");
+    // A third fulfilment folds on C; a later repair moves nothing and keeps the recorded pin.
+    append(a.path(), fulfil(&c, "2026-12-13T10:07:00Z"));
+    repair(a.path(), Mode::Write, &[]);
+    fold_into(cc.path(), &own_folded(a.path(), &a_did));
+    let again = repair(cc.path(), Mode::Write, &[]);
+    assert_eq!((again.appended, again.divergent), (0, 0), "{again:?}");
+    assert_eq!(crossed_evidence(cc.path(), &c_red), Some(f2));
+}
+
+/// Evidence resources over a real checkout whose household is the one given: `None` is a view
+/// that reads no household at all.
+struct Viewing<'a> {
+    root: &'a Path,
+    household: Option<std::rc::Rc<household::Household>>,
+}
+
+impl super::super::acceptance::EvidenceResources for Viewing<'_> {
+    fn read_text(&self, path: &str) -> crate::flow::FlowResult<String> {
+        self.root.read_text(path)
+    }
+    fn actor_identity(&self, id: &Cid) -> crate::flow::FlowResult<String> {
+        self.root.actor_identity(id)
+    }
+    fn actor_session(&self, id: &Cid) -> crate::flow::FlowResult<String> {
+        self.root.actor_session(id)
+    }
+    fn household(&self) -> Option<std::rc::Rc<household::Household>> {
+        self.household.clone()
+    }
+}
+
+#[test]
+fn a_household_read_error_withholds_accepted_and_an_empty_or_local_view_does_not() {
+    // Review of 627ffe224a07: a local acceptance stays evidence, but a household that could not
+    // be read may hide a sibling's red or second decision, so `accepted` is not reported then. A
+    // household read as empty, and a view that reads no household, are unchanged.
+    use super::super::acceptance::{AcceptanceOptions, EvidenceResources};
+    use super::super::note::{note as record_note, note_with_options, NoteActor};
+    let dir = checkout();
+    let root = dir.path();
+    std::fs::write(root.join("scope.md"), "The intended feature").unwrap();
+    let implementer =
+        crate::actor::claim(root, "agent:implementer@gpt-6", "implementation").unwrap();
+    let acceptor = crate::actor::claim(root, "agent:acceptor@gpt-6", "acceptance").unwrap();
+    let scope = crate::flow::body_cid("The intended feature");
+    let promise_record = Commitment {
+        action: ReaVerb::Produce,
+        provider: AgentRef("agent:implementer@gpt-6".into()),
+        receiver: crate::flow::repo_agent(),
+        resource_spec: ResourceSpec {
+            classified_as: vec![format!("actor-claim:{}", implementer.record_cid)],
+            quantity: None,
+        },
+        in_scope_of: scope,
+        valid_from: None,
+        valid_until: None,
+        state: CommitmentState::Active,
+        satisfies: vec![],
+        bound: None,
+    };
+    let promise = append(root, FlowRecord::Commitment(promise_record.clone()));
+    let fulfillment = append(
+        root,
+        FlowRecord::Event(FlowEvent {
+            action: ReaVerb::Produce,
+            provider: crate::flow::repo_agent(),
+            receiver: crate::flow::repo_agent(),
+            resource: crate::flow::body_cid("Exercised the actual CLI"),
+            quantity: Magnitude::Count {
+                value: 1.,
+                unit: "artifact".into(),
+            },
+            process: None,
+            in_scope_of: scope,
+            fulfills: vec![promise],
+            satisfies: vec![],
+            classified_as: vec![],
+            occurred_at: "2026-09-09T00:00:00Z".into(),
+        }),
+    );
+    let on = promise.to_string();
+    let review = record_note(
+        root,
+        &on,
+        "verdict",
+        "Technical review passed",
+        None,
+        Some("approved"),
+        &NoteActor::default(),
+    )
+    .unwrap();
+    let appointment = note_with_options(
+        root,
+        &on,
+        "ruling",
+        "Appoint independent acceptance",
+        None,
+        None,
+        &NoteActor::default(),
+        &AcceptanceOptions {
+            appoint: Some(acceptor.record_cid),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    std::fs::write(root.join("evidence.txt"), "Exercised the actual CLI").unwrap();
+    let report = serde_json::json!({"intent":"Understand delivered behavior", "revision":"fixture",
+        "environment":"isolated repository", "actions":["Run context"],
+        "observations":["Uncertainty remains visible"],
+        "evidence":[{"path":"evidence.txt","cid":crate::flow::body_cid("Exercised the actual CLI").to_string()}],
+        "limitations":[]});
+    std::fs::write(root.join("acceptance.json"), report.to_string()).unwrap();
+    let accepted = note_with_options(
+        root,
+        &on,
+        "verdict",
+        "Used the feature against its intent",
+        None,
+        Some("approved"),
+        &NoteActor {
+            session: Some("acceptance".into()),
+            as_ref: None,
+        },
+        &AcceptanceOptions {
+            purpose: Some("acceptance".into()),
+            appointment: Some(appointment.record_cid),
+            fulfillment: Some(fulfillment.to_string()),
+            review: Some(review.record_cid),
+            report: Some("acceptance.json".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let local = local_records(records(root));
+    let read = |household: Option<household::Household>| {
+        let view = Viewing {
+            root,
+            household: household.map(std::rc::Rc::new),
+        };
+        assert!(view.read_text("scope.md").is_ok());
+        super::super::reconciliation::commitment_evidence(
+            &view,
+            &promise,
+            &promise_record,
+            &local,
+            Vec::new(),
+        )
+    };
+    // A view that reads no household, and one that read an empty household: accepted.
+    for household in [None, Some(household::Household::default())] {
+        let evidence = read(household);
+        assert_eq!(evidence.acceptance, "accepted", "{evidence:?}");
+        assert!(evidence.issues.is_empty(), "{evidence:?}");
+    }
+    // A household read error: the acceptance stays evidence, the status is withheld with why.
+    let evidence = read(Some(household::Household::unreadable_because(
+        "flow store: truncated line 7".into(),
+    )));
+    assert_eq!(
+        evidence.acceptance, "acceptance-unestablished",
+        "{evidence:?}"
+    );
+    assert!(evidence.acceptance_records.contains(&accepted.record_cid));
+    assert!(
+        evidence
+            .issues
+            .iter()
+            .any(|i| i.starts_with("not established: unknown: accepted here")
+                && i.contains("flow store: truncated line 7")),
+        "{evidence:?}"
+    );
+    assert!(
+        evidence
+            .crossed
+            .iter()
+            .any(|l| l.contains("flow store: truncated line 7")),
+        "{evidence:?}"
+    );
 }
 
 #[test]

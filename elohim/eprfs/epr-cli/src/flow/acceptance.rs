@@ -393,6 +393,18 @@ impl EvidenceResources for std::path::PathBuf {
     }
 }
 
+/// The pin a seat's verdict or appointment on another device's commitment is recorded with: the
+/// commitment's current fulfilment as the household reads it, from the bound, gap-free prefix of
+/// its home device's chain and in that chain's order, never in the order its envelopes arrived
+/// (review of 627ffe224a07, E2).
+fn judged(target: &CrossedCommitment) -> String {
+    format!(
+        "{}{}",
+        super::station_crossing::JUDGED_SLOT,
+        target.fulfilment
+    )
+}
+
 fn independent_actor(
     root: &(impl EvidenceResources + ?Sized),
     records: &[(Cid, FlowRecord)],
@@ -600,6 +612,9 @@ impl AcceptanceOptions {
     /// fulfilment as it crossed, an approved review and an appointment of this seat (each recorded
     /// here or crossed bound), and a report pinned here that pins the fulfilment's resource. The
     /// commitment's home device judges the whole replay when the record crosses back.
+    /// The slots a note on another device's commitment carries beyond its kind's own. A verdict
+    /// or an appointment is pinned to the fulfilment it judged ([`judged`]); an acceptance pins its
+    /// links, each checked against what this device holds.
     pub(crate) fn foreign_slots(
         &self,
         root: &Path,
@@ -627,10 +642,14 @@ impl AcceptanceOptions {
             if cid(actor)? == *seat {
                 return Err(refused("acceptor cannot appoint itself"));
             }
-            return Ok(vec![format!("appoint:{actor}")]);
+            return Ok(vec![format!("appoint:{actor}"), judged(target)]);
         }
         if !has_acceptance {
-            return Ok(vec![]);
+            return Ok(if kind == "run:verdict" {
+                vec![judged(target)]
+            } else {
+                vec![]
+            });
         }
         if kind != "run:verdict" || self.purpose.as_deref() != Some("acceptance") {
             return Err(refused(

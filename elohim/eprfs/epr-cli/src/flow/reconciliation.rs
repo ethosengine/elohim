@@ -1513,6 +1513,19 @@ pub(super) fn commitment_evidence(
     if !issues.is_empty() && status != "contested" && !not_established {
         status = "revalidation-required";
     }
+    // A household that could not be read hides what siblings recorded here, a red or a second
+    // decision among them, so `accepted` is withheld: the local acceptance stays in the evidence
+    // and the reason is said (review of 627ffe224a07). A household read as empty, or a view that
+    // reads none (a captured one), leaves the reading as it was.
+    if status == "accepted" {
+        if let Some(why) = household.as_deref().and_then(|h| h.unreadable()) {
+            status = "acceptance-unestablished";
+            issues.push(format!(
+                "not established: unknown: accepted here, but what admitted siblings recorded on \
+                 this commitment could not be read ({why}); not reported as accepted until it can be"
+            ));
+        }
+    }
     fulfillments.sort();
     technical_reviews.sort();
     unrecognized_records.sort();

@@ -97,9 +97,9 @@ pub struct Placed {
     /// Its position in that chain's counted prefix.
     pub order: usize,
     /// The fulfilment of this device it judged: an acceptance's `fulfillment:` pin, or the
-    /// `evidence:` a verdict or an appointment crossed with (the newest fulfilment its author's
-    /// device had folded). `None` when it names none, and then nothing orders it before any of this
-    /// device's records.
+    /// `evidence:` a verdict or an appointment crossed with (the pin its note was recorded with,
+    /// from its author's chain-ordered reading of this device's records). `None` when it names
+    /// none, and then nothing orders it before any of this device's records.
     pub judged: Option<Cid>,
 }
 
@@ -151,6 +151,14 @@ impl Household {
         self.unreadable.as_deref()
     }
 
+    /// A household that could not be read, and why: nothing crossed is known.
+    pub fn unreadable_because(why: String) -> Household {
+        Household {
+            unreadable: Some(why),
+            ..Household::default()
+        }
+    }
+
     /// The actor a bound attributed record names by `claim`.
     pub fn actor(&self, claim: &Cid) -> Option<&CrossedActor> {
         self.actors.get(claim)
@@ -180,12 +188,7 @@ impl Household {
             .and_then(|store| elohim_epr_rea::FlowStore::records(&store))
         {
             Ok(raw) => raw,
-            Err(error) => {
-                return Household {
-                    unreadable: Some(error.to_string()),
-                    ..Household::default()
-                }
-            }
+            Err(error) => return Household::unreadable_because(error.to_string()),
         };
         if !raw.iter().any(|(_, r)| is_folded_crossing(r)) {
             return Household::default();
