@@ -512,6 +512,7 @@ pub(crate) mod tests_support {
     }
 
     pub(crate) fn fixture_rules() -> RuleSet {
+        // gate-reads: elohim/eprfs/epr-cli/tests/fixtures/prose-rules
         RuleSet::load(&repo_root(), &fixture_dir(), &folder()).expect("the fixture atoms load")
     }
 
