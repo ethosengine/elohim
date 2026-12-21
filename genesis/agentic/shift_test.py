@@ -616,11 +616,13 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         relay.mkdir(parents=True)
         return relay
 
-    def drain(self, relay, runtime='codex', expected=None, observed=None, **options):
+    THREAD = '0199a1b2-0000-7000-8000-000000000001'
+
+    def drain(self, relay, runtime='codex', expected=None, observed=THREAD, **options):
         return ops.drain_note_relay(self.contract, relay.parent, relay, runtime=runtime,
                                     expected=expected, observed=observed, **options)
 
-    def check(self, request, runtime='codex', expected=None, observed=None):
+    def check(self, request, runtime='codex', expected=None, observed=THREAD):
         return ops.check_note_request(self.contract, request, runtime=runtime, expected=expected, observed=observed)
 
     def epr_calls(self):
@@ -649,8 +651,12 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         operation, pending, receipt = self.run_agent([self.request()])
         calls = self.epr_calls()
         self.assertEqual(len(calls), 1)
+        # The request said codex-1-2; the note is recorded under the thread the launcher observed.
+        thread = ops.session_from('codex', operation / pending['log'])
+        self.assertTrue(thread)
         self.assertEqual(calls[0]['argv'], ['flow', 'note', *self.request()['args'],
-                                            '--session', 'codex-1-2', '--json'])
+                                            '--session', thread, '--json'])
+        self.assertNotIn('codex-1-2', calls[0]['argv'])
         self.assertEqual(Path(calls[0]['cwd']).resolve(), self.root.resolve())
         self.assertIsNone(calls[0]['relay'], 'the launcher runs the real verb outside the relay')
         self.assertEqual(receipt['exit'], 0, receipt)
@@ -729,7 +735,7 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
                     self.check(self.request(args=args))
         argv = self.check(self.request(args=['--reason', 'why', '--kind', 'correction', '--on', 'docs/a.md']))
         self.assertEqual(argv, ['epr', 'flow', 'note', '--on', 'docs/a.md', '--kind', 'correction', '--reason', 'why',
-                                '--session', 'codex-1-2', '--json'],
+                                '--session', self.THREAD, '--json'],
                          'the launcher builds the argv itself, in its own order')
 
     def test_the_session_is_the_launchers_where_it_knows_it(self):
@@ -738,11 +744,16 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         for session in ['another', 'claude-code-1-2', 'codex-1-2']:
             with self.subTest(runtime='claude', session=session), self.assertRaisesRegex(state.Refused, 'session'):
                 self.check(self.request(session=session), runtime='claude', expected='assigned')
-        # Codex: the observed thread id, or epr's own fallback form; nothing else.
-        thread = '0199a1b2-0000-7000-8000-000000000001'
+        # Codex: the note is always recorded under the thread the launcher observed. The request's
+        # session is checked for form only (that thread, or epr's own fallback form) and never used.
+        thread = self.THREAD
         for session in ['codex-1-2', 'codex-4242-89364067', thread]:
             with self.subTest(runtime='codex', session=session):
-                self.check(self.request(session=session), runtime='codex', observed=thread)
+                argv = self.check(self.request(session=session), runtime='codex', observed=thread)
+                self.assertEqual(argv[-3:], ['--session', thread, '--json'])
+                self.assertNotIn(session, argv[:-3] if session != thread else [])
+        with self.assertRaisesRegex(state.Refused, 'no Codex thread was observed'):
+            self.check(self.request(session='codex-1-2'), runtime='codex', observed=None)
         for session in ['another-uuid-0000', 'codex-1', 'codex-x-2', 'codex-1-2-3', 'claude-code-1-2', 'human:matthew',
                         '0199a1b2-0000-7000-8000-000000000002']:
             with self.subTest(runtime='codex', session=session), self.assertRaisesRegex(state.Refused, 'session'):
@@ -867,7 +878,9 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         self.assertEqual(pending['attempt'], 2)
         calls = self.epr_calls()
         self.assertEqual(len(calls), 1, calls)
-        self.assertEqual(calls[0]['argv'][-3:], ['--session', 'codex-1-2', '--json'])
+        thread = ops.session_from('codex', relay.parent / 'codex-1.jsonl')
+        self.assertTrue(thread, 'the dead attempt\'s thread is observed from its transcript')
+        self.assertEqual(calls[0]['argv'][-3:], ['--session', thread, '--json'])
         outcome = request.with_name(request.stem + '.outcome.json')
         self.assertEqual(state.read(outcome)['record_cid'], 'bafyfixturenote')
         self.assertEqual(receipt['attempt'], 2)

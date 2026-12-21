@@ -495,24 +495,29 @@ def relayed_note_args(args):
 
 
 def relayed_session(runtime, session, *, expected=None, observed=None):
-    """The session a relayed note is recorded under: the launcher's, where it knows it.
+    """The session a relayed note is recorded under: always the launcher's, never the step's word.
 
     Claude: the launcher assigned it (`--session-id`, or the session it resumes), so the request
-    must carry exactly that. Codex: epr reads the thread id the runtime exports, which the
-    launcher observes in the transcript, or falls back to `codex-<pid>-<start>`, which the
-    launcher cannot know; that form is accepted on its shape alone. Any other runtime refuses.
+    must carry exactly that, and the note is recorded under it. Codex: the note is recorded under
+    the thread id the launcher observed for this attempt. The request's own session is checked for
+    form only (the observed thread, or epr's fallback `codex-<pid>-<start>` when the runtime
+    exported none) and is never passed on; with no observed thread the request is refused. Any
+    other runtime refuses.
     """
     if not isinstance(session, str) or not session.strip():
         raise Refused('request carries no session')
     if runtime == 'claude':
         if not expected or session != expected:
             raise Refused(f'request session {session[:96]!r} is not the session the launcher gave this step')
-        return session
+        return expected
     if runtime == 'codex':
-        if (observed and session == observed) or CODEX_FALLBACK_SESSION.fullmatch(session):
-            return session
-        raise Refused(f'request session {session[:96]!r} is neither the observed thread nor a Codex session of '
-                      'the form codex-<pid>-<start>')
+        if not observed:
+            raise Refused('no Codex thread was observed for this attempt; the launcher records a relayed note '
+                          'only under the thread it observed')
+        if session != observed and not CODEX_FALLBACK_SESSION.fullmatch(session):
+            raise Refused(f'request session {session[:96]!r} is neither the observed thread nor a Codex session of '
+                          'the form codex-<pid>-<start>')
+        return observed
     raise Refused(f'no relayed session is admitted for runtime {runtime!r}')
 
 

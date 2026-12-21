@@ -329,13 +329,14 @@ store. Contract `flow-note-relay@1` carries one verb across instead:
    most 600 s in all (`NOTE_RELAY_DRAIN_BUDGET`): a request is given no more than
    what is left of it, within its own 300 s, and requests not reached when it is
    spent get a refusal outcome saying so.
-5. The session is the launcher's where it knows it. For a Claude step the launcher
-   gave the session (`--session-id`, or the one it resumes), and the request must
-   carry exactly it. For a Codex step, epr uses the thread id the runtime exports,
-   which the launcher observes in the transcript. When the runtime exports none,
-   epr falls back to `codex-<pid>-<start>`, which the launcher cannot know; it
-   accepts that form on its shape alone. A step can therefore name another session
-   of that form. Other runtimes do not relay.
+5. The session a relayed note carries is always the launcher's, never the step's
+   word. A Claude step's note carries the session the launcher gave it
+   (`--session-id`, or the one it resumes); the request must name exactly that one.
+   A Codex step's note carries the thread id the launcher observed in that
+   attempt's transcript. The request's own session is only checked for form: it
+   must be that thread, or epr's fallback `codex-<pid>-<start>` when the runtime
+   exported no thread id to it, and it is never passed to epr. When no thread was
+   observed for the attempt, the request is refused. Other runtimes do not relay.
 6. Only an attempt's own drain runs its requests: the drain after its step, or the
    recovery of that attempt when it has no finished receipt. A drain of an earlier
    attempt's relay runs nothing. A request it finds there without an outcome was
