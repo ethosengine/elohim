@@ -141,6 +141,12 @@ const SLOTS_V2: [(&str, bool); 11] = [
     ("steward:", false),
 ];
 
+/// The note slot a seat's verdict or appointment on another device's commitment is recorded with:
+/// the home device's current fulfilment it judged, fixed when the note is written from the bound,
+/// chain-ordered prefix of that device's crossed records. It crosses as the envelope's
+/// `evidence:`; the note keeps it, so every later repair derives the same pin.
+pub const JUDGED_SLOT: &str = "judged:";
+
 /// The @2 slots only an acceptance carries, all required on it.
 const ACCEPT_SLOTS: [&str; 6] = [
     "appointment:",
@@ -383,11 +389,6 @@ pub(super) struct Reader {
     /// envelope labels it. Read from folded envelopes earlier in this store, so a seat's verdict,
     /// appointment or acceptance on one crosses back attributed; never local evidence.
     crossed: HashMap<Cid, (String, Cid)>,
-    /// The newest fulfilment of each crossed claim folded here so far: the home device's
-    /// fulfilment record, as its envelope's `record:` names it. A seat's verdict or appointment on
-    /// a crossed claim names it as its `evidence:`, the fulfilment it judged, exactly as a local
-    /// verdict names the local fulfilment before it (review of eaaa1163b570, finding E2).
-    crossed_fulfilled: HashMap<Cid, Cid>,
 }
 
 impl Reader {
@@ -430,22 +431,10 @@ impl Reader {
     }
 
     /// Note a claim another device's store crossed here (its first copy wins; copies of one
-    /// origin envelope carry the same station), and each fulfilment of one (the newest folded
-    /// wins: it is the one a seat acting after it could have examined).
+    /// origin envelope carry the same station).
     fn learn_crossed(&mut self, e: &FlowEvent) {
         let s = &e.classified_as;
-        let kind = slot(s, "reason:");
-        if !matches!(kind, Some("claim" | "fulfil")) || validate(e).is_err() {
-            return;
-        }
-        if kind == Some("fulfil") {
-            if let (Some(commitment), Some(record)) =
-                (cid_slot(s, "commitment:"), cid_slot(s, "record:"))
-            {
-                if self.crossed.contains_key(&commitment) {
-                    self.crossed_fulfilled.insert(commitment, record);
-                }
-            }
+        if slot(s, "reason:") != Some("claim") || validate(e).is_err() {
             return;
         }
         let (Some(commitment), Some(intent), Some(address)) = (
@@ -542,9 +531,11 @@ impl Reader {
 
     /// A seat's verdict, appointment or acceptance on a claim another device's store crossed here.
     /// It always crosses attributed. A verdict or an appointment names as its `evidence:` the home
-    /// device's fulfilment it was recorded after (the newest one folded here before it; none when
-    /// none had crossed), so the home device can place it against its own productions; an
-    /// acceptance names its review, as a local one does, and its `fulfillment:` pin.
+    /// device's fulfilment it judged: the [`JUDGED_SLOT`] pin its note was recorded with, which
+    /// `epr flow note` takes from the bound, chain-ordered prefix it resolved the target from. It
+    /// is carried, never re-derived here, so neither the order envelopes arrived in nor a later
+    /// repair can move it (review of 627ffe224a07, E2); a note without the pin crosses with none.
+    /// An acceptance names its review, as a local one does, and its `fulfillment:` pin.
     fn read_foreign(
         &self,
         cid: &Cid,
@@ -553,7 +544,7 @@ impl Reader {
         attribution: Vec<String>,
     ) -> Option<StationRecord> {
         let purpose = slot(&e.classified_as, "purpose:");
-        let judged = self.crossed_fulfilled.get(&e.resource).copied();
+        let judged = cid_slot(&e.classified_as, JUDGED_SLOT);
         let (kind, evidence) = match (tag, purpose) {
             (Some("run:verdict"), Some("acceptance")) => {
                 ("accept", cid_slot(&e.classified_as, "review:"))
