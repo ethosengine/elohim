@@ -122,6 +122,14 @@ pub struct CommitmentEvidence {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spec: Option<String>,
     pub issues: Vec<String>,
+    /// What admitted siblings recorded on this commitment (Review-crosses): one line per
+    /// attributed record, counted with the criterion it met, or not counted and why. A record
+    /// past a gap in its chain reads `unknown`, never absent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crossed: Vec<String>,
+    /// The independence criterion the deciding acceptance met, when another device recorded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub independence: Option<String>,
 }
 
 impl CommitmentEvidence {
@@ -1262,6 +1270,28 @@ pub(super) fn commitment_evidence(
     mut issues: Vec<String>,
 ) -> CommitmentEvidence {
     let _leg = super::timing::leg("evidence.commitment");
+    // Records admitted siblings made on this commitment count here, as the notes their authors
+    // recorded, after this device's own checks (`station_crossing::household`). They follow the
+    // local records, so a local record never moves; their actor claims answer from the household.
+    let household = root.household();
+    let sibling = household
+        .as_deref()
+        .map_or(&[][..], |household| household.events(id));
+    let local_len = records.len();
+    let combined: Vec<(Cid, FlowRecord)>;
+    let records: &[(Cid, FlowRecord)] = if sibling.is_empty() {
+        records
+    } else {
+        combined = records.iter().chain(sibling).cloned().collect();
+        &combined
+    };
+    let empty = super::station_crossing::household::Household::default();
+    let resources = acceptance::WithHousehold::new(root, household.as_deref().unwrap_or(&empty));
+    let root = &resources;
+    let crossed = household
+        .as_deref()
+        .map(|household| household.lines(id).to_vec())
+        .unwrap_or_default();
     let mut fulfillments = Vec::new();
     let mut produced = Vec::new();
     let mut technical_reviews = Vec::new();
@@ -1395,11 +1425,20 @@ pub(super) fn commitment_evidence(
     }
     // No acceptance may hide a later red observation; legacy fulfilled work must
     // expose regression too. Append order witnesses arrival, not adjudication.
+    // A sibling's decision follows every local record in the combined slice, so it is read from
+    // the newest local fulfilment: a later local red is never hidden behind it.
+    let local_produced = produced.iter().map(|(index, _)| *index).max();
     let baseline = leaves
         .iter()
-        .map(|(index, _, _, _)| *index)
+        .map(|(index, _, _, _)| {
+            if *index >= local_len {
+                local_produced.unwrap_or(local_len.saturating_sub(1))
+            } else {
+                *index
+            }
+        })
         .max()
-        .or_else(|| produced.iter().map(|(index, _)| *index).max());
+        .or(local_produced);
     if let Some(baseline) = baseline {
         for (later_id, later) in records.iter().skip(baseline + 1) {
             if let FlowRecord::Event(e) = later {
@@ -1439,6 +1478,17 @@ pub(super) fn commitment_evidence(
         .map(|(_, cid, _, _)| cid.to_string())
         .collect();
     acceptance_records.sort();
+    let independence = (status == "accepted" || status == "changes-requested")
+        .then(|| leaves.first())
+        .flatten()
+        .filter(|(index, _, _, _)| *index >= local_len)
+        .and_then(|(_, _, decision, _)| slot(decision, "independence:"))
+        .map(|criterion| {
+            format!(
+                "{criterion}: {}",
+                super::station_crossing::household::criterion_text(criterion)
+            )
+        });
     CommitmentEvidence {
         commitment: id.to_string(),
         wording: None,
@@ -1452,6 +1502,8 @@ pub(super) fn commitment_evidence(
         lineage: None,
         spec: None,
         issues,
+        crossed,
+        independence,
     }
 }
 

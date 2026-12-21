@@ -100,4 +100,9 @@ impl EvidenceResources for Readings<'_> {
     fn feedback_entry(&self, id: &Cid) -> FlowResult<elohim_epr_rea::feedback::Entry> {
         self.root.feedback_entry(id)
     }
+    fn household(
+        &self,
+    ) -> Option<std::rc::Rc<crate::flow::station_crossing::household::Household>> {
+        self.root.household()
+    }
 }
