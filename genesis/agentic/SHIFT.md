@@ -318,11 +318,13 @@ store. Contract `flow-note-relay@1` carries one verb across instead:
    `epr flow note --on … --kind … --reason … --session <s> --json`,
    in the worktree, outside the sandbox, with `EPR_FLOW_NOTE_RELAY` removed.
    Nothing but `epr flow note` is ever run from a request. Before it runs, the
-   launcher looks at the `--on` value inside the worktree only. An absolute value,
-   or one that leaves the worktree (`../…`), is refused without any lookup. A
-   relative one is reached one component at a time below the worktree without
-   following a link; a link on the way is refused. When it names an existing path,
-   that path must be a regular file (never a FIFO, device or directory) of at most
+   launcher looks at the `--on` value inside the worktree only. An absolute value
+   strictly under the worktree (compared lexically, after normalising, with no
+   lookup) is made worktree-relative, then checked and passed to epr in that form.
+   Any other absolute value (the worktree itself included), or one that leaves the
+   worktree (`../…`), is refused without any lookup. A relative one is reached one
+   component at a time below the worktree without following a link; a link on the
+   way is refused. When it names an existing path, that path must be a regular file (never a FIFO, device or directory) of at most
    16 MiB (`NOTE_RELAY_MAX_TARGET_BYTES`), because the verb reads it whole outside
    the sandbox. Otherwise the request gets a refusal outcome and epr is not run. A
    value that names no path (a station, a CID) is left to epr. One drain takes at
@@ -339,10 +341,10 @@ store. Contract `flow-note-relay@1` carries one verb across instead:
    observed for the attempt, the request is refused. Other runtimes do not relay.
 6. Only an attempt's own drain runs its requests: the drain after its step, or the
    recovery of that attempt when it has no finished receipt. A drain of an earlier
-   attempt's relay runs nothing. A request it finds there without an outcome was
-   written after that attempt was drained, by a later step; it gets a refusal
-   outcome saying so and is named against the attempt now running, which makes that
-   attempt a refusal.
+   attempt's relay runs nothing. A request it finds there without an outcome
+   (written later by another step, or one whose outcome could not be written) gets a
+   refusal outcome saying it has none and is not run by this drain, and is named
+   against the attempt now running, which makes that attempt a refusal.
 7. The outcome (exit, output cut to 16 KiB a stream, the note's CID) is created
    beside each request, whole and once, never through a link, at most 256 KiB
    (`NOTE_RELAY_MAX_OUTCOME_BYTES`). A request up to its 64 KiB bound and its

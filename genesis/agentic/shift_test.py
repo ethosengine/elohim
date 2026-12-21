@@ -1144,7 +1144,8 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         self.assertEqual(sources, [relay / 'b.json', relay / 'b.outcome.json'])
         # The next drain finds it without an outcome. A later attempt's drain refuses it unrun.
         _, refusal = self.drain(relay, own=False)
-        self.assertIn('note relay request a.json: written after its attempt was drained', refusal)
+        self.assertIn("note relay request a.json: has no outcome from its attempt's own drain and is not run "
+                      'by this drain', refusal)
         self.assertEqual(len(self.epr_calls()), 2)
 
     def test_a_late_request_in_an_earlier_relay_never_runs_under_that_attempts_session(self):
@@ -1162,10 +1163,11 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         self.assertEqual(self.epr_calls(), [], 'only an attempt\'s own drain runs requests')
         last = ops.receipt_history(self.directory, self.contract, step)[-1]
         self.assertEqual((last['attempt'], last['exit']), (2, 125), last)
-        self.assertIn('note relay request late.json: written after its attempt was drained', last['refusal'])
+        self.assertIn("note relay request late.json: has no outcome from its attempt's own drain", last['refusal'])
         outcome = state.read(operation / 'note-relay-1' / 'late.outcome.json')
         self.assertIsNone(outcome['exit'])
-        self.assertIn('written after its attempt was drained', outcome['refusal'])
+        self.assertIn('is not run by this drain', outcome['refusal'])
+        self.assertNotIn('was not run', outcome['refusal'], 'it may have run if its outcome write failed')
         _, third = self.next_attempt()
         self.assertEqual((third['attempt'], third['exit']), (3, 0), 'named once, against attempt 2')
 
@@ -1177,7 +1179,7 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
             (operation / 'note-relay-1' / 'late.json').write_text(json.dumps(self.request()))
             with patch.object(ops, 'drain_note_relay', side_effect=LauncherDied), self.assertRaises(LauncherDied):
                 ops.execute(self.directory, step['id'])
-        with self.assertRaisesRegex(state.Refused, 'late.json: written after its attempt was drained'):
+        with self.assertRaisesRegex(state.Refused, "late.json: has no outcome from its attempt's own drain"):
             ops.next_operation(self.directory, self.contract, self.fixture.checkpoint)
         self.assertEqual(len(self.epr_calls()), 1, 'the dead attempt\'s own honest request still ran')
         own = state.read(operation / f"note-relay-{pending['attempt']}" / f'{0:020d}-1.outcome.json')
@@ -1221,6 +1223,49 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         ops.check_note_target(str(self.root), 'sub/real.md')
         ops.check_note_target(str(self.root), 'sub/../sub/real.md')
         ops.check_note_target(str(self.root), 'agents-arrive-briefed/One-note-store')
+
+    def test_an_absolute_target_inside_the_worktree_records_in_its_relative_form(self):
+        (self.root / 'docs').mkdir()
+        (self.root / 'docs' / 'a.md').write_text('a document')
+        relay = self.relay('absolute')
+        for name, on in [('plain.json', str(self.root / 'docs' / 'a.md')),
+                         ('dotted.json', str(self.root) + '/docs/./x/../a.md'),
+                         ('doubled.json', str(self.root) + '//docs//a.md')]:
+            (relay / name).write_text(json.dumps(self.request(args=['--on', on, '--kind', 'observation',
+                                                                    '--reason', name])))
+        sources, refusal = self.drain(relay)
+        self.assertIsNone(refusal)
+        self.assertEqual([call['argv'][2:4] for call in self.epr_calls()], [['--on', 'docs/a.md']] * 3,
+                         'epr gets the worktree-relative form')
+        for name in ['plain', 'dotted', 'doubled']:
+            self.assertEqual(state.read(relay / f'{name}.outcome.json')['argv'][4], 'docs/a.md')
+
+    def test_an_absolute_target_that_is_not_strictly_under_the_worktree_is_refused_unlooked(self):
+        (self.root / 'sub').mkdir()
+        (self.root / 'sub' / 'real.md').write_text('inside')
+        (self.root / 'inside-link').symlink_to(self.root / 'sub')
+        sibling = Path(str(self.root) + 'X')
+        refused = {'parent': str(self.root) + '/../x', 'prefix': str(sibling) + '/y', 'nul': str(self.root) + '/a\0b',
+                   'itself': str(self.root), 'itself-slash': str(self.root) + '/', 'itself-dot': str(self.root) + '/.',
+                   'elsewhere': '/etc/hostname'}
+        for name, on in refused.items():
+            with patch.object(ops.os, 'stat', side_effect=AssertionError(f'{name} was looked up')), \
+                    patch.object(ops.os, 'lstat', side_effect=AssertionError(f'{name} was looked up')), \
+                    patch.object(ops.os, 'open', side_effect=AssertionError(f'{name} was looked up')):
+                with self.assertRaises(state.Refused, msg=name) as caught:
+                    ops.note_target(str(self.root), on)
+            self.assertIn('--on', str(caught.exception))
+        # Under the worktree but through an in-tree link: reduced, then refused by the walk.
+        on = ops.note_target(str(self.root), str(self.root / 'inside-link' / 'real.md'))
+        self.assertEqual(on, 'inside-link/real.md')
+        with self.assertRaisesRegex(state.Refused, 'through a link'):
+            ops.check_note_target(str(self.root), on)
+        relay = self.relay('absolute-refused')
+        (relay / 'link.json').write_text(json.dumps(self.request(
+            args=['--on', str(self.root / 'inside-link' / 'real.md'), '--kind', 'observation', '--reason', 'r'])))
+        _, refusal = self.drain(relay)
+        self.assertIn('through a link', refusal)
+        self.assertEqual(self.epr_calls(), [])
 
     def test_relay_evidence_over_its_bound_reads_as_changed_without_reading_it_whole(self):
         operation, pending, receipt = self.run_agent([self.request()])

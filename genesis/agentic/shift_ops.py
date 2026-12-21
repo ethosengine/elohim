@@ -585,6 +585,28 @@ def relay_file_limit(name):
     return NOTE_RELAY_MAX_OUTCOME_BYTES if name.endswith('.outcome.json') else NOTE_RELAY_MAX_REQUEST_BYTES
 
 
+def note_target(worktree, on):
+    """The `--on` value the launcher checks and passes to epr. An absolute value strictly under the
+    worktree becomes its worktree-relative form; any other value is returned unchanged.
+
+    The reduction is lexical only, with no lookup: after normalising, the value must start with a
+    worktree path (`worktree` is one path or several spellings of it) and a separator. The
+    worktree itself, a value that only shares a prefix of its name, one that leaves it (`/wt/../x`)
+    and any other absolute value are refused, as is a value holding a NUL."""
+    shown = repr(on[:200])
+    if '\0' in on:
+        raise Refused(f'--on {shown} holds a NUL')
+    if not posixpath.isabs(on):
+        return on
+    normal = posixpath.normpath(on)
+    for root in ([worktree] if isinstance(worktree, str) else worktree):
+        root = posixpath.normpath(root)
+        if normal.startswith(root + '/') and normal != root + '/':
+            return normal[len(root) + 1:]
+    raise Refused(f'--on {shown} is absolute and not a path under the worktree; '
+                  'the launcher only looks inside it')
+
+
 def check_note_target(worktree, on):
     """When `on` names an existing path in the worktree, it must be a regular file of at most
     NOTE_RELAY_MAX_TARGET_BYTES: the verb reads it whole, outside the sandbox. An address that
@@ -722,8 +744,8 @@ def drain_note_request(contract, directory_fd, name, *, worktree, environment, r
         outcome = {'contract': NOTE_RELAY_CONTRACT, 'request': name}
         if not own:
             outcome.update(exit=None, record_cid=None,
-                           refusal='written after its attempt was drained; only an attempt\'s own drain runs '
-                                   'its requests, so it was not run')
+                           refusal='has no outcome from its attempt\'s own drain and is not run by this drain: '
+                                   'only an attempt\'s own drain runs its requests')
         else:
             try:
                 try:
@@ -736,12 +758,15 @@ def drain_note_request(contract, directory_fd, name, *, worktree, environment, r
                     raise
                 except Exception as error:  # noqa: BLE001 - the request is untrusted input
                     raise Refused(f'cannot be read as a request ({type(error).__name__}: {error})') from error
+                # An absolute target under the worktree is checked and recorded in its relative form.
+                index = argv.index('--on') + 1
+                argv[index] = note_target((posixpath.normpath(contract['worktree']), str(worktree)), argv[index])
                 outcome['argv'] = argv
                 remaining = left()
                 if remaining <= 0:
                     raise Refused(f"the drain's time budget of {NOTE_RELAY_DRAIN_BUDGET} s was spent "
                                   'before this request was reached')
-                check_note_target(worktree, argv[argv.index('--on') + 1])
+                check_note_target(worktree, argv[index])
                 proc = subprocess.run(argv, cwd=worktree, env=environment, text=True,
                                       capture_output=True, timeout=min(NOTE_RELAY_TIMEOUT, remaining))
                 outcome.update(exit=proc.returncode, stdout=proc.stdout, stderr=proc.stderr, record_cid=None)
@@ -790,7 +815,7 @@ def drain_note_relay(contract, operation, relay, *, runtime, expected=None, obse
     is then run or written), the request names longer than NOTE_RELAY_MAX_NAME_BYTES and the
     requests past NOTE_RELAY_MAX_REQUESTS (both left unrun, with no outcome). Any other drain, of
     an earlier and finished attempt, runs nothing: a request it finds there without an outcome
-    was written after that attempt was drained, gets a refusal outcome and is named, against the
+    (written later, or one whose outcome write failed) gets a refusal outcome and is named, against the
     attempt now running. Otherwise it names only a refusal it wrote itself: what the earlier
     attempt was refused for counts against that attempt, never a later one. Nothing raised while
     one request is handled leaves the drain (drain_note_request).
@@ -941,8 +966,8 @@ def execute(directory, step_id):
         # Only this attempt's own drain runs requests and names every refusal beside them. Draining
         # an earlier relay runs nothing and carries its requests and outcomes into this receipt;
         # what an earlier attempt was refused for counts against that attempt. A request found
-        # there without an outcome was written after that attempt was drained (by this attempt's
-        # step): it is refused unrun and named against this attempt.
+        # there without an outcome (written later by this attempt's step, or its outcome write
+        # failed) is not run by this drain; it is refused and named against this attempt.
         sources, refusals = [], []
         for earlier in range(1, pending['attempt'] + 1):
             runtime, expected, observed = relay_sessions(operation, pending, earlier)
