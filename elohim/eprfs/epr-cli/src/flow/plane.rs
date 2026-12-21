@@ -120,8 +120,10 @@ pub fn open_feedback(
 }
 
 /// An open of the device store refused for permission from a linked worktree is a sandbox that
-/// admits the worktree but not the main checkout's status directory. Name the cure; never fall
-/// back to the worktree's own store (placement design §2.3, "Shift sandbox").
+/// admits the worktree but not the main checkout's status directory. Say what reaches the store
+/// from there; never fall back to the worktree's own store (placement design §2.3, "Shift
+/// sandbox"). The sandbox is never widened to the device store: a shift step's `epr flow note` is
+/// relayed by the launcher (contract [`RELAY_CONTRACT`], [`super::note_relay`]).
 pub fn unwritable(
     root: &Path,
     store: &Path,
@@ -130,26 +132,109 @@ pub fn unwritable(
     let elohim_epr_rea::FabricError::Io(io) = &error else {
         return error;
     };
-    let denied = matches!(
-        io.kind(),
-        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
-    );
-    if !denied || same_place(root, store) {
+    if !denied(io.kind()) || same_place(root, store) || is_unwritable(io) {
         return error;
     }
+    elohim_epr_rea::FabricError::Io(refusal(root, store, io.kind(), &io.to_string()))
+}
+
+/// The environment variable a shift launcher sets for an agent step: an empty directory inside
+/// the step's worktree where `epr flow note` leaves a request when the device store refuses it.
+pub const RELAY_ENV: &str = "EPR_FLOW_NOTE_RELAY";
+
+/// The relay's contract id, carried by every request.
+pub const RELAY_CONTRACT: &str = "flow-note-relay@1";
+
+/// The refusal of a device store write from a linked worktree: the error's own type, so a caller
+/// tells it apart from every other I/O error by [`is_unwritable`] rather than by its text.
+#[derive(Debug)]
+pub struct StoreUnwritable {
+    message: String,
+}
+
+impl std::fmt::Display for StoreUnwritable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for StoreUnwritable {}
+
+/// Whether `error` is the device store's refusal from a linked worktree ([`unwritable`],
+/// [`store_refusal`]).
+pub fn is_unwritable(error: &std::io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<StoreUnwritable>())
+}
+
+fn denied(kind: std::io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+    )
+}
+
+fn refusal(root: &Path, store: &Path, kind: std::io::ErrorKind, cause: &str) -> std::io::Error {
     let status = store.join(STATUS_REL);
-    elohim_epr_rea::FabricError::Io(std::io::Error::new(
-        io.kind(),
-        format!(
-            "the device flow store under {} is not writable from the linked worktree {} ({io}); \
-             a sandboxed step must admit it as a writable root, e.g. codex exec -c \
-             'sandbox_workspace_write.writable_roots=[\"{}\"]'; records are never written to the \
-             worktree's own store",
-            status.display(),
-            root.display(),
-            status.display()
-        ),
-    ))
+    std::io::Error::new(
+        kind,
+        StoreUnwritable {
+            message: format!(
+                "the device flow store under {} is not writable from the linked worktree {} \
+                 ({cause}); a sandboxed step records a note only through the shift launcher, \
+                 which relays `epr flow note` ({RELAY_ENV}), and any other record must be made \
+                 from outside the sandbox (in a shift, a native step the launcher runs itself); \
+                 records are never written to the worktree's own store",
+                status.display(),
+                root.display(),
+            ),
+        },
+    )
+}
+
+/// A refusal with why the relay could not carry this write appended; still typed.
+pub fn refusal_because(error: &std::io::Error, why: &str) -> std::io::Error {
+    std::io::Error::new(
+        error.kind(),
+        StoreUnwritable {
+            message: format!("{error}; {why}"),
+        },
+    )
+}
+
+/// Before a write verb does anything, from a linked worktree: whether the device store it would
+/// write refuses this process (a sandbox that admits the worktree and not the main checkout, or a
+/// store this user may not write). The refusal, typed as [`StoreUnwritable`], or `None` where the
+/// store is the checkout's own, cannot be resolved (the open that follows refuses with its own
+/// error), or is writable.
+///
+/// The probe is `access(2)` for write on the status directory, or on its nearest existing
+/// ancestor when it is not there yet: it writes nothing, and it reads a read-only mount as one.
+pub fn store_refusal(root: &Path) -> Option<std::io::Error> {
+    let store = store_root(root).ok()?;
+    if same_place(root, &store) {
+        return None;
+    }
+    store_refusal_with(root, &store, |path| {
+        rustix::fs::access(path, rustix::fs::Access::WRITE_OK).map_err(std::io::Error::from)
+    })
+}
+
+/// [`store_refusal`] with the write probe named, so a test can stand in for a sandbox.
+pub(crate) fn store_refusal_with(
+    root: &Path,
+    store: &Path,
+    probe: impl Fn(&Path) -> std::io::Result<()>,
+) -> Option<std::io::Error> {
+    let status = store.join(STATUS_REL);
+    let target = status.ancestors().find(|path| path.exists())?;
+    match probe(target) {
+        Err(error) if denied(error.kind()) => {
+            Some(refusal(root, store, error.kind(), &error.to_string()))
+        }
+        _ => None,
+    }
 }
 
 /// A checkout's OWN flow-plane stores, wherever the plane resolves it: for a linked worktree,
@@ -433,27 +518,73 @@ mod tests {
         assert_eq!(last_line_cid(&own, length).as_deref(), Some("d"));
     }
 
+    /// Contract `flow-note-relay@1`: the refusal names the launcher's relay and the record made
+    /// from outside the sandbox, never a writable root that would widen the sandbox to the store.
     #[test]
-    fn a_denied_open_from_a_worktree_names_the_writable_root_cure() {
+    fn a_denied_open_from_a_worktree_names_the_relay_and_never_a_writable_root() {
         let dir = tempfile::tempdir().unwrap();
         let (main, worktree) = linked(dir.path());
         let denied = elohim_epr_rea::FabricError::Io(std::io::Error::from(
-            std::io::ErrorKind::PermissionDenied,
+            std::io::ErrorKind::ReadOnlyFilesystem,
         ));
-        let message = unwritable(&worktree, &main, denied).to_string();
+        let error = unwritable(&worktree, &main, denied);
+        let message = error.to_string();
+        assert!(!message.contains("writable_roots"), "{message}");
+        assert!(message.contains("shift launcher"), "{message}");
+        assert!(message.contains(RELAY_ENV), "{message}");
+        assert!(message.contains("outside the sandbox"), "{message}");
         assert!(
-            message.contains("sandbox_workspace_write.writable_roots"),
+            message.contains("never written to the worktree's own store"),
             "{message}"
         );
         assert!(
             message.contains(&main.join(STATUS_REL).display().to_string()),
             "{message}"
         );
+        let elohim_epr_rea::FabricError::Io(io) = &error else {
+            panic!("an I/O refusal stays one: {error}");
+        };
+        assert!(is_unwritable(io), "the refusal is typed: {io:?}");
         // In the main checkout itself the error is the store's own.
         let denied = elohim_epr_rea::FabricError::Io(std::io::Error::from(
             std::io::ErrorKind::PermissionDenied,
         ));
-        let message = unwritable(&main, &main, denied).to_string();
-        assert!(!message.contains("writable_roots"), "{message}");
+        let error = unwritable(&main, &main, denied);
+        let elohim_epr_rea::FabricError::Io(io) = &error else {
+            panic!("{error}");
+        };
+        assert!(!is_unwritable(io), "{io:?}");
+    }
+
+    /// The probe a write verb runs first: a read-only store seen from a worktree refuses, typed;
+    /// a writable one, the main checkout and any other probe error do not.
+    #[test]
+    fn the_store_probe_refuses_a_read_only_store_from_a_worktree_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let (main, worktree) = linked(dir.path());
+        std::fs::create_dir_all(main.join(STATUS_REL)).unwrap();
+        let read_only =
+            |_: &Path| Err(std::io::Error::from(std::io::ErrorKind::ReadOnlyFilesystem));
+        let refusal = store_refusal_with(&worktree, &main, read_only).expect("refused");
+        assert!(is_unwritable(&refusal), "{refusal:?}");
+        assert_eq!(refusal.kind(), std::io::ErrorKind::ReadOnlyFilesystem);
+        assert!(store_refusal_with(&worktree, &main, |_| Ok(())).is_none());
+        assert!(
+            store_refusal_with(&worktree, &main, |_| Err(std::io::Error::from(
+                std::io::ErrorKind::NotFound
+            )))
+            .is_none()
+        );
+        // The real probe: a writable temp store, and the main checkout itself, never refuse.
+        assert!(store_refusal(&worktree).is_none());
+        assert!(store_refusal(&main).is_none());
+        // A status directory not there yet is probed at its nearest existing ancestor.
+        std::fs::remove_dir_all(main.join(".eprfs")).unwrap();
+        let probed = std::cell::RefCell::new(Vec::new());
+        let _ = store_refusal_with(&worktree, &main, |path| {
+            probed.borrow_mut().push(path.to_path_buf());
+            Ok(())
+        });
+        assert_eq!(probed.into_inner(), vec![main.clone()]);
     }
 }

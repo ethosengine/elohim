@@ -35,6 +35,7 @@ pub mod measures;
 pub mod memory;
 pub mod misses;
 pub mod note;
+pub mod note_relay;
 pub mod parity;
 pub mod participate;
 pub mod placement;
@@ -808,6 +809,10 @@ fn crossing_after(
 
 fn run_claim(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, rest) = parse_global(args)?;
+    // Only `epr flow note` is relayed out of a sandbox; this write refuses there, first.
+    if let Some(refusal) = plane::store_refusal(&opts.root) {
+        return Err(FlowError::Io(refusal));
+    }
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
@@ -1794,6 +1799,13 @@ fn run_fulfill(args: &[String]) -> FlowResult<ExitCode> {
     let (file, tail) = positional_file(args)?;
     let (opts, rest) = parse_global(tail)?;
     let mut fulfill_opts = fulfill::FulfillOptions::default();
+    // Only `epr flow note` is relayed out of a sandbox; this write refuses there, first. A
+    // preview writes nothing and is left to run.
+    if !rest.iter().any(|arg| arg == "--dry-run") {
+        if let Some(refusal) = plane::store_refusal(&opts.root) {
+            return Err(FlowError::Io(refusal));
+        }
+    }
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
@@ -1843,6 +1855,10 @@ fn run_fulfill(args: &[String]) -> FlowResult<ExitCode> {
 /// evidence silently dropped.
 fn run_fulfill_on(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, rest) = parse_global(args)?;
+    // Only `epr flow note` is relayed out of a sandbox; this write refuses there, first.
+    if let Some(refusal) = plane::store_refusal(&opts.root) {
+        return Err(FlowError::Io(refusal));
+    }
     let mut commits = Vec::new();
     let mut i = 0;
     while i < rest.len() {
@@ -3106,11 +3122,20 @@ fn run_note(args: &[String]) -> FlowResult<ExitCode> {
             "actor binding requires an explicit registered --session".into(),
         ));
     }
+    // A sandboxed step in a linked worktree cannot write the device store: asked first, before
+    // any lock, so the refusal (or the relay) is the store's, not a lock file's.
+    let refused = plane::store_refusal(&opts.root);
     if let Some(measure) = take_opt(&rest, "--measure")? {
         if bind_actor.is_some() {
             return Err(FlowError::InvalidArguments(
                 "actor binding cannot be combined with a measurement".into(),
             ));
+        }
+        if let Some(refusal) = &refused {
+            return Err(FlowError::Io(plane::refusal_because(
+                refusal,
+                "the relay carries a prose note (--on, --kind, --reason), never a measurement",
+            )));
         }
         return run_observation(&opts, &rest, &measure, ObservationWriter::Note);
     }
@@ -3129,6 +3154,12 @@ fn run_note(args: &[String]) -> FlowResult<ExitCode> {
     let station = take_opt(&rest, "--station")?;
     let covenant = take_opt(&rest, "--covenant")?;
     if station.is_some() || covenant.is_some() {
+        if let Some(refusal) = &refused {
+            return Err(FlowError::Io(plane::refusal_because(
+                refusal,
+                "the relay carries a prose note (--on, --kind, --reason), never a mapping",
+            )));
+        }
         return run_mapping(
             &opts,
             &rest,
@@ -3196,6 +3227,22 @@ fn run_note(args: &[String]) -> FlowResult<ExitCode> {
             )));
         }
     }
+    if let Some(refusal) = &refused {
+        return relay_note(&opts, args, refusal, actor.session.as_deref(), || {
+            note::check_note_dated(
+                &opts.root,
+                &on,
+                &kind,
+                &reason,
+                switched_to.as_deref(),
+                closes.as_deref(),
+                verdict.as_deref(),
+                &actor,
+                &acceptance,
+                dated_by.as_deref(),
+            )
+        });
+    }
     let outcome = note::note_with_options_closing_dated(
         &opts.root,
         &on,
@@ -3212,6 +3259,53 @@ fn run_note(args: &[String]) -> FlowResult<ExitCode> {
         println!("{}", serde_json::to_string_pretty(&outcome)?);
     } else {
         outcome.render();
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// A prose note the device store refused from a linked worktree (contract `flow-note-relay@1`,
+/// [`note_relay`]): with a relay declared inside the worktree, run every check the note makes
+/// without the write, leave a request for the shift launcher and exit 0; with none, refuse.
+fn relay_note(
+    opts: &GlobalOpts,
+    args: &[String],
+    refusal: &std::io::Error,
+    session: Option<&str>,
+    check: impl FnOnce() -> FlowResult<note::NoteOutcome>,
+) -> FlowResult<ExitCode> {
+    let refuse = |why: &str| FlowError::Io(plane::refusal_because(refusal, why));
+    let relay = match note_relay::declared(&opts.root) {
+        Ok(Some(relay)) => relay,
+        Ok(None) => return Err(refuse("no relay is declared")),
+        Err(why) => return Err(refuse(&format!("the relay was not used: {why}"))),
+    };
+    // The launcher relays a finding or a correction and nothing else; say so now, at ask time,
+    // rather than let the drain refuse the step's operation.
+    if let Err(why) = note_relay::relayable(args) {
+        return Err(refuse(&format!(
+            "the relay does not carry this note: {why}"
+        )));
+    }
+    let Some(session) = session else {
+        return Err(refuse(
+            "a relayed note carries its session for attribution, and no session resolved",
+        ));
+    };
+    check()?;
+    let request = note_relay::Request::new(args, session, &opts.root);
+    let path = note_relay::write_request(&relay, &request)?;
+    if opts.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "deferred": true,
+                "contract": plane::RELAY_CONTRACT,
+                "request": path.display().to_string(),
+                "recordCid": serde_json::Value::Null,
+            }))?
+        );
+    } else {
+        println!("{}", note_relay::deferred_line(&path));
     }
     Ok(ExitCode::SUCCESS)
 }

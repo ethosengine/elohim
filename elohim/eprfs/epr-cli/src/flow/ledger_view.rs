@@ -69,9 +69,15 @@ impl LocalFlowStore {
     /// When the coordination lock cannot be taken.
     pub fn transaction(&self) -> Result<LocalFlowTransaction> {
         super::plane::notice_stranded(&self.checkout);
-        Ok(LocalFlowTransaction {
-            raw: self.raw.transaction()?,
-        })
+        // The transaction's coordination lock is the store's first write when the log already
+        // exists, so a sandbox refuses here; it is the same refusal as the open's.
+        let raw = self.raw.transaction().map_err(|error| {
+            match super::plane::store_root(&self.checkout) {
+                Ok(store) => super::plane::unwritable(&self.checkout, &store, error),
+                Err(_) => error,
+            }
+        })?;
+        Ok(LocalFlowTransaction { raw })
     }
 
     /// One captured prefix's local records, each with the byte offset of its own line, and the
@@ -270,6 +276,24 @@ pub fn local_text_within(root: &Path, budget: u64) -> Result<Option<Bounded>> {
         text,
         transport_bytes,
     })))
+}
+
+/// The device store's local records for the checkout at `root`, read without opening the store:
+/// nothing is created, no coordination lock is taken, and an absent log reads as empty. Only a
+/// check that writes nothing reads this way ([`super::note::check_note_dated`]); every write
+/// reads the records it judges under its own transaction.
+///
+/// # Errors
+///
+/// When the log cannot be read or decoded.
+pub fn read_records(root: &Path) -> Result<Vec<(Cid, FlowRecord)>> {
+    match local_text_within(root, u64::MAX)? {
+        Some(Bounded::Within(local)) => decode(&local.text),
+        Some(Bounded::Over) => Err(elohim_epr_rea::FabricError::Decode(
+            "flow log exceeds an unbounded read".into(),
+        )),
+        None => Ok(Vec::new()),
+    }
 }
 
 /// The raw store, envelopes included. Only crossing (emission, repair, readings of what folded)

@@ -707,6 +707,46 @@ pub fn note_with_options_closing_dated(
     )
 }
 
+/// [`note_with_options_closing_dated`] without its write: every check the note makes (arguments,
+/// target, attribution, the record's address) against a read of the device store that opens
+/// nothing for write and takes no session lock. The outcome is the one the append would return;
+/// `appended` says whether the record would be new. A sandboxed step runs this before it relays
+/// the note ([`super::note_relay`]), so a bad note is refused where its author can fix it.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The check mirrors the dated CLI entry point's persisted note fields exactly, so the relayed note is checked as written"
+)]
+pub fn check_note_dated(
+    root: &Path,
+    on: &str,
+    kind: &str,
+    reason: &str,
+    switched_to: Option<&str>,
+    closes: Option<&str>,
+    verdict: Option<&str>,
+    actor: &NoteActor,
+    options: &super::acceptance::AcceptanceOptions,
+    dated_by: Option<&str>,
+) -> FlowResult<NoteOutcome> {
+    note_with_claim_guard_with_runner(
+        root,
+        on,
+        NoteKind::parse(kind)?,
+        reason,
+        switched_to,
+        closes,
+        verdict,
+        actor,
+        options,
+        None,
+        dated_by,
+        None,
+        None,
+        true,
+        |_| Ok(()),
+    )
+}
+
 /// `epr flow note --kind observation --measure <id@version> --subject <path-or-cid> --value <n>
 /// [--unit <u>] [--env k=v]…` — a STRUCTURED observation.
 ///
@@ -997,6 +1037,7 @@ fn note_with_options_guard_with_runner(
         dated_by,
         None,
         runner,
+        false,
         guard,
     )
 }
@@ -1038,6 +1079,7 @@ fn note_with_claim_guard(
         dated_by,
         as_of,
         None,
+        false,
         guard,
     )
 }
@@ -1060,6 +1102,7 @@ fn note_with_claim_guard_with_runner(
     dated_by: Option<&str>,
     as_of: Option<(Cid, String)>,
     runner: Option<&str>,
+    check_only: bool,
     guard: impl FnOnce(&Attribution) -> FlowResult<()>,
 ) -> FlowResult<NoteOutcome> {
     // ── Phase 1: resolve. Nothing below this line touches the sidecar until Phase 2. ──
@@ -1152,18 +1195,36 @@ fn note_with_claim_guard_with_runner(
     // and retain the generation through attribution and append.
     // Historical labels already identify the writing generation; never resolve them against
     // today's envelope (or reject their /generations/n suffix as a live session id).
-    let _scope = if as_of.is_none() {
+    // A check that writes nothing takes no session lock (its holder may be a sandbox that cannot
+    // open one); it checks the session's form, which the lock's own read refuses first.
+    let _scope = if as_of.is_some() {
+        None
+    } else if check_only {
+        if let Some(session) = actor.session.as_deref() {
+            if !elohim_device_runtime::envelope::is_envelope_id(session) {
+                return Err(FlowError::InvalidArguments(format!(
+                    "session-invalid: {session}"
+                )));
+            }
+        }
+        None
+    } else {
         actor
             .session
             .as_deref()
             .map(crate::session_envelope::covenant_scope)
             .transpose()
             .map_err(FlowError::InvalidArguments)?
-    } else {
-        None
     };
-    let mut store = LocalFlowStore::open(root)?.transaction()?;
-    let records = store.records()?;
+    let mut store = if check_only {
+        None
+    } else {
+        Some(LocalFlowStore::open(root)?.transaction()?)
+    };
+    let records = match &store {
+        Some(store) => store.records()?,
+        None => super::ledger_view::read_records(root)?,
+    };
     // The repository-root subject is admitted on the STRUCTURED arm only. Scoping it to
     // `observation.is_some()` is what keeps every prose note's address exactly where it is: a
     // `.`-targeted prose note has always been an `UnknownResource` refusal, and quietly making it
@@ -1352,8 +1413,8 @@ fn note_with_claim_guard_with_runner(
         appended,
     };
 
-    // ── Phase 2: append. One record, or none. ──
-    if appended {
+    // ── Phase 2: append. One record, or none; a check appends nothing. ──
+    if let (true, Some(store)) = (appended, store.as_mut()) {
         store.append(record)?;
     }
     Ok(outcome)

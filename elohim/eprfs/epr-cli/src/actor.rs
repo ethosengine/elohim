@@ -112,6 +112,10 @@ pub fn run(args: &[String]) -> ActorResult<ExitCode> {
     match sub {
         "claim" => {
             let (opts, rest) = parse_global(&args[1..])?;
+            // Only `epr flow note` is relayed out of a sandbox; a claim refuses there, first.
+            if let Some(refusal) = crate::flow::plane::store_refusal(&opts.root) {
+                return Err(ActorError::Io(refusal));
+            }
             let claimed = take_opt(&rest, "--as")?.ok_or_else(|| {
                 ActorError::InvalidArguments(
                     "claim needs --as agent:<role>@<model> | human:<handle> — an unnamed claim \
