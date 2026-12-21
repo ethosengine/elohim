@@ -1,0 +1,24 @@
+{
+  "id": "prose-profile-early-reader",
+  "version": 1,
+  "title": "Writing for early readers",
+  "audience": "A child who is learning to read on their own, with an adult nearby.",
+  "extends": "prose-profile-public-plain@1",
+  "rules": [
+    {
+      "rule": "prose-sentence-shape@1",
+      "off": false,
+      "params": {
+        "max_sentence_words": 15
+      }
+    },
+    {
+      "rule": "prose-rare-words@1",
+      "off": false,
+      "params": {
+        "floor_permille": 4500
+      }
+    }
+  ],
+  "established_by": "elohim/eprfs/epr-cli/src/prose/tests.rs"
+}

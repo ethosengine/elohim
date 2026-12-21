@@ -4,11 +4,15 @@
 //! reads them, extracts a document's prose ([`extract`]), runs the four check kinds
 //! ([`checks`]) and ranks sentences by summed finding weight ([`report`]). The same text under
 //! the same atoms and ontology gives the same bytes, in the human reading and in `--json`.
-//! Advice only: a finding never changes the exit code.
+//! Which rules run, and with what weights and limits, is a style profile's composition
+//! ([`profile`]): the engine knows no audience by name. Advice only: a finding never changes the
+//! exit code.
 //!
 //! ```text
-//! epr prose check <PATH>... [--json] [--net-new REV] [--top N] [--rules DIR] [--root DIR]
-//! epr prose advise --path P [--prior-file F | --net-new REV] [--rules DIR] [--root DIR]
+//! epr prose check <PATH>... [--json] [--net-new REV] [--top N] [--profile ID] [--rules DIR]
+//!                            [--root DIR]
+//! epr prose advise --path P [--prior-file F | --net-new REV] [--profile ID] [--rules DIR]
+//!                           [--root DIR]
 //! ```
 //!
 //! `advise` is the hook's form: at most [`ADVICE_LIMIT`] net-new worst sentences of one file as
@@ -17,6 +21,7 @@
 
 pub mod checks;
 pub mod extract;
+pub mod profile;
 pub mod report;
 pub mod rules;
 
@@ -33,21 +38,26 @@ use cid::Cid;
 
 use crate::frames::{line_delta, load_ontology, Folder};
 use extract::{DocKind, Document};
+use profile::{ProfileRef, ProfileSet};
 use report::{FileReport, Report, RuleRef, SkippedRule};
 use rules::{RuleSet, PROSE_RULES_DIR};
 
 /// The usage line `epr prose --help` prints.
 pub const USAGE: &str = "usage: epr prose check <PATH>... [--json] [--net-new REV] [--top N] \
-[--rules DIR] [--root DIR]\n\n\
+[--profile ID] [--rules DIR] [--root DIR]\n\n\
 Checks .md, .feature and .txt prose (a directory is walked) against the prose-rule atoms under \
-elohim/sdk/schemas/v1/prose-rules (or --rules DIR) and ranks the worst sentences.\n  \
+elohim/sdk/schemas/v1/prose-rules (or --rules DIR), composed by a style profile, and ranks the \
+worst sentences.\n  \
 --json         the report as JSON (contract shape)\n  \
 --net-new REV  count only findings on lines added since REV (multiset line delta)\n  \
 --top N        worst sentences per file (default 5)\n  \
+--profile ID   the style profile under <rules>/profiles (default: the document's \
+`prose-profile:` frontmatter, else prose-profile-public-plain)\n  \
 --rules DIR    read rule atoms from DIR instead\n  \
 --root DIR     the repository root (default: discovered from the working directory)\n\
 Advice only: findings never change the exit code (2 means the command could not run).\n\n\
-usage: epr prose advise --path P [--prior-file F | --net-new REV] [--rules DIR] [--root DIR]\n\n\
+usage: epr prose advise --path P [--prior-file F | --net-new REV] [--profile ID] [--rules DIR] \
+[--root DIR]\n\n\
 For a hook after an edit: prints at most five of P's worst sentences among the findings on \
 lines added over F's bytes (a missing F is an empty prior; without F, over REV, default HEAD), \
 with their suggestions, and nothing when there are none. Always exits 0.";
@@ -63,36 +73,69 @@ pub struct Engine {
     folder: Folder,
     ontology_ref: Cid,
     rules: RuleSet,
+    profiles: ProfileSet,
 }
 
 impl Engine {
-    /// The frame ontology under `repo_root` and the rule atoms under `rules_dir`.
+    /// The frame ontology under `repo_root`, the rule atoms under `rules_dir` and the profile
+    /// atoms under its [`profile::PROFILES_DIR`].
     pub fn load(repo_root: &Path, rules_dir: &Path) -> Result<Self, String> {
         let (ontology, ontology_ref) = load_ontology(repo_root).map_err(|e| e.to_string())?;
         let folder = Folder::new(&ontology);
         let rules = RuleSet::load(repo_root, rules_dir, &folder).map_err(|e| e.to_string())?;
+        let profiles = ProfileSet::load(&rules_dir.join(profile::PROFILES_DIR))?;
         Ok(Self {
             folder,
             ontology_ref,
             rules,
+            profiles,
         })
     }
 
     #[cfg(test)]
-    pub(crate) fn from_parts(folder: Folder, ontology_ref: Cid, rules: RuleSet) -> Self {
+    pub(crate) fn from_parts(
+        folder: Folder,
+        ontology_ref: Cid,
+        rules: RuleSet,
+        profiles: ProfileSet,
+    ) -> Self {
         Self {
             folder,
             ontology_ref,
             rules,
+            profiles,
         }
+    }
+
+    /// The rules one document runs under, and the profile that composed them. With no profile
+    /// atom at all, every loaded rule runs as authored and no profile is named.
+    fn rules_for(
+        &self,
+        text: &str,
+        kind: DocKind,
+        profile: Option<&str>,
+    ) -> Result<(RuleSet, Option<ProfileRef>), String> {
+        if self.profiles.is_empty() && profile.is_none() {
+            return Ok((self.rules.clone(), None));
+        }
+        let (resolved, selected_by) = self.profiles.select(profile, text, kind)?;
+        let rules = profile::apply(&resolved, &self.rules, &self.folder)?;
+        let named = ProfileRef {
+            id: resolved.id,
+            version: resolved.version,
+            cid: resolved.cid.to_string(),
+            selected_by,
+        };
+        Ok((rules, Some(named)))
     }
 
     pub fn rules(&self) -> &RuleSet {
         &self.rules
     }
 
-    /// Check one document. With `prior`, only findings touching a line `text` adds over it
-    /// count (the frame classifier's multiset line delta).
+    /// Check one document under `profile` (else its frontmatter's, else the default). With
+    /// `prior`, only findings touching a line `text` adds over it count (the frame classifier's
+    /// multiset line delta). A profile that cannot be found or applied refuses.
     pub fn check_text(
         &self,
         label: &str,
@@ -100,9 +143,11 @@ impl Engine {
         kind: DocKind,
         prior: Option<&str>,
         top: usize,
-    ) -> FileReport {
+        profile: Option<&str>,
+    ) -> Result<FileReport, String> {
+        let (rules, profile) = self.rules_for(text, kind, profile)?;
         let doc = Document::parse(text, kind, &self.folder);
-        let mut findings = checks::check(&doc, &self.rules);
+        let mut findings = checks::check(&doc, &rules);
         if let Some(prior) = prior {
             let (added, _) = line_delta(prior, text);
             let ranges: Vec<(usize, usize)> = added
@@ -112,14 +157,15 @@ impl Engine {
             findings = report::only_added(findings, &ranges);
         }
         let worst = report::rank(&doc, &findings, top);
-        FileReport {
+        Ok(FileReport {
             path: label.to_string(),
+            profile,
             words: doc.word_count(),
             sentences: doc.prose_sentences().count(),
             headings: doc.paragraphs.iter().filter(|p| p.heading).count(),
             findings,
             worst,
-        }
+        })
     }
 
     /// The run's report around its file reports.
@@ -161,6 +207,7 @@ struct Args {
     top: usize,
     rules: Option<PathBuf>,
     root: Option<PathBuf>,
+    profile: Option<String>,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -171,6 +218,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         top: DEFAULT_TOP,
         rules: None,
         root: None,
+        profile: None,
     };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -190,6 +238,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             }
             "--rules" => parsed.rules = Some(PathBuf::from(value("--rules")?)),
             "--root" => parsed.root = Some(PathBuf::from(value("--root")?)),
+            "--profile" => parsed.profile = Some(value("--profile")?),
             flag if flag.starts_with("--") => {
                 return Err(format!("unknown option `{flag}`\n{USAGE}"));
             }
@@ -288,7 +337,14 @@ fn check(args: &[String]) -> Result<ExitCode, String> {
             None => None,
         };
         let label = file.display().to_string();
-        reports.push(engine.check_text(&label, &text, kind, prior.as_deref(), args.top));
+        reports.push(engine.check_text(
+            &label,
+            &text,
+            kind,
+            prior.as_deref(),
+            args.top,
+            args.profile.as_deref(),
+        )?);
     }
     let report = engine.report(reports, args.net_new.clone());
     if args.json {
@@ -305,10 +361,12 @@ struct AdviseArgs {
     rev: String,
     rules: Option<PathBuf>,
     root: Option<PathBuf>,
+    profile: Option<String>,
 }
 
 fn parse_advise(args: &[String]) -> Result<AdviseArgs, String> {
-    let (mut path, mut prior_file, mut rev, mut rules, mut root) = (None, None, None, None, None);
+    let (mut path, mut prior_file, mut rev, mut rules, mut root, mut profile) =
+        (None, None, None, None, None, None);
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let mut value = |flag: &str| {
@@ -322,6 +380,7 @@ fn parse_advise(args: &[String]) -> Result<AdviseArgs, String> {
             "--net-new" => rev = Some(value("--net-new")?),
             "--rules" => rules = Some(PathBuf::from(value("--rules")?)),
             "--root" => root = Some(PathBuf::from(value("--root")?)),
+            "--profile" => profile = Some(value("--profile")?),
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
@@ -335,6 +394,7 @@ fn parse_advise(args: &[String]) -> Result<AdviseArgs, String> {
         rev: rev.unwrap_or_else(|| "HEAD".into()),
         rules,
         root,
+        profile,
     })
 }
 
@@ -370,7 +430,14 @@ fn advice_for(args: &AdviseArgs) -> Result<Option<String>, String> {
         .unwrap_or_else(|| root.join(PROSE_RULES_DIR));
     let engine = Engine::load(&root, &rules_dir)?;
     let label = args.path.display().to_string();
-    let file = engine.check_text(&label, &text, kind, Some(&prior), ADVICE_LIMIT);
+    let file = engine.check_text(
+        &label,
+        &text,
+        kind,
+        Some(&prior),
+        ADVICE_LIMIT,
+        args.profile.as_deref(),
+    )?;
     Ok(Some(report::advice(&file, ADVICE_LIMIT)))
 }
 
@@ -446,5 +513,10 @@ pub(crate) mod tests_support {
 
     pub(crate) fn fixture_rules() -> RuleSet {
         RuleSet::load(&repo_root(), &fixture_dir(), &folder()).expect("the fixture atoms load")
+    }
+
+    pub(crate) fn fixture_profiles() -> super::ProfileSet {
+        super::ProfileSet::load(&fixture_dir().join(super::profile::PROFILES_DIR))
+            .expect("the fixture profiles load")
     }
 }

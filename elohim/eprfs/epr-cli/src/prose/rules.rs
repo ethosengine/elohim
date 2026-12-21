@@ -15,6 +15,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use cid::Cid;
@@ -139,7 +140,8 @@ pub enum Compiled {
         markers: Vec<String>,
     },
     Rare {
-        words: HashMap<String, u32>,
+        /// Shared: a profile applied per document clones the rule, never the list.
+        words: Arc<HashMap<String, u32>>,
         floor: u32,
         min_len: usize,
     },
@@ -160,6 +162,7 @@ pub struct LoadedRule {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skipped {
     pub rule_id: String,
+    pub version: u64,
     pub reason: String,
 }
 
@@ -171,6 +174,8 @@ pub struct RuleSet {
     pub skipped: Vec<Skipped>,
     /// Set when the directory held nothing to run (absent, or no atom).
     pub note: Option<String>,
+    /// Folded words a profile exempts: never reported as rare.
+    pub allowed: BTreeSet<String>,
 }
 
 fn invalid(path: &Path, message: impl Into<String>) -> RuleError {
@@ -377,7 +382,8 @@ fn frequency_list(
 }
 
 impl RuleSet {
-    /// Every atom under `dir` (a `*.json` file other than [`SCHEMA_FILE`]), in file-name order.
+    /// Every atom under `dir` (a `*.json` file other than a `*.schema.json`, such as
+    /// [`SCHEMA_FILE`]), in file-name order; subdirectories (the profiles) are not atoms.
     /// `repo_root` resolves a rare-word rule's frequency list.
     pub(crate) fn load(repo_root: &Path, dir: &Path, folder: &Folder) -> Result<Self, RuleError> {
         let mut set = Self {
@@ -409,7 +415,7 @@ impl RuleSet {
                 })?
                 .path();
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if path.is_file() && name.ends_with(".json") && name != SCHEMA_FILE {
+            if path.is_file() && name.ends_with(".json") && !name.ends_with(".schema.json") {
                 paths.push(path);
             }
         }
@@ -440,13 +446,14 @@ impl RuleSet {
                         .ok_or_else(|| invalid(&path, "`frequency_ref` is required"))?;
                     match frequency_list(repo_root, reference) {
                         Ok(words) => Compiled::Rare {
-                            words,
+                            words: Arc::new(words),
                             floor: atom.floor_permille.unwrap_or_default(),
                             min_len: atom.min_len.unwrap_or_default(),
                         },
                         Err(reason) => {
                             set.skipped.push(Skipped {
                                 rule_id: atom.id.clone(),
+                                version: atom.version,
                                 reason,
                             });
                             continue;
@@ -474,10 +481,10 @@ impl RuleSet {
     }
 
     /// The folded words every substitution and term-needs-gloss rule lists (each word of each
-    /// phrase): a rare-word rule leaves them to the rule that already names them, so one word
-    /// is never counted twice.
+    /// phrase), and the words the profile allows: a rare-word rule leaves them to the rule that
+    /// already names them (one word is never counted twice) or to the profile that exempts them.
     pub fn listed_words(&self) -> BTreeSet<String> {
-        let mut words = BTreeSet::new();
+        let mut words = self.allowed.clone();
         for rule in &self.rules {
             let (Compiled::Gloss { entries, .. } | Compiled::Substitution { entries }) =
                 &rule.compiled

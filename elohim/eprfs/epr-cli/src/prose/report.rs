@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::checks::SENTENCE_WORDS;
 use super::extract::Document;
+use super::profile::ProfileRef;
 use crate::frames::short_cid;
 
 /// One finding (contract shape). `start`/`end` are byte offsets in the original file.
@@ -38,6 +39,9 @@ pub struct Worst {
 #[serde(rename_all = "camelCase")]
 pub struct FileReport {
     pub path: String,
+    /// The style profile that composed the rules, and how it was chosen; `null` only when the
+    /// rules directory holds no profile atom (every rule then runs as authored).
+    pub profile: Option<ProfileRef>,
     pub words: usize,
     /// Sentences outside headings (the long-sentence share's denominator).
     pub sentences: usize,
@@ -223,6 +227,16 @@ impl Report {
                 file.headings,
                 file.findings.len()
             ));
+            out.push_str(&match &file.profile {
+                Some(p) => format!(
+                    "  profile: {}@{} {} (selected by {})\n",
+                    p.id,
+                    p.version,
+                    short_cid(&p.cid),
+                    p.selected_by.name()
+                ),
+                None => "  profile: none (no profile atom; every rule runs as authored)\n".into(),
+            });
             for (n, worst) in file.worst.iter().enumerate() {
                 out.push_str(&format!(
                     "  {}. L{} score {}: {}\n",

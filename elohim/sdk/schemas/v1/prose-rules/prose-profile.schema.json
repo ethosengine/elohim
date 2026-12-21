@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "epr:schema:prose-profile",
+  "title": "ProseProfileAtom",
+  "description": "Source of truth: this schema defines a style profile, one kind of writing composed from prose-rule atoms. The engine knows no audience by name; a profile names the rules that run for one audience and may turn a rule off, override its weight or its kind's numeric params, or allow phrases. A profile may extend another; its rows then replace the base's rows for the same rule. A rule the resolved profile does not name does not run. The atom id matches the filename stem; the CID is the frame recipe.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "version",
+    "title",
+    "audience",
+    "rules",
+    "established_by"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^prose-profile-[a-z0-9-]+$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "title": {
+      "$ref": "#/$defs/text"
+    },
+    "audience": {
+      "$ref": "#/$defs/text",
+      "description": "One plain sentence: who reads this kind of writing."
+    },
+    "guide": {
+      "$ref": "#/$defs/text",
+      "description": "Repository path of the human style guide."
+    },
+    "extends": {
+      "$ref": "#/$defs/ref",
+      "description": "The base profile, as id@version."
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rule"
+        ],
+        "properties": {
+          "rule": {
+            "$ref": "#/$defs/ref",
+            "description": "The prose-rule atom, as id@version."
+          },
+          "off": {
+            "type": "boolean",
+            "default": false
+          },
+          "weight": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "params": {
+            "type": "object",
+            "description": "Overrides of the rule kind's numeric params: floor_permille and min_len (rare-word); max_sentence_words and max_paragraph_sentences (sentence-shape).",
+            "additionalProperties": false,
+            "properties": {
+              "floor_permille": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9000
+              },
+              "min_len": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "max_sentence_words": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "max_paragraph_sentences": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "allow": {
+            "type": "array",
+            "uniqueItems": true,
+            "description": "Lowercase phrases this profile exempts from the rule.",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\sA-Z]([^A-Z]*[^\\sA-Z])?$"
+            }
+          }
+        }
+      }
+    },
+    "established_by": {
+      "$ref": "#/$defs/text"
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ref": {
+      "type": "string",
+      "pattern": "^prose-[a-z0-9-]+@[1-9][0-9]*$"
+    }
+  }
+}

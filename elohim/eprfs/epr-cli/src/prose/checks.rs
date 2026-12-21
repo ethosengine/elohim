@@ -47,7 +47,7 @@ pub fn check(doc: &Document, rules: &RuleSet) -> Vec<Finding> {
                 min_len,
             } => {
                 let list = Rare {
-                    words,
+                    words: words.as_ref(),
                     floor: *floor,
                     min_len: *min_len,
                 };

@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use super::extract::DocKind;
+use super::profile::{ProfileSet, SelectedBy, DEFAULT_PROFILE, PROFILES_DIR};
 use super::rules::RuleSet;
-use super::tests_support::{fixture_dir, fixture_rules, folder, repo_root};
+use super::tests_support::{fixture_dir, fixture_profiles, fixture_rules, folder, repo_root};
 use super::{report, Engine, ADVICE_LIMIT};
 
 /// The fixture atoms' CIDs by the frame recipe. A change to an atom's bytes reds this pin.
@@ -45,12 +46,14 @@ want to hold in mind at once wears everyone out, `in order to` aside.\n";
 
 fn engine() -> Engine {
     let ontology_ref = elohim_epr::cid::compute_cid(b"hermetic test ontology");
-    Engine::from_parts(folder(), ontology_ref, fixture_rules())
+    Engine::from_parts(folder(), ontology_ref, fixture_rules(), fixture_profiles())
 }
 
 fn golden_json() -> String {
     let engine = engine();
-    let file = engine.check_text("golden.md", GOLDEN, DocKind::Markdown, None, 3);
+    let file = engine
+        .check_text("golden.md", GOLDEN, DocKind::Markdown, None, 3, None)
+        .expect("the document checks");
     engine.report(vec![file], None).json()
 }
 
@@ -76,7 +79,9 @@ fn fixture_atoms_have_pinned_cids() {
 #[test]
 fn golden_fixture_findings() {
     let engine = engine();
-    let file = engine.check_text("golden.md", GOLDEN, DocKind::Markdown, None, 3);
+    let file = engine
+        .check_text("golden.md", GOLDEN, DocKind::Markdown, None, 3, None)
+        .expect("the document checks");
     let got: Vec<(String, &str, usize, usize, u32)> = file
         .findings
         .iter()
@@ -128,7 +133,9 @@ fn same_bytes_in_same_bytes_out() {
     assert_eq!(first, second);
     let engine = engine();
     let text = |e: &Engine| {
-        let file = e.check_text("golden.md", GOLDEN, DocKind::Markdown, None, 3);
+        let file = e
+            .check_text("golden.md", GOLDEN, DocKind::Markdown, None, 3, None)
+            .expect("the document checks");
         e.report(vec![file], None).text()
     };
     assert_eq!(text(&engine), text(&engine));
@@ -150,13 +157,19 @@ fn net_new_counts_only_added_lines() {
     let engine = engine();
     let prior = "We utilize it.\n\nPlain.\n";
     let post = "We utilize it.\n\nPlain.\n\nThey utilize it in order to win.\n";
-    let all = engine.check_text("n.md", post, DocKind::Markdown, None, 5);
-    let new = engine.check_text("n.md", post, DocKind::Markdown, Some(prior), 5);
+    let all = engine
+        .check_text("n.md", post, DocKind::Markdown, None, 5, None)
+        .expect("the document checks");
+    let new = engine
+        .check_text("n.md", post, DocKind::Markdown, Some(prior), 5, None)
+        .expect("the document checks");
     assert_eq!(all.findings.len(), 3);
     assert_eq!(new.findings.len(), 2);
     assert!(new.findings.iter().all(|f| f.line == 5));
     // A new file (no prior) is all added.
-    let fresh = engine.check_text("n.md", post, DocKind::Markdown, Some(""), 5);
+    let fresh = engine
+        .check_text("n.md", post, DocKind::Markdown, Some(""), 5, None)
+        .expect("the document checks");
     assert_eq!(fresh.findings, all.findings);
 }
 
@@ -217,9 +230,16 @@ fn eval_pairs_score() {
     };
     let ids: Vec<String> = rules.rules.iter().map(|r| r.atom.id.clone()).collect();
     let ontology_ref = elohim_epr::cid::compute_cid(b"hermetic test ontology");
-    let engine = Engine::from_parts(folder(), ontology_ref, rules);
+    let profiles = if live_rules {
+        ProfileSet::load(&live_dir.join(PROFILES_DIR)).expect("the live profiles load")
+    } else {
+        fixture_profiles()
+    };
+    let engine = Engine::from_parts(folder(), ontology_ref, rules, profiles);
     let score = |text: &str| {
-        let file = engine.check_text("pair.txt", text, DocKind::Text, None, 0);
+        let file = engine
+            .check_text("pair.txt", text, DocKind::Text, None, 0, None)
+            .expect("the document checks");
         let mut by_rule: BTreeMap<String, u64> = BTreeMap::new();
         for f in &file.findings {
             *by_rule.entry(f.rule_id.clone()).or_default() += u64::from(f.weight);
@@ -274,7 +294,16 @@ fn advice_lists_only_what_an_edit_adds_and_is_empty_for_a_clean_edit() {
     let engine = engine();
     let prior = "A plain line.\n";
     let text = "A plain line.\nWe utilize the substrate in order to win.\n";
-    let file = engine.check_text("doc.md", text, DocKind::Markdown, Some(prior), ADVICE_LIMIT);
+    let file = engine
+        .check_text(
+            "doc.md",
+            text,
+            DocKind::Markdown,
+            Some(prior),
+            ADVICE_LIMIT,
+            None,
+        )
+        .expect("the document checks");
     let block = report::advice(&file, ADVICE_LIMIT);
     assert!(block.starts_with("prose advice for doc.md ("), "{block}");
     assert!(block.contains("  L2 score "), "{block}");
@@ -282,6 +311,297 @@ fn advice_lists_only_what_an_edit_adds_and_is_empty_for_a_clean_edit() {
         block.contains("substitution \"utilize\" → use [prose-plain-words]"),
         "{block}"
     );
-    let same = engine.check_text("doc.md", text, DocKind::Markdown, Some(text), ADVICE_LIMIT);
+    let same = engine
+        .check_text(
+            "doc.md",
+            text,
+            DocKind::Markdown,
+            Some(text),
+            ADVICE_LIMIT,
+            None,
+        )
+        .expect("the document checks");
     assert_eq!(report::advice(&same, ADVICE_LIMIT), "");
+}
+
+/// Profile atoms written to a fresh directory, loaded as a set.
+fn profiles_from(atoms: &[serde_json::Value]) -> (tempfile::TempDir, Result<ProfileSet, String>) {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    for atom in atoms {
+        let id = atom["id"].as_str().expect("an id");
+        std::fs::write(dir.path().join(format!("{id}.json")), atom.to_string())
+            .expect("the profile atom writes");
+    }
+    let set = ProfileSet::load(dir.path());
+    (dir, set)
+}
+
+fn profile_atom(id: &str, extends: Option<&str>, rules: serde_json::Value) -> serde_json::Value {
+    let mut atom = serde_json::json!({
+        "id": id, "version": 1, "title": "t", "audience": "Someone who reads this.",
+        "rules": rules, "established_by": "test",
+    });
+    if let Some(base) = extends {
+        atom["extends"] = serde_json::Value::String(base.into());
+    }
+    atom
+}
+
+fn engine_with(profiles: ProfileSet) -> Engine {
+    let ontology_ref = elohim_epr::cid::compute_cid(b"hermetic test ontology");
+    Engine::from_parts(folder(), ontology_ref, fixture_rules(), profiles)
+}
+
+#[test]
+fn the_default_profile_composes_every_rule_unchanged_and_is_named() {
+    let engine = engine();
+    let file = engine
+        .check_text("golden.md", GOLDEN, DocKind::Markdown, None, 3, None)
+        .expect("the document checks");
+    let profile = file.profile.expect("a profile is named");
+    assert_eq!(
+        (profile.id.as_str(), profile.version, profile.selected_by),
+        (DEFAULT_PROFILE, 1, SelectedBy::Default)
+    );
+    assert_eq!(
+        profile.cid, "bafyreidzd6zvcoxn4476ttoyvgrrhwgcwz3p2v5j2qaaoe367m2ntwt4cm",
+        "the fixture default profile's CID"
+    );
+    // Same findings as the rule set run as authored: the default changes nothing.
+    let bare = Engine::from_parts(
+        folder(),
+        elohim_epr::cid::compute_cid(b"hermetic test ontology"),
+        fixture_rules(),
+        ProfileSet::default(),
+    );
+    let authored = bare
+        .check_text("golden.md", GOLDEN, DocKind::Markdown, None, 3, None)
+        .expect("the document checks");
+    assert!(authored.profile.is_none());
+    assert_eq!(file.findings, authored.findings);
+    assert_eq!(file.worst, authored.worst);
+    let json = golden_json();
+    assert!(json.contains("\"selectedBy\": \"default\""), "{json}");
+}
+
+#[test]
+fn selection_runs_cli_then_frontmatter_then_default() {
+    let engine = engine();
+    let pick = |text: &str, cli: Option<&str>| {
+        let file = engine
+            .check_text("s.md", text, DocKind::Markdown, None, 3, cli)
+            .expect("the document checks");
+        let p = file.profile.expect("a profile");
+        (p.id, p.selected_by)
+    };
+    let fronted = "---\ntitle: x\nprose-profile: prose-profile-early-reader\n---\nShort words.\n";
+    assert_eq!(
+        pick(fronted, None),
+        ("prose-profile-early-reader".into(), SelectedBy::Frontmatter)
+    );
+    assert_eq!(
+        pick(fronted, Some(DEFAULT_PROFILE)),
+        (DEFAULT_PROFILE.into(), SelectedBy::Cli)
+    );
+    assert_eq!(
+        pick("Short words.\n", None),
+        (DEFAULT_PROFILE.into(), SelectedBy::Default)
+    );
+    // Frontmatter is read only from markdown, and an unknown choice refuses.
+    let txt = engine
+        .check_text("s.txt", fronted, DocKind::Text, None, 3, None)
+        .expect("the document checks");
+    assert_eq!(
+        txt.profile.expect("a profile").selected_by,
+        SelectedBy::Default
+    );
+    let err = engine
+        .check_text(
+            "s.md",
+            "x\n",
+            DocKind::Markdown,
+            None,
+            3,
+            Some("prose-profile-nope"),
+        )
+        .unwrap_err();
+    assert!(err.contains("no profile `prose-profile-nope`"), "{err}");
+}
+
+#[test]
+fn extends_overrides_params_by_rule() {
+    let engine = engine();
+    // 20 words, under public-plain's 25 and over early-reader's 15.
+    let text = "The cat and the dog sat in the sun on a mat by the door and then they ran \
+                home.\nThe protocol helps people contribute.\n";
+    let under = |profile: &str| {
+        let file = engine
+            .check_text("e.md", text, DocKind::Markdown, None, 5, Some(profile))
+            .expect("the document checks");
+        let mut got: Vec<(String, String)> = file
+            .findings
+            .iter()
+            .map(|f| (f.check.clone(), f.text.to_lowercase()))
+            .collect();
+        got.sort();
+        got
+    };
+    assert!(
+        under(DEFAULT_PROFILE).is_empty(),
+        "{:?}",
+        under(DEFAULT_PROFILE)
+    );
+    let early = under("prose-profile-early-reader");
+    let checks: Vec<&str> = early.iter().map(|(c, _)| c.as_str()).collect();
+    assert_eq!(
+        checks,
+        ["rare-word", "rare-word", "sentence-words"],
+        "{early:?}"
+    );
+    assert_eq!(early[0].1, "contribute");
+    assert_eq!(early[1].1, "protocol");
+    // The child's rows replace the base's; the base's other rows are inherited.
+    let set = fixture_profiles();
+    let resolved = set
+        .resolve("prose-profile-early-reader")
+        .expect("it resolves");
+    assert_eq!(resolved.rows.len(), 4);
+    assert_eq!(
+        resolved.rows["prose-sentence-shape"].1.params["max_sentence_words"],
+        15
+    );
+    assert!(set.resolve("prose-profile-early-reader@2").is_err());
+}
+
+#[test]
+fn off_weight_and_allow_compose_one_rule() {
+    let base = |row: serde_json::Value| {
+        let rules = serde_json::json!([
+            row,
+            {"rule": "prose-insider-terms@1"},
+            {"rule": "prose-rare-words@1"},
+            {"rule": "prose-sentence-shape@1"},
+        ]);
+        profile_atom(DEFAULT_PROFILE, None, rules)
+    };
+    let text = "We utilize it in order to win.\n";
+    let run = |row: serde_json::Value| {
+        let (_dir, set) = profiles_from(&[base(row)]);
+        let file = engine_with(set.expect("the profiles load"))
+            .check_text("w.md", text, DocKind::Markdown, None, 5, None)
+            .expect("the document checks");
+        file.findings
+            .iter()
+            .map(|f| (f.rule_id.clone(), f.text.to_lowercase(), f.weight))
+            .collect::<Vec<_>>()
+    };
+    let plain = "prose-plain-words".to_string();
+    assert_eq!(
+        run(serde_json::json!({"rule": "prose-plain-words@1"})),
+        [
+            (plain.clone(), "utilize".into(), 2),
+            (plain.clone(), "in order to".into(), 2)
+        ]
+    );
+    // Off: the rule is gone, so its words are no longer listed and the rare-word rule speaks.
+    assert_eq!(
+        run(serde_json::json!({"rule": "prose-plain-words@1", "off": true})),
+        [("prose-rare-words".into(), "utilize".into(), 1)]
+    );
+    // Allowed: the phrase leaves the rule and is never a rare word either.
+    assert_eq!(
+        run(serde_json::json!({"rule": "prose-plain-words@1", "weight": 5, "allow": ["utilize"]})),
+        [(plain, "in order to".into(), 5)]
+    );
+    // A rule the profile does not name does not run.
+    let (_dir, set) = profiles_from(&[profile_atom(
+        DEFAULT_PROFILE,
+        None,
+        serde_json::json!([{"rule": "prose-sentence-shape@1"}]),
+    )]);
+    let file = engine_with(set.expect("the profiles load"))
+        .check_text("w.md", text, DocKind::Markdown, None, 5, None)
+        .expect("the document checks");
+    assert!(file.findings.is_empty());
+}
+
+#[test]
+fn unknown_rules_bad_params_and_extends_cycles_refuse() {
+    let check = |atoms: &[serde_json::Value], cli: Option<&str>| -> String {
+        let (_dir, set) = profiles_from(atoms);
+        match set {
+            Err(e) => e,
+            Ok(set) => engine_with(set)
+                .check_text("r.md", "Words.\n", DocKind::Markdown, None, 5, cli)
+                .map(|_| "checked".to_string())
+                .unwrap_or_else(|e| e),
+        }
+    };
+    let one = |rule: serde_json::Value| check(&[profile_atom(DEFAULT_PROFILE, None, rule)], None);
+    let err = one(serde_json::json!([{"rule": "prose-nope@1"}]));
+    assert!(err.contains("names rule `prose-nope@1`"), "{err}");
+    let err = one(serde_json::json!([{"rule": "prose-plain-words@2"}]));
+    assert!(err.contains("the rule atom is version 1"), "{err}");
+    let err = one(serde_json::json!([{"rule": "prose-plain-words@1", "params": {"min_len": 3}}]));
+    assert!(err.contains("takes no param `min_len`"), "{err}");
+    let err = one(serde_json::json!([{"rule": "prose-sentence-shape@1", "allow": ["x"]}]));
+    assert!(err.contains("no phrase to allow"), "{err}");
+    let err = one(serde_json::json!([{"rule": "prose-plain-words@1", "bogus": 1}]));
+    assert!(err.contains("unknown field `bogus`"), "{err}");
+    let err = one(serde_json::json!([{"rule": "prose-plain-words@1", "allow": ["Utilize"]}]));
+    assert!(err.contains("must be lowercase"), "{err}");
+    let err =
+        one(serde_json::json!([{"rule": "prose-plain-words@1"}, {"rule": "prose-plain-words@1"}]));
+    assert!(err.contains("named twice"), "{err}");
+    let a = profile_atom(
+        "prose-profile-a",
+        Some("prose-profile-b@1"),
+        serde_json::json!([]),
+    );
+    let b = profile_atom(
+        "prose-profile-b",
+        Some("prose-profile-a@1"),
+        serde_json::json!([]),
+    );
+    let err = check(&[a, b], Some("prose-profile-a"));
+    assert!(
+        err.contains("cycle: prose-profile-a → prose-profile-b → prose-profile-a"),
+        "{err}"
+    );
+}
+
+#[test]
+fn profile_atoms_match_their_schema() {
+    // gate-reads: elohim/sdk/schemas/v1/prose-rules
+    let live = repo_root().join(super::rules::PROSE_RULES_DIR);
+    let schema: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(live.join("prose-profile.schema.json")).expect("the schema reads"),
+    )
+    .expect("the schema parses");
+    let validator = jsonschema::validator_for(&schema).expect("the schema compiles");
+    let mut seen = 0;
+    for dir in [live.join(PROFILES_DIR), fixture_dir().join(PROFILES_DIR)] {
+        for entry in std::fs::read_dir(&dir).expect("the profiles directory reads") {
+            let path = entry.expect("an entry").path();
+            let atom: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).expect("it reads"))
+                    .expect("it parses");
+            let errors: Vec<String> = validator
+                .iter_errors(&atom)
+                .map(|e| e.to_string())
+                .collect();
+            assert!(errors.is_empty(), "{}: {errors:?}", path.display());
+            seen += 1;
+        }
+    }
+    assert!(seen >= 3, "the live default and both fixture profiles");
+    let live_set = ProfileSet::load(&live.join(PROFILES_DIR)).expect("the live profiles load");
+    let live_rules = RuleSet::load(&repo_root(), &live, &folder()).expect("the live atoms load");
+    let resolved = live_set
+        .resolve(DEFAULT_PROFILE)
+        .expect("the live default resolves");
+    let applied = super::profile::apply(&resolved, &live_rules, &folder())
+        .expect("the live default composes the live atoms");
+    assert_eq!(applied.rules.len(), live_rules.rules.len());
+    assert_eq!(applied.skipped, live_rules.skipped);
 }
