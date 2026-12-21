@@ -696,10 +696,11 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
             'duplicate flag': [*note, '--on', 'b'],
             'positional': [*note, 'extra'],
             'missing reason': ['--on', 'a', '--kind', 'observation'],
-            'missing value': [*note, '--closes'],
+            'missing value': ['--on', 'a', '--kind', 'observation', '--reason'],
+            'closes': [*note, '--closes', 'bafyold'],
+            'closes alone': ['--closes', 'bafyold', '--on', 'a', '--kind', 'correction', '--reason', 'why'],
             'flag as target': ['--on', '--root', '--kind', 'observation', '--reason', 'why'],
             'flag as kind': ['--on', 'a', '--kind', '--json', '--reason', 'why'],
-            'flag as closed': [*note, '--closes', '--json'],
             'flag as reason': ['--on', 'a', '--kind', 'observation', '--reason', '--root'],
         }
         for name, args in cases.items():
@@ -711,10 +712,9 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
                 self.assertEqual(self.epr_calls(), [], f'{name}: nothing runs')
                 with self.assertRaises(state.Refused):
                     self.check(self.request(args=args))
-        argv = self.check(self.request(args=['--reason', 'why', '--closes', 'bafyold', '--kind', 'correction',
-                                             '--on', 'docs/a.md']))
+        argv = self.check(self.request(args=['--reason', 'why', '--kind', 'correction', '--on', 'docs/a.md']))
         self.assertEqual(argv, ['epr', 'flow', 'note', '--on', 'docs/a.md', '--kind', 'correction', '--reason', 'why',
-                                '--closes', 'bafyold', '--session', 'codex-1-2', '--json'],
+                                '--session', 'codex-1-2', '--json'],
                          'the launcher builds the argv itself, in its own order')
 
     def test_the_session_is_the_launchers_where_it_knows_it(self):

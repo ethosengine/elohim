@@ -33,7 +33,8 @@ NOTE_RELAY_MAX_REQUESTS = 32
 NOTE_RELAY_MAX_REQUEST_BYTES = 64 * 1024
 NOTE_RELAY_MAX_REASON_BYTES = 16 * 1024
 # What a relayed request may ask, and nothing else (SHIFT.md "Notes from a sandboxed step").
-NOTE_RELAY_FLAGS = ('--on', '--kind', '--reason', '--closes')
+# No --closes: closing a note is a disposition a step states in its report, recorded from outside.
+NOTE_RELAY_FLAGS = ('--on', '--kind', '--reason')
 NOTE_RELAY_REQUIRED = ('--on', '--kind', '--reason')
 NOTE_RELAY_KINDS = ('observation', 'correction')
 # epr's own session for a Codex step it cannot read from the runtime's environment:

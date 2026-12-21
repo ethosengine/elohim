@@ -293,13 +293,14 @@ store. Contract `flow-note-relay@1` carries one verb across instead:
    protect nothing: the step can write a request file without `epr`, so the
    launcher is the boundary.
 3. A request may ask for one thing: a finding or a correction on a target, with a
-   reason, optionally closing an earlier note. That is `--on <target>`,
-   `--kind observation|correction`, `--reason <text>` and optionally
-   `--closes <cid>`, each at most once, its value in the next argument. Every other
+   reason. That is `--on <target>`, `--kind observation|correction` and
+   `--reason <text>`, each exactly once, its value in the next argument. Every other
    record refuses: any other kind (a ruling, a verdict, an acceptance), any other
-   flag (`--session`, `--as`, `--root`, `--json`, `--report`, `--bind-actor`, a
-   measurement, a mapping), the `--flag=value` form, a positional, and a value that
-   reads as a flag. So do `epr flow claim`, `epr flow fulfill` and
+   flag (`--closes`, `--session`, `--as`, `--root`, `--json`, `--report`,
+   `--bind-actor`, a measurement, a mapping), the `--flag=value` form, a
+   positional, and a value that reads as a flag. A step never closes a note from
+   the sandbox: it names its dispositions of open findings in its report, and they
+   are recorded from outside the sandbox. So do `epr flow claim`, `epr flow fulfill` and
    `epr actor claim`: in a shift those are `native` steps the launcher runs itself.
 4. After the step, whatever its exit, the launcher drains the relay. The relay must
    be a real directory, reached without following a link, directly inside the
@@ -310,7 +311,7 @@ store. Contract `flow-note-relay@1` carries one verb across instead:
    its reason at most 16 KiB. The launcher checks the contract id and that the
    request's worktree is this contract's. It parses the arguments against the
    list above and builds the command itself:
-   `epr flow note --on … --kind … --reason … [--closes …] --session <s> --json`,
+   `epr flow note --on … --kind … --reason … --session <s> --json`,
    in the worktree, outside the sandbox, with `EPR_FLOW_NOTE_RELAY` removed.
    Nothing but `epr flow note` is ever run from a request.
 5. The session is the launcher's where it knows it. For a Claude step the launcher
