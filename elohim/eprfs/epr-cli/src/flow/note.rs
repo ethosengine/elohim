@@ -1243,6 +1243,22 @@ fn note_with_claim_guard_with_runner(
         resolve_target(root, on, &records, needs_commitment)?
     };
 
+    // A review, an appointment or an acceptance of another device's commitment, or an appointment
+    // here of another device's seat, crosses attributed (`station-record@2`): it names the seat's
+    // registered claim, its session and the independence criterion it meets.
+    let household = super::station_crossing::household::read(root);
+    let foreign = (!records
+        .iter()
+        .any(|(cid, record)| cid == &resource && matches!(record, FlowRecord::Commitment(_))))
+    .then(|| household.commitment(&resource).cloned())
+    .flatten();
+    let appoints_crossed = options
+        .appoint
+        .as_deref()
+        .and_then(|actor| actor.parse::<Cid>().ok())
+        .is_some_and(|actor| household.actor(&actor).is_some());
+    let attributed = foreign.is_some() || appoints_crossed;
+
     // Provenance and clock come from the same single `git log -1`, and an unattributable note is
     // refused rather than dated with a placeholder (module doc).
     let (author, head_occurred_at) = head_commit_provenance(root).ok_or_else(|| {
@@ -1287,13 +1303,16 @@ fn note_with_claim_guard_with_runner(
     if options.purpose.as_deref() == Some("acceptance")
         || options.bind_actor.is_some()
         || options.wording.is_some()
+        || attributed
     {
         let purpose = if options.bind_actor.is_some() {
             "actor binding"
         } else if options.wording.is_some() {
             "clearing a stale reading"
-        } else {
+        } else if options.purpose.as_deref() == Some("acceptance") && foreign.is_none() {
             "acceptance"
+        } else {
+            "a review, appointment or acceptance across devices"
         };
         let (pin, identity) = actor
             .session
@@ -1353,7 +1372,35 @@ fn note_with_claim_guard_with_runner(
     if options.wording.is_some() {
         rewording_seat(root, &records, &resource, actor.session.as_deref())?;
     }
-    classified_as.extend(options.slots(root, &records, &resource, kind.tag())?);
+    match &foreign {
+        Some(target) => {
+            let seat = attribution.claim_cid.ok_or_else(|| {
+                FlowError::InvalidArguments(
+                    "a review, appointment or acceptance across devices requires a registered \
+                     --session actor claim"
+                        .into(),
+                )
+            })?;
+            classified_as.extend(options.foreign_slots(
+                root,
+                &records,
+                target,
+                &household,
+                &seat,
+                kind.tag(),
+            )?);
+        }
+        None => classified_as.extend(options.slots(root, &records, &resource, kind.tag())?),
+    }
+    if attributed {
+        if let Some(session) = actor.session.as_deref() {
+            classified_as.push(format!("session:{session}"));
+        }
+        classified_as.push(format!(
+            "independence:{}",
+            super::station_crossing::household::CRITERION_IN_FORCE
+        ));
+    }
     attribution.append_slots(&mut classified_as);
 
     let event = FlowEvent {
@@ -1386,8 +1433,13 @@ fn note_with_claim_guard_with_runner(
         occurred_at: occurred_at.clone(),
     };
 
-    if options.appoint.is_some() || options.purpose.is_some() || options.bind_actor.is_some() {
-        super::acceptance::validate_record(root, &records, &event)?;
+    // Another device's commitment is judged on its home device, from its own records; here only
+    // what this device holds was checked (`foreign_slots`).
+    if foreign.is_none()
+        && (options.appoint.is_some() || options.purpose.is_some() || options.bind_actor.is_some())
+    {
+        let resources = super::acceptance::WithHousehold::new(root, &household);
+        super::acceptance::validate_record(&resources, &records, &event)?;
     }
     let record = FlowRecord::Event(event);
     let record_cid = record.cid()?;
@@ -2121,6 +2173,15 @@ fn resolve_target(
             )));
         }
         if is_known_atom(&cid, records) {
+            return Ok((cid, on.to_string()));
+        }
+        // Another admitted device's commitment, bound, current and fulfilled there, on a station
+        // declared here: a seat here may review it, appoint for it or accept it (Review-crosses).
+        if needs_commitment
+            && super::station_crossing::household::read(root)
+                .commitment(&cid)
+                .is_some()
+        {
             return Ok((cid, on.to_string()));
         }
         return Err(FlowError::UnknownResource(format!(

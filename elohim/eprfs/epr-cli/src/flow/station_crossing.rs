@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use super::stations::{self, intent_for, slot};
 use super::{FlowError, FlowResult};
 
+pub mod household;
+
 pub(super) mod posting;
 
 /// The crossing measure (§3).
@@ -1606,6 +1608,12 @@ struct Crossed {
     verdict: Option<String>,
     supersedes: Option<Cid>,
     wording: Option<String>,
+    /// The station address as the envelope labels it.
+    address: String,
+    evidence: Option<Cid>,
+    receiver: String,
+    in_scope_of: Cid,
+    occurred_at: String,
     /// The `station-record@2` slots, whole; empty for `station-record@1`.
     attribution: Vec<String>,
 }
@@ -1629,6 +1637,11 @@ impl Crossed {
             Vec::new()
         };
         Some(Crossed {
+            address: slot(s, "address:").unwrap_or_default().to_string(),
+            evidence: cid_slot(s, "evidence:"),
+            receiver: e.receiver.0.clone(),
+            in_scope_of: e.in_scope_of,
+            occurred_at: e.occurred_at.clone(),
             attribution,
             provider: e.provider.0.clone(),
             cid,

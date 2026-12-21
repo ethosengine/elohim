@@ -4585,3 +4585,385 @@ fn standing_readers_are_explicit_even_within_one_roster() {
         serde_json::from_slice(&call(&host, &["status"]).stdout).unwrap();
     assert_eq!(status["offeredSlots"], 0);
 }
+
+// --- Review-crosses (agents-arrive-briefed/Review-crosses): review, appointment and acceptance
+// --- recorded on one admitted device count for a station fulfilled on another. ---------------
+
+/// One device's seat in the cross-device acceptance fixture: its checkout carries the station
+/// declaration, and every act runs as `epr` with the device's own key.
+fn seat_run(device: &Device, args: &[&str]) -> serde_json::Value {
+    let out = device
+        .command()
+        .current_dir(device.checkout.path())
+        .env("EPR_UNDER_TEST", "1")
+        .env_remove("CODEX_THREAD_ID")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}{}",
+        String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn seat_refused(device: &Device, args: &[&str]) -> String {
+    let out = device
+        .command()
+        .current_dir(device.checkout.path())
+        .env("EPR_UNDER_TEST", "1")
+        .env_remove("CODEX_THREAD_ID")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "{args:?} was admitted: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// Declare and commit station `work/A` in a device's checkout.
+fn declare_work_station(root: &Path) {
+    for (rel, text) in [
+        (".claude/epr-meta/recipes.yaml", "version: 1\nrecipes:\n  - id: fixture\n    version: 1\n    description: Fixture\n    stages:\n      - {name: plan, artifactKind: 'doc:plan', paths: ['plans/*.md']}\n    edges: []\n"),
+        (".epr-meta/work.habit.md", "---\nepr-habit-version: 1\nid: work\nstatus: red\nactive: true\ninvariant: Work together\nretire-when: Done\nchecks: [echo fixture]\n---\n"),
+        (".epr-meta/work.stations.md", "---\nepr-stations-version: 1\nhabit: work\nversion: 1\n---\n\n- **A** — work together\n\n  Verify: it holds.\n"),
+        ("reports/a.md", "# A\n\nDone.\n"),
+    ] {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        git(root, &["add", rel]);
+    }
+    git(root, &["commit", "-qm", "station fixture"]);
+}
+
+/// Cross `from`'s own station envelopes into `to`, as a fold of `from`'s channel would, and cache
+/// `from`'s serve statement on `to` listing `from`'s store (and `extra_stores`).
+fn cross(from: &Device, to: &Device, chain_root: &Device, extra_stores: &[String]) {
+    use elohim_epr_cli::flow::station_crossing as crossing;
+    let from_root = from.checkout.path();
+    let to_root = to.checkout.path();
+    let did = from.key.did_key();
+    crossing::repair_at(from_root, &did, crossing::Mode::Write).unwrap();
+    let raw = SidecarFlowStore::open(from_root)
+        .unwrap()
+        .records()
+        .unwrap();
+    let store = crossing::incarnation_of(&raw).unwrap().1;
+    let events: Vec<ChannelEvent> = raw
+        .into_iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(event)
+                if crossing::is_crossing_envelope(&event) && !crossing::is_folded(&event) =>
+            {
+                Some(ChannelEvent {
+                    cid: atom_cid(&event).unwrap(),
+                    event,
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    let list = checked_in_allow_list();
+    fold_events(
+        &SidecarFlowStore::open(to_root).unwrap(),
+        &did,
+        &events,
+        &list,
+    )
+    .unwrap();
+    let mut stores = vec![store.to_string()];
+    stores.extend(extra_stores.iter().cloned());
+    let signed = crossing::Statement {
+        version: crossing::STATEMENT_VERSION.into(),
+        device: did.clone(),
+        chain_root: chain_root.key.did_key(),
+        repository: "repo:ethosengine/elohim".into(),
+        stores,
+        lane_v1: None,
+        lane_ready_v1: None,
+        awareness_v1: None,
+    }
+    .sign(|bytes| from.key.sign(bytes));
+    let seq = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64;
+    crossing::cache_statement(
+        to_root,
+        &did,
+        seq,
+        "root",
+        &signed.to_bytes(),
+        Some((
+            &to_root.join(format!(".eprfs/status/participants/{HANDLE}.jsonl")),
+            &chain_root.key.did_key(),
+        )),
+    )
+    .unwrap();
+}
+
+/// What the cross-device fixture leaves: A fulfilled `work/A`; B's one session reviewed it by
+/// CID; A's one session appointed B's seat; B's seat accepted. Each act was crossed to the other
+/// device as a fold would carry it.
+struct CrossDevice {
+    _keys: TempDir,
+    a: Device,
+    b: Device,
+    commitment: String,
+    review: String,
+    appointment: String,
+    acceptance: String,
+}
+
+fn cross_device_acceptance() -> CrossDevice {
+    let (keys, a, b) = household();
+    declare_work_station(a.checkout.path());
+    declare_work_station(b.checkout.path());
+
+    // A: one session claims and fulfils.
+    let implementer = seat_run(
+        &a,
+        &[
+            "actor",
+            "claim",
+            "--as",
+            "agent:implementer@fixture",
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    )["recordCid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let claim = seat_run(
+        &a,
+        &[
+            "flow",
+            "claim",
+            "--on",
+            "work/A",
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    );
+    let commitment = claim["commitment_cid"].as_str().unwrap().to_string();
+    let done = seat_run(
+        &a,
+        &[
+            "flow",
+            "fulfill",
+            "--on",
+            "work/A",
+            "--report",
+            "reports/a.md",
+            "--status",
+            "DONE",
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    );
+    let fulfillment = done["record_cid"].as_str().unwrap().to_string();
+    let resource = done["evidence"].as_str().unwrap().to_string();
+    cross(&a, &b, &a, &[]);
+
+    // B: one session, the same role title as A's seat, reviews A's commitment by its CID.
+    let seat = seat_run(
+        &b,
+        &[
+            "actor",
+            "claim",
+            "--as",
+            "agent:implementer@fixture",
+            "--session",
+            "seat-b",
+            "--json",
+        ],
+    )["recordCid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(seat, implementer);
+    let review = seat_run(
+        &b,
+        &[
+            "flow",
+            "note",
+            "--on",
+            &commitment,
+            "--kind",
+            "verdict",
+            "--verdict",
+            "approved",
+            "--reason",
+            "technical review passed",
+            "--session",
+            "seat-b",
+            "--json",
+        ],
+    )["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    cross(&b, &a, &a, &[]);
+
+    // A appoints B's seat; the appointment crosses attributed.
+    let appointment = seat_run(
+        &a,
+        &[
+            "flow",
+            "note",
+            "--on",
+            &commitment,
+            "--kind",
+            "ruling",
+            "--reason",
+            "appoint the sibling's seat",
+            "--appoint",
+            &seat,
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    )["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    cross(&a, &b, &a, &[]);
+
+    // B accepts, with a report pinning the fulfilment's resource.
+    let report = serde_json::json!({
+        "intent": "the station does what it says", "revision": "fixture",
+        "environment": "household fixture", "actions": ["read the report"],
+        "observations": ["it holds"], "limitations": [],
+        "evidence": [{"path": "reports/a.md", "cid": resource}],
+    });
+    for device in [&a, &b] {
+        std::fs::write(
+            device.checkout.path().join("acceptance.json"),
+            serde_json::to_vec_pretty(&report).unwrap(),
+        )
+        .unwrap();
+    }
+    let accept = |fulfillment: &str| {
+        vec![
+            "flow".to_string(),
+            "note".into(),
+            "--on".into(),
+            commitment.clone(),
+            "--kind".into(),
+            "verdict".into(),
+            "--verdict".into(),
+            "approved".into(),
+            "--reason".into(),
+            "used it against its intent".into(),
+            "--purpose".into(),
+            "acceptance".into(),
+            "--appointment".into(),
+            appointment.clone(),
+            "--fulfillment".into(),
+            fulfillment.to_string(),
+            "--review".into(),
+            review.clone(),
+            "--report".into(),
+            "acceptance.json".into(),
+            "--session".into(),
+            "seat-b".into(),
+            "--json".into(),
+        ]
+    };
+    let refuse = |args: Vec<String>| {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        seat_refused(&b, &args)
+    };
+    // Refused on B before anything is written: a fulfilment that is not the current one.
+    assert!(refuse(accept(&review)).contains("current fulfilment"));
+    // B's seat cannot appoint itself.
+    let mut own = accept(&fulfillment);
+    own.truncate(4);
+    own.extend(
+        [
+            "--kind",
+            "ruling",
+            "--reason",
+            "appoint myself",
+            "--appoint",
+            &seat,
+            "--session",
+            "seat-b",
+        ]
+        .map(String::from),
+    );
+    assert!(refuse(own).contains("appoint itself"));
+    let args = accept(&fulfillment);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let acceptance = seat_run(&b, &args)["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    cross(&b, &a, &a, &[]);
+    CrossDevice {
+        _keys: keys,
+        a,
+        b,
+        commitment,
+        review,
+        appointment,
+        acceptance,
+    }
+}
+
+/// B's own acts on A's commitment as B's store crosses them: attributed, naming A's commitment and
+/// station, the seat's claim, its session and the criterion.
+fn own_attributed(device: &Device) -> Vec<FlowEvent> {
+    SidecarFlowStore::open(device.checkout.path())
+        .unwrap()
+        .events()
+        .unwrap()
+        .into_iter()
+        .map(|(_, e)| e)
+        .filter(|e| {
+            elohim_epr_cli::flow::station_crossing::is_crossing_envelope(e)
+                && !elohim_epr_cli::flow::station_crossing::is_folded(e)
+                && e.classified_as
+                    .iter()
+                    .any(|s| s == "measure:station-record@2")
+        })
+        .collect()
+}
+
+#[test]
+fn a_sibling_seat_records_on_a_crossed_commitment_and_its_acts_cross_attributed() {
+    let fx = cross_device_acceptance();
+    let slot = |e: &FlowEvent, prefix: &str| {
+        e.classified_as
+            .iter()
+            .find_map(|s| s.strip_prefix(prefix))
+            .map(str::to_string)
+    };
+    let on_b = own_attributed(&fx.b);
+    let kinds: Vec<_> = on_b.iter().map(|e| slot(e, "reason:").unwrap()).collect();
+    assert_eq!(kinds, ["verdict", "accept"]);
+    for e in &on_b {
+        assert_eq!(slot(e, "commitment:"), Some(fx.commitment.clone()));
+        assert_eq!(slot(e, "address:").as_deref(), Some("work/A"));
+        assert_eq!(slot(e, "session:").as_deref(), Some("seat-b"));
+        assert_eq!(slot(e, "independence:").as_deref(), Some("device@1"));
+    }
+    assert_eq!(slot(&on_b[0], "record:"), Some(fx.review.clone()));
+    assert_eq!(slot(&on_b[1], "record:"), Some(fx.acceptance.clone()));
+    assert_eq!(slot(&on_b[1], "appointment:"), Some(fx.appointment.clone()));
+    // A's appointment of B's seat crosses attributed too; A's claim and fulfilment stay @1.
+    let on_a = own_attributed(&fx.a);
+    assert_eq!(on_a.len(), 1);
+    assert_eq!(slot(&on_a[0], "reason:").as_deref(), Some("appoint"));
+    assert_eq!(slot(&on_a[0], "record:"), Some(fx.appointment.clone()));
+}
