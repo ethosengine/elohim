@@ -114,6 +114,9 @@ impl Sentence {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paragraph {
+    /// Where the paragraph's block begins: before its first sentence when the block opens with
+    /// masked text (a list item's leading code span).
+    pub block_start: usize,
     pub start: usize,
     pub end: usize,
     /// A heading or a Gherkin line: a paragraph of one line.
@@ -133,15 +136,35 @@ pub struct Document {
     /// Markdown link labels whose target is an in-page anchor (`[label](#anchor)`): a term
     /// there points at its own explanation.
     pub anchored: Vec<(usize, usize)>,
+    /// Inline code spans (markdown): masked for every check, but the gloss rule counts a span
+    /// that is exactly a listed term as a use of it.
+    pub code: Vec<CodeSpan>,
+}
+
+/// One inline code span: the byte range of its content (inside the backticks), folded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeSpan {
+    pub start: usize,
+    pub end: usize,
+    pub folded: String,
 }
 
 impl Document {
     pub(crate) fn parse(text: &str, kind: DocKind, folder: &Folder) -> Self {
+        let mut spans = Vec::new();
         let (keep, roles) = match kind {
-            DocKind::Markdown => mask_markdown(text),
+            DocKind::Markdown => mask_markdown(text, &mut spans),
             DocKind::Feature => mask_feature(text),
             DocKind::Text => mask_text(text),
         };
+        let code = spans
+            .into_iter()
+            .map(|(start, end)| CodeSpan {
+                start,
+                end,
+                folded: fold_phrase(&text[start..end], folder),
+            })
+            .collect();
         let mut keep = keep;
         blank_urls_and_paths(text, &mut keep);
         let anchored = match kind {
@@ -194,6 +217,7 @@ impl Document {
                 .collect();
             if let (Some(first), Some(last)) = (sentences.first(), sentences.last()) {
                 paragraphs.push(Paragraph {
+                    block_start: start,
                     start: first.start,
                     end: last.end,
                     alone,
@@ -208,6 +232,7 @@ impl Document {
             line_starts: lines.iter().map(|(offset, _)| *offset).collect(),
             paragraphs,
             anchored,
+            code,
         }
     }
 
@@ -320,8 +345,15 @@ fn blank_pairs(text: &str, keep: &mut [bool], start: usize, end: usize, open: &s
     }
 }
 
-/// Blank inline code: a run of N backticks up to the next run of exactly N.
-fn blank_code_spans(text: &str, keep: &mut [bool], start: usize, end: usize) {
+/// Blank inline code (a run of N backticks up to the next run of exactly N) in `[start, end)`,
+/// recording each span's trimmed content range.
+fn blank_code_spans(
+    text: &str,
+    keep: &mut [bool],
+    start: usize,
+    end: usize,
+    spans: &mut Vec<(usize, usize)>,
+) {
     let bytes = text.as_bytes();
     let mut i = start;
     while i < end {
@@ -354,6 +386,12 @@ fn blank_code_spans(text: &str, keep: &mut [bool], start: usize, end: usize) {
         match closed {
             Some(k) => {
                 blank(keep, i, k);
+                let inner = &text[run..k - width];
+                let lead = inner.len() - inner.trim_start().len();
+                let content = inner.trim();
+                if !content.is_empty() {
+                    spans.push((run + lead, run + lead + content.len()));
+                }
                 i = k;
             }
             None => i = run,
@@ -518,7 +556,7 @@ fn is_rule(stripped: &str) -> bool {
         && marks.iter().all(|c| *c == marks[0])
 }
 
-fn mask_markdown(text: &str) -> (Vec<bool>, Vec<Role>) {
+fn mask_markdown(text: &str, spans: &mut Vec<(usize, usize)>) -> (Vec<bool>, Vec<Role>) {
     let mut keep = vec![true; text.len()];
     let lines = lines_with_offsets(text);
     let mut roles = vec![Role::Prose; lines.len()];
@@ -568,7 +606,7 @@ fn mask_markdown(text: &str) -> (Vec<bool>, Vec<Role>) {
             blank(&mut keep, start + indent, start + indent + len);
             roles[idx] = Role::Item;
         }
-        blank_code_spans(text, &mut keep, start, end);
+        blank_code_spans(text, &mut keep, start, end, spans);
         blank_links_and_tags(text, &mut keep, start, end);
         blank_pairs(text, &mut keep, start, end, "\u{201c}", "\u{201d}");
         blank_pairs(text, &mut keep, start, end, "\"", "\"");

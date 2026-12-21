@@ -32,12 +32,13 @@ const FIXTURE_CIDS: &[(&str, &str)] = &[
 ];
 
 /// The live rule set's eval floor: in how many of the live pairs (`prose-rules/eval/pairs.jsonl`)
-/// the "before" carries strictly more finding weight per word than the "after". Measured
-/// 2026-12-21 at 4/43 with `prose-rare-words` skipped (its frequency list is not yet chosen),
-/// and re-measured at 4/43 after the gloss check was tightened (only 5 pairs carry a finding on
-/// either side). A rule-set version bump must not lower this score; raise the floor when a
+/// the "before" carries strictly more finding weight per word than the "after". History:
+/// 4/43 with `prose-rare-words` skipped (2026-12-21, before and after the gloss check was
+/// tightened); 8/43 with the rare-word rule live on wordfreq 3.1.1 at floor 3000 (13 pairs
+/// carry a finding on either side; floor 3300 measured 10/43 but flagged common words in the
+/// style guide). A rule-set version bump must not lower this score; raise the floor when a
 /// version raises it.
-const EVAL_FLOOR: usize = 4;
+const EVAL_FLOOR: usize = 8;
 
 const GOLDEN: &str = "---\ntitle: Golden prose fixture\n---\n# Golden prose fixture\n\n\
 The substrate holds every attestation in order to keep a number of records very safe. It is \

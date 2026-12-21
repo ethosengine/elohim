@@ -7,7 +7,8 @@
 //!   unless that use is explained where it stands (a gloss marker within three words after the
 //!   term, the term in parentheses after a plain phrase, or the term after "called", "known as"
 //!   or "named"; see `glossed`) or is the label of a link to an in-page anchor
-//!   (`[steward](#steward)`).
+//!   (`[steward](#steward)`). An inline code span that is exactly the term is a use of it (in
+//!   markdown, where code is otherwise masked for every check).
 //! - `rare-word`: the first use of a word below the frequency floor, at least `min_len`
 //!   characters long, unless it is capitalised mid-sentence, an acronym, carries a digit or an
 //!   inner apostrophe, is (or inflects) a word a substitution or gloss rule lists, or is a
@@ -20,7 +21,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::extract::{find_bounded, Document};
+use super::extract::{find_bounded, Document, Flat};
 use super::report::Finding;
 use super::rules::{Compiled, LoadedRule, Phrase, RuleSet};
 
@@ -138,7 +139,11 @@ const MARKER_REACH: usize = 2;
 /// - the term sits in parentheses directly after a plain phrase ("a shared lookup system (DHT)");
 /// - the term directly follows "called ", "known as " or "named ".
 fn glossed(flat: &str, at: usize, len: usize, markers: &[String]) -> bool {
-    let (before, after) = (&flat[..at], &flat[at + len..]);
+    glossed_between(&flat[..at], &flat[at + len..], markers)
+}
+
+/// [`glossed`] over the sentence text before and after the use.
+fn glossed_between(before: &str, after: &str, markers: &[String]) -> bool {
     let after_marker = markers.iter().any(|marker| {
         after.match_indices(marker.as_str()).any(|(p, _)| {
             let between = &after[..p];
@@ -150,8 +155,9 @@ fn glossed(flat: &str, at: usize, len: usize, markers: &[String]) -> bool {
                 && !between.contains(|c: char| ",;:()[]\u{2014}\u{2013}\u{1}".contains(c))
         })
     });
-    let trimmed = before.trim_end();
-    let parenthesised = trimmed.strip_suffix('(').is_some_and(|phrase| {
+    // A masked stretch (a code span's own backticks) before the use is no word between.
+    let before = before.trim_end_matches([' ', '\u{1}']);
+    let parenthesised = before.strip_suffix('(').is_some_and(|phrase| {
         phrase
             .trim_end()
             .chars()
@@ -159,11 +165,19 @@ fn glossed(flat: &str, at: usize, len: usize, markers: &[String]) -> bool {
             .is_some_and(char::is_alphanumeric)
     }) && after.trim_start().starts_with(')');
     let named = NAMING.iter().any(|naming| {
+        let naming = naming.trim_end();
         before
             .strip_suffix(naming)
             .is_some_and(|rest| rest.is_empty() || rest.ends_with(' '))
     });
     after_marker || parenthesised || named
+}
+
+/// The sentence's folded text before and after the original byte range `span`.
+fn around(flat: &Flat, span: (usize, usize)) -> (&str, &str) {
+    let before = flat.origin.partition_point(|o| o.0 < span.0);
+    let after = flat.origin.partition_point(|o| o.0 < span.1);
+    (&flat.text[..before], &flat.text[after..])
 }
 
 fn gloss(
@@ -174,42 +188,57 @@ fn gloss(
     out: &mut Vec<Finding>,
 ) {
     let mut used = vec![false; entries.len()];
-    let sentences = doc
-        .paragraphs
-        .iter()
-        .filter(|p| !p.heading)
-        .flat_map(|p| p.sentences.iter());
-    for sentence in sentences {
-        for (idx, entry) in entries.iter().enumerate() {
-            if used[idx] {
-                continue;
+    for paragraph in doc.paragraphs.iter().filter(|p| !p.heading) {
+        // A code span belongs to the sentence it sits in, or to the next one when it sits in
+        // the masked stretch before it (a list item that opens with `term`).
+        let mut from = paragraph.block_start;
+        for sentence in &paragraph.sentences {
+            let window = (from, sentence.end);
+            from = sentence.end;
+            for (idx, entry) in entries.iter().enumerate() {
+                if used[idx] {
+                    continue;
+                }
+                let len = entry.folded.len();
+                let plain = find_bounded(&sentence.flat.text, &entry.folded)
+                    .first()
+                    .map(|at| (sentence.flat.span(*at, len), Some(*at)));
+                let code = doc
+                    .code
+                    .iter()
+                    .find(|c| c.start >= window.0 && c.start < window.1 && c.folded == entry.folded)
+                    .map(|c| ((c.start, c.end), None));
+                let Some((span, at)) = [plain, code]
+                    .into_iter()
+                    .flatten()
+                    .min_by_key(|(span, _)| span.0)
+                else {
+                    continue;
+                };
+                used[idx] = true;
+                let explained = match at {
+                    Some(at) => glossed(&sentence.flat.text, at, len, markers),
+                    None => {
+                        let (before, after) = around(&sentence.flat, span);
+                        glossed_between(before, after, markers)
+                    }
+                };
+                // A link label to an in-page anchor points at the term's own explanation.
+                if explained || doc.in_anchored_label(span.0, span.1) {
+                    continue;
+                }
+                let text = doc.excerpt(span.0, span.1);
+                let suggest = entry.suggest.clone();
+                out.push(finding(
+                    doc,
+                    rule,
+                    TERM_NEEDS_GLOSS,
+                    span,
+                    text,
+                    suggest,
+                    rule.atom.weight,
+                ));
             }
-            let Some(at) = find_bounded(&sentence.flat.text, &entry.folded)
-                .first()
-                .copied()
-            else {
-                continue;
-            };
-            used[idx] = true;
-            let len = entry.folded.len();
-            let span = sentence.flat.span(at, len);
-            // A link label to an in-page anchor points at the term's own explanation.
-            if glossed(&sentence.flat.text, at, len, markers)
-                || doc.in_anchored_label(span.0, span.1)
-            {
-                continue;
-            }
-            let text = doc.excerpt(span.0, span.1);
-            let suggest = entry.suggest.clone();
-            out.push(finding(
-                doc,
-                rule,
-                TERM_NEEDS_GLOSS,
-                span,
-                text,
-                suggest,
-                rule.atom.weight,
-            ));
         }
     }
 }
@@ -458,6 +487,29 @@ mod tests {
             fires("The record, which is notarized, holds."),
             ["notarized"]
         );
+    }
+
+    #[test]
+    fn a_term_in_inline_code_is_a_use_and_nothing_else() {
+        let gloss = |text: &str| -> Vec<(usize, String)> {
+            of(&run(text), TERM_NEEDS_GLOSS)
+                .iter()
+                .map(|f| (f.start, f.text.clone()))
+                .collect()
+        };
+        // README L81's shape: the code span is the first use, explained right after it, and
+        // later plain uses are silent.
+        let text = "- [`substrate`](./floor.md) (Latin, \"under-layer\") is a shared floor.\n\n\
+                    The substrate holds.\n";
+        assert!(gloss(text).is_empty(), "{:?}", gloss(text));
+        // Unexplained in code: it fires at the code span, and the plain use after it is silent.
+        let text = "Use `substrate` here.\n\nThe substrate holds.\n";
+        assert_eq!(gloss(text), [(5, "substrate".to_string())]);
+        // A span that is more than the term (a command) is not a use of the term.
+        let text = "Run `epr flow` now. The epr holds.\n";
+        assert_eq!(gloss(text), [(24, "epr".to_string())]);
+        // Code stays masked for every other check.
+        assert!(of(&run("We `utilize` it.\n"), SUBSTITUTION).is_empty());
     }
 
     #[test]
