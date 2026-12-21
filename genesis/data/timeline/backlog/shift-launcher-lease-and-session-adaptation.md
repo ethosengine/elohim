@@ -107,3 +107,65 @@ test bindings are `shift_test.py::ContractFixture`'s `test_local_delivery_*`,
 `shift_initialization_test.py::Initialization::test_local_delivery_is_frozen_and_forbidden_effects_refuse_before_readiness`.
 Extending Python symbol support belongs to the existing census mechanism; no
 invalid row, fake JavaScript wrapper or second registry was created here.
+
+## 2026-12-21 note relay landed; what it leaves before re-arming
+
+The relay that records a sandboxed step's flow notes landed on dev at
+34af7f2764f2 (contract `flow-note-relay@1`; `genesis/agentic/SHIFT.md`, "Notes
+from a sandboxed step"; station `agents-arrive-briefed/Sandboxed-step-writes-notes`,
+fulfilled, with the concerns its report lists).
+
+The words the items use. A step in a sandbox cannot write the device's note
+store. Its `epr flow note` therefore checks the note and leaves a request in a
+relay directory inside the step's worktree: the note is *deferred*. After the
+step the launcher reads each request and records the note outside the sandbox:
+it *drains* the relay.
+
+Three reads by an agent that did not write the code, and one by a reviewer in
+another session, left no finding that had to be fixed before landing. They left
+the items below. None blocked the landing, because the launcher is dormant.
+Items 1 and 2 are conditions for re-arming it, beside the three at the top of
+this file. Items 3 to 5 are follow-ups and do not gate re-arming. The detail
+behind items 1 and 2 is with the steward and is not written here.
+
+1. **The launcher stops a step's leftover processes before it drains that
+   step's relay.** Today it starts a step without a process group of its own, so
+   it cannot stop what the step leaves running. Done when a test shows that a
+   process the step detached is stopped before the drain, for a Codex step and
+   for a Claude step. Measured so far: a detached process is gone when a Codex
+   command ends. Nothing is measured for a Claude step.
+2. **Everything the launcher runs or trusts after a step is kept where that
+   step cannot write.** Done when a test shows a step cannot change any of it.
+3. **epr refinements**, each done when a test in
+   `elohim/eprfs/epr-cli/tests/flow_note_relay.rs` covers it:
+   - (a) A note is deferred when opening the store for writing is refused
+     although the earlier check of write access passed. This can happen in a
+     sandbox of another kind than the one tested. Today that note is refused.
+   - (b) The step's `epr flow note` applies the launcher's rule for what `--on`
+     may name, so a request the launcher would refuse is refused inside the
+     step, where the agent sees it.
+   - (c) The relay's integration tests fail where user namespaces are
+     unavailable. Today they pass by skipping.
+   - (d) One unreachable branch on the relay's `--json` path is removed.
+4. **Guidance.** Two edits to the root guidance
+   (`.epr-meta/elohim/packages/agentdocs/elohim-root-gospel.json`, then the
+   projected CLAUDE.md and AGENTS.md). The first adds that inside a sandboxed
+   step a note is asked without `--root` and without `--session`. The second
+   removes the clause that tells an agent in a worktree to pass
+   `--root <main checkout>`; it waits until the epr each of the steward's
+   devices has pinned contains dev 7d3fbb828bc9, the change that made every
+   checkout of a repository write one note store. Both edits keep the
+   session-open context sum under its declared bound
+   (`session-open-context-bytes-ceiling`).
+5. **One report to check.** An agent reported that epr run from a subdirectory
+   of a worktree kept a note store of its own. It was not reproduced. Done when
+   it is reproduced and fixed, or an attempt to reproduce it is recorded as
+   failing. If it holds, it is a defect in the one-store change (dev
+   7d3fbb828bc9), not in the relay.
+
+The landing did not establish two things. Neither is a condition by itself. One
+is a live Claude step through the relay; item 1 asks for the Claude measurement.
+The other is a full nested shift on a second device. Ethosengine, another of the
+steward's devices, reported a real Codex step deferring one note and a direct
+drain recording it under the observed thread, on 34af7f27; that report was not
+re-run here.
