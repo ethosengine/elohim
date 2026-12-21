@@ -308,19 +308,24 @@ store. Contract `flow-note-relay@1` carries one verb across instead:
    be a real directory, reached without following a link, directly inside the
    step's operation directory; otherwise the operation refuses with nothing run
    and nothing written through it. Each request must be a regular file, never a
-   link, FIFO or directory. At most 32 requests are drained per relay, the rest
-   are refused by name and left unrun. A request file may be at most 64 KiB and
-   its reason at most 16 KiB. The launcher checks the contract id and that the
+   link, FIFO or directory. A request file name may be at most 128 bytes
+   (`NOTE_RELAY_MAX_NAME_BYTES`); a longer one is refused by name, left unrun and
+   given no outcome. At most 32 requests are drained per relay, the rest are
+   refused by name and left unrun. A request file may be at most 64 KiB and its
+   reason at most 16 KiB. The launcher checks the contract id and that the
    request's worktree is this contract's. It parses the arguments against the
    list above and builds the command itself:
    `epr flow note --on … --kind … --reason … --session <s> --json`,
    in the worktree, outside the sandbox, with `EPR_FLOW_NOTE_RELAY` removed.
-   Nothing but `epr flow note` is ever run from a request. Before it runs, when the
-   `--on` value names an existing path, that path must be a regular file (checked
-   without following a link; never a link, FIFO, device or directory) of at most
+   Nothing but `epr flow note` is ever run from a request. Before it runs, the
+   launcher looks at the `--on` value inside the worktree only. An absolute value,
+   or one that leaves the worktree (`../…`), is refused without any lookup. A
+   relative one is reached one component at a time below the worktree without
+   following a link; a link on the way is refused. When it names an existing path,
+   that path must be a regular file (never a FIFO, device or directory) of at most
    16 MiB (`NOTE_RELAY_MAX_TARGET_BYTES`), because the verb reads it whole outside
-   the sandbox; otherwise the request gets a refusal outcome and epr is not run. An
-   address that names no path (a station, a CID) is left to epr. One drain takes at
+   the sandbox. Otherwise the request gets a refusal outcome and epr is not run. A
+   value that names no path (a station, a CID) is left to epr. One drain takes at
    most 600 s in all (`NOTE_RELAY_DRAIN_BUDGET`): a request is given no more than
    what is left of it, within its own 300 s, and requests not reached when it is
    spent get a refusal outcome saying so.
@@ -331,24 +336,42 @@ store. Contract `flow-note-relay@1` carries one verb across instead:
    epr falls back to `codex-<pid>-<start>`, which the launcher cannot know; it
    accepts that form on its shape alone. A step can therefore name another session
    of that form. Other runtimes do not relay.
-6. The outcome (exit, output, the note's CID) is created beside each request, whole
-   and once, never through a link, and both files join the receipt's evidence. A
-   request that cannot be read or parsed for any reason gets a refusal outcome like
-   any other refused request, and the drain goes on. A request that fails a check,
-   or whose verb fails, makes its own attempt a refusal (exit 125) that names it.
-   That refusal counts once, against that attempt only: the next attempt runs as any
-   retry does, its drain carries the earlier requests and outcomes as evidence and
-   does not name them again. A request with an outcome is never run again, a failed
+6. Only an attempt's own drain runs its requests: the drain after its step, or the
+   recovery of that attempt when it has no finished receipt. A drain of an earlier
+   attempt's relay runs nothing. A request it finds there without an outcome was
+   written after that attempt was drained, by a later step; it gets a refusal
+   outcome saying so and is named against the attempt now running, which makes that
+   attempt a refusal.
+7. The outcome (exit, output cut to 16 KiB a stream, the note's CID) is created
+   beside each request, whole and once, never through a link, at most 256 KiB
+   (`NOTE_RELAY_MAX_OUTCOME_BYTES`). A request up to its 64 KiB bound and its
+   outcome join the receipt's evidence; one swapped later for anything but a
+   regular file within that bound reads as changed evidence. Nothing that goes
+   wrong while one request is handled stops the drain: a request that cannot be
+   read or parsed for any reason gets a refusal outcome like any other refused
+   request, and an error the launcher meets on it (the outcome write failing for
+   a full disk, say) makes that request a named refusal, and the drain goes on.
+   A request whose outcome could not be written has none for the next drain: if
+   that drain is its attempt's own recovery it runs the request again, so its note
+   may be recorded twice; any later attempt's drain refuses it as late.
+
+   A request that fails a check, or whose verb fails, makes its own attempt a
+   refusal (exit 125) that names it. That refusal counts once, against that attempt
+   only: the next attempt runs as any retry does, its drain carries the earlier
+   requests and outcomes as evidence and does not name them again. A request with an outcome is never run again, a failed
    one included; the retried step may ask again in its own relay.
 
 When the launcher dies before it drains, recovery drains what waits as it
 reconciles the interrupted attempt, before it checks the retry budget, so the last
-attempt in the budget still has its requests recorded. If a request beside that
-attempt was refused or failed, recovery writes the attempt's own failed receipt and
-refuses once, naming it; the next recovery retries. Otherwise the requests and
-outcomes are carried into the next attempt's receipt. A request is drained at most
-once, so a crash in the middle of a drain writes no note twice. A request still
-waiting when its worktree is removed is lost: it was never a note.
+attempt in the budget still has its requests recorded. That is the attempt's own
+drain; it also refuses, unrun, any late request its step left in an earlier relay.
+If a request beside that attempt was refused or failed, or a late one was found,
+recovery writes the attempt's own failed receipt and refuses once, naming it; the
+next recovery retries. Otherwise the requests and outcomes are carried into the
+next attempt's receipt. A request with an outcome is never run again, so a drain
+repeated after a crash runs only what has none; a crash between a request's run
+and its outcome, like a failed outcome write, can record its note twice. A request
+still waiting when its worktree is removed is lost: it was never a note.
 
 The request is transient. The only durable record is the ordinary flow note the
 launcher writes, read from the main checkout like any other. The note is dated by

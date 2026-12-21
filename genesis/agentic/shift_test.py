@@ -1070,6 +1070,175 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         self.assertFalse(blocked, 'receipt_history blocked on a FIFO in the relay')
         self.assertIn('changed receipt evidence', outcome['result'])
 
+    LONG = 'a' * 250 + '.json'
+
+    def test_a_request_name_over_its_bound_is_refused_unrun_and_the_drain_goes_on(self):
+        relay = self.relay('long')
+        (relay / self.LONG).write_text(json.dumps(self.request()))
+        (relay / 'b.json').write_text(json.dumps(self.request()))
+        sources, refusal = self.drain(relay)
+        self.assertIn(f'longer than {ops.NOTE_RELAY_MAX_NAME_BYTES} bytes', refusal)
+        self.assertIn('a' * 40, refusal)
+        self.assertEqual(len(self.epr_calls()), 1, 'only the request with a short name runs')
+        self.assertEqual(sorted(p.name for p in relay.iterdir()), sorted([self.LONG, 'b.json', 'b.outcome.json']))
+        self.assertEqual(self.drain(relay, own=False), ([relay / 'b.json', relay / 'b.outcome.json'], None),
+                         'a later drain lists the evidence and names nothing')
+
+    def test_a_request_name_over_its_bound_never_takes_down_execute(self):
+        step = self.contract['steps'][0]
+        self.fixture.checkpoint['runtime'] = 'codex'
+        state.atomic(self.directory / 'checkpoint.json', self.fixture.checkpoint)
+        with patch.dict(os.environ, RELAY_REQUESTS='[]'):
+            pending = ops.prepare(self.directory, self.contract, self.fixture.checkpoint, step)
+            relay = self.directory / 'operations' / step['id'] / f"note-relay-{pending['attempt']}"
+            relay.mkdir(mode=0o700)  # the launcher reuses it, as for a re-dispatched attempt
+            (relay / self.LONG).write_text(json.dumps(self.request()))  # as the step would
+            ops.execute(self.directory, step['id'])
+        receipt = ops.receipt_history(self.directory, self.contract, step)[-1]
+        self.assertEqual(receipt['exit'], 125, receipt)
+        self.assertIn('longer than', receipt['refusal'])
+        _, last = self.next_attempt()
+        self.assertEqual((last['attempt'], last['exit']), (2, 0), 'the next attempt runs')
+        self.assertEqual(self.epr_calls(), [])
+
+    def test_a_request_name_over_its_bound_never_takes_down_recovery(self):
+        _, relay = self.crash_before_drain([])
+        (relay / self.LONG).write_text(json.dumps(self.request()))
+        with self.assertRaisesRegex(state.Refused, 'longer than'):
+            ops.next_operation(self.directory, self.contract, self.fixture.checkpoint)
+        _, last = self.next_attempt()
+        self.assertEqual((last['attempt'], last['exit']), (2, 0))
+        self.assertEqual(self.epr_calls(), [])
+
+    def test_an_outcome_that_cannot_be_written_is_named_and_the_drain_goes_on(self):
+        import errno
+        relay = self.relay('full')
+        for name in ['a.json', 'b.json']:
+            (relay / name).write_text(json.dumps(self.request()))
+        write = ops.write_relay_outcome
+
+        def disk_full(directory_fd, name, value):
+            if name == 'a.outcome.json':
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            return write(directory_fd, name, value)
+        with patch.object(ops, 'write_relay_outcome', side_effect=disk_full):
+            sources, refusal = self.drain(relay)
+        self.assertIn('note relay request a.json', refusal)
+        self.assertIn('could not be written', refusal)
+        self.assertNotIn('note relay request b.json', refusal)
+        self.assertEqual(len(self.epr_calls()), 2)
+        self.assertFalse((relay / 'a.outcome.json').exists())
+        self.assertEqual(sources, [relay / 'b.json', relay / 'b.outcome.json'])
+        # The next drain finds it without an outcome. A later attempt's drain refuses it unrun.
+        _, refusal = self.drain(relay, own=False)
+        self.assertIn('note relay request a.json: written after its attempt was drained', refusal)
+        self.assertEqual(len(self.epr_calls()), 2)
+
+    def test_a_late_request_in_an_earlier_relay_never_runs_under_that_attempts_session(self):
+        operation, pending1, receipt1 = self.run_agent([], runtime='claude', agent_exit=3)
+        self.assertEqual(receipt1['exit'], 3)
+        s1 = pending1['session']
+        self.fixture.checkpoint['runtime'] = 'codex'
+        state.atomic(self.directory / 'checkpoint.json', self.fixture.checkpoint)
+        step = ops.next_operation(self.directory, self.contract, self.fixture.checkpoint)
+        with patch.dict(os.environ, RELAY_REQUESTS='[]'):
+            ops.prepare(self.directory, self.contract, self.fixture.checkpoint, step)
+            late = operation / 'note-relay-1' / 'late.json'
+            late.write_text(json.dumps(self.request(session=s1)))  # as the attempt-2 step would
+            ops.execute(self.directory, step['id'])
+        self.assertEqual(self.epr_calls(), [], 'only an attempt\'s own drain runs requests')
+        last = ops.receipt_history(self.directory, self.contract, step)[-1]
+        self.assertEqual((last['attempt'], last['exit']), (2, 125), last)
+        self.assertIn('note relay request late.json: written after its attempt was drained', last['refusal'])
+        outcome = state.read(operation / 'note-relay-1' / 'late.outcome.json')
+        self.assertIsNone(outcome['exit'])
+        self.assertIn('written after its attempt was drained', outcome['refusal'])
+        _, third = self.next_attempt()
+        self.assertEqual((third['attempt'], third['exit']), (3, 0), 'named once, against attempt 2')
+
+    def test_recovery_runs_its_own_requests_and_refuses_a_late_one_in_an_earlier_relay(self):
+        operation, _, receipt1 = self.run_agent([], agent_exit=3)
+        step = ops.next_operation(self.directory, self.contract, self.fixture.checkpoint)
+        with patch.dict(os.environ, RELAY_REQUESTS=json.dumps([self.request()])):
+            pending = ops.prepare(self.directory, self.contract, self.fixture.checkpoint, step)
+            (operation / 'note-relay-1' / 'late.json').write_text(json.dumps(self.request()))
+            with patch.object(ops, 'drain_note_relay', side_effect=LauncherDied), self.assertRaises(LauncherDied):
+                ops.execute(self.directory, step['id'])
+        with self.assertRaisesRegex(state.Refused, 'late.json: written after its attempt was drained'):
+            ops.next_operation(self.directory, self.contract, self.fixture.checkpoint)
+        self.assertEqual(len(self.epr_calls()), 1, 'the dead attempt\'s own honest request still ran')
+        own = state.read(operation / f"note-relay-{pending['attempt']}" / f'{0:020d}-1.outcome.json')
+        self.assertEqual(own['record_cid'], 'bafyfixturenote')
+        history = ops.receipt_history(self.directory, self.contract, step)
+        self.assertEqual([(row['attempt'], row['exit']) for row in history], [(1, 3), (2, 125)])
+
+    def test_the_target_check_never_looks_outside_the_worktree(self):
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__('shutil').rmtree(outside))
+        os.mkfifo(outside / 'pipe')
+        (outside / 'file.md').write_text('outside')
+        (self.root / 'sub').mkdir()
+        (self.root / 'sub' / 'real.md').write_text('inside')
+        (self.root / 'out').symlink_to(outside)
+        (self.root / 'inside-link').symlink_to(self.root / 'sub')
+        targets = {'abs-pipe': str(outside / 'pipe'), 'abs-file': str(outside / 'file.md'),
+                   'abs-missing': str(outside / 'missing'), 'up': '../x', 'up-deep': 'sub/../../x',
+                   'via-out': 'out/pipe', 'via-out-file': 'out/file.md', 'via-inside-link': 'inside-link/real.md'}
+        stats = []
+        real_stat = os.stat
+
+        def watch(path, *args, **kwargs):
+            stats.append((path, kwargs.get('dir_fd')))
+            return real_stat(path, *args, **kwargs)
+        for name, on in targets.items():
+            with patch.object(ops.os, 'stat', side_effect=watch), patch.object(ops.os, 'lstat', side_effect=AssertionError):
+                with self.assertRaises(state.Refused, msg=name) as refused:
+                    ops.check_note_target(str(self.root), on)
+            self.assertIn('--on', str(refused.exception))
+        for path, dir_fd in stats:
+            self.assertIsNotNone(dir_fd, f'{path} was looked up by name, not below the worktree')
+            self.assertNotIn('/', str(path), 'one component at a time')
+        messages = set()
+        for on in [targets['abs-pipe'], targets['abs-file'], targets['abs-missing']]:
+            try:
+                ops.check_note_target(str(self.root), on)
+            except state.Refused as error:
+                messages.add(str(error).replace(on[:200], '<on>'))
+        self.assertEqual(len(messages), 1, 'an outcome tells nothing about a path outside the worktree')
+        ops.check_note_target(str(self.root), 'sub/real.md')
+        ops.check_note_target(str(self.root), 'sub/../sub/real.md')
+        ops.check_note_target(str(self.root), 'agents-arrive-briefed/One-note-store')
+
+    def test_relay_evidence_over_its_bound_reads_as_changed_without_reading_it_whole(self):
+        operation, pending, receipt = self.run_agent([self.request()])
+        relay = operation / f"note-relay-{pending['attempt']}"
+        for name, limit in [(f'{0:020d}-1.json', ops.NOTE_RELAY_MAX_REQUEST_BYTES),
+                            (f'{0:020d}-1.outcome.json', ops.NOTE_RELAY_MAX_OUTCOME_BYTES)]:
+            path = relay / name
+            original = path.read_bytes()
+            with open(path, 'r+b') as grown:
+                grown.truncate(1024 ** 3)  # sparse
+            reads = []
+            real_read = os.read
+            with patch.object(ops.os, 'read', side_effect=lambda fd, n: reads.append(n) or real_read(fd, n)):
+                with self.assertRaisesRegex(state.Refused, 'changed receipt evidence'):
+                    ops.receipt_history(self.directory, self.contract, self.contract['steps'][0])
+            self.assertLessEqual(sum(reads), limit + 1 + 1024 * 1024)
+            path.write_bytes(original)
+        ops.receipt_history(self.directory, self.contract, self.contract['steps'][0])
+
+    def test_an_outcome_the_launcher_writes_always_reads_back(self):
+        relay = self.relay('loud')
+        (relay / 'r.json').write_text(json.dumps(self.request()))
+        loud = ops.subprocess.CompletedProcess([], 0, stdout='\u2603' * (512 * 1024), stderr='\x01' * (512 * 1024))
+        with patch.object(ops.subprocess, 'run', return_value=loud):
+            sources, refusal = self.drain(relay)
+        size = (relay / 'r.outcome.json').stat().st_size
+        self.assertLessEqual(size, ops.NOTE_RELAY_MAX_OUTCOME_BYTES)
+        outcome = state.read(relay / 'r.outcome.json')
+        self.assertTrue(outcome['truncated'])
+        self.assertIn('note relay request r.json', refusal, 'no CID was read, so it is named')
+
     def test_only_epr_flow_note_is_ever_built_from_a_request(self):
         argv = self.check(self.request())
         self.assertEqual(argv[:3], ['epr', 'flow', 'note'])
