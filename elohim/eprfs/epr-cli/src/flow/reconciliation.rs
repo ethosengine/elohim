@@ -1288,10 +1288,17 @@ pub(super) fn commitment_evidence(
     let empty = super::station_crossing::household::Household::default();
     let resources = acceptance::WithHousehold::new(root, household.as_deref().unwrap_or(&empty));
     let root = &resources;
-    let crossed = household
+    let mut crossed = household
         .as_deref()
         .map(|household| household.lines(id).to_vec())
         .unwrap_or_default();
+    // Nothing read is not nothing crossed: a household that could not be read says so, and what
+    // siblings recorded on this commitment is unknown here (review of eaaa1163b570, T2).
+    if let Some(why) = household.as_deref().and_then(|h| h.unreadable()) {
+        crossed.push(format!(
+            "unknown: what admitted siblings crossed could not be read here ({why})"
+        ));
+    }
     let mut fulfillments = Vec::new();
     let mut produced = Vec::new();
     let mut technical_reviews = Vec::new();
@@ -1340,15 +1347,37 @@ pub(super) fn commitment_evidence(
         }
         if purpose == Some("acceptance") {
             let _validation = super::timing::leg("evidence.validate-record");
-            let error = acceptance::validate_structure(root, records, e)
-                .and_then(|()| {
-                    if let Some(pin) = slot(e, "supersedes:") {
-                        superseded.insert(pin.to_owned());
-                    }
-                    acceptance::validate_artifacts(root, records, e)
+            // A sibling's acceptance whose linked record is not counted here (a third device's
+            // review that has not crossed yet, say) is unknown on this device: never accepted,
+            // and not a damaged record to revalidate (review of eaaa1163b570, T2). A local
+            // acceptance with a missing link is damage, and still reads so.
+            let unknown_link = (index >= local_len)
+                .then(|| {
+                    ["appointment:", "fulfillment:", "review:", "supersedes:"]
+                        .into_iter()
+                        .find_map(|prefix| {
+                            let link: Cid = slot(e, prefix)?.parse().ok()?;
+                            (!records.iter().any(|(held, _)| *held == link))
+                                .then(|| (prefix.trim_end_matches(':'), link))
+                        })
                 })
-                .err()
-                .map(|err| err.to_string());
+                .flatten();
+            let error = match unknown_link {
+                Some((name, link)) => Err(acceptance::refused(format!(
+                    "not established: unknown: its {name} {link} is not counted on this device \
+                     (it has not crossed here yet, or its crossed copy is not counted; see the \
+                     crossed lines)"
+                ))),
+                None => acceptance::validate_structure(root, records, e),
+            }
+            .and_then(|()| {
+                if let Some(pin) = slot(e, "supersedes:") {
+                    superseded.insert(pin.to_owned());
+                }
+                acceptance::validate_artifacts(root, records, e)
+            })
+            .err()
+            .map(|err| err.to_string());
             decisions.push((index, *cid, e, error));
         }
     }
@@ -1425,22 +1454,36 @@ pub(super) fn commitment_evidence(
     }
     // No acceptance may hide a later red observation; legacy fulfilled work must
     // expose regression too. Append order witnesses arrival, not adjudication.
-    // A sibling's decision follows every local record in the combined slice, so it is read from
-    // the newest local fulfilment: a later local red is never hidden behind it.
+    // Sibling records follow every local record in the combined slice, but that is not their
+    // order: each is placed by the fulfilment of this device it judged and by its place in its
+    // own store's chain (`Order`; review of eaaa1163b570, finding E2).
     let local_produced = produced.iter().map(|(index, _)| *index).max();
-    let baseline = leaves
-        .iter()
-        .map(|(index, _, _, _)| {
-            if *index >= local_len {
-                local_produced.unwrap_or(local_len.saturating_sub(1))
-            } else {
-                *index
+    let order = Order {
+        records,
+        local_len,
+        produced: &produced,
+        household: household.as_deref(),
+    };
+    let baselines: Vec<Place> = if leaves.is_empty() {
+        local_produced
+            .map(|newest| Place::Local {
+                index: newest,
+                judged: Some(newest),
+            })
+            .into_iter()
+            .collect()
+    } else {
+        leaves
+            .iter()
+            .map(|(index, cid, decision, _)| order.decision(*index, cid, decision, local_produced))
+            .collect()
+    };
+    if !baselines.is_empty() {
+        for (index, (later_id, later)) in records.iter().enumerate() {
+            let place = order.place(index, later_id);
+            if !baselines.iter().all(|baseline| place.is_after(baseline)) {
+                continue;
             }
-        })
-        .max()
-        .or(local_produced);
-    if let Some(baseline) = baseline {
-        for (later_id, later) in records.iter().skip(baseline + 1) {
             if let FlowRecord::Event(e) = later {
                 let concerns = e.resource == *id
                     || e.resource == commitment.in_scope_of
@@ -1504,6 +1547,122 @@ pub(super) fn commitment_evidence(
         issues,
         crossed,
         independence,
+    }
+}
+
+/// Where one record of a commitment's combined evidence stands, for the one question the
+/// revalidation scan asks: is it later than this decision? (review of eaaa1163b570, finding E2.)
+/// A sibling's ledger is not interleaved with this one, so a sibling record is ordered only by
+/// what is known: the fulfilment of this device it judged, and its place in its own chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// A record of this device's own ledger, at `index`; as a decision, `judged` is the index of
+    /// the fulfilment it pins, when that is one of this commitment's productions here.
+    Local { index: usize, judged: Option<usize> },
+    /// A counted sibling record: the index of this device's fulfilment it judged (`None`: it names
+    /// none produced here), and its store's chain with its place in that chain's counted prefix.
+    Sibling {
+        judged: Option<usize>,
+        chain: Option<(Cid, usize)>,
+    },
+}
+
+impl Place {
+    fn judged(&self) -> Option<usize> {
+        match self {
+            Place::Local { judged, .. } | Place::Sibling { judged, .. } => *judged,
+        }
+    }
+
+    /// Whether a record at this place is later than the decision at `baseline`. Where the order
+    /// is not known, the answer is yes: an unordered red is never hidden behind an acceptance.
+    /// - Two local records: by ledger index, as before.
+    /// - A local record against a sibling's decision: later than the fulfilment that decision
+    ///   judged.
+    /// - Two records of one sibling chain: by their place in it.
+    /// - Otherwise a sibling record is later unless it judged an older fulfilment than the
+    ///   decision did: a red on F1 says nothing against an acceptance of F2, while a red on the
+    ///   same fulfilment, or on none known here, counts.
+    fn is_after(&self, baseline: &Place) -> bool {
+        match (self, baseline) {
+            (Place::Local { index, .. }, Place::Local { index: base, .. }) => index > base,
+            (Place::Local { index, .. }, Place::Sibling { judged, .. }) => {
+                judged.is_none_or(|judged| *index > judged)
+            }
+            (
+                Place::Sibling {
+                    chain: Some((store, order)),
+                    ..
+                },
+                Place::Sibling {
+                    chain: Some((base_store, base_order)),
+                    ..
+                },
+            ) if store == base_store => order > base_order,
+            (Place::Sibling { judged, .. }, _) => match (judged, baseline.judged()) {
+                (Some(judged), Some(base)) => *judged >= base,
+                _ => true,
+            },
+        }
+    }
+}
+
+/// What places a commitment's records: the combined slice, where the local records end, this
+/// commitment's productions here, and the household's placements of the sibling records.
+struct Order<'a> {
+    records: &'a [(Cid, FlowRecord)],
+    local_len: usize,
+    produced: &'a [(usize, Cid)],
+    household: Option<&'a super::station_crossing::household::Household>,
+}
+
+impl Order<'_> {
+    /// The index of `fulfilment` among this commitment's productions here.
+    fn production(&self, fulfilment: &Cid) -> Option<usize> {
+        self.produced
+            .iter()
+            .map(|(index, _)| *index)
+            .find(|index| self.records[*index].0 == *fulfilment)
+    }
+
+    fn place(&self, index: usize, cid: &Cid) -> Place {
+        if index < self.local_len {
+            return Place::Local {
+                index,
+                judged: None,
+            };
+        }
+        let placed = self.household.and_then(|household| household.placed(cid));
+        Place::Sibling {
+            judged: placed
+                .and_then(|p| p.judged)
+                .and_then(|fulfilment| self.production(&fulfilment)),
+            chain: placed.map(|p| (p.store, p.order)),
+        }
+    }
+
+    /// A decision's place: where it stands, and the fulfilment it pins (a sibling's that names
+    /// none known here is read from `newest`, this device's newest production).
+    fn decision(
+        &self,
+        index: usize,
+        cid: &Cid,
+        decision: &FlowEvent,
+        newest: Option<usize>,
+    ) -> Place {
+        let pinned = slot(decision, "fulfillment:")
+            .and_then(|pin| pin.parse::<Cid>().ok())
+            .and_then(|fulfilment| self.production(&fulfilment));
+        match self.place(index, cid) {
+            Place::Local { index, .. } => Place::Local {
+                index,
+                judged: pinned,
+            },
+            Place::Sibling { judged, chain } => Place::Sibling {
+                judged: judged.or(pinned).or(newest),
+                chain,
+            },
+        }
     }
 }
 
