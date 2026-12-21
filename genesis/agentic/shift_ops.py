@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import time
 import uuid
@@ -26,6 +27,18 @@ KINDS = {'agent', 'measure', 'gate', 'household', 'lifecycle', 'native', 'commit
 NOTE_RELAY_ENV = 'EPR_FLOW_NOTE_RELAY'
 NOTE_RELAY_CONTRACT = 'flow-note-relay@1'
 NOTE_RELAY_TIMEOUT = 300
+# A relayed request asks for one finding or correction; these bound what one step can make the
+# launcher read and run.
+NOTE_RELAY_MAX_REQUESTS = 32
+NOTE_RELAY_MAX_REQUEST_BYTES = 64 * 1024
+NOTE_RELAY_MAX_REASON_BYTES = 16 * 1024
+# What a relayed request may ask, and nothing else (SHIFT.md "Notes from a sandboxed step").
+NOTE_RELAY_FLAGS = ('--on', '--kind', '--reason', '--closes')
+NOTE_RELAY_REQUIRED = ('--on', '--kind', '--reason')
+NOTE_RELAY_KINDS = ('observation', 'correction')
+# epr's own session for a Codex step it cannot read from the runtime's environment:
+# `<runtime id>-<pid>-<start ticks>` (elohim/eprfs/device-runtime/src/session.rs).
+CODEX_FALLBACK_SESSION = re.compile(r'codex-[1-9][0-9]*-[0-9]+')
 
 
 def validate_steps(spec):
@@ -330,7 +343,9 @@ def reconcile_operation(directory, contract, step, checkpoint=None):
         # Its dispatch is durable and its launcher is gone, so the step has ended: every child is
         # spawned to die with the launcher (spawn_owned, pdeathsig), and recovery runs only after
         # that. Record what the step left waiting for the drain the dead launcher never reached.
-        _, refusal = drain_note_relay(contract, note_relay_dir(operation, pending['attempt']))
+        runtime, expected, observed = relay_sessions(operation, pending, pending['attempt'])
+        _, refusal = drain_note_relay(contract, operation, note_relay_dir(operation, pending['attempt']),
+                                      runtime=runtime, expected=expected, observed=observed)
         if refusal:
             raise Refused(f'{refusal}; the outcome beside each request is kept for inspection')
         runtime = pending['runtime']
@@ -385,72 +400,233 @@ def note_relay_dir(operation, attempt):
     return operation / f'note-relay-{attempt}'
 
 
-def note_relay_requests(relay):
-    if not relay.is_dir():
-        return []
-    return sorted(path for path in relay.iterdir()
-                  if path.suffix == '.json' and not path.name.startswith('.')
-                  and not path.name.endswith('.outcome.json'))
+def relayed_note_args(args):
+    """The argv tail the launcher builds for a request's arguments: a finding or a correction.
 
-
-def check_note_request(contract, request):
-    """The checks a request passes before the launcher runs anything for it."""
-    if not isinstance(request, dict) or request.get('contract') != NOTE_RELAY_CONTRACT:
-        raise Refused(f'not a {NOTE_RELAY_CONTRACT} request')
-    args, session = request.get('args'), request.get('session')
-    if not isinstance(args, list) or not args or not all(isinstance(arg, str) for arg in args):
+    Parsed strictly against NOTE_RELAY_FLAGS: each flag at most once, its value the next
+    argument, no `--flag=value`, no positional, no value that reads as a flag. The request's
+    list is never passed through; the launcher writes every argument itself.
+    """
+    if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
         raise Refused('request arguments are not a list of strings')
-    if any(arg == '--root' or arg.startswith('--root=') for arg in args):
-        raise Refused('a relayed note names no --root')
+    values, index = {}, 0
+    while index < len(args):
+        flag = args[index]
+        if flag not in NOTE_RELAY_FLAGS:
+            raise Refused(f'a relayed note may carry only {", ".join(NOTE_RELAY_FLAGS)}; '
+                          f'{flag!r} is made from outside the sandbox')
+        if flag in values:
+            raise Refused(f'a relayed note names {flag} once')
+        if index + 1 >= len(args):
+            raise Refused(f'{flag} needs a value')
+        value = args[index + 1]
+        if value.startswith('--') or not value:
+            # epr reads --root and --json wherever they stand, so no value may read as a flag.
+            raise Refused(f'{flag} value {value[:40]!r} is empty or reads as a flag')
+        values[flag] = value
+        index += 2
+    missing = [flag for flag in NOTE_RELAY_REQUIRED if flag not in values]
+    if missing:
+        raise Refused(f'a relayed note needs {", ".join(missing)}')
+    if values['--kind'] not in NOTE_RELAY_KINDS:
+        raise Refused(f"a relayed note is a finding or a correction (--kind {'|'.join(NOTE_RELAY_KINDS)}), "
+                      f"never {values['--kind']!r}")
+    if len(values['--reason'].encode()) > NOTE_RELAY_MAX_REASON_BYTES:
+        raise Refused(f'--reason exceeds {NOTE_RELAY_MAX_REASON_BYTES} bytes')
+    tail = []
+    for flag in NOTE_RELAY_FLAGS:
+        if flag in values:
+            tail += [flag, values[flag]]
+    return tail
+
+
+def relayed_session(runtime, session, *, expected=None, observed=None):
+    """The session a relayed note is recorded under: the launcher's, where it knows it.
+
+    Claude: the launcher assigned it (`--session-id`, or the session it resumes), so the request
+    must carry exactly that. Codex: epr reads the thread id the runtime exports, which the
+    launcher observes in the transcript, or falls back to `codex-<pid>-<start>`, which the
+    launcher cannot know; that form is accepted on its shape alone. Any other runtime refuses.
+    """
     if not isinstance(session, str) or not session.strip():
         raise Refused('request carries no session')
+    if runtime == 'claude':
+        if not expected or session != expected:
+            raise Refused(f'request session {session[:96]!r} is not the session the launcher gave this step')
+        return session
+    if runtime == 'codex':
+        if (observed and session == observed) or CODEX_FALLBACK_SESSION.fullmatch(session):
+            return session
+        raise Refused(f'request session {session[:96]!r} is neither the observed thread nor a Codex session of '
+                      'the form codex-<pid>-<start>')
+    raise Refused(f'no relayed session is admitted for runtime {runtime!r}')
+
+
+def check_note_request(contract, request, *, runtime, expected=None, observed=None):
+    """The checks a request passes before the launcher runs anything for it; the argv it runs."""
+    if not isinstance(request, dict) or request.get('contract') != NOTE_RELAY_CONTRACT:
+        raise Refused(f'not a {NOTE_RELAY_CONTRACT} request')
     worktree = request.get('worktree')
     if not isinstance(worktree, str) or Path(worktree).resolve() != Path(contract['worktree']).resolve():
-        raise Refused(f"request root {worktree!r} is not this contract's worktree")
-    argv = ['epr', 'flow', 'note', *args]
-    if '--session' not in args:
-        argv += ['--session', session]
-    return argv + ['--json']
+        raise Refused(f"request root {str(worktree)[:200]!r} is not this contract's worktree")
+    tail = relayed_note_args(request.get('args'))
+    session = relayed_session(runtime, request.get('session'), expected=expected, observed=observed)
+    return ['epr', 'flow', 'note', *tail, '--session', session, '--json']
 
 
-def drain_note_relay(contract, relay):
+def open_relay(contract, operation, relay):
+    """A descriptor on `relay`, opened one component at a time below the worktree with no link
+    followed, after checking that it is the launcher's: a directory directly inside `operation`."""
+    worktree = Path(contract['worktree'])
+    if Path(relay).parent != Path(operation) or not Path(relay).name.startswith('note-relay-'):
+        raise Refused(f'{relay} is not a relay of operation {operation}')
+    try:
+        parts = Path(relay).relative_to(worktree).parts
+    except ValueError:
+        raise Refused(f'relay {relay} is outside the worktree') from None
+    fd = os.open(worktree, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for part in parts:
+            try:
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            except OSError as error:
+                raise Refused(f'relay {relay} failed its directory check at {part!r}: {error.strerror}') from None
+            os.close(fd)
+            fd = child
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def read_relay_file(directory_fd, name, limit):
+    """A regular file in the relay, never a link, FIFO or directory, read within `limit` bytes."""
+    status = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+    if not stat.S_ISREG(status.st_mode):
+        raise Refused('not a regular file')
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Refused('not a regular file')
+        data = b''
+        while len(data) <= limit:
+            chunk = os.read(fd, limit + 1 - len(data))
+            if not chunk:
+                break
+            data += chunk
+    finally:
+        os.close(fd)
+    if len(data) > limit:
+        raise Refused(f'larger than {limit} bytes')
+    return data
+
+
+def write_relay_outcome(directory_fd, name, value):
+    """Create `name` whole and once in the checked relay: never through a link, never over a file."""
+    data = (json.dumps(value, indent=2, sort_keys=True) + '\n').encode()
+    temporary = f'.{name}.{os.getpid()}.tmp'
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                 dir_fd=directory_fd)
+    try:
+        os.write(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    try:
+        os.link(temporary, name, src_dir_fd=directory_fd, dst_dir_fd=directory_fd, follow_symlinks=False)
+    finally:
+        os.unlink(temporary, dir_fd=directory_fd)
+    os.fsync(directory_fd)
+
+
+def drain_note_relay(contract, operation, relay, *, runtime, expected=None, observed=None):
     """Record, from outside the sandbox, each note the step deferred; whatever the step's exit.
 
-    Returns the evidence paths (each request beside its outcome) and a refusal naming every
-    request that failed a check or whose verb failed, or None. A request is drained at most once:
-    its outcome is written whole and exclusively, and a request whose outcome exists is never run
-    again, so a launcher that dies mid-drain and a recovery that drains again write no note twice.
+    Returns the evidence paths (each regular request beside its outcome) and a refusal naming every
+    request that failed a check or whose verb failed, or None. A relay that is not the launcher's
+    own directory refuses with nothing run or written. At most NOTE_RELAY_MAX_REQUESTS run; the
+    rest are refused by name and left unrun. A request is drained at most once: its outcome is
+    created whole and exclusively, and a request whose outcome exists is never run again, so a
+    launcher that dies mid-drain and a recovery that drains again write no note twice.
     """
+    if not os.path.lexists(relay):
+        return [], None
+    try:
+        directory_fd = open_relay(contract, operation, relay)
+    except Refused as error:
+        return [], f'note relay {relay}: {error}'
     worktree = Path(contract['worktree']).resolve()
     environment = {key: value for key, value in os.environ.items() if key != NOTE_RELAY_ENV}
     evidence, refusals = [], []
-    for path in note_relay_requests(relay):
-        outcome_path = path.with_name(path.stem + '.outcome.json')
-        if not outcome_path.exists():
-            outcome = {'contract': NOTE_RELAY_CONTRACT, 'request': path.name}
+    try:
+        names = sorted(name for name in os.listdir(directory_fd)
+                       if name.endswith('.json') and not name.startswith('.') and not name.endswith('.outcome.json'))
+        over = names[NOTE_RELAY_MAX_REQUESTS:]
+        if over:
+            refusals.append(f'note relay holds more than {NOTE_RELAY_MAX_REQUESTS} requests; unrun: '
+                            + ', '.join(over[:8]) + (f' and {len(over) - 8} more' if len(over) > 8 else ''))
+        for name in names[:NOTE_RELAY_MAX_REQUESTS]:
+            outcome_name = name[:-len('.json')] + '.outcome.json'
+            regular = False
             try:
-                argv = check_note_request(contract, json.loads(path.read_text()))
-                outcome['argv'] = argv
-                proc = subprocess.run(argv, cwd=worktree, env=environment, text=True,
-                                      capture_output=True, timeout=NOTE_RELAY_TIMEOUT)
-                outcome.update(exit=proc.returncode, stdout=proc.stdout, stderr=proc.stderr, record_cid=None)
-                if proc.returncode == 0:
-                    try:
-                        outcome['record_cid'] = json.loads(proc.stdout).get('record_cid')
-                    except (ValueError, AttributeError):
-                        pass
-            except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
-                outcome.update(exit=None, refusal=str(error), record_cid=None)
+                regular = stat.S_ISREG(os.stat(name, dir_fd=directory_fd, follow_symlinks=False).st_mode)
+            except OSError:
+                pass
             try:
-                atomic(outcome_path, outcome, exclusive=True)
-            except FileExistsError:
-                pass  # another drain recorded it first; its outcome is the one kept
-        outcome = read(outcome_path)
-        if outcome.get('exit') != 0 or not outcome.get('record_cid'):
-            why = outcome.get('refusal') or f"epr flow note exited {outcome.get('exit')}"
-            refusals.append(f'note relay request {path.name}: {why}')
-        evidence += [path, outcome_path]
+                os.stat(outcome_name, dir_fd=directory_fd, follow_symlinks=False)
+                drained = True
+            except FileNotFoundError:
+                drained = False
+            if not drained:
+                outcome = {'contract': NOTE_RELAY_CONTRACT, 'request': name}
+                try:
+                    request = json.loads(read_relay_file(directory_fd, name, NOTE_RELAY_MAX_REQUEST_BYTES))
+                    argv = check_note_request(contract, request, runtime=runtime, expected=expected,
+                                              observed=observed)
+                    outcome['argv'] = argv
+                    proc = subprocess.run(argv, cwd=worktree, env=environment, text=True,
+                                          capture_output=True, timeout=NOTE_RELAY_TIMEOUT)
+                    outcome.update(exit=proc.returncode, stdout=proc.stdout, stderr=proc.stderr, record_cid=None)
+                    if proc.returncode == 0:
+                        try:
+                            outcome['record_cid'] = json.loads(proc.stdout).get('record_cid')
+                        except (ValueError, AttributeError):
+                            pass
+                except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
+                    outcome.update(exit=None, refusal=str(error), record_cid=None)
+                try:
+                    write_relay_outcome(directory_fd, outcome_name, outcome)
+                except FileExistsError:
+                    pass  # another drain, or the step, made this name first; it is read as found
+            try:
+                outcome = json.loads(read_relay_file(directory_fd, outcome_name, 4 * NOTE_RELAY_MAX_REQUEST_BYTES))
+                if not isinstance(outcome, dict):
+                    raise ValueError('not an object')
+            except (Refused, ValueError, OSError) as error:
+                refusals.append(f'note relay request {name}: its outcome cannot be read ({error})')
+                continue
+            if outcome.get('exit') != 0 or not outcome.get('record_cid'):
+                why = outcome.get('refusal') or f"epr flow note exited {outcome.get('exit')}"
+                refusals.append(f'note relay request {name}: {why}')
+            evidence += ([Path(relay) / name] if regular else []) + [Path(relay) / outcome_name]
+    finally:
+        os.close(directory_fd)
     return evidence, '; '.join(refusals) or None
+
+
+def relay_sessions(operation, pending, attempt):
+    """For `attempt` of this operation: its runtime, the session the launcher gave the step
+    (Claude) and the session it observed in that attempt's transcript. An attempt with no
+    prepared record left has the current runtime and no known session."""
+    record = pending
+    if attempt != pending['attempt']:
+        prior = operation / f'prior-{attempt}.json'
+        record = read(prior) if prior.exists() else None
+    if record is None:
+        return pending['runtime'], None, None
+    log = operation / record['log']
+    observed = session_from(record['runtime'], log) if log.exists() else None
+    return record['runtime'], record.get('session'), observed or record.get('resume_session')
 
 
 def execute(directory, step_id):
@@ -532,7 +708,9 @@ def execute(directory, step_id):
         # runs nothing and carries their requests and outcomes into this receipt.
         sources, refusals = [], []
         for earlier in range(1, pending['attempt'] + 1):
-            found, refused = drain_note_relay(contract, note_relay_dir(operation, earlier))
+            runtime, expected, observed = relay_sessions(operation, pending, earlier)
+            found, refused = drain_note_relay(contract, operation, note_relay_dir(operation, earlier),
+                                              runtime=runtime, expected=expected, observed=observed)
             sources += found
             refusals += [refused] if refused else []
         refusal = '; '.join(refusals) or None

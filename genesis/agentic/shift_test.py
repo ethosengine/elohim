@@ -519,6 +519,7 @@ relay=os.environ.get('EPR_FLOW_NOTE_RELAY')
 Path(os.environ['RELAY_SEEN']).write_text(json.dumps({'relay':relay,'cwd':os.getcwd()}))
 only=os.environ.get('RELAY_ONLY_ATTEMPT')
 for i,request in enumerate(json.loads(os.environ.get('RELAY_REQUESTS','[]')) if only in (None,os.environ['SHIFT_ATTEMPT']) else []):
+ request['session']=session if request.get('session')=='SELF' else request.get('session')
  Path(relay,'%020d-1.json'%i).write_text(json.dumps(request))
 print(json.dumps({'type':'turn.completed'} if name=='codex' else {'type':'result','session_id':session,'is_error':False}),flush=True)
 sys.exit(int(os.environ.get('RELAY_AGENT_EXIT','0')))
@@ -594,6 +595,19 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         operation = self.directory / 'operations' / step['id']
         return pending, state.read(operation / 'receipt.json')
 
+    def relay(self, name):
+        """A relay directory where the launcher makes one: inside the step's operation directory."""
+        relay = self.directory / 'operations' / 'implement' / f'note-relay-{name}'
+        relay.mkdir(parents=True)
+        return relay
+
+    def drain(self, relay, runtime='codex', expected=None, observed=None):
+        return ops.drain_note_relay(self.contract, relay.parent, relay, runtime=runtime,
+                                    expected=expected, observed=observed)
+
+    def check(self, request, runtime='codex', expected=None, observed=None):
+        return ops.check_note_request(self.contract, request, runtime=runtime, expected=expected, observed=observed)
+
     def epr_calls(self):
         if not self.epr_log.exists():
             return []
@@ -650,21 +664,165 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         self.assertIn("not this contract's worktree", receipt['refusal'])
         cases = {
             'contract': self.request(contract='flow-note-relay@0'),
-            'root': self.request(args=['--root', '/elsewhere', '--on', 'a', '--kind', 'observation',
-                                       '--reason', 'x']),
-            'root-equals': self.request(args=['--root=/elsewhere', '--on', 'a']),
             'session': self.request(session=''),
             'unreadable': '{broken',
         }
         for name, bad in cases.items():
             with self.subTest(case=name):
-                relay = self.directory / f'relay-{name}'
-                relay.mkdir()
+                relay = self.relay(name)
                 (relay / 'r.json').write_text(bad if isinstance(bad, str) else json.dumps(bad))
-                sources, refusal = ops.drain_note_relay(self.contract, relay)
+                sources, refusal = self.drain(relay)
                 self.assertIn('note relay request r.json', refusal)
                 self.assertEqual([p.name for p in sources], ['r.json', 'r.outcome.json'])
                 self.assertIsNone(state.read(relay / 'r.outcome.json')['exit'])
+        self.assertEqual(self.epr_calls(), [])
+
+    def test_a_relayed_request_asks_only_for_a_finding_or_a_correction(self):
+        note = ['--on', 'a', '--kind', 'observation', '--reason', 'why']
+        cases = {
+            'ruling kind': ['--on', 'a', '--kind', 'ruling', '--reason', 'why'],
+            'verdict kind': ['--on', 'a', '--kind', 'verdict', '--reason', 'why', '--verdict', 'approved'],
+            'acceptance': [*note, '--purpose', 'acceptance', '--appointment', 'bafyappointment'],
+            'bind actor': [*note, '--bind-actor', 'bafyclaim'],
+            'wording': [*note, '--wording', 'w'],
+            'session in args': [*note, '--session', 'another-session'],
+            'as': [*note, '--as', 'human:matthew'],
+            'report': [*note, '--report', '/etc/passwd'],
+            'root': ['--root', '/elsewhere', *note],
+            'json': [*note, '--json'],
+            'measure': ['--kind', 'observation', '--measure', 'm@1', '--subject', '.', '--value', '1', '--reason', 'r'],
+            'flag=value': ['--on=a', '--kind', 'observation', '--reason', 'why'],
+            'unknown flag': [*note, '--dated-by', 'HEAD'],
+            'duplicate flag': [*note, '--on', 'b'],
+            'positional': [*note, 'extra'],
+            'missing reason': ['--on', 'a', '--kind', 'observation'],
+            'missing value': [*note, '--closes'],
+            'flag as target': ['--on', '--root', '--kind', 'observation', '--reason', 'why'],
+            'flag as kind': ['--on', 'a', '--kind', '--json', '--reason', 'why'],
+            'flag as closed': [*note, '--closes', '--json'],
+            'flag as reason': ['--on', 'a', '--kind', 'observation', '--reason', '--root'],
+        }
+        for name, args in cases.items():
+            with self.subTest(case=name):
+                relay = self.relay(name.replace(' ', '-').replace('=', '-'))
+                (relay / 'r.json').write_text(json.dumps(self.request(args=args)))
+                sources, refusal = self.drain(relay)
+                self.assertIn('note relay request r.json', refusal or '')
+                self.assertEqual(self.epr_calls(), [], f'{name}: nothing runs')
+                with self.assertRaises(state.Refused):
+                    self.check(self.request(args=args))
+        argv = self.check(self.request(args=['--reason', 'why', '--closes', 'bafyold', '--kind', 'correction',
+                                             '--on', 'docs/a.md']))
+        self.assertEqual(argv, ['epr', 'flow', 'note', '--on', 'docs/a.md', '--kind', 'correction', '--reason', 'why',
+                                '--closes', 'bafyold', '--session', 'codex-1-2', '--json'],
+                         'the launcher builds the argv itself, in its own order')
+
+    def test_the_session_is_the_launchers_where_it_knows_it(self):
+        # Claude: the launcher assigned the session; the request must carry exactly it.
+        self.assertIn('--session', self.check(self.request(session='assigned'), runtime='claude', expected='assigned'))
+        for session in ['another', 'claude-code-1-2', 'codex-1-2']:
+            with self.subTest(runtime='claude', session=session), self.assertRaisesRegex(state.Refused, 'session'):
+                self.check(self.request(session=session), runtime='claude', expected='assigned')
+        # Codex: the observed thread id, or epr's own fallback form; nothing else.
+        thread = '0199a1b2-0000-7000-8000-000000000001'
+        for session in ['codex-1-2', 'codex-4242-89364067', thread]:
+            with self.subTest(runtime='codex', session=session):
+                self.check(self.request(session=session), runtime='codex', observed=thread)
+        for session in ['another-uuid-0000', 'codex-1', 'codex-x-2', 'codex-1-2-3', 'claude-code-1-2', 'human:matthew',
+                        '0199a1b2-0000-7000-8000-000000000002']:
+            with self.subTest(runtime='codex', session=session), self.assertRaisesRegex(state.Refused, 'session'):
+                self.check(self.request(session=session), runtime='codex', observed=thread)
+        with self.assertRaisesRegex(state.Refused, 'session'):
+            self.check(self.request(), runtime='gemini')
+
+    def test_a_claude_step_relays_under_its_assigned_session_only(self):
+        _, pending, receipt = self.run_agent([self.request(session='SELF')], runtime='claude')
+        self.assertEqual(receipt['exit'], 0, receipt)
+        self.assertEqual(self.epr_calls()[0]['argv'][-3:], ['--session', pending['session'], '--json'])
+
+    def test_a_claude_step_naming_another_session_is_refused(self):
+        _, _, receipt = self.run_agent([self.request(session='codex-1-2')], runtime='claude')
+        self.assertEqual(self.epr_calls(), [])
+        self.assertEqual(receipt['exit'], 125, receipt)
+        self.assertIn('session', receipt['refusal'])
+
+    def test_a_relay_drains_at_most_its_bound_of_requests(self):
+        relay = self.relay('many')
+        total = ops.NOTE_RELAY_MAX_REQUESTS + 2
+        for i in range(total):
+            (relay / f'{i:020d}-1.json').write_text(json.dumps(self.request()))
+        sources, refusal = self.drain(relay)
+        self.assertEqual(len(self.epr_calls()), ops.NOTE_RELAY_MAX_REQUESTS)
+        for i in range(ops.NOTE_RELAY_MAX_REQUESTS, total):
+            self.assertIn(f'{i:020d}-1.json', refusal)
+            self.assertFalse((relay / f'{i:020d}-1.outcome.json').exists())
+        self.assertNotIn(f'{0:020d}-1.json', refusal)
+
+    def test_a_request_or_reason_over_its_bound_is_refused(self):
+        relay = self.relay('sizes')
+        (relay / 'big.json').write_text(json.dumps(self.request(filler='x' * ops.NOTE_RELAY_MAX_REQUEST_BYTES)))
+        reason = 'r' * (ops.NOTE_RELAY_MAX_REASON_BYTES + 1)
+        (relay / 'long.json').write_text(json.dumps(self.request(
+            args=['--on', 'a', '--kind', 'observation', '--reason', reason])))
+        sources, refusal = self.drain(relay)
+        self.assertIn('note relay request big.json', refusal)
+        self.assertIn('note relay request long.json', refusal)
+        self.assertEqual(self.epr_calls(), [])
+        self.check(self.request(args=['--on', 'a', '--kind', 'observation',
+                                      '--reason', 'r' * ops.NOTE_RELAY_MAX_REASON_BYTES]))
+
+    def test_a_relay_replaced_by_a_link_out_of_the_operation_runs_and_writes_nothing(self):
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (outside / 'r.json').write_text(json.dumps(self.request()))
+        relay = self.directory / 'operations' / 'implement' / 'note-relay-linked'
+        relay.parent.mkdir(parents=True, exist_ok=True)
+        relay.symlink_to(outside, target_is_directory=True)
+        sources, refusal = self.drain(relay)
+        self.assertEqual(sources, [])
+        self.assertIn('relay', refusal)
+        self.assertEqual(self.epr_calls(), [])
+        self.assertEqual(sorted(p.name for p in outside.iterdir()), ['r.json'], 'nothing written at the target')
+        # A real directory elsewhere in the worktree is not this operation's relay either.
+        stray = self.root / 'stray-relay'
+        stray.mkdir()
+        (stray / 'r.json').write_text(json.dumps(self.request()))
+        sources, refusal = self.drain(stray)
+        self.assertIn('relay', refusal)
+        self.assertEqual(self.epr_calls(), [])
+        self.assertEqual([p.name for p in stray.iterdir()], ['r.json'])
+        # Nor is a relay whose operation directory was replaced by a link.
+        real = self.directory / 'operations' / 'elsewhere'
+        (real / 'note-relay-1').mkdir(parents=True)
+        ((real / 'note-relay-1') / 'r.json').write_text(json.dumps(self.request()))
+        linked = self.directory / 'operations' / 'linked-op'
+        linked.symlink_to(real, target_is_directory=True)
+        sources, refusal = self.drain(linked / 'note-relay-1')
+        self.assertIn('relay', refusal)
+        self.assertEqual(self.epr_calls(), [])
+        self.assertEqual([p.name for p in (real / 'note-relay-1').iterdir()], ['r.json'])
+
+    def test_a_request_that_is_not_a_regular_file_is_refused_without_reading_it(self):
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'secret.json'
+        outside.write_text(json.dumps(self.request()))
+        relay = self.relay('kinds')
+        (relay / 'link.json').symlink_to(outside)
+        os.mkfifo(relay / 'fifo.json')
+        (relay / 'dir.json').mkdir()
+        sources, refusal = self.drain(relay)  # a FIFO opened for reading would block here
+        for name in ['link.json', 'fifo.json', 'dir.json']:
+            self.assertIn(f'note relay request {name}', refusal)
+        self.assertEqual(self.epr_calls(), [])
+        self.assertEqual(json.loads(outside.read_text()), self.request(), 'the link target is untouched')
+        self.assertNotIn(relay / 'link.json', sources, 'a link is never digested as evidence')
+        self.assertNotIn(relay / 'fifo.json', sources)
+        # An outcome name the step planted as a link is never written through.
+        relay = self.relay('planted')
+        (relay / 'r.json').write_text(json.dumps(self.request()))
+        target = outside.with_name('planted-outcome.json')
+        (relay / 'r.outcome.json').symlink_to(target)
+        sources, refusal = self.drain(relay)
+        self.assertIn('note relay request r.json', refusal)
+        self.assertFalse(target.exists())
         self.assertEqual(self.epr_calls(), [])
 
     def test_a_note_the_real_verb_refuses_makes_the_operation_a_refusal(self):
@@ -675,7 +833,7 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         outcome = state.read(operation / f"note-relay-{pending['attempt']}" / f'{0:020d}-1.outcome.json')
         self.assertIn('refused', outcome['stderr'])
         # A drained request is never run again.
-        sources, refusal = ops.drain_note_relay(self.contract, operation / f"note-relay-{pending['attempt']}")
+        sources, refusal = self.drain(operation / f"note-relay-{pending['attempt']}")
         self.assertEqual(len(self.epr_calls()), 1)
         self.assertEqual(len(sources), 2)
         self.assertIsNotNone(refusal)
@@ -715,7 +873,7 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         for name in [f'{0:020d}-1.json', f'{0:020d}-1.outcome.json', f'{1:020d}-1.json', f'{1:020d}-1.outcome.json']:
             self.assertIn(str((relay / name).relative_to(self.root)), paths)
         # A later recovery or reconcile runs nothing again.
-        ops.drain_note_relay(self.contract, relay)
+        self.drain(relay)
         self.assertEqual(len(self.epr_calls()), 1)
 
     def test_a_request_that_fails_on_recovery_refuses_the_operation(self):
@@ -731,14 +889,13 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         self.assertFalse((operation / 'receipt.json').exists())
 
     def test_only_epr_flow_note_is_ever_built_from_a_request(self):
-        argv = ops.check_note_request(self.contract, self.request(args=['--on', 'x', '--kind', 'observation',
-                                                                         '--reason', 'r', '--session', 's']))
+        argv = self.check(self.request())
         self.assertEqual(argv[:3], ['epr', 'flow', 'note'])
-        self.assertEqual(argv.count('--session'), 1, 'an explicit session is not passed twice')
+        self.assertEqual(argv.count('--session'), 1)
         for bad in [None, [], 'string', {'contract': 'flow-note-relay@1', 'args': [1], 'session': 's',
                                          'worktree': str(self.root)}]:
             with self.subTest(bad=bad), self.assertRaises(state.Refused):
-                ops.check_note_request(self.contract, bad if bad != [] else self.request(args=[]))
+                self.check(bad if bad != [] else self.request(args=[]))
 
 
 if __name__ == '__main__':

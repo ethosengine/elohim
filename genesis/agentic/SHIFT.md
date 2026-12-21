@@ -289,20 +289,41 @@ store. Contract `flow-note-relay@1` carries one verb across instead:
    its author can fix it. A good one is written as one request file in the relay
    directory. The file carries the contract id, the verb's arguments as given, the
    resolved session, the worktree and the time. The verb exits 0 and prints a
-   `DEFERRED:` line; no CID exists yet. A prose note relays; a `--measure`, a
-   mapping (`--station`, `--covenant`), a `--root`, a step with no resolved
-   session, or a relay outside the worktree refuses. So do `epr flow claim`,
-   `epr flow fulfill` and `epr actor claim`: in a shift those are `native` steps
-   the launcher runs itself.
-3. After the step, whatever its exit, the launcher reads the requests in name
-   order. It checks the contract id, that the request's worktree is this
-   contract's, that the arguments name no `--root`, and that a session is present.
-   Then it runs `epr flow note <arguments> --session <session> --json` in the
-   worktree, outside the sandbox, with `EPR_FLOW_NOTE_RELAY` removed. Nothing but
-   `epr flow note` is ever run from a request. The outcome (exit, output, the
-   note's CID) is written beside each request, and both files join the receipt's
-   evidence. A request that fails a check, or whose verb fails, makes the
-   operation a refusal that names it. A request with an outcome is never run again.
+   `DEFERRED:` line; no CID exists yet. These checks serve an honest step and
+   protect nothing: the step can write a request file without `epr`, so the
+   launcher is the boundary.
+3. A request may ask for one thing: a finding or a correction on a target, with a
+   reason, optionally closing an earlier note. That is `--on <target>`,
+   `--kind observation|correction`, `--reason <text>` and optionally
+   `--closes <cid>`, each at most once, its value in the next argument. Every other
+   record refuses: any other kind (a ruling, a verdict, an acceptance), any other
+   flag (`--session`, `--as`, `--root`, `--json`, `--report`, `--bind-actor`, a
+   measurement, a mapping), the `--flag=value` form, a positional, and a value that
+   reads as a flag. So do `epr flow claim`, `epr flow fulfill` and
+   `epr actor claim`: in a shift those are `native` steps the launcher runs itself.
+4. After the step, whatever its exit, the launcher drains the relay. The relay must
+   be a real directory, reached without following a link, directly inside the
+   step's operation directory; otherwise the operation refuses with nothing run
+   and nothing written through it. Each request must be a regular file, never a
+   link, FIFO or directory. At most 32 requests are drained per relay, the rest
+   are refused by name and left unrun. A request file may be at most 64 KiB and
+   its reason at most 16 KiB. The launcher checks the contract id and that the
+   request's worktree is this contract's. It parses the arguments against the
+   list above and builds the command itself:
+   `epr flow note --on … --kind … --reason … [--closes …] --session <s> --json`,
+   in the worktree, outside the sandbox, with `EPR_FLOW_NOTE_RELAY` removed.
+   Nothing but `epr flow note` is ever run from a request.
+5. The session is the launcher's where it knows it. For a Claude step the launcher
+   gave the session (`--session-id`, or the one it resumes), and the request must
+   carry exactly it. For a Codex step, epr uses the thread id the runtime exports,
+   which the launcher observes in the transcript. When the runtime exports none,
+   epr falls back to `codex-<pid>-<start>`, which the launcher cannot know; it
+   accepts that form on its shape alone. A step can therefore name another session
+   of that form. Other runtimes do not relay.
+6. The outcome (exit, output, the note's CID) is created beside each request, whole
+   and once, never through a link, and both files join the receipt's evidence. A
+   request that fails a check, or whose verb fails, makes the operation a refusal
+   that names it. A request with an outcome is never run again.
 
 When the launcher dies before it drains, recovery drains what waits as it
 reconciles the interrupted attempt, refuses there if a request fails, and carries
