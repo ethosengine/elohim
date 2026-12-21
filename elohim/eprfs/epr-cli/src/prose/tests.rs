@@ -33,8 +33,10 @@ const FIXTURE_CIDS: &[(&str, &str)] = &[
 
 /// The live rule set's eval floor: in how many of the live pairs (`prose-rules/eval/pairs.jsonl`)
 /// the "before" carries strictly more finding weight per word than the "after". Measured
-/// 2026-12-21 at 4/43 with `prose-rare-words` skipped (its frequency list is not yet chosen).
-/// A rule-set version bump must not lower this score; raise the floor when a version raises it.
+/// 2026-12-21 at 4/43 with `prose-rare-words` skipped (its frequency list is not yet chosen),
+/// and re-measured at 4/43 after the gloss check was tightened (only 5 pairs carry a finding on
+/// either side). A rule-set version bump must not lower this score; raise the floor when a
+/// version raises it.
 const EVAL_FLOOR: usize = 4;
 
 const GOLDEN: &str = "---\ntitle: Golden prose fixture\n---\n# Golden prose fixture\n\n\
@@ -248,6 +250,7 @@ fn eval_pairs_score() {
     };
     let mut overall = 0;
     let mut ties = 0;
+    let mut touched = 0;
     let mut per_rule: BTreeMap<String, usize> = BTreeMap::new();
     for pair in &pairs {
         let (before, nb) = score(&pair.before);
@@ -257,6 +260,9 @@ fn eval_pairs_score() {
             continue;
         }
         let total = |m: &BTreeMap<String, u64>| m.values().sum::<u64>();
+        if !before.is_empty() || !after.is_empty() {
+            touched += 1;
+        }
         if denser((total(&before), nb), (total(&after), na)) {
             overall += 1;
         } else if !denser((total(&after), na), (total(&before), nb)) {
@@ -278,7 +284,8 @@ fn eval_pairs_score() {
         );
     }
     println!(
-        "eval: overall: before worse in {overall}/{} ({ties} ties)",
+        "eval: overall: before worse in {overall}/{} ({ties} ties; {touched} pairs with a finding \
+         on either side)",
         pairs.len()
     );
     if live_pairs && live_rules {
@@ -604,4 +611,31 @@ fn profile_atoms_match_their_schema() {
         .expect("the live default composes the live atoms");
     assert_eq!(applied.rules.len(), live_rules.rules.len());
     assert_eq!(applied.skipped, live_rules.skipped);
+}
+
+#[test]
+fn the_sample_sentence_glosses_none_of_its_terms() {
+    // gate-reads: elohim/sdk/schemas/v1/prose-rules
+    let live = repo_root().join(super::rules::PROSE_RULES_DIR);
+    let rules = RuleSet::load(&repo_root(), &live, &folder()).expect("the live atoms load");
+    let profiles = ProfileSet::load(&live.join(PROFILES_DIR)).expect("the live profiles load");
+    let ontology_ref = elohim_epr::cid::compute_cid(b"hermetic test ontology");
+    let engine = Engine::from_parts(folder(), ontology_ref, rules, profiles);
+    let text = "In order to utilize the substrate, a steward runs a conductor on the household \
+                mesh, which is notarized by peers who check each entry before it joins the shared \
+                record that everyone else reads later.\n";
+    let file = engine
+        .check_text("sample.txt", text, DocKind::Text, None, 5, None)
+        .expect("the document checks");
+    let terms: Vec<String> = file
+        .findings
+        .iter()
+        .filter(|f| f.check == "term-needs-gloss")
+        .map(|f| f.text.to_lowercase())
+        .collect();
+    // "the substrate, a steward …" reads as an appositive marker (", a "), so it passes.
+    assert_eq!(
+        terms,
+        ["steward", "conductor", "household mesh", "notarized"]
+    );
 }

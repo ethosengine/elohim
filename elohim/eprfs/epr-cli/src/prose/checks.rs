@@ -4,8 +4,10 @@
 //! - `substitution`: every word-bounded occurrence of a listed phrase, longest first where two
 //!   overlap.
 //! - `term-needs-gloss`: a listed term's FIRST use in the document (headings are not uses),
-//!   when that sentence carries no gloss marker after the term or directly before it, and the
-//!   term is not the label of a link to an in-page anchor (`[steward](#steward)`).
+//!   unless that use is explained where it stands (a gloss marker within three words after the
+//!   term, the term in parentheses after a plain phrase, or the term after "called", "known as"
+//!   or "named"; see `glossed`) or is the label of a link to an in-page anchor
+//!   (`[steward](#steward)`).
 //! - `rare-word`: the first use of a word below the frequency floor, at least `min_len`
 //!   characters long, unless it is capitalised mid-sentence, an acronym, carries a digit or an
 //!   inner apostrophe, is (or inflects) a word a substitution or gloss rule lists, or is a
@@ -124,13 +126,44 @@ fn substitution(doc: &Document, rule: &LoadedRule, entries: &[Phrase], out: &mut
     }
 }
 
+/// Words that name the term they directly precede: "a layer called the substrate".
+const NAMING: [&str; 3] = ["called ", "known as ", "named "];
+/// The most words that may stand between a term and the gloss marker that explains it.
+const MARKER_REACH: usize = 2;
+
+/// Whether a term's use at `flat[at..at + len]` carries its explanation. Three shapes pass, and
+/// nothing else in the sentence counts:
+/// - a gloss marker starts within three words after the term, with no punctuation between
+///   ("X is …", "X layer means …", "X, a …", "X (…)"); "X, which is …" does not pass;
+/// - the term sits in parentheses directly after a plain phrase ("a shared lookup system (DHT)");
+/// - the term directly follows "called ", "known as " or "named ".
 fn glossed(flat: &str, at: usize, len: usize, markers: &[String]) -> bool {
     let (before, after) = (&flat[..at], &flat[at + len..]);
-    markers.iter().any(|marker| {
-        after.contains(marker.as_str())
-            || before.ends_with(marker.as_str())
-            || before.trim_end().ends_with(marker.trim_end())
-    })
+    let after_marker = markers.iter().any(|marker| {
+        after.match_indices(marker.as_str()).any(|(p, _)| {
+            let between = &after[..p];
+            let words = between
+                .split_whitespace()
+                .filter(|w| w.chars().any(char::is_alphanumeric))
+                .count();
+            words <= MARKER_REACH
+                && !between.contains(|c: char| ",;:()[]\u{2014}\u{2013}\u{1}".contains(c))
+        })
+    });
+    let trimmed = before.trim_end();
+    let parenthesised = trimmed.strip_suffix('(').is_some_and(|phrase| {
+        phrase
+            .trim_end()
+            .chars()
+            .last()
+            .is_some_and(char::is_alphanumeric)
+    }) && after.trim_start().starts_with(')');
+    let named = NAMING.iter().any(|naming| {
+        before
+            .strip_suffix(naming)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with(' '))
+    });
+    after_marker || parenthesised || named
 }
 
 fn gloss(
@@ -376,12 +409,15 @@ mod tests {
             TERM_NEEDS_GLOSS
         )
         .is_empty());
-        // A marker directly before the term explains it too.
-        assert!(of(
-            &run("It rests on a floor, the substrate."),
-            TERM_NEEDS_GLOSS
-        )
-        .is_empty());
+        // A marker before the term is not a gloss: "the floor, the substrate" names, not explains.
+        assert_eq!(
+            of(
+                &run("It rests on a floor, the substrate."),
+                TERM_NEEDS_GLOSS
+            )
+            .len(),
+            1
+        );
         // A link label to an in-page anchor points at the explanation: it passes, and it was
         // the first use, so the bare use after it passes too.
         let findings = run("Read about the [substrate](#substrate) first. The substrate holds.");
@@ -389,6 +425,39 @@ mod tests {
         // A heading is not a use.
         let findings = run("# Substrate\n\nThe substrate is the floor.\n");
         assert!(of(&findings, TERM_NEEDS_GLOSS).is_empty());
+    }
+
+    #[test]
+    fn a_gloss_counts_only_where_the_term_stands() {
+        let fires = |text: &str| -> Vec<String> {
+            of(&run(text), TERM_NEEDS_GLOSS)
+                .iter()
+                .map(|f| f.text.to_lowercase())
+                .collect()
+        };
+        // (a) A marker within three words after the term, with no punctuation between.
+        assert!(fires("The substrate is the floor.").is_empty());
+        assert!(fires("The substrate layer is the floor.").is_empty());
+        assert!(fires("The substrate, a shared floor, holds.").is_empty());
+        assert!(fires("The substrate (the shared floor) holds.").is_empty());
+        assert_eq!(
+            fires("The substrate holds what the floor is."),
+            ["substrate"]
+        );
+        assert_eq!(fires("The substrate, which is old, holds."), ["substrate"]);
+        // (b) The term in parentheses directly after a plain phrase.
+        assert!(fires("A shared floor (substrate) holds.").is_empty());
+        assert_eq!(fires("(substrate) holds."), ["substrate"]);
+        // (c) The term directly after "called", "known as" or "named".
+        assert!(fires("A floor called substrate holds.").is_empty());
+        assert!(fires("A floor known as substrate holds.").is_empty());
+        assert!(fires("A floor named substrate holds.").is_empty());
+        assert_eq!(fires("A floor renamed substrate holds."), ["substrate"]);
+        // "which is <term>" is not a gloss.
+        assert_eq!(
+            fires("The record, which is notarized, holds."),
+            ["notarized"]
+        );
     }
 
     #[test]
