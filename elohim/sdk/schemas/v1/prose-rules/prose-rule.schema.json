@@ -74,7 +74,7 @@
       }
     },
     {
-      "required": ["benchmark_ref", "note", "z", "slack_per_1k", "min_count", "min_words", "min_benchmark_words", "function_words", "candour_phrases"],
+      "required": ["benchmark_ref", "note", "z", "slack_per_1k", "min_count", "min_words", "min_shape_words", "min_benchmark_words", "function_words", "candour_phrases"],
       "properties": {
         "kind": { "const": "style-benchmark" },
         "benchmark_ref": {
@@ -88,10 +88,11 @@
           }
         },
         "note": { "$ref": "#/$defs/text", "description": "How to read what the rule reports, printed once above it." },
-        "z": { "type": "integer", "minimum": 0, "maximum": 100, "description": "A feature is over when its rate exceeds the benchmark's highest chunk and its mean + z standard deviations, by more than slack_per_1k. Whole numbers: the CID recipe refuses floats." },
+        "z": { "type": "integer", "minimum": 0, "maximum": 100, "description": "A feature is over when its rate exceeds the benchmark's highest chunk and its mean + z standard deviations, by more than slack_per_1k. A word shape or function word must also pass the count expected at that limit by z times its square root. Whole numbers: the CID recipe refuses floats." },
         "slack_per_1k": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "Occurrences per 1,000 words." },
         "min_count": { "$ref": "#/$defs/positive", "description": "A feature seen fewer times in the document is not reported." },
         "min_words": { "$ref": "#/$defs/positive", "description": "A document with fewer words of prose is not judged." },
+        "min_shape_words": { "$ref": "#/$defs/positive", "description": "A document with fewer words of prose has its word shapes and function words left unjudged." },
         "min_benchmark_words": { "$ref": "#/$defs/positive", "description": "Word shapes and function words are judged only against a benchmark of at least this many words." },
         "function_words": {
           "description": "The words measured one by one and kept in a word shape, where every other word becomes _.",

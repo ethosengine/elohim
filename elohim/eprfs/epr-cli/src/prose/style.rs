@@ -1158,6 +1158,12 @@ pub fn load_benchmark(
 
 /// A rule's limits: a feature is over when its rate exceeds the benchmark's highest chunk and
 /// its mean plus `z` standard deviations, by more than `slack_per_1k`.
+///
+/// A word shape or function word needs more. There are thousands of them, so in any one text some
+/// are high by chance, and the shorter the text the higher. Writing at the limit rate would show
+/// `limit x words / 1000` of one, give or take the square root of that (counts of rare events), so
+/// its count must also clear that expectation by `z` such steps. Measured per 1,000 words the
+/// margin grows as the document shrinks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
     pub z: u32,
@@ -1166,6 +1172,8 @@ pub struct Limits {
     pub min_count: usize,
     /// A document with fewer words is not judged.
     pub min_words: usize,
+    /// A document with fewer words has its function words and patterns left unjudged.
+    pub min_shape_words: usize,
     /// Function words and patterns are judged only against a benchmark of at least this many
     /// words.
     pub min_benchmark_words: usize,
@@ -1244,6 +1252,11 @@ pub struct StyleBlock {
     pub benchmark_sentence_words: Lengths,
     /// Every feature of [`MARKS`] beside the benchmark's, over or not.
     pub marks: Vec<Compared>,
+    /// The document is long enough to judge at all.
+    pub judged: bool,
+    /// How many features are over in the whole document: more than `findings` when only an
+    /// edit's additions are reported. At 0 a judged document is within the benchmark.
+    pub over: usize,
     /// What a guard left unjudged, and why.
     pub skipped: Vec<String>,
     pub findings: Vec<StyleFinding>,
@@ -1264,13 +1277,21 @@ struct Comparison<'a> {
     words: usize,
     base: &'a Spread,
     limits: &'a Limits,
+    /// One of thousands of shapes and words, which must also clear chance.
+    shape: bool,
 }
 
 impl Comparison<'_> {
     fn limit(&self) -> Milli {
         let z = self.base.sd.0.saturating_mul(u64::from(self.limits.z));
         let spread = self.base.max.0.max(self.base.mean.0.saturating_add(z));
-        Milli(spread.saturating_add(u64::from(self.limits.slack_per_1k) * 1000))
+        let limit = Milli(spread.saturating_add(u64::from(self.limits.slack_per_1k) * 1000));
+        if !self.shape || self.words == 0 {
+            return limit;
+        }
+        let expected = limit.as_f64() * self.words as f64 / 1000.0;
+        let least = expected + f64::from(self.limits.z) * expected.sqrt();
+        Milli::nearest(least * 1000.0 / self.words as f64)
     }
 
     /// The two sides of `count / words > limit`, cross-multiplied.
@@ -1392,11 +1413,12 @@ pub fn judge(
 ) -> StyleBlock {
     let measured = measure(doc, lists);
     let words = measured.words();
-    let compare = |count: usize, base| Comparison {
+    let compare = |count: usize, base, shape| Comparison {
         count,
         words,
         base,
         limits,
+        shape,
     };
     let quoted = |spans: &[Span]| -> Vec<Span> {
         match added {
@@ -1423,10 +1445,12 @@ pub fn judge(
         sentence_words: lengths(measured.sentence_words.clone()),
         benchmark_sentence_words: benchmark.summary.sentence_words,
         marks: Vec::new(),
+        judged: words >= limits.min_words,
+        over: 0,
         skipped: Vec::new(),
         findings: Vec::new(),
     };
-    let judged = words >= limits.min_words;
+    let judged = block.judged;
     if !judged {
         block.skipped.push(format!(
             "not judged: {words} words of prose, under the rule's {}",
@@ -1440,13 +1464,14 @@ pub fn judge(
         let Some(base) = benchmark.marks.get(id) else {
             continue;
         };
-        let comparison = compare(spans.len(), base);
+        let comparison = compare(spans.len(), base, false);
         let compared = comparison.compared(id, named(id, label.to_string()), true);
         block.marks.push(compared.clone());
         if !judged || limits.allowed.contains(id) || !comparison.over() {
             continue;
         }
         over_marks.insert(id);
+        block.over += 1;
         let quoted = quoted(spans);
         if !quoted.is_empty() {
             block.findings.push(StyleFinding {
@@ -1480,6 +1505,13 @@ pub fn judge(
         return block;
     }
     block.distance = distances(&measured, benchmark);
+    if words < limits.min_shape_words {
+        block.skipped.push(format!(
+            "word shapes and function words not judged: {words} words of prose, under the rule's {}",
+            limits.min_shape_words
+        ));
+        return block;
+    }
     let unlisted = Spread {
         max: benchmark.unlisted_pattern_max,
         ..Spread::default()
@@ -1502,7 +1534,7 @@ pub fn judge(
                     .any(|mark| over_marks.contains(mark))
         })
         .filter_map(|(feature, spans, base)| {
-            let comparison = compare(spans.len(), base.unwrap_or(&unlisted));
+            let comparison = compare(spans.len(), base.unwrap_or(&unlisted), true);
             comparison.over().then(|| {
                 let excess = comparison.excess();
                 (excess, feature, spans, comparison, base.is_some())
@@ -1525,6 +1557,7 @@ pub fn judge(
             continue;
         }
         shown.push(feature);
+        block.over += 1;
         let quoted = quoted(spans);
         if quoted.is_empty() {
             continue;
@@ -1597,6 +1630,7 @@ mod tests {
             slack_per_1k: 2,
             min_count: 2,
             min_words: 1,
+            min_shape_words: 1,
             min_benchmark_words: 1,
             named: BTreeMap::new(),
             allowed: BTreeSet::new(),
@@ -1784,6 +1818,30 @@ mod tests {
     }
 
     #[test]
+    fn a_shape_must_clear_chance_and_a_mark_need_not() {
+        // A limit of 4 per 1,000 words: at 1,000 words 4 are expected and the count must pass
+        // 4 + 3 x 2 = 10; at 9,000 it is 36 + 3 x 6 = 54, or 6 per 1,000.
+        let base = Spread {
+            max: Milli(2000),
+            ..Spread::default()
+        };
+        let limits = limits();
+        let over = |count, words, shape| {
+            Comparison {
+                count,
+                words,
+                base: &base,
+                limits: &limits,
+                shape,
+            }
+            .over()
+        };
+        assert!(!over(10, 1000, true) && over(11, 1000, true));
+        assert!(!over(54, 9000, true) && over(55, 9000, true));
+        assert!(!over(4, 1000, false) && over(5, 1000, false));
+    }
+
+    #[test]
     fn the_distance_measures_function_words_and_judges_nothing() {
         let plain = "The dog sat. It is a cat and the hat is not here.\n";
         let base = sources(&[
@@ -1812,6 +1870,7 @@ mod tests {
         let base = benchmark("A dog, a cat and a car. It is a hat and a coat.\n");
         let text = "Not a dog but a cat. Not a car but a bus. Not a hat but a coat.\n";
         let block = judged(text, &base, &limits());
+        assert_eq!(block.over, block.findings.len());
         // The benchmark lists neither word, so each stands for the shapes around it.
         assert_eq!(features(&block)[..2], ["but", "not"]);
         assert_eq!(block.findings[0].compared.count, 3);
@@ -1834,6 +1893,12 @@ mod tests {
             "{:?}",
             block.skipped
         );
+
+        let mut few = limits();
+        few.min_shape_words = 19;
+        let block = judged(text, &base, &few);
+        assert!(block.judged && block.findings.is_empty());
+        assert!(block.skipped[1].contains("18 words of prose, under the rule's 19"));
 
         let mut short = limits();
         short.min_words = 1000;

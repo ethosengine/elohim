@@ -94,6 +94,8 @@ pub struct RuleAtom {
     #[serde(default)]
     pub min_words: Option<usize>,
     #[serde(default)]
+    pub min_shape_words: Option<usize>,
+    #[serde(default)]
     pub min_benchmark_words: Option<usize>,
     #[serde(default)]
     pub function_words: Option<Vec<String>>,
@@ -270,6 +272,7 @@ pub fn validate_atom(atom: &RuleAtom) -> Result<(), String> {
         ("slack_per_1k", atom.slack_per_1k.is_some()),
         ("min_count", atom.min_count.is_some()),
         ("min_words", atom.min_words.is_some()),
+        ("min_shape_words", atom.min_shape_words.is_some()),
         ("min_benchmark_words", atom.min_benchmark_words.is_some()),
         ("function_words", atom.function_words.is_some()),
         ("candour_phrases", atom.candour_phrases.is_some()),
@@ -292,6 +295,7 @@ pub fn validate_atom(atom: &RuleAtom) -> Result<(), String> {
             "slack_per_1k",
             "min_count",
             "min_words",
+            "min_shape_words",
             "min_benchmark_words",
             "function_words",
             "candour_phrases",
@@ -383,6 +387,7 @@ fn validate_style(atom: &RuleAtom) -> Result<(), String> {
     for (key, value) in [
         ("min_count", atom.min_count),
         ("min_words", atom.min_words),
+        ("min_shape_words", atom.min_shape_words),
         ("min_benchmark_words", atom.min_benchmark_words),
     ] {
         if require(value, key)? < 1 {
@@ -535,6 +540,7 @@ fn compile_style(repo_root: &Path, atom: &RuleAtom) -> Result<Compiled, String> 
             slack_per_1k: atom.slack_per_1k.unwrap_or_default(),
             min_count: atom.min_count.unwrap_or_default(),
             min_words: atom.min_words.unwrap_or_default(),
+            min_shape_words: atom.min_shape_words.unwrap_or_default(),
             min_benchmark_words: atom.min_benchmark_words.unwrap_or_default(),
             named: atom.named.clone().unwrap_or_default(),
             allowed: BTreeSet::new(),

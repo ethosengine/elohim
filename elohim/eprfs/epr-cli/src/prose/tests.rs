@@ -31,7 +31,7 @@ const FIXTURE_CIDS: &[(&str, &str)] = &[
     ),
     (
         "prose-style-benchmark",
-        "bafyreiaqfp2ogolts6wiuqorc27oqgoy4jpfde5y5e2yxboxddmfcgfwze",
+        "bafyreic5cbysnzfjgtpav6pt5mr3iz7ogbm3ftgajyhgqqprcz66xnklha",
     ),
 ];
 
@@ -753,6 +753,33 @@ fn advice_names_a_style_habit_only_when_the_edit_adds_to_it() {
     let block = advise(&format!("{prior}We sat \u{2014} down.\n"));
     assert!(block.contains("dashes used as asides"), "{block}");
     assert!(block.contains("L91 \"We sat \u{2014} down.\""), "{block}");
+}
+
+#[test]
+fn a_document_with_no_style_finding_says_which_kind_of_nothing_it_is() {
+    let engine = engine();
+    let shown = |text: &str, prior: Option<&str>| {
+        let file = engine
+            .check_text("d.md", text, DocKind::Markdown, prior, 0, None)
+            .expect("the document checks");
+        let text = engine.report(vec![file], None).text();
+        assert!(!text.contains("style against"), "{text}");
+        text
+    };
+    let clean = shown(&dashed(4), None);
+    assert!(clean.contains("  style: within the benchmark ("), "{clean}");
+    let short = shown("We sat down.\n", None);
+    assert!(
+        short.contains("  style: not judged: 3 words of prose"),
+        "{short}"
+    );
+    // An edit that adds nothing leaves a document over its limits: that is not clean.
+    let prior = dashed(6);
+    let old = shown(&format!("{prior}We sat down.\n"), Some(&prior));
+    assert!(
+        old.contains("  style: 1 over in the whole document, none added here"),
+        "{old}"
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 {
   "id": "prose-profile-public-plain",
-  "version": 2,
+  "version": 3,
   "title": "Plain writing for the public",
   "audience": "Anyone who meets the project for the first time and reads it in a second language, on a phone, or in a hurry.",
   "guide": "genesis/docs/writing-style-guide.md",
@@ -22,7 +22,7 @@
       "off": false
     },
     {
-      "rule": "prose-style-benchmark@1",
+      "rule": "prose-style-benchmark@2",
       "off": false
     }
   ],

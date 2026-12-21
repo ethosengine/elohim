@@ -61,7 +61,7 @@
           },
           "params": {
             "type": "object",
-            "description": "Overrides of the rule kind's numeric params: floor_permille and min_len (rare-word); max_sentence_words and max_paragraph_sentences (sentence-shape); z, slack_per_1k, min_count, min_words and min_benchmark_words (style-benchmark).",
+            "description": "Overrides of the rule kind's numeric params: floor_permille and min_len (rare-word); max_sentence_words and max_paragraph_sentences (sentence-shape); z, slack_per_1k, min_count, min_words, min_shape_words and min_benchmark_words (style-benchmark).",
             "additionalProperties": false,
             "properties": {
               "floor_permille": {
@@ -96,6 +96,10 @@
                 "minimum": 1
               },
               "min_words": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "min_shape_words": {
                 "type": "integer",
                 "minimum": 1
               },

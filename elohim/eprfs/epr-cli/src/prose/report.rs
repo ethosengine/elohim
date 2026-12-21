@@ -163,6 +163,23 @@ fn style_line(f: &StyleFinding, rule_id: &str) -> String {
     )
 }
 
+/// The one line for a document with no style finding to show: clean, over only outside the edit,
+/// or not judged, which is never reported as clean.
+fn quiet(block: &StyleBlock) -> String {
+    let left = block.skipped.join("; ");
+    if !block.judged {
+        return left;
+    }
+    let mut line = match block.over {
+        0 => "within the benchmark".to_string(),
+        n => format!("{n} over in the whole document, none added here"),
+    };
+    if !left.is_empty() {
+        line.push_str(&format!(" ({left})"));
+    }
+    line
+}
+
 /// A hook's short advice block for one file: the document-wide style findings the edit added to,
 /// then at most `limit` of its worst sentences (already
 /// net-new when the report was), each with the findings inside it. Empty when nothing ranks,
@@ -278,6 +295,10 @@ impl Report {
                 None => "  profile: none (no profile atom; every rule runs as authored)\n".into(),
             });
             for block in &file.style {
+                if block.findings.is_empty() {
+                    out.push_str(&format!("  style: {}\n", quiet(block)));
+                    continue;
+                }
                 out.push_str(&format!(
                     "  style against {} ({} words in {} chunk{}): {} over\n",
                     block.benchmark,

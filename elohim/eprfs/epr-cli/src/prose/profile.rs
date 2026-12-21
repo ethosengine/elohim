@@ -361,6 +361,7 @@ fn params_of(kind: RuleKind) -> &'static [(&'static str, u32, u32)] {
             ("slack_per_1k", 0, 1000),
             ("min_count", 1, u32::MAX),
             ("min_words", 1, u32::MAX),
+            ("min_shape_words", 1, u32::MAX),
             ("min_benchmark_words", 1, u32::MAX),
         ],
         RuleKind::Substitution | RuleKind::TermNeedsGloss => &[],
@@ -494,6 +495,7 @@ pub(crate) fn apply(
                 for (key, slot) in [
                     ("min_count", &mut limits.min_count),
                     ("min_words", &mut limits.min_words),
+                    ("min_shape_words", &mut limits.min_shape_words),
                     ("min_benchmark_words", &mut limits.min_benchmark_words),
                 ] {
                     if let Some(value) = param(key) {

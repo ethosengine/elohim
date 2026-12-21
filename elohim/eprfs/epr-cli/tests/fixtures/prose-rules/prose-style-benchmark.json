@@ -22,6 +22,7 @@
   "slack_per_1k": 2,
   "min_count": 5,
   "min_words": 300,
+  "min_shape_words": 1500,
   "min_benchmark_words": 2000,
   "named": {
     "em-dash": "dashes used as asides",
