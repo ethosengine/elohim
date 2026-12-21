@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "epr:schema:prose-rule",
   "title": "ProseRuleAtom",
-  "description": "Source of truth: this schema defines the four kinds of advice the prose checker can give. The atom id matches the filename stem.",
+  "description": "Source of truth: this schema defines the five kinds of advice the prose checker can give. The atom id matches the filename stem.",
   "type": "object",
   "unevaluatedProperties": false,
   "required": ["id", "version", "kind", "title", "reason_clause", "weight", "sources", "established_by"],
@@ -71,6 +71,44 @@
         "kind": { "const": "sentence-shape" },
         "max_sentence_words": { "$ref": "#/$defs/positive" },
         "max_paragraph_sentences": { "$ref": "#/$defs/positive" }
+      }
+    },
+    {
+      "required": ["benchmark_ref", "factor", "slack_per_1k", "min_count", "min_words", "min_benchmark_words", "function_words"],
+      "properties": {
+        "kind": { "const": "style-benchmark" },
+        "benchmark_ref": {
+          "description": "A benchmark file (written by epr prose fingerprint --benchmark-out) and the CID its bytes must have.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "cid"],
+          "properties": {
+            "path": { "$ref": "#/$defs/text" },
+            "cid": { "$ref": "#/$defs/text" }
+          }
+        },
+        "factor": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "A feature is over when its rate exceeds benchmark x factor + slack_per_1k. Whole numbers: the CID recipe refuses floats." },
+        "slack_per_1k": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "Occurrences per 1,000 words." },
+        "min_count": { "$ref": "#/$defs/positive", "description": "A feature seen fewer times in the document is not reported." },
+        "min_words": { "$ref": "#/$defs/positive", "description": "A document with fewer words of prose is not judged." },
+        "min_benchmark_words": { "$ref": "#/$defs/positive", "description": "Word shapes are judged only against a benchmark of at least this many words." },
+        "function_words": {
+          "description": "The words a word shape keeps; every other word becomes _.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 150,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z']*$" }
+        },
+        "named": {
+          "description": "Plain names for features, by mark id or word shape.",
+          "type": "object",
+          "propertyNames": { "anyOf": [
+            { "enum": ["em-dash", "semicolon", "colon", "parentheses", "exclamation-mark", "question-mark", "italic", "bold"] },
+            { "pattern": " " }
+          ] },
+          "additionalProperties": { "$ref": "#/$defs/text" }
+        }
       }
     }
   ],

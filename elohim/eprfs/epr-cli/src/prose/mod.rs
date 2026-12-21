@@ -1,8 +1,9 @@
 //! `epr prose`: the native prose checker's deterministic floor.
 //!
 //! Each purpose is a content-addressed rule atom under [`rules::PROSE_RULES_DIR`]; this module
-//! reads them, extracts a document's prose ([`extract`]), runs the four check kinds
-//! ([`checks`]) and ranks sentences by summed finding weight ([`report`]). The same text under
+//! reads them, extracts a document's prose ([`extract`]), runs the four check kinds that name a
+//! place in it ([`checks`]), measures its style against a benchmark ([`style`]) and ranks
+//! sentences by summed finding weight ([`report`]). The same text under
 //! the same atoms and ontology gives the same bytes, in the human reading and in `--json`.
 //! Which rules run, and with what weights and limits, is a style profile's composition
 //! ([`profile`]): the engine knows no audience by name. Advice only: a finding never changes the
@@ -13,17 +14,22 @@
 //!                            [--root DIR]
 //! epr prose advise --path P [--prior-file F | --net-new REV] [--profile ID] [--rules DIR]
 //!                           [--root DIR]
+//! epr prose fingerprint <PATH>... | --manifest M [--json] [--top N] [--rules DIR] [--root DIR]
+//!                       [--benchmark-out FILE --id ID [--note TEXT] [--pin-rule ATOM]]
 //! ```
 //!
 //! `advise` is the hook's form: at most [`ADVICE_LIMIT`] net-new worst sentences of one file as
 //! a short block, nothing when the edit adds no finding, and exit 0 whatever happens (a reason
-//! it could not run goes to stderr).
+//! it could not run goes to stderr). `fingerprint` measures the pooled style of a sample set;
+//! with a manifest of cited samples it writes the benchmark file a rule pins ([`corpus`]).
 
 pub mod checks;
+mod corpus;
 pub mod extract;
 pub mod profile;
 pub mod report;
 pub mod rules;
+pub mod style;
 
 #[cfg(test)]
 mod tests;
@@ -40,7 +46,8 @@ use crate::frames::{line_delta, load_ontology, Folder};
 use extract::{DocKind, Document};
 use profile::{ProfileRef, ProfileSet};
 use report::{FileReport, Report, RuleRef, SkippedRule};
-use rules::{RuleSet, PROSE_RULES_DIR};
+use rules::{Compiled, RuleSet, PROSE_RULES_DIR};
+use style::{RuleName, StyleBlock};
 
 /// The usage line `epr prose --help` prints.
 pub const USAGE: &str = "usage: epr prose check <PATH>... [--json] [--net-new REV] [--top N] \
@@ -60,7 +67,18 @@ usage: epr prose advise --path P [--prior-file F | --net-new REV] [--profile ID]
 [--root DIR]\n\n\
 For a hook after an edit: prints at most five of P's worst sentences among the findings on \
 lines added over F's bytes (a missing F is an empty prior; without F, over REV, default HEAD), \
-with their suggestions, and nothing when there are none. Always exits 0.";
+with their suggestions, and nothing when there are none. Always exits 0.\n\n\
+usage: epr prose fingerprint <PATH>... | --manifest M [--json] [--top N] [--rules DIR] \
+[--root DIR] [--benchmark-out FILE --id ID [--note TEXT] [--pin-rule ATOM]]\n\n\
+Measures the style of the given files as one sample set: how often they use each sentence mark, \
+each kind of emphasis and each word shape, and how long their sentences run.\n  \
+--manifest M       read the samples from M, one JSON object per line (path relative to M, title, \
+source, url, licence, sha256, words), refuse one whose bytes are not its sha256, and show the \
+sources side by side\n  \
+--benchmark-out F  write the benchmark file (numbers and citations, no sample text) to F and \
+print its CID\n  \
+--pin-rule ATOM    then write that CID into the rule atom's benchmark_ref\n  \
+--top N            word shapes listed in the human reading (default 20)";
 
 /// The most worst sentences `epr prose advise` prints.
 pub const ADVICE_LIMIT: usize = 5;
@@ -148,14 +166,17 @@ impl Engine {
         let (rules, profile) = self.rules_for(text, kind, profile)?;
         let doc = Document::parse(text, kind, &self.folder);
         let mut findings = checks::check(&doc, &rules);
-        if let Some(prior) = prior {
+        let added: Option<Vec<(usize, usize)>> = prior.map(|prior| {
             let (added, _) = line_delta(prior, text);
-            let ranges: Vec<(usize, usize)> = added
+            added
                 .iter()
                 .map(|(offset, line)| (*offset, offset + line.len()))
-                .collect();
-            findings = report::only_added(findings, &ranges);
+                .collect()
+        });
+        if let Some(ranges) = &added {
+            findings = report::only_added(findings, ranges);
         }
+        let style = style_blocks(&doc, &rules, added.as_deref());
         let worst = report::rank(&doc, &findings, top);
         Ok(FileReport {
             path: label.to_string(),
@@ -163,6 +184,7 @@ impl Engine {
             words: doc.word_count(),
             sentences: doc.prose_sentences().count(),
             headings: doc.paragraphs.iter().filter(|p| p.heading).count(),
+            style,
             findings,
             worst,
         })
@@ -198,6 +220,41 @@ impl Engine {
             files,
         }
     }
+}
+
+/// The document judged by every style-benchmark rule in `rules`.
+fn style_blocks(
+    doc: &Document,
+    rules: &RuleSet,
+    added: Option<&[(usize, usize)]>,
+) -> Vec<StyleBlock> {
+    let mut out = Vec::new();
+    for rule in &rules.rules {
+        let Compiled::Style {
+            benchmark,
+            benchmark_cid,
+            function_words,
+            limits,
+        } = &rule.compiled
+        else {
+            continue;
+        };
+        let name = RuleName {
+            id: &rule.atom.id,
+            cid: rule.cid.to_string(),
+            weight: rule.atom.weight,
+            benchmark_cid,
+        };
+        out.push(style::judge(
+            doc,
+            &name,
+            benchmark,
+            function_words,
+            limits,
+            added,
+        ));
+    }
+    out
 }
 
 struct Args {
@@ -461,6 +518,7 @@ pub fn run(args: &[String]) -> Result<ExitCode, String> {
     match args.first().map(String::as_str) {
         Some("check") => check(&args[1..]),
         Some("advise") => Ok(advise(&args[1..])),
+        Some("fingerprint") => corpus::fingerprint(&args[1..]),
         Some("--help" | "-h" | "help") => {
             println!("{USAGE}");
             Ok(ExitCode::SUCCESS)

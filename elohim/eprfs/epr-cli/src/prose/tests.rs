@@ -29,6 +29,10 @@ const FIXTURE_CIDS: &[(&str, &str)] = &[
         "prose-sentence-shape",
         "bafyreieczkdo5ljriqft2dhblogwkvdkkdfp2iamzmvaaxqqywbfag2v7e",
     ),
+    (
+        "prose-style-benchmark",
+        "bafyreide7v53bgcdaxyehfixiferqjtljkf25uex2m4y2yfduevvlzupne",
+    ),
 ];
 
 /// The live rule set's eval floor: in how many of the live pairs (`prose-rules/eval/pairs.jsonl`)
@@ -369,10 +373,10 @@ fn the_default_profile_composes_every_rule_unchanged_and_is_named() {
     let profile = file.profile.expect("a profile is named");
     assert_eq!(
         (profile.id.as_str(), profile.version, profile.selected_by),
-        (DEFAULT_PROFILE, 1, SelectedBy::Default)
+        (DEFAULT_PROFILE, 2, SelectedBy::Default)
     );
     assert_eq!(
-        profile.cid, "bafyreidzd6zvcoxn4476ttoyvgrrhwgcwz3p2v5j2qaaoe367m2ntwt4cm",
+        profile.cid, "bafyreigndu7bfwx3b6vxxoeugdt3ehllulmlrlyf2stuyx2haukv3ib73u",
         "the fixture default profile's CID"
     );
     // Same findings as the rule set run as authored: the default changes nothing.
@@ -473,7 +477,7 @@ fn extends_overrides_params_by_rule() {
     let resolved = set
         .resolve("prose-profile-early-reader")
         .expect("it resolves");
-    assert_eq!(resolved.rows.len(), 4);
+    assert_eq!(resolved.rows.len(), 5);
     assert_eq!(
         resolved.rows["prose-sentence-shape"].1.params["max_sentence_words"],
         15
@@ -639,4 +643,132 @@ fn the_sample_sentence_glosses_none_of_its_terms() {
         terms,
         ["steward", "conductor", "household mesh", "notarized"]
     );
+}
+
+#[test]
+fn the_fixture_benchmark_rebuilds_byte_for_byte() {
+    let dir = fixture_dir().join("benchmarks");
+    let words = super::rules::function_words(&fixture_dir()).expect("the fixture lists them");
+    let built = super::corpus::rebuild(
+        &dir.join("manifest.jsonl"),
+        "prose-benchmark-fixture",
+        "fixture",
+        &words,
+        &folder(),
+    )
+    .expect("the manifest measures");
+    let stored = std::fs::read_to_string(dir.join("prose-benchmark-fixture.json"))
+        .expect("the fixture benchmark reads");
+    assert_eq!(built.file_text().expect("it serialises"), stored);
+}
+
+/// 320 words in short plain sentences, with `dashes` em dashes.
+fn dashed(dashes: usize) -> String {
+    let mut out = String::new();
+    for n in 0..40 {
+        let dash = if n < dashes { " \u{2014}" } else { "" };
+        out.push_str(&format!("The cat sat{dash} by the old door.\n\n"));
+    }
+    out.push_str(&"We will go home when it is done.\n\n".repeat(5));
+    out
+}
+
+fn style_findings(engine: &Engine, text: &str) -> Vec<String> {
+    let file = engine
+        .check_text("d.md", text, DocKind::Markdown, None, 5, None)
+        .expect("the document checks");
+    file.style
+        .iter()
+        .flat_map(|b| b.findings.iter().map(|f| f.compared.feature.clone()))
+        .collect()
+}
+
+#[test]
+fn a_style_finding_belongs_to_the_document_and_a_profile_tunes_it() {
+    let engine = engine();
+    let text = dashed(6);
+    let file = engine
+        .check_text("d.md", &text, DocKind::Markdown, None, 5, None)
+        .expect("the document checks");
+    assert_eq!(file.style.len(), 1);
+    assert_eq!(style_findings(&engine, &text), ["em-dash"]);
+    assert!(file.findings.iter().all(|f| f.check != "style-benchmark"));
+    let report = engine.report(vec![file], None);
+    let shown = report.text();
+    assert!(
+        shown.contains("dashes used as asides: 18.8 per 1,000 words (6 times), benchmark 0.0"),
+        "{shown}"
+    );
+    assert!(shown.contains("word shapes not judged"), "{shown}");
+    assert!(report.json().contains("\"benchmarkPer1k\": 0.0"));
+    // Four dashes are under the rule's five.
+    assert!(style_findings(&engine, &dashed(4)).is_empty());
+
+    let with = |row: serde_json::Value| {
+        let (_dir, set) = profiles_from(&[profile_atom(
+            DEFAULT_PROFILE,
+            None,
+            serde_json::json!([row]),
+        )]);
+        engine_with(set.expect("the profiles load"))
+    };
+    let rule = "prose-style-benchmark@1";
+    let on = with(serde_json::json!({"rule": rule}));
+    assert_eq!(style_findings(&on, &text), ["em-dash"]);
+    for quiet in [
+        serde_json::json!({"rule": rule, "off": true}),
+        serde_json::json!({"rule": rule, "allow": ["em-dash"]}),
+        serde_json::json!({"rule": rule, "params": {"factor": 1, "slack_per_1k": 19}}),
+        serde_json::json!({"rule": rule, "params": {"min_words": 400}}),
+    ] {
+        assert!(
+            style_findings(&with(quiet.clone()), &text).is_empty(),
+            "{quiet}"
+        );
+    }
+    let err = with(serde_json::json!({"rule": rule, "params": {"factor": 0}}))
+        .check_text("d.md", &text, DocKind::Markdown, None, 5, None)
+        .unwrap_err();
+    assert!(err.contains("must lie in 1..1000"), "{err}");
+}
+
+#[test]
+fn advice_names_a_style_habit_only_when_the_edit_adds_to_it() {
+    let engine = engine();
+    let prior = dashed(6);
+    let advise = |text: &str| {
+        let file = engine
+            .check_text("d.md", text, DocKind::Markdown, Some(&prior), 5, None)
+            .expect("the document checks");
+        report::advice(&file, ADVICE_LIMIT)
+    };
+    assert_eq!(advise(&format!("{prior}We sat down.\n")), "");
+    let block = advise(&format!("{prior}We sat \u{2014} down.\n"));
+    assert!(block.contains("dashes used as asides"), "{block}");
+    assert!(block.contains("L91 \"We sat \u{2014} down.\""), "{block}");
+}
+
+#[test]
+fn rule_atoms_match_their_schema() {
+    // gate-reads: elohim/sdk/schemas/v1/prose-rules
+    let live = repo_root().join(super::rules::PROSE_RULES_DIR);
+    let read = |path: &std::path::Path| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(path).expect("it reads")).expect("it parses")
+    };
+    let schema = read(&live.join("prose-rule.schema.json"));
+    let validator = jsonschema::validator_for(&schema).expect("the schema compiles");
+    let atoms = super::rules::atom_paths(&live)
+        .expect("the live atoms list")
+        .expect("the directory is there");
+    assert!(atoms.len() >= 5);
+    for path in atoms {
+        let errors: Vec<String> = validator
+            .iter_errors(&read(&path))
+            .map(|e| e.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{}: {errors:?}", path.display());
+    }
+    // Every live rule can run: its list or benchmark is present and is the pinned bytes.
+    let rules = RuleSet::load(&repo_root(), &live, &folder()).expect("the live atoms load");
+    assert!(rules.skipped.is_empty(), "{:?}", rules.skipped);
 }

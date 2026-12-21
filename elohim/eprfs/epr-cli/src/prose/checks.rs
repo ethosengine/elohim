@@ -1,4 +1,5 @@
-//! The four check kinds. Each reads a parsed [`Document`] under one rule and returns findings in
+//! The four check kinds that report a place in the text (the fifth, `style-benchmark`, judges a
+//! whole document: [`super::style`]). Each reads a parsed [`Document`] under one rule and returns findings in
 //! the contract's shape; nothing here reads a file or the clock.
 //!
 //! - `substitution`: every word-bounded occurrence of a listed phrase, longest first where two
@@ -60,6 +61,8 @@ pub fn check(doc: &Document, rules: &RuleSet) -> Vec<Finding> {
                 max_words,
                 max_sentences,
             } => shape(doc, rule, *max_words, *max_sentences, &mut out),
+            // A rate belongs to the document: `Engine::check_text` reports it apart.
+            Compiled::Style { .. } => {}
         }
     }
     out.sort_by(|a, b| {

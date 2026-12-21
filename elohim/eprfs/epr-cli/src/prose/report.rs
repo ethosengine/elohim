@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::checks::SENTENCE_WORDS;
 use super::extract::Document;
 use super::profile::ProfileRef;
+use super::style::{StyleBlock, StyleFinding};
 use crate::frames::short_cid;
 
 /// One finding (contract shape). `start`/`end` are byte offsets in the original file.
@@ -47,6 +48,10 @@ pub struct FileReport {
     pub sentences: usize,
     /// Headings, counted apart: a heading is not a sentence.
     pub headings: usize,
+    /// The document's style against each benchmark rule. Its findings carry weight and belong to
+    /// the document, so they rank no sentence and are not in `findings`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub style: Vec<StyleBlock>,
     pub findings: Vec<Finding>,
     pub worst: Vec<Worst>,
 }
@@ -135,20 +140,46 @@ fn finding_line(f: &Finding) -> String {
     format!("{}{what}{suggest} [{}]", f.check, f.rule_id)
 }
 
-/// A hook's short advice block for one file: at most `limit` of its worst sentences (already
+/// One document-wide finding: the feature, its rate beside the benchmark's, and where it stands.
+fn style_line(f: &StyleFinding, rule_id: &str) -> String {
+    let places: Vec<String> = f
+        .instances
+        .iter()
+        .map(|i| format!("L{} \"{}\"", i.line, i.text))
+        .collect();
+    format!(
+        "{}: {} per 1,000 words ({} times), benchmark {}, limit {}; {} [{rule_id}]",
+        f.compared.name,
+        f.compared.per_1k.short(),
+        f.compared.count,
+        f.compared.benchmark_per_1k.short(),
+        f.compared.limit_per_1k.short(),
+        places.join("; "),
+    )
+}
+
+/// A hook's short advice block for one file: the document-wide style findings the edit added to,
+/// then at most `limit` of its worst sentences (already
 /// net-new when the report was), each with the findings inside it. Empty when nothing ranks,
 /// so a hook prints nothing for a clean edit.
 pub fn advice(file: &FileReport, limit: usize) -> String {
     let shown: Vec<&Worst> = file.worst.iter().take(limit).collect();
-    if shown.is_empty() {
+    let style: usize = file.style.iter().map(|b| b.findings.len()).sum();
+    if shown.is_empty() && style == 0 {
         return String::new();
     }
+    let total = file.findings.len() + style;
     let mut out = format!(
         "prose advice for {} ({} new finding{}; advice only):\n",
         file.path,
-        file.findings.len(),
-        if file.findings.len() == 1 { "" } else { "s" }
+        total,
+        if total == 1 { "" } else { "s" }
     );
+    for block in &file.style {
+        for f in &block.findings {
+            out.push_str(&format!("  {}\n", style_line(f, &block.rule_id)));
+        }
+    }
     for worst in shown {
         out.push_str(&format!(
             "  L{} score {}: {}\n",
@@ -237,6 +268,20 @@ impl Report {
                 ),
                 None => "  profile: none (no profile atom; every rule runs as authored)\n".into(),
             });
+            for block in &file.style {
+                out.push_str(&format!(
+                    "  style against {} ({} words): {} over\n",
+                    block.benchmark,
+                    block.benchmark_words,
+                    block.findings.len()
+                ));
+                for f in &block.findings {
+                    out.push_str(&format!("     {}\n", style_line(f, &block.rule_id)));
+                }
+                for reason in &block.skipped {
+                    out.push_str(&format!("     {reason}\n"));
+                }
+            }
             for (n, worst) in file.worst.iter().enumerate() {
                 out.push_str(&format!(
                     "  {}. L{} score {}: {}\n",

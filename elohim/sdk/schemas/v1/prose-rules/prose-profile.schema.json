@@ -61,7 +61,7 @@
           },
           "params": {
             "type": "object",
-            "description": "Overrides of the rule kind's numeric params: floor_permille and min_len (rare-word); max_sentence_words and max_paragraph_sentences (sentence-shape).",
+            "description": "Overrides of the rule kind's numeric params: floor_permille and min_len (rare-word); max_sentence_words and max_paragraph_sentences (sentence-shape); factor, slack_per_1k, min_count, min_words and min_benchmark_words (style-benchmark).",
             "additionalProperties": false,
             "properties": {
               "floor_permille": {
@@ -80,13 +80,35 @@
               "max_paragraph_sentences": {
                 "type": "integer",
                 "minimum": 1
+              },
+              "factor": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000
+              },
+              "slack_per_1k": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              "min_count": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "min_words": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "min_benchmark_words": {
+                "type": "integer",
+                "minimum": 1
               }
             }
           },
           "allow": {
             "type": "array",
             "uniqueItems": true,
-            "description": "Lowercase phrases this profile exempts from the rule.",
+            "description": "Lowercase phrases this profile exempts from the rule; for a style-benchmark rule, the features it exempts (a mark id such as em-dash, or a word shape).",
             "items": {
               "type": "string",
               "minLength": 1,

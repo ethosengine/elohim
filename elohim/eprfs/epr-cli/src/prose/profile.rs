@@ -347,13 +347,21 @@ pub fn frontmatter_profile(text: &str, kind: DocKind) -> Option<String> {
     })
 }
 
-/// The numeric params a kind accepts, with each one's least value.
+/// The numeric params a kind accepts, each with its least and greatest value. All are whole
+/// numbers: the CID recipe refuses a float in an atom.
 fn params_of(kind: RuleKind) -> &'static [(&'static str, u32, u32)] {
     match kind {
         RuleKind::RareWord => &[("floor_permille", 1, 9000), ("min_len", 1, u32::MAX)],
         RuleKind::SentenceShape => &[
             ("max_sentence_words", 1, u32::MAX),
             ("max_paragraph_sentences", 1, u32::MAX),
+        ],
+        RuleKind::StyleBenchmark => &[
+            ("factor", 1, 1000),
+            ("slack_per_1k", 0, 1000),
+            ("min_count", 1, u32::MAX),
+            ("min_words", 1, u32::MAX),
+            ("min_benchmark_words", 1, u32::MAX),
         ],
         RuleKind::Substitution | RuleKind::TermNeedsGloss => &[],
     }
@@ -475,6 +483,27 @@ pub(crate) fn apply(
                 if let Some(value) = param("max_paragraph_sentences") {
                     *max_sentences = to_usize(value);
                 }
+            }
+            Compiled::Style { limits, .. } => {
+                if let Some(value) = param("factor") {
+                    limits.factor = value;
+                }
+                if let Some(value) = param("slack_per_1k") {
+                    limits.slack_per_1k = value;
+                }
+                for (key, slot) in [
+                    ("min_count", &mut limits.min_count),
+                    ("min_words", &mut limits.min_words),
+                    ("min_benchmark_words", &mut limits.min_benchmark_words),
+                ] {
+                    if let Some(value) = param(key) {
+                        *slot = to_usize(value);
+                    }
+                }
+                // Features, not words: they exempt nothing from the rare-word rule.
+                limits.allowed = row.allow.iter().cloned().collect();
+                set.rules.push(rule);
+                continue;
             }
         }
         set.allowed.extend(

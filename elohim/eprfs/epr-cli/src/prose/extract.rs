@@ -129,6 +129,7 @@ pub struct Paragraph {
 /// A document split into prose paragraphs and sentences.
 #[derive(Debug, Clone)]
 pub struct Document {
+    pub kind: DocKind,
     pub text: String,
     pub keep: Vec<bool>,
     pub line_starts: Vec<usize>,
@@ -227,6 +228,7 @@ impl Document {
             }
         }
         Self {
+            kind,
             text: text.to_string(),
             keep,
             line_starts: lines.iter().map(|(offset, _)| *offset).collect(),

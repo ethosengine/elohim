@@ -9,10 +9,11 @@
 //! A directory that is absent or holds no atom loads as an empty set with a note: there is
 //! nothing to check, which is said, never an error. A `rare-word` rule whose frequency list is
 //! absent, malformed or not the bytes its `frequency_ref.cid` names is skipped with the reason;
-//! a CID of [`PENDING_CID`] skips only the comparison.
+//! a CID of [`PENDING_CID`] skips only the comparison. A `style-benchmark` rule whose benchmark
+//! cannot be used is skipped the same way, and its CID is always compared.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -24,6 +25,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::extract::fold_phrase;
+use super::style::{load_benchmark, Benchmark, Limits, MARKS};
 use crate::frames::{atom_cid, Folder};
 
 /// Where the rule atoms live, relative to the repository root.
@@ -40,6 +42,7 @@ pub enum RuleKind {
     TermNeedsGloss,
     RareWord,
     SentenceShape,
+    StyleBenchmark,
 }
 
 impl RuleKind {
@@ -49,6 +52,7 @@ impl RuleKind {
             Self::TermNeedsGloss => "term-needs-gloss",
             Self::RareWord => "rare-word",
             Self::SentenceShape => "sentence-shape",
+            Self::StyleBenchmark => "style-benchmark",
         }
     }
 }
@@ -70,7 +74,7 @@ pub struct RuleAtom {
     #[serde(default)]
     pub gloss_markers: Option<Vec<String>>,
     #[serde(default)]
-    pub frequency_ref: Option<FrequencyRef>,
+    pub frequency_ref: Option<PinnedRef>,
     #[serde(default)]
     pub floor_permille: Option<u32>,
     #[serde(default)]
@@ -79,6 +83,23 @@ pub struct RuleAtom {
     pub max_sentence_words: Option<usize>,
     #[serde(default)]
     pub max_paragraph_sentences: Option<usize>,
+    #[serde(default)]
+    pub benchmark_ref: Option<PinnedRef>,
+    #[serde(default)]
+    pub factor: Option<u32>,
+    #[serde(default)]
+    pub slack_per_1k: Option<u32>,
+    #[serde(default)]
+    pub min_count: Option<usize>,
+    #[serde(default)]
+    pub min_words: Option<usize>,
+    #[serde(default)]
+    pub min_benchmark_words: Option<usize>,
+    #[serde(default)]
+    pub function_words: Option<Vec<String>>,
+    /// Plain names for features, by mark id or pattern. The one optional key of its kind.
+    #[serde(default)]
+    pub named: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -99,9 +120,10 @@ pub struct RuleEntry {
     pub omit: bool,
 }
 
+/// A data file a rule reads: its path in the repository and the CID its bytes must have.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct FrequencyRef {
+pub struct PinnedRef {
     pub path: String,
     pub cid: String,
 }
@@ -148,6 +170,13 @@ pub enum Compiled {
     Shape {
         max_words: usize,
         max_sentences: usize,
+    },
+    /// Judged per document ([`super::style::judge`]), never per sentence.
+    Style {
+        benchmark: Arc<Benchmark>,
+        benchmark_cid: String,
+        function_words: Arc<BTreeSet<String>>,
+        limits: Limits,
     },
 }
 
@@ -231,12 +260,34 @@ pub fn validate_atom(atom: &RuleAtom) -> Result<(), String> {
             "max_paragraph_sentences",
             atom.max_paragraph_sentences.is_some(),
         ),
+        ("benchmark_ref", atom.benchmark_ref.is_some()),
+        ("factor", atom.factor.is_some()),
+        ("slack_per_1k", atom.slack_per_1k.is_some()),
+        ("min_count", atom.min_count.is_some()),
+        ("min_words", atom.min_words.is_some()),
+        ("min_benchmark_words", atom.min_benchmark_words.is_some()),
+        ("function_words", atom.function_words.is_some()),
     ];
+    if atom.named.is_some() && atom.kind != RuleKind::StyleBenchmark {
+        return Err(format!(
+            "`named` does not belong to a `{}` rule",
+            atom.kind.name()
+        ));
+    }
     let allowed: &[&str] = match atom.kind {
         RuleKind::Substitution => &["entries"],
         RuleKind::TermNeedsGloss => &["entries", "gloss_markers"],
         RuleKind::RareWord => &["frequency_ref", "floor_permille", "min_len"],
         RuleKind::SentenceShape => &["max_sentence_words", "max_paragraph_sentences"],
+        RuleKind::StyleBenchmark => &[
+            "benchmark_ref",
+            "factor",
+            "slack_per_1k",
+            "min_count",
+            "min_words",
+            "min_benchmark_words",
+            "function_words",
+        ],
     };
     for (key, is_present) in present {
         if is_present && !allowed.contains(&key) {
@@ -304,7 +355,70 @@ pub fn validate_atom(atom: &RuleAtom) -> Result<(), String> {
                 return Err("sentence-shape limits must be at least 1".into());
             }
         }
+        RuleKind::StyleBenchmark => validate_style(atom)?,
         RuleKind::Substitution | RuleKind::TermNeedsGloss => {}
+    }
+    Ok(())
+}
+
+/// The longest function-word list a style-benchmark rule may carry.
+const MAX_FUNCTION_WORDS: usize = 150;
+
+fn validate_style(atom: &RuleAtom) -> Result<(), String> {
+    if !(1..=1000).contains(&require(atom.factor, "factor")?)
+        || require(atom.slack_per_1k, "slack_per_1k")? > 1000
+    {
+        return Err("`factor` must lie in 1..1000 and `slack_per_1k` in 0..1000".into());
+    }
+    for (key, value) in [
+        ("min_count", atom.min_count),
+        ("min_words", atom.min_words),
+        ("min_benchmark_words", atom.min_benchmark_words),
+    ] {
+        if require(value, key)? < 1 {
+            return Err(format!("`{key}` must be at least 1"));
+        }
+    }
+    let words = atom
+        .function_words
+        .as_ref()
+        .ok_or("`function_words` is required")?;
+    if words.is_empty() || words.len() > MAX_FUNCTION_WORDS {
+        return Err(format!(
+            "`function_words` holds {} words; it needs 1 to {MAX_FUNCTION_WORDS}",
+            words.len()
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for word in words {
+        let shape_ok = word.starts_with(|c: char| c.is_ascii_lowercase())
+            && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'\'');
+        if !shape_ok {
+            return Err(format!(
+                "function word `{word}` must be lowercase a-z and apostrophe"
+            ));
+        }
+        if !seen.insert(word) {
+            return Err(format!("function word `{word}` is listed twice"));
+        }
+    }
+    for (feature, name) in atom.named.iter().flatten() {
+        let known = MARKS.iter().any(|(id, _)| id == feature);
+        if !known && !feature.contains(' ') {
+            return Err(format!(
+                "`named` key `{feature}` is neither a measured mark nor a word shape"
+            ));
+        }
+        if name.trim().is_empty() {
+            return Err(format!("`named` gives `{feature}` an empty name"));
+        }
+    }
+    let reference = atom
+        .benchmark_ref
+        .as_ref()
+        .ok_or("`benchmark_ref` is required")?;
+    if reference.path.trim().is_empty() || reference.cid.trim().is_empty() {
+        return Err("`benchmark_ref` needs a `path` and a `cid`".into());
     }
     Ok(())
 }
@@ -360,10 +474,7 @@ pub fn parse_frequency_list(text: &str) -> Result<HashMap<String, u32>, String> 
 }
 
 /// The frequency list a rare-word rule names, or why it cannot be used.
-fn frequency_list(
-    repo_root: &Path,
-    reference: &FrequencyRef,
-) -> Result<HashMap<String, u32>, String> {
+fn frequency_list(repo_root: &Path, reference: &PinnedRef) -> Result<HashMap<String, u32>, String> {
     let path = repo_root.join(&reference.path);
     let bytes = fs::read(&path)
         .map_err(|error| format!("frequency list {} unreadable: {error}", reference.path))?;
@@ -381,45 +492,82 @@ fn frequency_list(
     parse_frequency_list(&text).map_err(|e| format!("frequency list {}: {e}", reference.path))
 }
 
+/// A style-benchmark rule compiled against its benchmark, or why that cannot be used.
+fn compile_style(repo_root: &Path, atom: &RuleAtom) -> Result<Compiled, String> {
+    let reference = atom
+        .benchmark_ref
+        .as_ref()
+        .ok_or("`benchmark_ref` is required")?;
+    let function_words: BTreeSet<String> = atom.function_words.iter().flatten().cloned().collect();
+    let benchmark = load_benchmark(repo_root, &reference.path, &reference.cid, &function_words)?;
+    Ok(Compiled::Style {
+        benchmark: Arc::new(benchmark),
+        benchmark_cid: reference.cid.clone(),
+        function_words: Arc::new(function_words),
+        limits: Limits {
+            factor: atom.factor.unwrap_or_default(),
+            slack_per_1k: atom.slack_per_1k.unwrap_or_default(),
+            min_count: atom.min_count.unwrap_or_default(),
+            min_words: atom.min_words.unwrap_or_default(),
+            min_benchmark_words: atom.min_benchmark_words.unwrap_or_default(),
+            named: atom.named.clone().unwrap_or_default(),
+            allowed: BTreeSet::new(),
+        },
+    })
+}
+
+/// The function words of the first style-benchmark rule under `dir`, whether or not its
+/// benchmark can be used (`epr prose fingerprint` builds that benchmark). Empty when no such
+/// rule is there.
+pub fn function_words(dir: &Path) -> Result<BTreeSet<String>, RuleError> {
+    for path in atom_paths(dir)?.unwrap_or_default() {
+        let (atom, _) = load_atom(&path)?;
+        if let Some(words) = atom.function_words {
+            return Ok(words.into_iter().collect());
+        }
+    }
+    Ok(BTreeSet::new())
+}
+
+/// The atom files under `dir` in file-name order, or `None` when it does not exist.
+pub(crate) fn atom_paths(dir: &Path) -> Result<Option<Vec<PathBuf>>, RuleError> {
+    let io = |source| RuleError::Io {
+        path: dir.to_path_buf(),
+        source,
+    };
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => return Err(io(source)),
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(io)?.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if path.is_file() && name.ends_with(".json") && !name.ends_with(".schema.json") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(Some(paths))
+}
+
 impl RuleSet {
     /// Every atom under `dir` (a `*.json` file other than a `*.schema.json`, such as
     /// [`SCHEMA_FILE`]), in file-name order; subdirectories (the profiles) are not atoms.
-    /// `repo_root` resolves a rare-word rule's frequency list.
+    /// `repo_root` resolves a rare-word rule's frequency list and a style rule's benchmark.
     pub(crate) fn load(repo_root: &Path, dir: &Path, folder: &Folder) -> Result<Self, RuleError> {
         let mut set = Self {
             dir: dir.to_path_buf(),
             ..Self::default()
         };
-        let entries = match fs::read_dir(dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                set.note = Some(format!(
-                    "no prose rules: {} does not exist, so nothing is checked",
-                    dir.display()
-                ));
-                return Ok(set);
-            }
-            Err(source) => {
-                return Err(RuleError::Io {
-                    path: dir.to_path_buf(),
-                    source,
-                })
-            }
+        let Some(paths) = atom_paths(dir)? else {
+            set.note = Some(format!(
+                "no prose rules: {} does not exist, so nothing is checked",
+                dir.display()
+            ));
+            return Ok(set);
         };
-        let mut paths = Vec::new();
-        for entry in entries {
-            let path = entry
-                .map_err(|source| RuleError::Io {
-                    path: dir.to_path_buf(),
-                    source,
-                })?
-                .path();
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if path.is_file() && name.ends_with(".json") && !name.ends_with(".schema.json") {
-                paths.push(path);
-            }
-        }
-        paths.sort();
         let mut ids = BTreeSet::new();
         for path in paths {
             let (atom, cid) = load_atom(&path)?;
@@ -463,6 +611,17 @@ impl RuleSet {
                 RuleKind::SentenceShape => Compiled::Shape {
                     max_words: atom.max_sentence_words.unwrap_or_default(),
                     max_sentences: atom.max_paragraph_sentences.unwrap_or_default(),
+                },
+                RuleKind::StyleBenchmark => match compile_style(repo_root, &atom) {
+                    Ok(compiled) => compiled,
+                    Err(reason) => {
+                        set.skipped.push(Skipped {
+                            rule_id: atom.id.clone(),
+                            version: atom.version,
+                            reason,
+                        });
+                        continue;
+                    }
                 },
             };
             set.rules.push(LoadedRule {
@@ -642,6 +801,78 @@ mod tests {
         assert!(set.skipped[0].reason.contains("unreadable"));
         assert!(parse_frequency_list("word 12\n").is_err());
         assert_eq!(parse_frequency_list("# c\nWord\t12\n").unwrap()["word"], 12);
+    }
+
+    #[test]
+    fn a_style_benchmark_that_is_not_the_pinned_one_never_judges() {
+        let source = crate::prose::tests_support::fixture_dir();
+        let dir = TempDir::new().unwrap();
+        let raw: Value = serde_json::from_str(
+            &fs::read_to_string(source.join("prose-style-benchmark.json")).unwrap(),
+        )
+        .unwrap();
+        let benchmark =
+            fs::read_to_string(source.join("benchmarks/prose-benchmark-fixture.json")).unwrap();
+        let load = |text: &str, pin: Option<&str>, words: Option<Value>| {
+            fs::write(dir.path().join("bench.txt"), text).unwrap();
+            let mut raw = raw.clone();
+            let actual = BlobCid::compute_bytes(text.as_bytes()).to_string();
+            raw["benchmark_ref"] = json!({"path": "bench.txt", "cid": pin.unwrap_or(&actual)});
+            if let Some(words) = words {
+                raw["function_words"] = words;
+            }
+            fs::write(dir.path().join("prose-style.json"), raw.to_string()).unwrap();
+            RuleSet::load(dir.path(), dir.path(), &folder()).unwrap()
+        };
+        assert_eq!(load(&benchmark, None, None).rules.len(), 1);
+        for (set, want) in [
+            (
+                load(&benchmark, Some("bafkr4iwrong"), None),
+                "not the pinned",
+            ),
+            (
+                load(&benchmark, None, Some(json!(["the"]))),
+                "function-word",
+            ),
+            (
+                load(
+                    &benchmark.replace("fingerprint@1", "fingerprint@0"),
+                    None,
+                    None,
+                ),
+                "was built with",
+            ),
+            (load("{}", None, None), "missing field"),
+        ] {
+            assert!(set.rules.is_empty(), "{want}");
+            assert!(set.skipped[0].reason.contains(want), "{:?}", set.skipped);
+        }
+    }
+
+    #[test]
+    fn a_style_atom_keeps_its_constraints() {
+        let source = crate::prose::tests_support::fixture_dir();
+        let raw: Value = serde_json::from_str(
+            &fs::read_to_string(source.join("prose-style-benchmark.json")).unwrap(),
+        )
+        .unwrap();
+        for (key, value, want) in [
+            ("factor", json!(0), "`factor`"),
+            ("factor", json!(1.5), "invalid type"),
+            ("min_words", json!(0), "min_words"),
+            ("function_words", json!(["The"]), "lowercase"),
+            ("function_words", json!(["the", "the"]), "twice"),
+            ("named", json!({"emdash": "x"}), "neither a measured mark"),
+            ("entries", json!([]), "does not belong"),
+        ] {
+            let mut edited = raw.clone();
+            edited[key] = value;
+            let err = parse(edited).unwrap_err();
+            assert!(err.contains(want), "{key}: {err}");
+        }
+        assert!(parse(atom(json!({"named": {}})))
+            .unwrap_err()
+            .contains("does not belong"));
     }
 
     #[test]
