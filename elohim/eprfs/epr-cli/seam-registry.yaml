@@ -3630,3 +3630,32 @@ decisionPoints:
   - {path: elohim/eprfs/epr-cli/tests/flow_intend.rs, testName: a_daemon_that_recorded_a_linked_worktree_as_its_root_refuses_until_it_restarts, kind: integration}
   - {path: elohim/eprfs/epr-cli/src/git.rs, testName: a_dangling_or_empty_link_fails_closed, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/flow/ledger_view.rs, testName: no_reader_opens_or_decodes_the_flow_store_around_the_boundary, kind: unit}
+- name: station_crossing::household::Household::from_records
+  kind: verdict-fn
+  sourceLocation: {file: src/flow/station_crossing/household.rs, modulePath: elohim_epr_cli::flow::station_crossing::household}
+  summary: 'Review-crosses (spec 2026-12-13 §11 and §13, ruling of 2026-12-21). Decides which records admitted siblings crossed here count on a commitment this device holds, and which commitments of a sibling a seat here may act on. A sibling record counts only when its sender is admitted now and bound (verified statement naming this repository and listing the store), it lies in its chain''s gap-free uncontested prefix (past a gap: unknown), no device serving it also lists this device''s store, it states the criterion in force (CRITERION_IN_FORCE, device@1), its station is the commitment''s and is declared here, and the commitment is current and fulfilled here. Counted records are handed to reconciliation as the notes their authors recorded, keyed by their origin CIDs, and replayed through acceptance::validate_record; refused ones leave a line saying why. A seat may act on a sibling''s commitment that is bound, current, fulfilled and declared here (acceptance::foreign_slots checks what this device holds).'
+  concernIds:
+  - {id: C0, status: answered, justification: 'Repository-local reading of folded station-record envelopes; no DHT entity, head or transport. Records stay in their author''s ledger.'}
+  - {id: C1, status: partial, justification: 'Independence across devices is another admitted device of the same steward whose statement does not list the home store; that is not independent human control, and the acceptance says which criterion it met. A compromised admitted device can forge a seat and the steward''s word until it is revoked.'}
+  - {id: C2, status: answered, justification: 'Nothing is rewritten: station-record@1 envelopes keep their bytes and CIDs; attributed acts cross as station-record@2.'}
+  - {id: C3, status: partial, justification: 'A household read loads the device ledger once per (ledger length, binding cache, roster) and is memoized per thread; a very large ledger remains a resource limit.'}
+  - {id: C4, status: answered, justification: 'Unbound, contested, past-a-gap, other-criterion and superseded records never read accepted; each leaves a line naming why.'}
+  - {id: C5, status: partial, justification: 'The acceptance report must be present on the home checkout for its pins to be re-derived there.'}
+  - {id: C6a, status: partial, justification: 'One extra ledger pass per distinct ledger state; no hard byte or time budget.'}
+  - {id: C6b, status: answered, justification: 'Read-only; the virtual notes are never written.'}
+  - {id: C7, status: answered, justification: 'Context JSON carries the crossed lines and the independence criterion beside the acceptance state.'}
+  - {id: C8, status: partial, justification: 'Per-record reasons are returned on read; no telemetry counter.'}
+  - {id: C9, status: answered, justification: 'Crossed records are resolved by full origin CID; when crossed records name one actor claim with different identities or sessions, the claim is dropped from the household's actor lookup.'}
+  - {id: C10, status: answered, justification: 'With no folded crossing in the ledger nothing changes; on one device every rule stands as it was.'}
+  - {id: C11, status: n-a, justification: 'No network.'}
+  - {id: C12, status: partial, justification: 'A sibling''s acceptance counts only for an appointment of its seat recorded here or crossed bound; self-appointment is refused on both devices.'}
+  - {id: C13, status: partial, justification: 'The next criterion (a device of another steward) is named and not built.'}
+  - {id: C14, status: answered, justification: 'A revoked or unadmitted device''s records stop counting at the next read.'}
+  contractTests:
+  - {path: elohim/eprfs/epr-cli/src/flow/station_crossing/tests.rs, testName: a_bound_sibling_review_and_acceptance_count_on_the_home_commitment, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/station_crossing/tests.rs, testName: nothing_counts_from_an_unadmitted_or_unbound_sender, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/station_crossing/tests.rs, testName: a_reviewer_whose_statement_lists_the_home_store_is_not_another_device, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/station_crossing/tests.rs, testName: a_missing_record_leaves_the_rest_unknown_and_a_fork_is_contested, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/station_crossing/tests.rs, testName: a_superseded_commitment_counts_nothing_from_a_sibling, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/station_crossing/tests.rs, testName: another_criterion_than_the_one_in_force_does_not_count, kind: unit}
+  - {path: elohim/eprfs/epr-cli/tests/peer.rs, testName: a_sibling_review_and_acceptance_count_on_the_home_device_with_their_criterion, kind: integration}
