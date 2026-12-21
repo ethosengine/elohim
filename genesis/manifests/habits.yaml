@@ -1706,10 +1706,10 @@ habits:
       - "a2o @concern:runtime-upgrade-propagation (genesis/a2o/features/delivery/runtime-upgrade-propagation.feature — Stations 1-9 RUNNABLE on holochain 0.7 (it8/it9 2026-09-04, 9/9 twice; r12 2026-09-02 8/8 on 0.6): steps/delivery/runtime-upgrade-propagation.steps.ts composes the three drivers against the household mesh; the two constitutional scenarios stay scenario-level @wip / pending)"
       - "manual chain (mesh): genesis/a2o/scripts/epr-release-package.ts (T1) → release-ceremony.ts channel create / publish / promote / revert <manifest> (T2) → GET /admin/adoption on every peer (T3/T4) → release-attestation-probe.ts EXIT=0 (T5)"
     evidence: >
-      DELTA 2026-12-20 (private F5, producer receipts). At 207876409 the gate and 49 CLI integration tests passed for Ark. Shem independently matched its 23272064 bytes and the Brit 0.4.3 release closure. The publisher refused a changed EPR slot. The original producer methods and archived bytes yielded the same executable CIDs across both devices. Release keys include the method even when executable bytes agree. Eight release tests passed. No production channel moved.
-    evidence-fingerprint: sha256:c9a22aed0d14e22c
-    evidence-bytes: 37537
-    evidence-entries: 32
+      DELTA 2026-12-21 (ThinkPad F5, 5b674bd4). The C changelog reproduced from 7d3fbb82..01fa7160. Both private release suites passed (10 tests). Brit 0.4.3 at 8cc1150d passed CI 50531610642 and fresh retrieval matched all four archived binaries. Its source lacks a matching fulfilment and independent build reproducibility remains unmeasured. Hold adoption because the released reader classifies an extended future frame as unverifiable before checking its epoch. See ThinkPad genesis/a2o/reports/recovery/thinkpad-batch2/{frame,private,archived-check}.
+    evidence-fingerprint: sha256:6a2d6167c2f62696
+    evidence-bytes: 38088
+    evidence-entries: 33
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-09-01-runtime-artifacts-elected-content-design.md (§5 verify floors, §10 receipt chain)"
       - "arc: genesis/data/timeline/backlog/upgrade-propagation-p2p-design-arc.md (cycle-time table)"
@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-20 (K3 on a v2 host, RED preserved). On Shem, whose CPU reports no AVX2, `cargo test --locked -p elohim-epr-cli --test artifact family_fetch_installs` passed once at 23:09 UTC on the test bytes of 83a9f7db (checkout 5a0681a0ca, log `genesis/local-dev/swarm-1220/k3-shem-v2.log`, untracked on Shem; 1 passed in 2.48 s, exit 0). It printed `K3 host=x86-64-v2` and `K3 original key refused, no install or additional Use`. The daemon was asked for key bafyreie4ps…bmlm and the fetch installed the family's v2 variant under the re-derived key bafyreic6et…aoke: output bafkr4idgjv…h7ha, 9 bytes in 1 chunk from one loopback peer, rule `plurality`, Use bafyreidwfq…jv3i. ThinkPad's runs chose the other variant on a v3 host, so both arms of the family choice have now run, one per device. This is a fixture family of marker payloads over loopback daemons; no installed tool changed and nothing was rolled out.
-    evidence-fingerprint: sha256:46feeb96fdb4e616
-    evidence-bytes: 146591
-    evidence-entries: 201
+      DELTA 2026-12-21 (ThinkPad, 5b674bd4). C-ark-reuse fulfilment bafyreidygs5ryzazcadwoi3zwunyvql7qdsh6uvu6smmmytk64gu5obc6y follows implementation because the bound checkout previously lacked its declaration. Ark passed 552 tests with three ignored, Gate Produce refused the copied green and the 30 harvester tests included a real upgrade and unchanged replay. C still awaits independent review. Brit 0.4.3 passed all nine private F3 tests and left quarantine empty. Live authority, offline submodules, partition recovery and ten real lease holds remain open. See ThinkPad genesis/a2o/reports/recovery/thinkpad-batch2/.
+    evidence-fingerprint: sha256:9fc6a69846eecd9a
+    evidence-bytes: 147210
+    evidence-entries: 202
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

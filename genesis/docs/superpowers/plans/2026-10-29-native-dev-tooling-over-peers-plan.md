@@ -446,7 +446,7 @@ was not re-run in that pass.
 State: the brit checkout holds no `DerivationRecord`. The type lives in eprfs-core and in ark's
 `brit_index.rs`.
 
-- [ ] **C-ark-reuse — Ark checks the signed build commit before reusing this device’s green** (serves sprint-lands-each-closure-once)
+- [x] **C-ark-reuse — Ark checks the signed build commit before reusing this device’s green** (serves sprint-lands-each-closure-once)
 
 The gate runner decides reuse itself and gives Ark no reuse mode. Before Ark can make
 that decision, its selector must reject a legacy green or a signed commit that differs
