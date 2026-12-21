@@ -22,7 +22,20 @@ pub struct Finding {
     pub line: usize,
     pub text: String,
     pub suggest: Vec<String>,
+    /// The rule's own wording for a term that needs explaining. It is a suggestion to check
+    /// against the text, never a fact the text states.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_gloss: Option<SuggestedGloss>,
     pub weight: u32,
+}
+
+/// A listed term's gloss, and whether anyone has reviewed it. Text output shows only a reviewed
+/// one: a writer who copies an unreviewed gloss adds a claim the source does not make.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestedGloss {
+    pub texts: Vec<String>,
+    pub reviewed: bool,
 }
 
 /// One of a file's worst sentences: the summed weight of the findings inside it.
@@ -132,12 +145,16 @@ fn finding_line(f: &Finding) -> String {
     } else {
         format!(" → {}", f.suggest.join(" | "))
     };
+    let gloss = match &f.suggested_gloss {
+        Some(gloss) if gloss.reviewed => format!(" (reviewed gloss: {})", gloss.texts.join(" | ")),
+        _ => String::new(),
+    };
     let what = if f.check == SENTENCE_WORDS {
         String::new()
     } else {
         format!(" \"{}\"", clip(&f.text, 60))
     };
-    format!("{}{what}{suggest} [{}]", f.check, f.rule_id)
+    format!("{}{what}{suggest}{gloss} [{}]", f.check, f.rule_id)
 }
 
 /// One document-wide finding: the feature, its rate beside the benchmark's, and where it stands.

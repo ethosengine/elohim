@@ -137,7 +137,8 @@
         "properties": {
           "phrase": { "type": "string", "pattern": "^[a-z0-9]+(?:[ '-][a-z0-9]+)*$" },
           "suggest": { "$ref": "#/$defs/strings" },
-          "omit": { "type": "boolean" }
+          "omit": { "type": "boolean" },
+          "reviewed": { "type": "boolean", "default": false, "description": "Only in a term-needs-gloss rule: a person has reviewed this gloss. Text output shows a gloss only when true; JSON carries it as suggestedGloss either way." }
         },
         "if": { "properties": { "omit": { "const": false } } },
         "then": { "properties": { "suggest": { "minItems": 1 } } }

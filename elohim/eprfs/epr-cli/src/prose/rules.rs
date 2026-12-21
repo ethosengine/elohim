@@ -125,6 +125,9 @@ pub struct RuleEntry {
     /// The phrase can usually be dropped rather than replaced. Absent reads as `false`.
     #[serde(default)]
     pub omit: bool,
+    /// A gloss someone has reviewed, which text output may then show. Glosses only.
+    #[serde(default)]
+    pub reviewed: Option<bool>,
 }
 
 /// A data file a rule reads: its path in the repository and the CID its bytes must have.
@@ -156,6 +159,8 @@ pub struct Phrase {
     pub folded: String,
     pub suggest: Vec<String>,
     pub omit: bool,
+    /// Its suggestion is a reviewed gloss.
+    pub reviewed: bool,
 }
 
 /// A rule ready to check: its kind-specific data, compiled.
@@ -337,6 +342,11 @@ pub fn validate_atom(atom: &RuleAtom) -> Result<(), String> {
             if atom.kind == RuleKind::TermNeedsGloss && entry.omit {
                 return Err(format!("term `{phrase}` cannot be `omit: true`"));
             }
+            if atom.kind != RuleKind::TermNeedsGloss && entry.reviewed.is_some() {
+                return Err(format!(
+                    "phrase `{phrase}` cannot be `reviewed`: only a term's gloss is"
+                ));
+            }
         }
     }
     if let Some(markers) = &atom.gloss_markers {
@@ -476,6 +486,7 @@ fn fold_entries(entries: &[RuleEntry], folder: &Folder) -> Vec<Phrase> {
             folded: fold_phrase(&entry.phrase, folder),
             suggest: entry.suggest.clone(),
             omit: entry.omit,
+            reviewed: entry.reviewed.unwrap_or(false),
         })
         .collect()
 }
@@ -789,6 +800,10 @@ mod tests {
                 json!({"kind": "term-needs-gloss", "gloss_markers": [" is "],
                        "entries": [{"phrase": "x", "suggest": [], "omit": true}]}),
                 "omit",
+            ),
+            (
+                json!({"entries": [{"phrase": "x", "suggest": ["y"], "reviewed": true}]}),
+                "cannot be `reviewed`",
             ),
             (
                 json!({"kind": "sentence-shape", "entries": null,

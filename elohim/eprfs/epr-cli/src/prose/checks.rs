@@ -7,8 +7,9 @@
 //! - `term-needs-gloss`: a listed term's FIRST use in the document (headings are not uses),
 //!   unless that use is explained where it stands (a gloss marker within three words after the
 //!   term, the term in parentheses after a plain phrase, or the term after "called", "known as"
-//!   or "named"; see `glossed`) or is the label of a link to an in-page anchor
-//!   (`[steward](#steward)`). An inline code span that is exactly the term is a use of it (in
+//!   or "named"; see `glossed`) or is the text of a link
+//!   (`[steward](epr:glossary)`), or stands in the text of a link within the page. The finding
+//!   carries the entry's own gloss apart from its advice, marked reviewed or not. An inline code span that is exactly the term is a use of it (in
 //!   markdown, where code is otherwise masked for every check).
 //! - `rare-word`: the first use of a word below the frequency floor, at least `min_len`
 //!   characters long, unless it is capitalised mid-sentence, an acronym, carries a digit or an
@@ -23,7 +24,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::extract::{find_bounded, Document, Flat};
-use super::report::Finding;
+use super::report::{Finding, SuggestedGloss};
 use super::rules::{Compiled, LoadedRule, Phrase, RuleSet};
 
 /// The check names a finding carries.
@@ -34,6 +35,8 @@ pub const SENTENCE_WORDS: &str = "sentence-words";
 pub const PARAGRAPH_SENTENCES: &str = "paragraph-sentences";
 /// What a substitution entry marked `omit` suggests in addition to its replacements.
 pub const OMIT: &str = "(omit)";
+/// What a term without an explanation is told to do.
+pub const EXPLAIN: &str = "explain it where it first appears, or link its home";
 /// The longest paragraph excerpt a finding carries.
 const PARAGRAPH_EXCERPT_CHARS: usize = 160;
 
@@ -89,6 +92,7 @@ fn finding(
         line: doc.line_of(span.0),
         text,
         suggest,
+        suggested_gloss: None,
         weight,
     }
 }
@@ -226,21 +230,19 @@ fn gloss(
                         glossed_between(before, after, markers)
                     }
                 };
-                // A link label to an in-page anchor points at the term's own explanation.
-                if explained || doc.in_anchored_label(span.0, span.1) {
+                if explained || doc.links_term(span.0, span.1) {
                     continue;
                 }
                 let text = doc.excerpt(span.0, span.1);
-                let suggest = entry.suggest.clone();
-                out.push(finding(
-                    doc,
-                    rule,
-                    TERM_NEEDS_GLOSS,
-                    span,
-                    text,
-                    suggest,
-                    rule.atom.weight,
-                ));
+                let suggest = vec![EXPLAIN.to_string()];
+                let weight = rule.atom.weight;
+                out.push(Finding {
+                    suggested_gloss: Some(SuggestedGloss {
+                        texts: entry.suggest.clone(),
+                        reviewed: entry.reviewed,
+                    }),
+                    ..finding(doc, rule, TERM_NEEDS_GLOSS, span, text, suggest, weight)
+                });
             }
         }
     }
@@ -450,8 +452,10 @@ mod tests {
             .len(),
             1
         );
-        // A link label to an in-page anchor points at the explanation: it passes, and it was
-        // the first use, so the bare use after it passes too.
+        // A term that is a link's text points at its explanation: it passes, and it was the
+        // first use, so the bare use after it passes too.
+        let findings = run("Read about the [substrate](epr:glossary) first. The substrate holds.");
+        assert!(of(&findings, TERM_NEEDS_GLOSS).is_empty());
         let findings = run("Read about the [substrate](#substrate) first. The substrate holds.");
         assert!(of(&findings, TERM_NEEDS_GLOSS).is_empty());
         // A heading is not a use.

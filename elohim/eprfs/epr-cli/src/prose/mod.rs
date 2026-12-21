@@ -68,6 +68,8 @@ usage: epr prose advise --path P [--prior-file F | --net-new REV] [--profile ID]
 For a hook after an edit: prints at most five of P's worst sentences among the findings on \
 lines added over F's bytes (a missing F is an empty prior; without F, over REV, default HEAD), \
 with their suggestions, and nothing when there are none. Always exits 0.\n\n\
+A term that needs explaining is named, not explained: the rule's own gloss is in the JSON of \
+`check` as `suggestedGloss`, and in text only once its atom marks it `reviewed`.\n\n\
 usage: epr prose fingerprint <PATH>... | --manifest M [--json] [--top N] [--rules DIR] \
 [--root DIR] [--benchmark-out FILE --id ID [--note TEXT] [--pin-rule ATOM]]\n\n\
 Measures the style of the given files as one sample set: how often they use each sentence mark, \

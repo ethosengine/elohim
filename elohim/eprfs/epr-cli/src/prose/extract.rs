@@ -134,12 +134,22 @@ pub struct Document {
     pub keep: Vec<bool>,
     pub line_starts: Vec<usize>,
     pub paragraphs: Vec<Paragraph>,
-    /// Markdown link labels whose target is an in-page anchor (`[label](#anchor)`): a term
-    /// there points at its own explanation.
-    pub anchored: Vec<(usize, usize)>,
+    /// Markdown link labels: a term that is one points at its own explanation.
+    pub links: Vec<LinkLabel>,
     /// Inline code spans (markdown): masked for every check, but the gloss rule counts a span
     /// that is exactly a listed term as a use of it.
     pub code: Vec<CodeSpan>,
+}
+
+/// The words a link label may add to a term and still be that term's own link.
+const ARTICLES: [&str; 3] = ["a", "an", "the"];
+
+/// The label of one Markdown link: its byte range, and whether the target is on the same page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkLabel {
+    pub start: usize,
+    pub end: usize,
+    pub in_page: bool,
 }
 
 /// One inline code span: the byte range of its content (inside the backticks), folded.
@@ -168,8 +178,8 @@ impl Document {
             .collect();
         let mut keep = keep;
         blank_urls_and_paths(text, &mut keep);
-        let anchored = match kind {
-            DocKind::Markdown => anchored_labels(text),
+        let links = match kind {
+            DocKind::Markdown => link_labels(text),
             DocKind::Feature | DocKind::Text => Vec::new(),
         };
         let masked = apply(text, &keep);
@@ -233,7 +243,7 @@ impl Document {
             keep,
             line_starts: lines.iter().map(|(offset, _)| *offset).collect(),
             paragraphs,
-            anchored,
+            links,
             code,
         }
     }
@@ -259,9 +269,21 @@ impl Document {
             .flat_map(|p| p.sentences.iter())
     }
 
-    /// Whether `[start, end)` lies inside a link label to an in-page anchor.
-    pub fn in_anchored_label(&self, start: usize, end: usize) -> bool {
-        self.anchored.iter().any(|(s, e)| *s <= start && end <= *e)
+    /// Whether a term at `[start, end)` links to its explanation: it is the whole text of a link
+    /// (an article and emphasis or code marks aside), or it stands anywhere in the text of a link
+    /// within the page.
+    pub fn links_term(&self, start: usize, end: usize) -> bool {
+        let around = |link: &LinkLabel| [&self.text[link.start..start], &self.text[end..link.end]];
+        self.links
+            .iter()
+            .filter(|link| link.start <= start && end <= link.end)
+            .any(|link| {
+                let whole = around(link).iter().all(|rest| {
+                    rest.split(|c: char| c.is_whitespace() || "*_`".contains(c))
+                        .all(|w| w.is_empty() || ARTICLES.contains(&w.to_lowercase().as_str()))
+                });
+                link.in_page || whole
+            })
     }
 
     pub fn sentences(&self) -> impl Iterator<Item = &Sentence> {
@@ -498,17 +520,30 @@ fn blank_urls_and_paths(text: &str, keep: &mut [bool]) {
     }
 }
 
-/// The label ranges of `[label](#anchor)` links, line by line.
-fn anchored_labels(text: &str) -> Vec<(usize, usize)> {
+/// The labels of `[label](target)` and `[label][reference]` links, line by line. An image's alt
+/// text is not one.
+fn link_labels(text: &str) -> Vec<LinkLabel> {
     let mut out = Vec::new();
     for (start, line) in lines_with_offsets(text) {
         let mut from = 0;
-        while let Some(at) = line[from..].find("](#") {
+        while let Some(at) = line[from..].find(']') {
             let close = from + at;
-            if let Some(open) = line[..close].rfind('[') {
-                out.push((start + open + 1, start + close));
+            from = close + 1;
+            let target = &line[from..];
+            if !target.starts_with(['(', '[']) || target[1..].starts_with([')', ']']) {
+                continue;
             }
-            from = close + 3;
+            let Some(open) = line[..close].rfind('[') else {
+                continue;
+            };
+            if line[..open].ends_with('!') {
+                continue;
+            }
+            out.push(LinkLabel {
+                start: start + open + 1,
+                end: start + close,
+                in_page: target.starts_with("(#"),
+            });
         }
     }
     out
@@ -1009,7 +1044,7 @@ mod tests {
     }
 
     #[test]
-    fn markdown_link_targets_are_masked_and_anchor_labels_recorded() {
+    fn markdown_link_targets_are_masked_and_labels_recorded() {
         let text = "Read [the epr story](./docs/epr.md) or [why](https://x.example/epr) and \
                     [Steward](#steward).";
         let d = doc(text, DocKind::Markdown);
@@ -1021,8 +1056,20 @@ mod tests {
             s.flat.text
         );
         let label = text.find("Steward").unwrap();
-        assert!(d.in_anchored_label(label, label + "Steward".len()));
+        assert!(d.links_term(label, label + "Steward".len()));
         let story = text.find("epr story").unwrap();
-        assert!(!d.in_anchored_label(story, story + 3));
+        assert!(!d.links_term(story, story + 3));
+
+        let links = |text: &str| {
+            let at = text.find("epr").unwrap();
+            doc(text, DocKind::Markdown).links_term(at, at + 3)
+        };
+        assert!(links("Read [epr](epr:glossary) now."));
+        assert!(links("Read [the **epr**](./docs/x.md) now."));
+        assert!(links("Read [`epr`][home] now."));
+        assert!(links("Read [an epr story](#epr) now."));
+        assert!(!links("See ![epr](./x.png) now."));
+        assert!(!links("Read [epr] now."));
+        assert!(!links("Read [epr]() now."));
     }
 }

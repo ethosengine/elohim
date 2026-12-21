@@ -783,6 +783,37 @@ fn a_document_with_no_style_finding_says_which_kind_of_nothing_it_is() {
 }
 
 #[test]
+fn text_output_shows_a_gloss_only_once_it_is_reviewed() {
+    let engine = engine();
+    let text = "The substrate holds.\n";
+    let mut file = engine
+        .check_text("d.md", text, DocKind::Markdown, None, 5, None)
+        .expect("the document checks");
+    let shown = report::advice(&file, ADVICE_LIMIT);
+    assert!(
+        shown
+            .contains("\"substrate\" \u{2192} explain it where it first appears, or link its home"),
+        "{shown}"
+    );
+    let report = engine.report(vec![file.clone()], None);
+    assert!(!shown.contains("the shared foundation"), "{shown}");
+    assert!(!report.text().contains("the shared foundation"));
+    let json: serde_json::Value = serde_json::from_str(&report.json()).expect("it parses");
+    assert_eq!(
+        json["files"][0]["findings"][0]["suggestedGloss"],
+        serde_json::json!({"texts": ["the shared foundation"], "reviewed": false})
+    );
+
+    let gloss = file.findings[0].suggested_gloss.as_mut();
+    gloss.expect("a gloss").reviewed = true;
+    let shown = report::advice(&file, ADVICE_LIMIT);
+    assert!(
+        shown.contains("(reviewed gloss: the shared foundation)"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn rule_atoms_match_their_schema() {
     // gate-reads: elohim/sdk/schemas/v1/prose-rules
     let live = repo_root().join(super::rules::PROSE_RULES_DIR);
