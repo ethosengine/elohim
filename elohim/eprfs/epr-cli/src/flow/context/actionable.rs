@@ -717,6 +717,8 @@ mod tests {
             lineage: None,
             spec: None,
             issues: vec![],
+            crossed: vec![],
+            independence: None,
         });
         assert_eq!(action_for(&a, false), "resume-with-owner");
         a.commitments[0].fulfillments.push("produced".into());

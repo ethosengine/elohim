@@ -1371,3 +1371,211 @@ fn the_v2_validator_refuses_every_departure_from_its_schema() {
         assert!(validate(&event).is_err(), "{why} admitted");
     }
 }
+
+// --- Review-crosses S3/S4: the home device reads what admitted siblings recorded ----------------
+
+/// Home device A holds a claim on `h/a` and its fulfilment; sibling B folded them, then its seat
+/// reviewed, (optionally appointed itself) and accepted. Returns A's raw ledger with B's own
+/// envelopes folded in, A's binding cache with B's statement (listing `extra` stores too), the
+/// commitment, and B's device did.
+struct HomeAndSibling {
+    a: tempfile::TempDir,
+    commitment: Cid,
+    b_envelopes: Vec<(Cid, FlowRecord)>,
+    did: String,
+    key: DeviceKey,
+    b_store: String,
+}
+
+fn home_and_sibling() -> HomeAndSibling {
+    let a = incarnated();
+    let c = append(a.path(), claim("h/a", "2026-12-13T10:00:00Z", None));
+    append(a.path(), fulfil(&c, "2026-12-13T10:01:00Z"));
+    repair(a.path(), Mode::Write, &[]);
+    let b = checkout();
+    let done = ensure_crossings(
+        b.path(),
+        "did:key:z6MkDeviceB",
+        Mode::Write,
+        &mut |_| Ok(BTreeSet::new()),
+        || [9; 16],
+    )
+    .unwrap();
+    for (_, record) in folded(a.path(), "did:key:z6MkDeviceA") {
+        append(b.path(), record);
+    }
+    append(
+        b.path(),
+        note(
+            "run:verdict",
+            &c,
+            &attributed(&["verdict:approved".into()]),
+            "2026-12-21T17:59:30Z",
+        ),
+    );
+    append(b.path(), attributed_acceptance(&c));
+    repair(b.path(), Mode::Write, &[]);
+    let key = device_key(b.path(), "b");
+    let did = key.did_key();
+    let b_envelopes = envelopes(b.path())
+        .into_iter()
+        .filter(|(_, e)| !is_folded(e))
+        .map(|(_, mut e)| {
+            e.classified_as.push(format!("via:{did}"));
+            let record = FlowRecord::Event(e);
+            (record.cid().unwrap(), record)
+        })
+        .collect();
+    HomeAndSibling {
+        a,
+        commitment: c,
+        b_envelopes,
+        did,
+        key,
+        b_store: done.incarnation.unwrap(),
+    }
+}
+
+impl HomeAndSibling {
+    fn read(
+        &self,
+        envelopes: &[(Cid, FlowRecord)],
+        stores: Vec<String>,
+        admitted: bool,
+        extra: &[FlowRecord],
+    ) -> household::Household {
+        for record in extra {
+            append(self.a.path(), record.clone());
+        }
+        let mut raw = records(self.a.path());
+        raw.extend(envelopes.iter().cloned());
+        let signed = statement(&self.key, REPO, stores);
+        let cache = self.a.path().join(BINDING_CACHE_REL);
+        let _ = std::fs::remove_file(&cache);
+        cache_statement(self.a.path(), &self.did, 1, "r1", &signed.to_bytes(), None).unwrap();
+        let declared = intent_for("h", "a").unwrap().0;
+        household::Household::from_records(
+            &raw,
+            &BindingCache::load(self.a.path()),
+            &|_| admitted,
+            Some(REPO),
+            &|intent| *intent == declared,
+        )
+    }
+
+    fn lines(&self, household: &household::Household) -> String {
+        household.lines(&self.commitment).join("\n")
+    }
+}
+
+#[test]
+fn a_bound_sibling_review_and_acceptance_count_on_the_home_commitment() {
+    let fx = home_and_sibling();
+    let read = fx.read(&fx.b_envelopes, vec![fx.b_store.clone()], true, &[]);
+    let events = read.events(&fx.commitment);
+    assert_eq!(events.len(), 2, "{}", fx.lines(&read));
+    assert!(fx.lines(&read).contains("counted (independence device@1)"));
+    // Each counted record is the note its author recorded, keyed by its origin CID.
+    for (cid, record) in events {
+        let FlowRecord::Event(e) = record else {
+            panic!()
+        };
+        assert_eq!(e.resource, fx.commitment);
+        assert!(slot(&e.classified_as, "via:") == Some(fx.did.as_str()));
+        assert!(fx
+            .b_envelopes
+            .iter()
+            .any(|(_, r)| matches!(r, FlowRecord::Event(env)
+                if cid_slot(&env.classified_as, "record:") == Some(*cid))));
+    }
+    let claim = attributed(&[])[0]
+        .strip_prefix("actor-claim:")
+        .unwrap()
+        .parse::<Cid>()
+        .unwrap();
+    let actor = read.actor(&claim).expect("the seat's claim is known");
+    assert_eq!(actor.device, fx.did);
+    assert_eq!(actor.session, "01a2996b-e370-7ae0-b034-7ead22a8b82f");
+}
+
+#[test]
+fn nothing_counts_from_an_unadmitted_or_unbound_sender() {
+    let fx = home_and_sibling();
+    // Not admitted now (revoked, or never bound): nothing counts, each record says why.
+    let read = fx.read(&fx.b_envelopes, vec![fx.b_store.clone()], false, &[]);
+    assert!(read.events(&fx.commitment).is_empty());
+    assert!(
+        fx.lines(&read).contains("not admitted"),
+        "{}",
+        fx.lines(&read)
+    );
+    // A statement that does not list the record's store.
+    let read = fx.read(&fx.b_envelopes, vec!["other".into()], true, &[]);
+    assert!(read.events(&fx.commitment).is_empty());
+    assert!(fx.lines(&read).contains("not in its device's statement"));
+}
+
+#[test]
+fn a_reviewer_whose_statement_lists_the_home_store_is_not_another_device() {
+    let fx = home_and_sibling();
+    let home = incarnation_of(&records(fx.a.path())).unwrap().1.to_string();
+    let read = fx.read(&fx.b_envelopes, vec![fx.b_store.clone(), home], true, &[]);
+    assert!(read.events(&fx.commitment).is_empty());
+    assert!(fx.lines(&read).contains("also lists this device's store"));
+}
+
+#[test]
+fn a_missing_record_leaves_the_rest_unknown_and_a_fork_is_contested() {
+    let fx = home_and_sibling();
+    // The review never crossed: the acceptance past the gap is unknown, never counted.
+    let gap: Vec<_> = fx.b_envelopes[1..].to_vec();
+    let read = fx.read(&gap, vec![fx.b_store.clone()], true, &[]);
+    assert!(read.events(&fx.commitment).is_empty());
+    assert!(fx.lines(&read).contains("unknown:"), "{}", fx.lines(&read));
+    // A second root beside the first: the chain is contested and nothing in it counts.
+    let FlowRecord::Event(mut fork) = fx.b_envelopes[0].1.clone() else {
+        panic!()
+    };
+    fork.occurred_at = "2026-12-21T17:59:31Z".into();
+    let fork = FlowRecord::Event(fork);
+    let mut forked = fx.b_envelopes.clone();
+    forked.push((fork.cid().unwrap(), fork));
+    let read = fx.read(&forked, vec![fx.b_store.clone()], true, &[]);
+    assert!(read.events(&fx.commitment).is_empty());
+    assert!(fx.lines(&read).contains("contested"));
+}
+
+#[test]
+fn a_superseded_commitment_counts_nothing_from_a_sibling() {
+    let fx = home_and_sibling();
+    let newer = claim("h/a", "2026-12-21T18:30:00Z", Some(&fx.commitment));
+    let read = fx.read(&fx.b_envelopes, vec![fx.b_store.clone()], true, &[newer]);
+    assert!(read.events(&fx.commitment).is_empty());
+    assert!(fx.lines(&read).contains("superseded here"));
+}
+
+#[test]
+fn another_criterion_than_the_one_in_force_does_not_count() {
+    let fx = home_and_sibling();
+    // B's records re-derived as if they stated another criterion: the validator still holds them,
+    // and the reader refuses them by name.
+    let restated: Vec<(Cid, FlowRecord)> = fx
+        .b_envelopes
+        .iter()
+        .map(|(_, r)| {
+            let FlowRecord::Event(mut e) = r.clone() else {
+                panic!()
+            };
+            for s in e.classified_as.iter_mut() {
+                if s.starts_with("independence:") {
+                    *s = "independence:steward@1".into();
+                }
+            }
+            let r = FlowRecord::Event(e);
+            (r.cid().unwrap(), r)
+        })
+        .collect();
+    let read = fx.read(&restated, vec![fx.b_store.clone()], true, &[]);
+    assert!(read.events(&fx.commitment).is_empty());
+    assert!(fx.lines(&read).contains("criterion in force is `device@1`"));
+}
