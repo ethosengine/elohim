@@ -595,15 +595,30 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         operation = self.directory / 'operations' / step['id']
         return pending, state.read(operation / 'receipt.json')
 
+    def next_attempt(self, requests=()):
+        """The ordinary retry path after a finished attempt: select, prepare, execute."""
+        step = ops.next_operation(self.directory, self.contract, self.fixture.checkpoint)
+        self.assertEqual(step['id'], 'implement')
+        with patch.dict(os.environ, RELAY_REQUESTS=json.dumps(list(requests))):
+            pending = ops.prepare(self.directory, self.contract, self.fixture.checkpoint, step)
+            ops.execute(self.directory, step['id'])
+        return pending, ops.receipt_history(self.directory, self.contract, step)[-1]
+
+    def budget(self, iterations):
+        objective = {'scope': {'paths': ['**']}, 'budget': {'iterations': iterations}}
+        state.atomic(self.directory / 'objective.json', objective)
+        self.contract.update(objective=objective, objective_sha256=state.digest(self.directory / 'objective.json'))
+        self.fixture.freeze()
+
     def relay(self, name):
         """A relay directory where the launcher makes one: inside the step's operation directory."""
         relay = self.directory / 'operations' / 'implement' / f'note-relay-{name}'
         relay.mkdir(parents=True)
         return relay
 
-    def drain(self, relay, runtime='codex', expected=None, observed=None):
+    def drain(self, relay, runtime='codex', expected=None, observed=None, **options):
         return ops.drain_note_relay(self.contract, relay.parent, relay, runtime=runtime,
-                                    expected=expected, observed=observed)
+                                    expected=expected, observed=observed, **options)
 
     def check(self, request, runtime='codex', expected=None, observed=None):
         return ops.check_note_request(self.contract, request, runtime=runtime, expected=expected, observed=observed)
@@ -832,11 +847,16 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         self.assertIn('epr flow note exited 1', receipt['refusal'])
         outcome = state.read(operation / f"note-relay-{pending['attempt']}" / f'{0:020d}-1.outcome.json')
         self.assertIn('refused', outcome['stderr'])
-        # A drained request is never run again.
+        # A drained request is never run again. Its attempt's own drain names the refusal; any
+        # other drain lists it as evidence and names nothing.
         sources, refusal = self.drain(operation / f"note-relay-{pending['attempt']}")
         self.assertEqual(len(self.epr_calls()), 1)
         self.assertEqual(len(sources), 2)
         self.assertIsNotNone(refusal)
+        sources, refusal = self.drain(operation / f"note-relay-{pending['attempt']}", own=False)
+        self.assertEqual(len(self.epr_calls()), 1)
+        self.assertEqual(len(sources), 2)
+        self.assertIsNone(refusal)
 
     def test_recovery_drains_a_request_the_dead_launcher_left(self):
         operation, relay = self.crash_before_drain([self.request()])
@@ -876,17 +896,103 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         self.drain(relay)
         self.assertEqual(len(self.epr_calls()), 1)
 
-    def test_a_request_that_fails_on_recovery_refuses_the_operation(self):
+    def test_a_request_that_fails_on_recovery_names_the_refusal_once(self):
         operation, relay = self.crash_before_drain([self.request()])
         with patch.dict(os.environ, RELAY_EPR_FAIL='1'), \
                 self.assertRaisesRegex(state.Refused, f'note relay request {0:020d}-1.json: epr flow note exited 1'):
             ops.next_operation(self.directory, self.contract, self.fixture.checkpoint)
         self.assertEqual(len(self.epr_calls()), 1)
-        # The refusal stands on every later recovery, and the request is not relayed again.
-        with self.assertRaisesRegex(state.Refused, 'note relay request'):
-            ops.next_operation(self.directory, self.contract, self.fixture.checkpoint)
+        # The dead attempt is now a refusal of its own, with the request and outcome as evidence.
+        history = ops.receipt_history(self.directory, self.contract, self.contract['steps'][0])
+        self.assertEqual([(row['attempt'], row['exit']) for row in history], [(1, 125)])
+        self.assertIn(f'note relay request {0:020d}-1.json', history[0]['refusal'])
+        self.assertTrue(history[0]['recovered'])
+        paths = [row['path'] for row in history[0]['evidence']]
+        self.assertIn(str((relay / f'{0:020d}-1.outcome.json').relative_to(self.root)), paths)
+        # Not twice: the next recovery retries, and the request is never relayed again.
+        pending, receipt = self.next_attempt()
+        self.assertEqual((pending['attempt'], receipt['attempt'], receipt['exit']), (2, 2, 0))
         self.assertEqual(len(self.epr_calls()), 1)
-        self.assertFalse((operation / 'receipt.json').exists())
+
+    def test_a_refused_request_makes_its_attempt_a_refusal_and_the_next_attempt_runs(self):
+        ruling = self.request(args=['--on', 'a', '--kind', 'ruling', '--reason', 'r'])
+        operation, pending, receipt = self.run_agent([ruling])
+        self.assertEqual(receipt['exit'], 125, receipt)
+        self.assertIn('note relay request', receipt['refusal'])
+        pending, receipt = self.next_attempt()
+        self.assertEqual((pending['attempt'], receipt['exit']), (2, 0), receipt)
+        self.assertNotIn('refusal', receipt)
+        self.assertEqual(self.epr_calls(), [], 'the refused request never runs')
+        paths = [row['path'] for row in receipt['evidence']]
+        self.assertIn(str((operation / 'note-relay-1' / f'{0:020d}-1.outcome.json').relative_to(self.root)), paths,
+                      "the earlier attempt's outcome is carried as evidence")
+
+    def test_an_honest_finding_the_real_verb_fails_does_not_block_the_next_attempt(self):
+        with patch.dict(os.environ, RELAY_EPR_FAIL='1'):
+            _, _, receipt = self.run_agent([self.request()])
+        self.assertEqual(receipt['exit'], 125, receipt)
+        # The retried step may ask again, in its own relay; the failed request is not run again.
+        pending, receipt = self.next_attempt([self.request()])
+        self.assertEqual((pending['attempt'], receipt['exit']), (2, 0), receipt)
+        calls = self.epr_calls()
+        self.assertEqual(len(calls), 2, calls)
+        relay_one = self.directory / 'operations' / 'implement' / 'note-relay-1'
+        self.assertEqual(state.read(relay_one / f'{0:020d}-1.outcome.json')['exit'], 1,
+                         "the first attempt's outcome stands as it was")
+
+    def test_a_request_that_cannot_be_parsed_is_refused_and_the_drain_goes_on(self):
+        deep = '[' * 60000  # under the request bound; json.loads raises RecursionError on it
+        self.assertLess(len(deep), ops.NOTE_RELAY_MAX_REQUEST_BYTES)
+        relay = self.relay('deep')
+        (relay / 'a.json').write_text(deep)
+        (relay / 'b.json').write_text(json.dumps(self.request()))
+        sources, refusal = self.drain(relay)
+        self.assertIn('note relay request a.json', refusal)
+        self.assertNotIn('note relay request b.json', refusal)
+        self.assertEqual(len(self.epr_calls()), 1, 'the request after it still runs')
+        self.assertIsNone(state.read(relay / 'a.outcome.json')['exit'])
+        # An outcome the step planted as deep JSON is refused too, and its request never runs.
+        relay = self.relay('deep-outcome')
+        (relay / 'r.json').write_text(json.dumps(self.request()))
+        (relay / 'r.outcome.json').write_text(deep)
+        sources, refusal = self.drain(relay)
+        self.assertIn('note relay request r.json', refusal)
+        self.assertEqual(len(self.epr_calls()), 1)
+
+    def test_a_request_that_cannot_be_parsed_never_takes_down_execute_or_recovery(self):
+        deep = '[' * 60000
+        step = self.contract['steps'][0]
+        with patch.dict(os.environ, RELAY_REQUESTS='[]'):
+            pending = ops.prepare(self.directory, self.contract, self.fixture.checkpoint, step)
+            relay = self.directory / 'operations' / 'implement' / f"note-relay-{pending['attempt']}"
+            relay.mkdir(mode=0o700)
+            (relay / 'r.json').write_text(deep)
+            ops.execute(self.directory, step['id'])
+        receipt = state.read(self.directory / 'operations' / 'implement' / 'receipt.json')
+        self.assertEqual(receipt['exit'], 125, receipt)
+        self.assertIn('note relay request r.json', receipt['refusal'])
+        pending, receipt = self.next_attempt()
+        self.assertEqual(receipt['exit'], 0, receipt)
+        self.assertEqual(self.epr_calls(), [])
+
+    def test_a_request_that_cannot_be_parsed_never_takes_down_recovery(self):
+        deep = '[' * 60000
+        # The launcher died before its drain; the deep request is named, once.
+        operation, relay = self.crash_before_drain([])
+        (relay / 'r.json').write_text(deep)
+        with self.assertRaisesRegex(state.Refused, 'note relay request r.json'):
+            ops.next_operation(self.directory, self.contract, self.fixture.checkpoint)
+        pending, receipt = self.next_attempt()
+        self.assertEqual(receipt['exit'], 0, receipt)
+        self.assertEqual(self.epr_calls(), [])
+
+    def test_recovery_drains_the_last_attempt_in_the_budget_before_refusing_on_it(self):
+        self.budget(1)
+        operation, relay = self.crash_before_drain([self.request()])
+        with self.assertRaisesRegex(state.Refused, 'budget'):
+            ops.next_operation(self.directory, self.contract, self.fixture.checkpoint)
+        self.assertEqual(len(self.epr_calls()), 1, 'the waiting request was recorded first')
+        self.assertEqual(state.read(relay / f'{0:020d}-1.outcome.json')['record_cid'], 'bafyfixturenote')
 
     def test_only_epr_flow_note_is_ever_built_from_a_request(self):
         argv = self.check(self.request())

@@ -204,8 +204,10 @@ def next_operation(directory, contract, checkpoint):
             if not (operation / f"dispatch-{pending['attempt']}.json").exists():
                 return step
             if step['kind'] == 'agent':
-                retry_budget(contract, pending['attempt'] + 1)
+                # Drain what the dead attempt left before judging the budget, so the last attempt
+                # in it still has its requests recorded.
                 reconcile_operation(directory, contract, step, checkpoint)
+                retry_budget(contract, pending['attempt'] + 1)
                 return step
             reconcile_operation(directory, contract, step, checkpoint)
             latest = receipt_history(directory, contract, step)[-1]
@@ -344,13 +346,21 @@ def reconcile_operation(directory, contract, step, checkpoint=None):
         # Its dispatch is durable and its launcher is gone, so the step has ended: every child is
         # spawned to die with the launcher (spawn_owned, pdeathsig), and recovery runs only after
         # that. Record what the step left waiting for the drain the dead launcher never reached.
+        # An attempt with no finished receipt is settled here: every refusal beside its requests is
+        # named, once, by writing that attempt's own failed receipt. A finished attempt's relay is
+        # evidence; only a request first drained now could be named.
+        finished = any(row['attempt'] == pending['attempt']
+                       for row in receipt_history(directory, contract, step))
         runtime, expected, observed = relay_sessions(operation, pending, pending['attempt'])
-        _, refusal = drain_note_relay(contract, operation, note_relay_dir(operation, pending['attempt']),
-                                      runtime=runtime, expected=expected, observed=observed)
-        if refusal:
-            raise Refused(f'{refusal}; the outcome beside each request is kept for inspection')
+        sources, refusal = drain_note_relay(contract, operation, note_relay_dir(operation, pending['attempt']),
+                                            runtime=runtime, expected=expected, observed=observed,
+                                            own=not finished)
         runtime = pending['runtime']
         session = session_from(runtime, operation / pending['log']) or pending.get('resume_session')
+        if refusal:
+            if not finished:
+                settle_refused_attempt(directory, contract, step, pending, sources, refusal, session)
+            raise Refused(f'{refusal}; the outcome beside each request is kept for inspection')
         if session and pending.get('session') and session != pending['session']:
             raise Refused('agent session evidence conflicts with saved exact session')
         if session:
@@ -395,6 +405,26 @@ def reconcile_operation(directory, contract, step, checkpoint=None):
         result['repair_for'] = pending['repair_for']
     save_receipt(operation, result)
     return 'receipt'
+
+
+def settle_refused_attempt(directory, contract, step, pending, sources, refusal, session):
+    """The failed receipt of an attempt whose launcher died before its drain, written when recovery
+    finds a refused or failed request beside it: the refusal counts against that attempt alone."""
+    operation = op_dir(directory, step)
+    paths = ([operation / pending['log']] if (operation / pending['log']).exists() else []) + list(sources)
+    result = {'operation': step['id'], 'kind': step['kind'], 'project': step.get('project'),
+              'contract_sha256': pending['contract_sha256'], 'attempt': pending['attempt'], 'exit': 125,
+              'objective': step.get('objective') is True, 'revision': revision(contract['worktree']),
+              'clean': clean(contract['worktree'], contract), 'started': pending['prepared_at'],
+              'finished': time.time(), 'session': session, 'recovered': True, 'refusal': refusal,
+              'evidence': [{'path': str(path.relative_to(contract['worktree'])), 'sha256': digest(path)}
+                           for path in paths]}
+    if pending.get('repair_for'):
+        result['repair_for'] = pending['repair_for']
+        result['changed_source'] = fingerprint(contract) != pending['source_before']
+    if repair_eligible(step):
+        result['verification_failure'] = True
+    save_receipt(operation, result)
 
 
 def note_relay_dir(operation, attempt):
@@ -540,22 +570,27 @@ def write_relay_outcome(directory_fd, name, value):
     os.fsync(directory_fd)
 
 
-def drain_note_relay(contract, operation, relay, *, runtime, expected=None, observed=None):
+def drain_note_relay(contract, operation, relay, *, runtime, expected=None, observed=None, own=True):
     """Record, from outside the sandbox, each note the step deferred; whatever the step's exit.
 
-    Returns the evidence paths (each regular request beside its outcome) and a refusal naming every
-    request that failed a check or whose verb failed, or None. A relay that is not the launcher's
-    own directory refuses with nothing run or written. At most NOTE_RELAY_MAX_REQUESTS run; the
-    rest are refused by name and left unrun. A request is drained at most once: its outcome is
-    created whole and exclusively, and a request whose outcome exists is never run again, so a
-    launcher that dies mid-drain and a recovery that drains again write no note twice.
+    Returns the evidence paths (each regular request beside its outcome) and a refusal naming the
+    requests that failed a check or whose verb failed, or None. A request is drained at most once:
+    its outcome is created whole and exclusively, and a request whose outcome exists is never run
+    again, so a launcher that dies mid-drain and a recovery that drains again write no note twice.
+
+    `own` says this drain settles the relay's own attempt (the drain after that attempt's step, or
+    the recovery of an attempt with no finished receipt). Such a drain names every refusal beside
+    the requests, a relay that is not the launcher's own directory (nothing is then run or
+    written) and the requests past NOTE_RELAY_MAX_REQUESTS (left unrun). Any other drain, of an
+    earlier and finished attempt, names only a refusal it wrote itself: what the earlier attempt
+    was refused for counts against that attempt, never a later one.
     """
     if not os.path.lexists(relay):
         return [], None
     try:
         directory_fd = open_relay(contract, operation, relay)
     except Refused as error:
-        return [], f'note relay {relay}: {error}'
+        return [], (f'note relay {relay}: {error}' if own else None)
     worktree = Path(contract['worktree']).resolve()
     environment = {key: value for key, value in os.environ.items() if key != NOTE_RELAY_ENV}
     evidence, refusals = [], []
@@ -563,7 +598,7 @@ def drain_note_relay(contract, operation, relay, *, runtime, expected=None, obse
         names = sorted(name for name in os.listdir(directory_fd)
                        if name.endswith('.json') and not name.startswith('.') and not name.endswith('.outcome.json'))
         over = names[NOTE_RELAY_MAX_REQUESTS:]
-        if over:
+        if over and own:
             refusals.append(f'note relay holds more than {NOTE_RELAY_MAX_REQUESTS} requests; unrun: '
                             + ', '.join(over[:8]) + (f' and {len(over) - 8} more' if len(over) > 8 else ''))
         for name in names[:NOTE_RELAY_MAX_REQUESTS]:
@@ -578,12 +613,20 @@ def drain_note_relay(contract, operation, relay, *, runtime, expected=None, obse
                 drained = True
             except FileNotFoundError:
                 drained = False
+            wrote = False
             if not drained:
                 outcome = {'contract': NOTE_RELAY_CONTRACT, 'request': name}
                 try:
-                    request = json.loads(read_relay_file(directory_fd, name, NOTE_RELAY_MAX_REQUEST_BYTES))
-                    argv = check_note_request(contract, request, runtime=runtime, expected=expected,
-                                              observed=observed)
+                    try:
+                        # Any failure to read or parse is a refusal of this request, a
+                        # RecursionError from deeply nested JSON included.
+                        request = json.loads(read_relay_file(directory_fd, name, NOTE_RELAY_MAX_REQUEST_BYTES))
+                        argv = check_note_request(contract, request, runtime=runtime, expected=expected,
+                                                  observed=observed)
+                    except Refused:
+                        raise
+                    except Exception as error:  # noqa: BLE001 - the request is untrusted input
+                        raise Refused(f'cannot be read as a request ({type(error).__name__}: {error})') from error
                     outcome['argv'] = argv
                     proc = subprocess.run(argv, cwd=worktree, env=environment, text=True,
                                           capture_output=True, timeout=NOTE_RELAY_TIMEOUT)
@@ -591,22 +634,26 @@ def drain_note_relay(contract, operation, relay, *, runtime, expected=None, obse
                     if proc.returncode == 0:
                         try:
                             outcome['record_cid'] = json.loads(proc.stdout).get('record_cid')
-                        except (ValueError, AttributeError):
+                        except Exception:  # noqa: BLE001 - no CID read is no CID
                             pass
-                except (Refused, ValueError, OSError, subprocess.TimeoutExpired) as error:
+                except (Refused, OSError, subprocess.TimeoutExpired) as error:
                     outcome.update(exit=None, refusal=str(error), record_cid=None)
                 try:
                     write_relay_outcome(directory_fd, outcome_name, outcome)
+                    wrote = True
                 except FileExistsError:
                     pass  # another drain, or the step, made this name first; it is read as found
+            named = own or wrote
             try:
                 outcome = json.loads(read_relay_file(directory_fd, outcome_name, 4 * NOTE_RELAY_MAX_REQUEST_BYTES))
                 if not isinstance(outcome, dict):
                     raise ValueError('not an object')
-            except (Refused, ValueError, OSError) as error:
-                refusals.append(f'note relay request {name}: its outcome cannot be read ({error})')
+            except Exception as error:  # noqa: BLE001 - an outcome the step may have planted
+                if named:
+                    refusals.append(f'note relay request {name}: its outcome cannot be read '
+                                    f'({type(error).__name__}: {str(error)[:200]})')
                 continue
-            if outcome.get('exit') != 0 or not outcome.get('record_cid'):
+            if (outcome.get('exit') != 0 or not outcome.get('record_cid')) and named:
                 why = outcome.get('refusal') or f"epr flow note exited {outcome.get('exit')}"
                 refusals.append(f'note relay request {name}: {why}')
             evidence += ([Path(relay) / name] if regular else []) + [Path(relay) / outcome_name]
@@ -706,12 +753,15 @@ def execute(directory, step_id):
         result['refusal'] = 'operation lease expired before completion'
     if step['kind'] == 'agent':
         # Earlier attempts' relays were drained when recovery reconciled them; draining them again
-        # runs nothing and carries their requests and outcomes into this receipt.
+        # runs nothing and carries their requests and outcomes into this receipt. What an earlier
+        # attempt was refused for counts against that attempt; only this attempt's own drain names
+        # every refusal beside its requests.
         sources, refusals = [], []
         for earlier in range(1, pending['attempt'] + 1):
             runtime, expected, observed = relay_sessions(operation, pending, earlier)
             found, refused = drain_note_relay(contract, operation, note_relay_dir(operation, earlier),
-                                              runtime=runtime, expected=expected, observed=observed)
+                                              runtime=runtime, expected=expected, observed=observed,
+                                              own=earlier == pending['attempt'])
             sources += found
             refusals += [refused] if refused else []
         refusal = '; '.join(refusals) or None

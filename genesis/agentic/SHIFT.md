@@ -280,9 +280,11 @@ An agent step's sandbox admits its worktree and not the device's flow store, whi
 sits in the main checkout's `.eprfs/status/`. The sandbox is never widened to that
 store. Contract `flow-note-relay@1` carries one verb across instead:
 
-1. Before every `agent` step the launcher makes an empty directory,
+1. Before every `agent` step the launcher makes a directory,
    `operations/<step>/note-relay-<attempt>`, inside the worktree and exports its path
-   as `EPR_FLOW_NOTE_RELAY`. Every runtime gets it.
+   as `EPR_FLOW_NOTE_RELAY`. Every runtime gets it. A new attempt's directory is
+   empty. When the same attempt is dispatched again, its directory is reused, not
+   emptied: requests already drained keep their outcomes and are not run again.
 2. In the step, `epr flow note` asks first whether the device store is writable.
    When it is not, the verb runs every check it can without writing: arguments,
    target, attribution and the record's address. A bad note is refused there, where
@@ -323,14 +325,22 @@ store. Contract `flow-note-relay@1` carries one verb across instead:
    of that form. Other runtimes do not relay.
 6. The outcome (exit, output, the note's CID) is created beside each request, whole
    and once, never through a link, and both files join the receipt's evidence. A
-   request that fails a check, or whose verb fails, makes the operation a refusal
-   that names it. A request with an outcome is never run again.
+   request that cannot be read or parsed for any reason gets a refusal outcome like
+   any other refused request, and the drain goes on. A request that fails a check,
+   or whose verb fails, makes its own attempt a refusal (exit 125) that names it.
+   That refusal counts once, against that attempt only: the next attempt runs as any
+   retry does, its drain carries the earlier requests and outcomes as evidence and
+   does not name them again. A request with an outcome is never run again, a failed
+   one included; the retried step may ask again in its own relay.
 
 When the launcher dies before it drains, recovery drains what waits as it
-reconciles the interrupted attempt, refuses there if a request fails, and carries
-the requests and outcomes into the next attempt's receipt. A request is drained at
-most once, so a crash in the middle of a drain writes no note twice. A request
-still waiting when its worktree is removed is lost: it was never a note.
+reconciles the interrupted attempt, before it checks the retry budget, so the last
+attempt in the budget still has its requests recorded. If a request beside that
+attempt was refused or failed, recovery writes the attempt's own failed receipt and
+refuses once, naming it; the next recovery retries. Otherwise the requests and
+outcomes are carried into the next attempt's receipt. A request is drained at most
+once, so a crash in the middle of a drain writes no note twice. A request still
+waiting when its worktree is removed is lost: it was never a note.
 
 The request is transient. The only durable record is the ordinary flow note the
 launcher writes, read from the main checkout like any other. The note is dated by
