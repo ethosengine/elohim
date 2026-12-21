@@ -1,0 +1,373 @@
+{
+  "id": "prose-insider-terms",
+  "version": 1,
+  "kind": "term-needs-gloss",
+  "title": "Explain a term on first use",
+  "reason_clause": "Give readers a short explanation in the same sentence.",
+  "weight": 3,
+  "sources": [
+    {
+      "name": "Writing for the public",
+      "licence": "Apache-2.0",
+      "url": "https://github.com/ethosengine/elohim/blob/dev/genesis/docs/writing-style-guide.md"
+    },
+    {
+      "name": "Elohim Protocol README",
+      "licence": "Apache-2.0",
+      "url": "https://github.com/ethosengine/elohim/blob/dev/README.md"
+    },
+    {
+      "name": "Elohim Protocol manifesto",
+      "licence": "Apache-2.0",
+      "url": "https://github.com/ethosengine/elohim/blob/dev/genesis/docs/content/elohim-protocol/manifesto.md"
+    },
+    {
+      "name": "Values Forward",
+      "licence": "Apache-2.0",
+      "url": "https://github.com/ethosengine/elohim/blob/dev/genesis/docs/content/elohim-protocol/values-forward.md"
+    }
+  ],
+  "established_by": "genesis/docs/writing-style-guide.md",
+  "entries": [
+    {
+      "phrase": "alpha fleet",
+      "suggest": [
+        "the computers running the test network"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "attestation",
+      "suggest": [
+        "a statement someone makes to vouch for a fact or a person"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "attested",
+      "suggest": [
+        "vouched for by someone"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "avodah",
+      "suggest": [
+        "the part of the project for organizing work"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "capability advertisement",
+      "suggest": [
+        "telling other computers what you can provide"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "cid",
+      "suggest": [
+        "an identifier calculated from the content itself"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "codec",
+      "suggest": [
+        "software that converts information into a stored form and reads it back"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "conductor",
+      "suggest": [
+        "the program that runs Holochain applications on a device"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "constitutionally bounded",
+      "suggest": [
+        "limited by the protocol's basic rules"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "content addressing",
+      "suggest": [
+        "finding a record by a name calculated from its contents"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "content-addressed",
+      "suggest": [
+        "identified by an address calculated from the contents"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "creator presence",
+      "suggest": [
+        "a record for the creator of a work that they can claim later"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "dataplane",
+      "suggest": [
+        "the part of the network that stores and moves data"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "dht",
+      "suggest": [
+        "a shared lookup system where many computers keep and check records"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "distributed hash table",
+      "suggest": [
+        "a way for many computers to share the work of storing and finding records"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "dna",
+      "suggest": [
+        "the types of data a Holochain app uses and the rules for checking them"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "doorway",
+      "suggest": [
+        "a service that lets a web browser use the network"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "epr",
+      "suggest": [
+        "a record that keeps information together with its value and the rules for sharing it"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "graduated intimacy",
+      "suggest": [
+        "different levels of privacy for different kinds of sharing"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "holochain",
+      "suggest": [
+        "software that lets people keep their own records and check one another's entries"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "household mesh",
+      "suggest": [
+        "a test network that runs all the different kinds of peers on one machine"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "human floor",
+      "suggest": [
+        "councils of ordinary people chosen by lot who have the final say over the machines"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "imagodei",
+      "suggest": [
+        "the part of the project that handles identity and relationships"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "lamad",
+      "suggest": [
+        "the part of the project for learning and teaching"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "mechanical floor",
+      "suggest": [
+        "basic limits built into the software that no vote can change"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "mishpat",
+      "suggest": [
+        "the part of the project that holds a group's proposals and judgments"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "monorepo",
+      "suggest": [
+        "a single place where several projects keep their code"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "notarized",
+      "suggest": [
+        "checked and recorded by several computers so no one can change it alone"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "ontology",
+      "suggest": [
+        "a shared set of terms and the links between them"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "peer-to-peer",
+      "suggest": [
+        "with devices sharing directly with one another"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "peer-validated",
+      "suggest": [
+        "checked by other computers against the app's rules"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "projection",
+      "suggest": [
+        "a view made from the underlying records"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "provenance",
+      "suggest": [
+        "where something came from and how it changed hands"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "qahal",
+      "suggest": [
+        "the part of the project where groups make decisions"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "quiesce",
+      "suggest": [
+        "settle down once pending updates have finished"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "rea",
+      "suggest": [
+        "a way to record which resources changed, what happened and who took part"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "shefa",
+      "suggest": [
+        "the part of the project that tracks resources and how people use them"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "sortition",
+      "suggest": [
+        "choosing people by lot to serve on a council"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "source chain",
+      "suggest": [
+        "a signed history of one person's actions that only allows new entries"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "stewardship contracts",
+      "suggest": [
+        "agreements about who will look after what and on what terms"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "steward",
+      "suggest": [
+        "someone responsible for looking after a resource",
+        "someone who runs their own computer on the network"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "subsidiarity",
+      "suggest": [
+        "letting people make decisions as locally as possible"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "substrate",
+      "suggest": [
+        "the shared software the network runs on"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "valueflows",
+      "suggest": [
+        "a shared way to describe economic activity and the people and resources involved"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "valueflow",
+      "suggest": [
+        "a record of who promised what, what they did and what changed"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "witness ladder",
+      "suggest": [
+        "the steps from one computer recording a claim to several checking and keeping it"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "zome",
+      "suggest": [
+        "one part of a Holochain app's code"
+      ],
+      "omit": false
+    }
+  ],
+  "gloss_markers": [
+    " is ",
+    " means ",
+    " are ",
+    " stands for ",
+    "(",
+    ", a ",
+    ", an ",
+    ", the "
+  ]
+}

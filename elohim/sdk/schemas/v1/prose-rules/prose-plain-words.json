@@ -1,0 +1,871 @@
+{
+  "id": "prose-plain-words",
+  "version": 1,
+  "kind": "substitution",
+  "title": "Use everyday words",
+  "reason_clause": "Try a familiar word if it keeps the meaning.",
+  "weight": 2,
+  "sources": [
+    {
+      "name": "retext-simplify © 2016 Titus Wormer",
+      "licence": "MIT",
+      "url": "https://github.com/retextjs/retext-simplify"
+    },
+    {
+      "name": "GOV.UK content, Use clear language",
+      "licence": "OGL v3",
+      "url": "https://guidance.publishing.service.gov.uk/writing-to-gov-uk-standards/writing-guidelines/clear-language/"
+    }
+  ],
+  "established_by": "genesis/docs/writing-style-guide.md",
+  "entries": [
+    {
+      "phrase": "accelerate",
+      "suggest": [
+        "speed up"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "accentuate",
+      "suggest": [
+        "stress"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "accompany",
+      "suggest": [
+        "go with"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "accorded",
+      "suggest": [
+        "given"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "acquire",
+      "suggest": [
+        "get"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "additional",
+      "suggest": [
+        "extra"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "adjacent to",
+      "suggest": [
+        "next to"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "admissible",
+      "suggest": [
+        "allowed"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "advantageous",
+      "suggest": [
+        "helpful"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "adversely impact",
+      "suggest": [
+        "hurt"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "adversely impact on",
+      "suggest": [
+        "hurt",
+        "set back"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "alleviate",
+      "suggest": [
+        "ease",
+        "reduce"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "along the lines of",
+      "suggest": [
+        "like"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "already existing",
+      "suggest": [
+        "existing"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "ameliorate",
+      "suggest": [
+        "improve"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "approximately",
+      "suggest": [
+        "about"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "as of yet",
+      "suggest": [
+        "yet"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "ascertain",
+      "suggest": [
+        "find out"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "assist",
+      "suggest": [
+        "help"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "assistance",
+      "suggest": [
+        "help"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "at the present time",
+      "suggest": [
+        "at present"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "at this time",
+      "suggest": [
+        "now"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "authorise",
+      "suggest": [
+        "allow"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "authorize",
+      "suggest": [
+        "allow"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "because of the fact that",
+      "suggest": [
+        "because"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "belated",
+      "suggest": [
+        "late"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "bestow",
+      "suggest": [
+        "give"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "by means of",
+      "suggest": [
+        "by",
+        "with"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "cease",
+      "suggest": [
+        "stop"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "commence",
+      "suggest": [
+        "begin",
+        "start"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "comply with",
+      "suggest": [
+        "follow"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "component",
+      "suggest": [
+        "part"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "consequently",
+      "suggest": [
+        "so"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "consolidate",
+      "suggest": [
+        "combine"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "currently",
+      "suggest": [
+        "now"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "deem",
+      "suggest": [
+        "consider"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "demonstrate",
+      "suggest": [
+        "show"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "discontinue",
+      "suggest": [
+        "stop"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "due to the fact that",
+      "suggest": [
+        "because"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "each and every",
+      "suggest": [
+        "each"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "effect modifications",
+      "suggest": [
+        "make changes"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "elucidate",
+      "suggest": [
+        "explain"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "equitable",
+      "suggest": [
+        "fair"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "evident",
+      "suggest": [
+        "clear"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "exclusively",
+      "suggest": [
+        "only"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "expedite",
+      "suggest": [
+        "speed up"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "expeditious",
+      "suggest": [
+        "fast",
+        "quick"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "expend",
+      "suggest": [
+        "spend"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "factual evidence",
+      "suggest": [
+        "evidence"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "finalise",
+      "suggest": [
+        "complete",
+        "finish"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "finalize",
+      "suggest": [
+        "complete",
+        "finish"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "first and foremost",
+      "suggest": [
+        "first"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "for a period of",
+      "suggest": [
+        "for"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "frequently",
+      "suggest": [
+        "often"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "has a requirement for",
+      "suggest": [
+        "needs"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "herein",
+      "suggest": [
+        "here"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "heretofore",
+      "suggest": [
+        "until now"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "honest truth",
+      "suggest": [
+        "truth"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "in a timely manner",
+      "suggest": [
+        "promptly"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "in accordance with",
+      "suggest": [
+        "following"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "in all likelihood",
+      "suggest": [
+        "probably"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "in an effort to",
+      "suggest": [
+        "to"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "in excess of",
+      "suggest": [
+        "more than"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "in light of the fact that",
+      "suggest": [
+        "because"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "in many cases",
+      "suggest": [
+        "often"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "in order for",
+      "suggest": [
+        "for"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "in order that",
+      "suggest": [
+        "so"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "in order to",
+      "suggest": [
+        "to"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "in regard to",
+      "suggest": [
+        "about"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "in some instances",
+      "suggest": [
+        "sometimes"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "in the near future",
+      "suggest": [
+        "soon"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "inception",
+      "suggest": [
+        "start"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "interpose no objection",
+      "suggest": [
+        "don’t object"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "is applicable to",
+      "suggest": [
+        "applies to"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "is in consonance with",
+      "suggest": [
+        "agrees with"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "modify",
+      "suggest": [
+        "change"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "nevertheless",
+      "suggest": [
+        "even so"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "not certain",
+      "suggest": [
+        "uncertain"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "not later than",
+      "suggest": [
+        "by"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "not many",
+      "suggest": [
+        "few"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "not often",
+      "suggest": [
+        "rarely"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "numerous",
+      "suggest": [
+        "many"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "obtain",
+      "suggest": [
+        "get"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "owing to the fact that",
+      "suggest": [
+        "because"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "particulars",
+      "suggest": [
+        "details"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "possess",
+      "suggest": [
+        "have"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "preclude",
+      "suggest": [
+        "prevent"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "prior to",
+      "suggest": [
+        "before"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "proficiency",
+      "suggest": [
+        "skill"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "provided that",
+      "suggest": [
+        "if"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "provides guidance for",
+      "suggest": [
+        "guides"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "purchase",
+      "suggest": [
+        "buy"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "pursuant to",
+      "suggest": [
+        "under"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "readily apparent",
+      "suggest": [
+        "clear"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "refer back",
+      "suggest": [
+        "refer"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "regarding",
+      "suggest": [
+        "about"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "relocate",
+      "suggest": [
+        "move"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "remuneration",
+      "suggest": [
+        "pay",
+        "payment"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "retain",
+      "suggest": [
+        "keep"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "should you wish",
+      "suggest": [
+        "if you want"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "span across",
+      "suggest": [
+        "span"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "strategise",
+      "suggest": [
+        "plan"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "strategize",
+      "suggest": [
+        "plan"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "subsequent",
+      "suggest": [
+        "later"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "subsequently",
+      "suggest": [
+        "later"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "successfully complete",
+      "suggest": [
+        "complete"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "sufficient",
+      "suggest": [
+        "enough"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "terminate",
+      "suggest": [
+        "end"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "time period",
+      "suggest": [
+        "period"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "transmit",
+      "suggest": [
+        "send"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "under the provisions of",
+      "suggest": [
+        "under"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "until such time as",
+      "suggest": [
+        "until"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "utilisation",
+      "suggest": [
+        "use"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "utilise",
+      "suggest": [
+        "use"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "utilization",
+      "suggest": [
+        "use"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "utilize",
+      "suggest": [
+        "use"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "various different",
+      "suggest": [
+        "different"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "with reference to",
+      "suggest": [
+        "about"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "with respect to",
+      "suggest": [
+        "about"
+      ],
+      "omit": false
+    },
+    {
+      "phrase": "with the exception of",
+      "suggest": [
+        "except for"
+      ],
+      "omit": false
+    }
+  ]
+}

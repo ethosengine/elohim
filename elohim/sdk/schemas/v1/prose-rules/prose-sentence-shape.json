@@ -1,0 +1,18 @@
+{
+  "id": "prose-sentence-shape",
+  "version": 1,
+  "kind": "sentence-shape",
+  "title": "Give each sentence one idea",
+  "reason_clause": "Look for a place to split the sentence or start a new paragraph.",
+  "weight": 1,
+  "sources": [
+    {
+      "name": "Writing for the public",
+      "licence": "Apache-2.0",
+      "url": "https://github.com/ethosengine/elohim/blob/dev/genesis/docs/writing-style-guide.md"
+    }
+  ],
+  "established_by": "genesis/docs/writing-style-guide.md",
+  "max_sentence_words": 25,
+  "max_paragraph_sentences": 5
+}
