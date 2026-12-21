@@ -2579,10 +2579,10 @@ habits:
       - "node --test genesis/orchestrator/fleet-roll-guard.test.mjs (a pushed dev or main ref for which CI's own graph would select an Edge build and its deploy step is red unless a pushed commit carries the declaration; each ref read from its own range; tags read on the tip as CI reads them; an undecidable range or a failed evaluator is red on a protected ref; the incident witnesses on real manifests)"
       - "node genesis/orchestrator/gate-live.mjs harvest --last 20 (live read of this device's run logs; green needs the slices it names to shrink across pushes)"
     evidence: >
-      DELTA 2026-12-20 (red retained) — Two timing tests refused a 24-commit train push on Shem after 8851 s, with every other gate green (`genesis/local-dev/swarm-1220/land-1220-train2.log`, untracked on Shem; run 20:26Z to 22:59Z). `lsp_flycheck_test` gave cargo 2 s to start and the device at load 20 to 25 took longer (agentic-shift, red at 21:12Z); `device_arrival`'s stalled-forecast bound of 2 s was passed by 30 ms while three cargo jobs ran (eprfs, red at 22:37Z). Neither red was in the train's changes, and the first was known 107 minutes before the run ended. Both tests now carry budgets a busy device can meet, each with its measured reason; the flycheck test passed 6 of 6 at load 15 to 20. What this does not answer is backlog row 271: a red that is not the push's own still costs the whole run.
-    evidence-fingerprint: sha256:c62260247fd5d313
-    evidence-bytes: 19071
-    evidence-entries: 20
+      DELTA 2026-12-21 (red retained; the siblings' words, carried by Shem and not re-run here) — the two budgets raised on 2026-12-20 held on both other devices at 5b674bd4043e. Stalled-forecast tests (`device_arrival would_`): Ethosengine 4 of 4, overhead 930 ms quiet and 950 ms loaded; Thinkpad 4 of 4, 766 ms ordinary and 1655 ms stalled (889 ms added), each against a 5 s bound. Hook deadline projection (`test_run_projection.py`): 11 of 11 on each. Shem then landed 34af7f2764f2 with no timing red across 14 gates in 4504 s at load from three sessions.
+    evidence-fingerprint: sha256:e20bcfdde14cf4df
+    evidence-bytes: 19628
+    evidence-entries: 21
     guard: >-
       Never let a recorded red reach `exit 0`: every early pass goes through pass_or_refuse. Never move a
       check into the preflight that is not seconds-cheap on a warm tree, and never make a WARN refuse.
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-20 (Ethosengine, status unchanged). On dc008d02 plus the review follow-up, both runProject fence tests passed. The installed reader fixture refused missing provenance and then admitted in shadow with an unpaid comparison. Eight existing acceptances matched their fulfilment and review IDs. No Rust landing counted.
-    evidence-fingerprint: sha256:41d6ea7ff08b4e4b
-    evidence-bytes: 89307
-    evidence-entries: 119
+      DELTA 2026-12-21 (Shem with Ethosengine, status unchanged). CD-rust-style-scopes, first shadow trial on a real dev landing: the hooked push of 34af7f2764f2 over 5b674bd4043e (run 20261221T050418Z-34af7f2764f2-92de6a, settled 06:33:00Z) ran with RUST_STYLE_SHADOW_V2=1 RUST_STYLE_TRIAL=1 and printed 20 shadow lines: one preparation of 2409 sources with 81 companion parses in 32.4 s, five scopes each `v1=0 v2=0 parity=match` with `companion parity=true`, paired reports and exits matching, and `verdict=match` for the full check and for each of six gates. The authoritative rust-style gate passed in 63 s and decided the push; the shadow decided nothing. Before it, Ethosengine replayed the range Jenkins 2743 selected (01fa7160d1ae..5b674bd4043e) under two user ids with 28 of 28 primary and companion reports and exits identical (its words; no trial credit). The claim is held on Shem because Ethosengine's checkout could not hold it; implementation and verification are Ethosengine's. No cutover.
+    evidence-fingerprint: sha256:d9d5597b59295ff4
+    evidence-bytes: 90309
+    evidence-entries: 120
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
