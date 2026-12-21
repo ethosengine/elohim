@@ -15,7 +15,7 @@ use std::sync::Arc;
 use elohim_epr_rea::FlowEvent;
 
 /// The measures that cross only under `berth.channel.shaped`, with their validator registered.
-pub const SHAPED_ONLY: [&str; 2] = ["station-record@1", "feedback-claim@1"];
+pub const SHAPED_ONLY: [&str; 3] = ["station-record@1", "station-record@2", "feedback-claim@1"];
 
 /// Whether `measure` crosses only shaped.
 pub fn is_shaped_only(measure: &str) -> bool {

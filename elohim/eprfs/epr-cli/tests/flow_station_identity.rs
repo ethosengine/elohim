@@ -3750,6 +3750,7 @@ fn a_folded_envelope_citing_a_local_commitment_changes_no_local_reading() {
                 receiver: AgentRef("repo:fixture/stations".into()),
                 in_scope_of: flow::habits::habit_resource("push-gate-pays-once").unwrap(),
                 occurred_at: "2026-12-13T00:00:00Z".into(),
+                attribution: Vec::new(),
             }
         };
     let mut store_handle = SidecarFlowStore::open(&fx.root).unwrap();
@@ -3828,6 +3829,7 @@ fn a_folded_envelope_on_an_accepted_commitment_leaves_acceptance_placement_and_b
         receiver: AgentRef("repo:fixture/stations".into()),
         in_scope_of: flow::habits::habit_resource("push-gate-pays-once").unwrap(),
         occurred_at: "2026-12-13T00:00:00Z".into(),
+        attribution: Vec::new(),
     };
     let mut event = crossing_event(&record, &flow::body_cid("a sibling store"), None);
     assert_eq!(

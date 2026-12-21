@@ -3494,7 +3494,8 @@ fn peer_intents_on_a_non_device_lists_own_intents_only() {
 }
 
 /// Station-records-cross design §4 and §10 (policy pin): `station-record@1` is listed under
-/// `berth.channel.shaped` with its five kinds and its shape, never under `crosses`, and the
+/// `berth.channel.shaped` with its five kinds and its shape, and `station-record@2` (§13, ruled
+/// again 2026-12-21) with its three attributed kinds, neither under `crosses`, and the
 /// repository's allow-list built with `epr`'s registry has no missing shape.
 #[test]
 fn the_station_record_measure_is_shaped_and_never_listed_under_crosses() {
@@ -3520,10 +3521,18 @@ fn the_station_record_measure_is_shaped_and_never_listed_under_crosses() {
         allow.shape_enabled("feedback-claim@1"),
         cfg!(feature = "feedback-readings")
     );
+    assert!(channel["crosses"].get("station-record@2").is_none());
+    assert_eq!(
+        channel["shaped"]["station-record@2"],
+        serde_json::json!({
+            "kinds": ["verdict", "appoint", "accept"],
+            "shape": "station-record@2"
+        })
+    );
     assert!(!allow
         .missing_shapes()
         .iter()
-        .any(|(name, _)| name == "station-record@1"));
+        .any(|(name, _)| name == "station-record@1" || name == "station-record@2"));
     let none = CrossingAllowList::from_policy_file(&path, &eprfs_peer::ShapeRegistry::none())
         .expect("policy");
     assert_eq!(
@@ -3533,6 +3542,10 @@ fn the_station_record_measure_is_shaped_and_never_listed_under_crosses() {
             (
                 "station-record@1".to_string(),
                 "station-record@1".to_string()
+            ),
+            (
+                "station-record@2".to_string(),
+                "station-record@2".to_string()
             )
         ]
     );
@@ -3578,6 +3591,7 @@ fn folded_station(extra: Vec<FlowEvent>) -> (TempDir, Device, String, HeadTable,
         receiver: AgentRef("repo:ethosengine/elohim".into()),
         in_scope_of: claim_id,
         occurred_at: "2026-12-13T10:00:00Z".into(),
+        attribution: Vec::new(),
     };
     let event = crossing::crossing_event(&record, &store, None);
     let list = CrossingAllowList::from_policy(
