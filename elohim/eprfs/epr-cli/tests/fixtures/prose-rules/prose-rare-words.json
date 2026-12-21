@@ -1,0 +1,13 @@
+{
+  "id": "prose-rare-words",
+  "version": 1,
+  "kind": "rare-word",
+  "title": "Rare words (test fixture)",
+  "reason_clause": "a common word reaches more readers",
+  "weight": 1,
+  "sources": [{"name": "epr-cli test fixture", "licence": "Apache-2.0", "url": ""}],
+  "established_by": "prose engine fixture",
+  "frequency_ref": {"path": "elohim/eprfs/epr-cli/tests/fixtures/prose-rules/freq-fixture.tsv", "cid": "bafkr4igiftx7pbg2thud725vg3meprib6nu6lzmvoac5trr7tle5ey75aq"},
+  "floor_permille": 3300,
+  "min_len": 7
+}

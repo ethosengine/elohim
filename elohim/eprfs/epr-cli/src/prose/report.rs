@@ -1,0 +1,206 @@
+//! Findings, per-file reports and the sentence ranking, in the contract's JSON shape and as the
+//! human text the CLI prints. Same bytes in, same bytes out: nothing here reads a clock, a path
+//! outside the report, or a hash map's iteration order.
+
+use serde::Serialize;
+
+use super::checks::SENTENCE_WORDS;
+use super::extract::Document;
+use crate::frames::short_cid;
+
+/// One finding (contract shape). `start`/`end` are byte offsets in the original file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Finding {
+    pub rule_id: String,
+    pub rule_ref: String,
+    pub check: String,
+    pub start: usize,
+    pub end: usize,
+    pub line: usize,
+    pub text: String,
+    pub suggest: Vec<String>,
+    pub weight: u32,
+}
+
+/// One of a file's worst sentences: the summed weight of the findings inside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Worst {
+    pub start: usize,
+    pub end: usize,
+    pub line: usize,
+    pub score: u32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileReport {
+    pub path: String,
+    pub words: usize,
+    pub sentences: usize,
+    pub findings: Vec<Finding>,
+    pub worst: Vec<Worst>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleRef {
+    pub id: String,
+    pub version: u64,
+    pub kind: String,
+    #[serde(rename = "ref")]
+    pub cid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedRule {
+    pub rule_id: String,
+    pub reason: String,
+}
+
+/// The whole run: which atoms judged, which were skipped and why, and each file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    pub version: u32,
+    pub ontology_ref: String,
+    pub rules: Vec<RuleRef>,
+    pub skipped: Vec<SkippedRule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub net_new: Option<String>,
+    pub files: Vec<FileReport>,
+}
+
+/// Keep only findings that touch an added line (`[start, end)` byte ranges of the post text).
+pub fn only_added(findings: Vec<Finding>, added: &[(usize, usize)]) -> Vec<Finding> {
+    findings
+        .into_iter()
+        .filter(|f| {
+            added
+                .iter()
+                .any(|(start, end)| f.start <= *end && *start < f.end)
+        })
+        .collect()
+}
+
+/// The sentences carrying the most finding weight, worst first (ties by position), at most
+/// `top`. A finding counts toward the sentence that contains its whole span, so a
+/// paragraph-wide finding ranks no sentence.
+pub fn rank(doc: &Document, findings: &[Finding], top: usize) -> Vec<Worst> {
+    let mut worst: Vec<Worst> = doc
+        .sentences()
+        .filter_map(|sentence| {
+            let score: u32 = findings
+                .iter()
+                .filter(|f| f.start >= sentence.start && f.end <= sentence.end)
+                .map(|f| f.weight)
+                .sum();
+            (score > 0).then(|| Worst {
+                start: sentence.start,
+                end: sentence.end,
+                line: doc.line_of(sentence.start),
+                score,
+                text: doc.excerpt(sentence.start, sentence.end),
+            })
+        })
+        .collect();
+    worst.sort_by(|a, b| b.score.cmp(&a.score).then(a.start.cmp(&b.start)));
+    worst.truncate(top);
+    worst
+}
+
+fn clip(text: &str, chars: usize) -> String {
+    if text.chars().count() > chars {
+        text.chars().take(chars).collect::<String>() + "…"
+    } else {
+        text.to_string()
+    }
+}
+
+impl Report {
+    pub fn json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".into())
+    }
+
+    /// The human reading: the atoms, then per file its counts and its worst sentences, each with
+    /// the findings inside it.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        let rules: Vec<String> = self
+            .rules
+            .iter()
+            .map(|r| format!("{}@{} {}", r.id, r.version, short_cid(&r.cid)))
+            .collect();
+        out.push_str(&format!(
+            "rules: {}\n",
+            if rules.is_empty() {
+                "none".into()
+            } else {
+                rules.join(" · ")
+            }
+        ));
+        for skipped in &self.skipped {
+            out.push_str(&format!(
+                "skipped: {} — {}\n",
+                skipped.rule_id, skipped.reason
+            ));
+        }
+        if let Some(note) = &self.note {
+            out.push_str(&format!("note: {note}\n"));
+        }
+        for file in &self.files {
+            let long = file
+                .findings
+                .iter()
+                .filter(|f| f.check == SENTENCE_WORDS)
+                .count();
+            let percent = (long * 100).checked_div(file.sentences).unwrap_or(0);
+            let scope = self
+                .net_new
+                .as_ref()
+                .map(|rev| format!(" (net-new against {rev})"))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "\n{}: {} words, {} sentences, {long} long ({percent}%), {} findings{scope}\n",
+                file.path,
+                file.words,
+                file.sentences,
+                file.findings.len()
+            ));
+            for (n, worst) in file.worst.iter().enumerate() {
+                out.push_str(&format!(
+                    "  {}. L{} score {}: {}\n",
+                    n + 1,
+                    worst.line,
+                    worst.score,
+                    clip(&worst.text, 240)
+                ));
+                for f in file
+                    .findings
+                    .iter()
+                    .filter(|f| f.start >= worst.start && f.end <= worst.end)
+                {
+                    let suggest = if f.suggest.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" → {}", f.suggest.join(" | "))
+                    };
+                    let what = if f.check == SENTENCE_WORDS {
+                        String::new()
+                    } else {
+                        format!(" \"{}\"", clip(&f.text, 60))
+                    };
+                    out.push_str(&format!(
+                        "     {}{what}{suggest} [{}]\n",
+                        f.check, f.rule_id
+                    ));
+                }
+            }
+        }
+        out
+    }
+}

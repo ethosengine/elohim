@@ -1,0 +1,18 @@
+{
+  "id": "prose-plain-words",
+  "version": 1,
+  "kind": "substitution",
+  "title": "Plain words (test fixture)",
+  "reason_clause": "a plainer word reads faster",
+  "weight": 2,
+  "sources": [{"name": "epr-cli test fixture", "licence": "Apache-2.0", "url": ""}],
+  "established_by": "prose engine fixture",
+  "entries": [
+    {"phrase": "in order to", "suggest": ["to"], "omit": false},
+    {"phrase": "utilize", "suggest": ["use"], "omit": false},
+    {"phrase": "a number of", "suggest": ["some", "many"], "omit": false},
+    {"phrase": "prior to", "suggest": ["before"], "omit": false},
+    {"phrase": "leverage", "suggest": ["use"], "omit": false},
+    {"phrase": "very", "suggest": [], "omit": true}
+  ]
+}

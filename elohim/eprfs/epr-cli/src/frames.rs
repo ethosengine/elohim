@@ -429,19 +429,19 @@ fn target_cid(content: &str) -> Cid {
 }
 
 /// Folded text with, per folded byte, the original byte span of the character it came from.
-struct Shadow {
-    folded: String,
-    origin: Vec<(usize, usize)>,
+pub(crate) struct Shadow {
+    pub(crate) folded: String,
+    pub(crate) origin: Vec<(usize, usize)>,
 }
 
-struct Folder {
+pub(crate) struct Folder {
     lowercase: bool,
     nfkc: bool,
     confusables: HashMap<char, String>,
 }
 
 impl Folder {
-    fn new(ontology: &FrameOntology) -> Self {
+    pub(crate) fn new(ontology: &FrameOntology) -> Self {
         let confusables = ontology
             .normalization
             .confusables
@@ -463,7 +463,7 @@ impl Folder {
 
     /// Fold `text` (which starts at byte `base` of its document). Characters at document offsets
     /// at or beyond `cap` are lowercased only — the substring-only degradation.
-    fn shadow(&self, text: &str, base: usize, cap: usize) -> (Shadow, bool) {
+    pub(crate) fn shadow(&self, text: &str, base: usize, cap: usize) -> (Shadow, bool) {
         let mut shadow = Shadow {
             folded: String::with_capacity(text.len()),
             origin: Vec::with_capacity(text.len()),
@@ -509,7 +509,7 @@ impl Folder {
 }
 
 /// `(byte offset, line)` for every `\n`-separated line — `\n` only, so both hosts split alike.
-fn lines_with_offsets(text: &str) -> Vec<(usize, &str)> {
+pub(crate) fn lines_with_offsets(text: &str) -> Vec<(usize, &str)> {
     let mut out = Vec::new();
     let mut start = 0;
     for line in text.split('\n') {
@@ -520,11 +520,11 @@ fn lines_with_offsets(text: &str) -> Vec<(usize, &str)> {
 }
 
 /// A line and the byte offset it starts at.
-type Line<'a> = (usize, &'a str);
+pub(crate) type Line<'a> = (usize, &'a str);
 
 /// Multiset line diff: the post lines not matched by a prior line (in post order), and the
 /// prior lines left unmatched.
-fn line_delta<'a>(prior: &'a str, post: &'a str) -> (Vec<Line<'a>>, Vec<Line<'a>>) {
+pub(crate) fn line_delta<'a>(prior: &'a str, post: &'a str) -> (Vec<Line<'a>>, Vec<Line<'a>>) {
     let mut remaining: HashMap<&str, Vec<(usize, &str)>> = HashMap::new();
     for (offset, line) in lines_with_offsets(prior) {
         remaining.entry(line).or_default().push((offset, line));

@@ -1,0 +1,416 @@
+//! The four check kinds. Each reads a parsed [`Document`] under one rule and returns findings in
+//! the contract's shape; nothing here reads a file or the clock.
+//!
+//! - `substitution`: every word-bounded occurrence of a listed phrase, longest first where two
+//!   overlap.
+//! - `term-needs-gloss`: a listed term's FIRST use in the document (headings are not uses),
+//!   when that sentence carries no gloss marker after the term or directly before it.
+//! - `rare-word`: the first use of a word below the frequency floor, at least `min_len`
+//!   characters long, unless it is capitalised mid-sentence, an acronym, carries a digit or an
+//!   inner apostrophe, is a word a gloss rule lists, or is a simple inflection (`-s`, `-es`,
+//!   `-ies`, `-ed`, `-ied`, `-ing`, `'s`) of a known word. A hyphenated compound is known when
+//!   each part is.
+//! - `sentence-shape`: a sentence over `max_sentence_words` words (`sentence-words`; weight is
+//!   the rule's per started eight words over the limit) and a paragraph over
+//!   `max_paragraph_sentences` sentences (`paragraph-sentences`; headings and Gherkin lines are
+//!   single-line paragraphs and never count).
+
+use std::collections::{BTreeSet, HashMap};
+
+use super::extract::{find_bounded, Document};
+use super::report::Finding;
+use super::rules::{Compiled, LoadedRule, Phrase, RuleSet};
+
+/// The check names a finding carries.
+pub const SUBSTITUTION: &str = "substitution";
+pub const TERM_NEEDS_GLOSS: &str = "term-needs-gloss";
+pub const RARE_WORD: &str = "rare-word";
+pub const SENTENCE_WORDS: &str = "sentence-words";
+pub const PARAGRAPH_SENTENCES: &str = "paragraph-sentences";
+/// What a substitution entry marked `omit` suggests in addition to its replacements.
+pub const OMIT: &str = "(omit)";
+/// The longest paragraph excerpt a finding carries.
+const PARAGRAPH_EXCERPT_CHARS: usize = 160;
+
+/// Every finding of every rule in `rules`, sorted by position, then rule and check.
+pub fn check(doc: &Document, rules: &RuleSet) -> Vec<Finding> {
+    let gloss_words = rules.gloss_words();
+    let mut out = Vec::new();
+    for rule in &rules.rules {
+        match &rule.compiled {
+            Compiled::Substitution { entries } => substitution(doc, rule, entries, &mut out),
+            Compiled::Gloss { entries, markers } => gloss(doc, rule, entries, markers, &mut out),
+            Compiled::Rare {
+                words,
+                floor,
+                min_len,
+            } => {
+                let list = Rare {
+                    words,
+                    floor: *floor,
+                    min_len: *min_len,
+                };
+                rare(doc, rule, &list, &gloss_words, &mut out);
+            }
+            Compiled::Shape {
+                max_words,
+                max_sentences,
+            } => shape(doc, rule, *max_words, *max_sentences, &mut out),
+        }
+    }
+    out.sort_by(|a, b| {
+        (a.start, a.end, &a.rule_id, &a.check).cmp(&(b.start, b.end, &b.rule_id, &b.check))
+    });
+    out
+}
+
+fn finding(
+    doc: &Document,
+    rule: &LoadedRule,
+    check: &str,
+    span: (usize, usize),
+    text: String,
+    suggest: Vec<String>,
+    weight: u32,
+) -> Finding {
+    Finding {
+        rule_id: rule.atom.id.clone(),
+        rule_ref: rule.cid.to_string(),
+        check: check.to_string(),
+        start: span.0,
+        end: span.1,
+        line: doc.line_of(span.0),
+        text,
+        suggest,
+        weight,
+    }
+}
+
+fn substitution(doc: &Document, rule: &LoadedRule, entries: &[Phrase], out: &mut Vec<Finding>) {
+    for sentence in doc.sentences() {
+        let mut hits: Vec<(usize, usize, usize)> = Vec::new();
+        for (idx, entry) in entries.iter().enumerate() {
+            for at in find_bounded(&sentence.flat.text, &entry.folded) {
+                hits.push((at, entry.folded.len(), idx));
+            }
+        }
+        hits.sort_by(|a, b| {
+            (a.0, std::cmp::Reverse(a.1), a.2).cmp(&(b.0, std::cmp::Reverse(b.1), b.2))
+        });
+        let mut taken_to = 0;
+        for (at, len, idx) in hits {
+            if at < taken_to {
+                continue;
+            }
+            taken_to = at + len;
+            let entry = &entries[idx];
+            let span = sentence.flat.span(at, len);
+            let mut suggest = entry.suggest.clone();
+            if entry.omit {
+                suggest.push(OMIT.to_string());
+            }
+            let text = doc.excerpt(span.0, span.1);
+            out.push(finding(
+                doc,
+                rule,
+                SUBSTITUTION,
+                span,
+                text,
+                suggest,
+                rule.atom.weight,
+            ));
+        }
+    }
+}
+
+fn glossed(flat: &str, at: usize, len: usize, markers: &[String]) -> bool {
+    let (before, after) = (&flat[..at], &flat[at + len..]);
+    markers.iter().any(|marker| {
+        after.contains(marker.as_str())
+            || before.ends_with(marker.as_str())
+            || before.trim_end().ends_with(marker.trim_end())
+    })
+}
+
+fn gloss(
+    doc: &Document,
+    rule: &LoadedRule,
+    entries: &[Phrase],
+    markers: &[String],
+    out: &mut Vec<Finding>,
+) {
+    let mut used = vec![false; entries.len()];
+    let sentences = doc
+        .paragraphs
+        .iter()
+        .filter(|p| !p.heading)
+        .flat_map(|p| p.sentences.iter());
+    for sentence in sentences {
+        for (idx, entry) in entries.iter().enumerate() {
+            if used[idx] {
+                continue;
+            }
+            let Some(at) = find_bounded(&sentence.flat.text, &entry.folded)
+                .first()
+                .copied()
+            else {
+                continue;
+            };
+            used[idx] = true;
+            let len = entry.folded.len();
+            if glossed(&sentence.flat.text, at, len, markers) {
+                continue;
+            }
+            let span = sentence.flat.span(at, len);
+            let text = doc.excerpt(span.0, span.1);
+            let suggest = entry.suggest.clone();
+            out.push(finding(
+                doc,
+                rule,
+                TERM_NEEDS_GLOSS,
+                span,
+                text,
+                suggest,
+                rule.atom.weight,
+            ));
+        }
+    }
+}
+
+struct Rare<'a> {
+    words: &'a HashMap<String, u32>,
+    floor: u32,
+    min_len: usize,
+}
+
+impl Rare<'_> {
+    fn frequent(&self, word: &str) -> bool {
+        self.words.get(word).is_some_and(|zipf| *zipf >= self.floor)
+    }
+
+    /// Known: frequent itself, or a simple inflection of a frequent word.
+    fn known(&self, word: &str) -> bool {
+        self.frequent(word) || stems(word).iter().any(|stem| self.frequent(stem))
+    }
+
+    /// A word to report: long enough and unknown, each hyphenated part judged alone.
+    fn rare(&self, word: &str) -> bool {
+        word.split('-')
+            .any(|part| part.chars().count() >= self.min_len && !self.known(part))
+    }
+}
+
+/// `word` with one simple inflection undone, every way it might have been made.
+fn stems(word: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let undouble = |base: &str, out: &mut Vec<String>| {
+        let chars: Vec<char> = base.chars().collect();
+        if let [.., a, b] = chars.as_slice() {
+            if a == b && !"aeiou".contains(*a) {
+                out.push(chars[..chars.len() - 1].iter().collect());
+            }
+        }
+    };
+    if let Some(base) = word.strip_suffix("ies") {
+        out.push(format!("{base}y"));
+    }
+    if let Some(base) = word.strip_suffix("es") {
+        out.push(base.to_string());
+    }
+    if let Some(base) = word.strip_suffix('s') {
+        out.push(base.to_string());
+    }
+    if let Some(base) = word.strip_suffix("ied") {
+        out.push(format!("{base}y"));
+    }
+    for suffix in ["ed", "ing"] {
+        if let Some(base) = word.strip_suffix(suffix) {
+            out.push(base.to_string());
+            out.push(format!("{base}e"));
+            undouble(base, &mut out);
+        }
+    }
+    out.retain(|stem| !stem.is_empty());
+    out
+}
+
+fn rare(
+    doc: &Document,
+    rule: &LoadedRule,
+    list: &Rare<'_>,
+    gloss_words: &BTreeSet<String>,
+    out: &mut Vec<Finding>,
+) {
+    let mut seen = BTreeSet::new();
+    for sentence in doc.sentences() {
+        for (idx, word) in sentence.words.iter().enumerate() {
+            if (word.capitalised && idx > 0) || word.acronym {
+                continue;
+            }
+            let folded = sentence.word(word);
+            let bare = folded.strip_suffix("'s").unwrap_or(folded);
+            if bare.chars().any(|c| c.is_numeric() || c == '\'') || gloss_words.contains(bare) {
+                continue;
+            }
+            if bare.chars().count() < list.min_len || !list.rare(bare) {
+                continue;
+            }
+            if !seen.insert(bare.to_string()) {
+                continue;
+            }
+            let span = (word.start, word.end);
+            let text = doc.text[span.0..span.1].to_string();
+            out.push(finding(
+                doc,
+                rule,
+                RARE_WORD,
+                span,
+                text,
+                Vec::new(),
+                rule.atom.weight,
+            ));
+        }
+    }
+}
+
+fn shape(
+    doc: &Document,
+    rule: &LoadedRule,
+    max_words: usize,
+    max_sentences: usize,
+    out: &mut Vec<Finding>,
+) {
+    for paragraph in &doc.paragraphs {
+        for sentence in &paragraph.sentences {
+            let words = sentence.words.len();
+            if words <= max_words {
+                continue;
+            }
+            let over = u32::try_from(words - max_words).unwrap_or(u32::MAX);
+            let weight = rule.atom.weight.saturating_mul(over.div_ceil(8));
+            let span = (sentence.start, sentence.end);
+            let suggest = vec![format!(
+                "{words} words; split it into sentences of {max_words} words or fewer"
+            )];
+            let text = doc.excerpt(span.0, span.1);
+            out.push(finding(
+                doc,
+                rule,
+                SENTENCE_WORDS,
+                span,
+                text,
+                suggest,
+                weight,
+            ));
+        }
+        let count = paragraph.sentences.len();
+        if !paragraph.alone && count > max_sentences {
+            let span = (paragraph.start, paragraph.end);
+            let suggest = vec![format!(
+                "{count} sentences; split it into paragraphs of {max_sentences} sentences or fewer"
+            )];
+            let mut text = doc.excerpt(span.0, span.1);
+            if text.chars().count() > PARAGRAPH_EXCERPT_CHARS {
+                text = text
+                    .chars()
+                    .take(PARAGRAPH_EXCERPT_CHARS)
+                    .collect::<String>()
+                    + "…";
+            }
+            out.push(finding(
+                doc,
+                rule,
+                PARAGRAPH_SENTENCES,
+                span,
+                text,
+                suggest,
+                rule.atom.weight,
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prose::extract::DocKind;
+    use crate::prose::tests_support::{fixture_rules, folder};
+
+    fn run(text: &str) -> Vec<Finding> {
+        let doc = Document::parse(text, DocKind::Markdown, &folder());
+        check(&doc, &fixture_rules())
+    }
+
+    fn of<'a>(findings: &'a [Finding], check: &str) -> Vec<&'a Finding> {
+        findings.iter().filter(|f| f.check == check).collect()
+    }
+
+    #[test]
+    fn substitution_finds_word_bounded_phrases_longest_first() {
+        let text = "We utilize it in order to help. Utilized? A number of utilizers prior to that.";
+        let findings = run(text);
+        let subs = of(&findings, SUBSTITUTION);
+        let got: Vec<&str> = subs.iter().map(|f| f.text.as_str()).collect();
+        assert_eq!(got, ["utilize", "in order to", "A number of", "prior to"]);
+        assert_eq!(subs[1].suggest, ["to"]);
+        assert_eq!(&text[subs[1].start..subs[1].end], "in order to");
+        // `very` is an omit entry: its suggestions end with the omit marker.
+        let findings = run("It is very plain.");
+        assert_eq!(of(&findings, SUBSTITUTION)[0].suggest.last().unwrap(), OMIT);
+    }
+
+    #[test]
+    fn gloss_fires_only_on_an_unexplained_first_use() {
+        let findings = run("The substrate holds it. The substrate is the floor.");
+        let hits = of(&findings, TERM_NEEDS_GLOSS);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].start, 4);
+        // Explained on first use (marker after), so the later bare use never fires.
+        assert!(of(
+            &run("The substrate is the floor. The substrate holds."),
+            TERM_NEEDS_GLOSS
+        )
+        .is_empty());
+        // A marker directly before the term explains it too.
+        assert!(of(
+            &run("It rests on a floor, the substrate."),
+            TERM_NEEDS_GLOSS
+        )
+        .is_empty());
+        // A heading is not a use.
+        let findings = run("# Substrate\n\nThe substrate is the floor.\n");
+        assert!(of(&findings, TERM_NEEDS_GLOSS).is_empty());
+    }
+
+    #[test]
+    fn rare_words_skip_proper_nouns_inflections_glossed_terms_and_repeats() {
+        let findings = run(
+            "Peculiarly, Zarathustra walked. Everything happened. The peculiarly odd \
+             substrate questions hyperbolic-looking things; hyperbolic-looking again.",
+        );
+        let got: Vec<&str> = of(&findings, RARE_WORD)
+            .iter()
+            .map(|f| f.text.as_str())
+            .collect();
+        assert_eq!(got, ["Peculiarly", "hyperbolic-looking"]);
+        assert!(stems("happened").contains(&"happen".to_string()));
+        assert!(stems("running").contains(&"run".to_string()));
+        assert!(stems("studies").contains(&"study".to_string()));
+    }
+
+    #[test]
+    fn sentence_shape_flags_long_sentences_and_paragraphs() {
+        let long = std::iter::repeat_n("word", 34)
+            .collect::<Vec<_>>()
+            .join(" ")
+            + ".";
+        let findings = run(&long);
+        let hits = of(&findings, SENTENCE_WORDS);
+        assert_eq!(hits.len(), 1);
+        // 34 words is 9 over 25: two started blocks of eight, at the fixture's weight 2.
+        assert_eq!(hits[0].weight, 4);
+        let paragraph = "One. Two. Three. Four. Five. Six.";
+        assert_eq!(of(&run(paragraph), PARAGRAPH_SENTENCES).len(), 1);
+        assert!(of(&run("One. Two. Three. Four. Five."), PARAGRAPH_SENTENCES).is_empty());
+    }
+}
