@@ -39,6 +39,8 @@
 pub(crate) mod admit;
 pub(crate) mod grant;
 pub(super) mod proposal;
+#[cfg(feature = "peer")]
+pub(super) mod update;
 pub(super) mod watcher;
 
 use crate::flow::ledger_view::LocalFlowStore;

@@ -7,6 +7,9 @@
 //! of the verdict's `observedAt`. The *household* one is the peer suite's (device A, the runner,
 //! and device B, the lander, on one roster): B reads A's verdict and A's grant Cite as folded
 //! records (`via:<A>`), since the Commitment and its clause never leave A.
+//!
+//! The last section drives `epr flow carry admit-update` over the household fixture, under the same
+//! contract: the answer writes nothing.
 #![cfg(feature = "peer")]
 
 use std::collections::BTreeMap;
@@ -16,7 +19,7 @@ use std::process::{Command, Output};
 use chrono::{DateTime, TimeDelta, Utc};
 use cid::Cid;
 use elohim_epr_cli::actor::{
-    device_authorize, device_bind, device_endpoint, device_enroll, witness,
+    device_authorize, device_bind, device_contest, device_endpoint, device_enroll, witness,
 };
 use elohim_epr_cli::device_key::{self, DeviceKey, DEVICE_KEY_ENV};
 use elohim_epr_rea::SidecarFlowStore;
@@ -524,13 +527,13 @@ fn snapshot(dirs: &[&Path]) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
-/// Run one admit-verdict, assert it wrote nothing and exited 0 when it admits and 1 when it
+/// Run one admit-verdict or admit-update, assert it wrote nothing and exited 0 when it admits and 1 when it
 /// refuses, and return its JSON answer.
 fn answer(mut command: Command, watched: &[&Path]) -> Value {
     let before = snapshot(watched);
     let out: Output = command.output().expect("epr runs");
     let after = snapshot(watched);
-    assert_eq!(before, after, "admit-verdict wrote nothing");
+    assert_eq!(before, after, "the command wrote nothing");
     let answer: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
         panic!(
             "one JSON answer: {}{}",
@@ -3288,4 +3291,637 @@ fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposa
         .as_str()
         .unwrap()
         .contains("no open folded miss"));
+}
+
+// --- admit-update: may a sibling's signed tip move one ref, now ------------------------------
+
+/// A real folded typed gate `Produce`, embedded by name as `tests/peer.rs` embeds it.
+const REAL_TYPED: &str = include_str!("fixtures/produce-fbac5e8a8.folded.json");
+const REAL_CLOSURE: &str = "44abca5ba58ab67a8c17453ffd8da44650807bdd895c10d98be8af9d185bd84a";
+const REAL_COMMIT: &str = "fbac5e8a8a0f47e61abee09f35d0693c9621cc80";
+const OTHER_COMMIT: &str = "89abcdef0123456789abcdef0123456789abcdef";
+const OBSERVED: &str = "2026-11-28T10:00:00Z";
+
+/// One admit-update question.
+#[derive(Clone, Copy)]
+struct Ask<'a> {
+    device: &'a str,
+    grant: &'a str,
+    project: &'a str,
+    closure: &'a str,
+    commit: &'a str,
+    target: &'a str,
+}
+
+impl<'a> Ask<'a> {
+    /// The question that [`live_grant`] and [`green`] answer yes to.
+    fn of(device: &'a str, grant: &'a str) -> Self {
+        Self {
+            device,
+            grant,
+            project: PROJECT,
+            closure: CLOSURE,
+            commit: COMMIT,
+            target: MISS_REF,
+        }
+    }
+
+    fn args(&self) -> [&'a str; 12] {
+        [
+            "--device",
+            self.device,
+            "--grant",
+            self.grant,
+            "--project",
+            self.project,
+            "--closure",
+            self.closure,
+            "--commit",
+            self.commit,
+            "--ref",
+            self.target,
+        ]
+    }
+}
+
+impl Device {
+    fn update_command(&self, tail: &[&str]) -> Command {
+        let mut command = self.command();
+        command
+            .args(["flow", "carry", "admit-update"])
+            .args(tail)
+            .args(["--json", "--root"])
+            .arg(self.root());
+        command
+    }
+
+    fn admit_update(&self, ask: &Ask<'_>) -> Value {
+        answer(
+            self.update_command(&ask.args()),
+            &[&self.root().join(".eprfs"), self.config.path()],
+        )
+    }
+
+    /// Replace this device's whole flow log with `events`.
+    fn holds(&self, events: Vec<FlowEvent>) {
+        let log = self.root().join(".eprfs/status/flows.jsonl");
+        if log.exists() {
+            std::fs::remove_file(&log).unwrap();
+        }
+        append(self.root(), events);
+    }
+}
+
+/// `event` with its first `env:<name>=` slot restated as `value`.
+fn restated(mut event: FlowEvent, name: &str, value: &str) -> FlowEvent {
+    let prefix = format!("env:{name}=");
+    let slot = event
+        .classified_as
+        .iter_mut()
+        .find(|slot| slot.starts_with(&prefix))
+        .unwrap();
+    *slot = format!("{prefix}{value}");
+    event
+}
+
+/// `event` with its slot `from` replaced by `to`.
+fn reslotted(mut event: FlowEvent, from: &str, to: &str) -> FlowEvent {
+    let slot = event
+        .classified_as
+        .iter_mut()
+        .find(|slot| slot.as_str() == from)
+        .unwrap();
+    *slot = to.into();
+    event
+}
+
+/// `event` with one more slot after every slot it has.
+fn with_slot(mut event: FlowEvent, slot: String) -> FlowEvent {
+    event.classified_as.push(slot);
+    event
+}
+
+fn red(event: FlowEvent) -> FlowEvent {
+    restated(event, "success", "false")
+}
+
+/// A grant for `PROJECT` on `self/*`, an hour either side of now, stated by and folded from
+/// `signer`.
+fn live_grant(signer: &str) -> FlowEvent {
+    let (from, until) = around_now();
+    grant_cite(
+        grant_cid(),
+        signer,
+        &[PROJECT],
+        &["self/*"],
+        from,
+        until,
+        signer,
+    )
+}
+
+fn green(signer: &str) -> FlowEvent {
+    verdict(None, Some(OBSERVED), Some(signer))
+}
+
+/// The typed `Produce`, re-folded as if from `signer`.
+fn typed_green(signer: &str) -> FlowEvent {
+    let value: Value = serde_json::from_str(REAL_TYPED).unwrap();
+    let FlowRecord::Event(mut event) = serde_json::from_value(value["record"].clone()).unwrap()
+    else {
+        panic!("the typed fixture is not an event");
+    };
+    let last = event.classified_as.last_mut().unwrap();
+    assert!(last.starts_with("via:"), "{last}");
+    *last = format!("via:{signer}");
+    event
+}
+
+#[test]
+fn admit_update_answers_each_closed_reason_and_writes_nothing() {
+    let (keys, a, b) = household();
+    let (signer, receiver) = (a.did(), b.did());
+    let stranger = Device::new(&keys, "stranger").did();
+    let grant = grant_text();
+    let ask = Ask::of(&signer, &grant);
+    let now = Utc::now();
+    let hours = |count: i64| now + TimeDelta::hours(count);
+    let window = |from: i64, until: i64| {
+        grant_cite(
+            grant_cid(),
+            &signer,
+            &[PROJECT],
+            &["self/*"],
+            hours(from),
+            hours(until),
+            &signer,
+        )
+    };
+    let covering = |project: &str, branch: &str, runner: &str, via: &str| {
+        grant_cite(
+            grant_cid(),
+            runner,
+            &[project],
+            &[branch],
+            hours(-1),
+            hours(1),
+            via,
+        )
+    };
+    let live = || live_grant(&signer);
+    let green = || green(&signer);
+    let to = |target: &'static str| Ask { target, ..ask };
+
+    let cases: Vec<(&str, Vec<FlowEvent>, Ask<'_>, &str)> = vec![
+        ("live", vec![live(), green()], ask, "admitted"),
+        (
+            "a red from a device the roster does not admit is no veto",
+            vec![live(), green(), red(verdict(None, None, Some(&stranger)))],
+            ask,
+            "admitted",
+        ),
+        (
+            "a revocation still ahead",
+            vec![
+                live(),
+                grant_revocation(grant_cid(), hours(1), &signer),
+                green(),
+            ],
+            ask,
+            "admitted",
+        ),
+        (
+            "a signer on no roster",
+            vec![live(), green()],
+            Ask {
+                device: &stranger,
+                ..ask
+            },
+            "signer-not-admitted",
+        ),
+        (
+            "dev",
+            vec![live(), green()],
+            to("refs/heads/dev"),
+            "target-refused",
+        ),
+        (
+            "main",
+            vec![live(), green()],
+            to("refs/heads/main"),
+            "target-refused",
+        ),
+        (
+            "a bare branch name",
+            vec![live(), green()],
+            to("self/carry-test"),
+            "target-refused",
+        ),
+        (
+            "a tag",
+            vec![live(), green()],
+            to("refs/tags/self/carry-test"),
+            "target-refused",
+        ),
+        (
+            "no branch name",
+            vec![live(), green()],
+            to("refs/heads/"),
+            "target-refused",
+        ),
+        (
+            "a path that climbs",
+            vec![live(), green()],
+            to("refs/heads/self/../dev"),
+            "target-refused",
+        ),
+        (
+            "a pattern for a name",
+            vec![live(), green()],
+            to("refs/heads/self/*"),
+            "target-refused",
+        ),
+        (
+            "a grant on every branch",
+            vec![covering(PROJECT, "*", &signer, &signer), green()],
+            ask,
+            "target-refused",
+        ),
+        ("no Cite", vec![green()], ask, "grant-absent"),
+        (
+            "a Cite another device stated",
+            vec![covering(PROJECT, "self/*", &signer, &stranger), green()],
+            ask,
+            "grant-absent",
+        ),
+        (
+            "voided by its runner",
+            vec![
+                live(),
+                grant_void(grant_cid(), &signer, now, Some(&signer)),
+                green(),
+            ],
+            ask,
+            "grant-voided",
+        ),
+        (
+            "voided here",
+            vec![live(), grant_void(grant_cid(), &signer, now, None), green()],
+            ask,
+            "grant-voided",
+        ),
+        (
+            "another project",
+            vec![
+                covering("orchestrator", "self/*", &signer, &signer),
+                green(),
+            ],
+            ask,
+            "grant-not-verified",
+        ),
+        (
+            "another runner",
+            vec![covering(PROJECT, "self/*", &receiver, &signer), green()],
+            ask,
+            "grant-not-verified",
+        ),
+        (
+            "two Cites that disagree",
+            vec![live(), window(-2, 2), green()],
+            ask,
+            "grant-not-verified",
+        ),
+        (
+            "revoked",
+            vec![
+                live(),
+                grant_revocation(grant_cid(), now - TimeDelta::minutes(1), &signer),
+                green(),
+            ],
+            ask,
+            "grant-revoked",
+        ),
+        (
+            "expired",
+            vec![window(-3, -2), green()],
+            ask,
+            "grant-outside-window",
+        ),
+        (
+            "not yet valid",
+            vec![window(1, 2), green()],
+            ask,
+            "grant-outside-window",
+        ),
+        (
+            "a branch outside the grant",
+            vec![live(), green()],
+            to("refs/heads/other/carry-test"),
+            "grant-ref-outside",
+        ),
+        ("no verdict", vec![live()], ask, "candidate-untested"),
+        (
+            "green for another commit",
+            vec![live(), restated(green(), "commit", OTHER_COMMIT)],
+            ask,
+            "candidate-untested",
+        ),
+        (
+            "green for another closure",
+            vec![live(), restated(green(), "closure", "closure-b")],
+            ask,
+            "candidate-untested",
+        ),
+        (
+            "green from another device",
+            vec![live(), verdict(None, Some(OBSERVED), Some(&stranger))],
+            ask,
+            "candidate-untested",
+        ),
+        (
+            "green from the receiver alone",
+            vec![live(), verdict(None, Some(OBSERVED), None)],
+            ask,
+            "candidate-untested",
+        ),
+        (
+            "green that names two folding devices",
+            vec![live(), with_slot(green(), format!("via:{stranger}"))],
+            ask,
+            "candidate-untested",
+        ),
+        (
+            "a green for another reason",
+            vec![live(), reslotted(green(), "reason:verdict", "reason:rerun")],
+            ask,
+            "candidate-untested",
+        ),
+        (
+            "a green that states two reasons",
+            vec![live(), with_slot(green(), "reason:rerun".into())],
+            ask,
+            "candidate-untested",
+        ),
+        (
+            "a green under another measure",
+            vec![
+                live(),
+                reslotted(green(), "measure:gate-verdict@1", "measure:gate-use@1"),
+            ],
+            ask,
+            "candidate-untested",
+        ),
+        (
+            "a green under two measures",
+            vec![live(), with_slot(green(), "measure:gate-use@1".into())],
+            ask,
+            "candidate-untested",
+        ),
+        (
+            "red beside green",
+            vec![live(), red(green()), green()],
+            ask,
+            "candidate-red",
+        ),
+        (
+            "red under another closure",
+            vec![
+                live(),
+                green(),
+                red(restated(green(), "closure", "closure-b")),
+            ],
+            ask,
+            "candidate-red",
+        ),
+        (
+            "red recorded here",
+            vec![live(), green(), red(verdict(None, Some(OBSERVED), None))],
+            ask,
+            "candidate-red",
+        ),
+        (
+            "red folded back under the receiver's own did",
+            vec![live(), green(), red(verdict(None, None, Some(&receiver)))],
+            ask,
+            "candidate-red",
+        ),
+        (
+            "a verdict that states its success twice",
+            vec![
+                live(),
+                green(),
+                with_slot(green(), "env:success=false".into()),
+            ],
+            ask,
+            "candidate-red",
+        ),
+    ];
+    for (name, events, ask, reason) in cases {
+        println!("case: {name}");
+        b.holds(events);
+        let answer = b.admit_update(&ask);
+        assert_eq!(answer["reason"], reason, "{name}: {answer:#}");
+        assert_eq!(answer["admit"], reason == "admitted", "{name}: {answer:#}");
+        assert_eq!(
+            checks(&answer).is_empty(),
+            reason == "admitted",
+            "{name}: a refusal names its failed check: {answer:#}"
+        );
+        assert_eq!(answer["receiver"], receiver, "{name}");
+        assert_eq!(answer["signer"], ask.device, "{name}");
+        assert_eq!(answer["grant"], grant, "{name}");
+        assert_eq!(answer["project"], ask.project, "{name}");
+        assert_eq!(answer["closure"], ask.closure, "{name}");
+        assert_eq!(answer["commit"], ask.commit, "{name}");
+        assert_eq!(answer["ref"], ask.target, "{name}");
+        let as_of = DateTime::parse_from_rfc3339(answer["asOf"].as_str().unwrap()).unwrap();
+        assert!(as_of >= now, "{name}: judged now, not at a recorded time");
+        let basis = if reason == "admitted" {
+            json!("channel")
+        } else {
+            Value::Null
+        };
+        assert_eq!(answer["basis"], basis, "{name}");
+    }
+
+    // A device on no roster can admit nobody, whatever its log holds.
+    let alone = Device::new(&keys, "alone");
+    alone.holds(vec![live(), green()]);
+    let answer = alone.admit_update(&ask);
+    assert_eq!(answer["reason"], "not-a-device", "{answer:#}");
+    assert_eq!(answer["admit"], false);
+    assert_eq!(answer["receiver"], Value::Null);
+}
+
+/// The roster is read when the question is asked: the same records stop admitting once the
+/// receiver's roster holds a signed contest of the signer. B signs and A receives here, because
+/// A is the chain root and stands after contesting B.
+#[test]
+fn admit_update_refuses_a_signer_contested_after_its_records_were_folded() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (b.did(), grant_text());
+    let ask = Ask::of(&signer, &grant);
+    a.holds(vec![live_grant(&signer), green(&signer)]);
+    let answer = a.admit_update(&ask);
+    assert_eq!(answer["reason"], "admitted", "{answer:#}");
+    device_contest(
+        a.root(),
+        Some(HANDLE),
+        &signer,
+        "a retired workspace",
+        &a.key,
+    )
+    .unwrap();
+    let answer = a.admit_update(&ask);
+    assert_eq!(answer["reason"], "signer-not-admitted", "{answer:#}");
+    assert_eq!(answer["admit"], false);
+}
+
+/// Why admit-verdict could not be reused: it judges the grant as of the carrier's exit, so a
+/// grant that has since expired passes every one of its checks. A ref update is judged now.
+#[test]
+fn an_expired_grant_passes_admit_verdict_and_fails_admit_update() {
+    let (_keys, a, b) = household();
+    let now = Utc::now();
+    let exited = now - TimeDelta::minutes(150);
+    scene(
+        &a,
+        &b,
+        (now - TimeDelta::hours(3), now - TimeDelta::hours(2)),
+        exited - TimeDelta::seconds(5),
+        &[agreeing(&a, exited)],
+    );
+    let old = b.admit(&a.did());
+    assert_reason(&old, false, "exec-root-unverified");
+    assert!(checks(&old).is_empty(), "no grant check failed: {old:#}");
+
+    let answer = b.admit_update(&Ask::of(&a.did(), &grant_text()));
+    assert_eq!(answer["reason"], "grant-outside-window", "{answer:#}");
+    assert_eq!(
+        checks(&answer),
+        ["the time of this update is inside the grant's window"]
+    );
+}
+
+#[test]
+fn a_typed_verdict_for_another_commit_is_refused() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    let (from, until) = around_now();
+    let cite = || {
+        grant_cite(
+            grant_cid(),
+            &signer,
+            &["orchestrator"],
+            &["self/*"],
+            from,
+            until,
+            &signer,
+        )
+    };
+    let ask = Ask {
+        project: "orchestrator",
+        closure: REAL_CLOSURE,
+        commit: REAL_COMMIT,
+        ..Ask::of(&signer, &grant)
+    };
+    b.holds(vec![cite(), typed_green(&signer)]);
+    let answer = b.admit_update(&ask);
+    assert_eq!(answer["reason"], "admitted", "{answer:#}");
+    assert_eq!(answer["basis"], "computed");
+
+    // The slot names the asked commit; the signed result still names the one that was run.
+    b.holds(vec![
+        cite(),
+        restated(typed_green(&signer), "commit", OTHER_COMMIT),
+    ]);
+    let answer = b.admit_update(&Ask {
+        commit: OTHER_COMMIT,
+        ..ask
+    });
+    assert_eq!(answer["reason"], "candidate-verdict-refused", "{answer:#}");
+    assert_eq!(answer["basis"], Value::Null);
+
+    // A derivation that does not hold is not read as an untyped green, nor outvoted by one.
+    let forged = restated(typed_green(&signer), "derivationMethod", &grant);
+    let mut untyped = green(&signer);
+    for (name, value) in [
+        ("project", "orchestrator"),
+        ("closure", REAL_CLOSURE),
+        ("commit", REAL_COMMIT),
+    ] {
+        untyped = restated(untyped, name, value);
+    }
+    b.holds(vec![cite(), untyped, forged]);
+    let answer = b.admit_update(&ask);
+    assert_eq!(answer["reason"], "candidate-verdict-refused", "{answer:#}");
+    assert!(
+        checks(&answer)
+            .iter()
+            .any(|check| check.contains("method-mismatch")),
+        "{answer:#}"
+    );
+}
+
+#[test]
+fn admit_update_usage_errors_and_an_unreadable_log_exit_2() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    let ask = Ask::of(&signer, &grant);
+    b.holds(vec![live_grant(&signer), green(&signer)]);
+    let whole = ask.args();
+    let mut tails: Vec<Vec<&str>> = Vec::new();
+    // Each option left out, then given twice, then given with no value.
+    for at in (0..whole.len()).step_by(2) {
+        let mut missing = whole.to_vec();
+        missing.drain(at..at + 2);
+        tails.push(missing);
+        let mut repeated = whole.to_vec();
+        repeated.extend([whole[at], whole[at + 1]]);
+        tails.push(repeated);
+        let mut valueless = whole.to_vec();
+        valueless.remove(at + 1);
+        tails.push(valueless);
+    }
+    let mut unknown = whole.to_vec();
+    unknown.extend(["--own", "yes"]);
+    tails.push(unknown);
+    for malformed in [
+        Ask {
+            grant: "not-a-cid",
+            ..ask
+        },
+        Ask {
+            commit: "0123456",
+            ..ask
+        },
+        Ask {
+            closure: " ",
+            ..ask
+        },
+    ] {
+        tails.push(malformed.args().to_vec());
+    }
+    for tail in tails {
+        let out = b.update_command(&tail).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{tail:?} is a usage error");
+        assert!(out.stdout.is_empty(), "{tail:?} prints no answer");
+    }
+
+    // The table names the log and roster to judge from: unreadable, it is not a reason to judge
+    // from the caller's checkout instead, whatever that checkout would answer.
+    assert_eq!(b.admit_update(&ask)["reason"], "admitted");
+    let heads = "epr/peer/heads.json";
+    write(b.config.path(), heads, "{");
+    let out = b.update_command(&whole).output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "an unreadable table: no answer");
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("peer head table"), "{stderr}");
+    std::fs::remove_file(b.config.path().join(heads)).unwrap();
+
+    write(b.root(), ".eprfs/status/flows.jsonl", "not a flow record\n");
+    let out = b.update_command(&whole).output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "an unreadable log is no answer");
+    assert!(out.stdout.is_empty());
 }

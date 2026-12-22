@@ -62,9 +62,9 @@ use crate::flow::misses;
 use crate::flow::note::{ENV_SLOT_PREFIX, MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
 use crate::flow::{via_device, FlowResult};
 
-const GATE_VERDICT_MEASURE: &str = "gate-verdict@1";
-const SHARED_BRANCHES: [&str; 2] = ["dev", "main"];
-const HEADS_PREFIX: &str = "refs/heads/";
+pub(super) const GATE_VERDICT_MEASURE: &str = "gate-verdict@1";
+pub(super) const SHARED_BRANCHES: [&str; 2] = ["dev", "main"];
+pub(super) const HEADS_PREFIX: &str = "refs/heads/";
 
 /// The closed set of answers. Two admit; every other one refuses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -300,7 +300,7 @@ fn is_matching_verdict(event: &FlowEvent, request: &AdmitRequest<'_>) -> bool {
         && once("commit").as_deref() == Some(request.commit)
 }
 
-fn env_values<'a>(event: &'a FlowEvent, name: &str) -> Vec<&'a str> {
+pub(super) fn env_values<'a>(event: &'a FlowEvent, name: &str) -> Vec<&'a str> {
     let prefix = format!("{ENV_SLOT_PREFIX}{name}=");
     event
         .classified_as
@@ -515,7 +515,7 @@ fn decide(
     Ok(dated(decision))
 }
 
-fn stamp(time: DateTime<Utc>) -> String {
+pub(super) fn stamp(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::AutoSi, true)
 }
 
@@ -528,25 +528,25 @@ fn has_grant_cite(records: &[(Cid, FlowRecord)], grant: &Cid, source: VerdictSou
 }
 
 /// What a grant reading established: its failed checks and the coverage it states.
-struct Reading {
-    failures: Failures,
-    covered: Coverage,
+pub(super) struct Reading {
+    pub(super) failures: Failures,
+    pub(super) covered: Coverage,
     clause: Option<String>,
 }
 
 #[derive(Default)]
-struct Coverage {
+pub(super) struct Coverage {
     projects: Vec<String>,
-    refs: Vec<String>,
+    pub(super) refs: Vec<String>,
 }
 
 /// Failed checks by the reason they lead to; the reason is chosen by a fixed priority so a grant
 /// that both fails verification and sits outside its window is reported as not verified.
 #[derive(Default)]
-struct Failures(Vec<(String, Class)>);
+pub(super) struct Failures(Vec<(String, Class)>);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Class {
+pub(super) enum Class {
     Target,
     Verify,
     Revoked,
@@ -559,30 +559,33 @@ impl Failures {
         self.0.push((check.into(), class));
     }
 
+    pub(super) fn has(&self, class: Class) -> bool {
+        self.0.iter().any(|(_, found)| *found == class)
+    }
+
     fn reason(&self) -> AdmitReason {
-        let has = |class| self.0.iter().any(|(_, found)| *found == class);
-        if has(Class::Target) {
+        if self.has(Class::Target) {
             AdmitReason::TargetRefused
-        } else if has(Class::Verify) {
+        } else if self.has(Class::Verify) {
             AdmitReason::GrantNotVerified
-        } else if has(Class::Revoked) {
+        } else if self.has(Class::Revoked) {
             AdmitReason::GrantRevoked
-        } else if has(Class::NoTarget) {
+        } else if self.has(Class::NoTarget) {
             AdmitReason::NoTarget
-        } else if has(Class::Window) {
+        } else if self.has(Class::Window) {
             AdmitReason::OutsideWindow
         } else {
             AdmitReason::ExecRootUnverified
         }
     }
 
-    fn names(&self) -> Vec<String> {
+    pub(super) fn names(&self) -> Vec<String> {
         self.0.iter().map(|(check, _)| check.clone()).collect()
     }
 }
 
-const WINDOW_CHECK: &str = "the carrier saw the run exit inside the grant's window";
-const REVOKED_CHECK: &str = "the carrier saw the run exit before the grant was revoked";
+pub(super) const WINDOW_CHECK: &str = "the carrier saw the run exit inside the grant's window";
+pub(super) const REVOKED_CHECK: &str = "the carrier saw the run exit before the grant was revoked";
 
 /// The full local audit, as of the carrier's `exitedAt`.
 ///
@@ -710,7 +713,7 @@ fn statement_cites<'a>(
 
 /// The grant `Cite` folded from the verdict's own device, read where the Commitment is absent.
 /// `None` when that device's fold carries no grant Cite for this Commitment.
-fn folded_reading(
+pub(super) fn folded_reading(
     records: &[(Cid, FlowRecord)],
     grant: &Cid,
     device: &str,
@@ -793,6 +796,20 @@ fn folded_reading(
     })
 }
 
+/// The grant must cover the project, and its refs may not reach a shared branch.
+pub(super) fn covers_project(project: &str, covered: &Coverage, failures: &mut Failures) {
+    if covered.refs.iter().any(|pattern| {
+        SHARED_BRANCHES
+            .iter()
+            .any(|branch| glob_matches(pattern, branch))
+    }) {
+        failures.push("grant refs exclude dev and main", Class::Target);
+    }
+    if !(covered.projects == ["*"] || covered.projects.iter().any(|p| p == project)) {
+        failures.push("grant covers the project", Class::Verify);
+    }
+}
+
 /// The grant must cover the project and the ref of the miss the verdict answers, and neither its
 /// refs nor that ref may name a shared branch.
 fn coverage(
@@ -801,16 +818,7 @@ fn coverage(
     covered: &Coverage,
     failures: &mut Failures,
 ) {
-    if covered.refs.iter().any(|pattern| {
-        SHARED_BRANCHES
-            .iter()
-            .any(|branch| glob_matches(pattern, branch))
-    }) {
-        failures.push("grant refs exclude dev and main", Class::Target);
-    }
-    if !(covered.projects == ["*"] || covered.projects.iter().any(|p| p == request.project)) {
-        failures.push("grant covers the project", Class::Verify);
-    }
+    covers_project(request.project, covered, failures);
     let refs = misses::miss_refs(
         records,
         request.admits,
