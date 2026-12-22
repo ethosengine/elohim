@@ -29,6 +29,7 @@ from pack_trial import require, run
 
 HANDLE = 'f3-fixture'
 PROJECT = 'f3-fixture'
+OTHER_PROJECT = 'f3-fixture-other'
 ROSTER = Path('.eprfs/status/participants') / f'{HANDLE}.jsonl'
 MEASURES = Path(__file__).resolve().parents[4] / '.claude/epr-meta/measures.yaml'
 SYSTEM_PATH = '/usr/bin:/bin'
@@ -204,6 +205,7 @@ class Household:
     def grant(self, device, refs=('fixture-*',), seconds=3600):
         """A real grantsCarry clause for this device, as the row a sibling should come to hold:
         dict(device=<did>, grant=<commitment CID>, until=<validUntil, epoch seconds>).
+        It covers PROJECT and OTHER_PROJECT.
 
         Not written, because the CLI refuses it for a fixture person. The clause first needs an
         affirmsStewardOfRecord by an active Steward of the checkout's collective whose standing is
@@ -215,18 +217,18 @@ class Household:
         raise ValueError('no fixture grant: epr covenant refuses a Fixture steward, '
                          'and the steward has not ruled on another way')
 
-    def verdict(self, device, commit, closure, success=True):
+    def verdict(self, device, commit, closure, success=True, project=PROJECT):
         """One gate verdict in this device's own log. Returns the row a sibling should come to hold."""
-        env = dict(project=PROJECT, closure=closure, commit=commit,
+        env = dict(project=project, closure=closure, commit=commit,
                    success='true' if success else 'false', seconds=1)
         words = [word for key, value in env.items() for word in ('--env', f'{key}={value}')]
         device.at('flow', 'note', '--kind', 'observation', '--measure', 'gate-verdict@1', '--subject', '.',
                   '--value', 1, '--reason', 'verdict', *words, '--measures', MEASURES)
-        return dict(device=device.did, project=PROJECT, closure=closure, commit=commit, success=success)
+        return dict(device=device.did, project=project, closure=closure, commit=commit, success=success)
 
-    def verdicts(self, device, closure):
+    def verdicts(self, device, closure, project=PROJECT):
         """What this device reads now: rows folded from siblings it currently admits."""
-        return device.json('peer', 'verdicts', '--project', PROJECT, '--closure', closure)
+        return device.json('peer', 'verdicts', '--project', project, '--closure', closure)
 
     def _start(self):
         # The namespace is new, so these ports are free in it whatever the host is using.
@@ -273,7 +275,7 @@ class Household:
         if 'grant' in row:
             log = (receiver.checkout / '.eprfs/status/flows.jsonl').read_text().splitlines()
             return any(f'"env:grant={row["grant"]}"' in line and f'"via:{row["device"]}"' in line for line in log)
-        return any(row.items() <= held.items() for held in self.verdicts(receiver, row['closure']))
+        return any(row.items() <= held.items() for held in self.verdicts(receiver, row['closure'], row['project']))
 
     def carry_roster(self, source, target):
         shutil.copyfile(source.checkout / ROSTER, target.checkout / ROSTER)
@@ -282,10 +284,10 @@ class Household:
         """Retire a device on one receiver's roster only, as before the row has travelled."""
         by.at('actor', 'device', 'contest', '--device', target.did, '--basis', 'fixture: retired')
 
-    def authority(self, receiver):
+    def authority(self, receiver, projects=(PROJECT,)):
         return dict(epr=str(receiver.epr), brit=str(self.bin / 'brit'), path=self.path,
                     root=str(receiver.checkout), receiver=role(receiver), carrier=role(self.left),
-                    signers=[role(self.left), role(self.right)])
+                    signers=[role(self.left), role(self.right)], projects=list(projects))
 
     def berth_calls(self):
         return self.calls.read_text().splitlines() if self.calls.exists() else []

@@ -4,14 +4,17 @@ Private v3: Shem challenge DIR, ThinkPad serve DIR NONCE, Shem fetch DIR HOST 1,
 then fetch DIR HOST 0 in a new process, receive DIR and finally reconcile DIR.
 Historical v2: advertise, send, receive. Only the admitted fold supplies incoming
 messages. Protect the local directories and keep failed trials for inspection.
-root/authority, written with the challenge, names who may take part. The live modes write LIVE.
+root/authority, written with the challenge, names who may take part and every project this receiver
+requires. The live modes write LIVE, which names no project yet, so they refuse every tip.
 
-Every tip needs one note from a listed signer: `F3-tip@1 NONCE TIP PROJECT CLOSURE GRANT`. The note
-carries no authority. It says what to ask this receiver's own epr, once before acceptance and again
-in the hook at each push. Only a matching admission lets a ref move, and nothing skips the question.
+Every tip needs one note from a listed signer for each required project:
+`F3-tip@1 NONCE TIP PROJECT CLOSURE GRANT`. The note carries no authority. It says what to ask this
+receiver's own epr, once before acceptance and again in the hook at each push. A ref moves only when
+every project has a matching admission dated while its question was open. Nothing skips a question.
 """
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -36,9 +39,9 @@ AUTHOR = '01a293d4-5976-7681-9478-c806123bb594'
 REFS = [f'refs/heads/fixture-{i:02}' for i in range(1, 11)]
 LIVE = dict(epr='epr', brit='brit', path=os.environ['PATH'], root=str(Path(__file__).resolve().parents[4]),
             receiver=dict(device=DEVICE, session=PEER), carrier=dict(device=SENDER, session=AUTHOR),
-            signers=[dict(device=SENDER, session=AUTHOR)])
+            signers=[dict(device=SENDER, session=AUTHOR)], projects=[])
 TTL = 7200
-ASK_SECONDS = 15
+ASK_SECONDS = 15  # For all the questions about one ref update together.
 CHUNK = 600
 
 
@@ -275,8 +278,17 @@ def read_ref(repo, name):
     return run(repo, 'brit', 'rev-parse', name).stdout.decode().strip()
 
 
-def check_answer(asked, code, out):
-    """Raise unless this is an admission of exactly what was asked."""
+def required(who):
+    """Every project that must admit. A list that names none, or is not plainly a list, refuses."""
+    names = who.get('projects')
+    require(isinstance(names, list) and names
+            and all(isinstance(name, str) and re.fullmatch('[A-Za-z0-9][A-Za-z0-9._-]*', name) for name in names)
+            and len(set(names)) == len(names), 'no-projects: root/authority must list each required project once')
+    return names
+
+
+def check_answer(asked, started, ended, code, out):
+    """Raise unless this is an admission of exactly what was asked, judged while the question was open."""
     try:
         answer = json.loads(out)
     except ValueError:
@@ -284,6 +296,13 @@ def check_answer(asked, code, out):
     require(isinstance(answer, dict), 'no-answer: unreadable')
     for key, value in asked.items():
         require(answer.get(key) == value, f'wrong-answer: {key}')
+    try:
+        as_of = datetime.fromisoformat(answer.get('asOf'))
+    except (TypeError, ValueError):
+        as_of = None
+    require(as_of and as_of.tzinfo, 'wrong-answer: asOf is unreadable')
+    require(as_of >= started, 'wrong-answer: asOf is before the question')
+    require(as_of <= ended, 'wrong-answer: asOf is after the answer')
     reason = str(answer.get('reason'))
     if code == 1 and answer.get('admit') is False:
         raise ValueError(reason)
@@ -293,27 +312,39 @@ def check_answer(asked, code, out):
 
 
 def admit_update(root, notes, ref, tip):
-    """Ask this receiver's epr whether the tip may move the ref now. No clear yes is a refusal."""
+    """Ask this receiver's epr, once per required project, whether the tip may move the ref now.
+
+    Every answer must admit. No clear yes is a refusal, and so is running out of the shared time.
+    """
     who = roles(root)
     nonce = json.loads((root / 'challenge').read_text()).split()[1]
-    found = [(signer, note) for signer in who['signers']
-             for note in observations(notes, signer, who['receiver'], f'F3-tip@1 {nonce} {tip} ')]
-    require(len(found) == 1, 'missing or ambiguous tip note')
-    signer, note = found[0]
-    fields = note['text'].split()
-    require(len(fields) == 6, 'bad tip note')
-    project, closure, grant = fields[3:]
+    questions = []
+    for project in required(who):
+        found = [(signer, note) for signer in who['signers'] for note in
+                 observations(notes, signer, who['receiver'], f'F3-tip@1 {nonce} {tip} {project} ')]
+        require(len(found) == 1, f'missing or ambiguous tip note: {project}')
+        signer, note = found[0]
+        fields = note['text'].split()
+        require(len(fields) == 6, 'bad tip note')
+        questions.append((signer, project, *fields[4:]))
+    deadline = time.monotonic() + ASK_SECONDS
+    return [ask(who, ref, tip, deadline, *question) for question in questions]
+
+
+def ask(who, ref, tip, deadline, signer, project, closure, grant):
+    """One question. Returns the admission or raises."""
     argv = [who['epr'], 'flow', 'carry', 'admit-update', '--device', signer['device'], '--grant', grant,
             '--project', project, '--closure', closure, '--commit', tip, '--ref', ref,
             '--root', who['root'], '--json']
-    start = time.monotonic()
+    start, started = time.monotonic(), datetime.now(timezone.utc)
     try:
         result = subprocess.run(argv, cwd=who['root'], stdin=subprocess.DEVNULL,
-                                capture_output=True, timeout=ASK_SECONDS)
+                                capture_output=True, timeout=max(0, deadline - start))
     except subprocess.TimeoutExpired:
         raise ValueError('no-answer: timeout') from None
     except OSError as error:
         raise ValueError(f'no-answer: {error.strerror}') from None
+    ended = datetime.now(timezone.utc)
     print(f'F3 asked: {round((time.monotonic() - start) * 1000)} ms', file=sys.stderr)
     said = result.stderr.decode(errors='replace')
     require(result.returncode != 2 or 'admit-update' in said, 'no-answer: this epr has no carry admit-update')
@@ -321,7 +352,7 @@ def admit_update(root, notes, ref, tip):
     require(result.returncode in (0, 1), f'no-answer: exit {result.returncode}: {said}')
     asked = dict(receiver=who['receiver']['device'], signer=signer['device'], grant=grant,
                  project=project, closure=closure, commit=tip, ref=ref)
-    return check_answer(asked, result.returncode, result.stdout)
+    return check_answer(asked, started, ended, result.returncode, result.stdout)
 
 
 def guard(root, lines):
