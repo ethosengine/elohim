@@ -86,10 +86,24 @@ Left as they are, found in the review of the fix:
   mints a new token and then waits a full step again. By reading, not measured: a 13 s outage clears
   near 51 s and a 26 s one near 81 s, past a 60 s readiness budget. It errs on the safe side. The
   likely cure is one short retry after a successful mint.
-- **A conductor that hangs with its sockets open still reads as connected.** Nothing pings it.
+- **A conductor that hangs with its sockets open still reads as connected.** Nothing pings it, and
+  authentication counts half a second of silence as success. The cure is a periodic request with a
+  deadline, over the same session.
 - **A busy worker cannot update the count.** No request goes through the default app pool today. If
   one ever does, a request taken just after a crash holds the count above zero for up to 30 s.
-- **The staging and prod doorway manifests dial port 4445 on a Service that no longer has it**
-  (`genesis/orchestrator/manifests/doorway/prod.yaml`, `staging.yaml`). Both are suspended. Point
-  `--conductor-url` at the `-conductor` Service, as alpha does, before they return, or they will
-  answer 503 for good.
+- **The pool is not the write path.** A deploy's content write is forwarded to storage, which uses its
+  own conductor session; `storageServing` in the same answer covers that one. `conductorConnected`
+  covers what the doorway itself asks its conductor. The readiness probe refuses on either, so a
+  doorway that lost only its own sessions holds a deploy that storage could have taken.
+- **`/health` and the status page can disagree with the probe.** With `DEV_MODE` on, as on both alpha
+  writers, they can report the conductor connected beside `0/4 workers`.
+- **A request already sent when its caller times out may still take effect.** Only requests not yet
+  sent are dropped (below). The rest needs idempotency or an explicit "outcome unknown".
+
+A second review by another model (GPT-6.3 Astra, 2026-12-22) called the first version not sound.
+Repaired from it, each with a test that failed first: a session opened before its first token was
+minted no longer counts as connected; a connection attempt now has a deadline (10 s), so a peer that
+accepts and never answers cannot stop the reconnect loop; a request whose caller has given up is
+dropped, where it used to run once the conductor returned; and a pool dropped while disconnected
+ends its workers. The staging, staging-read and prod doorway manifests dialled port 4445 on a
+Service that no longer has it, and now name the `-conductor` Service, as alpha does.

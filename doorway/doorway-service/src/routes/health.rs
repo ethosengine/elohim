@@ -1612,7 +1612,12 @@ mod tests {
         })
         .await
         .expect("pool");
-        let args = Args::parse_from(["doorway", "--listen", "127.0.0.1:0", "--dev-mode"]);
+        let mut args = Args::parse_from(["doorway", "--listen", "127.0.0.1:0", "--dev-mode"]);
+        // `parse_from` also reads the caller's environment, which could name a
+        // storage peer or make this a read replica.
+        args.projection_writer = true;
+        args.storage_url = None;
+        args.storage_urls = Vec::new();
         let state = Arc::new(AppState::with_pool(args, None, None, Arc::new(pool), None));
         discover_role(&state, "imagodei");
         assert!(

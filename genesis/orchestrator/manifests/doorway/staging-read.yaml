@@ -92,7 +92,7 @@ spec:
             - "--listen"
             - "0.0.0.0:8080"
             - "--conductor-url"
-            - "ws://elohim-pete-staging:4445"
+            - "ws://elohim-pete-staging-conductor:4445"
           ports:
             - name: gateway-ws
               containerPort: 8080

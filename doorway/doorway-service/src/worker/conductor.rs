@@ -55,6 +55,10 @@ const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
 /// dropped within milliseconds — those must escalate, not reset.
 const STABLE_SESSION_THRESHOLD: Duration = Duration::from_secs(10);
 
+/// How long one connection attempt, WebSocket upgrade included, may take.
+/// Shorter under test, where the peer is on loopback.
+const CONNECT_DEADLINE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+
 /// Minimum interval between token re-mint attempts.
 const REMINT_MIN_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -424,7 +428,10 @@ async fn run_session(
     authenticated: bool,
     stable_threshold: Duration,
 ) -> Option<Duration> {
-    *connected.write().await = true;
+    // A session still owed its first token was sent no `authenticate` frame, so
+    // the conductor answers nothing on it: an open socket, not a connection.
+    let never_authenticated = !authenticated && token_minter.is_some();
+    *connected.write().await = !never_authenticated;
     crate::metrics::inc_sessions(); // M5: live pool-worker session begins.
     info!("Connected to conductor");
     let session_start = Instant::now();
@@ -483,7 +490,6 @@ async fn run_session(
             SessionEnd::ConnectionClosed { reason, .. }
                 if reason == crate::metrics::REASON_CLOSE_FRAME
         );
-    let never_authenticated = !authenticated && token_minter.is_some();
 
     if confirmed_auth_reject || never_authenticated {
         remint_if_due(token_minter, token_slot, last_remint).await;
@@ -646,9 +652,17 @@ async fn connect_to_conductor(url: &str) -> Result<(WsSink, WsStream)> {
         .body(())
         .map_err(|e| DoorwayError::Holochain(format!("Failed to build request: {e}")))?;
 
-    let (ws, _) = connect_async_with_config(request, None, false)
-        .await
-        .map_err(|e| DoorwayError::Holochain(format!("WebSocket connect failed: {e}")))?;
+    let (ws, _) = timeout(
+        CONNECT_DEADLINE,
+        connect_async_with_config(request, None, false),
+    )
+    .await
+    .map_err(|_| {
+        DoorwayError::Holochain(format!(
+            "WebSocket connect not answered within {CONNECT_DEADLINE:?}"
+        ))
+    })?
+    .map_err(|e| DoorwayError::Holochain(format!("WebSocket connect failed: {e}")))?;
 
     Ok(ws.split())
 }
@@ -724,6 +738,10 @@ async fn handle_messages(
                 // All senders dropped — the owning handle is gone.
                 break SessionEnd::ChannelClosed;
             };
+            // Queued while disconnected, and its caller has since given up.
+            if response_tx.is_closed() {
+                continue;
+            }
 
             // The caller already embeds an `id` in the envelope.
             // Extract it so we can register the pending response under that ID.
@@ -1231,5 +1249,56 @@ mod tests {
             reject_calls.load(Ordering::SeqCst) >= 1,
             "a windowed auth rejection must trigger a token re-mint"
         );
+    }
+
+    /// A session opened before the first token was minted sends no
+    /// `authenticate` frame, so the conductor answers nothing on it. Counting
+    /// it as connected made the readiness probe answer ready.
+    #[tokio::test]
+    async fn a_session_still_owed_its_token_is_not_connected() {
+        let (addr, accepted) = ws_test_server(ServerBehavior::Hold).await;
+        let url = format!("ws://{addr}");
+        let minter: TokenMinter = Arc::new(|| Box::pin(async { None }));
+        let owed = ConductorConnection::spawn_with_auth_minter(&url, None, Some(minter));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while accepted.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the session opens");
+        for _ in 0..25 {
+            assert!(!owed.is_connected().await, "no token was ever sent");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        let admin = ConductorConnection::connect(&url).await;
+        assert!(
+            admin.is_ok(),
+            "an interface that needs no token still connects"
+        );
+    }
+
+    /// A listener that accepts TCP and never answers the upgrade held the
+    /// attempt, and so the whole reconnect loop, for good.
+    #[tokio::test]
+    async fn an_unanswered_upgrade_does_not_hold_the_reconnect_loop() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let (_silent, _) = listener.accept().await.expect("first");
+            let (stream, _) = listener.accept().await.expect("second");
+            if let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await {
+                while ws.next().await.is_some() {}
+            }
+        });
+        let conn = ConductorConnection::spawn_with_auth_minter(&format!("ws://{addr}"), None, None);
+        let connected = tokio::time::timeout(CONNECT_DEADLINE + Duration::from_secs(4), async {
+            while !conn.is_connected().await {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        assert!(connected.is_ok(), "the second attempt is never made");
     }
 }
