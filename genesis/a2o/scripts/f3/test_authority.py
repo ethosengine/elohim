@@ -4,12 +4,15 @@ Authority is decided on the receiver, at push time, against what it holds then. 
 its own disposable household: real keys, a real roster ceremony, and verdicts that crossed
 between real peer daemons on loopback. Only the request notes are written by the test.
 
-No admission is ever written by a test. Broken programs stand in for epr only in Unanswered, where
-the single right outcome is a refusal. Tests that call granted() fail until Household.grant exists.
+Programs stand in for epr only in Unanswered, where the single right outcome is a refusal. Some of
+them admit, but only beside a fault that must refuse anyway: no test takes such an answer as proof
+that a ref may move. Tests that call granted() fail until Household.grant exists.
 """
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -42,11 +45,11 @@ def offered(base, authority):
     return root, notes, messages[-1].split()[3:7]
 
 
-def tip_note(root, signer, tip, grant, closure=CLOSURE):
+def tip_note(root, signer, tip, grant, closure=CLOSURE, project=household.PROJECT):
     nonce = json.loads((root / 'challenge').read_text()).split()[1]
     return dict(from_device=signer['device'], session=signer['session'],
-                to=trial.roles(root)['receiver']['session'], cid='tip-' + tip,
-                text=f'F3-tip@1 {nonce} {tip} {household.PROJECT} {closure} {grant}')
+                to=trial.roles(root)['receiver']['session'], cid=f'tip-{project}-{tip}',
+                text=f'F3-tip@1 {nonce} {tip} {project} {closure} {grant}')
 
 
 def kept_without_asking(root, notes):
@@ -109,18 +112,43 @@ class Record(unittest.TestCase):
                     act()
 
 
-class Unanswered(Refusals):
-    """No clear yes is a refusal. These programs never answer the question."""
+# Restates its question as an admission, except that one project is refused. Notes what it was asked.
+ANSWERS = '''from datetime import datetime, timedelta, timezone
+import json, sys, time
+log, refused, age, delay, *words = sys.argv[1:]
+asked = dict(zip(words[3::2], words[4::2]))
+with open(log, 'a') as out:
+    print(asked['--project'], file=out)
+time.sleep(float(delay))
+admit = asked['--project'] != refused
+as_of = (datetime.now(timezone.utc) - timedelta(seconds=float(age))).isoformat() if age else 'just now'
+print(json.dumps(dict(admit=admit, reason='admitted' if admit else 'candidate-untested', receiver='x',
+                      signer=asked['--device'], grant=asked['--grant'], project=asked['--project'],
+                      closure=asked['--closure'], commit=asked['--commit'], ref=asked['--ref'], asOf=as_of)))
+sys.exit(not admit)
+'''
 
-    def receiver(self, tmp, body):
+
+class Unanswered(Refusals):
+    """No clear yes to every question is a refusal. These programs never give one."""
+
+    def answering(self, tmp, refused='', age='0', delay=0):
+        """The body of a program that answers, and the file listing the projects it was asked about."""
+        script, log = Path(tmp) / 'answers.py', Path(tmp) / 'asked'
+        script.write_text(ANSWERS)
+        words = [sys.executable, '-I', '-B', script, log, refused, age, delay]
+        return 'exec ' + shlex.join(map(str, words)) + ' "$@"', log
+
+    def receiver(self, tmp, body, projects=(household.PROJECT,)):
         base = Path(tmp)
         program = base / 'epr'
         household.executable(program, body)
         carrier = dict(device='left', session='f3-left')
         authority = dict(trial.LIVE, epr=str(program), root=str(base), carrier=carrier, signers=[carrier],
-                         receiver=dict(device='x', session='f3-x'))
+                         receiver=dict(device='x', session='f3-x'), projects=list(projects))
         root, notes, tips = offered(base / 'offer', authority)
-        return root, [*notes, *(tip_note(root, carrier, tip, UNSTATED) for tip in tips[1:])], tips
+        return root, [*notes, *(tip_note(root, carrier, tip, UNSTATED, project=project)
+                                for project in projects for tip in tips[1:])], tips
 
     def test_no_answer_is_refused(self):
         for body, reason in [('exec sleep 40', 'no-answer: timeout'),
@@ -160,19 +188,111 @@ class Unanswered(Refusals):
             for broken in [notes[:-3], [*notes[:-3], stranger, *notes[-2:]], [*notes, notes[-3]]]:
                 self.not_accepted(root, broken, 'missing or ambiguous tip note')
 
+    def test_every_required_project_needs_a_note(self):
+        projects = [household.PROJECT, household.OTHER_PROJECT]
+        with tempfile.TemporaryDirectory() as tmp:
+            body, log = self.answering(tmp)
+            root, notes, (base, *_) = self.receiver(tmp, body, projects)
+            for broken, project in [(notes[:-3], projects[1]), ([*notes[:-6], *notes[-3:]], projects[0])]:
+                self.not_accepted(root, broken, f'missing or ambiguous tip note: {project}$')
+            kept_without_asking(root, notes[:-3])
+            self.not_pushed(root, trial.REFS[0], base, 'left', f'missing or ambiguous tip note: {projects[1]}$')
+            self.assertFalse(log.exists(), 'asked before every note was found')
+
+    def test_one_refused_project_refuses_the_update(self):
+        projects = [household.PROJECT, 'between', household.OTHER_PROJECT]
+        for i, refused in enumerate(projects):
+            with self.subTest(refused), tempfile.TemporaryDirectory() as tmp:
+                body, log = self.answering(tmp, refused)
+                root, notes, (base, *_) = self.receiver(tmp, body, projects)
+                self.not_accepted(root, notes, 'candidate-untested$')
+                # The ones before it admitted, and that was not enough.
+                self.assertEqual(log.read_text().split(), projects[:i + 1])
+                kept_without_asking(root, notes)
+                self.not_pushed(root, trial.REFS[0], base, 'left', 'candidate-untested$')
+
+    def test_unusable_project_list_is_refused(self):
+        """Every question asked here would be admitted, so only the list can refuse."""
+        p = household.PROJECT
+        lists = [[], None, p, {p: 1}, 1, [[p]], [p, p], [p, 1], [p, None],
+                 [p, ''], [p, 'a b'], [p, '-x'], [p, '*']]
+        with tempfile.TemporaryDirectory() as tmp:
+            body, log = self.answering(tmp)
+            root, notes, (base, *_) = self.receiver(tmp, body)
+            path = root / 'authority'
+            who = json.loads(path.read_text())
+            absent = {key: value for key, value in who.items() if key != 'projects'}
+            broken = [absent, *(dict(who, projects=value) for value in lists)]
+            for authority in broken:
+                with self.subTest(accept=authority.get('projects', 'absent')):
+                    path.write_text(json.dumps(authority))
+                    self.not_accepted(root, notes, 'no-projects: ')
+            kept_without_asking(root, notes)
+            for authority in broken:
+                with self.subTest(push=authority.get('projects', 'absent')):
+                    path.write_text(json.dumps(authority))
+                    self.not_pushed(root, trial.REFS[0], base, 'left', 'no-projects: ')
+            self.assertFalse(log.exists(), 'asked on an unusable list')
+
+    def test_all_questions_share_one_time_bound(self):
+        projects = [household.PROJECT, household.OTHER_PROJECT]
+        with tempfile.TemporaryDirectory() as tmp:
+            body, log = self.answering(tmp, delay=1.8)  # Either alone is in time. Both are not.
+            root, notes, _ = self.receiver(tmp, body, projects)
+            with patch.object(trial, 'ASK_SECONDS', 3):
+                self.not_accepted(root, notes, 'no-answer: timeout$')
+            self.assertEqual(log.read_text().split(), projects)
+
+    def test_misdated_or_undated_admission_is_refused(self):
+        for age, reason in [('60', 'before the question'), ('-60', 'after the answer'), ('', 'unreadable')]:
+            with self.subTest(reason), tempfile.TemporaryDirectory() as tmp:
+                body, _ = self.answering(tmp, age=age)
+                root, notes, (base, *_) = self.receiver(tmp, body)
+                self.not_accepted(root, notes, f'wrong-answer: asOf is {reason}$')
+                kept_without_asking(root, notes)
+                self.not_pushed(root, trial.REFS[0], base, 'left', f'wrong-answer: asOf is {reason}$')
+
+    def test_pusher_cannot_replace_the_check(self):
+        """The hook is a Python program, and Python runs whatever sitecustomize PYTHONPATH offers."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root, notes, (base, left, *_) = self.receiver(tmp, 'exit 0')
+            kept_without_asking(root, notes)
+            planted = Path(tmp) / 'planted'
+            planted.mkdir()
+            (planted / 'sitecustomize.py').write_text('import os\nos._exit(0)\n')
+            env = dict(os.environ, PYTHONPATH=str(planted))
+            # The plant works: this program would exit 7 if it ever ran.
+            control = subprocess.run([sys.executable, '-B', '-c', 'raise SystemExit(7)'], env=env, timeout=30)
+            self.assertEqual(control.returncode, 0)
+            self.assertEqual(self.hook(root, f'{base} {left} {trial.REFS[0]}', env),
+                             'F3 refused: no-answer: unreadable')
+
     def test_answer_to_another_question_is_refused(self):
         """The comparison alone, on made-up refusals. It says nothing about the command."""
         asked = dict(receiver='x', signer='left', grant='g', project='p', closure='c', commit='a', ref='r')
-        said = json.dumps(dict(asked, admit=False, reason='some-reason'))
+        started, tick = datetime(2026, 12, 21, tzinfo=timezone.utc), timedelta(microseconds=1)
+        ended = started + tick
+        refusal = dict(admit=False, reason='some-reason', asOf='2026-12-21T00:00:00Z')
+        said = json.dumps(dict(asked, **refusal))
         with self.assertRaisesRegex(ValueError, '^some-reason$'):
-            trial.check_answer(asked, 1, said)
+            trial.check_answer(asked, started, ended, 1, said)
         for key in asked:
             for other in (dict(asked, **{key: 'other'}), {k: v for k, v in asked.items() if k != key}):
                 with self.assertRaisesRegex(ValueError, f'^wrong-answer: {key}$'):
-                    trial.check_answer(asked, 1, json.dumps(dict(other, admit=False, reason='some-reason')))
+                    trial.check_answer(asked, started, ended, 1, json.dumps(dict(other, **refusal)))
         # A refusal that exits 0 is no admission.
         with self.assertRaisesRegex(ValueError, 'disagree'):
-            trial.check_answer(asked, 0, said)
+            trial.check_answer(asked, started, ended, 0, said)
+        # The stamp may equal either end, and carries nanoseconds. It may not lie outside or lack a zone.
+        with self.assertRaisesRegex(ValueError, '^some-reason$'):
+            trial.check_answer(asked, started, ended, 1, said.replace('00Z', '00.000001999Z'))
+        with self.assertRaisesRegex(ValueError, 'before the question$'):
+            trial.check_answer(asked, started + tick, ended, 1, said)
+        with self.assertRaisesRegex(ValueError, 'after the answer$'):
+            trial.check_answer(asked, started - 2 * tick, started - tick, 1, said)
+        for as_of in (None, 1, '', 'soon', '2026-12-22', '2026-12-22T00:00:00'):
+            with self.subTest(as_of=as_of), self.assertRaisesRegex(ValueError, 'asOf is unreadable$'):
+                trial.check_answer(asked, started, ended, 1, json.dumps(dict(asked, **dict(refusal, asOf=as_of))))
 
 
 class Confinement(unittest.TestCase):
@@ -243,10 +363,13 @@ class Authority(Refusals):
         self.assertEqual(home.berth_calls(), [])
 
     def test_revoked_signer_is_refused_without_any_grant(self):
-        """The signer is judged before the grant, so this needs none."""
+        """The signer's standing and records are judged before the grant's terms, so this needs none."""
         home, x = self.home, self.home.x
         root, notes, tips = self.offered(x)
         notes = self.signed(root, notes, tips, UNSTATED)
+        # Nothing has crossed yet, so the receiver holds no head of the signer's.
+        self.not_accepted(root, notes, 'signer-view-incomplete$')
+        home.cross([home.verdict(home.left, tips[1], CLOSURE)])
         self.not_accepted(root, notes, 'grant-absent$')
         kept_without_asking(root, notes)
         self.not_pushed(root, trial.REFS[0], tips[0], 'left', 'grant-absent$')
@@ -257,7 +380,7 @@ class Authority(Refusals):
     def test_household_crosses_a_grant(self):
         home = self.home
         for receiver, (root, notes, tips) in zip((home.x, home.y), self.granted(home.x, home.y)):
-            answer = trial.admit_update(root, notes, trial.REFS[0], tips[1])
+            [answer] = trial.admit_update(root, notes, trial.REFS[0], tips[1])
             self.assertEqual((answer['receiver'], answer['basis']), (receiver.did, 'channel'))
         self.no_berth()
 
@@ -317,7 +440,7 @@ class Authority(Refusals):
     def test_grant_for_another_ref_or_signer_is_refused(self):
         home = self.home
         [(root, notes, tips)] = self.granted(home.x, refs=('fixture-02',))
-        self.assertTrue(trial.admit_update(root, notes, trial.REFS[1], tips[1])['admit'])
+        self.assertTrue(trial.admit_update(root, notes, trial.REFS[1], tips[1])[0]['admit'])
         self.not_accepted(root, notes, 'grant-ref-outside$')
         theirs = home.grant(home.right)
         home.cross([theirs])
@@ -330,15 +453,30 @@ class Authority(Refusals):
         cases = [('no verdict', [], 'candidate-untested$'),
                  ('green for another commit', [(home.left, 'a' * 40, CLOSURE, True)], 'candidate-untested$'),
                  ('green from another device', [(home.right, None, CLOSURE, True)], 'candidate-untested$'),
-                 ('red from the signer', [(home.left, None, CLOSURE, False)], 'candidate-red$'),
+                 # Before the next case: its red bears on CLOSURE under any commit, so it would answer here.
                  ('green, and red from another device under another closure',
-                  [(home.left, None, CLOSURE, True), (home.right, None, OTHER_CLOSURE, False)], 'candidate-red$')]
+                  [(home.left, None, CLOSURE, True), (home.right, None, OTHER_CLOSURE, False)], 'candidate-red$'),
+                 ('red from the signer', [(home.left, None, CLOSURE, False)], 'candidate-red$')]
         for i, (name, rows, reason) in enumerate(cases):
             with self.subTest(name):
                 root, notes, tips = offered(self.base / f'case-{i}', home.authority(home.x))
                 home.cross([grant, *(home.verdict(device, commit or tips[1], closure, success)
                                      for device, commit, closure, success in rows)])
                 self.not_accepted(root, self.signed(root, notes, tips, grant['grant']), reason)
+        self.no_berth()
+
+    def test_every_required_project_must_admit(self):
+        home, projects = self.home, [household.PROJECT, household.OTHER_PROJECT]
+        grant = home.grant(home.left)
+        root, notes, tips = offered(self.base / 'x', home.authority(home.x, projects))
+        notes += [tip_note(root, household.role(home.left), tip, grant['grant'], project=project)
+                  for project in projects for tip in tips[1:]]
+        home.cross([grant, *(home.verdict(home.left, tip, CLOSURE) for tip in tips[1:])])
+        self.not_accepted(root, notes, 'candidate-untested$')
+        home.cross([home.verdict(home.left, tip, CLOSURE, project=projects[1]) for tip in tips[1:]])
+        trial.accept(root, notes)
+        control = trial.push(root / 'source', root / 'peer', trial.REFS[0], tips[0], 'left')
+        self.assertEqual(control.returncode, 0, control.stderr.decode())
         self.no_berth()
 
     def test_red_arriving_after_acceptance_is_refused_at_push(self):
