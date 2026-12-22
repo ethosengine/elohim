@@ -13,7 +13,7 @@ use eprfs_meta::{ValidatorOutcome, ValidatorProvider, ValidatorRequest};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::frames;
+use crate::{frames, prose};
 
 const ARCHETYPE_BUDGETS: &str = "genesis/data/devices/archetype-resource-budgets.json";
 const CAPACITY_LEDGER: &str = "genesis/data/rakia/compute-capacity.json";
@@ -64,6 +64,7 @@ impl ValidatorProvider for ElohimRepositoryValidators {
             "epr:validator-native-seam-guidance" => {
                 return crate::seam::classify::classify(request)
             }
+            "epr:validator-prose-style" => return prose::policy::judge(request),
             "epr:validator-rust-style-strict" => {
                 let Some(content) = request.write.content.as_deref() else {
                     return ValidatorOutcome::Unavailable;

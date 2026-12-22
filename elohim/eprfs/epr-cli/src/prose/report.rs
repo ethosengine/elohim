@@ -197,10 +197,10 @@ fn quiet(block: &StyleBlock) -> String {
     line
 }
 
-/// A hook's short advice block for one file: the document-wide style findings the edit added to,
+/// The short advice block for one file: the document-wide style findings (those the edit added to),
 /// then at most `limit` of its worst sentences (already
 /// net-new when the report was), each with the findings inside it. Empty when nothing ranks,
-/// so a hook prints nothing for a clean edit.
+/// so a clean edit says nothing.
 pub fn advice(file: &FileReport, limit: usize) -> String {
     let shown: Vec<&Worst> = file.worst.iter().take(limit).collect();
     let style: usize = file.style.iter().map(|b| b.findings.len()).sum();
@@ -209,7 +209,7 @@ pub fn advice(file: &FileReport, limit: usize) -> String {
     }
     let total = file.findings.len() + style;
     let mut out = format!(
-        "prose advice for {} ({} new finding{}; advice only):\n",
+        "prose advice for {} ({} finding{}; advice only):\n",
         file.path,
         total,
         if total == 1 { "" } else { "s" }

@@ -84,6 +84,11 @@
       "why": "Single native advisory classifier over explicit owner-local declarations. Compatibility hosts report native unavailability without duplicating classification."
     },
     {
+      "ref": "epr:validator-prose-style",
+      "runtime": "rust",
+      "why": "Writing-style advice: the prose rule atoms a style profile composes, judged over net-new text. A rule names its profile in `parameters: {profile: <id>@<version>}` and pins the profile's CID in the manifest's `validators:` entry. Rust only because the engine that extracts and measures prose is one implementation; a second in Python would be a second reading of the same atoms."
+    },
+    {
       "ref": "epr:validator-staged-format",
       "runtime": "python",
       "why": "The commit-time formatting ratchet (commit-format-ratchet@1). It needs commit evidence only the staged git adapter has: the index blobs, their HEAD baselines and the committed formatter configuration, materialized by _lib.epr_format and measured with the pinned rustfmt and each package's own Prettier. Outside that adapter it is not applicable (never 'checked'); the native evaluator declares it elsewhere, and the git gate folds its exit outside the two-host decision comparison so a native permit never clears a formatting deny."

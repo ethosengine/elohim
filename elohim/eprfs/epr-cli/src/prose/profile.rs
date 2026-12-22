@@ -93,6 +93,9 @@ pub struct ProfileRef {
     pub version: u64,
     #[serde(rename = "ref")]
     pub cid: String,
+    /// The CIDs of the profiles it extends, nearest first: a row they hold is part of it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extends: Vec<String>,
     pub selected_by: SelectedBy,
 }
 
@@ -102,6 +105,8 @@ pub struct Resolved {
     pub id: String,
     pub version: u64,
     pub cid: Cid,
+    /// The bases its `extends` chain applied, nearest first.
+    pub bases: Vec<Cid>,
     pub rows: BTreeMap<String, (u64, ProfileRow)>,
 }
 
@@ -278,12 +283,14 @@ impl ProfileSet {
             ));
         }
         path.push(id.to_string());
-        let mut rows = match &atom.extends {
+        let (mut rows, bases) = match &atom.extends {
             Some(base) => {
                 let (base_id, base_version) = split_ref(base)?;
-                self.resolve_chain(base_id, Some(base_version), path)?.rows
+                let base = self.resolve_chain(base_id, Some(base_version), path)?;
+                let bases = std::iter::once(base.cid).chain(base.bases).collect();
+                (base.rows, bases)
             }
-            None => BTreeMap::new(),
+            None => (BTreeMap::new(), Vec::new()),
         };
         for row in &atom.rules {
             let (rule_id, version) = split_ref(&row.rule)?;
@@ -294,6 +301,7 @@ impl ProfileSet {
             id: atom.id.clone(),
             version: atom.version,
             cid: *cid,
+            bases,
             rows,
         })
     }
