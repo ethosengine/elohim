@@ -27,10 +27,22 @@ use crate::signals::ElohimContentSignal;
 /// (AttestationProjector's `upsert` paths are keyed on signal.id; RecoveryFlowProjector
 /// uses count-from-attestations for vote tallies). Calling dispatch twice with
 /// the same signal is safe.
+///
+/// An entry is projected only when the agent it names as issuer or proposer
+/// authored the action. Any other is logged and left out, and is not an error.
 pub fn dispatch(
     conn: &mut SqliteConnection,
     signal: &ElohimContentSignal,
 ) -> Result<(), StorageError> {
+    if !signal.is_by_named_author() {
+        warn!(
+            id = %signal.id,
+            kind = %signal.content_type,
+            "not projected: the agent the entry names did not author the action"
+        );
+        return Ok(());
+    }
+
     // 1) Always run AttestationProjector first for attestation:* + governance-action:*
     if signal.content_type.starts_with("attestation:")
         || signal.content_type.starts_with("governance-action:")
@@ -88,6 +100,7 @@ mod tests {
             entry_hash: format!("entry_hash_for_{id}"),
             metadata_json: metadata_json.to_string(),
             author_id: Some("author-001".to_string()),
+            action_author: Some("author-001".to_string()),
             title: "Test signal".to_string(),
             description: String::new(),
             created_at: "2026-05-15T10:00:00Z".to_string(),
@@ -178,6 +191,39 @@ mod tests {
         assert_eq!(flow_row.state, "Open");
         assert_eq!(flow_row.flow_kind, "recovery-request");
         assert_eq!(flow_row.required_votes, 3);
+    }
+
+    #[test]
+    fn an_entry_that_names_anyone_but_the_author_is_not_projected() {
+        let mut conn = setup();
+        let attestation = make_signal("a-1", "attestation:humanness", r#"{"subject_cid":"s"}"#);
+        let action = make_signal(
+            "g-1",
+            "governance-action:recovery-request",
+            r#"{"human_id":"human-X","threshold":{"m":1}}"#,
+        );
+        for signal in [attestation, action] {
+            for (named, author) in [
+                (Some("author-001"), Some("author-002")),
+                (Some("author-001"), None),
+                (None, Some("author-001")),
+                (Some(""), Some("")),
+            ] {
+                let signal = ElohimContentSignal {
+                    author_id: named.map(str::to_string),
+                    action_author: author.map(str::to_string),
+                    ..signal.clone()
+                };
+                dispatch(&mut conn, &signal).expect("left out, not an error");
+            }
+        }
+        assert!(attestations::get_by_id(&mut conn, "a-1").unwrap().is_none());
+        assert!(governance_actions::get_by_id(&mut conn, "g-1")
+            .unwrap()
+            .is_none());
+        assert!(recovery_flows::get_by_id(&mut conn, "g-1")
+            .unwrap()
+            .is_none());
     }
 
     /// A generic (non-recovery) attestation should land ONLY in the

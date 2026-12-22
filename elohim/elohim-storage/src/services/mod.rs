@@ -205,6 +205,7 @@ pub mod share_routing;
 pub mod serve_routing;
 
 // Attestation Consolidation Sprint — projection signal handler + tally projector
+pub mod attestation_author_recheck;
 pub mod attestation_projector;
 pub mod tally_projector;
 

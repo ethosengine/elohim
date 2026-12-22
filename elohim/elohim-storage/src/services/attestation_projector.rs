@@ -326,6 +326,7 @@ mod tests {
             entry_hash: format!("entry_hash_for_{id}"),
             metadata_json: metadata_json.to_string(),
             author_id: Some("author-001".to_string()),
+            action_author: Some("author-001".to_string()),
             title: "Test signal".to_string(),
             description: String::new(),
             created_at: "2026-05-12T10:00:00Z".to_string(),
@@ -430,6 +431,32 @@ mod tests {
             .unwrap();
         assert_eq!(tally.computed_status, "reached-quorum");
         assert_eq!(tally.current_approve_count, 1);
+    }
+
+    #[test]
+    fn revoking_a_vote_takes_it_out_of_the_tally() {
+        let mut conn = setup();
+        let action = make_signal(
+            "gov-sig-003",
+            "governance-action:proposal",
+            r#"{"subject_cid":"s","threshold":{"m":1},"closes_at":"2099-01-01T00:00:00Z"}"#,
+        );
+        handle_content_signal(&mut conn, &action).unwrap();
+        // The coordinator gives a vote and its revocation the same id.
+        for (metadata, approvals) in [
+            (r#""vote_value":"approve""#, 1),
+            (r#""revocation":{"supersedes_cid":"c","revoked_at":"t"}"#, 0),
+        ] {
+            let metadata = format!(
+                r#"{{"subject_cid":"s","parent_governance_action_cid":"gov-sig-003",{metadata}}}"#
+            );
+            let signal = make_signal("vote-3", "attestation:proposal-vote", &metadata);
+            handle_content_signal(&mut conn, &signal).unwrap();
+            let tally = governance_action_tally::get_by_parent_cid(&mut conn, "gov-sig-003")
+                .unwrap()
+                .unwrap();
+            assert_eq!(tally.current_approve_count, approvals);
+        }
     }
 
     #[test]

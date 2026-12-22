@@ -4,6 +4,7 @@
 
 use diesel::prelude::*;
 
+use crate::db::attestations::standing_votes;
 use crate::db::diesel_schema::{attestations, governance_action_tally, governance_actions};
 use crate::db::models::{AttestationRow, GovernanceActionRow, GovernanceActionTallyRow};
 use crate::error::StorageError;
@@ -74,7 +75,7 @@ pub fn compute_tally(
             ))
         })?;
 
-    // Load children newest-first so latest-per-issuer semantics work with a seen-set.
+    // Newest first, so that the first is the latest child.
     let children: Vec<AttestationRow> = attestations::table
         .filter(attestations::parent_governance_action_cid.eq(parent_cid))
         .order_by(attestations::created_at.desc())
@@ -91,21 +92,13 @@ pub fn compute_tally(
     let threshold_n = threshold["n"].as_i64().map(|n| n as i32);
     let threshold_percentage = threshold["percentage"].as_f64();
 
-    // Latest-per-issuer: track seen issuer CIDs; skip duplicates.
-    let mut seen_issuers = std::collections::HashSet::new();
+    // One vote for each issuer: its latest, unless that is revoked.
     let mut approve = 0i32;
     let mut reject = 0i32;
     let mut abstain = 0i32;
-    let mut last_child_at: Option<String> = None;
+    let last_child_at = children.first().map(|child| child.created_at.clone());
 
-    for child in &children {
-        // Track latest child timestamp (children already sorted DESC so first = latest)
-        if last_child_at.is_none() {
-            last_child_at = Some(child.created_at.clone());
-        }
-        if !seen_issuers.insert(child.issuer_cid.clone()) {
-            continue; // later (older) vote from same issuer — skip
-        }
+    for child in standing_votes(&children) {
         match child.vote_value.as_deref() {
             Some("approve") => approve += 1,
             Some("reject") => reject += 1,
