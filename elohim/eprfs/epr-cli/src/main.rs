@@ -56,17 +56,6 @@ fn main() -> ExitCode {
     if raw.first().map(String::as_str) == Some("bin") {
         std::process::exit(elohim_epr_cli::bin::run(&raw[1..]));
     }
-    // `prose` reads files and rule atoms only: it needs no session, so it answers before any
-    // session envelope work and renders its own output (advice; findings never set the exit).
-    if raw.first().map(String::as_str) == Some("prose") {
-        return match elohim_epr_cli::prose::run(&raw[1..]) {
-            Ok(code) => code,
-            Err(error) => {
-                eprintln!("epr prose: {error}");
-                ExitCode::from(2)
-            }
-        };
-    }
     // `doctor --exercise` runs the C code this release links, in process, before any session or
     // checkout work: a device judges a release it did not build by how this exits, from wherever
     // the bytes are staged, so it must need nothing but itself.
@@ -472,5 +461,5 @@ fn print_human(report: &Report) {
 }
 
 fn usage() -> &'static str {
-    "epr session id|open [--model MODEL]|show|close|gc [--json]\n\nusage: epr [--repo PATH] [--json] <setup|doctor [--exercise]|payload formats --json|explain PATH|check [PATH...]|govern --path REL ...|ready [--target REF] [--deep]|integrate --acceptance CID [--root DIR]|view <declaration> --root DIR [--save STORE] [--json]|feedback <qualify|capacity|measure|reclaim|migrate|policy|record|capture|list|show|group|evidence|triage|propose|link|repair|ingest-genesis> ...|flow ...|actor <claim --as agent:<role>@<model> [--session ID]|current [--session ID]>|canon-lift [--check|--write]|prose <check PATH... [--json] [--net-new REV] [--top N]|advise --path P [--prior-file F]|fingerprint PATH...|--manifest M [--json] [--benchmark-out F --id ID]>|device <ask|redeem|approve> ...|identity <begin|standing> ...|covenant <offer|show|check|record> [--session ID] ...|peer <id|serve|status> ...|artifact <describe|key|put|fetch> ...|lsp <attach|serve|show> ...>"
+    "epr session id|open [--model MODEL]|show|close|gc [--json]\n\nusage: epr [--repo PATH] [--json] <setup|doctor [--exercise]|payload formats --json|explain PATH|check [PATH...]|govern --path REL ...|ready [--target REF] [--deep]|integrate --acceptance CID [--root DIR]|view <declaration> --root DIR [--save STORE] [--json]|feedback <qualify|capacity|measure|reclaim|migrate|policy|record|capture|list|show|group|evidence|triage|propose|link|repair|ingest-genesis> ...|flow ...|actor <claim --as agent:<role>@<model> [--session ID]|current [--session ID]>|canon-lift [--check|--write]|device <ask|redeem|approve> ...|identity <begin|standing> ...|covenant <offer|show|check|record> [--session ID] ...|peer <id|serve|status> ...|artifact <describe|key|put|fetch> ...|lsp <attach|serve|show> ...>"
 }

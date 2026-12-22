@@ -1,4 +1,6 @@
-//! `epr prose fingerprint`: measure a sample set, and write the benchmark file made from it.
+//! Measure a sample set, and make the benchmark file a style rule pins.
+//!
+//! This is authoring work, not a check: `examples/prose_benchmark.rs` drives it.
 //!
 //! A manifest is one JSON object per line ([`Entry`]). Each sample's bytes must have the sha256
 //! its line names, or nothing is written. The benchmark holds the measured numbers and the
@@ -8,7 +10,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    process::ExitCode,
 };
 
 use eprfs_core::BlobCid;
@@ -16,15 +17,11 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use super::extract::{DocKind, Document};
-use super::rules::{load_atom, style_lists, RuleKind, PROSE_RULES_DIR};
+use super::rules::{load_atom, style_lists, RuleKind};
 use super::style::{
     measure_paragraphs, side_by_side, Benchmark, Fingerprint, Lists, Measure, Sample,
 };
-use super::{collect, USAGE};
 use crate::frames::{load_ontology, Folder};
-
-/// Word shapes listed in the human reading when `--top` is not given.
-const DEFAULT_SHAPES: usize = 20;
 
 /// One manifest line. `path` is relative to the manifest; `words` is the collector's own count
 /// and is not read, because the benchmark records the words measured here. Any other key is the
@@ -37,76 +34,6 @@ struct Entry {
     url: String,
     licence: String,
     sha256: String,
-}
-
-struct Args {
-    paths: Vec<PathBuf>,
-    manifest: Option<PathBuf>,
-    benchmark_out: Option<PathBuf>,
-    id: Option<String>,
-    note: String,
-    pin_rule: Option<PathBuf>,
-    json: bool,
-    top: usize,
-    rules: Option<PathBuf>,
-    root: Option<PathBuf>,
-}
-
-fn parse_args(args: &[String]) -> Result<Args, String> {
-    let mut parsed = Args {
-        paths: Vec::new(),
-        manifest: None,
-        benchmark_out: None,
-        id: None,
-        note: String::new(),
-        pin_rule: None,
-        json: false,
-        top: DEFAULT_SHAPES,
-        rules: None,
-        root: None,
-    };
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        let mut value = |flag: &str| {
-            iter.next()
-                .cloned()
-                .ok_or_else(|| format!("{flag} needs a value\n{USAGE}"))
-        };
-        match arg.as_str() {
-            "--json" => parsed.json = true,
-            "--manifest" => parsed.manifest = Some(PathBuf::from(value("--manifest")?)),
-            "--benchmark-out" => {
-                parsed.benchmark_out = Some(PathBuf::from(value("--benchmark-out")?));
-            }
-            "--id" => parsed.id = Some(value("--id")?),
-            "--note" => parsed.note = value("--note")?,
-            "--pin-rule" => parsed.pin_rule = Some(PathBuf::from(value("--pin-rule")?)),
-            "--top" => {
-                let raw = value("--top")?;
-                parsed.top = raw
-                    .parse()
-                    .map_err(|_| format!("--top expects a number, not `{raw}`"))?;
-            }
-            "--rules" => parsed.rules = Some(PathBuf::from(value("--rules")?)),
-            "--root" => parsed.root = Some(PathBuf::from(value("--root")?)),
-            flag if flag.starts_with("--") => {
-                return Err(format!("unknown option `{flag}`\n{USAGE}"));
-            }
-            path => parsed.paths.push(PathBuf::from(path)),
-        }
-    }
-    if parsed.paths.is_empty() == parsed.manifest.is_none() {
-        return Err(format!(
-            "name paths or a --manifest, one of the two\n{USAGE}"
-        ));
-    }
-    if parsed.benchmark_out.is_some() && (parsed.manifest.is_none() || parsed.id.is_none()) {
-        return Err("--benchmark-out needs a --manifest (the citations) and an --id".into());
-    }
-    if parsed.benchmark_out.is_none() && (parsed.id.is_some() || parsed.pin_rule.is_some()) {
-        return Err("--id and --pin-rule go with --benchmark-out".into());
-    }
-    Ok(parsed)
 }
 
 /// One sample read and measured, under the source it is grouped by.
@@ -234,7 +161,7 @@ fn by_source(
 }
 
 /// Write `cid` into a style-benchmark atom's `benchmark_ref`, leaving every other byte alone.
-fn pin_rule(atom_path: &Path, cid: &str) -> Result<(), String> {
+pub fn pin_rule(atom_path: &Path, cid: &str) -> Result<(), String> {
     let (atom, _) = load_atom(atom_path).map_err(|e| e.to_string())?;
     let old = match (&atom.kind, &atom.benchmark_ref) {
         (RuleKind::StyleBenchmark, Some(reference)) => reference.cid.as_str(),
@@ -258,79 +185,113 @@ fn pin_rule(atom_path: &Path, cid: &str) -> Result<(), String> {
         .map_err(|e| format!("cannot write {}: {e}", atom_path.display()))
 }
 
-/// `epr prose fingerprint`.
-pub(super) fn fingerprint(args: &[String]) -> Result<ExitCode, String> {
-    if args.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
-        println!("{USAGE}");
-        return Ok(ExitCode::SUCCESS);
-    }
-    let args = parse_args(args)?;
-    let root = match &args.root {
-        Some(root) => root.clone(),
-        None => {
-            let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-            crate::git::discover_root(&cwd).map_err(|e| e.to_string())?
-        }
-    };
-    let rules_dir = args
-        .rules
-        .clone()
-        .unwrap_or_else(|| root.join(PROSE_RULES_DIR));
-    let (ontology, _) = load_ontology(&root).map_err(|e| e.to_string())?;
-    let folder = Folder::new(&ontology);
-    let lists = style_lists(&rules_dir).map_err(|e| e.to_string())?;
-    if lists.function_words.is_empty() {
-        eprintln!(
-            "epr prose fingerprint: no style-benchmark rule under {} lists function words, so \
-             neither they nor word shapes are measured",
-            rules_dir.display()
-        );
-    }
-    let samples = match &args.manifest {
-        Some(manifest) => read_manifest(manifest, &lists, &folder)?,
-        None => {
-            let mut files = Vec::new();
-            for path in &args.paths {
-                collect(path, &mut files)?;
+/// Every checkable file under `path` (itself when a file), in sorted order.
+fn collect(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    if path.is_dir() {
+        let mut entries: Vec<PathBuf> = fs::read_dir(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .collect();
+        entries.sort();
+        for entry in entries {
+            let name = entry.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name.starts_with('.') || name == "node_modules" || name == "target" {
+                continue;
             }
-            files.sort();
-            files.dedup();
-            files
-                .iter()
-                .map(|file| {
-                    let text = fs::read_to_string(file)
-                        .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-                    Ok(Measured {
-                        source: file.display().to_string(),
-                        sample: None,
-                        paragraphs: measure_text(&text, file, &lists, &folder)?,
-                    })
+            if entry.is_dir() || DocKind::of(&entry).is_some() {
+                collect(&entry, out)?;
+            }
+        }
+        return Ok(());
+    }
+    if DocKind::of(path).is_none() {
+        return Err(format!(
+            "{} is not a .md, .feature or .txt file",
+            path.display()
+        ));
+    }
+    out.push(path.to_path_buf());
+    Ok(())
+}
+
+/// A measured sample set, and the word lists it was measured by.
+pub struct Corpus {
+    samples: Vec<Measured>,
+    lists: Lists,
+}
+
+impl Corpus {
+    /// The cited samples of `manifest`, measured by the lists of the style rule in `rules_dir`.
+    pub fn from_manifest(root: &Path, rules_dir: &Path, manifest: &Path) -> Result<Self, String> {
+        let (folder, lists) = tools(root, rules_dir)?;
+        let samples = read_manifest(manifest, &lists, &folder)?;
+        Ok(Self { samples, lists })
+    }
+
+    /// Uncited files (a directory is walked), each its own source. They make no benchmark.
+    pub fn from_paths(root: &Path, rules_dir: &Path, paths: &[PathBuf]) -> Result<Self, String> {
+        let (folder, lists) = tools(root, rules_dir)?;
+        let mut files = Vec::new();
+        for path in paths {
+            collect(path, &mut files)?;
+        }
+        files.sort();
+        files.dedup();
+        let samples = files
+            .iter()
+            .map(|file| {
+                let text = fs::read_to_string(file)
+                    .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+                Ok(Measured {
+                    source: file.display().to_string(),
+                    sample: None,
+                    paragraphs: measure_text(&text, file, &lists, &folder)?,
                 })
-                .collect::<Result<_, String>>()?
-        }
-    };
-    let pooled = Fingerprint::of(samples.iter().flat_map(|m| &m.paragraphs), &lists);
-    if args.json {
-        let text = serde_json::to_string_pretty(&pooled).map_err(|e| e.to_string())?;
-        println!("{text}");
-    } else {
-        if samples.len() > 1 {
-            println!("{}", side_by_side(&by_source(&samples, &pooled, &lists)));
-        }
-        print!("{}", pooled.text(args.top));
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(Self { samples, lists })
     }
-    if let (Some(out), Some(id)) = (&args.benchmark_out, args.id) {
-        let text = benchmark(id, args.note, &samples, &lists)?.file_text()?;
-        fs::write(out, &text).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
+
+    /// Whether the style rule lists function words. Without them neither they nor word shapes
+    /// are measured.
+    pub fn lists_words(&self) -> bool {
+        !self.lists.function_words.is_empty()
+    }
+
+    /// The whole set as one fingerprint.
+    pub fn pooled(&self) -> Fingerprint {
+        Fingerprint::of(self.samples.iter().flat_map(|m| &m.paragraphs), &self.lists)
+    }
+
+    /// The human reading: the sources side by side when there are several, then the pooled
+    /// measures with the `top` word shapes.
+    pub fn text(&self, top: usize) -> String {
+        let pooled = self.pooled();
+        let mut out = String::new();
+        if self.samples.len() > 1 {
+            out = side_by_side(&by_source(&self.samples, &pooled, &self.lists));
+            out.push('\n');
+        }
+        out.push_str(&pooled.text(top));
+        out
+    }
+
+    /// The benchmark file's bytes and their CID. A sample with no citation refuses.
+    pub fn benchmark_file(&self, id: &str, note: &str) -> Result<(String, String), String> {
+        if self.samples.iter().any(|m| m.sample.is_none()) {
+            return Err("a benchmark needs a manifest: its samples must be cited".into());
+        }
+        let text = benchmark(id.into(), note.into(), &self.samples, &self.lists)?.file_text()?;
         let cid = BlobCid::compute_bytes(text.as_bytes()).to_string();
-        // Apart from the measurement, so `--json` stays one JSON document on stdout.
-        eprintln!("benchmark: {} {cid}", out.display());
-        if let Some(atom) = &args.pin_rule {
-            pin_rule(atom, &cid)?;
-            eprintln!("pinned in: {}", atom.display());
-        }
+        Ok((text, cid))
     }
-    Ok(ExitCode::SUCCESS)
+}
+
+/// The fold and the word lists every sample is measured under.
+fn tools(root: &Path, rules_dir: &Path) -> Result<(Folder, Lists), String> {
+    let (ontology, _) = load_ontology(root).map_err(|e| e.to_string())?;
+    let lists = style_lists(rules_dir).map_err(|e| e.to_string())?;
+    Ok((Folder::new(&ontology), lists))
 }
 
 #[cfg(test)]
@@ -395,20 +356,25 @@ mod tests {
     }
 
     #[test]
-    fn a_benchmark_needs_its_citations_and_an_id() {
-        let parse = |args: &[&str]| {
-            parse_args(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>()).err()
+    fn uncited_files_are_measured_but_make_no_benchmark() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("one.txt"), "Not a dog; a cat.\n").unwrap();
+        fs::write(dir.path().join("skipped.rs"), "fn main() {}\n").unwrap();
+        let mut files = Vec::new();
+        collect(dir.path(), &mut files).unwrap();
+        assert_eq!(files, [dir.path().join("one.txt")]);
+        let corpus = Corpus {
+            samples: vec![Measured {
+                source: "one".into(),
+                sample: None,
+                paragraphs: measure_text("Not a dog; a cat.\n", &files[0], &lists(), &folder())
+                    .unwrap(),
+            }],
+            lists: lists(),
         };
-        assert!(parse(&["a.md"]).is_none());
-        assert!(parse(&["--manifest", "m", "--benchmark-out", "b", "--id", "i"]).is_none());
-        for refused in [
-            &["a.md", "--manifest", "m"][..],
-            &["a.md", "--benchmark-out", "b", "--id", "i"],
-            &["--manifest", "m", "--benchmark-out", "b"],
-            &["--manifest", "m", "--id", "i"],
-            &[],
-        ] {
-            assert!(parse(refused).is_some(), "{refused:?}");
-        }
+        assert!(corpus.lists_words());
+        assert_eq!(corpus.pooled().marks["semicolon"].count, 1);
+        let err = corpus.benchmark_file("b", "n").unwrap_err();
+        assert!(err.contains("must be cited"), "{err}");
     }
 }
