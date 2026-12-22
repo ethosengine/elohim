@@ -64,6 +64,25 @@ The rung is always read from the records behind it (sync, brit, gates, covenant)
 someone can set in the shared text. The October design already requires this for permissions and
 keeps request, check, review and merge as separate facts; showing them **per line, live** is new.
 
+## The visual interface (later)
+
+The operator, the same day:
+
+> "for the visual interface that comes later.. each of those states becomes like highlights of
+> track-changes.. where agreed head becomes the settled editor default view"
+
+- **The agreed head is the page.** An editor opens on the agreed text, plain and unmarked.
+- **Everything not yet agreed is a tracked change on top of it.** Live, consequential and checked
+  each have their own highlight, with the author one step away. When a change is agreed, its highlight
+  goes and it becomes part of the page.
+- **The reader chooses how much to see**: the agreed text alone, or with any of the layers above it.
+- **Deletions and competing edits** show as such, as in track changes; neither is hidden.
+
+The highlight needs a second cue besides colour, such as a mark or a label, so that people who cannot
+tell the colours apart can still read it. This is not part of the first slice. It does set one
+requirement on it: every shared change must name the agreed head it was made against, or there is
+nothing to draw it on.
+
 ## What happened
 
 On the night of 2026-12-21 to 22, three sessions on three devices worked on one epic.
@@ -161,6 +180,8 @@ second store, is the first design question.
    together? Does the covenant say?
 9. How does a line keep its rung when text above it moves, or when only part of it is edited?
 
+10. What does the page show when a reader's device holds an older agreed head than its sibling's?
+
 This involves synced data, so the `p2p-design-gate` and `local-first` readings come before any
 design.
 
@@ -168,5 +189,6 @@ design.
 
 On two of the operator's devices, session B changes a line and saves without committing. Session A
 sees that change with its author and age, marked live. B records it with brit; A sees the same line
-become consequential, with a warning if A's own edit overlaps it. A's build inputs are byte-identical throughout. A picks one of B's two hunks and commits. The credit read back for that line names B's session. A
-branch marked private never appears on A.
+become consequential, with a warning if A's own edit overlaps it. A's build inputs are byte-identical
+throughout. A picks one of B's two hunks and commits. The credit read back for that line names B's
+session. A branch marked private never appears on A.
