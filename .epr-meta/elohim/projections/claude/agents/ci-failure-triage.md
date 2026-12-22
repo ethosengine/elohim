@@ -97,8 +97,8 @@ evidence contradicts the ledger or the museum's trap list.
 READ the trap list in
 `genesis/docs/content/elohim-protocol/history/2026-06-02-ci-orchestrator-recurring-anti-patterns-museum.md`
 FIRST. The recurring traps (frequency-ranked): NOT_BUILT/ABORTED/superseded
-builds read as 0-failures (lossy measure); `#[ignore]` is a CI no-op (DNA
-sweettests run `--run-ignored all`); host-green ≠ CI-green; webhook
+builds read as 0-failures (lossy measure); CI skips `#[ignore]`d DNA
+sweettests, so green does not cover them; host-green ≠ CI-green; webhook
 double-fire; baseline-rollback over-build; sccache poisoning. If your finding
 matches a museum trap, the canonical entry CITES the museum section instead
 of re-deriving — and if you discover a genuinely NEW recurring trap, the

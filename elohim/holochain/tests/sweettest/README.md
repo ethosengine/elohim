@@ -59,6 +59,8 @@ so `cargo test` runs them in parallel.
    `--include-ignored`. Flips are staged (one commit per DNA, behind its own
    Jenkins-green proof). Run `cargo test -- --include-ignored` locally to
    exercise them once DNAs are packed.
+   CI does not run ignored tests: a green DNA build says nothing about them
+   (backlog `sweettests-ci-skips-and-twelve-that-fail`).
 
 ## Adding a new test
 

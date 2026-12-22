@@ -732,7 +732,7 @@ impl From<ContentV1> for Content {
 
 Cross-agent sweettest scenarios using `two_agent_conductors` require explicit `exchange_peer_info` + `await_consistency` calls before assertions — DHT consistency is not automatic. See [[feedback_sweettest_cross_agent_consistency]]. Zome source changes should have matching sweettest updates per the `zome-sweettest-sync` sync rule.
 
-**`#[ignore]` is a CI no-op for sweettests.** CI runs the DNA sweettest suite with `--run-ignored all`, so adding `#[ignore]` to quarantine a broken cross-agent test accomplishes nothing — the test still runs and still fails (this cost a ~75-min holochain cycle). The fix for a genuinely-broken sweettest is deletion or repair, never `#[ignore]`. See [[feedback_sweettest_ignore_is_ci_noop]].
+**CI skips every sweettest marked `#[ignore]`.** The DNA Jenkinsfile runs nextest without `--run-ignored`, so a green DNA build does not vouch for them: run them yourself with `--include-ignored` against the packed DNA before you claim a coordinator change is proven. The fix for a broken sweettest is still deletion or repair, never `#[ignore]`, because an ignored test fails unseen.
 
 ## Storage as Actor vs Forwarder
 
