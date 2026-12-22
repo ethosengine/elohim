@@ -52,7 +52,9 @@ print(value if isinstance(value, str) else "")' "$1" "$2"
 [[ "${ARK_PRODUCER:-on}" == off ]] && skip "release not registered" "ARK_PRODUCER=off"
 [[ -n "$landing" && "$(git rev-parse HEAD 2>/dev/null)" == "$landing" ]] ||
   skip "release not registered" "HEAD is not the landing commit ${landing:0:12}"
-epr="${EPR_PRODUCER_BIN:-$(node "$here/device-epr.mjs" 2>/dev/null)}"
+# A device act, not a read the gate's evidence rests on: the runner would count it, find it
+# undeclared and turn the ark leg red after the release was registered (as in eprfs-ingest.sh).
+epr="${EPR_PRODUCER_BIN:-$(env -u GATE_DEVICE_EPR_READS node "$here/device-epr.mjs" 2>/dev/null)}"
 [[ -x "$epr" ]] || skip "release not registered" "no device epr"
 state="$("$epr" bin --tool ark source-state --repo "$repo" 2>&1)" ||
   skip "release not registered" "source-state refused: $(reason_of "$state")"

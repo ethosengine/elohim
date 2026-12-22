@@ -50,6 +50,11 @@ function deliver(t, { workspaces = ['elohim/eprfs'], env = {}, landing } = {}) {
   for (const path of ['genesis/orchestrator', 'genesis/agentic', 'elohim/ark']) mkdirSync(join(repo, path), { recursive: true });
   copyFileSync(join(HERE, 'ark-deliver.sh'), join(repo, 'genesis/orchestrator/ark-deliver.sh'));
   writeFileSync(join(repo, 'genesis/orchestrator/c-baseline.mjs'), '');
+  // Names the device's epr, and notes the read when the runner's observation reaches it.
+  writeFileSync(join(repo, 'genesis/orchestrator/device-epr.mjs'), `import { writeFileSync } from 'node:fs';
+if (process.env.GATE_DEVICE_EPR_READS) writeFileSync(process.env.GATE_DEVICE_EPR_READS, 'read');
+console.log(process.env.STUB_DEVICE_EPR);
+`);
   writeFileSync(join(repo, 'genesis/agentic/pool-policy.json'), JSON.stringify({
     declared_targets: { [TRIPLE]: { isa: 'x86-64', cflags: '-march=x86-64', env: { CC_ENABLE_DEBUG_OUTPUT: '1' }, workspaces } },
   }));
@@ -71,7 +76,7 @@ function deliver(t, { workspaces = ['elohim/eprfs'], env = {}, landing } = {}) {
   const log = join(dir, 'calls.log');
   const run = spawnSync('bash', ['genesis/orchestrator/ark-deliver.sh', landing ?? head], {
     cwd: repo, encoding: 'utf8',
-    env: { ...clean, PATH: `${stubs}:${process.env.PATH}`, EPR_PRODUCER_BIN: join(stubs, 'epr'),
+    env: { ...clean, PATH: `${stubs}:${process.env.PATH}`, EPR_PRODUCER_BIN: join(stubs, 'epr'), STUB_DEVICE_EPR: join(stubs, 'epr'),
       CARGO_TARGET_DIR: join(dir, 'slot'), STUB_LOG: log, ...env },
   });
   const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
@@ -93,6 +98,14 @@ test('a landed ark is built from its source commit and registered under it', t =
   // With no C baseline declared for the workspace a sibling would refuse it, so nothing is offered.
   assert.equal(calls.some(call => call.args[0] === 'artifact'), false);
   assert.ok(lines[1].includes('not offered') && lines[1].includes('declares no C baseline for the elohim workspace'), lines[1]);
+});
+
+test('the device epr it drives is no read of the gate that runs it', t => {
+  const reads = join(mkdtempSync(join(tmpdir(), 'ark-deliver-reads-')), 'reads');
+  t.after(() => rmSync(join(reads, '..'), { recursive: true, force: true }));
+  const { lines } = deliver(t, { env: { EPR_PRODUCER_BIN: '', GATE_DEVICE_EPR_READS: reads } });
+  assert.ok(lines[0].startsWith(`[ark] release ${RELEASE} registered`), lines[0]);
+  assert.equal(existsSync(reads), false);
 });
 
 test('with the C baseline of the workspace declared the release is offered to the other devices', t => {
