@@ -9,7 +9,7 @@
 //! counts and rates. A [`Benchmark`] splits each source of a sample set into chunks and keeps,
 //! per feature, the mean, the standard deviation and the highest chunk ([`Spread`]). Every
 //! source weighs the same in the mean, however long it is. The file cites its samples
-//! (`epr prose fingerprint --manifest M --benchmark-out FILE --id ID`), so anyone holding them
+//! (`examples/prose_benchmark.rs`), so anyone holding them
 //! can rebuild it byte for byte. [`judge`] compares.
 //!
 //! What is measured is the prose the checks read (masked text is not), without headings. A word
@@ -1036,7 +1036,7 @@ impl Fingerprint {
         }
     }
 
-    /// The human reading `epr prose fingerprint` prints: the measures, then the `top` patterns.
+    /// The human reading of one fingerprint: the measures, then the `top` patterns.
     pub fn text(&self, top: usize) -> String {
         let mut out = format!(
             "{} words, {} sentences, {} paragraphs (headings left out)\n\
@@ -1140,14 +1140,14 @@ pub fn load_benchmark(
     if benchmark.built_with != METHOD {
         return Err(format!(
             "benchmark {path} was built with {}, and this checker measures with {METHOD}; \
-             rebuild it with `epr prose fingerprint`",
+             rebuild it with `cargo run --example prose_benchmark`",
             benchmark.built_with
         ));
     }
     if benchmark.lists_cid != lists.cid()? {
         return Err(format!(
             "benchmark {path} was built with other word lists than the rule's; rebuild it with \
-             `epr prose fingerprint`"
+             `cargo run --example prose_benchmark`"
         ));
     }
     if benchmark.summary.words == 0 || benchmark.chunks.is_empty() {

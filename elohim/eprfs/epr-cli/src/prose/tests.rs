@@ -397,11 +397,11 @@ fn the_default_profile_composes_every_rule_unchanged_and_is_named() {
 }
 
 #[test]
-fn selection_runs_cli_then_frontmatter_then_default() {
+fn selection_runs_the_named_profile_then_frontmatter_then_default() {
     let engine = engine();
-    let pick = |text: &str, cli: Option<&str>| {
+    let pick = |text: &str, named: Option<&str>| {
         let file = engine
-            .check_text("s.md", text, DocKind::Markdown, None, 3, cli)
+            .check_text("s.md", text, DocKind::Markdown, None, 3, named)
             .expect("the document checks");
         let p = file.profile.expect("a profile");
         (p.id, p.selected_by)
@@ -413,7 +413,7 @@ fn selection_runs_cli_then_frontmatter_then_default() {
     );
     assert_eq!(
         pick(fronted, Some(DEFAULT_PROFILE)),
-        (DEFAULT_PROFILE.into(), SelectedBy::Cli)
+        (DEFAULT_PROFILE.into(), SelectedBy::Binding)
     );
     assert_eq!(
         pick("Short words.\n", None),

@@ -78,7 +78,7 @@
       "properties": {
         "kind": { "const": "style-benchmark" },
         "benchmark_ref": {
-          "description": "A benchmark file (written by epr prose fingerprint --benchmark-out) and the CID its bytes must have.",
+          "description": "A benchmark file (written by the prose_benchmark example of elohim-epr-cli) and the CID its bytes must have.",
           "type": "object",
           "additionalProperties": false,
           "required": ["path", "cid"],

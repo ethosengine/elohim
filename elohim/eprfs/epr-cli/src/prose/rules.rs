@@ -567,7 +567,7 @@ fn lists_of(atom: &RuleAtom) -> Lists {
 }
 
 /// The word lists of the first style-benchmark rule under `dir`, whether or not its benchmark
-/// can be used (`epr prose fingerprint` builds that benchmark). Empty when no such rule is there.
+/// can be used (`examples/prose_benchmark.rs` builds that benchmark). Empty when no such rule is there.
 pub fn style_lists(dir: &Path) -> Result<Lists, RuleError> {
     for path in atom_paths(dir)?.unwrap_or_default() {
         let (atom, _) = load_atom(&path)?;

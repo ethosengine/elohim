@@ -10,15 +10,8 @@
 //! as a rule atom's, so a report names exactly the composition that produced it.
 //!
 //! The engine knows no audience by name. Which profile applies is chosen, most specific first:
-//! `--profile <id>` on the command line, then `prose-profile: <id>` in the document's
-//! frontmatter, then [`DEFAULT_PROFILE`].
-//!
-//! GAP (marked, not built): the contract's third leg, the nearest `.epr-meta` binding
-//! `prose-profile: <id>` above the path. The `.epr-meta` resolver (`eprfs-meta`) carries no such
-//! key: its authored schema drops unknown top-level keys, and a `policy:` rule binding to a
-//! profile id reads as an unknown policy (an `Ask` verdict) unless the policy registry holds a
-//! row for it. Reading the key here would be a second cascade beside the resolver's. It waits
-//! for the resolver to carry the binding.
+//! the profile a caller names (a governance binding's `parameters: {profile: …}`), then
+//! `prose-profile: <id>` in the document's frontmatter, then [`DEFAULT_PROFILE`].
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -77,7 +70,7 @@ pub struct ProfileAtom {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SelectedBy {
-    Cli,
+    Binding,
     Frontmatter,
     Default,
 }
@@ -85,7 +78,7 @@ pub enum SelectedBy {
 impl SelectedBy {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Cli => "cli",
+            Self::Binding => "binding",
             Self::Frontmatter => "frontmatter",
             Self::Default => "default",
         }
@@ -313,15 +306,15 @@ impl ProfileSet {
         }
     }
 
-    /// The profile for one document: `cli`, else its frontmatter, else [`DEFAULT_PROFILE`].
+    /// The profile for one document: the one `named`, else its frontmatter, else [`DEFAULT_PROFILE`].
     pub fn select(
         &self,
-        cli: Option<&str>,
+        named: Option<&str>,
         text: &str,
         kind: DocKind,
     ) -> Result<(Resolved, SelectedBy), String> {
-        if let Some(reference) = cli {
-            return Ok((self.resolve(reference)?, SelectedBy::Cli));
+        if let Some(reference) = named {
+            return Ok((self.resolve(reference)?, SelectedBy::Binding));
         }
         if let Some(reference) = frontmatter_profile(text, kind) {
             return Ok((self.resolve(&reference)?, SelectedBy::Frontmatter));
