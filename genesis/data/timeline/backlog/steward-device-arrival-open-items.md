@@ -4960,3 +4960,17 @@ cause. A cargo delayed by 7 s now still yields the `eprfs` addition.
 the hook stands, because it then discards the additions that were verified. Choices: add every
 unverified candidate project (more gates, never fewer), or have the hook say in its own summary that
 the selection is incomplete. Settle this before `add` may become the default.
+
+## Row 279 — the genesis pipeline was UNSTABLE or failed on each of its last eight runs: the operator-binding seeder is refused on alpha (OPEN; owner: unassigned; 2026-12-22)
+
+- What is the case: `seed-operator-bindings.ts` stops with `OPERATOR_STEWARD_NOT_BOOTSTRAP: human-matthew-manager
+  is not the installed DNA steward` (`genesis/seeder/src/alpha-operator-bindings.ts:71`) against
+  `doorway-alpha.elohim.host`. Seen in elohim-genesis #1838, #1840 to #1843 and #1845; #1844 failed without this line. Earlier
+  runs were not read, so when it began is not known.
+- What it costs: the orchestrator reports a landing as UNSTABLE for a cause the landing does not carry (dev #2754,
+  F3), so a new genesis problem would look the same as this one.
+- Not established: why alpha's installed steward differs from the fixture's. A reinstall that minted a new agent
+  key is one possible cause and was not checked. The same runs also count undefined scenario steps
+  (`features/dataplane/operator-answers-pain.feature`); whether those alone would mark the run is not known.
+- Next: read the steward that alpha's DNA names and compare it with the binding fixture. Changing the DNA or
+  reinstalling is the operator's act.
