@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   chmodSync,
@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { MARKERS } from "./gate-landing-markers.mjs";
+import { runBounded } from "./test-lanes.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const ZERO = "0".repeat(40),
@@ -183,13 +184,13 @@ const field = (l, k) =>
     .split("|")
     .find((x) => x.startsWith(`${k}=`))
     ?.slice(k.length + 1) ?? "";
-function runBlock(fx, o = {}) {
-  const r = spawnSync("bash", ["-c", scriptFor(fx, o)], {
+async function runBlock(fx, o = {}) {
+  const r = await runBounded("bash", ["-c", scriptFor(fx, o)], {
     cwd: fx.dir,
     timeout: o.timeout ?? 12000,
-    encoding: "utf8",
     env: envFor(fx, o.env),
   });
+  assert.equal(r.timedOut, false, r.stderr); // a hang is red whatever a case asserts
   return { ...r, out: `${r.stdout}${r.stderr}`, calls: calls(fx), all: calls(fx, true) };
 }
 function runAsync(fx, o = {}) {
@@ -239,9 +240,13 @@ async function stop(child) {
   await new Promise((r) => child.once("close", r));
 }
 
+// Almost all of this file's wall is the hook's own waits (polls, deadlines, renewals), so the cases run
+// side by side. Each owns its fixture directory, stub bin, fake /proc and pushing process, and no case
+// changes this process. runBlock is therefore asynchronous: a spawnSync would stop every other case.
+describe("prepush berth", { concurrency: 8 }, () => {
 test("prepush_refuses_at_the_landing_while_a_peer_holds_dev_integration", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, { env: { BERTH_MODES: '{"dev-integration":"3"}' } });
+    r = await runBlock(fx, { env: { BERTH_MODES: '{"dev-integration":"3"}' } });
   assert.equal(r.status, 1, r.out);
   assert.ok(r.out.indexOf("GATES-RAN") < r.out.indexOf("REFUSED"), r.out);
   assert.match(r.out, /Your gates are recorded/);
@@ -253,9 +258,9 @@ test("prepush_refuses_at_the_landing_while_a_peer_holds_dev_integration", async 
     c.some((l) => argv(l).startsWith("unmoor --session pre-push-")),
   );
 });
-test("prepush_gate_failure_makes_no_berth_call", (t) => {
+test("prepush_gate_failure_makes_no_berth_call", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, { after: "echo GATE-FAILED; exit 1" });
+    r = await runBlock(fx, { after: "echo GATE-FAILED; exit 1" });
   assert.equal(r.status, 1, r.out);
   // Only the read-only lane probe, before the gates: no claim, moor or release.
   assert.deepEqual(r.all.map(argv), ["claim dev-integration --ready --ttl 600"]);
@@ -263,8 +268,8 @@ test("prepush_gate_failure_makes_no_berth_call", (t) => {
 // The lane probe (backlog row 224): `berth claim dev-integration --ready`, read-only, before any gate.
 const laneRefusal =
   /\[pre-push\] REFUSED before any gate \(\d+s\): dev-integration would not be confirmed now \(above\)\. Nothing was run\./;
-test("lane_probe_refuses_before_any_gate_when_a_sibling_exchanges_but_does_not_acknowledge", (t) => {
-  const r = runBlock(fixture(t), {
+test("lane_probe_refuses_before_any_gate_when_a_sibling_exchanges_but_does_not_acknowledge", async (t) => {
+  const r = await runBlock(fixture(t), {
     env: { BERTH_MODES: '{"ready":"3"}', BERTH_PREPUSH_LANE_PROBE: "refuse" },
   });
   assert.equal(r.status, 1, r.out);
@@ -277,9 +282,9 @@ test("lane_probe_refuses_before_any_gate_when_a_sibling_exchanges_but_does_not_a
 });
 // Review of 901af069a3: a 15 s observation does not decide a claim made after the gates, so the
 // default is warn: the line names the device and its head age, and the push continues.
-test("lane_probe_warns_by_default_and_runs_the_gates", (t) => {
+test("lane_probe_warns_by_default_and_runs_the_gates", async (t) => {
   for (const env of [{ BERTH_MODES: '{"ready":"3"}' }, { BERTH_MODES: '{"ready":"3"}', BERTH_PREPUSH_LANE_PROBE: "warn" }]) {
-    const r = runBlock(fixture(t), { env });
+    const r = await runBlock(fixture(t), { env });
     assert.equal(r.status, 0, r.out);
     assert.match(r.out, /\[pre-push\] lane probe: dev-integration: would not be confirmed now — did:key:z6MkSlow is exchanging \(its last head was folded 25s ago\)/);
     assert.match(r.out, /\[pre-push\] lane probe: dev-integration would not be confirmed now \(above\); continuing \(BERTH_PREPUSH_LANE_PROBE=warn\)/);
@@ -291,9 +296,9 @@ test("lane_probe_warns_by_default_and_runs_the_gates", (t) => {
 // line is exactly `lane-ready@1 verdict=cannot resource=dev-integration` refuses, byte for byte: not an
 // empty exit 3 (B), a stderr-only one (G), the line with a trailing space (A), on stderr (R), or present
 // but not last (C).
-test("lane_probe_refuses_only_on_exit_3_with_its_exact_verdict_line", (t) => {
+test("lane_probe_refuses_only_on_exit_3_with_its_exact_verdict_line", async (t) => {
   for (const mode of ["B", "G", "A", "R", "C"]) {
-    const r = runBlock(fixture(t), {
+    const r = await runBlock(fixture(t), {
       env: { BERTH_MODES: `{"ready":"${mode}"}`, BERTH_PREPUSH_LANE_PROBE: "refuse" },
     });
     assert.equal(r.status, 0, `${mode}: ${r.out}`);
@@ -302,27 +307,27 @@ test("lane_probe_refuses_only_on_exit_3_with_its_exact_verdict_line", (t) => {
     assert.match(r.out, /GATES-RAN/, mode);
   }
 });
-test("lane_probe_off_asks_nothing", (t) => {
-  const r = runBlock(fixture(t), {
+test("lane_probe_off_asks_nothing", async (t) => {
+  const r = await runBlock(fixture(t), {
     env: { BERTH_MODES: '{"ready":"3"}', BERTH_PREPUSH_LANE_PROBE: "off" },
   });
   assert.equal(r.status, 0, r.out);
   assert.equal(r.all.some((l) => argv(l).includes("--ready")), false, r.all.join("\n"));
 });
-test("lane_probe_lines_for_a_silent_sibling_or_an_unreadable_view_continue", (t) => {
+test("lane_probe_lines_for_a_silent_sibling_or_an_unreadable_view_continue", async (t) => {
   for (const [mode, line] of [
     ["S", /\[pre-push\] lane probe: dev-integration: did:key:z6MkGone is silent/],
     ["X", /\[pre-push\] lane probe: not judged \(berth exit 1\); the push continues/],
   ]) {
-    const r = runBlock(fixture(t), { env: { BERTH_MODES: `{"ready":"${mode}"}` } });
+    const r = await runBlock(fixture(t), { env: { BERTH_MODES: `{"ready":"${mode}"}` } });
     assert.equal(r.status, 0, `${mode}: ${r.out}`);
     assert.match(r.out, line);
     assert.match(r.out, /GATES-RAN/);
   }
 });
-test("lane_probe_is_cut_at_twenty_seconds", { timeout: 40000 }, (t) => {
+test("lane_probe_is_cut_at_twenty_seconds", { timeout: 40000 }, async (t) => {
   const started = Date.now(),
-    r = runBlock(fixture(t), {
+    r = await runBlock(fixture(t), {
       env: { BERTH_MODES: '{"ready":"T"}' },
       timeout: 35000,
     });
@@ -331,8 +336,8 @@ test("lane_probe_is_cut_at_twenty_seconds", { timeout: 40000 }, (t) => {
   assert.match(r.out, /lane probe: not judged \(berth exit 1(24|37)\)/);
   assert.match(r.out, /GATES-RAN/);
 });
-test("a_hand_over_push_never_runs_the_lane_probe", (t) => {
-  const r = runBlock(fixture(t), {
+test("a_hand_over_push_never_runs_the_lane_probe", async (t) => {
+  const r = await runBlock(fixture(t), {
     ref: "refs/heads/self/roll",
     env: { BERTH_MODES: '{"ready":"3"}' },
   });
@@ -343,7 +348,7 @@ test("prepush_passing_push_releases_only_after_the_push_exits", async (t) => {
   const fx = fixture(t),
     s = spawn("sleep", ["30"]);
   t.after(() => s.kill("SIGKILL"));
-  const r = runBlock(fx, { env: { PHASE_L_PUSH_PID: String(s.pid) } });
+  const r = await runBlock(fx, { env: { PHASE_L_PUSH_PID: String(s.pid) } });
   assert.equal(r.status, 0, r.out);
   await new Promise((x) => setTimeout(x, 1100));
   assert.equal(release(calls(fx)), undefined);
@@ -375,7 +380,7 @@ test("prepush_agent_owns_its_session", async (t) => {
 });
 test("build_edge_owner_checks_alpha_fleet_and_jenkins_dispatch", async (t) => {
   let fx = fixture(t, "deploy [build:edge]"),
-    r = runBlock(fx, { env: { BERTH_MODES: '{"owner:alpha-fleet":"3"}' } });
+    r = await runBlock(fx, { env: { BERTH_MODES: '{"owner:alpha-fleet":"3"}' } });
   assert.equal(r.status, 1, r.out);
   assert.equal(r.calls.filter((l) => argv(l).startsWith("claim ")).length, 1);
   assert.deepEqual(
@@ -385,7 +390,7 @@ test("build_edge_owner_checks_alpha_fleet_and_jenkins_dispatch", async (t) => {
   assert.match(r.out, /is held by a watcher/);
   await pollCalls(fx, (c) => !!release(c));
   fx = fixture(t, "deploy [build:edge]");
-  r = runBlock(fx);
+  r = await runBlock(fx);
   assert.deepEqual(
     r.calls.filter((l) => argv(l).startsWith("owner-check ")).map(argv),
     [
@@ -394,27 +399,27 @@ test("build_edge_owner_checks_alpha_fleet_and_jenkins_dispatch", async (t) => {
     ],
   );
 });
-test("build_app_owner_checks_only_jenkins_dispatch", (t) => {
-  const r = runBlock(fixture(t, "x [build:app]"));
+test("build_app_owner_checks_only_jenkins_dispatch", async (t) => {
+  const r = await runBlock(fixture(t, "x [build:app]"));
   assert.deepEqual(
     r.calls.filter((l) => argv(l).startsWith("owner-check ")).map(argv),
     ["owner-check jenkins-dispatch --action push to dev"],
   );
 });
-test("no_build_tag_owner_checks_nothing", (t) => {
-  const r = runBlock(fixture(t));
+test("no_build_tag_owner_checks_nothing", async (t) => {
+  const r = await runBlock(fixture(t));
   assert.equal(
     r.calls.some((l) => argv(l).startsWith("owner-check ")),
     false,
   );
 });
-test("a_feature_branch_push_makes_no_berth_call", (t) => {
-  const r = runBlock(fixture(t, "[build:edge]"), { ref: "refs/heads/x" });
+test("a_feature_branch_push_makes_no_berth_call", async (t) => {
+  const r = await runBlock(fixture(t, "[build:edge]"), { ref: "refs/heads/x" });
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(r.calls, []);
 });
-test("a_session_that_already_holds_dev_integration_keeps_it", (t) => {
-  const r = runBlock(fixture(t), { env: { SESSION_HELD: "1" } });
+test("a_session_that_already_holds_dev_integration_keeps_it", async (t) => {
+  const r = await runBlock(fixture(t), { env: { SESSION_HELD: "1" } });
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /claimed by this session already/);
   assert.equal(
@@ -422,8 +427,8 @@ test("a_session_that_already_holds_dev_integration_keeps_it", (t) => {
     false,
   );
 });
-test("a_hand_held_lease_refused_as_fenced_is_released_and_claimed_afresh", (t) => {
-  const r = runBlock(fixture(t), {
+test("a_hand_held_lease_refused_as_fenced_is_released_and_claimed_afresh", async (t) => {
+  const r = await runBlock(fixture(t), {
     env: { SESSION_HELD: "1", BERTH_MODES: '{"dev-integration":"F"}' },
   });
   assert.equal(r.status, 0, r.out);
@@ -437,8 +442,8 @@ test("a_hand_held_lease_refused_as_fenced_is_released_and_claimed_afresh", (t) =
     .map((a) => a.split(" ")[0]);
   assert.deepEqual(v.slice(0, 3), ["claim", "release", "claim"], r.calls.join("\n"));
 });
-test("a_fenced_hand_held_lease_whose_release_fails_refuses_with_the_reason", (t) => {
-  const r = runBlock(fixture(t), {
+test("a_fenced_hand_held_lease_whose_release_fails_refuses_with_the_reason", async (t) => {
+  const r = await runBlock(fixture(t), {
     env: {
       SESSION_HELD: "1",
       BERTH_MODES: '{"dev-integration":"F","release:dev-integration":"1"}',
@@ -448,8 +453,8 @@ test("a_fenced_hand_held_lease_whose_release_fails_refuses_with_the_reason", (t)
   assert.match(r.out, /REFUSED: this session's dev-integration lease is fenced \(self-demoted: no head from did:key:z6MkDeviceA within 570s\) and releasing it to claim afresh failed/);
   assert.equal(r.calls.filter((l) => argv(l).startsWith("claim ")).length, 1);
 });
-test("a_hand_held_lease_refused_because_another_device_holds_it_is_refused_as_before", (t) => {
-  const r = runBlock(fixture(t), {
+test("a_hand_held_lease_refused_because_another_device_holds_it_is_refused_as_before", async (t) => {
+  const r = await runBlock(fixture(t), {
     env: { SESSION_HELD: "1", BERTH_MODES: '{"dev-integration":"3"}' },
   });
   assert.equal(r.status, 1, r.out);
@@ -462,7 +467,7 @@ test("a_hand_held_lease_refused_because_another_device_holds_it_is_refused_as_be
 // whole seconds); the wait itself is still entered, its line printed, and a second claim made.
 test("prepush_waits_for_the_override_then_lands", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: {
         BERTH_MODES: '{"dev-integration":"W"}',
         STUB_OVERRIDE_IN_MS: "500",
@@ -481,7 +486,7 @@ test("prepush_waits_for_the_override_then_lands", async (t) => {
 test("an_effective_claim_ends_the_override_wait_on_the_short_poll", async (t) => {
   const fx = fixture(t),
     started = Date.now(),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: {
         BERTH_MODES: '{"dev-integration":"P"}',
         BERTH_OVERRIDE_POLL_S: "1",
@@ -496,8 +501,8 @@ test("an_effective_claim_ends_the_override_wait_on_the_short_poll", async (t) =>
   );
   await pollCalls(fx, (c) => !!release(c));
 });
-test("a_confirming_claim_renewed_with_a_late_fold_proceeds_as_the_renew_path_does", (t) => {
-  const r = runBlock(fixture(t), {
+test("a_confirming_claim_renewed_with_a_late_fold_proceeds_as_the_renew_path_does", async (t) => {
+  const r = await runBlock(fixture(t), {
     env: {
       BERTH_MODES: '{"dev-integration":"V"}',
       BERTH_OVERRIDE_POLL_S: "1",
@@ -511,9 +516,9 @@ test("a_confirming_claim_renewed_with_a_late_fold_proceeds_as_the_renew_path_doe
 // A wait that never becomes effective ends at the hook's deadline: BERTH_PREPUSH_OVERRIDE_MAX_S plus
 // a fixed 2 * (confirm_wait_s + 1) + 2 s (the fixture's confirm_wait_s is 0), so 1 s is a 5 s run, of
 // which 4 s is the hook's own constant (backlog row 151).
-test("override_polls_are_read_only_while_unconfirmed_or_unreadable", (t) => {
+test("override_polls_are_read_only_while_unconfirmed_or_unreadable", async (t) => {
   for (const mode of ["Q", "X"]) {
-    const r = runBlock(fixture(t), {
+    const r = await runBlock(fixture(t), {
       env: {
         BERTH_MODES: `{"dev-integration":"${mode}"}`,
         BERTH_OVERRIDE_POLL_S: "1",
@@ -526,8 +531,8 @@ test("override_polls_are_read_only_while_unconfirmed_or_unreadable", (t) => {
     assert.equal(claimWrites(r.calls).length, 1, r.calls.join("\n"));
   }
 });
-test("a_terminal_refusal_from_an_override_poll_stops_with_berths_reason", (t) => {
-  const r = runBlock(fixture(t), {
+test("a_terminal_refusal_from_an_override_poll_stops_with_berths_reason", async (t) => {
+  const r = await runBlock(fixture(t), {
     env: {
       BERTH_MODES: '{"dev-integration":"H"}',
       BERTH_OVERRIDE_POLL_S: "1",
@@ -541,7 +546,7 @@ test("a_terminal_refusal_from_an_override_poll_stops_with_berths_reason", (t) =>
 });
 test("the_override_wait_is_bounded", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: {
         BERTH_MODES: '{"dev-integration":"W"}',
         STUB_OVERRIDE_IN_MS: "60000",
@@ -560,8 +565,8 @@ test("the_override_wait_is_bounded", async (t) => {
 });
 // Join 8 (2026-12-06): one sibling, alive and slow; each sighting moved the override, and the refusal
 // said "one silent sibling is covered; two are not". It names the device, its age and the moves.
-test("the_override_deadline_names_the_device_its_last_sighting_and_the_moves", (t) => {
-  const r = runBlock(fixture(t), {
+test("the_override_deadline_names_the_device_its_last_sighting_and_the_moves", async (t) => {
+  const r = await runBlock(fixture(t), {
     env: {
       BERTH_MODES: '{"dev-integration":"M"}',
       BERTH_OVERRIDE_POLL_S: "1",
@@ -575,8 +580,8 @@ test("the_override_deadline_names_the_device_its_last_sighting_and_the_moves", (
   );
   assert.doesNotMatch(r.out, /two are not/);
 });
-test("the_override_deadline_never_says_last_seen_of_a_sibling_never_seen", (t) => {
-  const r = runBlock(fixture(t), {
+test("the_override_deadline_never_says_last_seen_of_a_sibling_never_seen", async (t) => {
+  const r = await runBlock(fixture(t), {
     env: { BERTH_MODES: '{"dev-integration":"Z"}', BERTH_OVERRIDE_POLL_S: "1", BERTH_PREPUSH_OVERRIDE_MAX_S: "1" },
   });
   assert.equal(r.status, 1, r.out);
@@ -589,8 +594,8 @@ test("the_override_deadline_never_says_last_seen_of_a_sibling_never_seen", (t) =
   assert.doesNotMatch(line, /last seen/);
   assert.doesNotMatch(r.out, /REFUSED: the override did not take effect[^\n]*last seen \d+s ago/);
 });
-test("the_override_deadline_puts_no_time_on_one_of_two_siblings", (t) => {
-  const r = runBlock(fixture(t), {
+test("the_override_deadline_puts_no_time_on_one_of_two_siblings", async (t) => {
+  const r = await runBlock(fixture(t), {
     env: { BERTH_MODES: '{"dev-integration":"Y"}', BERTH_OVERRIDE_POLL_S: "1", BERTH_PREPUSH_OVERRIDE_MAX_S: "1" },
   });
   assert.equal(r.status, 1, r.out);
@@ -599,7 +604,7 @@ test("the_override_deadline_puts_no_time_on_one_of_two_siblings", (t) => {
 });
 test("a_local_daemon_outage_refuses_and_releases_the_pending_override", async (t) => {
   const fx = fixture(t);
-  const r = runBlock(fx, {
+  const r = await runBlock(fx, {
     env: {
       BERTH_MODES: '{"dev-integration":"D"}',
       STUB_OVERRIDE_IN_MS: "500",
@@ -632,8 +637,8 @@ test("an_interrupt_during_the_override_wait_releases_and_prints_the_resume", asy
   assert.match(r.out, /interrupted at the landing \(INT\)/);
   await pollCalls(fx, (c) => !!release(c));
 });
-test("a_deliberate_refusal_prints_no_resume_line", (t) => {
-  const r = runBlock(fixture(t), {
+test("a_deliberate_refusal_prints_no_resume_line", async (t) => {
+  const r = await runBlock(fixture(t), {
     env: { BERTH_MODES: '{"dev-integration":"3"}' },
   });
   assert.equal(r.status, 1, r.out);
@@ -643,7 +648,7 @@ test("the_renewer_records_a_new_generation", async (t) => {
   const fx = fixture(t),
     s = spawn("sleep", ["30"]);
   t.after(() => s.kill("SIGKILL"));
-  const r = runBlock(fx, {
+  const r = await runBlock(fx, {
     env: {
       PHASE_L_PUSH_PID: String(s.pid),
       BERTH_PREPUSH_TTL_S: "3",
@@ -669,7 +674,7 @@ test("a_busy_store_lock_on_renew_is_retried_not_a_refusal", async (t) => {
   const fx = fixture(t),
     s = spawn("sleep", ["30"]);
   t.after(() => s.kill("SIGKILL"));
-  const r = runBlock(fx, {
+  const r = await runBlock(fx, {
     after: slowHandoff,
     env: { PHASE_L_PUSH_PID: String(s.pid), ...lockEnv("L") },
   });
@@ -678,9 +683,9 @@ test("a_busy_store_lock_on_renew_is_retried_not_a_refusal", async (t) => {
   assert.doesNotMatch(r.out, /REFUSED|lost renew refused/);
   await stop(s);
 });
-test("a_store_lock_that_stays_busy_on_renew_still_stops_the_push", (t) => {
+test("a_store_lock_that_stays_busy_on_renew_still_stops_the_push", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, { after: slowHandoff, env: lockEnv("K") });
+    r = await runBlock(fx, { after: slowHandoff, env: lockEnv("K") });
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, /retrying \(3 of 3\)/);
   assert.doesNotMatch(r.out, /retrying \(4 of 3\)/);
@@ -689,7 +694,7 @@ test("a_store_lock_that_stays_busy_on_renew_still_stops_the_push", (t) => {
     /REFUSED: renewing dev-integration while it waited to land was refused \(above\)\. The push stops\./,
   );
 });
-test("a device needs a successful lane-aware Berth capability check before landing", (t) => {
+test("a device needs a successful lane-aware Berth capability check before landing", async (t) => {
   for (const [capabilities, code, ok] of [
     ['{"verbs":[]}', 0, false],
     ["malformed", 0, false],
@@ -699,7 +704,7 @@ test("a device needs a successful lane-aware Berth capability check before landi
     const fx = fixture(t);
     const key = join(fx.dir, "key");
     writeFileSync(key, "x");
-    const r = runBlock(fx, {
+    const r = await runBlock(fx, {
       env: {
         ELOHIM_DEVICE_KEY_FILE: key,
         EPR_BIN: "/bin/true",
@@ -714,11 +719,11 @@ test("a device needs a successful lane-aware Berth capability check before landi
     }
   }
 });
-test("a_device_without_epr_refuses_before_any_gate", (t) => {
+test("a_device_without_epr_refuses_before_any_gate", async (t) => {
   const fx = fixture(t),
     key = join(fx.dir, "key");
   writeFileSync(key, "x");
-  const r = runBlock(fx, {
+  const r = await runBlock(fx, {
     env: {
       PATH: `${fx.bin}:/usr/bin:/bin`,
       ELOHIM_DEVICE_KEY_FILE: key,
@@ -733,17 +738,17 @@ test("a_device_without_epr_refuses_before_any_gate", (t) => {
   assert.doesNotMatch(r.out, /GATES-RAN/);
   assert.deepEqual(r.calls, []);
 });
-test("integration_push_requires_berth", (t) => {
+test("integration_push_requires_berth", async (t) => {
   const fx = fixture(t);
   rmSync(join(fx.bin, "berth"));
-  const r = runBlock(fx);
+  const r = await runBlock(fx);
   assert.equal(r.status, 1, r.out);
   assert.doesNotMatch(r.out, /GATES-RAN/);
   assert.match(r.out, /restore executable/);
 });
 test("a_deletion_push_to_dev_claims_and_settles", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, { local: ZERO, env: { REMOTE_SHA: "" } });
+    r = await runBlock(fx, { local: ZERO, env: { REMOTE_SHA: "" } });
   assert.equal(r.status, 0, r.out);
   assert.ok(r.calls.some((l) => argv(l).startsWith("claim ")));
   await pollCalls(fx, (c) => !!release(c));
@@ -802,7 +807,7 @@ test("a_git_push_ancestor_is_waited_on_and_recorded_as_git", async (t) => {
       { pid: 90012, comm: "git", exe: "/usr/bin/git", argv: ["git", "-c", "core.hooksPath=/w/.husky/_", "push", "origin", "HEAD:dev"] },
       { pid: 90013, comm: "bash", exe: "/usr/bin/bash", argv: ["bash"] },
     ],
-    r = runBlock(fx, { env: chainEnv(fx, chain) });
+    r = await runBlock(fx, { env: chainEnv(fx, chain) });
   // Unchanged for git: no new line on the hook's output.
   assert.doesNotMatch(r.out, /the push is|no git or brit push/);
   await waitsWhileAliveThenSettles(t, fx, r, 90012, "git");
@@ -819,7 +824,7 @@ test("a_brit_push_with_global_options_before_the_verb_is_waited_on", async (t) =
       },
       { pid: 90023, comm: "bash", exe: "/usr/bin/bash", argv: ["bash"] },
     ],
-    r = runBlock(fx, { env: chainEnv(fx, chain) });
+    r = await runBlock(fx, { env: chainEnv(fx, chain) });
   assert.match(r.out, /Phase L: the push is brit pid 90022; the landing agent waits for it to exit/);
   await waitsWhileAliveThenSettles(t, fx, r, 90022, "brit");
 });
@@ -828,7 +833,7 @@ test("a_brit_push_reached_through_the_bin_store_launcher_is_waited_on", async (t
   // process, comm brit, exe inside the bin-store. A forking launcher or a wrapper script named brit
   // leaves a parent too; the nearest pushing ancestor is still the one waited on.
   let fx = fixture(t),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: chainEnv(fx, [
         { pid: 90031, comm: "sh", argv: ["sh", "-e", ".husky/pre-push"] },
         { pid: 90032, comm: "brit", exe: BRIT_EXE, argv: ["/home/user/.local/bin/brit", "-c", "a=b", "push", "origin", "HEAD:dev"] },
@@ -838,7 +843,7 @@ test("a_brit_push_reached_through_the_bin_store_launcher_is_waited_on", async (t
   assert.match(r.out, /the push is brit pid 90032;/);
   await waitsWhileAliveThenSettles(t, fx, r, 90032, "brit");
   fx = fixture(t);
-  r = runBlock(fx, {
+  r = await runBlock(fx, {
     env: chainEnv(fx, [
       { pid: 90036, comm: "sh", argv: ["sh", "-e", ".husky/pre-push"] },
       { pid: 90037, comm: "brit-0.3.4", exe: "/opt/brit/brit-0.3.4", argv: ["brit-0.3.4", "-c", "a=b", "push", "origin"] },
@@ -851,7 +856,7 @@ test("a_brit_push_reached_through_the_bin_store_launcher_is_waited_on", async (t
 test("brit_guard_held_by_is_reported_only_when_it_names_the_brit_push_already_chosen", async (t) => {
   // brit 0.3.4 exports BRIT_GUARD_HELD_BY="v1 <its pid> <its start time> n:…" to every hook it runs.
   const fx = fixture(t),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: chainEnv(
         fx,
         [
@@ -866,7 +871,7 @@ test("brit_guard_held_by_is_reported_only_when_it_names_the_brit_push_already_ch
 });
 test("a_marker_naming_the_hooks_own_shell_is_ignored_and_git_still_found", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: chainEnv(
         fx,
         [
@@ -879,9 +884,9 @@ test("a_marker_naming_the_hooks_own_shell_is_ignored_and_git_still_found", async
   assert.doesNotMatch(r.out, /the push is brit/);
   await waitsWhileAliveThenSettles(t, fx, r, 90045, "git");
 });
-test("a_marker_naming_a_brit_that_is_not_pushing_is_ignored", (t) => {
+test("a_marker_naming_a_brit_that_is_not_pushing_is_ignored", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: chainEnv(
         fx,
         [
@@ -896,7 +901,7 @@ test("a_marker_naming_a_brit_that_is_not_pushing_is_ignored", (t) => {
 });
 test("an_outer_brit_running_a_script_that_runs_git_push_records_git", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: chainEnv(
         fx,
         [
@@ -920,7 +925,7 @@ test("an_unknown_pusher_renews_while_it_observes_and_stops_at_the_limit_unconfir
       { pid: 90054, comm: "bash", exe: "/usr/bin/bash", argv: ["bash"] },
     ],
     started = Date.now(),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: chainEnv(fx, chain, {
         REMOTE_SHA: BASE,
         BERTH_PREPUSH_TTL_S: "3",
@@ -948,7 +953,7 @@ test("an_unknown_pusher_renews_while_it_observes_and_stops_at_the_limit_unconfir
 });
 test("an_unknown_pusher_settles_landed_once_the_remote_reads_the_landing_sha", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: chainEnv(fx, [{ pid: 90061, comm: "bash", argv: ["bash"] }], {
         REMOTE_SHA: BASE,
         BERTH_PREPUSH_TTL_S: "30",
@@ -964,7 +969,7 @@ test("an_unknown_pusher_settles_landed_once_the_remote_reads_the_landing_sha", a
 });
 test("a_reused_push_pid_is_not_waited_on", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: chainEnv(fx, [
         { pid: 90071, comm: "sh", argv: ["sh", "-e", ".husky/pre-push"] },
         { pid: 90072, comm: "brit", exe: BRIT_EXE, argv: ["brit", "push", "origin", "HEAD:dev"], start: 7000 },
@@ -983,7 +988,7 @@ test("a_reused_push_pid_is_not_waited_on", async (t) => {
 
 test("a_remote_that_cannot_be_read_is_unconfirmed_never_did_not_land", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: {
         LS_REMOTE_RC: "128",
         PHASE_L_READ_TRIES: "3",
@@ -997,7 +1002,7 @@ test("a_remote_that_cannot_be_read_is_unconfirmed_never_did_not_land", async (t)
 });
 test("a_deletion_whose_remote_read_fails_is_not_landed", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, { local: ZERO, env: { REMOTE_SHA: "", LS_REMOTE_RC: "2", PHASE_L_READ_RETRY_S: "0.1" } });
+    r = await runBlock(fx, { local: ZERO, env: { REMOTE_SHA: "", LS_REMOTE_RC: "2", PHASE_L_READ_RETRY_S: "0.1" } });
   assert.equal(r.status, 0, r.out);
   const s = await pollSettle(fx, / settle /, 4000);
   assert.match(settleLine(s), /settle none unconfirmed dev= tool=git reason=remote-unreadable/);
@@ -1005,7 +1010,7 @@ test("a_deletion_whose_remote_read_fails_is_not_landed", async (t) => {
 test("a_remote_read_that_ignores_term_is_killed_within_its_bound", async (t) => {
   const fx = fixture(t),
     started = Date.now(),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: { LS_REMOTE_HANG: "1", PHASE_L_READ_S: "1", PHASE_L_KILL_S: "1", PHASE_L_READ_TRIES: "1" },
     });
   assert.equal(r.status, 0, r.out);
@@ -1015,7 +1020,7 @@ test("a_remote_read_that_ignores_term_is_killed_within_its_bound", async (t) => 
 });
 test("a_known_pusher_alive_at_the_limit_is_released_unconfirmed", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: chainEnv(
         fx,
         [
@@ -1051,7 +1056,7 @@ const liveBrit = (fx, pid) => [
 ];
 test("a_renewal_that_hangs_forever_still_ends_the_agent_by_its_deadline_releasing_once", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: chainEnv(fx, liveBrit(fx, 90092), {
         REMOTE_SHA: BASE,
         BERTH_PREPUSH_TTL_S: "3",
@@ -1074,7 +1079,7 @@ test("a_renewal_that_hangs_forever_still_ends_the_agent_by_its_deadline_releasin
 });
 test("a_refused_renewal_records_renewal_refused_and_releases_nothing_it_does_not_hold", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, {
+    r = await runBlock(fx, {
       env: chainEnv(fx, liveBrit(fx, 90094), { REMOTE_SHA: BASE, BERTH_PREPUSH_TTL_S: "3" }),
     });
   assert.equal(r.status, 0, r.out);
@@ -1088,7 +1093,7 @@ test("a_refused_renewal_records_renewal_refused_and_releases_nothing_it_does_not
 });
 test("a_terminated_agent_releases_once_and_records_why", async (t) => {
   const fx = fixture(t),
-    r = runBlock(fx, { env: chainEnv(fx, liveBrit(fx, 90096), { REMOTE_SHA: BASE }) });
+    r = await runBlock(fx, { env: chainEnv(fx, liveBrit(fx, 90096), { REMOTE_SHA: BASE }) });
   assert.equal(r.status, 0, r.out);
   const pid = agentPid(fx);
   await new Promise((x) => setTimeout(x, 600));
@@ -1097,4 +1102,5 @@ test("a_terminated_agent_releases_once_and_records_why", async (t) => {
   assert.match(settleLine(s), new RegExp(`settle ${HEAD} unconfirmed dev= tool=brit reason=terminated:TERM held=\\d+s released=ok`));
   await pollCalls(fx, () => !alive(pid), 4000);
   assert.equal(releases(fx), 1, calls(fx).join("\n"));
+});
 });

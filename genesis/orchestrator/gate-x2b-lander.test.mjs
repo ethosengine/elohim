@@ -3,7 +3,7 @@
 // Rule for authors (finding 6, ruled 2026-12-06): the F3 tests assert this tree's JS with this
 // device's head epr. A Rust rule they read lands first; the JS assertion of it lands after the
 // devices' heads follow that epr, or every device on an older head goes red, rightly.
-import { test } from 'node:test';
+import { after as x2bAfter, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CARRY_ADMIT_TIMEOUT_MS, grantAdmission } from './gate-grant.mjs';
 // The functional admission tests ask whether an admission is RIGHT, so they pass their own generous
@@ -14,7 +14,7 @@ const X2B_ADMIT_TIMEOUT_MS = 60_000;
 // reuse path (decideReuse -> reusableHit -> admitGreen -> grantAdmission -> execRootRefusal). The
 // fixture borrows this device's object store and submodule stores (read only) under a throwaway
 // repository whose own origin/dev is the pinned execution root E, so every git read is real.
-import { readFileSync as x2bRead, mkdtempSync as x2bTmp, mkdirSync as x2bMkdir, rmSync as x2bRm, symlinkSync as x2bLink, writeFileSync as x2bWrite } from 'node:fs';
+import { cpSync as x2bCopy, readFileSync as x2bRead, mkdtempSync as x2bTmp, mkdirSync as x2bMkdir, rmSync as x2bRm, symlinkSync as x2bLink, writeFileSync as x2bWrite } from 'node:fs';
 import { spawnSync as x2bSpawn } from 'node:child_process';
 import { tmpdir as x2bTmpdir } from 'node:os';
 import { dirname as x2bDirname, join as x2bJoin, resolve as x2bResolve } from 'node:path';
@@ -47,9 +47,26 @@ const x2bMissing = (() => {
   return null;
 })();
 
+// Each lander is built once per run and copied for every test that asks for it: the build reads only
+// this checkout and pinned commits, so it answers the same each time. A test owns the copy it changes.
+const x2bBuilt = new Map();
+const x2bTemplates = [];
+x2bAfter(() => { for (const root of x2bTemplates) x2bRm(root, { recursive: true, force: true }); });
+
 function x2bLander(t, { modules = true, extra = [] } = {}) {
+  const key = JSON.stringify([modules, extra]);
+  if (!x2bBuilt.has(key)) x2bBuilt.set(key, x2bBuildLander({ modules, extra }));
+  const built = x2bBuilt.get(key);
   const root = x2bTmp(x2bJoin(x2bTmpdir(), 'x2b-lander-'));
   t.after(() => x2bRm(root, { recursive: true, force: true }));
+  // The module stores are links to this device's own; they are copied as the links they are.
+  x2bCopy(built.root, root, { recursive: true, verbatimSymlinks: true });
+  return { root, e: built.e };
+}
+
+function x2bBuildLander({ modules, extra }) {
+  const root = x2bTmp(x2bJoin(x2bTmpdir(), 'x2b-lander-'));
+  x2bTemplates.push(root);
   x2bGit(root, ['init', '-q', '-b', 'dev']);
   const common = x2bGit(X2B_SOURCE, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   x2bWrite(x2bJoin(root, '.git/objects/info/alternates'), x2bJoin(common, 'objects') + '\n');

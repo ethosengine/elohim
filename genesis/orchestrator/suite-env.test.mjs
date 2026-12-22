@@ -98,15 +98,18 @@ test('the native source state is read in the envelope: a caller\'s EPR_FOLLOW_SI
   assert.deepEqual(seen, [null, null, null]);
 });
 
-test('two HOME paths give the same key row; the environment differs in HOME alone', t => {
+test('two HOME paths give the same key row; the environment differs in HOME and the pnpm cache under it', t => {
   const f = fixture(t);
   const other = join(f.root, 'other-home');
   mkdirSync(other);
   const a = treeEnvelope(f.base, f.decl);
   const b = treeEnvelope({ ...f.base, HOME: other }, f.decl);
   assert.deepEqual(envelopeRow(f.decl, a.env, { deviceEprHead: HEAD_CID }), envelopeRow(f.decl, b.env, { deviceEprHead: HEAD_CID }));
-  assert.deepEqual({ ...a.env, HOME: null }, { ...b.env, HOME: null });
+  // pnpm's own cache directory is under HOME when the caller names no other; it is not in the row.
+  const stripped = env => ({ ...env, HOME: null, pnpm_config_cache_dir: null });
+  assert.deepEqual(stripped(a.env), stripped(b.env));
   assert.notEqual(a.env.HOME, b.env.HOME);
+  for (const { env } of [a, b]) assert.equal(env.pnpm_config_cache_dir, join(env.HOME, '.cache', 'pnpm'));
   assert.doesNotMatch(JSON.stringify(envelopeRow(f.decl, a.env, { deviceEprHead: HEAD_CID })), new RegExp(f.root));
 });
 
@@ -518,4 +521,56 @@ test('fixture tools keep feedback queues and notice markers outside the device s
   `], { env: tests.env });
   assert.equal(child.status, 0);
   assert.throws(() => lstatSync(join(f.root, 'brit/feedback-spool/fixture.json')), { code: 'ENOENT' });
+});
+
+// pnpm resolves the repository's pinned release from registry metadata in its cache before it prints a
+// version. In a cache made for the run it asks the registry again every time, and one dropped request
+// costs its 10 s first retry: the whole of the probe's limit. The stand-in asks by failing.
+test('pnpm answers from the device\'s own cache, not the network; every other cache stays the run\'s', t => {
+  const f = fixture(t, { tools: ['just', 'pnpm'] });
+  const decl = { ...f.decl, versions: { ...f.decl.versions, pnpm: '^(\\d+\\.\\d+\\.\\d+)$' } };
+  writeFileSync(join(f.bin, 'pnpm'), `#!/bin/sh
+cache="\${pnpm_config_cache_dir:-\${XDG_CACHE_HOME:-$HOME/.cache}/pnpm}"
+[ -f "$cache/metadata" ] || { echo "asked the registry" >&2; exit 1; }
+cat "$cache/metadata"
+`, { mode: 0o755 });
+  const cacheOf = (name, version = '10.30.3') => {
+    const dir = join(f.root, name, 'pnpm');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'metadata'), `${version}\n`);
+    return dir;
+  };
+  const device = cacheOf('device-cache');
+  const gate = treeEnvelope({ ...f.base, XDG_CACHE_HOME: dirname(device) }, decl);
+  assert.equal(gate.refused, null);
+  assert.equal(gate.env.pnpm_config_cache_dir, device);
+  assert.equal(gate.env.XDG_CACHE_HOME, join(dirname(gate.env.TMPDIR), 'cache'), 'the run\'s cache stays its own');
+  // The tests stage, whose XDG_CACHE_HOME is the run's, keeps the device's.
+  const tests = treeEnvelope(gate.env, decl, { stage: 'tests' });
+  assert.equal(tests.env.pnpm_config_cache_dir, device);
+  // The key names the version and never the directory: the same pnpm from another cache is the same row.
+  const row = env => envelopeRow(decl, env, { deviceEprHead: HEAD_CID });
+  assert.deepEqual(row(gate.env).tools.pnpm, { version: '10.30.3' });
+  assert.doesNotMatch(JSON.stringify(row(gate.env)), /cache/);
+  const home = cacheOf('home/.cache');
+  const fromHome = treeEnvelope(f.base, decl);
+  assert.equal(fromHome.env.pnpm_config_cache_dir, home, 'without XDG_CACHE_HOME, pnpm\'s own default');
+  assert.deepEqual(row(fromHome.env), row(gate.env));
+  // The caller's own environment setting wins, as it does in pnpm; a relative one names no directory of the device.
+  const set = cacheOf('set');
+  assert.equal(treeEnvelope({ ...f.base, XDG_CACHE_HOME: dirname(device), pnpm_config_cache_dir: set }, decl).env.pnpm_config_cache_dir, set);
+  assert.equal(treeEnvelope({ ...f.base, XDG_CACHE_HOME: dirname(device), pnpm_config_cache_dir: 'rel' }, decl).env.pnpm_config_cache_dir, device);
+  // A suite that declares no pnpm gets no such name.
+  const without = { ...decl, tools: ['just'], versions: { just: decl.versions.just } };
+  assert.equal(Object.hasOwn(treeEnvelope(f.base, without).env, 'pnpm_config_cache_dir'), false);
+});
+
+test('a pnpm that cannot answer, answers wrongly or is missing still refuses', t => {
+  const f = fixture(t, { tools: ['just', 'pnpm'] });
+  const decl = { ...f.decl, versions: { ...f.decl.versions, pnpm: '^(\\d+\\.\\d+\\.\\d+)$' } };
+  const as = body => { writeFileSync(join(f.bin, 'pnpm'), `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return treeEnvelope(f.base, decl).refused; };
+  assert.match(as('echo "fetch failed" >&2; exit 1'), /pnpm --version exited 1 /);
+  assert.match(as('echo "not a version"'), /pnpm --version printed no version its declared pattern matches/);
+  rmSync(join(f.bin, 'pnpm'));
+  assert.match(treeEnvelope({ ...f.base, PATH: f.bin }, decl, { execPath: join(f.bin, 'node') }).refused, /pnpm does not resolve on PATH/);
 });
