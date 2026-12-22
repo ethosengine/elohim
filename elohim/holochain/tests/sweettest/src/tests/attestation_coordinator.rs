@@ -23,7 +23,15 @@
 //!  13. `an_agent_cannot_revoke_an_attestation_it_did_not_issue`
 //!  14. `an_attestation_is_reported_beside_large_ones_by_another_agent`
 //!  15. `an_attestation_is_reported_beside_many_links_by_another_agent`
-//!  16. `an_attestation_too_large_to_be_read_is_not_issued`
+//!  16. `only_the_issuers_own_later_unread_link_puts_its_attestation_in_doubt`
+//!  17. `an_attestation_too_large_to_be_read_is_not_issued`
+//!  18. `an_author_that_is_no_key_does_not_fail_the_read`
+//!  19. `an_attestation_its_issuer_withdrew_stays_withdrawn`
+//!  20. `an_attestation_only_another_agent_links_is_withheld`
+//!  21. `an_issuer_can_revoke_after_another_agent_deleted_its_entry`
+//!  22. `an_attestation_close_to_the_size_limit_can_be_revoked`
+//!  23. `a_forged_release_report_does_not_replace_the_issuers_own`
+//!  24. `a_copy_its_issuer_never_linked_does_not_hold_back_the_issuers_attestation`
 //!
 //! Tests are `#[ignore]` until the DNA is packed by Jenkins (just pack produces
 //! `workdir/lamad.dna`). Remove `#[ignore]` once the pipeline's pack-then-test
@@ -35,13 +43,14 @@ use elohim_sweettest::common::{
     fixtures::network_seed,
 };
 use holochain::{
+    conductor::api::error::ConductorApiResult,
     sweettest::{SweetAgents, SweetCell, SweetConductor},
     test_utils::host_fn_caller::HostFnCaller,
 };
 use holochain_types::prelude::{
     ActionData, ActionHash, ActivityRequest, AnyLinkableHash, ChainQueryFilter, ChainTopOrdering,
     CreateLinkData, DeleteInput, Entry, EntryDefIndex, EntryDefLocation, EntryHash,
-    EntryVisibility, GetOptions, SerializedBytes, UnsafeBytes,
+    EntryVisibility, GetOptions, Record, SerializedBytes, UnsafeBytes,
 };
 use serde::{de::IgnoredAny, Deserialize, Serialize};
 use serde_json::Value;
@@ -86,6 +95,7 @@ struct ProvenAttestation {
     pub content_id: String,
     pub attestation_kind: String,
     pub issuer_cid: String,
+    pub title: String,
     pub metadata_json: String,
     pub issued_seq: u32,
     pub newer_unread: bool,
@@ -605,10 +615,11 @@ async fn get_governance_action_with_children_returns_parent_and_votes() -> Resul
 }
 
 // ---------------------------------------------------------------------------
-// Scenarios 8 to 17: an attestation is reported only for an issuer that signed it
+// Scenarios 8 to 24: an attestation is reported only for an issuer that signed it
 // ---------------------------------------------------------------------------
 
-/// Two agents on one conductor, and one attestation Alice issued about herself.
+/// Two agents on one conductor, and one attestation Alice issued, about herself
+/// unless the scenario says otherwise.
 ///
 /// Bob writes through the host functions, so that each scenario sets the exact
 /// actions on his source chain.
@@ -629,6 +640,11 @@ struct IssuedByAlice {
 
 impl IssuedByAlice {
     async fn new() -> Result<Self> {
+        Self::with(|_| {}).await
+    }
+
+    /// `edit` changes what Alice issues.
+    async fn with(edit: impl FnOnce(&mut IssueAttestationInput)) -> Result<Self> {
         let (mut conductor, alice) = single_agent_conductor().await?;
         let bob = SweetAgents::one(conductor.keystore()).await;
         let dna = load_dna(DNA, &network_seed(DNA), Some(alice.clone())).await?;
@@ -640,25 +656,23 @@ impl IssuedByAlice {
             .try_into()
             .map_err(|_| anyhow!("expected one cell for each agent"))?;
 
+        let mut input = IssueAttestationInput {
+            attestation_kind: "attestation:humanness".to_string(),
+            subject_cid: alice.agent_pubkey().to_string(),
+            subject_kind: "agent".to_string(),
+            title: "Humanness — issued by Alice".to_string(),
+            description: None,
+            reach: "community".to_string(),
+            metadata: serde_json::json!({ "humanness_method": "video_call" }),
+            parent_governance_action_cid: None,
+            vote_value: None,
+            proof_class: "witness".to_string(),
+            proof_evidence: serde_json::json!({ "class": "witness" }),
+            expires_at: None,
+        };
+        edit(&mut input);
         let issued: AttestationOutput = conductor
-            .call(
-                &alice.zome("content_store"),
-                "issue_attestation",
-                IssueAttestationInput {
-                    attestation_kind: "attestation:humanness".to_string(),
-                    subject_cid: alice.agent_pubkey().to_string(),
-                    subject_kind: "agent".to_string(),
-                    title: "Humanness — issued by Alice".to_string(),
-                    description: None,
-                    reach: "community".to_string(),
-                    metadata: serde_json::json!({ "humanness_method": "video_call" }),
-                    parent_governance_action_cid: None,
-                    vote_value: None,
-                    proof_class: "witness".to_string(),
-                    proof_evidence: serde_json::json!({ "class": "witness" }),
-                    expires_at: None,
-                },
-            )
+            .call(&alice.zome("content_store"), "issue_attestation", input)
             .await;
         assert_eq!(issued.issuer_cid, alice.agent_pubkey().to_string());
 
@@ -683,17 +697,20 @@ impl IssuedByAlice {
     /// Bob creates `entry` and links it from the subject, as Alice did.
     async fn bob_creates_and_links(&self, entry: Entry) -> EntryHash {
         let entry_hash = EntryHash::with_data_sync(&entry);
-        let link = &self.subject_link;
-        self.bob_host
-            .commit_entry(
-                entry,
-                // `Content` is the first entry type its integrity zome defines.
-                EntryDefLocation::app(link.zome_index, EntryDefIndex(0)),
-                EntryVisibility::Public,
-            )
-            .await;
+        self.creates(&self.bob_host, entry).await;
         self.bob_links(entry_hash.clone().into()).await;
         entry_hash
+    }
+
+    /// The agent behind `host` creates `entry` and links it from nothing.
+    async fn creates(&self, host: &HostFnCaller, entry: Entry) -> ActionHash {
+        host.commit_entry(
+            entry,
+            // `Content` is the first entry type its integrity zome defines.
+            EntryDefLocation::app(self.subject_link.zome_index, EntryDefIndex(0)),
+            EntryVisibility::Public,
+        )
+        .await
     }
 
     /// Bob links `target` from the subject, as Alice linked her entry.
@@ -718,7 +735,8 @@ impl IssuedByAlice {
         (self.issued.cid.clone(), self.issued.issuer_cid.clone())
     }
 
-    /// The `(cid, issuer)` rows both agents read for the subject.
+    /// The `(cid, issuer)` rows both agents read for the subject, sorted. The
+    /// order between issuers differs from one read to the next.
     async fn reported(&self) -> Vec<(String, String)> {
         let mut readings = Vec::new();
         for cell in [&self.alice, &self.bob] {
@@ -730,19 +748,77 @@ impl IssuedByAlice {
                     self.issued.subject_cid.clone(),
                 )
                 .await;
-            readings.push(
-                rows.into_iter()
-                    .map(|row| (row.cid, row.issuer_cid))
-                    .collect::<Vec<_>>(),
-            );
+            let mut rows: Vec<_> = rows
+                .into_iter()
+                .map(|row| (row.cid, row.issuer_cid))
+                .collect();
+            rows.sort();
+            readings.push(rows);
         }
         assert_eq!(readings[0], readings[1], "both agents must read the same");
         readings.remove(0)
     }
 
+    /// Alice creates `later` and only Bob links it. Asserts that it is withheld and
+    /// counted, and that Alice's earlier attestation is not put in doubt.
+    async fn assert_withheld_until_alice_links(&self, later: Entry) {
+        let target = EntryHash::with_data_sync(&later);
+        self.creates(&self.alice_host, later).await;
+        self.bob_links(target.clone().into()).await;
+
+        let read = self.proven().await;
+        let rows: Vec<_> = read
+            .attestations
+            .iter()
+            .map(|row| (row.cid.as_str(), row.newer_unread))
+            .collect();
+        assert_eq!(rows, [(self.issued.cid.as_str(), false)]);
+        assert_eq!(read.unproven, 1);
+
+        // Without this the test would pass on an entry that was never stored.
+        self.links(&self.alice_host, target.clone().into()).await;
+        let mut expected = [
+            self.alices_row(),
+            (target.to_string(), self.issued.issuer_cid.clone()),
+        ];
+        expected.sort();
+        assert_eq!(self.reported().await, expected, "only her link was missing");
+        assert_eq!(self.unproven().await, 0);
+    }
+
     /// How many linked entries Alice's read counts as unproven.
     async fn unproven(&self) -> u32 {
         self.proven().await.unproven
+    }
+
+    /// Alice revokes her attestation.
+    async fn revoked(&self, reason: String) -> ConductorApiResult<AttestationOutput> {
+        self.conductor
+            .call_fallible(
+                &self.alice.zome("content_store"),
+                "revoke_attestation",
+                RevokeAttestationInput {
+                    attestation_cid: self.issued.cid.clone(),
+                    reason,
+                },
+            )
+            .await
+    }
+
+    /// Asserts that a read shows `revocation` as what revokes Alice's attestation.
+    async fn assert_revoked_by(&self, revocation: &AttestationOutput) -> Result<()> {
+        let read = self.proven().await;
+        let row = read
+            .attestations
+            .iter()
+            .find(|row| row.cid == revocation.cid)
+            .ok_or_else(|| anyhow!("the revocation must be reported: {read:?}"))?;
+        let metadata: Value = serde_json::from_str(&row.metadata_json)?;
+        assert_eq!(
+            metadata["revocation"]["supersedes_cid"],
+            Value::from(self.issued.cid.clone())
+        );
+        Ok(())
     }
 
     /// Alice's whole reading of the subject.
@@ -764,25 +840,9 @@ async fn entry_and_subject_link(
     author: &SweetCell,
     entry_cid: &str,
 ) -> Result<((ActionHash, Entry), (ActionHash, CreateLinkData))> {
-    let activity = host
-        .get_agent_activity(
-            author.agent_pubkey(),
-            &ChainQueryFilter::new(),
-            ActivityRequest::Full,
-            // The default asks other peers only, and a lone conductor has none.
-            GetOptions::local(),
-        )
-        .await;
     let mut found_entry = None;
     let mut found_link = None;
-    for (_, action_hash) in activity.valid_activity {
-        let Some(record) = host
-            .get(action_hash.clone().into(), GetOptions::default())
-            .await
-            .remove(0)
-        else {
-            continue;
-        };
+    for (action_hash, record) in records(host, author).await {
         match &record.action().data {
             ActionData::Create(create) if create.entry_hash.to_string() == entry_cid => {
                 let entry = record.entry().as_option().cloned();
@@ -800,6 +860,28 @@ async fn entry_and_subject_link(
     found_entry
         .zip(found_link)
         .ok_or_else(|| anyhow!("the attestation entry and its subject link must be on the chain"))
+}
+
+/// What `author` has on its chain, as `host` reads it.
+async fn records(host: &HostFnCaller, author: &SweetCell) -> Vec<(ActionHash, Record)> {
+    let activity = host
+        .get_agent_activity(
+            author.agent_pubkey(),
+            &ChainQueryFilter::new(),
+            ActivityRequest::Full,
+            // The default asks other peers only, and a lone conductor has none.
+            GetOptions::local(),
+        )
+        .await;
+    let mut records = Vec::new();
+    for (_, action_hash) in activity.valid_activity {
+        let record = host
+            .get(action_hash.clone().into(), GetOptions::default())
+            .await
+            .remove(0);
+        records.extend(record.map(|record| (action_hash, record)));
+    }
+    records
 }
 
 /// The same `Content` entry with another title. `author_id` still names Alice.
@@ -839,6 +921,11 @@ async fn an_attestation_its_named_issuer_did_not_create_is_withheld() -> Result<
         fixture.reported().await,
         [fixture.alices_row()],
         "only the attestation Alice signed may be reported"
+    );
+    assert_eq!(
+        fixture.unproven().await,
+        1,
+        "a reader must learn that an entry was withheld"
     );
     Ok(())
 }
@@ -1071,5 +1158,187 @@ async fn an_attestation_too_large_to_be_read_is_not_issued() -> Result<()> {
     let error = format!("{:?}", refused.expect_err("readers would skip it"));
     assert!(error.contains("attestation_too_large"), "{error}");
     assert_eq!(fixture.reported().await, [fixture.alices_row()]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn an_author_that_is_no_key_does_not_fail_the_read() -> Result<()> {
+    let fixture = IssuedByAlice::new().await?;
+    for author in ["", "é", "u"] {
+        let entry = with_field(&fixture.entry, "author_id", author)?;
+        fixture.bob_creates_and_links(entry).await;
+        assert_eq!(
+            fixture.reported().await,
+            [fixture.alices_row()],
+            "author {author:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn an_attestation_its_issuer_withdrew_stays_withdrawn() -> Result<()> {
+    for bob_links_first in [false, true] {
+        let fixture = IssuedByAlice::new().await?;
+        let target = EntryHash::with_data_sync(&fixture.entry);
+        if bob_links_first {
+            fixture.bob_links(target.clone().into()).await;
+        }
+        assert_eq!(fixture.reported().await, [fixture.alices_row()]);
+
+        fixture
+            .alice_host
+            .delete_link(fixture.link_action.clone())
+            .await;
+        if !bob_links_first {
+            fixture.bob_links(target.into()).await;
+        }
+        assert!(
+            fixture.reported().await.is_empty(),
+            "Bob's link must not restore it (linked first: {bob_links_first})"
+        );
+    }
+    Ok(())
+}
+
+/// Alice may never have reported it, so Bob's link must not hold back what she did
+/// report.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn an_attestation_only_another_agent_links_is_withheld() -> Result<()> {
+    let fixture = IssuedByAlice::new().await?;
+    let later = retitled(&fixture.entry, "Humanness — not linked by Alice")?;
+    fixture.assert_withheld_until_alice_links(later).await;
+    Ok(())
+}
+
+/// An older storage version created another issuer's attestation again under the
+/// local key. The copy names the local agent, keeps the first issuer's content id
+/// and has no link from the subject.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn a_copy_its_issuer_never_linked_does_not_hold_back_the_issuers_attestation() -> Result<()> {
+    let fixture = IssuedByAlice::new().await?;
+    let bobs_id = format!(
+        "attest-{}-{}-{}",
+        fixture.issued.attestation_kind,
+        fixture.bob.agent_pubkey(),
+        fixture.issued.subject_cid
+    );
+    let copy = with_field(&fixture.entry, "id", &bobs_id)?;
+    fixture.assert_withheld_until_alice_links(copy).await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn an_issuer_can_revoke_after_another_agent_deleted_its_entry() -> Result<()> {
+    let fixture = IssuedByAlice::new().await?;
+    let bob = &fixture.bob_host;
+    bob.delete_entry(DeleteInput::new(
+        fixture.entry_action.clone(),
+        ChainTopOrdering::default(),
+    ))
+    .await;
+    // Without this the test would pass on a delete that never took effect.
+    let deleted = bob
+        .get(fixture.entry_action.clone().into(), GetOptions::default())
+        .await
+        .remove(0);
+    assert!(deleted.is_none(), "an ordinary read must miss the entry");
+
+    let revocation = fixture.revoked("issued in error".to_string()).await?;
+    fixture.assert_revoked_by(&revocation).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn an_attestation_close_to_the_size_limit_can_be_revoked() -> Result<()> {
+    // The other fields need about 1,100 bytes of the 65,536 an entry may have.
+    let fixture = IssuedByAlice::with(|input| {
+        input.proof_evidence["note"] = Value::from("x".repeat(64_000));
+    })
+    .await?;
+
+    let refused = fixture.revoked("r".repeat(1_025)).await;
+    let error = format!("{:?}", refused.expect_err("the reason is too long"));
+    assert!(error.contains("revocation_reason_too_long"), "{error}");
+
+    let revocation = fixture.revoked("r".repeat(1_024)).await?;
+    fixture.assert_revoked_by(&revocation).await
+}
+
+/// A forged pass takes over the read by content id, and the count of a release's
+/// soak reports once used that read.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn a_forged_release_report_does_not_replace_the_issuers_own() -> Result<()> {
+    const RELEASE: &str = "release-abc";
+    let fixture = IssuedByAlice::with(|input| {
+        input.attestation_kind = "attestation:device-health".to_string();
+        input.subject_cid = RELEASE.to_string();
+        input.subject_kind = "content".to_string();
+        input.title = format!("Release soak: {RELEASE} on workstation");
+        input.metadata = serde_json::json!({
+            "device_id": "device-alice",
+            "health_metric": "availability",
+            "period_start": "2026-12-22T00:00:00Z",
+            "period_end": "2026-12-22T00:10:00Z",
+            "sample_count": 1,
+            "summary_value": "release-soak fail 0/1",
+        });
+        input.proof_evidence = serde_json::json!({
+            "class": "witness",
+            "kind": "release-soak",
+            "releaseCid": RELEASE,
+            "deviceArchetype": "workstation",
+            "outcome": "fail",
+        });
+    })
+    .await?;
+    let genuine = fixture.proven().await.attestations;
+    assert_eq!(genuine.len(), 1);
+    let genuine = &genuine[0];
+
+    // Bob's copy names Alice, keeps her content id and says the soak passed.
+    let mut metadata: Value = serde_json::from_str(&genuine.metadata_json)?;
+    metadata["proof_evidence"]["outcome"] = Value::from("pass");
+    let forged = with_field(&fixture.entry, "metadata_json", &metadata.to_string())?;
+    let forged_hash = EntryHash::with_data_sync(&forged);
+    let forged_action = fixture.creates(&fixture.bob_host, forged).await;
+    fixture.bob_links(forged_hash.into()).await;
+    // The link by content id is the one from Alice to her create action.
+    let by_id = records(&fixture.bob_host, &fixture.alice)
+        .await
+        .into_iter()
+        .find_map(|(_, record)| match &record.action().data {
+            ActionData::CreateLink(link)
+                if link.target_address == AnyLinkableHash::from(fixture.entry_action.clone()) =>
+            {
+                Some(link.clone())
+            }
+            _ => None,
+        })
+        .ok_or_else(|| anyhow!("Alice's link by content id must be on her chain"))?;
+    fixture
+        .bob_host
+        .create_link(
+            by_id.base_address,
+            forged_action.into(),
+            by_id.zome_index,
+            by_id.link_type,
+            by_id.tag,
+        )
+        .await;
+
+    let read = fixture.proven().await;
+    assert_eq!(read.attestations.len(), 1);
+    let row = &read.attestations[0];
+    assert_eq!(row.cid, fixture.issued.cid);
+    let metadata: Value = serde_json::from_str(&row.metadata_json)?;
+    assert_eq!(metadata["proof_evidence"]["outcome"], "fail");
+    assert_eq!(read.unproven, 1);
     Ok(())
 }

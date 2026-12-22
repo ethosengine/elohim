@@ -5,12 +5,22 @@
 //! that comparison. It depends on `std` alone, so the decision can be tested
 //! without a conductor or a WASM build.
 
-use std::{cmp::Reverse, collections::HashMap, hash::Hash};
+use std::{
+    cmp::Reverse,
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 /// The most links one subject read follows.
 ///
 /// Together with [`MAX_ENTRY_BYTES`] this bounds the whole answer, which has to
 /// fit one websocket frame of the client (16 MiB by default).
+///
+/// Anyone can add keys that link to a subject. With `h` keys whose links are to be
+/// read among `n` linking keys, the newest link of each of the `h` is read with a
+/// chance of about `MAX_LINKS_READ / n` in one call, drawn again in the next (see
+/// [`in_turns`]). So many keys can delay a count but not settle it. This is no full
+/// bound: that takes a read that selects admitted issuers (station F6).
 pub(crate) const MAX_LINKS_READ: usize = 128;
 
 /// The largest encoded attestation that is issued or reported. A soak report is
@@ -75,6 +85,16 @@ pub(crate) fn newest_creates<K: Copy + Eq + Hash, A, D>(
     (picked, left_out)
 }
 
+/// Whether `author` is the issuer an entry names. Both are the form `AgentPubKey`
+/// displays.
+///
+/// `named` is text that any agent can write. It is compared and never parsed: the
+/// key parser panics on an empty text and on one that starts with a multibyte
+/// character.
+pub(crate) fn is_named(named: Option<&str>, author: &str) -> bool {
+    named.is_some_and(|named| !named.is_empty() && named == author)
+}
+
 /// One create action that wrote an entry, reduced to what the decision reads.
 /// The caller has checked the signature of the action and of each delete.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,7 +148,7 @@ pub(crate) fn issuer_standing(
     let mut standing = IssuerStanding::NotAnAuthor;
     let mut newest = None;
     for creator in creators {
-        if creator.author != named {
+        if !is_named(Some(named), &creator.author) {
             continue;
         }
         if withdrawn_by_author(&creator.author, &creator.deleted_by) {
@@ -151,22 +171,68 @@ pub(crate) fn withdrawn_by_author(author: &str, deleted_by: &[String]) -> bool {
     deleted_by.iter().any(|deleter| deleter == author)
 }
 
+/// What one agent's links from a subject to one entry show, the weakest first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum LinkState {
+    /// No link by the agent is known here. One may still arrive.
+    #[default]
+    Unknown,
+    /// The agent deleted its link.
+    Withdrawn,
+    /// The agent has a link that was not checked.
+    Unread,
+    /// The agent signed a link and has not deleted it.
+    Stands,
+}
+
+impl LinkState {
+    /// Whether an entry the agent created, with its own link in this state, puts
+    /// the agent's earlier attestations in doubt.
+    ///
+    /// Only a link of its own that was not checked does. With no link known, the
+    /// agent may never have reported the entry, and another agent chose to link it.
+    pub(crate) fn holds_back_earlier(self) -> bool {
+        self == Self::Unread
+    }
+}
+
+/// The strongest state among the links that share a key. An agent that linked an
+/// entry twice and deleted one link still links it.
+pub(crate) fn strongest_states<K: Eq + Hash>(
+    links: impl IntoIterator<Item = (K, LinkState)>,
+) -> HashMap<K, LinkState> {
+    let mut strongest: HashMap<K, LinkState> = HashMap::new();
+    for (key, state) in links {
+        let known = strongest.entry(key).or_default();
+        *known = state.max(*known);
+    }
+    strongest
+}
+
 /// Takes at most `limit` items, letting authors take turns: the newest item of
 /// each author, then the next newest of each, and so on. Also returns the items
 /// left out. An item is `(author, place on the author's chain, item)`.
 ///
-/// A reader with a limit then reaches every author's newest item before any
-/// author's second. Of one author's own items it never takes an older one and
-/// leaves out a newer.
-pub(crate) fn in_turns<T>(mut items: Vec<(String, u32, T)>, limit: usize) -> (Vec<T>, Vec<T>) {
+/// Which author goes first depends on `salt` and on nothing an author controls: a
+/// place on one chain says nothing about another chain. A caller that draws a new
+/// salt for each read leaves out no author for good.
+///
+/// Of one author's own items it never takes an older one and leaves out a newer.
+pub(crate) fn in_turns<T>(
+    mut items: Vec<(String, u32, T)>,
+    limit: usize,
+    salt: &[u8],
+) -> (Vec<T>, Vec<T>) {
     items.sort_by_key(|(_, seq, _)| Reverse(*seq));
     let mut counts: HashMap<String, usize> = HashMap::new();
-    let mut turns: Vec<(usize, T)> = items
+    let mut turns: Vec<((usize, u64), T)> = items
         .into_iter()
         .map(|(author, _, item)| {
+            let mut rank = DefaultHasher::new();
+            (salt, &author).hash(&mut rank);
             let count = counts.entry(author).or_default();
             *count += 1;
-            (*count, item)
+            ((*count, rank.finish()), item)
         })
         .collect();
     turns.sort_by_key(|(turn, _)| *turn);
@@ -189,8 +255,9 @@ pub(crate) fn newest_of_each(
 
 /// Whether `issuer` itself linked something after `issued_seq` that was not read.
 ///
-/// `unread` holds the newest unread link of each author. Only the issuer's own
-/// link counts, so nobody can put another agent's attestation in doubt.
+/// `unread` holds, for each author, the newest place of what its own unread links
+/// lead to: the create action when the entry was read, and otherwise the link. A
+/// link by another agent never counts, whatever it leads to.
 pub(crate) fn has_newer_unread(
     unread: &HashMap<String, u32>,
     issuer: &str,
@@ -449,27 +516,93 @@ mod tests {
             .collect();
         items.push((ISSUER.to_string(), 4, (ISSUER, 4)));
         items.push((ISSUER.to_string(), 9, (ISSUER, 9)));
-        let (taken, left_out) = in_turns(items, 5);
-        assert_eq!(
-            taken,
-            [
-                (OTHER, 1099),
-                (ISSUER, 9),
-                (OTHER, 1098),
-                (ISSUER, 4),
-                (OTHER, 1097)
-            ]
-        );
-        assert_eq!(left_out.len(), 997);
+        for salt in 0..50_u8 {
+            let (mut taken, left_out) = in_turns(items.clone(), 5, &[salt]);
+            // The order between authors within one turn is drawn from the salt.
+            taken[..2].sort_unstable();
+            taken[2..4].sort_unstable();
+            let mut turns = [[(OTHER, 1099), (ISSUER, 9)], [(OTHER, 1098), (ISSUER, 4)]];
+            for turn in &mut turns {
+                turn.sort_unstable();
+            }
+            assert_eq!(taken[..2], turns[0]);
+            assert_eq!(taken[2..4], turns[1]);
+            assert_eq!(taken[4..], [(OTHER, 1097)]);
+            assert_eq!(left_out.len(), 997);
+        }
+    }
+
+    #[test]
+    fn many_keys_on_long_chains_leave_out_no_author_for_good() {
+        let hostile = (0..128_u32).map(|n| (format!("hostile-{n}"), 5000 + n));
+        let honest = (0..3_u32).map(|n| (format!("honest-{n}"), 4000));
+        let items: Vec<_> = hostile
+            .chain(honest)
+            .map(|(author, seq)| (author.clone(), seq, author))
+            .collect();
+        let mut reached = std::collections::BTreeSet::new();
+        for salt in 0..200_u32 {
+            let (taken, _) = in_turns(items.clone(), MAX_LINKS_READ, &salt.to_le_bytes());
+            assert_eq!(taken.len(), MAX_LINKS_READ);
+            reached.extend(taken.into_iter().filter(|who| who.starts_with("honest")));
+        }
+        assert_eq!(reached.len(), 3, "{reached:?}");
+    }
+
+    #[test]
+    fn each_author_is_read_newest_first_for_every_salt() {
+        let items: Vec<_> = (0..60_u32)
+            .map(|n| (format!("author-{}", n % 7), n, (n % 7, n)))
+            .collect();
+        for salt in 0..200_u8 {
+            let (taken, left_out) = in_turns(items.clone(), 25, &[salt]);
+            let mut last = HashMap::new();
+            for (author, seq) in taken.into_iter().chain(left_out) {
+                let newer = last.insert(author, seq);
+                assert!(newer.is_none_or(|newer| newer > seq), "salt {salt}");
+            }
+        }
     }
 
     #[test]
     fn a_limit_leaves_out_an_authors_oldest_items() {
         for seqs in [[1, 2, 3, 4], [3, 1, 4, 2]] {
             let items = seqs.map(|seq| (ISSUER.to_string(), seq, seq)).to_vec();
-            assert_eq!(in_turns(items.clone(), 2), (vec![4, 3], vec![2, 1]));
-            assert_eq!(in_turns(items, 9), (vec![4, 3, 2, 1], vec![]));
+            assert_eq!(
+                in_turns(items.clone(), 2, b"salt"),
+                (vec![4, 3], vec![2, 1])
+            );
+            assert_eq!(in_turns(items, 9, b"salt"), (vec![4, 3, 2, 1], vec![]));
         }
+    }
+
+    #[test]
+    fn a_standing_link_outranks_what_the_same_agents_other_links_show() {
+        use LinkState::{Stands, Unknown, Unread, Withdrawn};
+        for (links, expected) in [
+            (vec![], Unknown),
+            (vec![Withdrawn], Withdrawn),
+            (vec![Withdrawn, Stands], Stands),
+            (vec![Stands, Withdrawn], Stands),
+            // The unread link may stand.
+            (vec![Withdrawn, Unread], Unread),
+            (vec![Unread, Stands], Stands),
+        ] {
+            // Another agent's link to the same entry changes nothing.
+            let links = links.into_iter().map(|state| ((ISSUER, "entry"), state));
+            let states = strongest_states(links.chain([((OTHER, "entry"), Stands)]));
+            let found = states.get(&(ISSUER, "entry")).copied();
+            assert_eq!(found.unwrap_or_default(), expected);
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_no_key_names_nobody() {
+        for named in [None, Some(""), Some("é"), Some("u"), Some("uhCAkissuer")] {
+            assert!(!is_named(named, ISSUER), "{named:?}");
+        }
+        assert!(!is_named(Some(""), ""));
+        assert!(is_named(Some(ISSUER), ISSUER));
     }
 
     #[test]
@@ -487,6 +620,25 @@ mod tests {
         ] {
             let unread = newest_of_each(links);
             assert_eq!(has_newer_unread(&unread, ISSUER, 7), in_doubt, "{unread:?}");
+        }
+    }
+
+    #[test]
+    fn a_later_entry_only_another_agent_links_holds_back_no_attestation() {
+        use LinkState::{Stands, Unread, Withdrawn};
+        for (own_link, held_back) in [
+            (None, false),
+            (Some(Withdrawn), false),
+            (Some(Unread), true),
+            (Some(Stands), false),
+        ] {
+            // The issuer created the entry at place 8, and another agent links it.
+            let own_link = own_link.map(|state| (ISSUER, state));
+            let states = strongest_states(own_link.into_iter().chain([(OTHER, Stands)]));
+            let state = states.get(ISSUER).copied().unwrap_or_default();
+            let later = state.holds_back_earlier().then(|| (ISSUER.to_string(), 8));
+            let unread = newest_of_each(later);
+            assert_eq!(has_newer_unread(&unread, ISSUER, 7), held_back, "{state:?}");
         }
     }
 

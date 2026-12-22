@@ -16,9 +16,9 @@ use content_store_integrity::{Content, EntryTypes, LinkTypes, StringAnchor, ATTE
 use hdk::prelude::*;
 
 use issuer::{
-    has_newer_unread, in_turns, is_attestation_about, issuer_standing, newest_creates,
-    newest_of_each, withdrawn_by_author, CreatingAction, IssuerAction, IssuerStanding,
-    MAX_CREATES_CHECKED, MAX_ENTRY_BYTES, MAX_LINKS_READ,
+    has_newer_unread, in_turns, is_attestation_about, is_named, issuer_standing, newest_creates,
+    newest_of_each, strongest_states, withdrawn_by_author, CreatingAction, IssuerAction,
+    IssuerStanding, LinkState, MAX_CREATES_CHECKED, MAX_ENTRY_BYTES, MAX_LINKS_READ,
 };
 
 /// Network reads one subject walk will start for entries this conductor cannot
@@ -31,6 +31,13 @@ const NETWORK_READ_TIMEOUT_MS: u64 = 2_000;
 /// How long a subject walk goes on starting reads. A caller gives up after 60 s
 /// by default, and then loses what the walk had already proven.
 const WALK_TIME: Duration = Duration::from_secs(10);
+
+/// The random bytes that decide which linking agent a subject walk reads first.
+const SALT_BYTES: u32 = 16;
+
+/// The longest reason a revocation may give. With it a revocation stays far below
+/// [`MAX_ENTRY_BYTES`].
+const MAX_REASON_BYTES: usize = 1024;
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct IssueAttestationInput {
@@ -65,12 +72,17 @@ pub struct ProvenAttestation {
     pub content_id: String,
     pub attestation_kind: String,
     pub issuer_cid: String,
+    /// `Content.title`. A revocation issued by an older coordinator is told only by
+    /// it: `Revocation: ` and the title of what it revokes, and no `revocation`
+    /// block in the metadata.
+    pub title: String,
     pub metadata_json: String,
     /// Where the issuer's newest create action is on its own chain. It orders
     /// one issuer's attestations; it says nothing between issuers.
     pub issued_seq: u32,
-    /// Whether the issuer linked something to this subject later that was not read
-    /// here. It may replace or revoke this attestation.
+    /// Whether the issuer's own link leads to something later about this subject
+    /// that was not read here. It may replace or revoke this attestation. A link by
+    /// another agent never sets this.
     pub newer_unread: bool,
 }
 
@@ -79,8 +91,8 @@ pub struct ProvenAttestation {
 pub struct ProvenAttestations {
     pub attestations: Vec<ProvenAttestation>,
     /// Linked entries whose claim was not checked here: the entry, or a create
-    /// action by the issuer it names, is not known to this conductor, the entry
-    /// is too large, or the read reached a limit first.
+    /// action or link by the issuer it names, is not known to this conductor, the
+    /// entry is too large, or the read reached a limit first.
     /// It explains a short count and takes nothing from `attestations`.
     pub unproven: u32,
 }
@@ -269,19 +281,29 @@ pub fn get_attestations_for_subject(subject_cid: String) -> ExternResult<Vec<Att
 /// them, with the content each issuer signed.
 ///
 /// An entry is reported when it is an attestation that names this subject and the
-/// agent in its `author_id` created it. A delete counts only when the author of
-/// the deleted link or action made it. Every other linked entry is withheld
-/// and logged, and never fails the read. An entry linked twice is reported once.
+/// agent in its `author_id` both created it and linked it. A delete counts only when
+/// the author of the deleted link or action made it, so an issuer that deletes its
+/// link withdraws the attestation, whoever else links it. Every other linked entry
+/// is withheld and logged, and never fails the read. An entry linked twice is
+/// reported once.
 ///
-/// This conductor's own store answers first, so an issuer's withdrawal that has
-/// not reached it yet is not seen.
+/// An entry that its issuer created, and that only another agent is known to link,
+/// is withheld and counted in `unproven`. It puts nothing else in doubt: the issuer
+/// may never have reported it, and otherwise anyone could hold back an issuer's
+/// attestation by linking such an entry.
+///
+/// This is what one conductor holds at this moment, not everything that exists. Its
+/// own store answers first, so an issuer's later attestation, revocation or delete
+/// that has not reached it yet is not seen and is not reported as missing. Two peers
+/// can get different answers.
 ///
 /// Limits: one call follows at most [`MAX_LINKS_READ`] links, the newest of each
-/// linking agent first and in turns between them, and skips an entry above
-/// [`MAX_ENTRY_BYTES`]. What is not proven here is then asked of the network, at
-/// most [`MAX_NETWORK_READS`] times. No read starts after [`WALK_TIME`]. What a
-/// limit leaves out is counted in `unproven`, and what was proven is returned. An
-/// attestation whose issuer has a later unread link says so in `newer_unread`.
+/// linking agent first and in turns between them, in an order between agents that is
+/// drawn again for each call. It skips an entry above [`MAX_ENTRY_BYTES`]. What is
+/// not proven here is then asked of the network, at most [`MAX_NETWORK_READS`]
+/// times. No read starts after [`WALK_TIME`]. What a limit leaves out is counted in
+/// `unproven`, and what was proven is returned. An attestation whose issuer has a
+/// later unread link says so in `newer_unread`.
 ///
 /// On one entry it checks the signatures of at most [`MAX_CREATES_CHECKED`] create
 /// actions by the named issuer, the newest first. When none of those stands and
@@ -310,7 +332,8 @@ pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<Pr
             (author, create.action().action_seq(), (create, deletes))
         })
         .collect();
-    let (links, left_out) = in_turns(links, MAX_LINKS_READ);
+    let salt = random_bytes(SALT_BYTES)?;
+    let (links, left_out) = in_turns(links, MAX_LINKS_READ, &salt);
 
     let deadline = sys_time()?.saturating_add(&WALK_TIME);
     let mut found = ProvenAttestations::default();
@@ -321,6 +344,11 @@ pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<Pr
         .iter()
         .filter_map(|(create, _)| link_place(create))
         .collect();
+    let mut link_states: Vec<_> = linked
+        .iter()
+        .map(|(author, _, entry_hash)| ((entry_hash.clone(), author.clone()), LinkState::Unread))
+        .collect();
+    let mut proven: Vec<(EntryHash, ProvenAttestation)> = Vec::new();
     let mut settled = HashSet::with_capacity(links.len());
     let mut seen = HashSet::with_capacity(links.len());
     let mut not_proven_here = Vec::new();
@@ -333,23 +361,32 @@ pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<Pr
             continue;
         };
         let entry_hash = place.2.clone();
+        let link = (entry_hash.clone(), place.0.clone());
         if sys_time()? > deadline {
             unproven += 1;
             linked.push(place);
+            link_states.push((link, LinkState::Unread));
             continue;
         }
         let author = create.action().author();
         if withdrawn_by_author(&place.0, &signed_by(author, &deletes)) {
+            link_states.push((link, LinkState::Withdrawn));
             continue;
         }
         linked.push(place);
+        if !is_signed(&create) {
+            unproven += 1;
+            link_states.push((link, LinkState::Unread));
+            continue;
+        }
+        link_states.push((link, LinkState::Stands));
         if !seen.insert(entry_hash.clone()) {
             continue;
         }
         match read_linked(&entry_hash, subject_cid, GetOptions::local())? {
             LinkedEntry::Proven(attestation) => {
-                found.attestations.push(attestation);
-                settled.insert(entry_hash);
+                settled.insert(entry_hash.clone());
+                proven.push((entry_hash, attestation));
             }
             withheld if withheld.may_be_proven_later() => not_proven_here.push(entry_hash),
             withheld => {
@@ -376,8 +413,8 @@ pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<Pr
         let options = GetOptions::network().with_timeout_ms(NETWORK_READ_TIMEOUT_MS);
         match read_linked(&entry_hash, subject_cid, options) {
             Ok(LinkedEntry::Proven(attestation)) => {
-                found.attestations.push(attestation);
-                settled.insert(entry_hash);
+                settled.insert(entry_hash.clone());
+                proven.push((entry_hash, attestation));
             }
             // One unreadable entry must not fail the read of every other.
             withheld => {
@@ -394,10 +431,32 @@ pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<Pr
         }
     }
 
+    // An issuer reports an entry by linking it. Another agent's link to it says
+    // nothing, and may come first, so this is decided after every link.
+    let link_states = strongest_states(link_states);
+    let mut link_unread = Vec::new();
+    for (entry_hash, attestation) in proven {
+        let link = (entry_hash, attestation.issuer_cid.clone());
+        let state = link_states.get(&link).copied().unwrap_or_default();
+        if state == LinkState::Stands {
+            found.attestations.push(attestation);
+            continue;
+        }
+        let (entry_hash, issuer) = link;
+        warn!("entry {entry_hash} on {subject_cid} withheld: its issuer's link is {state:?}");
+        if state == LinkState::Unknown {
+            unproven += 1;
+        }
+        if state.holds_back_earlier() {
+            link_unread.push((issuer, attestation.issued_seq));
+        }
+    }
+
     let unread = linked
         .into_iter()
         .filter(|(_, _, entry_hash)| !settled.contains(entry_hash))
-        .map(|(author, seq, _)| (author, seq));
+        .map(|(author, seq, _)| (author, seq))
+        .chain(link_unread);
     let unread = newest_of_each(unread);
     for attestation in &mut found.attestations {
         attestation.newer_unread =
@@ -470,14 +529,32 @@ fn read_linked(
         return Ok(LinkedEntry::Unrelated);
     }
 
+    let standing = standing_of(content.author_id.as_deref(), &details);
+    let IssuerStanding::Proven { seq } = standing else {
+        return Ok(LinkedEntry::Unproven(standing));
+    };
+    Ok(LinkedEntry::Proven(ProvenAttestation {
+        cid: entry_hash.to_string(),
+        content_id: content.id,
+        attestation_kind: content.content_type,
+        issuer_cid: content.author_id.unwrap_or_default(),
+        title: content.title,
+        metadata_json: content.metadata_json,
+        issued_seq: seq,
+        // Only the walk over every link can tell.
+        newer_unread: false,
+    }))
+}
+
+/// Whether `named`, the `author_id` of an entry, created that entry.
+fn standing_of(named: Option<&str>, details: &EntryDetails) -> IssuerStanding {
+    let Some(named) = named.filter(|named| !named.is_empty()) else {
+        return IssuerStanding::Unnamed;
+    };
     // Only an action by the named issuer can prove or withdraw anything, so only
     // those are picked, and only what is picked has its signature checked.
-    let named = content.author_id.as_deref();
-    let issuer = named
-        .and_then(|named| AgentPubKey::try_from(named).ok())
-        .filter(|issuer| Some(issuer.to_string().as_str()) == named);
     let by_issuer =
-        |action: &&SignedActionHashed| Some(action.action().author()) == issuer.as_ref();
+        |action: &&SignedActionHashed| is_named(Some(named), &action.action().author().to_string());
     let actions = details.actions.iter().filter(by_issuer);
     let actions = actions.map(|action| IssuerAction {
         hash: action.as_hash(),
@@ -503,20 +580,7 @@ fn read_linked(
             }
         })
         .collect();
-    let standing = issuer_standing(named, &creators, left_out);
-    let IssuerStanding::Proven { seq } = standing else {
-        return Ok(LinkedEntry::Unproven(standing));
-    };
-    Ok(LinkedEntry::Proven(ProvenAttestation {
-        cid: entry_hash.to_string(),
-        content_id: content.id,
-        attestation_kind: content.content_type,
-        issuer_cid: content.author_id.unwrap_or_default(),
-        metadata_json: content.metadata_json,
-        issued_seq: seq,
-        // Only the walk over every link can tell.
-        newer_unread: false,
-    }))
+    issuer_standing(Some(named), &creators, left_out)
 }
 
 /// `author`, if it signed one of `actions`. The first that it signed settles it.
@@ -547,24 +611,27 @@ fn is_signed(action: &SignedActionHashed) -> bool {
 }
 
 pub fn revoke_attestation(input: RevokeAttestationInput) -> ExternResult<AttestationOutput> {
-    // Resolve the original attestation entry by its CID (entry hash).
-    // Note: `must_get_valid_record` accepts ActionHash only; we use `get` with
-    // AnyDhtHash (accepts EntryHash) to retrieve by the CID the caller holds.
+    if input.reason.len() > MAX_REASON_BYTES {
+        return Err(wasm_error!(WasmErrorInner::Guest(format!(
+            "revocation_reason_too_long: {} bytes, at most {MAX_REASON_BYTES}",
+            input.reason.len()
+        ))));
+    }
     let original_hash = EntryHash::try_from(input.attestation_cid.clone()).map_err(|e| {
         wasm_error!(WasmErrorInner::Guest(format!(
             "invalid attestation_cid: {e}"
         )))
     })?;
-    let original_record = get(
-        AnyDhtHash::from(original_hash.clone()),
-        GetOptions::default(),
-    )?
-    .ok_or_else(|| wasm_error!(WasmErrorInner::Guest("attestation not found".into())))?;
-    let original_content: content_store_integrity::Content = original_record
-        .entry()
-        .to_app_option()
-        .map_err(|e| wasm_error!(WasmErrorInner::Guest(format!("decode: {e}"))))?
-        .ok_or_else(|| wasm_error!(WasmErrorInner::Guest("not a Content entry".into())))?;
+    // Only the agent that issued the original may revoke it. This conductor holds
+    // what this agent issued, so its own store decides. The details still answer
+    // after another agent deleted the entry, which `get` does not.
+    let Some(Details::Entry(details)) = get_details(original_hash, GetOptions::local())? else {
+        return Err(wasm_error!(WasmErrorInner::Guest(
+            "attestation not found".into()
+        )));
+    };
+    let original_content = Content::try_from(&details.entry)
+        .map_err(|e| wasm_error!(WasmErrorInner::Guest(format!("decode: {e:?}"))))?;
 
     if !original_content.content_type.starts_with("attestation:") {
         return Err(wasm_error!(WasmErrorInner::Guest(
@@ -584,8 +651,18 @@ pub fn revoke_attestation(input: RevokeAttestationInput) -> ExternResult<Attesta
         )));
     }
 
+    if !matches!(
+        standing_of(Some(&original_issuer), &details),
+        IssuerStanding::Proven { .. }
+    ) {
+        return Err(wasm_error!(WasmErrorInner::Guest(
+            "the attestation names this agent, but this agent did not issue it".into()
+        )));
+    }
+
     let metadata: serde_json::Value = serde_json::from_str(&original_content.metadata_json)
         .map_err(|e| wasm_error!(WasmErrorInner::Guest(format!("decode metadata: {e}"))))?;
+    let text = |field: &str| metadata[field].as_str().unwrap_or_default().to_string();
 
     let revoked_at = format!("{:?}", sys_time()?);
     let revocation = serde_json::json!({
@@ -594,40 +671,22 @@ pub fn revoke_attestation(input: RevokeAttestationInput) -> ExternResult<Attesta
         "supersedes_cid": input.attestation_cid,
     });
 
-    let subject_cid = metadata["subject_cid"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
-    let subject_kind = metadata["subject_kind"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
-
-    // Only the agent that issued the original may revoke it. This conductor holds
-    // what this agent issued, so its own store decides.
-    if !matches!(
-        read_linked(&original_hash, &subject_cid, GetOptions::local())?,
-        LinkedEntry::Proven(_)
-    ) {
-        return Err(wasm_error!(WasmErrorInner::Guest(
-            "the attestation names this agent, but this agent did not issue it".into()
-        )));
-    }
-
-    // The revocation is a new Content entry of the same kind (proof_class = "revocation"),
-    // carrying the revocation block in metadata so peers can detect the supersession.
+    // The revocation is a new Content entry of the same kind. Its `revocation` block
+    // names what it revokes. It copies neither the title nor the evidence of the
+    // original: an original near the size limit must stay revocable, and a reader
+    // that misses the block must not take the revocation for another report.
     let revoke_input = IssueAttestationInput {
-        attestation_kind: original_content.content_type.clone(),
-        subject_cid,
-        subject_kind,
-        title: format!("Revocation: {}", original_content.title),
-        description: Some(format!("Revoked: {}", input.reason)),
+        attestation_kind: original_content.content_type,
+        subject_cid: text("subject_cid"),
+        subject_kind: text("subject_kind"),
+        title: "Revocation".to_string(),
+        description: Some("Revoked by its issuer".to_string()),
         reach: original_content.reach,
-        metadata: metadata["evidence_json"]["summary_metric"].clone(),
+        metadata: serde_json::json!({}),
         parent_governance_action_cid: None,
         vote_value: None,
         proof_class: "revocation".to_string(),
-        proof_evidence: metadata["proof_evidence"].clone(),
+        proof_evidence: serde_json::json!({ "class": "witness" }),
         expires_at: None,
     };
 

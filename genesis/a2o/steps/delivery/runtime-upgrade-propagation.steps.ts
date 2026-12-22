@@ -2844,10 +2844,10 @@ async function ensureSecondCanaryApplied(world: E2EWorld): Promise<void> {
  *
  * So this asks BY CID, the way `scripts/release-attestation-probe.ts` and the
  * controller's own `release_attestation.rs` ask — the driver's read-only
- * `attestations <releaseCid>` verb (link walk for authenticated issuers, entry
- * read for context, same qualifying classification: soak pass, non-builder,
- * one voice per distinct agent). Read from the ATTESTER's own conductor, where
- * `author_id === issuer` holds by construction.
+ * `attestations <releaseCid>` verb (one read of the attestations their named
+ * issuers created, same qualifying classification: soak pass, non-builder, one
+ * voice per distinct agent). Read from the ATTESTER's own conductor, which holds
+ * its own report first.
  */
 async function ensureSecondAttested(world: E2EWorld): Promise<void> {
   const c = ceremony();

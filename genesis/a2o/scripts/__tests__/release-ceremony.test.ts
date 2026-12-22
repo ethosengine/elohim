@@ -43,6 +43,12 @@ import {
   type Flags,
   type PeerConfig,
 } from '../release-ceremony.js';
+import {
+  attestationContentId,
+  countQualifying,
+  RIDDEN_ATTESTATION_KIND,
+  type ProvenAttestation,
+} from '../release-votes.js';
 
 // From workspace-release-it8-fleet-cut.json (2026-09-06) — see module doc.
 const IT8_CHANNEL_ID = 'runtime:coordinators:elohim:workspace';
@@ -848,5 +854,124 @@ describe('channel create --transport doorway — resumes a half-created channel'
     } finally {
       server.close();
     }
+  });
+});
+
+// The count reads one payload. The forged pass and the old revocation below were
+// each counted while an issuer's report was read back by content id.
+const RELEASE = 'bafkr4irelease';
+const ALICE = 'uhCAkAlice';
+
+/** One of Alice's proven attestations about the release. */
+function proven(
+  cid: string,
+  issuedSeq: number,
+  proof: Record<string, unknown>,
+  more: Partial<ProvenAttestation> & { revocation?: unknown } = {}
+): ProvenAttestation {
+  const { revocation, ...row } = more;
+  return {
+    cid,
+    content_id: attestationContentId(RIDDEN_ATTESTATION_KIND, ALICE, RELEASE),
+    attestation_kind: RIDDEN_ATTESTATION_KIND,
+    issuer_cid: ALICE,
+    title: 'Release soak',
+    metadata_json: JSON.stringify({
+      subject_cid: RELEASE,
+      proof_evidence: { kind: 'release-soak', releaseCid: RELEASE, ...proof },
+      revocation,
+    }),
+    issued_seq: issuedSeq,
+    newer_unread: false,
+    ...row,
+  };
+}
+
+const PASS = { outcome: 'pass', deviceArchetype: 'workstation' };
+const FAIL = { outcome: 'fail', deviceArchetype: 'workstation' };
+
+/**
+ * Counts what a stub conductor returns. The stub answers a read by content id
+ * with a forged pass under Alice's name, and records every function called.
+ */
+async function count(
+  attestations: ProvenAttestation[],
+  { unproven = 0, builder = null }: { unproven?: number; builder?: string | null } = {}
+) {
+  const calls: string[] = [];
+  const { votes } = await countQualifying(
+    fnName => {
+      calls.push(fnName);
+      if (fnName === 'get_proven_attestations_for_subject')
+        return Promise.resolve({ attestations, unproven });
+      const { metadata_json } = proven('forged', 99, PASS);
+      return Promise.resolve({ content: { author_id: ALICE, metadata_json } });
+    },
+    RELEASE,
+    builder
+  );
+  assert.deepEqual(calls, ['get_proven_attestations_for_subject']);
+  return votes;
+}
+
+describe('countQualifying', () => {
+  it('counts one passing report per issuer and excludes the builder', async () => {
+    const reports = [proven('a', 3, PASS), proven('b', 5, PASS)];
+    const votes = await count(reports);
+    assert.equal(votes.qualifying, 1);
+    assert.equal(votes.total, 1);
+    assert.deepEqual(votes.byArchetype, { workstation: 1 });
+
+    const own = await count(reports, { builder: ALICE });
+    assert.equal(own.qualifying, 0);
+    assert.equal(own.builderExcluded, 1);
+  });
+
+  it("counts an issuer's failing report, not a forged pass under its name", async () => {
+    const votes = await count([proven('a', 3, FAIL)], { unproven: 1 });
+    assert.equal(votes.qualifying, 0);
+    assert.equal(votes.failed, 1);
+    assert.equal(votes.unresolved, 1);
+    assert.equal(votes.linkedCount, 2);
+  });
+
+  it('lets a later failing report replace an earlier pass', async () => {
+    const votes = await count([proven('a', 3, PASS), proven('b', 7, FAIL)]);
+    assert.equal(votes.qualifying, 0);
+    assert.equal(votes.failed, 1);
+  });
+
+  it('counts neither a revoked report nor its revocation', async () => {
+    const report = proven('a', 3, PASS);
+    const revocation = proven('r', 5, {}, { revocation: { supersedes_cid: 'a' } });
+    assert.equal((await count([report, revocation])).qualifying, 0);
+    // An older coordinator copied the evidence and marked only the title.
+    const old = proven('r', 5, PASS, { title: 'Revocation: Release soak' });
+    assert.equal((await count([report, old])).qualifying, 0);
+    assert.equal((await count([old])).qualifying, 0);
+    assert.equal((await count([report, old, proven('b', 8, PASS)])).qualifying, 1);
+  });
+
+  it('leaves a pass unresolved while its issuer has something later unread', async () => {
+    const votes = await count([proven('a', 3, PASS, { newer_unread: true })]);
+    assert.equal(votes.qualifying, 0);
+    assert.equal(votes.unresolved, 1);
+  });
+
+  it("does not count a copy that keeps another issuer's content id", async () => {
+    const votes = await count([proven('a', 3, PASS, { issuer_cid: 'uhCAkBob' })]);
+    assert.equal(votes.qualifying, 0);
+    assert.equal(votes.provenanceMismatched, 1);
+  });
+
+  it('does not count a report about another release', async () => {
+    const votes = await count([proven('a', 3, { ...PASS, releaseCid: 'bafkr4iother' })]);
+    assert.equal(votes.qualifying, 0);
+    assert.equal(votes.unresolved, 1);
+  });
+
+  it('fails when the coordinator lacks the function', async () => {
+    const missing = async () => Promise.reject(new Error('zome function does not exist'));
+    await assert.rejects(countQualifying(missing, RELEASE, null), /does not exist/);
   });
 });

@@ -6,9 +6,11 @@
  *
  * This probe drives the SAME rail
  * `elohim-storage/src/services/release_attestation.rs` composes —
- * `content_store::issue_attestation` to author, then the conductor's own
- * link walk + entry read to count. It is the wire-level mirror of that module,
- * so it can run against a mesh whose storage binary predates it. It STARTS
+ * `content_store::issue_attestation` to author, then
+ * `content_store::get_proven_attestations_for_subject` to count. The count itself
+ * is `release-votes.ts`, the wire-level mirror of that module, so it can run
+ * against a mesh whose storage binary predates it. The coordinator must have that
+ * function; without it the count fails. It STARTS
  * NOTHING: the mesh must already be up.
  *
  * ## Legs
@@ -26,8 +28,8 @@
  *      anchored on the release CID. Both land.
  *   3. The release's own BUILDER authors one — the C1 negative control.
  *   4. A THIRD peer counts, through ITS OWN conductor, applying the reader's
- *      rule: the link walk gives the AUTHENTICATED (cid, issuer) pairs; the
- *      entry read gives `author_id` + context; the two must agree.
+ *      rule: only an attestation its named issuer created, one voice per issuer,
+ *      its newest report that it has not revoked.
  *
  * ## Measured substrate defect and projection-id regression axis
  *
@@ -38,7 +40,8 @@
  *     releases independently resolvable for one issuer and kind.
  *   - **Provenance laundering** — the generic content-replication path
  *     re-authors that id on receiving peers under THEIR key, so the projected
- *     `issuer_cid` for a foreign attestation is the local agent.
+ *     `issuer_cid` for a foreign attestation is the local agent. A copy keeps
+ *     the content id of its first issuer, which is how the count tells it.
  *
  * The probe prints the SQL projection alongside the conductor read precisely so
  * the divergence is visible in the transcript.
@@ -58,13 +61,14 @@
  */
 import { AdminWebsocket, AppWebsocket, encodeHashToBase64 } from '@holochain/client';
 
-const APP_ID = 'elohim';
+import {
+  attestationContentId,
+  countQualifying,
+  RIDDEN_ATTESTATION_KIND as RIDDEN_KIND,
+  SOAK_DISCRIMINATOR,
+} from './release-votes.js';
 
-/** The existing generated kind release attestations ride — see the module docs
- *  in `release_attestation.rs` for why device-health and not content-quality. */
-const RIDDEN_KIND = 'attestation:device-health';
-/** `metadata_json.proof_evidence.kind` discriminator. */
-const SOAK_DISCRIMINATOR = 'release-soak';
+const APP_ID = 'elohim';
 
 interface PeerSpec {
   name: string;
@@ -171,112 +175,6 @@ function soakInput(opts: {
   };
 }
 
-/** The coordinator's deterministic content id (content_store/src/attestation.rs). */
-const attestationContentId = (kind: string, issuer: string, subject: string) =>
-  `attest-${kind}-${issuer}-${subject}`;
-
-type Verdict =
-  | { v: 'qualifies'; agent: string; archetype: string }
-  | { v: 'excluded' }
-  | { v: 'failed' }
-  | { v: 'provenance-mismatch'; linkIssuer: string; entryAuthor: string | null }
-  | { v: 'unresolved'; why: string }
-  | { v: 'not-release-evidence' };
-
-/**
- * Wire mirror of `release_attestation::classify` + `::tally`.
- * Reads THROUGH the conductor: the link walk supplies the authenticated issuer,
- * the entry read supplies the context, and the two must agree.
- */
-async function countQualifying(reader: Peer, releaseCid: string, builderAgent: string) {
-  const linked: any[] = (await reader.call('get_attestations_for_subject', releaseCid)) as any[];
-  const issuers = [...new Set(linked.map(l => String(l.issuer_cid)))];
-  const verdicts: Verdict[] = [];
-  for (const issuer of issuers) {
-    const got: any = await reader.call('get_content_by_id', {
-      id: attestationContentId(RIDDEN_KIND, issuer, releaseCid),
-    });
-    if (!got?.content) {
-      verdicts.push({ v: 'unresolved', why: 'entry not on this conductor' });
-      continue;
-    }
-    const c = got.content;
-    if (c.author_id !== issuer) {
-      verdicts.push({
-        v: 'provenance-mismatch',
-        linkIssuer: issuer,
-        entryAuthor: c.author_id ?? null,
-      });
-      continue;
-    }
-    let meta: any = {};
-    try {
-      meta = JSON.parse(c.metadata_json ?? '{}');
-    } catch {
-      verdicts.push({ v: 'unresolved', why: 'metadata_json unparseable' });
-      continue;
-    }
-    const pe = meta.proof_evidence ?? {};
-    if (meta.subject_cid !== releaseCid || pe.releaseCid !== releaseCid) {
-      verdicts.push({
-        v: 'unresolved',
-        why: `id collision — resolved to ${pe.releaseCid ?? 'a non-release entry'}`,
-      });
-      continue;
-    }
-    if (pe.kind !== SOAK_DISCRIMINATOR || meta.revocation) {
-      verdicts.push({ v: 'not-release-evidence' });
-      continue;
-    }
-    if (issuer === builderAgent) {
-      verdicts.push({ v: 'excluded' });
-      continue;
-    }
-    if (pe.outcome !== 'pass') {
-      verdicts.push({ v: 'failed' });
-      continue;
-    }
-    verdicts.push({
-      v: 'qualifies',
-      agent: issuer,
-      archetype: String(pe.deviceArchetype ?? 'unknown'),
-    });
-  }
-
-  const byArchetype: Record<string, number> = {};
-  const counted = new Set<string>();
-  let qualifying = 0,
-    total = 0,
-    excluded = 0,
-    failed = 0,
-    mismatched = 0,
-    unresolved = 0;
-  for (const v of verdicts) {
-    if (v.v === 'not-release-evidence') continue;
-    total += 1;
-    if (v.v === 'qualifies') {
-      if (counted.has(v.agent)) continue;
-      counted.add(v.agent);
-      qualifying += 1;
-      byArchetype[v.archetype] = (byArchetype[v.archetype] ?? 0) + 1;
-    } else if (v.v === 'excluded') excluded += 1;
-    else if (v.v === 'failed') failed += 1;
-    else if (v.v === 'provenance-mismatch') mismatched += 1;
-    else unresolved += 1;
-  }
-  return {
-    linkedCount: linked.length,
-    qualifying,
-    total,
-    byArchetype,
-    excluded,
-    failed,
-    mismatched,
-    unresolved,
-    verdicts,
-  };
-}
-
 /** The SQL projection, printed for CONTRAST — it is not the reader's source. */
 async function projection(http: number, releaseCid: string) {
   const url =
@@ -339,8 +237,8 @@ async function main() {
   const window = () => ({ windowStart: new Date(Date.now() - 600_000), windowEnd: new Date() });
 
   // ---- 0. Extern delivery + FLOOR 1 is real ------------------------------
-  const emptyRead = await c.call('get_attestations_for_subject', RELEASE);
-  console.log(`extern delivery ok — link walk for a fresh cid = ${JSON.stringify(emptyRead)}`);
+  const emptyRead = await c.call('get_proven_attestations_for_subject', RELEASE);
+  console.log(`extern delivery ok — the read for a fresh cid = ${JSON.stringify(emptyRead)}`);
 
   const floor1 = await refused('floor1', () =>
     a.call('issue_attestation', {
@@ -464,13 +362,11 @@ async function main() {
 
   // ---- 4. The third peer counts, through its OWN conductor ----------------
   const deadline = Date.now() + GOSSIP_DEADLINE_SECS * 1000;
-  let evidence = await countQualifying(c, RELEASE, builderAgent);
+  let { votes: evidence, verdicts } = await countQualifying(c.call, RELEASE, builderAgent);
   while (Date.now() < deadline && evidence.total < 3) {
     await new Promise(r => setTimeout(r, 15_000));
-    evidence = await countQualifying(c, RELEASE, builderAgent);
-    console.log(
-      `  …${c.name} link walk sees ${evidence.linkedCount}/3; qualifying=${evidence.qualifying}`
-    );
+    ({ votes: evidence, verdicts } = await countQualifying(c.call, RELEASE, builderAgent));
+    console.log(`  …${c.name} sees ${evidence.linkedCount}/3; qualifying=${evidence.qualifying}`);
   }
 
   console.log(
@@ -479,13 +375,13 @@ async function main() {
       linkedCount: evidence.linkedCount,
       qualifying: evidence.qualifying,
       total: evidence.total,
-      excluded: evidence.excluded,
-      mismatched: evidence.mismatched,
+      excluded: evidence.builderExcluded,
+      mismatched: evidence.provenanceMismatched,
       unresolved: evidence.unresolved,
       byArchetype: evidence.byArchetype,
     })
   );
-  for (const v of evidence.verdicts) console.log('   verdict:', JSON.stringify(v));
+  for (const v of verdicts) console.log('   verdict:', JSON.stringify(v));
 
   // Contrast: the SQL projection, which is NOT the reader's source.
   const proj = await projection(c.http, RELEASE);
@@ -500,7 +396,7 @@ async function main() {
   }
 
   // ---- Verdict ------------------------------------------------------------
-  if (evidence.qualifying === 2 && evidence.excluded === 1 && evidence.total === 3) {
+  if (evidence.qualifying === 2 && evidence.builderExcluded === 1 && evidence.total === 3) {
     const arch = Object.keys(evidence.byArchetype).sort().join(',');
     if (arch !== 'home-server,workstation')
       throw new Error(`byArchetype not context-bearing: ${JSON.stringify(evidence.byArchetype)}`);
@@ -518,17 +414,16 @@ async function main() {
         `links after ${GOSSIP_DEADLINE_SECS}s. A threshold reader cannot count attestations its ` +
         `own conductor cannot see. (Not a defect in this rail — a substrate convergence question.)`
     );
-  if (evidence.mismatched > 0)
+  if (evidence.provenanceMismatched > 0)
     console.log(
-      `  - PROVENANCE LAUNDERING: ${evidence.mismatched} entr(ies) whose author_id disagrees with ` +
-        `the link-walk issuer — a re-authored copy shadowing the real one. Fail-closed here, but ` +
-        `it deflates the count. Root: the issuer-bound Content is replicated as an ` +
-        `ordinary content id.`
+      `  - PROVENANCE LAUNDERING: ${evidence.provenanceMismatched} entr(ies) whose content id ` +
+        `names another issuer — a re-authored copy. It is never counted. Root: the issuer-bound ` +
+        `Content is replicated as an ordinary content id.`
     );
   if (evidence.unresolved > 0)
     console.log(
-      `  - UNRESOLVED: ${evidence.unresolved}. The subject-bearing attestation id was not present ` +
-        `on this conductor, or a stale/legacy entry failed the release cross-check.`
+      `  - UNRESOLVED: ${evidence.unresolved}. The named issuer is not proven to have made and linked it here ` +
+        `(its action may not have arrived), or an entry failed the release cross-check.`
     );
   console.log(`  authored: ${JSON.stringify(authored)}`);
   console.log(

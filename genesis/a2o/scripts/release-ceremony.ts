@@ -139,6 +139,8 @@ import {
   decodeHashFromBase64,
 } from '@holochain/client';
 
+import { countQualifying } from './release-votes.js';
+
 const APP_ID = 'elohim';
 const ROLE = 'lamad'; // the role name carrying the content_store cell — same as the oracle
 const ZOME = 'content_store';
@@ -1573,110 +1575,12 @@ async function cmdRevert(
 //
 // So evidence for a specific release is asked for BY CID, the way
 // `scripts/release-attestation-probe.ts` and the storage controller's own
-// `release_attestation.rs` ask: walk `get_attestations_for_subject <cid>` for
-// the authenticated (cid, issuer) pairs, read each issuer's entry back for its
-// context, and classify. This verb is that read and nothing else — it authors
-// NOTHING (the probe, by contrast, authors attestations as part of its own
-// legs and must never be invoked to merely observe).
+// `release_attestation.rs` ask: one `get_proven_attestations_for_subject <cid>`
+// call, which returns each attestation its named issuer created with the content
+// that was checked, and one classification (`release-votes.ts`). This verb is that
+// read and nothing else — it authors NOTHING (the probe, by contrast, authors
+// attestations as part of its own legs and must never be invoked to merely observe).
 // =============================================================================
-
-/** The generated attestation kind release soak evidence rides (release_attestation.rs). */
-const RIDDEN_ATTESTATION_KIND = 'attestation:device-health';
-/** `metadata_json.proof_evidence.kind` discriminator for release-soak evidence. */
-const SOAK_DISCRIMINATOR = 'release-soak';
-
-/** The coordinator's deterministic content id (content_store/src/attestation.rs). */
-function attestationContentId(kind: string, issuer: string, subject: string): string {
-  return `attest-${kind}-${issuer}-${subject}`;
-}
-
-interface QualifyingEvidence {
-  linkedCount: number;
-  qualifying: number;
-  total: number;
-  builderExcluded: number;
-  failed: number;
-  provenanceMismatched: number;
-  unresolved: number;
-  byArchetype: Record<string, number>;
-}
-
-/**
- * Wire mirror of `release_attestation::classify` + `::tally`, and of
- * `release-attestation-probe.ts`'s `countQualifying`: the link walk supplies
- * the AUTHENTICATED issuer, the entry read supplies the context, and the two
- * must agree. One qualifying voice per agent — a peer that attests twice does
- * not become two peers. The builder's own never counts (C1).
- */
-async function countQualifying(
-  conn: Awaited<ReturnType<typeof conductor>>,
-  releaseCid: string,
-  builderAgent: string | null
-): Promise<QualifyingEvidence> {
-  const linked: any[] = (await conn.call('get_attestations_for_subject', releaseCid)) as any[];
-  const issuers = [...new Set(linked.map((l: any) => String(l.issuer_cid)))];
-  const evidence: QualifyingEvidence = {
-    linkedCount: linked.length,
-    qualifying: 0,
-    total: 0,
-    builderExcluded: 0,
-    failed: 0,
-    provenanceMismatched: 0,
-    unresolved: 0,
-    byArchetype: {},
-  };
-  const counted = new Set<string>();
-
-  for (const issuer of issuers) {
-    const got: any = await conn.call('get_content_by_id', {
-      id: attestationContentId(RIDDEN_ATTESTATION_KIND, issuer, releaseCid),
-    });
-    const content = got?.content;
-    if (!content) {
-      evidence.total += 1;
-      evidence.unresolved += 1;
-      continue;
-    }
-    if (content.author_id !== issuer) {
-      // Provenance laundering: the generic replication path re-authors the id
-      // under the RECEIVING peer's key. Counted, never trusted.
-      evidence.total += 1;
-      evidence.provenanceMismatched += 1;
-      continue;
-    }
-    let meta: any = {};
-    try {
-      meta = JSON.parse(content.metadata_json ?? '{}');
-    } catch {
-      evidence.total += 1;
-      evidence.unresolved += 1;
-      continue;
-    }
-    const proof = meta.proof_evidence ?? {};
-    if (meta.subject_cid !== releaseCid || proof.releaseCid !== releaseCid) {
-      evidence.total += 1;
-      evidence.unresolved += 1;
-      continue;
-    }
-    // Not release-soak evidence at all (or revoked): not part of the denominator.
-    if (proof.kind !== SOAK_DISCRIMINATOR || meta.revocation) continue;
-    evidence.total += 1;
-    if (builderAgent !== null && issuer === builderAgent) {
-      evidence.builderExcluded += 1;
-      continue;
-    }
-    if (proof.outcome !== 'pass') {
-      evidence.failed += 1;
-      continue;
-    }
-    if (counted.has(issuer)) continue;
-    counted.add(issuer);
-    evidence.qualifying += 1;
-    const archetype = String(proof.deviceArchetype ?? 'unknown');
-    evidence.byArchetype[archetype] = (evidence.byArchetype[archetype] ?? 0) + 1;
-  }
-  return evidence;
-}
 
 /**
  * `attestations <releaseCid> [--as <peer>] [--builder <peerName|agentKey>]`.
@@ -1684,12 +1588,12 @@ async function countQualifying(
  * ALWAYS emits one JSON object to stdout (rail #5) and exits 0 on a successful
  * read — "no evidence yet" is `qualifying: 0`, an answer, never an error.
  *
- * Read it from the ATTESTER's own conductor (`--as james`) when you can: an
- * issuer's own entry resolves under its own key, so `author_id === issuer`
- * holds by construction, while a foreign read can legitimately land on the
- * locally re-authored projection and classify as `provenanceMismatched` — a
- * measured substrate defect (see `release-attestation-probe.ts`'s module doc)
- * that DEFLATES a count and would read as absent evidence.
+ * A conductor on a coordinator without `get_proven_attestations_for_subject`
+ * fails the read: the exit is non-zero and there is no count.
+ *
+ * The answer is what that conductor holds at this moment. Read it from the
+ * ATTESTER's own conductor (`--as james`) when you can: it holds its own report
+ * before the report has reached any other peer.
  */
 async function cmdAttestations(
   releaseCid: string,
@@ -1727,7 +1631,7 @@ async function cmdAttestations(
     }
   }
 
-  const evidence = await countQualifying(conn, releaseCid, builderAgent);
+  const { votes: evidence } = await countQualifying(conn.call, releaseCid, builderAgent);
   console.log(
     JSON.stringify(
       {
