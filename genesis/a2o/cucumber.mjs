@@ -49,6 +49,17 @@ const base = {
 
 export default function () {
   return {
+    // Cuts links and kills processes, so it runs only through scripts/f3/confined.sh.
+    'partition-recovery': {
+      requireModule: ['tsx'],
+      require: [
+        'steps/devflow/devices-share-one-berth.steps.ts',
+        'steps/devflow/landing-queue.steps.ts',
+      ],
+      paths: ['features/devflow/landing-queue.feature'],
+      tags: '@confined',
+      format: ['progress', ['json', jsonReportPath]],
+    },
     'build-forecast': {
       requireModule: ['tsx'],
       require: ['steps/devflow/build-forecast.steps.ts'],

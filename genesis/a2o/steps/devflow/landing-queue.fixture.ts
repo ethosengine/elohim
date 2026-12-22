@@ -7,13 +7,17 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import {
+  DEV,
   type Device,
   env,
   EPR,
@@ -23,9 +27,13 @@ import {
   type Label,
   leases,
   must,
+  type Outcome,
+  peerStatus,
   repository,
   runSync,
   spawnTracked,
+  startDaemon,
+  stopDaemon,
   type TrackedOutcome,
 } from './devices-share-one-berth.fixture.js';
 import { seedGateClosure, stubTools } from './gate-closure.seed.js';
@@ -66,9 +74,12 @@ interface IntentSettlement {
   commit?: string;
 }
 
-interface LandingIntent {
+export interface LandingIntent {
   change?: string;
   intent?: string;
+  device?: string;
+  own?: boolean;
+  verified?: boolean;
   closures: Record<string, string>;
   state?: string;
   settled?: IntentSettlement[];
@@ -124,6 +135,8 @@ export async function landingHousehold(): Promise<LandingFixture> {
     d.extraEnv = {
       ...d.extraEnv,
       TMPDIR: d.dir,
+      // The fixture HOME hides a toolchain kept under the host's; the gate looks for its pin.
+      ...(process.env.RUSTUP_HOME ? { RUSTUP_HOME: process.env.RUSTUP_HOME } : {}),
       BRIT_STUB_AGENT: `${'a'.repeat(63)}${d.label === 'A' ? 'a' : 'b'}`,
     };
     symlinkSync(join(repository, 'node_modules'), join(d.dir, 'node_modules'));
@@ -361,4 +374,309 @@ export async function holdSeconds(output: TrackedOutcome): Promise<number> {
   const held = found.held.at(-1);
   assert.ok(held, `push has no held marker:\n${output.stdout}\n${output.stderr}`);
   return Number(held[1]);
+}
+
+// ---------------------------------------------------------------- partition recovery
+
+/** The lease limit these landings use. It must exceed the 30-second fence margin to confirm at all. */
+export const LANDING_TTL_S = 60;
+
+/** Refuse to start daemons or kill anything where this host's network or processes are in reach. */
+export function assertConfined(): void {
+  const links = Object.keys(networkInterfaces()).filter(name => name !== 'lo');
+  const first = readFileSync('/proc/1/comm', 'utf8').trim();
+  assert.ok(
+    links.length === 0 && first === 'bwrap',
+    `not confined (links: ${links.join(' ') || 'none'}, pid 1: ${first}); run it through scripts/f3/confined.sh`
+  );
+}
+
+/** The path of a tool the fixture runs for real, not through a stand-in. */
+export function realTool(name: string): string {
+  return must(runSync(['bash', '-c', `command -v ${name}`]), `find ${name} on PATH`).stdout.trim();
+}
+
+// Loaded into the daemons alone. While $LINK_CUT exists their IP datagrams vanish and the sender
+// sees success, as with an unplugged cable. The file grows one byte per datagram dropped.
+const LINK_SHIM = String.raw`#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <unistd.h>
+static int cut(int fd) {
+  const char *flag = getenv("LINK_CUT");
+  int type = 0, dom = 0;
+  socklen_t n = sizeof type, m = sizeof dom;
+  if (!flag || access(flag, F_OK)) return 0;
+  getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &n);
+  getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &dom, &m);
+  if (type != SOCK_DGRAM || (dom != AF_INET && dom != AF_INET6)) return 0;
+  int log = open(flag, O_WRONLY | O_APPEND);
+  if (log >= 0) { (void)!write(log, ".", 1); close(log); }
+  return 1;
+}
+ssize_t sendmsg(int fd, const struct msghdr *msg, int flags) {
+  static ssize_t (*real)(int, const struct msghdr *, int);
+  if (!real) real = dlsym(RTLD_NEXT, "sendmsg");
+  if (!cut(fd)) return real(fd, msg, flags);
+  ssize_t sent = 0;
+  for (size_t i = 0; i < msg->msg_iovlen; i++) sent += msg->msg_iov[i].iov_len;
+  return sent;
+}
+ssize_t sendto(int fd, const void *b, size_t len, int flags, const struct sockaddr *to, socklen_t tl) {
+  static ssize_t (*real)(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
+  if (!real) real = dlsym(RTLD_NEXT, "sendto");
+  return cut(fd) ? (ssize_t)len : real(fd, b, len, flags, to, tl);
+}
+`;
+
+const linkFlag = (f: Fixture) => join(f.base, 'link-cut');
+
+/** Restart both daemons behind a link this fixture can cut while they keep running. */
+export async function wireLink(f: Fixture): Promise<void> {
+  const source = join(f.base, 'link.c');
+  const shim = join(f.base, 'link.so');
+  writeFileSync(source, LINK_SHIM);
+  must(runSync(['cc', '-shared', '-fPIC', '-O2', '-o', shim, source, '-ldl']), 'build link shim');
+  for (const d of Object.values(f.devices)) {
+    await stopDaemon(d);
+    d.daemonEnv = { LD_PRELOAD: shim, LINK_CUT: linkFlag(f) };
+    startDaemon(f, d);
+  }
+}
+
+export function cutLink(f: Fixture): void {
+  writeFileSync(linkFlag(f), '');
+}
+
+/** Restore the link; returns how many datagrams the cut dropped. */
+export function joinLink(f: Fixture): number {
+  const dropped = statSync(linkFlag(f)).size;
+  rmSync(linkFlag(f));
+  return dropped;
+}
+
+/** Give device `d` its own bare copy of dev, as the `origin` its pushes land on. */
+export function privateRemote(f: Fixture, d: Device): string {
+  const bare = join(d.dir, 'isolated.git');
+  must(git(f.base, ['clone', '-q', '--bare', f.origin, bare]), 'copy dev');
+  must(git(d.repo, ['remote', 'set-url', 'origin', bare]), 'land on the copy');
+  return bare;
+}
+
+export function devOf(bare: string): string {
+  return must(git(bare, ['rev-parse', 'refs/heads/dev']), `read dev of ${bare}`).stdout.trim();
+}
+
+/**
+ * Hold whoever moves dev in `bare`, after the ref has moved and before the pusher hears of it.
+ * `committed` runs before receive-pack reports. A post-receive hook runs after, and brit leaves it.
+ * Git runs it for a refused update in a batch too, so only the first mover is held.
+ */
+export function holdAfterMove(bare: string): { moved: () => boolean; lift: () => void } {
+  const hook = join(bare, 'hooks/reference-transaction');
+  const moved = join(bare, 'moved');
+  writeFileSync(
+    hook,
+    `#!/bin/bash
+while read -r _ _ ref; do
+  if [ "$1" = committed ] && [ "$ref" = refs/heads/dev ] && [ ! -e '${moved}' ]; then
+    : > '${moved}'
+    while [ -e '${moved}' ]; do sleep 1; done
+  fi
+done
+`
+  );
+  chmodSync(hook, 0o755);
+  return { moved: () => existsSync(moved), lift: () => rmSync(hook) };
+}
+
+function signal(pid: string, name: 'SIGSTOP' | 'SIGKILL'): void {
+  try {
+    process.kill(Number(pid), name);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+  }
+}
+
+function procStrings(pid: string, what: 'environ' | 'cmdline'): string[] {
+  try {
+    return readFileSync(`/proc/${pid}/${what}`, 'utf8').split('\0').filter(Boolean);
+  } catch {
+    return []; // It has exited, or belongs to another user.
+  }
+}
+
+/**
+ * Kill every process of device `d` at once: its pusher, hook, landing agent and daemon. Each is
+ * stopped before any is killed, so none can act on another's death. Returns their command lines.
+ */
+export function killDevice(f: Fixture, d: Device): string[] {
+  const home = join(d.dir, 'home');
+  assert.ok(home.startsWith(`${f.base}/`), `refused: ${home} is outside the fixture ${f.base}`);
+  assertConfined();
+  const stopped = new Map<string, string>();
+  const next = () =>
+    readdirSync('/proc').filter(
+      pid =>
+        /^\d+$/.test(pid) &&
+        pid !== String(process.pid) &&
+        !stopped.has(pid) &&
+        procStrings(pid, 'environ').includes(`HOME=${home}`)
+    );
+  for (let found = next(); found.length > 0; found = next()) {
+    for (const pid of found) {
+      stopped.set(pid, procStrings(pid, 'cmdline').join(' '));
+      signal(pid, 'SIGSTOP');
+    }
+  }
+  for (const pid of stopped.keys()) signal(pid, 'SIGKILL');
+  return [...stopped.values()];
+}
+
+/** Push HEAD to dev with either tool, through the real hook. */
+export function startLanding(
+  d: Device,
+  tool: 'git' | 'brit',
+  session: string,
+  extra: Record<string, string> = {}
+): ReturnType<typeof spawnTracked> {
+  return spawnTracked([tool, 'push', 'origin', 'HEAD:refs/heads/dev'], {
+    cwd: d.repo,
+    env: env(d, {
+      ELOHIM_SESSION_ID: session,
+      ELOHIM_SESSION_OWNER_PID: String(process.pid),
+      BERTH_PREPUSH_TTL_S: String(LANDING_TTL_S),
+      ...identity(d.label),
+      ...extra,
+    }),
+  });
+}
+
+export interface MirrorView {
+  /** Seconds since this device last folded its sibling's head; null when it never has. */
+  siblingAgeS: number | null;
+  intents: LandingIntent[];
+}
+
+/** The commits this view records as landed, by a change that needed no check too. */
+export function landedTips(rows: LandingIntent[]): string[] {
+  return rows
+    .filter(row => row.state === 'landed')
+    .flatMap(row => row.settled ?? [])
+    .filter(row => row.kind === 'landed')
+    .map(row => String(row.commit))
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Why `candidate` may not be mirrored, or null when it may. A silent sibling cannot land under an
+ * override before the lease limit, skew and margin have all passed since it last heard this device.
+ * This view is timed from when it last heard the sibling. The two agree only if a break stops both
+ * directions, which is assumed here: a one-way break is not covered.
+ *
+ * Any open intent stops the mirror, checked or not: a change that selects no project moves dev with
+ * `verified` unset. The hook tells no sibling of such a landing, so only its own device stops on it.
+ */
+export function mirrorRefusal(
+  view: MirrorView,
+  candidate: string,
+  head: string,
+  contains: (tip: string) => boolean
+): string | null {
+  if (view.siblingAgeS === null || view.siblingAgeS > LANDING_TTL_S) return 'sibling not heard';
+  // A rebase replaces an intent; the first closes once its device lands the replacement.
+  const open = view.intents.find(
+    row =>
+      (row.state === 'live' || row.state === 'superseded') &&
+      !view.intents.some(
+        next => next.state === 'landed' && next.change === row.change && next.device === row.device
+      )
+  );
+  if (open) return `landing not settled: ${open.intent}`;
+  const tips = landedTips(view.intents);
+  if (!tips.includes(candidate)) return 'candidate not landed';
+  const missing = tips.find(tip => !contains(tip));
+  if (missing) return `landed tip not contained: ${missing}`;
+  return contains(head) ? null : `mirror head not contained: ${head}`;
+}
+
+/** A clone of its own: a push to dev from a device checkout would run the hook as a landing. */
+function mirrorWriter(f: Fixture): string {
+  const writer = join(f.base, 'mirror-writer');
+  if (!existsSync(writer)) must(git(f.base, ['init', '-q', writer]), 'mirror writer');
+  for (const d of Object.values(f.devices)) {
+    must(git(writer, ['fetch', '-q', d.repo, `+HEAD:refs/from/${d.label}`]), 'read candidates');
+  }
+  return writer;
+}
+
+/** The bare mirror push, with no guard: a fast-forward from `head`, or nothing. */
+export function pushMirror(f: Fixture, mirror: string, candidate: string, head: string): Outcome {
+  assert.ok(mirror.startsWith(`${f.base}/`), `refused: ${mirror} is outside the fixture`);
+  const lease = `--force-with-lease=refs/heads/dev:${head}`;
+  return runSync(['brit', 'push', '--ff-only', lease, mirror, `${candidate}:refs/heads/dev`], {
+    cwd: mirrorWriter(f),
+    env: env(f.devices.A),
+  });
+}
+
+/** Mirror `candidate` if device `d`'s own records allow it; returns the refusal, or null once moved. */
+export function mirrorOnce(
+  f: Fixture,
+  d: Device,
+  mirror: string,
+  candidate: string
+): string | null {
+  const writer = mirrorWriter(f);
+  const head = devOf(mirror);
+  must(git(writer, ['fetch', '-q', mirror, '+refs/heads/dev:refs/from/mirror']), 'read mirror');
+  const view = {
+    siblingAgeS: peerStatus(d).devices[0]?.ageS ?? null,
+    intents: intents(d, { all: true }).intents,
+  };
+  const refusal = mirrorRefusal(
+    view,
+    candidate,
+    head,
+    tip => git(writer, ['merge-base', '--is-ancestor', tip, candidate]).status === 0
+  );
+  if (refusal === null) must(pushMirror(f, mirror, candidate, head), 'mirror push');
+  return refusal;
+}
+
+export interface LeaseHold {
+  session: string;
+  claimedAt: number;
+  /** Claim to release, override wait included; null when no release was ever written. */
+  seconds: number | null;
+  overrode: boolean;
+}
+
+/** Every claim a landing made on dev, from the berth ledger. A claim with no release stays listed. */
+export function leaseHolds(rows: Record<string, unknown>[]): LeaseHold[] {
+  const dev = rows.filter(
+    row => row.resource === DEV && String(row.session).startsWith('pre-push-')
+  );
+  return dev
+    .filter(row => row.kind === 'claim')
+    .map(claim => {
+      const same = dev.filter(
+        row => row.session === claim.session && row.claimed_at === claim.claimed_at
+      );
+      const release = same.find(row => row.kind === 'release');
+      return {
+        session: String(claim.session),
+        claimedAt: Number(claim.claimed_at),
+        seconds: release ? Number(release.at) - Number(claim.claimed_at) : null,
+        overrode: same.some(row => row.kind === 'override'),
+      };
+    });
+}
+
+/** Nearest-rank 90th percentile: the ninth of ten. */
+export function p90(values: number[]): number {
+  assert.ok(values.length >= 10, `p90 needs ten values, got ${values.length}`);
+  return [...values].sort((a, b) => a - b)[Math.ceil(values.length * 0.9) - 1];
 }

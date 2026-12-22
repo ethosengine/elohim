@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import {
   chmodSync,
@@ -63,6 +64,8 @@ export interface Device {
   daemonStarts: number;
   policy?: string;
   extraEnv?: Record<string, string>;
+  /** Seen by the peer daemon alone. */
+  daemonEnv?: Record<string, string>;
 }
 export interface HouseholdOptions {
   prefix?: string;
@@ -280,7 +283,7 @@ export function startDaemon(f: Fixture, d: Device, extraAddresses: Device[] = []
       '--policy',
       d.policy ?? POLICY,
     ],
-    { cwd: d.repo, env: env(d), stdio: ['ignore', log, log] }
+    { cwd: d.repo, env: env(d, d.daemonEnv), stdio: ['ignore', log, log] }
   );
   closeSync(log);
   d.daemonStarts += 1;
@@ -403,6 +406,13 @@ function eprSources(): string[] {
 /** The `epr` must exist and be newer than every tracked source it builds from: fail loudly otherwise. */
 export function checkEpr(): void {
   if (eprChecked === EPR) return;
+  // File times say nothing about a binary fetched from another device. Its digest names it.
+  if (process.env.EPR_SHA256) {
+    const digest = createHash('sha256').update(readFileSync(EPR)).digest('hex');
+    assert.equal(digest, process.env.EPR_SHA256, `${EPR} is not the epr EPR_SHA256 names`);
+    eprChecked = EPR;
+    return;
+  }
   const build =
     'CARGO_TARGET_DIR=/tmp/eprfs-gate-target RUSTFLAGS= cargo build --manifest-path ' +
     'elohim/eprfs/Cargo.toml -p elohim-epr-cli --bin epr, then set EPR_BIN=/tmp/eprfs-gate-target/debug/epr ' +

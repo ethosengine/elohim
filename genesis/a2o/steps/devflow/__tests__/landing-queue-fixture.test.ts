@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url';
 
 import {
   type Device,
+  type Fixture,
   git,
   must,
   repository,
@@ -22,7 +23,17 @@ import {
   seedRepository,
 } from '../devices-share-one-berth.fixture.js';
 import { ENTRIES, orchestratorClosure, seedGateClosure, stubTools } from '../gate-closure.seed.js';
-import { installLandingHooks, pathWithout, seedLanding } from '../landing-queue.fixture.js';
+import {
+  installLandingHooks,
+  killDevice,
+  type LandingIntent,
+  leaseHolds,
+  mirrorRefusal,
+  p90,
+  pathWithout,
+  pushMirror,
+  seedLanding,
+} from '../landing-queue.fixture.js';
 
 const bases: string[] = [];
 
@@ -359,4 +370,89 @@ void test('MARKERS match one sample line each', async () => {
     assert.match(line, marker.re, key);
   }
   assert.doesNotMatch('[pre-push] Phase V: skipped intent bafyintent —', MARKERS.skipped.re);
+});
+
+void test('leaseHolds pairs a claim with its own release and keeps one that has none', () => {
+  const row = (kind: string, session: string, at: number, claimed_at: number) => ({
+    kind,
+    session,
+    at,
+    claimed_at,
+    resource: 'dev-integration',
+  });
+  const first = 'pre-push-1';
+  const holds = leaseHolds([
+    row('claim', first, 10, 10),
+    row('override', first, 11, 10),
+    row('release', first, 14, 10),
+    row('claim', first, 20, 20),
+    row('release', first, 29, 19),
+    row('claim', 'pre-push-2', 30, 30),
+    row('release', 'pre-push-3', 31, 30),
+    row('claim', 'claude-1', 40, 40),
+    { ...row('claim', 'pre-push-4', 50, 50), resource: 'alpha-fleet' },
+  ]);
+  assert.deepEqual(
+    holds.map(hold => [hold.claimedAt, hold.seconds, hold.overrode]),
+    [
+      [10, 4, true],
+      [20, null, false],
+      [30, null, false],
+    ]
+  );
+});
+
+void test('p90 is the ninth of ten, and refuses nine', () => {
+  assert.equal(p90([5, 1, 9, 3, 7, 2, 8, 4, 6, 500]), 9);
+  assert.throws(() => p90([1, 2, 3, 4, 5, 6, 7, 8, 9]), /needs ten/);
+});
+
+void test('the mirror rule names the first reason a commit may not be mirrored', () => {
+  const landed = (commit: string, device: string): LandingIntent => ({
+    intent: `intent-${commit}`,
+    change: `change-${commit}`,
+    device,
+    verified: true,
+    state: 'landed',
+    closures: {},
+    settled: [{ kind: 'landed', commit }],
+  });
+  const open = (state: string, verified = true): LandingIntent => ({
+    ...landed('a', 'A'),
+    state,
+    verified,
+    settled: [],
+  });
+  const b = landed('b', 'B');
+  const everything = ['a', 'b', 'head'];
+  const ask = (intents: LandingIntent[], held = ['b', 'head'], siblingAgeS: number | null = 1) =>
+    mirrorRefusal({ siblingAgeS, intents }, 'b', 'head', tip => held.includes(tip));
+  assert.equal(ask([b]), null);
+  assert.equal(ask([b], everything, null), 'sibling not heard');
+  assert.equal(ask([b], everything, 61), 'sibling not heard');
+  assert.equal(ask([b, open('live')]), 'landing not settled: intent-a');
+  assert.equal(ask([b, open('superseded')]), 'landing not settled: intent-a');
+  assert.equal(
+    ask([b, open('live', false)]),
+    'landing not settled: intent-a',
+    'a change that needed no check may have moved dev'
+  );
+  assert.equal(ask([b, { ...landed('a', 'A'), verified: false }]), 'landed tip not contained: a');
+  assert.equal(ask([b, open('withdrawn')]), null);
+  const replaced = { ...open('superseded'), intent: 'first' };
+  assert.equal(ask([b, replaced, landed('a', 'A')], everything), null);
+  assert.equal(
+    ask([b, replaced, landed('a', 'B')], everything),
+    'landing not settled: first',
+    "another device's landing does not close this one"
+  );
+  assert.equal(ask([landed('a', 'A')]), 'candidate not landed');
+  assert.equal(ask([b, landed('a', 'A')]), 'landed tip not contained: a');
+  assert.equal(ask([b], ['b']), 'mirror head not contained: head');
+});
+
+void test('a home or a mirror outside the fixture is refused before anything is touched', () => {
+  const f = { base: '/fixture', devices: {} } as unknown as Fixture;
+  assert.throws(() => killDevice(f, fakeDevice('/fixture-other')), /outside the fixture/);
+  assert.throws(() => pushMirror(f, '/fixture-other/x.git', 'b', 'a'), /outside the fixture/);
 });

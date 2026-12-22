@@ -183,6 +183,24 @@ Feature: The landing queue — each change is checked once, against the dev it w
     time this device folded the silent device's head. This covers exactly one silent device.
     The pushing device needs its own peer daemon to announce its claim. If that service is down,
     it cannot tell whether another device is silent, so it releases the claim and names the cure.
+  - SETTLED: a landing is settled once its device has written the landing record. The background step
+    of the hook writes it, so a device that dies after dev moved and before that step runs leaves
+    a commit on dev and an intent that still reads as live. Nothing settles it later by itself.
+    The repository has a command that a person runs to write the missing record.
+  - A MIRROR is a second copy of dev that follows it. In the scenario that cuts the devices apart,
+    each device lands on a private copy of dev of its own, and the shared server is the mirror.
+    A commit may be mirrored only when a device's own records show all of this: it has heard from
+    the other device within the lock's time limit, no landing it knows of is still unsettled,
+    the commit has landed, and the commit contains the mirror's tip and every other landing it knows of.
+    One commit CONTAINS another when the other is in its history.
+    The scenario applies this rule itself. The repository has no program yet that writes a mirror.
+  - A RECEIPT is the verdict of a check, signed by the device that ran it. The signed text names the
+    commit, so a receipt copied to another commit reads as misplaced. It VERIFIES AWAY FROM ITS
+    DEVICE when a separate repository, which does not have the signer's private key, confirms it.
+  - The RIVAL PUSH is a plain Git push by a third clone, with no hook of this repository. It asked for
+    A's old dev before A landed and sends its commit only afterwards, so A's copy must refuse it.
+  - The PINNED SUBMODULE is a second repository that dev names at one exact commit. WITHOUT ITS SOURCE
+    means the repository it was first fetched from is gone, so it must come from the device's own copy.
   - A HAND-OVER is a push whose every destination is a branch under "self" on the server (for
     example the branch "self" then "a1", named in the steps as the hand-over branch "a1"). It runs
     only the quick checks that take seconds (the hook's preflight and compose checks, no project
@@ -213,6 +231,19 @@ Feature: The landing queue — each change is checked once, against the dev it w
     "requires:epr-cli" means they need the repository's epr tool. "wip" marks a scenario whose hook
     behaviour still awaits verification. Scenarios without that tag run as acceptance checks. The tag
     "concern:sprint-lands-each-closure-once" ties them to the habit they are the proof for.
+  - "confined" scenarios cut links and kill processes. They refuse to start unless they run with no
+    network and a process table of their own, which "scripts/f3/confined.sh" provides.
+  - The two devices are two keys, stores, berths and daemons on one host. The confined scenarios do
+    not show loss of power, transfer time over a real network, or a landing that changes which
+    submodule commit dev names.
+    No device keeps the other's commit until it fetches it; its records only name it.
+  - The bound of 120 seconds is a 90th percentile, so it lets one hold in ten be longer. No hold is
+    expected to be, and the scenario still requires every hold to be shorter than one check.
+  - The mirror rule is only as good as a device's records. A change that selects no check is never
+    announced to the other device, whether its landing is settled or not. Its own device will not
+    mirror past it, but the other cannot know of it and may mirror its own landing alone. A commit
+    with no Change-Id also lands, and neither device records it, so the rule cannot see it at all. The rule
+    also assumes that a broken link stops both directions.
   - Not observed here, and proven by unit tests of the queue's ordering instead: the device leg of
     the tie (one device has one identity), all arrival orders of the three-intent example above,
     and the limit of 4 intents (five live intents would take
@@ -552,6 +583,33 @@ Feature: The landing queue — each change is checked once, against the dev it w
       When session "claude-1" on device A pushes that commit to the hand-over branch "a1"
       Then the push succeeds and prints that the commit has no Change-Id, so no miss was posted, naming "git commit --amend" as the cure
       And device B lists no open miss from device A
+
+    @wip @confined
+    Scenario: Devices cut apart both land, one dies before its landing is settled, and the mirror waits for a merge of both
+      Given each device lands on its own copy of dev and has checked out the pinned submodule, and the shared server is gone
+      And a rival push to A's copy has read the old dev and waits to send its commit
+      When the link is cut while both daemons run, both devices push to dev, and A's processes are killed once its dev has moved
+      Then both devs moved from the same old commit, each under an override naming the other
+      And the rival's push is refused by A's copy itself
+      And the server returns first, and B may not mirror its landing because it has not heard from A
+      When A restarts and the link returns, neither device may mirror B's landing any time it is asked, because A's landing is not settled
+      Then A's dev still holds its commit, with no landing recorded and a claim never released
+      And a new push that expects the old dev is refused by git and by brit
+      When matthew settles A's landing by hand, and both daemons restart
+      Then each device names both landings, and each copy of dev still holds its own commit whole
+      And neither landing may be mirrored without the other, although a bare push would have moved the mirror
+      When A merges B's landing into its own, the merge may not be mirrored before it lands, and A lands it
+      Then a mirror that gained another commit refuses the merge and keeps that commit
+      And the mirror fast-forwards to the merge, and B's copy of dev follows it
+      And each landing's signed receipt verifies away from its device, and a receipt copied to another commit does not
+      And the pinned submodule checks out at all three landings without its source
+
+    @wip @confined
+    Scenario: Ten landings in a row hold the lock only to land, never while a check runs
+      Given each check of "app" takes 20 seconds
+      When A and B take turns to land ten changes on the shared dev
+      Then nine of the ten holds, from claim to release, are shorter than 120 seconds, and all ten are shorter than one check
+      And each of the ten has a signed receipt that verifies away from its device
 
   Rule: A private peer can settle a disposable landing while the forge is offline
 
