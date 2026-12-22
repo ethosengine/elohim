@@ -4974,3 +4974,10 @@ the selection is incomplete. Settle this before `add` may become the default.
   (`features/dataplane/operator-answers-pain.feature`); whether those alone would mark the run is not known.
 - Next: read the steward that alpha's DNA names and compare it with the binding fixture. Changing the DNA or
   reinstalling is the operator's act.
+
+## Row 29, delta 2 (2026-12-22): the elohim lock holds cc 1.11.1
+
+Item 2 of the four changes above is done with the change that lets a device follow ark:
+`elohim/Cargo.lock` holds cc 1.11.1 and blake3 1.8.5, and `declared_targets` lists the `elohim`
+workspace, because ark is now offered to siblings from it. `c-baseline-pin.test.mjs` holds both.
+Items 1, 3 and 4 are still undone.
