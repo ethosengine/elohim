@@ -1186,7 +1186,8 @@ test('the shadow line names the changed closure member', { skip }, t => {
 });
 
 test('an unchanged closure says which other piece holds the justfile, or that it cannot tell, or makes no claim when dirty', { skip }, t => {
-  clearRecipeKeyCache();
+  // Eight shadow calls on one budget: the default 5 s runs out when the suite loads the host.
+  clearRecipeKeyCache({ totalMs: 60_000 });
   const { repo, head } = fixtureRepo(t, BASE.replace('echo b', 'echo B'));
   const shadow = (material, project = fixtureProject, dirty = false) =>
     recipeKeyShadow(project, { root: repo, commit: head, env, material: JSON.stringify(material), dirty });
