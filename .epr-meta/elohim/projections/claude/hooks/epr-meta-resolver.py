@@ -233,6 +233,23 @@ def _handle_measures(measures, merged, root: Path, fp_path: str) -> list[str]:
     return notes
 
 
+def _readable(native) -> dict | None:
+    """The native payload with every field this hook reads in a shape it can use, or None when it
+    states no decision. A stated decision always stands: a field that is not the type it should be
+    is dropped on its own, so a bad rule id can cost neither host its refusal. Returns a copy."""
+    if not isinstance(native, dict) or native.get("decision") not in ("permit", "refer", "refuse"):
+        return None
+    out = dict(native)
+    for key in ("ruleId", "winningClass", "reason", "referReason"):
+        if not isinstance(out.get(key), str):
+            out[key] = None
+    if not isinstance(out.get("evaluator"), dict):  # never None: a witness row would name Python
+        out["evaluator"] = {"id": "elohim-epr-cli", "cid": None}
+    if not isinstance(out.get("actor"), dict):
+        out["actor"] = None
+    return out
+
+
 def _native_frames(native) -> dict[str, list[tuple[str, str]]]:
     """Frame evidence from the native payload: `{rule_id: [(classificationCid, reason)]}` for
     every verdict whose opaque `evidence` carries a `classificationCid` (a values guard judged
@@ -253,7 +270,8 @@ def _frame_checks(frames, rule_id) -> list[str]:
 
 
 def _frame_lines(frames, rule_id) -> list[str]:
-    return [f"[frame] {reason}" for _, reason in frames.get(rule_id, [])]
+    return [f"[frame] {_one_line(reason, _NATIVE_REASON_CHARS)}"
+            for _, reason in frames.get(rule_id, [])]
 
 
 # The most characters of a native reason that reach the agent. The rest is in `epr govern`.
@@ -535,12 +553,8 @@ def _main():
     # become less advice. Only a genuine dispute takes Rust's attribution too —
     # its decision, its reasons.
     global _EVALUATOR, _ACTOR
-    native = epr_client.govern(root, fp, content, is_new, is_new_subdir, session=session_id)
-    # An answer that names no decision, or names its rule by anything but text, is an absence and
-    # not a verdict: taken as the authority it would replace a refusal this host has decided.
-    if (not isinstance(native, dict) or native.get("decision") not in ("permit", "refer", "refuse")
-            or not isinstance(native.get("ruleId"), (str, type(None)))):
-        native = None
+    native = _readable(
+        epr_client.govern(root, fp, content, is_new, is_new_subdir, session=session_id))
     # The frame line (advisory): a values guard's native verdict names the content-addressed frame
     # that judged the write and its classification CID. Printed and witnessed; never decisive.
     frames = _native_frames(native)
@@ -577,7 +591,9 @@ def _main():
                       "decision": native.get("decision"),
                       "cls": native.get("winningClass"),
                       "rule_id": native.get("ruleId"),
-                      "reason": native.get("reason") or result.get("reason"),
+                      "reason": (native.get("reason") or result.get("reason")
+                                 or f"[.epr-meta] the native evaluator (`epr`) decided "
+                                    f"{native.get('decision')} and gave no readable reason."),
                       "refer": ({"layer": "operator", "reason": native["referReason"]}
                                 if native.get("referReason") else result.get("refer"))}
 
