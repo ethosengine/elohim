@@ -95,7 +95,10 @@ test('with the C baseline of the workspace declared the release is offered to th
   const { calls, status, lines, head } = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'] });
   assert.equal(status, 0);
   assert.equal(calls.find(call => call.args[0] === 'build').cflags, '-march=x86-64');
+  // describe resolves the whole workspace offline, so its crates are fetched first.
+  const fetched = calls.findIndex(call => call.args[0] === 'fetch');
   const describe = calls.find(call => call.args[1] === 'describe');
+  assert.ok(fetched >= 0 && fetched < calls.indexOf(describe));
   assert.equal(flag(describe, '--target-isa'), 'x86-64');
   assert.ok(describe.args.includes(`ARK_SOURCE_COMMIT=${SOURCE}`));
   const put = calls.find(call => call.args[1] === 'put');
