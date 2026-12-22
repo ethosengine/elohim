@@ -28,6 +28,17 @@ tags: [seed, design-session-input, working-version, live-sessions, brit, attribu
 
 # Live sessions see and pick each other's unfinished changes
 
+## The story, in first draft
+
+> Two sessions are working on one project from two of my devices. One fixes a line. The other is about
+> to fix the same line, and sees it: who is changing it, how fresh it is, and whether they mean it yet.
+> It takes that fix as it stands, credit included, and moves on to something else. Nobody's build
+> notices, nobody writes the fix twice, and nobody finds out at the push.
+
+On the night of 2026-12-21 it went the other way; see "What happened". This is a draft, not yet a
+scenario. Its home is `genesis/a2o/features/devflow/shared-working-versions.feature`, which has
+related `@wip` stories but none for seeing an overlap or picking one change with its credit.
+
 ## What the operator asked for
 
 2026-12-22, in their words:
@@ -141,6 +152,7 @@ session, **am I keeping up here?**
 - **Keeping up.** In a live session, the health bar measures drift from that room's own line.
   Distance from another fork is shown as distance, in neutral terms, and never drains it.
 - **Leaving on purpose.** Starting a fork is an ordinary act with its own look. It is not a warning.
+  The new room has its own health bar, and it starts full.
 - **The map.** One button goes from the artifact in view to its surroundings, of two kinds that must
   not be blended:
 
@@ -159,6 +171,21 @@ Two boundaries come with it. The map shows only what the reader is allowed to kn
 fork is not drawn, or even counted. And searching the commons can reveal what someone is working on,
 so a search made from an unfinished or private artifact stays on the device unless they choose
 otherwise.
+
+### Where one feature may end and another begin
+
+The operator noted "there might be an emerging seam on that feature... and where another begins, where
+you're going from deterministic floor to a more fuzzy ceiling".
+
+- **The floor is read from records.** Live lines, rungs, credit, the health bar, version history, and
+  forks related by descent. Two devices holding the same records must show the same answer, and it can
+  be checked.
+- **The ceiling is judged.** Similar territory, and searching the commons for it. Two people may
+  rightly get different answers.
+
+The seam runs through the map, between its two columns, and not between the room and the map. The floor
+must be complete without the ceiling, and nothing from the ceiling may set a rung, a health bar or a
+credit. The likely split is this feature up to descent, and a separate one for similar territory.
 
 ## What happened
 
