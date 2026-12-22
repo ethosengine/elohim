@@ -1152,6 +1152,8 @@ const EPR_REA_TESTS_MENTIONS = Object.freeze([
   'genesis/manifests/habits.yaml',
   'genesis/orchestrator/fleet-roll-guard.test.mjs',
   'genesis/orchestrator/gate-input-audit.test.mjs',
+  // Asks whether a formatted file is in the three bridges' keys; it names one and opens none.
+  'genesis/orchestrator/gate-read-narrow.test.mjs',
   'genesis/orchestrator/graph-walker.test.mjs',
 ]);
 // What a build, a gate or a pipeline reads; documents and append-only records are not scanned.
