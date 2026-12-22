@@ -26,11 +26,11 @@ def binding(head, tips, size, sha, sender, receiver, node):
     return digest(' '.join([head, *tips, str(size), sha, sender, receiver, node]).encode())
 
 
-def check_head(head, scope):
+def check_head(head, scope, fresh=True):
     version, nonce, actual, base, expire, remote = head.split()
     require(version == 'F3-head@3' and actual == scope and re.fullmatch('[a-f0-9]{32}', nonce)
             and re.fullmatch('[a-f0-9]{64}', remote), 'bad advertisement')
-    require(time.time() < int(expire) <= time.time() + 7200, 'expired advertisement')
+    require(not fresh or time.time() < int(expire) <= time.time() + 7200, 'expired advertisement')
     return nonce, base, expire, remote
 
 
@@ -56,8 +56,8 @@ def serve(root, head, tips, pack, sender, receiver, scope):
         raise
 
 
-def authorize(head, request, records, sender, receiver, scope):
-    nonce, base, expiry, remote = check_head(head, scope)
+def authorize(head, request, records, sender, receiver, scope, fresh=True):
+    nonce, base, expiry, remote = check_head(head, scope, fresh)
     kind, challenge, token, old, left, right, merge, length, sha, node, port, index = request.split()
     tips = [old, left, right, merge]
     require(kind == 'F3-pack@3' and challenge == nonce and old == base, 'challenge mismatch')

@@ -1,5 +1,8 @@
 """Private fixture pre-receive. Never install on production or a shared remote.
 
+Historical: the first trial's hook, kept with its test as a record. It checks no expiry, no signature
+and no authority, so nothing new should install it. The hook in use is pack_trial.guard.
+
 Install in an isolated bare receiver with base already at each fixture ref
 and refs/keep/{left,right} pinned. The private hook launcher supplies the
 absolute Berth checkout and the receiver's locally verified request CID.

@@ -2,6 +2,7 @@
 
 Private v3: Shem challenge DIR, ThinkPad serve DIR NONCE, Shem fetch DIR HOST 1,
 then fetch DIR HOST 0 in a new process, receive DIR and finally reconcile DIR.
+verify DIR writes nothing and may be repeated, before or after reconcile and after the challenge expires.
 Historical v2: advertise, send, receive. Only the admitted fold supplies incoming
 messages. Protect the local directories and keep failed trials for inspection.
 root/authority, written with the challenge, names who may take part and every project this receiver
@@ -11,6 +12,12 @@ Every tip needs one note from a listed signer for each required project:
 `F3-tip@1 NONCE TIP PROJECT CLOSURE GRANT`. The note carries no authority. It says what to ask this
 receiver's own epr, once before acceptance and again in the hook at each push. A ref moves only when
 every project has a matching admission dated while its question was open. Nothing skips a question.
+No mode sends tip notes. In a live trial each listed signer would send its own to the receiver, from its
+own session, one for each required project once that project's gate has passed on that exact tip.
+
+The receiver signs what it settles with its own repository key: the base with the challenge, before the
+challenge is sent, and each kept tip with the request it answers. The hook checks the base's signature
+before it asks anything, and never signs. Only verify and reconcile look past the challenge's expiry.
 """
 import base64
 from concurrent.futures import ThreadPoolExecutor
@@ -43,6 +50,7 @@ LIVE = dict(epr='epr', brit='brit', path=os.environ['PATH'], root=str(Path(__fil
 TTL = 7200
 ASK_SECONDS = 15  # For all the questions about one ref update together.
 CHUNK = 600
+STEP = 'f3-head'
 
 
 def require(ok, reason):
@@ -106,6 +114,37 @@ def plumbing(repo, *args, **kw):
     return run(repo, 'git', *args, **kw).stdout.decode().strip()
 
 
+def sign_head(root, commit, text):
+    """Sign this commit with this text, by the peer repository's own key. Never called from the hook."""
+    with tempfile.NamedTemporaryFile(dir=root) as held:
+        held.write(text.encode())
+        held.flush()
+        run(root / 'peer', 'brit-build-ref', 'build', 'put', '--step', STEP, '--commit', commit, '--epoch', '3',
+            '--inputs-hash', digest(text.encode()), '--manifest-path', held.name, '--output-json', '{"f3":"head"}')
+
+
+def check_head_note(root, commit, text):
+    """Raise unless this repository's own key signed this commit with this text. Returns the signer."""
+    refusal = f'predecessor-not-signed: {commit}'
+
+    def read(*args):
+        # brit-build-ref exits 0 when it has no note it can verify, and prints nothing.
+        out = run(root / 'peer', 'brit-build-ref', *args, check=False).stdout
+        require(out.strip(), refusal)
+        return json.loads(out)
+
+    note = read('build', 'get', '--step', STEP, '--commit', commit)
+    signer = read('signer', '--json').get('agentId')
+    signed = dict(commit=commit, epoch=3, stepName=STEP, success=True, inputsHash=digest(text.encode()),
+                  agentId=signer)
+    require(signer and all(note.get(key) == value for key, value in signed.items()), refusal)
+    return signer
+
+
+def tip_text(head, request):
+    return f'{digest(head.encode())} {request["text"]}'
+
+
 def seed(repo, nonce):
     repo.mkdir()
     plumbing(repo, 'init', '--bare', '-q', '--object-format=sha1')
@@ -128,6 +167,7 @@ def advertise(root, private=False, authority=LIVE):
     if private:
         body = body.replace('head@2', 'head@3') + ' ' + private_pack.identity(root)
     unique(root / 'challenge', body)
+    sign_head(root, base, body)
     reply(root, body)
     print(body)
 
@@ -180,7 +220,7 @@ def private_offer(root, nonce, notes, authority=LIVE):
                               authority['receiver']['device'], SCOPE)
 
 
-def authorize(root, head, notes):
+def authorize(root, head, notes, fresh=True):
     nonce = head.split()[1]
     who = roles(root)
     selected = []
@@ -190,10 +230,10 @@ def authorize(root, head, notes):
         selected.append(rows[0])
     request, records = selected
     signed = private_pack.authorize(head, request['text'], records['text'], who['carrier']['device'],
-                                    who['receiver']['device'], SCOPE)
+                                    who['receiver']['device'], SCOPE, fresh)
     for name, value in [('authorization', selected), ('parts.json', signed[6])]:
         path = root / name
-        if not path.exists():
+        if fresh and not path.exists():
             unique(path, value)
         require(json.loads(path.read_text()) == value, 'transfer identity changed')
     return request, signed
@@ -206,16 +246,17 @@ def fetch(root, notes, host, stop=0):
     private_pack.draw(root, signed, host, stop)
 
 
-def unpack(root, head, notes):
+def unpack(root, head, notes, fresh=True):
     if head.startswith('F3-head@3 '):
-        request, signed = authorize(root, head, notes)
+        request, signed = authorize(root, head, notes, fresh)
         return request, signed[0], private_pack.check_bytes(root, signed)
-    return decode(head, notes, roles(root))
+    return decode(head, notes, roles(root), fresh)
 
 
-def decode(head, notes, who):
+def decode(head, notes, who, fresh=True):
     _, nonce, scope, base, expiry = head.split()
-    require(scope == SCOPE and time.time() < int(expiry) <= time.time() + TTL, 'expired or wrong scope')
+    require(scope == SCOPE and (not fresh or time.time() < int(expiry) <= time.time() + TTL),
+            'expired or wrong scope')
     requests, parts = [observations(notes, who['carrier'], who['receiver'], f'F3-{kind}@2 {nonce} ')
                        for kind in ('pack', 'part')]
     require(len(requests) == 1, 'missing or ambiguous request')
@@ -368,6 +409,7 @@ def guard(root, lines):
     old, new, ref = lines[0].split()
     require(ref in REFS and ((old == base and new in (left, right))
                              or (old in (left, right) and new == merge)), 'private edge refused')
+    check_head_note(root, base, head)
     admit_update(root, state['notes'], ref, new)
 
 
@@ -385,8 +427,10 @@ def preflight(root, notes, source):
     roles(root)
     head = json.loads((root / 'challenge').read_text())
     nonce = head.split()[1]
-    request, tips, pack = unpack(root, head, notes)
+    # Before anything that can expire, so that an old replay is still called one.
     require(not (root / 'accepted').exists(), 'replay')
+    request, tips, pack = unpack(root, head, notes)
+    check_head_note(root, tips[0], head)
     require(not objects(root / 'peer').intersection(tips[1:]), 'tips already present')
     stage(source, nonce, tips, pack)
     return request, tips
@@ -405,7 +449,8 @@ def accept(root, notes):
 def retain(root, notes, request, tips, staged):
     """Consume the challenge, install the hook and keep both tips. Moves no branch: each push asks."""
     who = roles(root)
-    nonce = json.loads((root / 'challenge').read_text()).split()[1]
+    head = json.loads((root / 'challenge').read_text())
+    nonce = head.split()[1]
     base = tips[0]
     peer = root / 'peer'
     before = objects(peer)
@@ -439,6 +484,8 @@ def retain(root, notes, request, tips, staged):
     clean(peer)
     run(peer, 'brit', 'fetch', '--remote', str(source),
         'refs/heads/left:refs/keep/left', 'refs/heads/right:refs/keep/right')
+    for tip in tips[1:3]:
+        sign_head(root, tip, tip_text(head, request))
 
 
 def race(root):
@@ -480,20 +527,43 @@ def receive(root, notes):
     return reconcile(root)
 
 
-def reconcile(root):
-    roles(root)
+def settled(root):
+    """Check from disk alone that the trial ended where its signed records say. Writes nothing.
+
+    This looks back, so an expired challenge or a signer retired since does not matter.
+    """
+    who = roles(root)
     head = json.loads((root / 'challenge').read_text())
     state = json.loads((root / 'accepted').read_text())
-    request, tips, pack = unpack(root, head, state['notes'])
+    request, (base, left, right, merge), _ = unpack(root, head, state['notes'], fresh=False)
+    require(request['cid'] == state['receipt'], 'request changed')
+    peer = root / 'peer'
+    signer = check_head_note(root, base, head)
+    for label, tip in [('left', left), ('right', right)]:
+        require(plumbing(peer, 'for-each-ref', '--format=%(objectname)', 'refs/keep/' + label) == tip,
+                'lost retained tip')
+        check_head_note(root, tip, tip_text(head, request))
+    for ref in REFS:
+        require(read_ref(peer, ref) == merge, 'peer head changed')
+    require(plumbing(peer, 'show', '-s', '--format=%P', merge) == f'{left} {right}', 'merge lost a tip')
+    plumbing(peer, 'fsck', '--strict')
+    devices = {tip: sorted({device['device'] for device in who['signers'] if observations(
+        state['notes'], device, who['receiver'], f'F3-tip@1 {head.split()[1]} {tip} ')})
+        for tip in (left, right, merge)}
+    require(all(devices.values()), 'a tip has no signer')
+    return dict(base=base, left=left, right=right, merge=merge, signer=signer, devices=devices)
+
+
+def reconcile(root):
+    settled(root)
+    head = json.loads((root / 'challenge').read_text())
+    state = json.loads((root / 'accepted').read_text())
+    request, tips, pack = unpack(root, head, state['notes'], fresh=False)
     nonce = head.split()[1]
-    base, left, right, merge = tips
+    base, *_, merge = tips
     peer = root / 'peer'
     races = json.loads((root / 'races').read_text())
     require(set(races) == set(REFS), 'missing race')
-    for label, tip in [('left', left), ('right', right)]:
-        require(read_ref(peer, 'refs/keep/' + label) == tip, 'lost retained tip')
-    for ref in REFS:
-        require(read_ref(peer, ref) == merge, 'peer head changed')
     mirror = root / 'mirror'
     require(not mirror.exists(), 'mirror already exists')
     for ref in REFS:
@@ -559,10 +629,13 @@ if __name__ == '__main__':
         if result:
             print(result)
             reply(path, result)
-    elif mode == 'guard':
+    elif mode in ('guard', 'verify'):
         try:
-            guard(path, sys.stdin.read().splitlines())
+            if mode == 'verify':
+                print(json.dumps(settled(path), sort_keys=True))
+            else:
+                guard(path, sys.stdin.read().splitlines())
         except Exception as error:
             sys.exit(f'F3 refused: {error}')
     else:
-        sys.exit('expected advertise, send or receive')
+        sys.exit('expected challenge, serve, fetch, receive, reconcile, verify, advertise or send')
