@@ -7,7 +7,7 @@ date: 2026-11-19
 steward: human:matthew
 serves: [workspace-device-arrival, push-gate-pays-once]
 cites:
-  - "one-baseline-journal | the sprint journal whose definition of done and lanes this plan restates as stations | sha256:945d68b693675278 | path: genesis/docs/superpowers/sprints/2026-11-19-one-baseline/journal.md"
+  - "one-baseline-journal | the sprint journal whose definition of done and lanes this plan restates as stations | sha256:941a55543b453bd1 | path: genesis/docs/superpowers/sprints/2026-11-19-one-baseline/journal.md"
   - "native-throughput-journal | the closed sprint whose failed first line and open rows this sprint inherits | sha256:5aad581969ae3e02 | path: genesis/docs/superpowers/sprints/2026-11-17-native-throughput/journal.md"
   - genesis/data/timeline/backlog/steward-device-arrival-open-items.md
   - "native-dev-tooling-over-peers-plan | the epic's plan, whose section 8 carries the stations for the spec's tracks and joins | sha256:9819a12783a9f52f | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
@@ -67,10 +67,11 @@ journal entry has December's seconds.
 State: waits on the rework of `self/nt-e11`.
 
 State, 2026-12-22: the rework landed as `0fd724eb2` on 2026-11-19, with a fix for the second
-device in `00dd77dfb`, and both devices ran it green. Two limits stand. Ten test files are listed
+device in `00dd77dfb`, and both devices ran it green. The line is not met as worded: three limits
+stand, as the journal's closing entry says. Ten test files are listed
 in `suite-reads.json` `notInSuite` as run by no gate, so "every test file" means every file the
 suite lists. Nothing confines a test to the view, so an absolute path still reaches the checkout
-(`suite-run.mjs`, "Known limits"). The reuse was measured on docs-only commits and not on a
+(`suite-run.mjs`, "Known limits"). And the reuse was measured on docs-only commits and not on a
 docs-only landing, which selects neither half.
 
 - [ ] **DoD-5 — the sessions do not collide: every landing that touches `genesis/orchestrator`, `elohim/eprfs` or `elohim/ark` is announced one line ahead, and no landing dispatches Edge by accident** (serves devices-share-one-berth)
@@ -86,8 +87,9 @@ has no count in the journal, so it is not established.
 - [ ] **DoD-6 — the record is current: the journal, backlog rows 28 to 30, and one delta line in each habit atom the sprint moves** (serves push-gate-pays-once)
 
 State, 2026-12-22: rows 28, 29 and 30 carry a delta of this date checked against code at
-`6a4374f0c`, and the journal has a closing entry with the state of all six lines. The habit lines
-of this date are the coordinator's to write and were not in the tree when this was written.
+`6a4374f0c`, and the journal has a closing entry with the state of all six lines. The three
+habit atoms the sprint moved carry a delta of this date: push-gate-pays-once,
+devices-share-one-berth and workspace-device-arrival.
 
 ## Lanes
 

@@ -941,7 +941,7 @@ before and after, on both devices.
   in between.
 - A docs-only landing has selected neither half since E11, so the line as worded measures nothing.
   The restatement of 2026-11-19 was this journal's. No ruling accepts it.
-- The suite costs more today on ethosengine. From 2026-12-19 to 2026-12-21, runs that executed
+- The suite costs more today on ethosengine. On 2026-12-19 and 2026-12-20, runs that executed
   and passed there took a median of 254 s for the named half (36 runs, 241 to 340 s) and 485 s
   for the tree half (23 runs, 421 to 714 s). The suite has more files than in November, so this
   is a cost of today and not a comparison with the 188.1 s, which is shem's. Whether shem's
