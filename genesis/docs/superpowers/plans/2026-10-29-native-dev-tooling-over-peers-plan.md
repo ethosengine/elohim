@@ -31,6 +31,17 @@ cites:
 > **The finish line, in the operator's words.** "Onboarding a new dev with one workstation natively
 > (brit, lvi, peer): they could just fork a lvi workspace, and they join the cluster, and are
 > available to run integration jobs if they leave their peer on in the network."
+>
+> **Why that is the finish line, in the operator's words (2026-12-22).** "when we make this new way of care
+> possible for ourselves, we can open the door to another dev to invite them into this way of not just
+> building, but of a vision of being, we widen the door when the constitutional aggreement becomes diverse
+> enough to build a system that begins to satisfy those previously hidden primitives of life for everyone
+> that grows, digs, cares, and attends, to an abundant life of love, grace, mercy, and justice."
+
+So the order is: a way of working that cares for the people in it, then one other person invited into it,
+then a door that widens as the agreement does. The stations below build the first. They are finished when
+someone else could walk in, and fast gates are only a means to that. Row 13 is where the door is, and
+today the only real person behind it is the steward.
 
 This is a scaffold: every row below states what is wired today with the file that proves it, the
 target shape, the slice that moves it (the design's S-ids, the steward-space spec's A-ids, or rakia's
