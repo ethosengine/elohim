@@ -609,6 +609,54 @@ readings and each habit in under five seconds. Three gaps showed in use:
 - **The answer depends on the checkout's age, quietly.** From a checkout behind `dev` the same command
   counted 33 stations. It prints `working tree`; it should say when the plan it read is behind.
 
+#### Hand-made answer and roll-up, side by side
+
+| | Hand-made | Roll-up |
+|---|---|---|
+| Scope | Wrong at first (141), then the plan | The plan, 40 stations |
+| Accepted | 24, plus 7 ticked lines it could not place | 30 |
+| Finished, not accepted | Found by joining two reads | Given, with the devices that hold it |
+| Per habit | Accepted out of all the habit's stations | Every stage, for the plan's stations |
+| What is open and why | Not looked at | Given for each row |
+| What was added since the plan had 33 | Found by comparing with an old revision | **Absent** |
+| Whether each habit is kept | Read, then left out of the answer | **Absent** |
+| Fit to read aloud | A short table | 108 lines, 23 KB; the first line counts this device's actions (8 accepted), not the household's 30 |
+
+The hand-made answer reached for the right shape and the wrong source. The roll-up has the right source
+and stops one step early.
+
+#### The last step: from accepted work to a kept habit
+
+A station says work was accepted. A habit says the system now does the thing, by its own check. The
+two do not follow from each other, and this plan shows it in both directions:
+
+| Habit | Plan stations accepted (household) | Habit status |
+|---|---|---|
+| `pin-attestation` | 1 of 1 | red |
+| `ledgers-fold-once` | 2 of 2 | red |
+| `push-gate-pays-once` | 11 of 14 | green |
+
+So the steward's range runs: not started → claimed → finished → accepted → **habit kept**. The last is
+shown beside the others and never computed from them. "All accepted, still red" is the most useful
+row on the page: the planned work is done and the promise is not yet kept, so either a station is
+missing or the check has not been run.
+
+#### A slice (proposed, not claimed)
+
+`epr flow stations --sprint --on <plan> --brief`, a rendering of the same read, one screen long:
+
+1. One line of household totals: accepted, finished, claimed, not started, of how many.
+2. One row for each habit: those four counts, and the habit's declared status with the date of its
+   newest evidence line.
+3. The stations not yet accepted, by name, each with its stage and who holds it.
+4. `--since <revision>`: what the plan added, split or retired. Without it, the line says how old the
+   plan it read is against the published head.
+
+It adds no record, store or verdict. Then name the command in the `station-keeping` skill and in the
+arrival line. The Avodah view can take the same rows. **Done when** a session that has not seen this
+page is asked "how is the epic going?" and answers from this one read, with the right total, and names
+any habit whose stations are all accepted while it is still red.
+
 ## 13. Review and ruling
 
 Reviewed by Codex astra 6.3 on 2026-12-20; its report and the prompt it answered are kept, untracked, in the main checkout at `genesis/local-dev/station-rollup/`. A second check of this revision by an Opus seat the same day found §11 out of step with the reworded stations and the household states undefined against what crossed records establish; both are corrected here. The verdict was FIX FIRST on four items.
