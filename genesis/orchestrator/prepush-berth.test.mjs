@@ -9,12 +9,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { MARKERS } from "./gate-landing-markers.mjs";
+import { runBounded } from "./test-lanes.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const ZERO = "0".repeat(40),
@@ -185,20 +185,13 @@ const field = (l, k) =>
     .find((x) => x.startsWith(`${k}=`))
     ?.slice(k.length + 1) ?? "";
 async function runBlock(fx, o = {}) {
-  const child = spawn("bash", ["-c", scriptFor(fx, o)], {
+  const r = await runBounded("bash", ["-c", scriptFor(fx, o)], {
     cwd: fx.dir,
     timeout: o.timeout ?? 12000,
     env: envFor(fx, o.env),
-    stdio: ["pipe", "pipe", "pipe"],
   });
-  let stdout = "",
-    stderr = "";
-  child.stdout.setEncoding("utf8").on("data", (x) => (stdout += x));
-  child.stderr.setEncoding("utf8").on("data", (x) => (stderr += x));
-  child.stdin.on("error", () => {}); // a hook that exits first closes its empty stdin
-  child.stdin.end();
-  const [status, signal] = await once(child, "close");
-  return { status, signal, stdout, stderr, out: `${stdout}${stderr}`, calls: calls(fx), all: calls(fx, true) };
+  assert.equal(r.timedOut, false, r.stderr); // a hang is red whatever a case asserts
+  return { ...r, out: `${r.stdout}${r.stderr}`, calls: calls(fx), all: calls(fx, true) };
 }
 function runAsync(fx, o = {}) {
   const child = spawn("bash", ["-c", scriptFor(fx, o)], {

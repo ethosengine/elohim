@@ -11,10 +11,9 @@ import assert from "node:assert/strict";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { once } from "node:events";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { inLanes } from "./test-lanes.mjs";
+import { inLanes, runBounded } from "./test-lanes.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const ZERO = "0".repeat(40);
@@ -157,9 +156,10 @@ process.exit(a[0] === "--projects" ? Number(process.env.STUB_PREFLIGHT_RC || 0) 
 
 async function push(fx, from, env, dest = "refs/heads/topic") {
   const head = fx.git("rev-parse", "HEAD");
-  const child = spawn("bash", [join(fx.dir, ".husky/pre-push.bash"), "origin", "https://example.invalid/r.git"], {
+  const r = await runBounded("bash", [join(fx.dir, ".husky/pre-push.bash"), "origin", "https://example.invalid/r.git"], {
     cwd: fx.dir,
     timeout: 90000,
+    input: `refs/heads/topic ${head} ${dest} ${from}\n`,
     env: {
       ...cleanEnv,
       PATH: `${join(fx.dir, "bin")}:${cleanEnv.PATH}`,
@@ -172,11 +172,7 @@ async function push(fx, from, env, dest = "refs/heads/topic") {
       ...env,
     },
   });
-  const r = { stdout: "", stderr: "" };
-  for (const stream of ["stdout", "stderr"]) child[stream].setEncoding("utf8").on("data", text => { r[stream] += text; });
-  child.stdin.on("error", () => {}); // a hook that refuses before reading its refs closes this pipe
-  child.stdin.end(`refs/heads/topic ${head} ${dest} ${from}\n`);
-  [r.status, r.signal] = await once(child, "close");
+  assert.equal(r.timedOut, false, r.stderr); // a hang is red here, never a refusal a case expects
   const logPath = join(fx.dir, "stub.log");
   const log = existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
   rmSync(logPath, { force: true });

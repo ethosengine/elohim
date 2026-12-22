@@ -159,6 +159,7 @@
       {"file": "gate-attest.test.mjs", "reads": []},
       {"file": "gate-cycle.test.mjs", "reads": []},
       {"file": "file-lock.test.mjs", "reads": []},
+      {"file": "test-lanes.test.mjs", "reads": []},
       {"file": "gate-carry.test.mjs", "reads": []},
       {"file": "gate-carry-claim.test.mjs", "reads": []},
       {"file": "gate-grant.test.mjs", "reads": []},
