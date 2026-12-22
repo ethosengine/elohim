@@ -7,6 +7,7 @@ import {
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pinOf, pinSource, siblingCheckouts, submoduleCommand } from './submodule-source.mjs';
 
 const SAMPLE_PREFIX = 'enrich-sample-';
 const DEFAULT_DEADLINE_SECONDS = 3600;
@@ -230,11 +231,17 @@ export async function runEnrichSample(options, {
     requireSuccess(added, 'worktree add');
     worktreeAdded = true;
 
-    const submodules = run('git', [
-      '-C', samplePath, 'submodule', 'update', '--init', '--recursive', '--',
-      'elohim/brit', 'elohim/rakia', 'sophia',
-    ]);
-    requireSuccess(submodules, 'submodule prep');
+    // A linked worktree has no submodule objects of its own, and a plain update clones each one from
+    // the network: 26 MB in 22 minutes on 2026-12-22, for objects this device already holds. A pin
+    // held nowhere here ends the sample as not comparable.
+    const read = (command, args, readOptions) => run(command, args, { stdio: ['ignore', 'pipe', log], ...readOptions });
+    for (const module of ['elohim/brit', 'elohim/rakia', 'sophia']) {
+      const pin = pinOf(samplePath, module, read);
+      const main = pin && pinSource(module, pin, { candidates: [root, ...siblingCheckouts(samplePath, read)], spawn: read });
+      if (!main) throw new SampleNotComparable(`submodule prep: no checkout on this device holds ${module} at ${pin || 'its pin'}`);
+      const [command, ...args] = submoduleCommand(module, { main });
+      requireSuccess(run(command, args, { cwd: samplePath }), 'submodule prep');
+    }
     const installed = run('pnpm', ['install', '--frozen-lockfile'], { cwd: samplePath });
     requireSuccess(installed, 'pnpm install');
 

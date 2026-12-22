@@ -33,9 +33,11 @@ function fixture(t, {
   namedCommit = COMMIT,
   verdictCommit = null,
   expectedSession,
+  pinHeld = true,
 } = {}) {
   const root = mkdtempSync(resolve(tmpdir(), 'enrich-sample-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  heldSubmodules(root);
   const calls = [];
   let now = Date.now();
   const spawn = (command, args, options = {}) => {
@@ -77,6 +79,8 @@ function fixture(t, {
       return { status: 0, stdout: `${args.at(-1).endsWith(':justfile') ? JUST_OID : RUNNER_OID}\n` };
     }
     if (command === 'git' && args.includes('status')) return { status: 0, stdout: dirty };
+    if (command === 'git' && args.includes('ls-tree')) return pinRow(args);
+    if (command === 'git' && args.includes('cat-file')) return { status: pinHeld ? 0 : 1 };
     if (command === 'git') return { status: 0 };
     throw new Error(`unexpected command ${command}`);
   };
@@ -92,6 +96,16 @@ function fixture(t, {
       env: { EPR_BIN: 'fixture-epr', GATE_REEXEC_CANDIDATES: '/landing/reexec/run.jsonl', ...extraEnv }, spawn, clock: () => now, sleep: async ms => { now += ms; },
     }),
   };
+}
+
+const PIN = 'd'.repeat(40);
+
+function heldSubmodules(root) {
+  for (const module of ['elohim/brit', 'elohim/rakia', 'sophia']) mkdirSync(join(root, module, '.git'), { recursive: true });
+}
+
+function pinRow(args) {
+  return { status: 0, stdout: `160000 commit ${PIN}\t${args.at(-1)}\n` };
 }
 
 function resolveCall(calls) {
@@ -117,6 +131,27 @@ describe('detached enrichment sample', () => {
       assert.ok(enrichCall(sample.calls).args.includes('not-comparable'));
     });
   }
+
+  test('submodules come from this device, with the network refused', async t => {
+    const sample = fixture(t);
+    assert.equal((await sample.run()).outcome, 'green');
+    const updates = sample.calls.filter(call => call.command === 'git' && call.args.includes('submodule'));
+    assert.deepEqual(updates.map(call => call.args.at(-1)), ['elohim/brit', 'elohim/rakia', 'sophia']);
+    for (const { args, options } of updates) {
+      const module = args.at(-1);
+      assert.ok(args.includes('protocol.allow=never') && args.includes('--no-fetch'), args.join(' '));
+      assert.ok(args.includes(`submodule.${module}.url=${join(sample.root, module)}`), args.join(' '));
+      assert.match(options.cwd, /\.worktrees\/enrich-sample-/);
+    }
+  });
+
+  test('a pin no checkout here holds is not comparable, and nothing is fetched', async t => {
+    const sample = fixture(t, { pinHeld: false });
+    const result = await sample.run();
+    assert.equal(result.outcome, 'not-comparable');
+    assert.match(result.reason, new RegExp(`no checkout on this device holds elohim/brit at ${PIN}`));
+    assert.ok(!sample.calls.some(call => call.args.includes('submodule') || isGate(call)));
+  });
 
   test('an unavailable summary preserves the original file and successful enrichment', async t => {
     const { run, calls } = fixture(t, { existingSummary: true });
@@ -320,6 +355,7 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
     assert.equal(evidence.dirty, false, evidence.line);
 
     mkdirSync(resolve(root, '.worktrees'), { recursive: true });
+    heldSubmodules(root);
     const reusedGreen = { verdict: VERDICT, outcome: 'green', closure: evidence.key };
     const eprCalls = [];
     const spawn = (command, args, options = {}) => {
@@ -338,6 +374,8 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
       }
       if (command === 'pgrep') return { status: 1 };
       if (command === 'pnpm') return { status: 0 };
+      if (command === 'git' && args.includes('ls-tree') && ['elohim/brit', 'elohim/rakia', 'sophia'].includes(args.at(-1))) return pinRow(args);
+      if (command === 'git' && args.includes('cat-file') && args.at(-1) === `${PIN}^{commit}`) return { status: 0 };
       if (command === 'git' && args.includes('submodule')) return { status: 0 };
       return spawnSync(command, args, options);
     };

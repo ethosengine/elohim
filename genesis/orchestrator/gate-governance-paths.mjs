@@ -38,6 +38,7 @@ export const SIBLING_REUSE_GOVERNANCE_PATHS = Object.freeze([
   'genesis/orchestrator/attested-list.mjs',
   'genesis/orchestrator/file-lock.mjs',
   'genesis/orchestrator/enrich-sample.mjs',
+  'genesis/orchestrator/submodule-source.mjs',
   '.epr-meta/rust-style-policy.json',
   '.epr-meta/rust-style/**',
   'genesis/docs/rust-style-guide.md',

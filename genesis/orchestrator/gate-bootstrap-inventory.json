@@ -130,7 +130,12 @@
     },
     "genesis/orchestrator/enrich-sample.mjs": {
       "mode": "100644",
-      "sha256": "64e83ef1af076f2b5b2411fe7a826f3c96387139902b089dc138c0c79c2b242b",
+      "sha256": "a8e02415e7fcb465614c539bb049fb80f53551709601f42ea02505bd90d4434b",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/submodule-source.mjs": {
+      "mode": "100644",
+      "sha256": "127d25c486d8af122d9f5c64727a34a42c78f1b6b7da6273358d596be1886561",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/file-lock.mjs": {
@@ -195,7 +200,7 @@
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
       "mode": "100644",
-      "sha256": "4813b03a19b5c81b9e58be68f445a12ab5eb570f7e991abd25cae4c3747909eb",
+      "sha256": "a8ec18d175b90148dbc4743805b20706f756eaa45baf5ba89d795f2d3ecc99d3",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grade.mjs": {

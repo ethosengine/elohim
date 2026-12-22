@@ -335,6 +335,9 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
     decision: { reuse: true, row: { commit: verdictCommit, attestation: { builtAt: '2026-12-01T00:00:00Z' } } },
   }))}\n`);
 
+  const PIN = 'd'.repeat(40);
+  const MODULES = ['elohim/brit', 'elohim/rakia', 'sophia'];
+  for (const module of MODULES) mkdirSync(join(root, module, '.git'), { recursive: true });
   const eprCalls = [];
   const spawn = (command, args, options = {}) => {
     if (command === 'pgrep') return { status: 1, stdout: '' };
@@ -348,12 +351,16 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
       return { status: 0 };
     }
     if (command === 'pnpm') return { status: 0 };
+    // The fixture has no submodules: answer the pin reads as if this device held each one.
+    if (command === 'git' && args.includes('ls-tree') && MODULES.includes(args.at(-1))) {
+      return { status: 0, stdout: `160000 commit ${PIN}\t${args.at(-1)}\n` };
+    }
+    if (command === 'git' && args.at(-1) === `${PIN}^{commit}`) return { status: 0 };
     if (command === 'git' && args.includes('submodule')) {
-      // The fixture has no submodules. Ask Git which checkout the update would use.
-      const top = spawnSync('git', ['-C', args[1], 'rev-parse', '--show-toplevel'], {
-        ...options, stdio: 'pipe', encoding: 'utf8',
-      });
-      assert.equal(top.stdout.trim(), args[1]);
+      // Ask Git which checkout the update would use.
+      const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { ...options, stdio: 'pipe', encoding: 'utf8' });
+      assert.equal(top.stdout.trim(), options.cwd);
+      assert.ok(options.cwd.startsWith(join(root, '.worktrees', 'enrich-sample-')), options.cwd);
       return { status: 0 };
     }
     return spawnSync(command, args, options);
