@@ -204,7 +204,8 @@ export function formatsPathDependencies(text) {
 
 /**
  * The files `cargo fmt --all` reads from the crate at `start`, among `files` (every tracked path): each
- * Rust file and rustfmt configuration of every package it formats, and a configuration above one. It
+ * Rust file, manifest (its edition and targets) and rustfmt configuration of every package it formats, the
+ * manifest of each workspace those belong to, and a configuration above one. It
  * formats every local path dependency, and with each one every member of that one's workspace, and theirs
  * (cargo-fmt's get_targets_recursive over `cargo metadata --no-deps`). Read from the manifests' text, wide
  * where text cannot decide: every `path =` that leads to a package counts, whatever table holds it, and
@@ -253,6 +254,7 @@ export function formattedFiles({ files, start, read }) {
       const dir = posix.dirname(path);
       return seen.has(owner(path)) || [...seen].some(at => dir === '.' || at.startsWith(`${dir}/`));
     }
+    if (posix.basename(path) === 'Cargo.toml') return seen.has(posix.dirname(path));
     return path.endsWith('.rs') && seen.has(owner(path));
   }).sort();
 }

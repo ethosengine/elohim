@@ -207,8 +207,9 @@ test('formattedFiles: every path dependency, its workspace\'s members and theirs
     'libs/loose/src/lib.rs', 'libs/rustfmt.toml', 'far/src/lib.rs', 'ring/stone/src/lib.rs', 'near/src/lib.rs', 'near/fuzz/src/lib.rs',
     'near/.rustfmt.toml', 'unused/src/lib.rs', 'unused/rustfmt.toml'];
   const read = path => { assert.ok(texts[path], path); return texts[path]; };
-  assert.deepEqual(formattedFiles({ files, start: 'app', read }), ['app/src/main.rs', 'far/src/lib.rs', 'libs/a/src/lib.rs', 'libs/a/tests/t.rs',
-    'libs/group/b/build.rs', 'libs/rustfmt.toml', 'near/.rustfmt.toml', 'near/src/lib.rs', 'ring/stone/src/lib.rs']);
+  assert.deepEqual(formattedFiles({ files, start: 'app', read }), ['app/Cargo.toml', 'app/src/main.rs', 'far/Cargo.toml', 'far/src/lib.rs',
+    'libs/Cargo.toml', 'libs/a/Cargo.toml', 'libs/a/src/lib.rs', 'libs/a/tests/t.rs', 'libs/group/b/Cargo.toml', 'libs/group/b/build.rs', 'libs/rustfmt.toml',
+    'near/.rustfmt.toml', 'near/Cargo.toml', 'near/src/lib.rs', 'ring/Cargo.toml', 'ring/stone/Cargo.toml', 'ring/stone/src/lib.rs']);
   assert.deepEqual(formattedFiles({ files, start: 'gone', read }), []);
 });
 
@@ -228,16 +229,16 @@ test('the real key moves for a formatted file no step declares, only where the r
     commitOf('far/Cargo.toml', '[package]\nname = "far"\n');
     let before = commitOf('far/src/lib.rs', 'pub fn far() {}\n');
     const moved = {};
-    for (const path of ['far/tests/t.rs', 'rustfmt.toml', 'far/README.md', 'lone/src/lib.rs']) {
-      const after = commitOf(path, '// changed\n');
+    for (const path of ['far/tests/t.rs', 'rustfmt.toml', 'far/README.md', 'lone/src/lib.rs', 'far/Cargo.toml']) {
+      const after = commitOf(path, path.endsWith('Cargo.toml') ? '[package]\nname = "far"\nedition = "2024"\n' : '// changed\n');
       moved[path] = after.key !== before.key;
       if (moved[path]) assert.ok(after.reads.oids.some(read => read.path === path), `${path} is a named read, so an uncommitted edit to it is dirt`);
       before = after;
     }
     return moved;
   };
-  assert.deepEqual(keys('cargo fmt --all -- --check'), { 'far/tests/t.rs': true, 'rustfmt.toml': true, 'far/README.md': false, 'lone/src/lib.rs': false });
-  assert.deepEqual(keys('cargo fmt -- --check'), { 'far/tests/t.rs': false, 'rustfmt.toml': false, 'far/README.md': false, 'lone/src/lib.rs': false });
+  assert.deepEqual(keys('cargo fmt --all -- --check'), { 'far/tests/t.rs': true, 'rustfmt.toml': true, 'far/README.md': false, 'lone/src/lib.rs': false, 'far/Cargo.toml': true });
+  assert.deepEqual(keys('cargo fmt -- --check'), { 'far/tests/t.rs': false, 'rustfmt.toml': false, 'far/README.md': false, 'lone/src/lib.rs': false, 'far/Cargo.toml': false });
 });
 
 test('a read set keyed from one batch of object ids is the one keyed a process a path', t => {
@@ -264,8 +265,8 @@ test('REAL the gates whose own recipe formats every path dependency, and the pac
   assert.equal(formatsPathDependencies(read('justfile')), false, 'a root recipe formats every path dependency: name its gate here');
   for (const { name, dir } of formats) {
     const files = new Set(formattedFiles({ files: tracked, start: dir, read }));
-    for (const path of ['elohim/epr-rea/tests/roster_signatures.rs', 'elohim/constitution/src/lib.rs', `${dir}/src/lib.rs`]) assert.ok(files.has(path), `${name}: ${path}`);
-    for (const path of ['elohim/elohim-storage/src/lib.rs', 'elohim/epr-rea/Cargo.toml']) assert.ok(!files.has(path), `${name}: ${path}`);
+    for (const path of ['elohim/epr-rea/tests/roster_signatures.rs', 'elohim/constitution/src/lib.rs', 'elohim/constitution/Cargo.toml', 'elohim/epr-rea/Cargo.toml', `${dir}/src/lib.rs`]) assert.ok(files.has(path), `${name}: ${path}`);
+    for (const path of ['elohim/elohim-storage/src/lib.rs', 'elohim/elohim-storage/Cargo.toml']) assert.ok(!files.has(path), `${name}: ${path}`);
   }
 });
 
