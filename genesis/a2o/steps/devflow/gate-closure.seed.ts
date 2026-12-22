@@ -118,7 +118,7 @@ export function seedGateClosure(
   must(git(pin, ['commit', '-q', '--allow-empty', '-m', 'fixture pin']), 'commit local pin');
   writeFileSync(
     join(seed, '.gitmodules'),
-    `[submodule "fixture-pin"]\n\tpath = ${pinPath}\n\turl = ../seed/${pinPath}\n`
+    `[submodule "${pinPath}"]\n\tpath = ${pinPath}\n\turl = ../seed/${pinPath}\n`
   );
   writeFileSync(join(seed, 'genesis/orchestrator/attested-submodules.txt'), `${pinPath}\n`);
 
@@ -164,7 +164,7 @@ export function seedGateClosure(
   mkdirSync(join(seed, 'app'), { recursive: true });
   writeFileSync(
     join(seed, 'app/justfile'),
-    `gate:\n    printf '%s %s %s\\n' "$(date +%s%N)" "$(git rev-parse HEAD:app)" "$PWD" >> "$(git rev-parse --path-format=absolute --git-common-dir)/gate-calls.log"\n    if [ "\${FIXTURE_TIMED_APP_CHECK:-0}" = 1 ]; then sleep 1; fi\n    test ! -e left.txt -o ! -e right.txt\n`
+    `gate:\n    printf '%s %s %s\\n' "$(date +%s%N)" "$(git rev-parse HEAD:app)" "$PWD" >> "$(git rev-parse --path-format=absolute --git-common-dir)/gate-calls.log"\n    sleep "\${FIXTURE_TIMED_APP_CHECK:-0}"\n    test ! -e left.txt -o ! -e right.txt\n`
   );
   writeFileSync(join(seed, 'app/README.md'), '# fixture app\n');
   writeFileSync(

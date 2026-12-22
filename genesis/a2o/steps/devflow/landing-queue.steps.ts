@@ -18,11 +18,13 @@ import {
   berth,
   checkEpr,
   DEV,
+  type Device,
   env,
   EPR,
   foldedCurrentHead,
   git,
   holds,
+  type Label,
   ledger,
   must,
   peerStatus,
@@ -39,20 +41,37 @@ import {
 import { holdWithoutEpr } from './epr-binary.js';
 import {
   addWorktree,
+  assertConfined,
   commitChange,
+  cutLink,
+  devOf,
   eprWrapper,
   gateCalls,
+  holdAfterMove,
   holdSeconds,
   identity,
   intents,
+  joinLink,
+  killDevice,
+  landedTips,
   type LandingFixture,
   landingHousehold,
+  type LandingIntent,
   landingRows,
+  type LeaseHold,
+  leaseHolds,
   markers,
+  mirrorOnce,
   moveBase,
+  p90,
   pathWithout,
+  privateRemote,
   push,
+  pushMirror,
+  realTool,
+  startLanding,
   TAG,
+  wireLink,
 } from './landing-queue.fixture.js';
 
 interface Marker {
@@ -217,7 +236,15 @@ Before({ tags: LOCAL_TAG }, async function (scenario) {
     pathToFileURL(join(repository, 'genesis/orchestrator/gate-landing-markers.mjs')).href
   )) as { MARKERS: Record<string, Marker> });
   checkEpr();
+  const confined = scenario.pickle.tags.some(tag => tag.name === '@confined');
+  if (confined) assertConfined();
   const f = await landingHousehold();
+  if (confined) {
+    // These scenarios read signed receipts, so the stand-in that signs nothing is not enough.
+    for (const d of Object.values(f.devices)) {
+      d.extraEnv = { ...d.extraEnv, BRIT_BUILD_REF_BIN: realTool('brit-build-ref') };
+    }
+  }
   scenarioHouseholds.set(this, f);
   states.set(this, {
     f,
@@ -1888,5 +1915,595 @@ Then(
     const { inputsHash: key } = JSON.parse(note.stdout) as { inputsHash: string };
     assert.match(key, /^[a-f0-9]{64}$/);
     assert.deepEqual(read()?.closures, { app: key });
+  }
+);
+
+// ---------------------------------------------------------------- partition recovery
+
+interface Recovery {
+  bare: Record<Label, string>;
+  tips: Record<Label, string>;
+  old: string;
+  /** The shared server's dev, which plays the mirror. */
+  mirror: string;
+  hold: ReturnType<typeof holdAfterMove>;
+  rival: Pending;
+  merge?: string;
+}
+const PIN = 'tools/fixture-pin';
+const ANY_FILE = ['-c', 'protocol.file.allow=always'];
+const both = (s: State) => Object.values(s.f.devices);
+const sessionOf = (d: Device) => (d.label === 'A' ? 'claude-1' : 'codex-1');
+
+function recovery(s: State): Recovery {
+  return s.values.recovery as Recovery;
+}
+
+function allIntents(d: Device): LandingIntent[] {
+  return intents(d, { all: true }).intents;
+}
+
+function ownIntent(d: Device, commit: string): LandingIntent {
+  const change = /^Change-Id: (I[0-9a-f]{40})$/m.exec(
+    must(git(d.repo, ['log', '-1', '--format=%B', commit]), 'read change').stdout
+  )?.[1];
+  const row = allIntents(d).find(x => x.own && x.change === change);
+  assert.ok(row, `device ${d.label} holds no intent for ${commit}`);
+  return row;
+}
+
+async function bothHeard(s: State): Promise<void> {
+  const { A, B } = s.f.devices;
+  await Promise.all([foldedCurrentHead(A, B, 150_000), foldedCurrentHead(B, A, 150_000)]);
+}
+
+async function landedOnBoth(s: State, tips: string[]): Promise<void> {
+  const wanted = [...tips].sort((a, b) => a.localeCompare(b));
+  await waitFor(`both devices record ${wanted.length} landings`, 150_000, () =>
+    both(s).every(d => landedTips(allIntents(d)).join() === wanted.join())
+  );
+}
+
+/** The signed verdict of `commit`'s check, read from `owner`'s notes in a clone with no key of its own. */
+async function receipt(s: State, owner: Device, commit: string) {
+  const { readBuildNote } = (await import(
+    pathToFileURL(join(repository, 'genesis/orchestrator/scripts/brit-attest.mjs')).href
+  )) as {
+    readBuildNote: (
+      step: string,
+      commit: string,
+      options: object
+    ) => {
+      state: string;
+      node?: {
+        commit: string;
+        epoch: number;
+        inputsHash: string;
+        success: boolean;
+        agentId: string;
+      };
+    };
+  };
+  const reader = join(s.f.base, `reader-${owner.label}`);
+  if (!existsSync(reader)) must(git(s.f.base, ['init', '-q', reader]), 'receipt reader');
+  must(
+    git(reader, ['fetch', '-q', owner.repo, `+HEAD:refs/heads/seen`, '+refs/notes/*:refs/notes/*']),
+    'carry receipts'
+  );
+  return {
+    reader,
+    read: (at: string) =>
+      readBuildNote('gate:app', at, {
+        buildRefBin: realTool('brit-build-ref'),
+        root: reader,
+        env: env(owner.label === 'A' ? s.f.devices.B : s.f.devices.A),
+      }),
+    commit,
+  };
+}
+
+async function checkReceipt(s: State, owner: Device, commit: string): Promise<string> {
+  const { read } = await receipt(s, owner, commit);
+  const { state: verdict, node } = read(commit);
+  assert.equal(verdict, 'verified', `receipt of ${commit}`);
+  assert.ok(node);
+  assert.deepEqual([node.success, node.epoch, node.commit], [true, 3, commit]);
+  for (const d of both(s)) {
+    const row = allIntents(d).find(x => x.settled?.some(y => y.commit === commit));
+    assert.ok(row?.verified, `${d.label} has no verified landing of ${commit}`);
+    assert.deepEqual([row.device, row.own], [owner.did, d === owner]);
+    assert.equal(row.settled?.length, 1);
+    assert.equal(row.closures.app, node.inputsHash);
+  }
+  return node.agentId;
+}
+
+function refusals(s: State, tip: string, mirror = recovery(s).mirror): (string | null)[] {
+  return both(s).map(d => mirrorOnce(s.f, d, mirror, tip));
+}
+
+function copyOfMirror(s: State, name: string): string {
+  const copy = join(s.f.base, `${name}.git`);
+  must(git(s.f.base, ['clone', '-q', '--bare', recovery(s).mirror, copy]), 'copy mirror');
+  return copy;
+}
+
+Given(
+  'each device lands on its own copy of dev and has checked out the pinned submodule, and the shared server is gone',
+  { timeout: 120_000 },
+  function () {
+    const s = state(this);
+    const bare = {} as Record<Label, string>;
+    for (const d of both(s)) {
+      must(
+        runSync(['git', ...ANY_FILE, 'submodule', 'update', '--init', '--', PIN], {
+          cwd: d.repo,
+          env: env(d),
+        }),
+        'check out the pin'
+      );
+      bare[d.label] = privateRemote(s.f, d);
+    }
+    renameSync(join(s.f.seed, PIN), join(s.f.base, 'pin-source.gone'));
+    renameSync(s.f.origin, `${s.f.origin}.gone`);
+    const old = s.f.baseSha;
+    assert.deepEqual(Object.values(bare).map(devOf), [old, old]);
+    s.values.recovery = { bare, old, tips: {}, mirror: s.f.origin };
+  }
+);
+
+Given(
+  "a rival push to A's copy has read the old dev and waits to send its commit",
+  { timeout: 60_000 },
+  async function () {
+    const s = state(this);
+    const r = recovery(s);
+    const dir = join(s.f.base, 'rival');
+    must(git(s.f.base, ['clone', '-q', '-b', 'dev', r.bare.A, dir]), 'rival clone');
+    commitChange(dir, { path: 'app/rival.txt', body: 'rival\n', message: 'rival' });
+    // Git reads the advertised refs, then runs this hook, then sends the update it already decided.
+    // The hook ends with the fixture, so a failed scenario leaves nothing waiting.
+    writeFileSync(
+      join(dir, '.git/hooks/pre-push'),
+      `#!/bin/sh\n: > ../rival-read\nwhile [ -e ../rival-read ] && [ ! -e ../rival-go ]; do sleep 0.1; done\n`
+    );
+    chmodSync(join(dir, '.git/hooks/pre-push'), 0o755);
+    r.rival = spawnTracked(['git', 'push', 'origin', 'HEAD:refs/heads/dev'], {
+      cwd: dir,
+      env: { PATH: process.env.PATH, HOME: dir },
+    });
+    await waitFor('rival read dev', 20_000, () => existsSync(join(s.f.base, 'rival-read')));
+  }
+);
+
+When(
+  "the link is cut while both daemons run, both devices push to dev, and A's processes are killed once its dev has moved",
+  { timeout: 600_000 },
+  async function () {
+    const s = state(this);
+    const r = recovery(s);
+    await wireLink(s.f);
+    await bothHeard(s);
+    for (const d of both(s)) {
+      r.tips[d.label] = commitChange(d.repo, {
+        path: `app/${d.label}.txt`,
+        body: `${d.label}\n`,
+        message: `split ${d.label}`,
+        label: d.label,
+      });
+    }
+    cutLink(s.f);
+    r.hold = holdAfterMove(r.bare.A);
+    const { A, B } = s.f.devices;
+    const a = startLanding(A, 'brit', sessionOf(A));
+    const b = startLanding(B, 'git', sessionOf(B));
+    let early = '';
+    void a.outcome.then(outcome => (early = text(outcome)));
+    const landed = await b.outcome;
+    assert.equal(landed.status, 0, text(landed));
+    await waitFor("A's dev moves", 180_000, () => r.hold.moved() || early !== '');
+    assert.equal(early, '', "A's push ended before it could be killed");
+    writeFileSync(join(s.f.base, 'rival-go'), '');
+    s.values.rival = await r.rival.outcome;
+    await waitFor('B settles', 30_000, () => landedTips(allIntents(B)).length === 1);
+    for (const d of [A, B]) assert.ok(d.daemon?.exitCode === null && d.daemon.signalCode === null);
+    const killed = killDevice(s.f, A);
+    for (const part of ['peer serve', 'brit push', 'pre-push']) {
+      assert.ok(
+        killed.some(line => line.includes(part)),
+        `no ${part} was killed:\n${killed.join('\n')}`
+      );
+    }
+    assert.notEqual((await a.outcome).status, 0);
+    assert.ok(B.daemon?.exitCode === null, 'the kill reached device B');
+    this.log(`killed ${killed.length} processes of A`);
+  }
+);
+
+Then(
+  'both devs moved from the same old commit, each under an override naming the other',
+  function () {
+    const s = state(this);
+    const r = recovery(s);
+    for (const d of both(s)) {
+      const tip = r.tips[d.label];
+      assert.equal(devOf(r.bare[d.label]), tip);
+      assert.equal(must(git(d.repo, ['rev-parse', `${tip}^`]), 'parent').stdout.trim(), r.old);
+      assert.ok(
+        ledger(d).some(
+          x =>
+            x.kind === 'override' &&
+            x.resource === DEV &&
+            x.overrode === s.f.devices[d.label === 'A' ? 'B' : 'A'].did
+        )
+      );
+    }
+    assert.ok(!existsSync(s.f.origin));
+  }
+);
+
+Then("the rival's push is refused by A's copy itself", function () {
+  const s = state(this);
+  const outcome = s.values.rival as Awaited<Pending['outcome']>;
+  assert.notEqual(outcome.status, 0);
+  assert.match(
+    outcome.stderr,
+    /\[remote rejected\].*(incorrect old value|cannot lock ref)/,
+    text(outcome)
+  );
+  assert.equal(devOf(recovery(s).bare.A), recovery(s).tips.A);
+});
+
+Then(
+  'the server returns first, and B may not mirror its landing because it has not heard from A',
+  function () {
+    const s = state(this);
+    const r = recovery(s);
+    renameSync(`${s.f.origin}.gone`, s.f.origin);
+    assert.equal(mirrorOnce(s.f, s.f.devices.B, r.mirror, r.tips.B), 'sibling not heard');
+    assert.equal(devOf(r.mirror), r.old);
+  }
+);
+
+When(
+  "A restarts and the link returns, neither device may mirror B's landing any time it is asked, because A's landing is not settled",
+  { timeout: 330_000 },
+  async function () {
+    const s = state(this);
+    const r = recovery(s);
+    r.hold.lift();
+    const dropped = joinLink(s.f);
+    assert.ok(dropped > 0, 'the cut dropped nothing');
+    startDaemon(s.f, s.f.devices.A);
+    const why = new Set<string>();
+    const unsettled = `landing not settled: ${ownIntent(s.f.devices.A, r.tips.A).intent}`;
+    let settled = 0;
+    // Asked over and over, since a device hears of the other's head and its records in steps.
+    for (const deadline = Date.now() + 300_000; settled < 5; ) {
+      const answers = refusals(s, r.tips.B);
+      assert.ok(!answers.includes(null), `B's landing was mirrored after: ${[...why].join('; ')}`);
+      answers.forEach(answer => why.add(String(answer)));
+      settled = answers.every(answer => answer === unsettled) ? settled + 1 : 0;
+      assert.ok(Date.now() < deadline, `the devices never agreed: ${answers.join('; ')}`);
+      await sleep(200);
+    }
+    assert.equal(devOf(r.mirror), r.old);
+    this.log(JSON.stringify({ dropped, refusals: [...why] }));
+  }
+);
+
+Then(
+  "A's dev still holds its commit, with no landing recorded and a claim never released",
+  { timeout: 60_000 },
+  function () {
+    const s = state(this);
+    const r = recovery(s);
+    const { A } = s.f.devices;
+    assert.equal(devOf(r.bare.A), r.tips.A);
+    const row = ownIntent(A, r.tips.A);
+    assert.deepEqual([row.state, row.verified, row.settled], ['live', true, []]);
+    assert.equal(
+      must(git(A.repo, ['rev-parse', `refs/landing/${row.change}`]), 'resume point').stdout.trim(),
+      r.tips.A
+    );
+    const holds = both(s).map(d => leaseHolds(ledger(d)));
+    this.log(JSON.stringify({ partitionHolds: { A: holds[0], B: holds[1] } }));
+    assert.deepEqual(
+      holds.map(x => x.map(y => [y.seconds === null, y.overrode])),
+      [[[true, true]], [[false, true]]]
+    );
+  }
+);
+
+Then('a new push that expects the old dev is refused by git and by brit', function () {
+  const s = state(this);
+  const r = recovery(s);
+  const rival = join(s.f.base, 'rival');
+  rmSync(join(rival, '.git/hooks/pre-push'));
+  const lease = `--force-with-lease=refs/heads/dev:${r.old}`;
+  for (const argv of [
+    ['git', 'push', lease],
+    ['brit', 'push', '--ff-only', lease],
+  ]) {
+    const outcome = runSync([...argv, 'origin', 'HEAD:refs/heads/dev'], {
+      cwd: rival,
+      env: { PATH: process.env.PATH, HOME: rival },
+    });
+    assert.notEqual(outcome.status, 0, text(outcome));
+    assert.match(text(outcome), /stale|lease|reject|expect/i);
+    assert.equal(devOf(r.bare.A), r.tips.A);
+  }
+});
+
+When(
+  "matthew settles A's landing by hand, and both daemons restart",
+  { timeout: 330_000 },
+  async function () {
+    const s = state(this);
+    const r = recovery(s);
+    const { A } = s.f.devices;
+    const row = ownIntent(A, r.tips.A);
+    // The command takes his word that the commit landed; it does not read the server itself.
+    assert.equal(devOf(r.bare.A), r.tips.A);
+    const settle = () =>
+      runSync(
+        [
+          'node',
+          'genesis/orchestrator/landing-intent.mjs',
+          ...['--head', r.tips.A, '--root', A.repo],
+          ...['--settle', String(row.intent), '--change', String(row.change)],
+        ],
+        {
+          cwd: A.repo,
+          env: env(A, {
+            ...identity('A'),
+            ELOHIM_SESSION_ID: sessionOf(A),
+            ELOHIM_SESSION_OWNER_PID: String(process.pid),
+          }),
+        }
+      );
+    must(settle(), 'settle');
+    assert.notEqual(settle().status, 0, 'a landing was settled twice');
+    await landedOnBoth(s, Object.values(r.tips));
+    await Promise.all(both(s).map(d => stopDaemon(d)));
+    for (const d of both(s)) startDaemon(s.f, d);
+    await bothHeard(s);
+  }
+);
+
+Then(
+  'each device names both landings, and each copy of dev still holds its own commit whole',
+  function () {
+    const s = state(this);
+    const r = recovery(s);
+    const tips = Object.values(r.tips).sort((a, b) => a.localeCompare(b));
+    for (const d of both(s)) {
+      assert.deepEqual(landedTips(allIntents(d)), tips);
+      assert.equal(devOf(r.bare[d.label]), r.tips[d.label]);
+      must(
+        git(r.bare[d.label], ['fsck', '--strict', '--connectivity-only', 'refs/heads/dev']),
+        'fsck'
+      );
+    }
+  }
+);
+
+Then(
+  'neither landing may be mirrored without the other, although a bare push would have moved the mirror',
+  function () {
+    const s = state(this);
+    const r = recovery(s);
+    const { A, B } = r.tips;
+    for (const [tip, missing] of [
+      [A, B],
+      [B, A],
+    ]) {
+      const refusal = `landed tip not contained: ${missing}`;
+      assert.deepEqual(refusals(s, tip), [refusal, refusal]);
+    }
+    assert.equal(devOf(r.mirror), r.old);
+    const copy = copyOfMirror(s, 'unguarded');
+    must(pushMirror(s.f, copy, B, r.old), 'push without the guard');
+    assert.equal(devOf(copy), B);
+  }
+);
+
+When(
+  "A merges B's landing into its own, the merge may not be mirrored before it lands, and A lands it",
+  { timeout: 330_000 },
+  async function () {
+    const s = state(this);
+    const r = recovery(s);
+    const { A } = s.f.devices;
+    must(git(A.repo, ['fetch', '-q', r.bare.B, 'refs/heads/dev']), "read B's landing");
+    must(
+      git(
+        A.repo,
+        ['merge', '-q', '--no-ff', '-m', 'Join both landings', 'FETCH_HEAD'],
+        identity('A')
+      ),
+      'merge'
+    );
+    const merge = must(git(A.repo, ['rev-parse', 'HEAD']), 'merge').stdout.trim();
+    assert.equal(
+      must(git(A.repo, ['log', '-1', '--format=%P']), 'parents').stdout.trim(),
+      `${r.tips.A} ${r.tips.B}`
+    );
+    assert.deepEqual(refusals(s, merge), ['candidate not landed', 'candidate not landed']);
+    const checks = gateCalls(A).length;
+    const outcome = await startLanding(A, 'brit', sessionOf(A)).outcome;
+    assert.equal(outcome.status, 0, text(outcome));
+    assert.equal(devOf(r.bare.A), merge);
+    assert.equal(gateCalls(A).length - checks, 1);
+    await landedOnBoth(s, [...Object.values(r.tips), merge]);
+    const hold = leaseHolds(ledger(A)).at(-1);
+    assert.ok(hold && !hold.overrode, 'the merge landed without the confirmed lease');
+    r.merge = merge;
+    this.log(JSON.stringify({ mergeHold: hold }));
+  }
+);
+
+Then('a mirror that gained another commit refuses the merge and keeps that commit', function () {
+  const s = state(this);
+  const r = recovery(s);
+  const copy = copyOfMirror(s, 'diverged');
+  const foreign = must(
+    git(copy, ['commit-tree', `${r.old}^{tree}`, '-p', r.old, '-m', 'foreign'], identity('B')),
+    'foreign commit'
+  ).stdout.trim();
+  must(git(copy, ['update-ref', 'refs/heads/dev', foreign]), 'diverge');
+  const refusal = `mirror head not contained: ${foreign}`;
+  assert.deepEqual(refusals(s, String(r.merge), copy), [refusal, refusal]);
+  assert.notEqual(pushMirror(s.f, copy, String(r.merge), foreign).status, 0);
+  assert.equal(devOf(copy), foreign);
+});
+
+Then("the mirror fast-forwards to the merge, and B's copy of dev follows it", function () {
+  const s = state(this);
+  const r = recovery(s);
+  assert.equal(mirrorOnce(s.f, s.f.devices.B, r.mirror, String(r.merge)), null);
+  assert.equal(devOf(r.mirror), r.merge);
+  for (const tip of Object.values(r.tips)) {
+    must(git(r.mirror, ['merge-base', '--is-ancestor', tip, String(r.merge)]), 'tip in mirror');
+  }
+  // No plus sign, so this refuses anything but a fast-forward. It is a fetch and takes no lease.
+  must(git(r.bare.B, ['fetch', '-q', r.mirror, 'refs/heads/dev:refs/heads/dev']), 'follow');
+  assert.equal(devOf(r.bare.B), r.merge);
+});
+
+Then(
+  "each landing's signed receipt verifies away from its device, and a receipt copied to another commit does not",
+  { timeout: 120_000 },
+  async function () {
+    const s = state(this);
+    const r = recovery(s);
+    const { A, B } = s.f.devices;
+    const signers = [
+      await checkReceipt(s, A, r.tips.A),
+      await checkReceipt(s, B, r.tips.B),
+      await checkReceipt(s, A, String(r.merge)),
+    ];
+    assert.equal(signers[0], signers[2]);
+    assert.notEqual(signers[0], signers[1]);
+    const { reader, read } = await receipt(s, B, r.tips.B);
+    const refs = must(git(reader, ['for-each-ref', '--format=%(refname)', 'refs/notes']), 'notes');
+    const holding = refs.stdout
+      .split('\n')
+      .filter(ref => ref && git(reader, ['notes', '--ref', ref, 'show', r.tips.B]).status === 0);
+    assert.ok(holding.length > 0);
+    for (const ref of holding) {
+      must(git(reader, ['notes', '--ref', ref, 'copy', '-f', r.tips.B, r.old]), 'copy receipt');
+    }
+    assert.equal(read(r.old).state, 'misplaced');
+    this.log(JSON.stringify({ signers, tips: r.tips, merge: r.merge }));
+  }
+);
+
+Then(
+  'the pinned submodule checks out at all three landings without its source',
+  { timeout: 120_000 },
+  async function () {
+    const s = state(this);
+    const r = recovery(s);
+    const { pinOf, submoduleCommand } = (await import(
+      pathToFileURL(join(repository, 'genesis/orchestrator/worktree-prep.mjs')).href
+    )) as {
+      pinOf: (root: string, module: string) => string | null;
+      submoduleCommand: (module: string, from: { main: string }) => string[];
+    };
+    const { A, B } = s.f.devices;
+    for (const [d, commit] of [
+      [A, r.tips.A],
+      [B, r.tips.B],
+      [A, String(r.merge)],
+    ] as const) {
+      const tree = join(d.dir, `pin-${commit.slice(0, 12)}`);
+      must(git(d.repo, ['worktree', 'add', '-q', '--detach', tree, commit]), 'fresh worktree');
+      const run = (argv: string[]) => runSync(argv, { cwd: tree, env: env(d) });
+      const plain = run(['git', ...ANY_FILE, 'submodule', 'update', '--init', '--', PIN]);
+      assert.notEqual(plain.status, 0, 'the source of the pin is still reachable');
+      must(run(submoduleCommand(PIN, { main: d.repo })), 'check out the pin offline');
+      const pinned = pinOf(tree, PIN);
+      assert.match(String(pinned), /^[0-9a-f]{40}$/);
+      assert.equal(must(git(join(tree, PIN), ['rev-parse', 'HEAD']), 'pin').stdout.trim(), pinned);
+    }
+  }
+);
+
+Given('each check of {string} takes {int} seconds', function (project: string, seconds: number) {
+  assert.equal(project, 'app');
+  state(this).values.checkSeconds = seconds;
+});
+
+When(
+  'A and B take turns to land ten changes on the shared dev',
+  { timeout: 1_800_000 },
+  async function () {
+    const s = state(this);
+    const check = Number(s.values.checkSeconds);
+    const turns: { d: Device; commit: string; hold: LeaseHold }[] = [];
+    for (let turn = 0; turn < 10; turn += 1) {
+      const d = turn % 2 === 0 ? s.f.devices.A : s.f.devices.B;
+      must(git(d.repo, ['fetch', '-q', 'origin', 'dev']), 'read dev');
+      must(git(d.repo, ['reset', '-q', '--hard', 'FETCH_HEAD']), 'start from dev');
+      const commit = commitChange(d.repo, {
+        path: `app/turn-${turn}.txt`,
+        body: `${turn}\n`,
+        message: `turn ${turn}`,
+        label: d.label,
+      });
+      const before = { holds: leaseHolds(ledger(d)).length, checks: gateCalls(d).length };
+      const outcome = await startLanding(d, d.label === 'A' ? 'brit' : 'git', sessionOf(d), {
+        FIXTURE_TIMED_APP_CHECK: String(check),
+      }).outcome;
+      assert.equal(outcome.status, 0, `turn ${turn}: ${text(outcome)}`);
+      assert.equal(remoteDev(s), commit);
+      await waitFor('the lease is given back', 30_000, () =>
+        leaseHolds(ledger(d)).every(hold => hold.seconds !== null)
+      );
+      const holds = leaseHolds(ledger(d)).slice(before.holds);
+      const checks = gateCalls(d).slice(before.checks);
+      assert.deepEqual([holds.length, checks.length], [1, 1], `turn ${turn}`);
+      assert.ok(
+        Number(checks[0].ns) / 1e9 + check <= holds[0].claimedAt,
+        `turn ${turn} claimed the lease before its check had finished`
+      );
+      turns.push({ d, commit, hold: holds[0] });
+      await landedOnBoth(
+        s,
+        turns.map(x => x.commit)
+      );
+      await bothHeard(s);
+    }
+    s.values.turns = turns;
+    this.log(JSON.stringify(turns.map(x => ({ device: x.d.label, commit: x.commit, ...x.hold }))));
+  }
+);
+
+Then(
+  'nine of the ten holds, from claim to release, are shorter than {int} seconds, and all ten are shorter than one check',
+  function (bound: number) {
+    const s = state(this);
+    const turns = s.values.turns as { hold: LeaseHold; commit: string }[];
+    assert.equal(new Set(turns.map(x => x.commit)).size, 10);
+    assert.ok(turns.every(x => !x.hold.overrode));
+    const seconds = turns.map(x => Number(x.hold.seconds));
+    this.log(JSON.stringify({ p90: p90(seconds), max: Math.max(...seconds), seconds }));
+    assert.ok(p90(seconds) < bound, `p90 ${p90(seconds)}`);
+    assert.ok(
+      seconds.every(x => x > 0 && x < Number(s.values.checkSeconds)),
+      seconds.join(' ')
+    );
+  }
+);
+
+Then(
+  'each of the ten has a signed receipt that verifies away from its device',
+  { timeout: 180_000 },
+  async function () {
+    const s = state(this);
+    for (const turn of s.values.turns as { d: Device; commit: string }[]) {
+      await checkReceipt(s, turn.d, turn.commit);
+    }
   }
 );
