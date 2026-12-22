@@ -24,7 +24,7 @@ const CXXFLAGS_VAR = 'CXXFLAGS_x86_64_unknown_linux_gnu';
 // `env`: the gate exports these beside the two flags (E12 L2a rework, ruling 1): cc's command log,
 // the evidence `epr artifact put` reads before it stamps env:isa-c.
 const EXPECTED_TARGET = {
-  isa: 'x86-64', cflags: '-march=x86-64', env: { CC_ENABLE_DEBUG_OUTPUT: '1' }, workspaces: ['elohim/eprfs'],
+  isa: 'x86-64', cflags: '-march=x86-64', env: { CC_ENABLE_DEBUG_OUTPUT: '1' }, workspaces: ['elohim/eprfs', 'elohim'],
 };
 
 // ---- pure checks (proved against fixtures below, then applied to the repository) ----
@@ -373,6 +373,7 @@ const LOCK_FLOORS = [
   ['doorway/doorway-service/Cargo.lock', '1.11.0'],
   ['steward/node/Cargo.lock', '1.11.0'],
   ['elohim/eprfs/Cargo.lock', '1.11.1'],
+  ['elohim/Cargo.lock', '1.11.1'],
 ];
 
 for (const [lock, floor] of LOCK_FLOORS) {
@@ -646,16 +647,16 @@ export function lockChecksum(lock, name, version) {
  * One exception held against the lock first, on every device, then against the crate's source where
  * the device has it. `findSource(name, version)` gives a source dir or null. Problems, empty when held.
  */
-export function exceptionProblems({ exception, holder, lock, findSource }) {
+export function exceptionProblems({ exception, holder, lock, lockPath = 'elohim/eprfs/Cargo.lock', findSource }) {
   const name = exception.package;
   const versions = lockedVersions(lock, name);
-  if (!versions.length) return [`elohim/eprfs/Cargo.lock locks no ${name}`];
+  if (!versions.length) return [`${lockPath} locks no ${name}`];
   if (!versions.includes(exception.version)) {
-    return [`the ${name} exception reviews ${exception.version}, and elohim/eprfs/Cargo.lock locks ${versions.join(', ')}`];
+    return [`the ${name} exception reviews ${exception.version}, and ${lockPath} locks ${versions.join(', ')}`];
   }
   const locked = lockChecksum(lock, name, exception.version);
   if (locked !== holder.checksum) {
-    return [`the ${name}-${exception.version} exception reviewed checksum ${holder.checksum}, and elohim/eprfs/Cargo.lock locks ${locked}; review the exception again`];
+    return [`the ${name}-${exception.version} exception reviewed checksum ${holder.checksum}, and ${lockPath} locks ${locked}; review the exception again`];
   }
   const dir = findSource(name, exception.version);
   if (!dir) {
@@ -665,7 +666,7 @@ export function exceptionProblems({ exception, holder, lock, findSource }) {
   }
   const lockedCrate = other => {
     const [version] = lockedVersions(lock, other);
-    if (!version) throw new Error(`elohim/eprfs/Cargo.lock locks no ${other}`);
+    if (!version) throw new Error(`${lockPath} locks no ${other}`);
     const found = findSource(other, version);
     if (!found) throw new Error(`${other}-${version} source is not in the cargo registry, so the ${name} exception cannot be held against it`);
     return found;
@@ -874,15 +875,21 @@ test('every prebuilt archive member put allows is locked and gives its reason', 
 });
 
 const rustExceptionList = () => rustExceptions(read(EVIDENCE_RS));
-const declaredClosures = () => {
-  const packages = lockPackages(read('elohim/eprfs/Cargo.lock'));
-  return [...new Set([...ccBuiltCrates(packages, 'elohim-epr-cli'), ...ccBuiltCrates(packages, 'elohim-device-runtime')])].sort();
+// Each lock a crossing bin is built from, with the packages that carry the bins.
+const DECLARED_BINS = [
+  ['elohim/eprfs/Cargo.lock', ['elohim-epr-cli', 'elohim-device-runtime']],
+  ['elohim/Cargo.lock', ['elohim-ark']],
+];
+const closureOf = ([lock, roots]) => {
+  const packages = lockPackages(read(lock));
+  return roots.flatMap(root => ccBuiltCrates(packages, root));
 };
+const declaredClosures = () => [...new Set(DECLARED_BINS.flatMap(closureOf))].sort();
 
-// bin-launch and epr are marked env:isa-c by the same rule: put reads the compile commands of the
-// build that produced their bytes, so a cc-built crate in either closure is judged or a named
+// bin-launch, epr and ark are marked env:isa-c by the same rule: put reads the compile commands of the
+// build that produced their bytes, so a cc-built crate in any of the closures is judged or a named
 // exception, and nothing passes for want of a string (E12 L2a rework, ruling 1(e)).
-test('every crate cc builds in epr\'s or bin-launch\'s lock closure is judged or a named exception', () => {
+test('every crate cc builds in epr\'s, bin-launch\'s or ark\'s lock closure is judged or a named exception', () => {
   const built = declaredClosures();
   assert.ok(built.includes('ring'), 'ring builds with cc in epr\'s closure (the crate that trapped on shem)');
   assert.deepEqual(ccAccountProblems(built, CC_BUILT_IN_EPR, read('elohim/eprfs/epr-cli/src/exercise.rs'), rustExceptionList()), []);
@@ -892,11 +899,12 @@ test('every crate cc builds in epr\'s or bin-launch\'s lock closure is judged or
 // against the locked crate's own source where the device has it. A source absent for a crate a device
 // builds fails; for one it never compiles (builtHere: false) the lock's checksum alone holds it. A
 // named test may not skip (the orchestrator-tree half reds an undeclared skip).
+// Each exception is held against every lock whose crossing bin reaches the crate.
 for (const exception of existsSync(resolve(ROOT, EVIDENCE_RS)) ? rustExceptionList() : []) {
-  test(`the ${exception.package} exception holds against its locked build.rs`, () => {
+  for (const bins of DECLARED_BINS.filter(b => closureOf(b).includes(exception.package))) test(`the ${exception.package} exception holds against its locked build.rs (${bins[0]})`, () => {
     const holder = EXCEPTION_HOLDS[exception.package];
     assert.ok(holder, `no check holds the ${exception.package} exception`);
-    const problems = exceptionProblems({ exception, holder, lock: read('elohim/eprfs/Cargo.lock'), findSource: crateSource });
+    const problems = exceptionProblems({ exception, holder, lock: read(bins[0]), lockPath: bins[0], findSource: crateSource });
     assert.deepEqual(problems, [], `${exception.package}-${exception.version}: ${exception.reason}`);
   });
 }
@@ -926,8 +934,8 @@ test('fixture: an exception check names a build.rs that no longer says what its 
   assert.ok(generator({ read: () => ppc.replace('"powerpc64"', '"x86_64"') }).length > 0);
 });
 
-// ── Row 29.2 ruling: the only producer of a release for sibling draw is eprfs-produce, for a
-// workspace declared_targets lists. A new producer for another workspace fails here until that
+// ── Row 29.2 ruling: a release for sibling draw is produced only for a workspace declared_targets
+// lists: by eprfs-produce for elohim/eprfs, and by ark-deliver for elohim. A new producer for another workspace fails here until that
 // workspace has a record. (hc-mesh.sh also crosses `artifact put`, without --release: mesh
 // artifacts for storage, doorway and the beacon, whose locks the floors above hold at cc >= 1.11.) ─
 const SCRIPT = /(^|\/)(justfile|Jenkinsfile[^/]*|[^/]+\.(sh|bash|mjs|js|py))$/;
@@ -952,14 +960,16 @@ test('fixture: a release put is found across continuations; a comment or a plain
   assert.deepEqual(releasePuts('a\nepr artifact put --release=r'), [2]);
 });
 
-test('the only script that puts a release for sibling draw is eprfs-produce, for a declared workspace', () => {
+test('the only scripts that put a release for sibling draw are eprfs-produce and ark-deliver, each for a declared workspace', () => {
   const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
     .split('\0').filter(path => path && SCRIPT.test(path) && !/\.test\.(mjs|js|sh)$|(^|\/)(__tests__|tests?)\//.test(path));
   const producers = tracked.filter(path => existsSync(resolve(ROOT, path)) && releasePuts(read(path)).length > 0);
-  assert.deepEqual(producers, ['genesis/orchestrator/eprfs-produce.sh'],
+  assert.deepEqual(producers.sort(), ['genesis/orchestrator/ark-deliver.sh', 'genesis/orchestrator/eprfs-produce.sh'],
     'a new release producer needs its workspace in pool-policy declared_targets (row 29.2) before it may offer to siblings');
   const policy = JSON.parse(read('genesis/agentic/pool-policy.json'));
   const workspaces = Object.entries(policy.declared_targets).filter(([k]) => !k.startsWith('_')).flatMap(([, t]) => t.workspaces);
   assert.match(read('genesis/orchestrator/eprfs-produce.sh'), /--project eprfs\b/);
   assert.ok(workspaces.includes('elohim/eprfs'), 'eprfs-produce offers the elohim/eprfs workspace, which must be declared');
+  assert.match(read('genesis/orchestrator/ark-deliver.sh'), /--project elohim-ark\b/);
+  assert.ok(workspaces.includes('elohim'), 'ark-deliver offers the elohim workspace, which must be declared');
 });
