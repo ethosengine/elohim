@@ -2918,6 +2918,37 @@ async fn async_main(
                     });
                 }
 
+                // Attestation rows stored before the projection compared the named
+                // issuer with the author of the action are checked once per boot.
+                if let Some(pool) = db_pool.clone() {
+                    let lamad_boot = registry.lamad_client();
+                    let recheck_registry = registry.clone();
+                    let recheck_shutdown = shutdown_tx.subscribe();
+                    tokio::spawn(async move {
+                        let hc = match lamad_boot {
+                            Some(hc) => Some(hc),
+                            None => {
+                                recheck_registry
+                                    .supervised_client("lamad", recheck_shutdown)
+                                    .await
+                            }
+                        };
+                        let Some(hc) = hc else {
+                            return;
+                        };
+                        match elohim_storage::services::attestation_author_recheck::run_once(
+                            &hc, &pool,
+                        )
+                        .await
+                        {
+                            Ok(report) => info!(?report, "attestation_author_recheck done"),
+                            Err(e) => {
+                                warn!(error = %e, "attestation_author_recheck failed (non-fatal; retries next boot)")
+                            }
+                        }
+                    });
+                }
+
                 // ── Pointer-audit sweep (story 1.4d — heal an already-torn
                 // declared row) ────────────────────────────────────────────
                 //

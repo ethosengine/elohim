@@ -3526,7 +3526,8 @@ mod recovery_v2_signal_tests {
 //   in the projector. This field IS the dht_anchor_hash for these projections.
 // - `metadata_json`: JSON-stringified metadata field from the Content entry.
 //   The projector unpacks known keys (subject_cid, vote_value, threshold, etc.).
-// - `author_id`: AgentPubKey of the committing agent (base64 String on wire).
+// - `author_id`: the issuer or proposer the entry names (base64 String on wire).
+// - `action_author`: AgentPubKey that authored the action.
 
 /// Post-commit signal for a Content entry whose content_type starts with
 /// `attestation:` or `governance-action:`.
@@ -3545,14 +3546,25 @@ pub struct ElohimContentSignal {
     pub entry_hash: String,
     /// JSON-encoded metadata field from the Content entry.
     pub metadata_json: String,
-    /// AgentPubKey of the committing agent (base64 String).
+    /// The issuer or proposer that the Content entry names (base64 AgentPubKey).
     pub author_id: Option<String>,
+    /// AgentPubKey that authored the action (base64 String).
+    pub action_author: Option<String>,
     /// `title` field from the Content entry.
     pub title: String,
     /// `description` field from the Content entry (may be empty).
     pub description: String,
     /// ISO 8601 / RFC 3339 creation timestamp.
     pub created_at: String,
+}
+
+impl ElohimContentSignal {
+    /// Whether the agent that the entry names authored the action.
+    pub fn is_by_named_author(&self) -> bool {
+        self.author_id
+            .as_deref()
+            .is_some_and(|named| !named.is_empty() && self.action_author.as_deref() == Some(named))
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -3583,7 +3595,8 @@ pub struct ElohimContentSignal {
 // `dht_anchor_hash` convention (the REA arm threads `action_hash` as the anchor;
 // the projectors store `signal.entry_hash` AS `dht_anchor_hash`). `author_id`
 // (flat) comes from the Content entry's own `author_id: Option<String>` domain
-// field, NOT the wire `author: AgentPubKey` (the committing agent).
+// field; `action_author` (flat) is the wire `author: AgentPubKey` (the committing
+// agent). The dispatcher projects an entry only when the two are the same.
 
 /// Storage-side mirror of the DNA `ProjectionSignal::ContentCommitted` wire
 /// envelope — the ONLY Content post-commit signal the elohim DNA emits. The
@@ -3605,10 +3618,6 @@ enum ElohimContentWireSignal {
         entry_hash: Option<HoloHashB64>,
         content: crate::rea_projection::ContentEntry,
         #[serde(default)]
-        #[allow(
-            dead_code,
-            reason = "wire mirror of the DNA signal: decoded so a shape change is caught, not read"
-        )]
         author: Option<HoloHashB64>,
     },
 }
@@ -3656,6 +3665,7 @@ pub fn decode_elohim_content_signal(
         Ok(ElohimContentWireSignal::ContentCommitted {
             action_hash,
             content,
+            author,
             ..
         }) => {
             if !is_elohim_content_owned(&content.content_type) {
@@ -3670,6 +3680,7 @@ pub fn decode_elohim_content_signal(
                 entry_hash: action_hash.0,
                 metadata_json: content.metadata_json,
                 author_id: content.author_id,
+                action_author: author.map(|author| author.0),
                 title: content.title,
                 description: content.description,
                 created_at: content.created_at,
@@ -3785,7 +3796,7 @@ mod elohim_content_signal_tests {
             action_hash: action_hash.clone(),
             entry_hash,
             content: dna_content("attestation:humanness"),
-            author,
+            author: author.clone(),
         };
 
         let wire = rmp_serde::to_vec_named(&dna_signal).expect("encode DNA content signal");
@@ -3799,12 +3810,37 @@ mod elohim_content_signal_tests {
         // entry_hash (flat) is the wire action_hash, normalized to canonical b64.
         assert_eq!(decoded.entry_hash, format!("{action_hash}"));
         assert_eq!(decoded.author_id.as_deref(), Some("did:key:zAuthor"));
+        assert_eq!(decoded.action_author, Some(format!("{author}")));
+        assert!(!decoded.is_by_named_author());
         assert_eq!(decoded.title, "Humanness attestation");
         assert_eq!(decoded.metadata_json, "{\"subject_cid\":\"cid-xyz\"}");
         assert_eq!(decoded.created_at, "2026-06-13T12:00:00Z");
         // (The miss counter is process-global; exact before/after assertions
         // race under parallel tests, so counting is asserted only in the
         // dedicated `elohim_content_shape_mismatch_is_counted` test.)
+    }
+
+    #[test]
+    fn a_signal_whose_entry_names_the_author_of_the_action_says_so() {
+        let author = AgentPubKey::from_raw_36(vec![0x66; 36]);
+        let mut content = dna_content("attestation:humanness");
+        content.author_id = Some(format!("{author}"));
+        let dna_signal = DnaProjectionSignal::ContentCommitted {
+            action_hash: ActionHash::from_raw_36(vec![0x44; 36]),
+            entry_hash: EntryHash::from_raw_36(vec![0x55; 36]),
+            content,
+            author,
+        };
+        let wire = rmp_serde::to_vec_named(&dna_signal).expect("encode");
+        let mut decoded = decode_elohim_content_signal(&wire)
+            .expect("must decode")
+            .expect("owned");
+        assert!(decoded.is_by_named_author());
+
+        decoded.action_author = None;
+        assert!(!decoded.is_by_named_author());
+        decoded.author_id = None;
+        assert!(!decoded.is_by_named_author());
     }
 
     /// A `governance-action:*` ContentCommitted is also owned by this subscriber.
