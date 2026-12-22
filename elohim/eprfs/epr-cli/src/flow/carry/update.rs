@@ -63,9 +63,6 @@
 //!   is missed.
 //! - Completeness is asked of the signer alone. A void, revocation or red that another device
 //!   recorded, and this one refused or has not folded yet, is not reported.
-//! - The head table is read before the flow log and again after it, so a head the daemon has
-//!   announced to the table while the log was read refuses. A head the daemon began to fold before it
-//!   saved that announcement is not noticed: closing that is the daemon's part (save, then fold).
 //! - Only the ref's name is judged. Where that name is a symbolic ref in the receiving repository, the
 //!   branch it points to is the one that moves, `dev` or `main` included, and this answer does not
 //!   notice. A caller resolves and refuses symbolic refs itself before it moves anything.
