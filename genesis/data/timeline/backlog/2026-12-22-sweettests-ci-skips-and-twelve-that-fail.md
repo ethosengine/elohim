@@ -33,7 +33,8 @@ once with a changed coordinator. The same twelve fail both times, at the same li
 
 | Test | First error | Cause |
 |---|---|---|
-| `attention_tending`: `create_and_list_succeeds`, `cross_agent_get_returns_none`, `refresh_ttl_appends_timestamp` | the list is empty | product defect, already open as `list-my-tending-never-returns-entries` |
+| `attention_tending`: `create_and_list_succeeds`, `refresh_ttl_appends_timestamp` | the list is empty | product defect, already open as `list-my-tending-never-returns-entries` |
+| `attention_tending`: `cross_agent_get_returns_none` | another agent gets `Some(Record)` | wrong expectation: the record's entry reads `Hidden` for the other agent and `Present` for the author, so the content stays private. The test should assert `Hidden`. The action is public: author, time, entry type and entry hash |
 | `recovery_m4`: `m4_t13_create_recovery_request_lands_governance_action_on_elohim_dna`, `m4_t13_create_self_revocation_lands_governance_action_on_elohim_dna`, `m4_t18_dna_emits_key_revocation_envelope_on_self_revocation` | `Role not found: lamad` | the test mounts the DNA as role `elohim`; the hApp and the imagodei zome call it `lamad` |
 | `recognition_participation_via_route`: `level_2_participation_records_weighted_economic_event` | `Role not found: lamad` | the same class: the test's app has no role of that name |
 | `standing_policy_accumulation`: `feedback_signals_replicate_for_accumulation` | `Deserialize` in `create_feedback_signal` | the test sends `target_cid`; the extern takes `target_action_hash` |
