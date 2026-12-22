@@ -57,9 +57,6 @@
 //! - Only carrier records under the green's own grant are held against it. A failed run the signer's
 //!   carrier recorded for the same candidate under another grant, or under none, does not refuse a
 //!   green that agrees with its own record; a red verdict from that run does.
-//! - The reverse: a carried typed green whose `observedAt` keeps its sub-seconds is refused as
-//!   disputed even beside an honest carrier record, because the shared reading compares it with the
-//!   record's `builtAt` cut to the whole second.
 //! - Completeness has no age. If the signer's newer announcements never reach this device, the last
 //!   head it did fold still reads as complete, however old, and a void, revocation or red since then
 //!   is missed.
