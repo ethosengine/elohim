@@ -20,7 +20,7 @@ use std::{
     ptr,
     sync::{
         atomic::{AtomicBool, AtomicPtr, Ordering},
-        Arc, Mutex,
+        Arc, LazyLock, Mutex,
     },
 };
 
@@ -47,6 +47,19 @@ const EXIT_DATA: u8 = 65;
 const EXIT_ARTIFACT: u8 = 66;
 const EXIT_SPOOL: u8 = 67;
 
+/// What `ark --version` prints: the package version, then the source commit this binary was
+/// built from. The build that makes a release names the commit in `ARK_SOURCE_COMMIT`; any other
+/// build says `unknown`, which the bin store refuses for a named commit. The commit is passed in
+/// rather than found by a build script, so an ordinary build's bytes do not change with every
+/// commit.
+static VERSION: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "{}\nsource HEAD: {}",
+        env!("CARGO_PKG_VERSION"),
+        option_env!("ARK_SOURCE_COMMIT").unwrap_or("unknown")
+    )
+});
+
 /// Process-lifetime signal bridge. Its pointer owns a deliberately retained strong `Arc`, so a
 /// signal arriving after `Supervisor::run` returns can never dereference freed storage.
 static ACTIVE_SHUTDOWN: AtomicPtr<AtomicBool> = AtomicPtr::new(ptr::null_mut());
@@ -55,7 +68,7 @@ static ACTIVE_SHUTDOWN: AtomicPtr<AtomicBool> = AtomicPtr::new(ptr::null_mut());
 #[command(
     name = "ark",
     about = "Run a RuntimeManifest in a Berth and witness what dies",
-    version
+    version = VERSION.as_str()
 )]
 struct Cli {
     #[command(subcommand)]
