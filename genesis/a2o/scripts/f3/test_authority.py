@@ -6,7 +6,8 @@ between real peer daemons on loopback. Only the request notes are written by the
 
 Programs stand in for epr only in Unanswered, where the single right outcome is a refusal. Some of
 them admit, but only beside a fault that must refuse anyway: no test takes such an answer as proof
-that a ref may move. Tests that call granted() fail until Household.grant exists.
+that a ref may move. Tests that use a grant record covenant clauses for the made-up steward, so a main
+session or a person runs them, never a spawned agent.
 """
 from datetime import datetime, timedelta, timezone
 import json
