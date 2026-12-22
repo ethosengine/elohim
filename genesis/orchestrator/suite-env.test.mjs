@@ -98,7 +98,7 @@ test('the native source state is read in the envelope: a caller\'s EPR_FOLLOW_SI
   assert.deepEqual(seen, [null, null, null]);
 });
 
-test('two HOME paths give the same key row; the environment differs in HOME alone', t => {
+test('two HOME paths give the same key row; the environment differs in HOME and the pnpm cache under it', t => {
   const f = fixture(t);
   const other = join(f.root, 'other-home');
   mkdirSync(other);
@@ -109,6 +109,7 @@ test('two HOME paths give the same key row; the environment differs in HOME alon
   const stripped = env => ({ ...env, HOME: null, pnpm_config_cache_dir: null });
   assert.deepEqual(stripped(a.env), stripped(b.env));
   assert.notEqual(a.env.HOME, b.env.HOME);
+  for (const { env } of [a, b]) assert.equal(env.pnpm_config_cache_dir, join(env.HOME, '.cache', 'pnpm'));
   assert.doesNotMatch(JSON.stringify(envelopeRow(f.decl, a.env, { deviceEprHead: HEAD_CID })), new RegExp(f.root));
 });
 
@@ -555,7 +556,7 @@ cat "$cache/metadata"
   const fromHome = treeEnvelope(f.base, decl);
   assert.equal(fromHome.env.pnpm_config_cache_dir, home, 'without XDG_CACHE_HOME, pnpm\'s own default');
   assert.deepEqual(row(fromHome.env), row(gate.env));
-  // The caller's own setting wins, as it does in pnpm; a relative one names no directory of the device.
+  // The caller's own environment setting wins, as it does in pnpm; a relative one names no directory of the device.
   const set = cacheOf('set');
   assert.equal(treeEnvelope({ ...f.base, XDG_CACHE_HOME: dirname(device), pnpm_config_cache_dir: set }, decl).env.pnpm_config_cache_dir, set);
   assert.equal(treeEnvelope({ ...f.base, XDG_CACHE_HOME: dirname(device), pnpm_config_cache_dir: 'rel' }, decl).env.pnpm_config_cache_dir, device);

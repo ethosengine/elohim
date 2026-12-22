@@ -48,6 +48,15 @@ test('a grandchild outside the process group cannot hold the answer past the dea
   assert.ok(ms < 2500, `${ms} ms`);
 });
 
+test('a grandchild outside the process group cannot keep the calling process alive', async () => {
+  // Its own node process: the streams, if left open, would hold that process until the sleep ends.
+  const script = `import { runBounded } from ${JSON.stringify(new URL('./test-lanes.mjs', import.meta.url).href)};
+    const r = await runBounded('setsid', ['--fork', 'sleep', '12'], { timeout: 500 }); console.log(r.timedOut);`;
+  const { r, ms } = await elapsed(() => runBounded(process.execPath, ['--input-type=module', '-e', script], { timeout: 20000 }));
+  assert.deepEqual([r.status, r.stdout, r.timedOut], [0, 'true\n', false]);
+  assert.ok(ms < 9000, `${ms} ms`);
+});
+
 test('a command that cannot start rejects', async () => {
   await assert.rejects(runBounded('/nonexistent/program', [], { timeout: 20000 }), { code: 'ENOENT' });
 });

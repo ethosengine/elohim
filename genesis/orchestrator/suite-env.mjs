@@ -340,8 +340,9 @@ function headEnv(env) {
 }
 
 /**
- * The directory pnpm caches registry metadata in for a caller with `base`: its own setting, else
- * pnpm's Linux default; null when none can be named. A pnpm that is not the release package.json
+ * The directory pnpm caches registry metadata in for a caller with `base`: its environment setting,
+ * else pnpm's Linux default; null when none can be named. A `cacheDir` in pnpm's own config file is
+ * not read, and the variable set from this answer overrides it. A pnpm that is not the release package.json
  * pins resolves that release before it prints even a version, from this metadata. In a directory made
  * for the run that is a registry request every time, and one dropped request waits out pnpm's 10 s
  * first retry, which is the whole version probe (observed 2026-12-22: eight requests cold, none warm).

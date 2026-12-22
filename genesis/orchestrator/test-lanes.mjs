@@ -23,7 +23,8 @@ export async function inLanes(items, width, run) {
  * with SIGKILL and `status` is null whatever the child exited with, so a hung child never reads as
  * green: 'close' alone would wait for every descendant that holds a stream, and a SIGTERM may be
  * ignored. The child leads its own group (detached), so nothing outside it is signalled. A descendant
- * that left the group is not killed; the streams are destroyed, so it cannot hold the answer either.
+ * that left the group is not killed: it cannot hold the answer, which the timer gives, and the
+ * streams are destroyed so that it cannot keep this process alive either.
  * Rejects when the command cannot start.
  */
 export function runBounded(command, args, { timeout, input = '', ...options }) {
