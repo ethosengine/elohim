@@ -241,6 +241,7 @@
       {"file": "gate-landing-base.test.mjs", "reads": []},
       {"file": "gate-landing-markers.test.mjs", "reads": []},
       {"file": "eprfs-produce.test.mjs", "tree": "the hand-over trace saw unfenced child in the repository: just --justfile /projects/elohim/.worktrees/nt-e11/justfile; not yet retried in the view"},
+      {"file": "ark-deliver.test.mjs", "reads": [".husky/pre-push.bash", "justfile"]},
       {"file": "prepush-self.test.mjs", "reads": [".ci-ignore", ".husky/pre-push.bash", "genesis/orchestrator/push-changed-files.sh"]},
       {"file": "read-select-hook.test.mjs", "reads": [".husky/pre-push.bash", "genesis/orchestrator/push-changed-files.sh"]},
       {"file": "prepush-reading.test.mjs", "reads": [".husky/pre-push.bash"]},

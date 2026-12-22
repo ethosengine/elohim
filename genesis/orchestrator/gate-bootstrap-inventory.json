@@ -145,7 +145,7 @@
     },
     "genesis/orchestrator/gate-ark.mjs": {
       "mode": "100644",
-      "sha256": "39b9acdfcc098479dfb3e066c782dcb124da479aa59178fbd813ea49aa28ef8d",
+      "sha256": "20f699dbd131c6144274691ca5b34667f9a157d3d26182c8ef4a66ae755648f0",
       "site": "agentic-shift Ark lookup via the audited pool library"
     },
     "genesis/orchestrator/gate-attest.mjs": {

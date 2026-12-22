@@ -786,8 +786,17 @@ test('ark: family slot follows this checkout and executable overrides take prece
     assert.equal(resolveArk({ root, env }).path, expected);
   }
   const executable = () => true;
-  env.PATH = '/usr/bin:/bin';
-  assert.equal(resolveArk({ root, env, executable }).path, '/usr/bin/ark');
+  // The ark a device landed is on PATH through the store's launcher: this checkout's comes first,
+  // and where none is built the launcher does not stand in for it.
+  const cargoBin = join(root, 'cargo-bin');
+  mkdirSync(cargoBin);
+  writeFileSync(join(cargoBin, 'bin-launch'), '', { mode: 0o755 });
+  symlinkSync('bin-launch', join(cargoBin, 'ark'));
+  env.PATH = `${cargoBin}:/usr/bin:/bin`;
+  const built = join(pool, 'family/shem/elohim/dev/debug/ark');
+  assert.equal(resolveArk({ root, env, executable }).path, built);
+  assert.equal(resolveArk({ root, env, executable: path => path !== built }).path, '/usr/bin/ark');
+  assert.match(resolveArk({ root, env, executable: path => path === join(cargoBin, 'ark') }).why, /no executable ark/);
   assert.equal(resolveArk({ root, env: { ...env, ARK_BIN: '/chosen' }, executable }).path, '/chosen');
 });
 
