@@ -4,9 +4,9 @@ Authority is decided on the receiver, at push time, against what it holds then. 
 its own disposable household: real keys, a real roster ceremony, and verdicts that crossed
 between real peer daemons on loopback. Only the request notes are written by the test.
 
-Programs stand in for epr only in Unanswered, where the single right outcome is a refusal. Some of
-them admit, but only beside a fault that must refuse anyway: no test takes such an answer as proof
-that a ref may move. Tests that use a grant record covenant clauses for the made-up steward, so a main
+Programs stand in for epr only in Unanswered, where the single right outcome of asking is a refusal.
+Some of them admit, but only beside a fault that must refuse anyway: no test takes such an answer as
+proof that a ref may move. Tests that use a grant record covenant clauses for the made-up steward, so a main
 session or a person runs them, never a spawned agent.
 """
 from datetime import datetime, timedelta, timezone
@@ -29,6 +29,14 @@ CLOSURE = 'c' * 64
 OTHER_CLOSURE = 'd' * 64
 # A well-formed identifier no device ever stated as a grant.
 UNSTATED = 'bafkreickenjem7hwreyijyilwrykj4cvhpi4xf5t3mal6adqd32wqfrjyi'
+HEAD_NOTES = 'refs/notes/brit/build/' + trial.STEP
+
+# Run in a new process that knows only the directory, on a clock past every challenge's expiry.
+LATER = f'import runpy, sys, time; now = time.time; time.time = lambda: now() + {trial.TTL + 1}; '
+VERIFY = 'runpy.run_path("pack_trial.py", run_name="__main__")'
+# Not the mode, which would also send the result by berth.
+RECONCILE = 'import pack_trial as trial; print(trial.reconcile(trial.Path(sys.argv[1])))'
+ACCEPT = 'import json, pack_trial as trial; trial.accept(trial.Path(sys.argv[1]), json.load(sys.stdin))'
 
 
 def offered(base, authority):
@@ -97,6 +105,47 @@ class Refusals(unittest.TestCase):
         self.assertEqual(sorted(root.iterdir()), files)
         self.assertFalse((peer / 'hooks/pre-receive').exists())
         trial.clean(peer)
+
+    def later(self, act, *words, data=''):
+        return subprocess.run([sys.executable, '-B', '-c', LATER + act, *map(str, words)], input=data, text=True,
+                              cwd=Path(trial.__file__).parent, capture_output=True, timeout=120)
+
+    def survives_restart(self, root):
+        """A settled trial, read again from disk after its challenge expired. Returns what verify says."""
+        def files():
+            return {path: path.read_bytes() for path in root.rglob('*') if path.is_file()}
+
+        def verify():
+            before = files()
+            result = self.later(VERIFY, 'verify', root)
+            self.assertEqual(files(), before, 'verify wrote something')
+            return result
+
+        peer = root / 'peer'
+        first = verify()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        answer = json.loads(first.stdout)
+        for ref, moved, reason in [('refs/keep/right', None, 'lost retained tip'),
+                                   (trial.REFS[4], answer['left'], 'peer head changed'),
+                                   (HEAD_NOTES, None, 'predecessor-not-signed: ' + answer['base'])]:
+            good = trial.read_ref(peer, ref)
+            trial.plumbing(peer, 'update-ref', *([ref, moved] if moved else ['-d', ref]))
+            result = verify()
+            self.assertEqual((result.returncode, result.stderr.strip()), (1, 'F3 refused: ' + reason))
+            trial.plumbing(peer, 'update-ref', ref, good)
+        for tip in (answer['left'], answer['right']):  # The base stays signed, so only the tip can refuse.
+            good = trial.read_ref(peer, HEAD_NOTES)
+            trial.plumbing(peer, '-c', 'user.name=f3', '-c', 'user.email=f3@fixture', 'notes', '--ref', HEAD_NOTES,
+                           'remove', tip)
+            result = verify()
+            self.assertEqual((result.returncode, result.stderr.strip()),
+                             (1, 'F3 refused: predecessor-not-signed: ' + tip))
+            trial.plumbing(peer, 'update-ref', HEAD_NOTES, good)
+        result = self.later(RECONCILE, root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f' {answer["merge"]} 10/10 ', result.stdout)
+        self.assertEqual(verify().stdout, first.stdout)
+        return answer
 
 
 class Record(unittest.TestCase):
@@ -253,6 +302,100 @@ class Unanswered(Refusals):
                 kept_without_asking(root, notes)
                 self.not_pushed(root, trial.REFS[0], base, 'left', f'wrong-answer: asOf is {reason}$')
 
+    def forged(self, root, notes):
+        """A longer challenge written over the signed one, with a request that matches it."""
+        path = root / 'challenge'
+        old = json.loads(path.read_text())
+        *rest, expiry = old.split()
+        new = ' '.join([*rest, str(int(expiry) + trial.TTL // 4)])
+        path.write_text(json.dumps(new))
+        return [dict(note, text=note['text'].replace(trial.digest(old.encode()), trial.digest(new.encode())))
+                for note in notes]
+
+    def test_forged_challenge_with_matching_request_is_refused(self):
+        """Every question asked here would be admitted, so only the missing signature can refuse."""
+        for kept in (False, True):
+            with self.subTest(kept=kept), tempfile.TemporaryDirectory() as tmp:
+                body, log = self.answering(tmp)
+                with patch.object(trial, 'TTL', trial.TTL // 2):
+                    root, notes, (base, left, *_) = self.receiver(tmp, body)
+                if kept:
+                    kept_without_asking(root, notes)
+                notes = self.forged(root, notes)
+                reason = f'predecessor-not-signed: {base}$'
+                if kept:
+                    path = root / 'accepted'
+                    path.write_text(json.dumps(dict(json.loads(path.read_text()), notes=notes)))
+                    self.not_pushed(root, trial.REFS[0], base, 'left', reason)
+                else:
+                    self.not_accepted(root, notes, reason)
+                self.assertFalse(log.exists(), 'asked about a forged challenge')
+                # The forgery is otherwise whole: without the signature check it would go on to ask.
+                with patch.object(trial, 'check_head_note'), patch.object(trial, 'admit_update') as ask:
+                    if kept:
+                        trial.guard(root, [f'{base} {left} {trial.REFS[0]}'])
+                        ask.assert_called_once()
+                    else:
+                        trial.preflight(root, notes, Path(tmp) / 'stage')
+
+    def test_missing_or_foreign_head_note_is_refused(self):
+        def missing(tmp, root, base):
+            trial.plumbing(root / 'peer', 'update-ref', '-d', HEAD_NOTES)
+
+        def foreign(tmp, root, base):
+            """The right words about the right commit, signed by another repository's key."""
+            other = Path(tmp) / 'elsewhere'
+            other.mkdir()
+            _, theirs = trial.seed(other / 'peer', json.loads((root / 'challenge').read_text()).split()[1])
+            self.assertEqual(theirs, base)
+            trial.sign_head(other, base, json.loads((root / 'challenge').read_text()))
+            trial.plumbing(root / 'peer', 'fetch', '-q', str(other / 'peer'), f'+{HEAD_NOTES}:{HEAD_NOTES}')
+
+        def read(root, base):
+            result = trial.run(root / 'peer', 'brit-build-ref', 'build', 'get', '--step', trial.STEP, '--commit', base)
+            self.assertEqual(result.returncode, 0)
+            return result.stdout
+
+        for spoil in (missing, foreign):
+            for kept in (False, True):
+                with self.subTest(spoil.__name__, kept=kept), tempfile.TemporaryDirectory() as tmp:
+                    body, log = self.answering(tmp)
+                    root, notes, (base, *_) = self.receiver(tmp, body)
+                    if kept:
+                        kept_without_asking(root, notes)
+                    spoil(tmp, root, base)
+                    # Neither is an error to brit: one is silence, the other a note that verifies.
+                    self.assertEqual(bool(read(root, base)), spoil is foreign)
+                    reason = f'predecessor-not-signed: {base}$'
+                    if kept:
+                        self.not_pushed(root, trial.REFS[0], base, 'left', reason)
+                    else:
+                        self.not_accepted(root, notes, reason)
+                    self.assertFalse(log.exists(), 'asked without a signed predecessor')
+
+    def test_settled_refs_are_verified_after_expiry_by_a_new_process(self):
+        """The look back alone. The refs are moved here by hand, so this says nothing about admission."""
+        with tempfile.TemporaryDirectory() as tmp:
+            body, log = self.answering(tmp)
+            root, notes, (base, left, right, merge) = self.receiver(tmp, body)
+            before, files = self.state(root / 'peer'), sorted(root.iterdir())
+            late = self.later(ACCEPT, root, data=json.dumps(notes))
+            self.assertNotEqual(late.returncode, 0)
+            self.assertIn('ValueError: expired or wrong scope', late.stderr)
+            self.assertEqual((self.state(root / 'peer'), sorted(root.iterdir())), (before, files))
+            kept_without_asking(root, notes)
+            trial.run(root / 'peer', 'brit', 'fetch', '--remote', str(root / 'source'),
+                      *(f'refs/heads/merge:{ref}' for ref in trial.REFS))
+            trial.unique(root / 'races', {ref: dict(winner=left, ms=1) for ref in trial.REFS})
+            answer = self.survives_restart(root)
+            self.assertEqual([answer[key] for key in ('base', 'left', 'right', 'merge')], [base, left, right, merge])
+            self.assertEqual(answer['devices'], {tip: ['left'] for tip in (left, right, merge)})
+            # The hook does not look past expiry.
+            late = self.later('import pack_trial as trial; trial.guard(trial.Path(sys.argv[1]), sys.argv[2:])',
+                              root, f'{base} {left} {trial.REFS[0]}')
+            self.assertIn('ValueError: expired or wrong scope', late.stderr)
+            self.assertFalse(log.exists())
+
     def test_pusher_cannot_replace_the_check(self):
         """The hook is a Python program, and Python runs whatever sitecustomize PYTHONPATH offers."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -322,7 +465,9 @@ class Confinement(unittest.TestCase):
             self.assertIn('unshare', home.server.args[0])
 
 
-class Authority(Refusals):
+class Home(Refusals):
+    """A household for each test. granted() and vouched() record covenant clauses."""
+
     @classmethod
     def setUpClass(cls):
         household.binary()  # Raises when F3_EPR is unset or unusable. Never a skip.
@@ -350,9 +495,19 @@ class Authority(Refusals):
         home.cross([row, *(home.verdict(home.left, tip, CLOSURE) for _, _, tips in offers for tip in tips[1:])])
         return [(root, self.signed(root, notes, tips, row['grant']), tips) for root, notes, tips in offers]
 
+    def vouched(self, root, tips, *devices):
+        """Left's, right's and merge's tip notes, each from its device, under a live grant and a green."""
+        home = self.home
+        rows = {device: home.grant(device) for device in dict.fromkeys(devices)}
+        pairs = list(zip(devices, tips[1:], strict=True))
+        home.cross([*rows.values(), *(home.verdict(device, tip, CLOSURE) for device, tip in pairs)])
+        return [tip_note(root, household.role(device), tip, rows[device]['grant']) for device, tip in pairs]
+
     def no_berth(self):
         self.assertEqual(self.home.berth_calls(), [])
 
+
+class Authority(Home):
     def test_household_crosses_a_verdict(self):
         home = self.home
         commit = 'a' * 40
@@ -500,6 +655,74 @@ class Authority(Refusals):
         home.cross([home.verdict(home.left, tip, CLOSURE) for tip in tips[1:]])
         trial.accept(root, notes)
         self.assertTrue((root / 'accepted').exists())
+
+    def test_two_receivers_settle_two_signers_offline(self):
+        """Each receiver settles its own offer, from its own store, with nothing left running."""
+        home, signers = self.home, set()
+        left, right = home.left, home.right
+        offers = [self.offered(receiver) for receiver in (home.x, home.y)]
+        said = [self.vouched(root, tips, left, right, left) for root, _, tips in offers]
+        for (root, notes, tips), vouching in zip(offers, said):
+            self.assertFalse(home.serving())
+            peer = root / 'peer'
+            self.assertEqual(trial.plumbing(peer, 'remote'), '')
+            trial.accept(root, [*notes, *vouching])
+            signed = trial.read_ref(peer, HEAD_NOTES)
+            # Run directly, because brit does not pass on what a hook says when it admits.
+            hook = subprocess.run([peer / 'hooks/pre-receive'], cwd=peer, capture_output=True, text=True, timeout=60,
+                                  input=f'{tips[0]} {tips[1]} {trial.REFS[0]}\n')
+            self.assertEqual(hook.returncode, 0, hook.stderr)
+            print(root.parent.name, 'hook:', hook.stderr.strip())
+            trial.race(root)
+            self.assertEqual(trial.read_ref(peer, HEAD_NOTES), signed, 'a hook signed something')
+            answer = self.survives_restart(root)
+            self.assertEqual(answer['devices'], {tips[1]: [left.did], tips[2]: [right.did], tips[3]: [left.did]})
+            signers.add(answer['signer'])
+        self.assertEqual(len(signers), 2, 'the receivers share a signing key')
+        self.no_berth()
+
+    def test_restart_after_expiry_verifies_predecessor_and_both_tips(self):
+        """Only the clock separates a fresh acceptance that is refused from the same one that settles."""
+        [(root, notes, _)] = self.granted(self.home.x)
+        peer = root / 'peer'
+        before = self.state(peer)
+        late = self.later(ACCEPT, root, data=json.dumps(notes))
+        self.assertNotEqual(late.returncode, 0)
+        self.assertIn('ValueError: expired or wrong scope', late.stderr)
+        self.assertEqual(self.state(peer), before)
+        self.assertFalse((root / 'accepted').exists())
+        trial.accept(root, notes)
+        trial.race(root)
+        self.survives_restart(root)
+        self.no_berth()
+
+    def test_both_receivers_refuse_each_named_cause(self):
+        home, left = self.home, self.home.left
+        receivers = (home.x, home.y)
+        offers = {(cause, receiver): offered(self.base / f'{receiver.name}-{cause}', home.authority(receiver))
+                  for cause in ('expired', 'revoked', 'untested') for receiver in receivers}
+        lasting, brief = home.grant(left), home.grant(left, seconds=90)
+        home.cross([lasting, brief, *(home.verdict(left, tip, CLOSURE) for (cause, _), (_, _, tips) in offers.items()
+                                      if cause != 'untested' for tip in tips[1:])])
+        # Expired comes first, while its grant is live: acceptance shows that only time is against it.
+        for (cause, _), (root, notes, tips) in offers.items():
+            notes = self.signed(root, notes, tips, (brief if cause == 'expired' else lasting)['grant'])
+            if cause == 'untested':
+                self.not_accepted(root, notes, 'candidate-untested$')
+                kept_without_asking(root, notes)
+            else:
+                trial.accept(root, notes)
+        time.sleep(max(0, brief['until'] + 1 - time.time()))
+        # Revoked comes last: a retired signer is refused whatever else is wrong.
+        for cause, reason in [('expired', 'grant-outside-window$'), ('untested', 'candidate-untested$'),
+                              ('revoked', 'signer-not-admitted$')]:
+            for receiver in receivers:
+                with self.subTest(cause, receiver=receiver.name):
+                    if cause == 'revoked':
+                        home.contest(receiver, left)
+                    root, _, (base, *_) = offers[(cause, receiver)]
+                    self.not_pushed(root, trial.REFS[0], base, 'left', reason)
+        self.no_berth()
 
 
 if __name__ == '__main__':
