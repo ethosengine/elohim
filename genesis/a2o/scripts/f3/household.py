@@ -13,9 +13,11 @@ nothing unless loopback is its only interface. It stops the daemons by the pids 
 
 Each device's checkout belongs to a disposable collective whose first Steward is that made-up
 person, recorded as standing. The steward of the real repository allowed this on 2026-12-21, for a
-collective that exists only under the temporary directory: epr refuses a Fixture as steward of
-record, so nothing less lets a real clause be recorded and expire. See Household.grant for who may
-run it.
+collective that exists only under the temporary directory. That ruling is a note on station
+sprint-lands-each-closure-once/F3-authority in the ThinkPad's flow ledger:
+bafyreihxjy23ygh7ns7l6z6w5kmodbmljkdlw7z2i7cnnpk7hy652owl4m
+epr refuses a Fixture as steward of record, so nothing less lets a real clause be recorded and
+expire. See Household.grant for who may run it.
 """
 import base64
 import datetime
@@ -278,10 +280,13 @@ class Household:
         dict(device=<did>, grant=<commitment CID>, until=<validUntil, epoch seconds>).
         It covers PROJECT and OTHER_PROJECT.
 
+        It refuses unless F3_FIXTURE_GRANTS=1, so that having F3_EPR set is not enough to record one.
         epr records it through its ordinary checks; only the berth mooring is a stand-in. Running
         this records covenant clauses, which a spawned agent may not do: a main session or a person
         runs the tests that need it.
         """
+        require(os.environ.get('F3_FIXTURE_GRANTS') == '1',
+                'this records covenant clauses: a main session or a person sets F3_FIXTURE_GRANTS=1')
         if device not in self.grants:
             device.at('actor', 'claim', '--as', f'human:{HANDLE}', '--session', SESSION)
             device.covenant('affirmsStewardOfRecord', 'fixture: yes, I stand')

@@ -7,7 +7,7 @@ between real peer daemons on loopback. Only the request notes are written by the
 Programs stand in for epr only in Unanswered, where the single right outcome of asking is a refusal.
 Some of them admit, but only beside a fault that must refuse anyway: no test takes such an answer as
 proof that a ref may move. Tests that use a grant record covenant clauses for the made-up steward, so a main
-session or a person runs them, never a spawned agent.
+session or a person runs them, never a spawned agent. They fail unless F3_FIXTURE_GRANTS=1.
 """
 from datetime import datetime, timedelta, timezone
 import json
@@ -103,8 +103,20 @@ class Refusals(unittest.TestCase):
             trial.accept(root, notes)
         self.assertEqual(self.state(peer), before)
         self.assertEqual(sorted(root.iterdir()), files)
-        self.assertFalse((peer / 'hooks/pre-receive').exists())
+        # Nor can the refused candidate be pushed: it is offered by commit, from its sender's repository.
+        base, left = trial.read_ref(peer, trial.REFS[0]), self.offered_left(notes)
+        result = trial.run(root.parent / 'sender/source', 'brit', 'push', '--ff-only',
+                           f'--force-with-lease={trial.REFS[0]}:{base}', str(peer), f'{left}:{trial.REFS[0]}',
+                           check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'pre-receive hook declined', result.stderr)
+        self.assertRegex(self.hook(root, f'{base} {left} {trial.REFS[0]}'), '^F3 refused: nothing accepted$')
+        self.assertEqual((self.state(peer), sorted(root.iterdir())), (before, files))
         trial.clean(peer)
+
+    def offered_left(self, notes):
+        [pack] = [note['text'] for note in notes if note['text'].startswith('F3-pack@2 ')]
+        return pack.split()[4]
 
     def later(self, act, *words, data=''):
         return subprocess.run([sys.executable, '-B', '-c', LATER + act, *map(str, words)], input=data, text=True,
@@ -372,6 +384,20 @@ class Unanswered(Refusals):
                     else:
                         self.not_accepted(root, notes, reason)
                     self.assertFalse(log.exists(), 'asked without a signed predecessor')
+
+    def test_kept_but_unsigned_tip_is_refused(self):
+        """As a crash between keeping the tips and signing them would leave it."""
+        for spoilt in ('left', 'right'):
+            with self.subTest(spoilt), tempfile.TemporaryDirectory() as tmp:
+                body, log = self.answering(tmp)
+                root, notes, (base, left, right, _) = self.receiver(tmp, body)
+                kept_without_asking(root, notes)
+                tip = dict(left=left, right=right)[spoilt]
+                trial.plumbing(root / 'peer', '-c', 'user.name=f3', '-c', 'user.email=f3@fixture', 'notes',
+                               '--ref', HEAD_NOTES, 'remove', tip)
+                for label in ('left', 'right'):
+                    self.not_pushed(root, trial.REFS[0], base, label, f'predecessor-not-signed: {tip}$')
+                self.assertFalse(log.exists(), 'asked about an unsigned tip')
 
     def test_settled_refs_are_verified_after_expiry_by_a_new_process(self):
         """The look back alone. The refs are moved here by hand, so this says nothing about admission."""
