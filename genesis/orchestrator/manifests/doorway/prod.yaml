@@ -170,7 +170,7 @@ spec:
             - "--listen"
             - "0.0.0.0:8080"
             - "--conductor-url"
-            - "ws://elohim-frank-prod:4445"
+            - "ws://elohim-frank-prod-conductor:4445"
           ports:
             - name: gateway-ws
               containerPort: 8080

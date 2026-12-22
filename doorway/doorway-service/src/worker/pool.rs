@@ -297,6 +297,13 @@ async fn worker_task(
                     connected_workers.load(Ordering::Relaxed)
                 );
             }
+            // A dropped pool closes the queue. Nobody reads the queue while
+            // disconnected, so look here or this worker and its reconnect loop
+            // outlive the pool. A busy lock means another worker is looking.
+            if request_rx.try_lock().is_ok_and(|rx| rx.is_closed()) {
+                info!("Worker {} shutting down (channel closed)", worker_id);
+                return;
+            }
             tokio::time::sleep(DISCONNECTED_POLL).await;
             continue;
         }
@@ -331,6 +338,13 @@ async fn worker_task(
                 }
             }
         };
+
+        // The caller timed out while this waited in the queue and was told it
+        // failed, so it may have retried. Sending it now would run it twice.
+        if request.response_tx.is_closed() {
+            debug!("Worker {} dropped a request nobody awaits", worker_id);
+            continue;
+        }
 
         debug!(
             "Worker {} processing request ({} bytes)",
@@ -453,6 +467,86 @@ mod tests {
             reaches(0, CONNECTIVITY_RECHECK * 3).await,
             "still counting {} dead session(s)",
             pool.connected_count()
+        );
+    }
+
+    /// A caller that timed out has been told its request failed. Running it
+    /// anyway once the conductor returns repeats whatever the caller retried.
+    #[tokio::test]
+    async fn a_request_whose_caller_gave_up_is_never_sent() {
+        let reserved = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("reserve");
+        let addr = reserved.local_addr().expect("addr");
+        drop(reserved);
+        let pool = WorkerPool::new(PoolConfig {
+            worker_count: 1,
+            conductor_url: format!("ws://{addr}"),
+            request_timeout_ms: 1000,
+            ..Default::default()
+        })
+        .await
+        .expect("pool");
+        assert!(
+            pool.request(b"abandoned".to_vec()).await.is_err(),
+            "no conductor, so the caller times out"
+        );
+
+        let listener = tokio::net::TcpListener::bind(addr).await.expect("return");
+        let first_frame = tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.expect("accept");
+                let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
+                    continue;
+                };
+                while let Some(Ok(message)) = futures_util::StreamExt::next(&mut ws).await {
+                    if message.is_binary() {
+                        return message.into_data().to_vec();
+                    }
+                }
+            }
+        });
+        for _ in 0..20 {
+            if first_frame.is_finished() {
+                break;
+            }
+            let _ = pool.request(b"wanted".to_vec()).await;
+        }
+        assert!(first_frame.is_finished(), "the conductor got a request");
+        assert_eq!(first_frame.await.expect("server"), b"wanted".to_vec());
+    }
+
+    /// The closed queue was only noticed by a CONNECTED worker, so a pool
+    /// dropped during an outage kept every worker and its reconnect loop.
+    #[tokio::test]
+    async fn dropping_a_disconnected_pool_ends_its_workers() {
+        let reserved = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("reserve");
+        let addr = reserved.local_addr().expect("addr");
+        drop(reserved);
+        // Every worker and connection loop holds a clone, so the count says
+        // when the last one is gone.
+        let minter: TokenMinter = Arc::new(|| Box::pin(async { None }));
+        let pool = WorkerPool::new(PoolConfig {
+            conductor_url: format!("ws://{addr}"),
+            token_minter: Some(Arc::clone(&minter)),
+            ..Default::default()
+        })
+        .await
+        .expect("pool");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(pool);
+        let ended = tokio::time::timeout(Duration::from_secs(5), async {
+            while Arc::strong_count(&minter) > 1 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        assert!(
+            ended.is_ok(),
+            "{} task handle(s) outlive the pool",
+            Arc::strong_count(&minter) - 1
         );
     }
 }
