@@ -1479,13 +1479,15 @@ fn note_with_claim_guard_with_runner(
 }
 
 /// Whether this note can concern another device's commitment or seat: a verdict, an appointment, an
-/// acceptance or a seat binding. Every other note keeps this device's own records as its whole
-/// world and never reads the household.
+/// acceptance, a seat binding or a wording seal (the last two are refused there, by name). Every
+/// other note never reads the household: a plain observation or ruling is an ordinary local note
+/// even when a record here names another device's commitment, and it does not cross.
 fn judges_across_devices(kind: NoteKind, options: &super::acceptance::AcceptanceOptions) -> bool {
     kind == NoteKind::Verdict
         || options.appoint.is_some()
         || options.purpose.is_some()
         || options.bind_actor.is_some()
+        || options.wording.is_some()
 }
 
 fn resolve_commit_oid(root: &Path, commit: &str) -> Option<String> {
@@ -2954,5 +2956,44 @@ mod tests {
         )
         .expect_err("no device here holds that commitment");
         assert!(was_read(root), "a verdict did not read the household");
+    }
+
+    #[test]
+    fn a_plain_observation_or_ruling_is_local_and_every_seat_act_is_not() {
+        use super::super::acceptance::AcceptanceOptions;
+        let plain = AcceptanceOptions::default();
+        for kind in [
+            NoteKind::Observation,
+            NoteKind::Correction,
+            NoteKind::FailedApproach,
+            NoteKind::Ruling,
+        ] {
+            assert!(!judges_across_devices(kind, &plain), "{kind:?}");
+        }
+        assert!(judges_across_devices(NoteKind::Verdict, &plain));
+        let some = || Some("x".to_string());
+        for options in [
+            AcceptanceOptions {
+                appoint: some(),
+                ..plain.clone()
+            },
+            AcceptanceOptions {
+                purpose: some(),
+                ..plain.clone()
+            },
+            AcceptanceOptions {
+                bind_actor: some(),
+                ..plain.clone()
+            },
+            AcceptanceOptions {
+                wording: some(),
+                ..plain.clone()
+            },
+        ] {
+            assert!(
+                judges_across_devices(NoteKind::Ruling, &options),
+                "{options:?}"
+            );
+        }
     }
 }
