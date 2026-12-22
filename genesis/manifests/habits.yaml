@@ -1079,10 +1079,10 @@ habits:
       - "a2o @concern:workspace-device-arrival (genesis/a2o/features/devflow/workspace-device-arrival.feature — a keyless workspace is refused by name and nothing else blocks; a second device joins through the first with no key crossing; a missing model names its provisioner; @act:host @requires:epr-cli; all five scenarios are wired, including local candidates with degraded enhancements)"
       - "epr flow report --headline — the `index:` slot reads within the fold-lag ceiling on this device (index-fold-lag-ceiling@1; lag reached its limit once on 2026-10-16), and `participant:` names a standing human by the tracked roster"
     evidence: >
-      DELTA 2026-12-14b (status unchanged): the Codex app-server daemon runs its own self-updating package under $CODEX_HOME, apart from the pinned image CLI. It had moved to 0.176.0 (AVX2-only) and died at once on shem, so daemon-backed codex calls failed with `app-server-control.sock: Connection reset by peer`. By hand, `codex app-server daemon update --from-cli -y` pinned it to the CLI's 0.175.0; then `daemon version` read running 0.175.0 and one `codex exec` answered OK (exit 0). New postStart `setup-codex-daemon` in devfile.base.yaml re-pins whenever the daemon package differs from the CLI or is back on auto-update; a dry run on shem took the no-op branch.
-    evidence-fingerprint: sha256:c2301eba8cd8fb0b
-    evidence-bytes: 29557
-    evidence-entries: 32
+      DELTA 2026-12-22 (status unchanged): the four one-baseline changes that waited for a deliberate Edge roll are all still undone at 6a4374f0c, though commits tagged `[edge:roll]` have landed since: the bin store's own judge does not name `isa-c`, `elohim/Cargo.lock` holds cc 1.2.52 (the eprfs lock holds 1.11.1), `read_saved` in `device-runtime/src/layout.rs` does not check who can write the directory, and `gate-live-event.schema.json` is still in `elohim/sdk/schemas/v1`. Someone has to put the four into a roll (backlog `steward-device-arrival-open-items` row 29, delta of this date).
+    evidence-fingerprint: sha256:ff02e5589e86e6af
+    evidence-bytes: 30146
+    evidence-entries: 33
     refs:
       - "spec: elohim/lvi/docs/specs/2026-10-10-workspace-arrival-as-declared-device.md (the mapping of every init surface onto DevspaceSeed / Berth / device key / model pin; the three enrollment layers; the record-without-witness seam §6.3)"
       - "the devfile's arrival commands: devfile.base.yaml `setup-embed-model` + `setup-device-memory` (postStart); the provisioners genesis/agentic/bin/{embed-model-provision,device-memory-sync}"
@@ -2398,10 +2398,10 @@ habits:
       - "a2o @concern:devices-share-one-berth (genesis/a2o/features/devflow/devices-share-one-berth.feature, two devices in one container: a held claim refused naming the holder; a push stopped at its landing while the other device holds dev-integration, alpha-fleet or jenkins-dispatch; a silent device read as unconfirmed; an override in effect at once after a long silence that binds the returning device; concurrent claims settled once; a retired device's lease dropped without restart; @act:host; cd genesis/a2o && EPR_BIN=<the pinned epr, not the launcher> pnpm exec cucumber-js --profile devices-share-one-berth --tags '@concern:devices-share-one-berth and not @requires:shem and not @wip'. it selects all ten in-container scenarios)"
       - "a2o @concern:devices-share-one-berth and @requires:shem (the same feature's cross-workspace scenario: the held-claim refusal between the ethosengine and shem workspaces over their own link, no coordination record carried by git, a shared server or the operator; holder/contender halves selected by A2O_T8_ROLE, held when unset; green requires the joined real-workspace receipt)"
     evidence: >
-      DELTA 2026-12-19 (late acknowledgements from Shem under load; partly understood, not fixed). Four times in one day a sibling's lane claim or lane probe read Shem as exchanging without an acknowledgement inside `confirm_wait_s` (10 s). Three times `epr peer serve` had been restarted at normal priority while a gate loaded the device (load 15 to 17), twice by a session arrival after a landing released a new epr; set by hand to nice -10 and best-effort I/O level 0 it acknowledged in time again. The fourth time the daemon was still at nice -10 and the load was 21: Ethosengine's claim was refused two sequence numbers short after an all-green hook, and Shem was folding sibling heads 16 to 18 s apart. The cause is the time this device takes to fold and acknowledge under load; priority is one part of it. Which step takes the time is not established. Backlog `steward-device-arrival-open-items` row 254, delta 1, lists the cures to weigh.
-    evidence-fingerprint: sha256:d09ff5090650c446
-    evidence-bytes: 41107
-    evidence-entries: 53
+      DELTA 2026-12-22 (one-baseline DoD-5 read against code at 6a4374f0c; status unchanged) — The preflight's `fleet-roll` check (0f48e02fb, mode `refuse`) refuses a push to dev or main that CI would answer with an Edge roll, unless a pushed commit carries `[edge:roll]`. Whether every landing that touched the shared trees was announced ahead was never counted, so that half is not shown. When a `berth say` write times out or finds the store busy it is tried up to three times, each cut at 5 s, inside 18 s for the whole command; any other refusal ends it at once. A note that fails all its tries is not queued: it stays in the sender's own ledger, the sender is told no other device will read it, and nothing sends it later (backlog `steward-device-arrival-open-items` row 30). Read from code; not reproduced under load.
+    evidence-fingerprint: sha256:7da076fdada74b30
+    evidence-bytes: 41929
+    evidence-entries: 54
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-23-workspaces-cooperate-as-devices-design.md §3.4 (steward-scoped resources, effectiveness, tie-break, refusal wording), §3.5 (pre-push claims dev-integration), §6 (this habit)"
       - "plan: genesis/docs/superpowers/plans/2026-10-23-workspaces-cooperate-as-devices-plan.md (T0 story and habit; T6 lease view; T7 pre-push and status; T8 the cross-workspace receipt that flips this green)"
@@ -2744,10 +2744,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-21 (Shem with Ethosengine, status unchanged). CD-rust-style-scopes, first shadow trial on a real dev landing: the hooked push of 34af7f2764f2 over 5b674bd4043e (run 20261221T050418Z-34af7f2764f2-92de6a, settled 06:33:00Z) ran with RUST_STYLE_SHADOW_V2=1 RUST_STYLE_TRIAL=1 and printed 20 shadow lines: one preparation of 2409 sources with 81 companion parses in 32.4 s, five scopes each `v1=0 v2=0 parity=match` with `companion parity=true`, paired reports and exits matching, and `verdict=match` for the full check and for each of six gates. The authoritative rust-style gate passed in 63 s and decided the push; the shadow decided nothing. Before it, Ethosengine replayed the range Jenkins 2743 selected (01fa7160d1ae..5b674bd4043e) under two user ids with 28 of 28 primary and companion reports and exits identical (its words; no trial credit). The claim is held on Shem because Ethosengine's checkout could not hold it; implementation and verification are Ethosengine's. No cutover.
-    evidence-fingerprint: sha256:d9d5597b59295ff4
-    evidence-bytes: 90309
-    evidence-entries: 120
+      DELTA 2026-12-22 (DoD-6, the one-baseline record; status unchanged). Backlog `steward-device-arrival-open-items` rows 28, 29 and 30 carry deltas checked against code at 6a4374f0c, and the sprint journal (`genesis/docs/superpowers/sprints/2026-11-19-one-baseline/journal.md`) has a closing entry. Its line 3, a landing pays less, is not met: Shem has a like-for-like pair for the suite (270.6 s to 188.1 s) and Ethosengine has none. Its line 4, the suite keys on what it reads, is not met as worded, with three limits: ten test files are listed as run by no gate, nothing confines a test to its view, and reuse was measured on docs-only commits and never on a docs-only landing, which selects neither half. No gate key comes from an observed run (row 28, the steward's decision). No suite was run again for this delta.
+    evidence-fingerprint: sha256:1761c1f80f3100ba
+    evidence-bytes: 91128
+    evidence-entries: 121
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
