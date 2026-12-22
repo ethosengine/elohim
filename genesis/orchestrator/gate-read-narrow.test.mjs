@@ -4,13 +4,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import { gateKeyMaterial, recipeCrateReads, resolveBin } from './gate-evidence.mjs';
-import { formatsPathDependencies, narrowApplies, narrowGlobs } from './gate-input-audit.mjs';
+import { RECIPE_PROGRAMS } from './gate-governance-paths.mjs';
+import { formatsPathDependencies, formattedFiles, narrowApplies, narrowGlobs } from './gate-input-audit.mjs';
 import { narrowLine, narrowMode, narrowReading, omittedReads } from './gate-read-narrow.mjs';
+import { loadGateRegistry } from './pipeline-registry.mjs';
 
 const CRATE = 'libs/dep';
 
@@ -183,6 +185,88 @@ test('a recipe that formats every path dependency: the files it formats move bot
   assert.match(narrowLine('app', change('libs/dep/tests/reads.rs'), CRATE), /read as src\/\*\*, Cargo\.toml and the 5 files cargo fmt --all formats in the reads/);
   const plain = fixture(t);
   assert.deepEqual(recipeCrateReads(plain.project, { root: plain.root, commit: 'HEAD', crate: CRATE }), []);
+});
+
+// The real key, not the shadow: 2026-12-22, a misformatted elohim/epr-rea/tests/*.rs turned both bridges'
+// fmt step red while their reuse keys, which declare that crate's src and Cargo.toml alone, held.
+test('formattedFiles: every path dependency, its workspace\'s members and theirs, and the configuration above them', () => {
+  const texts = {
+    'app/Cargo.toml': '[package]\n[[bin]]\npath = "src/main.rs"\n[dev-dependencies.a]\npath = "../libs/a"\n# b = { path = "../unused" }\n',
+    'libs/Cargo.toml': "[workspace]\nmembers = [\n  'a', # one\n  \"group/*\",\n]\n[workspace.dependencies]\nfar = { version = '1', path = '../far' }\n",
+    'libs/a/Cargo.toml': '[package]\n[dependencies]\nfar.workspace = true\n',
+    'libs/group/b/Cargo.toml': '[package]\n[target.\'cfg(unix)\'.dependencies]\nnear = { path = "../../../near" }\n',
+    'libs/loose/Cargo.toml': '[package]\n',
+    'far/Cargo.toml': '[package]\nworkspace = "../ring"\n',
+    'ring/Cargo.toml': '[workspace]\nmembers = ["../far", "stone"]\n',
+    'ring/stone/Cargo.toml': '[package]\n',
+    'near/Cargo.toml': '[package]\n',
+    'near/fuzz/Cargo.toml': '[workspace]\n',
+    'unused/Cargo.toml': '[package]\n',
+  };
+  const files = [...Object.keys(texts), 'app/src/main.rs', 'libs/a/src/lib.rs', 'libs/a/tests/t.rs', 'libs/a/README.md', 'libs/group/b/build.rs',
+    'libs/loose/src/lib.rs', 'libs/rustfmt.toml', 'far/src/lib.rs', 'ring/stone/src/lib.rs', 'near/src/lib.rs', 'near/fuzz/src/lib.rs',
+    'near/.rustfmt.toml', 'unused/src/lib.rs', 'unused/rustfmt.toml'];
+  const read = path => { assert.ok(texts[path], path); return texts[path]; };
+  assert.deepEqual(formattedFiles({ files, start: 'app', read }), ['app/src/main.rs', 'far/src/lib.rs', 'libs/a/src/lib.rs', 'libs/a/tests/t.rs',
+    'libs/group/b/build.rs', 'libs/rustfmt.toml', 'near/.rustfmt.toml', 'near/src/lib.rs', 'ring/stone/src/lib.rs']);
+  assert.deepEqual(formattedFiles({ files, start: 'gone', read }), []);
+});
+
+test('the real key moves for a formatted file no step declares, only where the recipe formats every path dependency', t => {
+  const keys = recipe => {
+    const { root, project, britBin, vcs } = fixture(t, { recipe });
+    const commitOf = (path, text) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+      vcs('add', '-A');
+      vcs('commit', '-qm', path);
+      const closure = gateKeyMaterial(project, { root, commit: vcs('rev-parse', 'HEAD'), env: {}, cargoEnv: {}, britBin });
+      assert.ok(closure.key, closure.line);
+      return closure;
+    };
+    commitOf('app/Cargo.toml', '[package]\nname = "app"\n[dependencies]\nfar = { path = "../far" }\n');
+    commitOf('far/Cargo.toml', '[package]\nname = "far"\n');
+    let before = commitOf('far/src/lib.rs', 'pub fn far() {}\n');
+    const moved = {};
+    for (const path of ['far/tests/t.rs', 'rustfmt.toml', 'far/README.md', 'lone/src/lib.rs']) {
+      const after = commitOf(path, '// changed\n');
+      moved[path] = after.key !== before.key;
+      if (moved[path]) assert.ok(after.reads.oids.some(read => read.path === path), `${path} is a named read, so an uncommitted edit to it is dirt`);
+      before = after;
+    }
+    return moved;
+  };
+  assert.deepEqual(keys('cargo fmt --all -- --check'), { 'far/tests/t.rs': true, 'rustfmt.toml': true, 'far/README.md': false, 'lone/src/lib.rs': false });
+  assert.deepEqual(keys('cargo fmt -- --check'), { 'far/tests/t.rs': false, 'rustfmt.toml': false, 'far/README.md': false, 'lone/src/lib.rs': false });
+});
+
+test('a read set keyed from one batch of object ids is the one keyed a process a path', t => {
+  const { root, project, britBin, vcs } = fixture(t);
+  const options = { root, commit: vcs('rev-parse', 'HEAD'), env: {}, cargoEnv: {}, britBin };
+  let refused = 0;
+  const oneByOne = gateKeyMaterial(project, { ...options, spawn: (bin, args, rest) => {
+    if (args[0] === 'cat-file' && args[1]?.includes('%(objectname)')) { refused++; return { status: 1, stdout: '', stderr: '' }; }
+    return spawnSync(bin, args, rest);
+  } });
+  assert.equal(refused, 1);
+  assert.equal(oneByOne.material, gateKeyMaterial(project, options).material);
+});
+
+// Which gates have the shape, on the real tree: a gate that joins or leaves this list changes what its key must hold.
+test('REAL the gates whose own recipe formats every path dependency, and the packages that puts in their keys', () => {
+  const repo = resolve(import.meta.dirname, '../..');
+  const tracked = spawnSync('git', ['ls-files', '-z'], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 26 }).stdout.split('\0').filter(Boolean);
+  const read = path => readFileSync(join(repo, path), 'utf8');
+  const cargo = [...loadGateRegistry(repo).values()].filter(project => project.run?.cargo);
+  const formats = cargo.filter(({ run, dir }) => formatsPathDependencies(run.kind === 'just' ? read(`${dir}/justfile`)
+    : (RECIPE_PROGRAMS[run.recipe] || []).map(read).join('\n')));
+  assert.deepEqual(formats.map(project => project.name).sort(), ['cargo-bridge', 'jenkins-bridge', 'k8s-bridge']);
+  assert.equal(formatsPathDependencies(read('justfile')), false, 'a root recipe formats every path dependency: name its gate here');
+  for (const { name, dir } of formats) {
+    const files = new Set(formattedFiles({ files: tracked, start: dir, read }));
+    for (const path of ['elohim/epr-rea/tests/roster_signatures.rs', 'elohim/constitution/src/lib.rs', `${dir}/src/lib.rs`]) assert.ok(files.has(path), `${name}: ${path}`);
+    for (const path of ['elohim/elohim-storage/src/lib.rs', 'elohim/epr-rea/Cargo.toml']) assert.ok(!files.has(path), `${name}: ${path}`);
+  }
 });
 
 test('a file the recipe reads that either row leaves out is named, and the line calls the key unsound', t => {

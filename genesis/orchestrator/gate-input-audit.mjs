@@ -202,6 +202,61 @@ export function formatsPathDependencies(text) {
   return /\bcargo\s+fmt\b(?:(?!:::|\s--\s|[\n;|&]).)*\s--all(?=\s|$)/m.test(String(text ?? '').replace(/\\\n\s*/g, ' '));
 }
 
+/**
+ * The files `cargo fmt --all` reads from the crate at `start`, among `files` (every tracked path): each
+ * Rust file and rustfmt configuration of every package it formats, and a configuration above one. It
+ * formats every local path dependency, and with each one every member of that one's workspace, and theirs
+ * (cargo-fmt's get_targets_recursive over `cargo metadata --no-deps`). Read from the manifests' text, wide
+ * where text cannot decide: every `path =` that leads to a package counts, whatever table holds it, and
+ * every Rust file of a package counts, a target or not. A file belongs to the nearest package above it.
+ */
+export function formattedFiles({ files, start, read }) {
+  const tracked = files instanceof Set ? files : new Set(files);
+  const manifestOf = dir => (dir === '.' ? 'Cargo.toml' : `${dir}/Cargo.toml`);
+  const texts = new Map();
+  const textOf = dir => {
+    if (!texts.has(dir)) texts.set(dir, tracked.has(manifestOf(dir)) ? read(manifestOf(dir)).replace(/^\s*#.*$/gm, '') : null);
+    return texts.get(dir);
+  };
+  const strings = text => [...text.matchAll(/"([^"\n]*)"|'([^'\n]*)'/g)].map(m => m[1] ?? m[2]);
+  const packageDirs = [...tracked].filter(path => posix.basename(path) === 'Cargo.toml').map(path => posix.dirname(path));
+  const seen = new Set();
+  const visit = dir => {
+    if (seen.has(dir) || textOf(dir) === null) return;
+    seen.add(dir);
+    const text = textOf(dir);
+    for (const [, , path] of text.matchAll(/\bpath\s*=\s*(["'])([^"'\n]*)\1/g)) visit(posix.join(dir, path));
+    if (/^\s*\[workspace\]/m.test(text)) {
+      for (const [, list] of text.matchAll(/^\s*(?:default-)?members\s*=\s*\[([^\]]*)\]/gm)) {
+        for (const member of strings(list)) {
+          const glob = posix.join(dir, member);
+          for (const at of packageDirs) if (at === glob || matchesGlob(at, glob)) visit(at);
+        }
+      }
+      return;
+    }
+    // A member's workspace is the one it names, or the nearest above it.
+    const named = text.match(/^\s*workspace\s*=\s*(["'])([^"'\n]*)\1/m);
+    if (named) { visit(posix.join(dir, named[2])); return; }
+    for (let up = dir; up !== '.';) {
+      up = posix.dirname(up);
+      if (/^\s*\[workspace\]/m.test(textOf(up) ?? '')) { visit(up); return; }
+    }
+  };
+  visit(posix.normalize(start));
+  const packages = new Set(packageDirs);
+  const owner = path => {
+    for (let dir = posix.dirname(path); ; dir = posix.dirname(dir)) if (packages.has(dir) || dir === '.') return dir;
+  };
+  return [...tracked].filter(path => {
+    if (/(?:^|\/)\.?rustfmt\.toml$/.test(path)) {
+      const dir = posix.dirname(path);
+      return seen.has(owner(path)) || [...seen].some(at => dir === '.' || at.startsWith(`${dir}/`));
+    }
+    return path.endsWith('.rs') && seen.has(owner(path));
+  }).sort();
+}
+
 export function repositoryFiles(root) {
   const result = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.rs'], {
     cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,

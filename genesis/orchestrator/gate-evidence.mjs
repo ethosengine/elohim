@@ -36,7 +36,7 @@ import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'path';
 import { ciGlobMatch } from './graph-walker.mjs';
-import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, declaresDeviceEpr, deviceEprReaders, formatsPathDependencies, globCovers, isReadPattern, narrowApplies, narrowGlobs, narrowKeep, narrowReadSet, readCovers, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
+import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, declaresDeviceEpr, deviceEprReaders, formatsPathDependencies, formattedFiles, globCovers, isReadPattern, narrowApplies, narrowGlobs, narrowKeep, narrowReadSet, readCovers, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
 import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory, TREE_TSX_ENV, treeLoaderDigest } from './suite-inventory.mjs';
 import {
   WRITER_BUILD_EPOCH, britWriterEnv, buildNotesRef, commitBound, expectedRefusal, heldNotes, misplacedLine, misplacedNotes, newerNoteThan, noteEpoch,
@@ -228,6 +228,29 @@ export function readDirectories(root, commit, paths, spawn = spawnSync) {
 }
 
 /**
+ * The object id of each of `paths` that is a file at `commit`, from ONE `git cat-file --batch-check`: the
+ * id manifestBlob answers, without a process a path (a gate that formats its dependencies reads some 800).
+ * A path it cannot answer (a submodule, an absent file, a failed listing) is left to manifestBlob.
+ */
+function blobOids(root, commit, paths, spawn) {
+  const found = new Map();
+  if (!paths.length) return found;
+  try {
+    const r = spawn('git', ['cat-file', '--batch-check=%(objecttype) %(objectname)'], {
+      cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+      input: `${paths.map(path => `${commit}:${path}`).join('\n')}\n`,
+    });
+    const rows = r?.status === 0 && typeof r.stdout === 'string' ? r.stdout.split('\n') : [];
+    if (rows.length !== paths.length + 1) return found;
+    paths.forEach((path, index) => {
+      const blob = /^blob ([0-9a-f]{40,64})$/.exec(rows[index]);
+      if (blob) found.set(path, blob[1]);
+    });
+  } catch { /* one process a path instead */ }
+  return found;
+}
+
+/**
  * The key for one audited read path. A directory read (a dependency's crate root, read through a
  * CARGO_MANIFEST_DIR construction) keys its tree minus habit atoms, as a project's own tree does
  * (`projectTree`): a habit DELTA in a dependency's `.epr-meta` re-keyed every dependent gate, about 13
@@ -384,6 +407,19 @@ function readSetsAt(project, root, commit, sources, extra, tree, spawn, variants
       if (!path.includes('*') || isReadPattern(path)) return [path];
       return [...files].filter(file => ciGlobMatch(file, glob));
     });
+    // `cargo fmt --all` reads packages no step declares; each file no step row or the gate's own tree holds is a read.
+    const show = path => {
+      if (!contents.has(path)) {
+        const text = files.has(path) ? gitRead(root, ['show', `${commit}:${path}`], spawn) : null;
+        if (text === null) throw new Error(`unreadable at ${commit}: ${path}`);
+        contents.set(path, text);
+      }
+      return contents.get(path);
+    };
+    if (recipeFormatsAll(project, show, path => files.has(path))) {
+      paths.push(...formattedFiles({ files, start: project.dir, read: show })
+        .filter(file => !file.startsWith(`${project.dir}/`) && !sources.some(source => globCovers(source, file))));
+    }
     for (const { name, variant } of missing) {
       const read = audited.sets.get(name);
       if (!variant.excludeDependencyTests && !variant.resolveFormatJoin) {
@@ -409,6 +445,19 @@ function trackedPaths(root, commit, spawn) {
 }
 
 /**
+ * Whether the gate's recipe, or a program it names, runs `cargo fmt --all`. A project's own justfile is
+ * read whole, so a recipe that depends on another is seen; of the shared root justfile, its recipe alone.
+ * A recipe or program `has` does not know is not asked: the key is refused for its absence (gateKeyMaterials).
+ */
+function recipeFormatsAll(project, show, has = () => true) {
+  const own = project.run.kind === 'root-just' ? 'justfile' : join(project.dir, 'justfile');
+  if (own !== 'justfile' && has(own)) return formatsPathDependencies(show(own));
+  if (!has('justfile')) return false;
+  const programs = (RECIPE_PROGRAMS[project.run.recipe] || []).filter(has);
+  return formatsPathDependencies([recipeBody({ ...project, run: { ...project.run, kind: 'root-just' } }, show), ...programs.map(show)].join('\n'));
+}
+
+/**
  * The files of `crate` this gate's recipe reads and its proposed narrower read leaves out, at `commit`:
  * `[{ path, by }]`. Only the one reader found is looked for, `cargo fmt --all` in the recipe or in a
  * program it names; an empty answer is not a proof that no other step reads the crate. It formats every
@@ -421,8 +470,7 @@ export function recipeCrateReads(project, { root, commit, spawn = spawnSync, cra
     if (text === null) throw new Error(`${path} could not be read while reading the recipe`);
     return text;
   };
-  const programs = project.run.kind === 'root-just' ? RECIPE_PROGRAMS[project.run.recipe] || [] : [];
-  if (!formatsPathDependencies([recipeBody(project, show), ...programs.map(show)].join('\n'))) return [];
+  if (!recipeFormatsAll(project, show)) return [];
   const tracked = files ?? trackedPaths(root, commit, spawn);
   if (!tracked) throw new Error('the tracked paths could not be read');
   const keep = narrowKeep(crate);
@@ -1632,11 +1680,11 @@ export function gateKeyMaterials(project, {
 
   // Deliberately conservative tier for gates whose reads cannot be named: eprfs walks the
   // repository and JS gates read many manifests. A basename read keys every tracked match.
-  const pathOids = new Map();
   const readPaths = [...new Set([...audited.sets.values()]
     .flatMap(read => read?.paths ?? [])
     .filter(path => !isReadPattern(path)))];
   const directories = timed('fingerprintingMs', () => readDirectories(root, commit, readPaths, spawn));
+  const pathOids = timed('fingerprintingMs', () => blobOids(root, commit, readPaths, spawn));
   const fingerprintedReads = new Map();
   const readsFor = entry => timed('fingerprintingMs', () => {
     const read = audited.sets.get(entry.name);
