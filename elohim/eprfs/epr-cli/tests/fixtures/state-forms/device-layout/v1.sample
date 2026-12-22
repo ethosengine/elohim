@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "binStore": "/sample/bin-store",
+  "stateDir": "/sample/state",
+  "cargoPool": "/sample/pool",
+  "projectRoot": "/sample/repo"
+}

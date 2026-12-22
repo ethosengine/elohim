@@ -59,6 +59,44 @@ struct Consent {
     signature: Vec<u8>,
 }
 
+/// The host and promise the stored sample of a consent names.
+#[cfg(test)]
+fn sample_host(device: String) -> ReaderHost {
+    ReaderHost {
+        device,
+        household: None,
+        device_kind: None,
+        reader: true,
+        reachable: true,
+        room: [1; 32],
+        commitment: "bafy-commitment".into(),
+        expires_ms: 1_700_000_086_400_000,
+        max_senders: 4,
+    }
+}
+
+/// A consent with every field set, signed by `key` as [`accept`] signs one.
+#[cfg(test)]
+pub(crate) fn sample_consent(key: &DeviceKey) -> Vec<u8> {
+    let slots = 2;
+    serde_json::to_vec(&Consent {
+        commitment: "bafy-commitment".into(),
+        slots,
+        signature: key.sign(&consent_bytes(&sample_host(key.did_key()), slots)),
+    })
+    .expect("consent JSON")
+}
+
+/// [`offer`] honours the consent in `dir` as `device`'s. It answers 0 for one it cannot verify.
+#[cfg(test)]
+pub(crate) fn read_consent(dir: &Path, bytes: &[u8], device: String) -> Result<(), String> {
+    fs::write(dir.join(OFFER), bytes).map_err(|error| error.to_string())?;
+    match offer(dir, &sample_host(device), true) {
+        2 => Ok(()),
+        slots => Err(format!("the consent to 2 slots read as {slots}")),
+    }
+}
+
 fn consent_bytes(host: &ReaderHost, slots: usize) -> Vec<u8> {
     format!(
         "live-contribution@1\0{}\0{}\0{slots}",

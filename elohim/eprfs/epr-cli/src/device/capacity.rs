@@ -671,7 +671,7 @@ fn validate_offer(record: &DeviceOfferRecord) -> Result<(), String> {
 }
 
 /// The device's offer declaration; `Ok(None)` when it declared none. Every error names the file.
-pub(super) fn read_offer(config_dir: &Path) -> Result<Option<DeviceOfferRecord>, String> {
+pub(crate) fn read_offer(config_dir: &Path) -> Result<Option<DeviceOfferRecord>, String> {
     let path = config_dir.join(OFFER_FILE);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -684,7 +684,10 @@ pub(super) fn read_offer(config_dir: &Path) -> Result<Option<DeviceOfferRecord>,
     Ok(Some(record))
 }
 
-fn write_offer(config_dir: &Path, record: &DeviceOfferRecord) -> Result<PathBuf, String> {
+pub(crate) fn write_offer(
+    config_dir: &Path,
+    record: &DeviceOfferRecord,
+) -> Result<PathBuf, String> {
     validate_offer(record).map_err(|error| format!("{OFFER_FILE}: {error}"))?;
     write_atomic(config_dir, OFFER_FILE, "device offer", record)
 }

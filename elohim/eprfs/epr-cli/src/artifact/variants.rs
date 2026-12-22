@@ -538,6 +538,76 @@ fn signed_draw_duration(
     Some(member.build_ms as f64 / 1000.0)
 }
 
+/// The stored sample of a variant set, and the reader that judges it.
+#[cfg(test)]
+pub(crate) mod sample {
+    use super::*;
+
+    fn blob(label: &str) -> BlobCid {
+        BlobCid::compute_bytes(label.as_bytes())
+    }
+
+    fn member(producer: &str, input: KeyInput) -> Member {
+        Member {
+            key: DerivationKey {
+                method: blob("method"),
+                input,
+            },
+            output: blob("output"),
+            manifest: blob("manifest"),
+            producer: producer.into(),
+            produce: "produce".into(),
+            build_note: "note".into(),
+            build_ms: 1,
+            requires: blob("requirements"),
+            requirements: b"requirements".to_vec(),
+            proof: FlowEvent {
+                action: ReaVerb::Affirm,
+                provider: AgentRef("did:key:own".into()),
+                receiver: AgentRef(producer.into()),
+                resource: *blob("output").as_cid(),
+                quantity: Magnitude::Count {
+                    value: 1.0,
+                    unit: "run".into(),
+                },
+                process: Some(*blob("suite").as_cid()),
+                in_scope_of: *blob("family").as_cid(),
+                fulfills: vec![*blob("commitment").as_cid()],
+                satisfies: vec![*blob("intent").as_cid()],
+                occurred_at: "2026-01-01T00:00:00Z".into(),
+                classified_as: vec!["storage-conformance".into()],
+            },
+        }
+    }
+
+    /// A set with every field set, signed by `signer` as [`run`] signs one.
+    pub(crate) fn variant_set(signer: &DeviceKey, inputs: [KeyInput; 2]) -> Vec<u8> {
+        let [own, other] = inputs;
+        let set = VariantSet {
+            family: blob("family"),
+            suite: blob("suite"),
+            commit: "commit".into(),
+            members: [member("did:key:own", own), member("did:key:other", other)],
+        };
+        let cid = digest(&set).expect("variant set CID");
+        serde_json::to_vec(&Signed {
+            set,
+            signature: signer.sign(&message(&cid)),
+        })
+        .expect("variant set JSON")
+    }
+
+    /// The set decodes and `device` signed it. The verdict on its members needs this host.
+    pub(crate) fn read_variant_set(bytes: &[u8], device: &str) -> Result<(), String> {
+        let signed: Signed = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        let cid = digest(&signed.set).map_err(|error| error.to_string())?;
+        if !device_key::verify(device, &message(&cid), &signed.signature) {
+            return Err("the variant set's signature does not verify".into());
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

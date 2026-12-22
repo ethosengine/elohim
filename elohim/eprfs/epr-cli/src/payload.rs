@@ -36,6 +36,8 @@ use std::sync::Arc;
 use elohim_blob_store::marker;
 use eprfs_core::{BlobCid, EprfsStorage};
 
+use crate::private_probe;
+
 /// The marker's file name, in the payload directory's root.
 pub const MARKER_FILE: &str = marker::FILE;
 
@@ -50,6 +52,9 @@ const BLOB_STORE_NAMES: [&str; 8] = [
     "owner.lock",
     "ops.lock",
 ];
+
+/// How another epr is asked which payload formats it links.
+const FORMATS_QUESTION: [&str; 3] = ["payload", "formats", "--json"];
 
 /// The formats a payload directory can hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +104,15 @@ impl PayloadFormat {
             .collect()
     }
 
+    /// Whether this binary creates or changes a directory in this format. A new format answers
+    /// `false` in the release that first reads it; no store may be opened to write it until a
+    /// later release answers `true`.
+    pub const fn written(self) -> bool {
+        match self {
+            Self::BlobStoreV1 | Self::DirectoryV1 => self.linked(),
+        }
+    }
+
     /// This binary's linked formats as the stable JSON answer to `epr payload formats --json`.
     pub fn supported_json() -> String {
         serde_json::to_string(
@@ -140,119 +154,27 @@ impl PayloadFormat {
     /// Ask a private executable copy made from `bytes` which payload formats those exact bytes
     /// link. The copy and its empty environment/cwd directories are removed on every return.
     pub fn probe_supported_bytes(bytes: &[u8]) -> Result<Vec<Self>, String> {
-        Self::probe_supported_bytes_with_deadline(bytes, std::time::Duration::from_secs(30))
+        Self::probe_supported_bytes_with_deadline(bytes, private_probe::DEADLINE)
     }
 
     fn probe_supported_bytes_with_deadline(
         bytes: &[u8],
         deadline: std::time::Duration,
     ) -> Result<Vec<Self>, String> {
-        Self::probe_supported_bytes_with_deadline_using(
-            bytes,
-            deadline,
-            |command, output_limit, seconds| {
-                crate::flow::memory::recall::bounded_command(command, output_limit, seconds, None)
-            },
-        )
+        Self::probe_supported_bytes_with_deadline_using(bytes, deadline, private_probe::bounded)
     }
 
     fn probe_supported_bytes_with_deadline_using(
         bytes: &[u8],
         deadline: std::time::Duration,
-        mut run: impl FnMut(
+        run: impl FnMut(
             std::process::Command,
             usize,
             f64,
         ) -> std::io::Result<crate::flow::memory::recall::ProcessOutcome>,
     ) -> Result<Vec<Self>, String> {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-
-        const OUTPUT_LIMIT: usize = 64 * 1024;
-        let private = tempfile::Builder::new()
-            .prefix("epr-payload-formats-")
-            .tempdir()
-            .map_err(|error| format!("cannot create private payload-formats probe: {error}"))?;
-        std::fs::set_permissions(private.path(), std::fs::Permissions::from_mode(0o700))
-            .map_err(|error| format!("cannot protect payload-formats probe: {error}"))?;
-        let make_dir = |name: &str| -> Result<PathBuf, String> {
-            let path = private.path().join(name);
-            let mut builder = std::fs::DirBuilder::new();
-            builder.mode(0o700);
-            builder
-                .create(&path)
-                .map_err(|error| format!("cannot create empty probe {name}: {error}"))?;
-            Ok(path)
-        };
-        let environment = make_dir("environment")?;
-        let cwd = make_dir("cwd")?;
-        let binary = private.path().join("epr");
-        write_probe_executable(&binary, bytes)
-            .map_err(|error| format!("cannot create private epr probe: {error}"))?;
-
-        const BACKOFFS: [std::time::Duration; 4] = [
-            std::time::Duration::from_millis(10),
-            std::time::Duration::from_millis(20),
-            std::time::Duration::from_millis(40),
-            std::time::Duration::from_millis(80),
-        ];
-        let started = std::time::Instant::now();
-        let mut attempt = 0;
-        let output = loop {
-            let remaining = deadline.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
-                return Err(format!(
-                    "cannot run private epr probe: executable remained busy for {attempt} attempts"
-                ));
-            }
-            let mut command = std::process::Command::new(&binary);
-            command
-                .args(["payload", "formats", "--json"])
-                .current_dir(&cwd)
-                .env_clear()
-                .env("HOME", &environment)
-                .env("XDG_CONFIG_HOME", &environment)
-                .env("XDG_CACHE_HOME", &environment)
-                .env("XDG_DATA_HOME", &environment);
-            attempt += 1;
-            match run(command, OUTPUT_LIMIT, remaining.as_secs_f64()) {
-                Ok(output) => break output,
-                Err(error)
-                    if error.raw_os_error() == Some(libc::ETXTBSY) && attempt <= BACKOFFS.len() =>
-                {
-                    std::thread::sleep(BACKOFFS[attempt - 1].min(remaining));
-                }
-                Err(error) => {
-                    return Err(format!(
-                        "cannot run private epr probe after {attempt} attempt(s): {error}"
-                    ))
-                }
-            }
-        };
-        if let Some(error) = output.error {
-            return Err(format!(
-                "private epr probe did not answer payload formats within {}s: {error}",
-                deadline.as_secs_f64()
-            ));
-        }
-        if output.status != Some(0) {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let detail = stderr
-                .lines()
-                .find(|line| !line.trim().is_empty())
-                .or_else(|| stdout.lines().find(|line| !line.trim().is_empty()))
-                .unwrap_or("no diagnostic")
-                .trim();
-            return Err(format!(
-                "private epr probe exited {}: {detail}",
-                output
-                    .status
-                    .map_or_else(|| "by signal".into(), |code| code.to_string())
-            ));
-        }
-        let answer = std::str::from_utf8(&output.stdout)
-            .map_err(|error| format!("payload formats answer is not UTF-8: {error}"))?;
-        Self::parse_supported_json(answer.trim())
+        let answer = private_probe::answer_using(bytes, &FORMATS_QUESTION, deadline, run)?;
+        Self::parse_supported_json(&answer)
     }
 
     /// The format a new payload directory is created in.
@@ -268,76 +190,6 @@ impl PayloadFormat {
 impl fmt::Display for PayloadFormat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.marker())
-    }
-}
-
-/// Create the executable in a short-lived writer process, not in this multithreaded parent.
-/// A sibling fork of the parent therefore cannot inherit a writable descriptor for the inode
-/// that will be executed. The writer exits, and `waitpid` observes that exit, before the probe.
-fn write_probe_executable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-
-    let path = CString::new(path.as_os_str().as_bytes()).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "private probe path contains NUL",
-        )
-    })?;
-    // SAFETY: the child performs only async-signal-safe syscalls before `_exit`; it does not
-    // allocate, unwind, or touch Rust synchronization inherited from the multithreaded parent.
-    let pid = unsafe { libc::fork() };
-    if pid < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    if pid == 0 {
-        // SAFETY: `path` is a live NUL-terminated string, and every operation before `_exit` is
-        // an async-signal-safe syscall over child-owned descriptors and the inherited byte slice.
-        unsafe {
-            let fd = libc::open(
-                path.as_ptr(),
-                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC,
-                0o700,
-            );
-            if fd < 0 || libc::fchmod(fd, 0o700) != 0 {
-                libc::_exit(120);
-            }
-            let mut written = 0;
-            while written < bytes.len() {
-                let count =
-                    libc::write(fd, bytes[written..].as_ptr().cast(), bytes.len() - written);
-                if count <= 0 {
-                    libc::_exit(121);
-                }
-                written += count as usize;
-            }
-            if libc::fsync(fd) != 0 || libc::close(fd) != 0 {
-                libc::_exit(122);
-            }
-            libc::_exit(0);
-        }
-    }
-
-    let mut status = 0;
-    loop {
-        // SAFETY: `pid` is the one child created above and `status` is writable for this call.
-        let waited = unsafe { libc::waitpid(pid, &mut status, 0) };
-        if waited == pid {
-            break;
-        }
-        if waited < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() != std::io::ErrorKind::Interrupted {
-                return Err(error);
-            }
-        }
-    }
-    if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(format!(
-            "private probe writer failed with wait status {status}"
-        )))
     }
 }
 
@@ -678,6 +530,7 @@ mod tests {
             cfg!(feature = "blob-store")
         );
         assert!(PayloadFormat::for_new_store().linked());
+        assert!(PayloadFormat::for_new_store().written());
     }
 
     #[test]

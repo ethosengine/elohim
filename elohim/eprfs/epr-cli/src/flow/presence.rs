@@ -51,6 +51,20 @@ pub struct Disclosure {
     incomplete: bool,
 }
 
+/// A disclosure with every field set, for the serve statement's stored sample.
+#[cfg(test)]
+pub(crate) fn maximal_disclosure() -> Disclosure {
+    Disclosure {
+        offers: vec![Offer {
+            cid: "bafy-offer".into(),
+            subject: "station:sample/one".into(),
+            session: "session-one".into(),
+            path: Some("src/lib.rs".into()),
+        }],
+        incomplete: true,
+    }
+}
+
 pub(super) fn raw(root: &Path, brief: bool) -> FlowResult<(Vec<(Cid, FlowRecord)>, u64)> {
     let read = super::timing::leg("ledger.read");
     let text = match super::plane::flows_path(root).and_then(std::fs::read_to_string) {

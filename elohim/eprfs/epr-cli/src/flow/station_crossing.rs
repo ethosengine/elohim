@@ -1258,6 +1258,22 @@ struct ServedStores {
     sets: Vec<ServedSet>,
 }
 
+/// A served-store file with every field set, for the stored sample.
+#[cfg(test)]
+pub(crate) fn maximal_served_stores(
+    repository: &str,
+    chain_root: &str,
+    incarnation: &str,
+) -> serde_json::Result<Vec<u8>> {
+    serde_json::to_vec_pretty(&ServedStores {
+        sets: vec![ServedSet {
+            repository: repository.into(),
+            chain_root: chain_root.into(),
+            stores: vec![incarnation.into()],
+        }],
+    })
+}
+
 /// Add `incarnation` to the set served for `repository` under `chain_root` in `dir`, replacing the
 /// file atomically, and return that set (grow-only, in the order served).
 ///

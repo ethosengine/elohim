@@ -35,6 +35,8 @@ pub mod payload;
 #[cfg(feature = "peer")]
 pub mod peer;
 pub mod policy_reason;
+#[cfg(feature = "peer")]
+pub(crate) mod private_probe;
 pub mod process;
 pub mod prose;
 pub mod ready;
@@ -42,6 +44,8 @@ pub mod report;
 pub mod repository_validators;
 pub mod seam;
 pub mod setup;
+#[cfg(feature = "peer")]
+pub mod state_forms;
 pub mod view;
 
 pub use error::{Error, Result};

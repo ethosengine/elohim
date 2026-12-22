@@ -1,0 +1,59 @@
+{
+  "roster": "/repo/roster.jsonl",
+  "chainRoot": "did:key:chain",
+  "devices": {
+    "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX": {
+      "seq": 7,
+      "root": "root",
+      "statement": {
+        "statement": {
+          "version": "serve-statement@1",
+          "device": "did:key:z6Mkon3Necd6NkkyfoGoHxid2znGc59LU3K7mubaRcFbLfLX",
+          "chainRoot": "did:key:chain",
+          "repository": "repo:sample/one",
+          "stores": [
+            "incarnation"
+          ],
+          "laneV1": {
+            "members": [
+              "did:key:member"
+            ],
+            "always_on": [
+              "did:key:member"
+            ],
+            "frozen_ms": 1700000000000,
+            "revision": {
+              "predecessor": "legacy",
+              "id": "revision"
+            }
+          },
+          "laneReadyV1": {
+            "members": [
+              "did:key:member"
+            ],
+            "always_on": [
+              "did:key:member"
+            ],
+            "staged_ms": 1700000000000,
+            "revision": {
+              "predecessor": "legacy",
+              "id": "revision"
+            }
+          },
+          "awarenessV1": {
+            "offers": [
+              {
+                "cid": "bafy-offer",
+                "subject": "station:sample/one",
+                "session": "session-one",
+                "path": "src/lib.rs"
+              }
+            ],
+            "incomplete": true
+          }
+        },
+        "signature": "e8553bc6940a494a642b7e0106d483c8bc18ab419d1cc22462b4a385b61a82c105073c1507bbec6f0af008689fdb75968987ba202332a5ebde8ce864ff4f480c"
+      }
+    }
+  }
+}

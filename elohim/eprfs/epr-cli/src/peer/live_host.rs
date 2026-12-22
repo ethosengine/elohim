@@ -331,3 +331,43 @@ pub(super) fn configure(options: &mut Options, device: &Device, root: &Path) {
         Err(e) => eprintln!("live hosting disabled: {e}"),
     }
 }
+
+/// The stored samples of the two hosting files, and the readers that judge them.
+#[cfg(test)]
+pub(crate) mod sample {
+    use super::*;
+    use crate::device_key::DeviceKey;
+
+    pub(crate) use standing::{read_consent, sample_consent as consent};
+
+    /// An agreement with every field set, signed by `root` as `live-host delegate` signs one.
+    pub(crate) fn agreement(root: &DeviceKey) -> Vec<u8> {
+        let terms = Terms {
+            chain: root.did_key(),
+            repository: "repo:sample/one".into(),
+            issued: 1_700_000_000_000,
+            hosts: BTreeSet::from(["did:key:host".into()]),
+            standing: Some(standing::Charter {
+                collective: "collective:sample/one".into(),
+                readers: BTreeSet::from(["did:key:reader".into()]),
+                until: 1_700_000_086_400_000,
+                slots: 2,
+            }),
+        };
+        serde_json::to_vec(&Agreement {
+            signature: root.sign(&terms.bytes().expect("terms to sign")),
+            terms,
+        })
+        .expect("agreement JSON")
+    }
+
+    /// The agreement loads and its chain root signed its terms.
+    pub(crate) fn read_agreement(path: &Path) -> Result<(), String> {
+        let read = load(path).map_err(|error| error.to_string())?;
+        let signed = read.terms.bytes().map_err(|error| error.to_string())?;
+        if !verifier()(&read.terms.chain, &signed, &read.signature) {
+            return Err("the hosting agreement's signature does not verify".into());
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,11 @@
+{
+  "sets": [
+    {
+      "repository": "repo:sample/one",
+      "chainRoot": "did:key:chain",
+      "stores": [
+        "incarnation"
+      ]
+    }
+  ]
+}

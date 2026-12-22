@@ -106,7 +106,7 @@ fn withheld_crossings(root: &Path, allow: &CrossingAllowList) -> PeerResult<Vec<
 mod follow_status;
 mod lane;
 #[cfg(unix)]
-mod live_host;
+pub(crate) mod live_host;
 pub(crate) mod verdict_derivation;
 
 fn withheld_lines(withheld: &[WithheldCrossing], policy: &Path) -> Vec<String> {

@@ -1,0 +1,278 @@
+{
+  "version": 1,
+  "own": {
+    "device": "did:key:own",
+    "root": "bafkr4ibb5xtpwfucwomsmhtf3czycvmjnmbuliqdwr3te7p5oflkuho5qy",
+    "seq": 9,
+    "at": 1700000000000,
+    "folded": {
+      "did:key:other": 7
+    },
+    "signature": "00ff"
+  },
+  "own_log": [
+    {
+      "seq": 9,
+      "root": "bafkr4ibb5xtpwfucwomsmhtf3czycvmjnmbuliqdwr3te7p5oflkuho5qy",
+      "at": 1700000000000,
+      "events": 4,
+      "last": "bafyreihxlzatmkz5lm4tsr7766d62rr6axcufxupznbflonxyxgpp4gtae"
+    }
+  ],
+  "store": {
+    "root": "/repo",
+    "log": "/repo/.eprfs/status/flows.jsonl"
+  },
+  "rules": {
+    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "policy": "/repo/pool-policy.json",
+    "loadedAt": 1700000000000,
+    "pending": "unreadable"
+  },
+  "devices": {
+    "did:key:other": {
+      "seq": 7,
+      "root": "bafkr4ic7nlbt5hyjnvpcdbpaefsljhua5yo2cqnydhgfh4cjzqelbzwo2y",
+      "at": 1700000000000,
+      "folded": {
+        "did:key:other": 7
+      },
+      "folded_at": 1700000000000,
+      "events_folded": 5,
+      "nack": {
+        "refused": [
+          "refused"
+        ],
+        "quarantined": [
+          "quarantined"
+        ],
+        "refused_total": 2,
+        "lease_v1": {
+          "total": 1,
+          "cids": [
+            "refused"
+          ]
+        }
+      },
+      "coverage": {
+        "events": 4,
+        "log_offset": 512
+      }
+    }
+  },
+  "nacks": {
+    "did:key:other": {
+      "refused": [
+        "refused"
+      ],
+      "unrelated": [
+        "unrelated"
+      ],
+      "quarantined": [
+        "quarantined"
+      ]
+    }
+  },
+  "dropped": {
+    "unadmitted": 1,
+    "forged": 2,
+    "rollback": 3,
+    "replayed": 4,
+    "malformed": 5
+  },
+  "crossing_drop_groups": {
+    "digest": {
+      "did:key:other": {
+        "measure@1": {
+          "kind": {
+            "count": 3,
+            "first_seen": 1700000000000,
+            "last_seen": 1700000000001
+          }
+        }
+      }
+    }
+  },
+  "crossing_drop_overflows": {
+    "digest": {
+      "count": 3,
+      "first_seen": 1700000000000,
+      "last_seen": 1700000000001,
+      "devices": {
+        "did:key:other": {
+          "count": 3,
+          "first_seen": 1700000000000,
+          "last_seen": 1700000000001
+        }
+      }
+    }
+  },
+  "evicted_totals": {
+    "did:key:other": {
+      "count": 3,
+      "last_seen": 1700000000001
+    }
+  },
+  "channel": {
+    "advertised": {
+      "did:key:other": 7
+    },
+    "projection_failures": 1,
+    "last_projection_error": "projection",
+    "fold_failures": 2,
+    "fold_failures_ours": 1,
+    "fold_failures_invalid": 1,
+    "last_fold_failure": {
+      "device": "did:key:other",
+      "seq": 7,
+      "at": 1700000000000,
+      "reason": "fold",
+      "class": "ours"
+    },
+    "oversized_events": 1,
+    "over_budget_folds": 1,
+    "refused_connections": {
+      "node": 1
+    },
+    "refused_strangers": 1
+  }
+}
+{
+  "version": 1,
+  "own": {
+    "device": "did:key:own",
+    "root": "bafkr4ibb5xtpwfucwomsmhtf3czycvmjnmbuliqdwr3te7p5oflkuho5qy",
+    "seq": 9,
+    "at": 1700000000000,
+    "folded": {
+      "did:key:other": 7
+    },
+    "signature": "00ff"
+  },
+  "own_log": [
+    {
+      "seq": 9,
+      "root": "bafkr4ibb5xtpwfucwomsmhtf3czycvmjnmbuliqdwr3te7p5oflkuho5qy",
+      "at": 1700000000000,
+      "events": 4,
+      "last": "bafyreihxlzatmkz5lm4tsr7766d62rr6axcufxupznbflonxyxgpp4gtae"
+    }
+  ],
+  "store": {
+    "root": "/repo",
+    "log": "/repo/.eprfs/status/flows.jsonl"
+  },
+  "rules": {
+    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "policy": "/repo/pool-policy.json",
+    "loadedAt": 1700000000000,
+    "pending": "unreadable"
+  },
+  "devices": {
+    "did:key:other": {
+      "seq": 7,
+      "root": "bafkr4ic7nlbt5hyjnvpcdbpaefsljhua5yo2cqnydhgfh4cjzqelbzwo2y",
+      "at": 1700000000000,
+      "folded": {
+        "did:key:other": 7
+      },
+      "folded_at": 1700000000000,
+      "events_folded": 5,
+      "nack": {
+        "refused": [
+          "refused"
+        ],
+        "quarantined": [
+          "quarantined"
+        ],
+        "refused_total": 2,
+        "lease_v1": {
+          "total": 1,
+          "cids": [
+            "refused"
+          ]
+        }
+      },
+      "coverage": {
+        "events": 4,
+        "log_offset": 512
+      }
+    }
+  },
+  "nacks": {
+    "did:key:other": {
+      "refused": [
+        "refused"
+      ],
+      "unrelated": [
+        "unrelated"
+      ],
+      "quarantined": [
+        "quarantined"
+      ]
+    }
+  },
+  "dropped": {
+    "unadmitted": 1,
+    "forged": 2,
+    "rollback": 3,
+    "replayed": 4,
+    "malformed": 5
+  },
+  "crossing_drop_groups": {
+    "digest": {
+      "did:key:other": {
+        "measure@1": {
+          "kind": {
+            "count": 3,
+            "first_seen": 1700000000000,
+            "last_seen": 1700000000001
+          }
+        }
+      }
+    }
+  },
+  "crossing_drop_overflows": {
+    "digest": {
+      "count": 3,
+      "first_seen": 1700000000000,
+      "last_seen": 1700000000001,
+      "devices": {
+        "did:key:other": {
+          "count": 3,
+          "first_seen": 1700000000000,
+          "last_seen": 1700000000001
+        }
+      }
+    }
+  },
+  "evicted_totals": {
+    "did:key:other": {
+      "count": 3,
+      "last_seen": 1700000000001
+    }
+  },
+  "channel": {
+    "advertised": {
+      "did:key:other": 7
+    },
+    "projection_failures": 1,
+    "last_projection_error": "projection",
+    "fold_failures": 2,
+    "fold_failures_ours": 1,
+    "fold_failures_invalid": 1,
+    "last_fold_failure": {
+      "device": "did:key:other",
+      "seq": 7,
+      "at": 1700000000000,
+      "reason": "fold",
+      "class": "invalid"
+    },
+    "oversized_events": 1,
+    "over_budget_folds": 1,
+    "refused_connections": {
+      "node": 1
+    },
+    "refused_strangers": 1
+  }
+}

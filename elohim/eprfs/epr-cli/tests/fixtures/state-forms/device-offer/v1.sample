@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "sharePerMille": 200,
+  "availability": "always-on"
+}
+{
+  "version": 1,
+  "sharePerMille": 200,
+  "availability": "sometimes-on"
+}

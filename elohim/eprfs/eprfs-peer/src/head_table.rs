@@ -244,7 +244,7 @@ pub struct ChannelCounters {
     pub fold_failures_invalid: u64,
     /// The latest fold failure, cleared when a later fold of that same device completes.
     #[serde(default)]
-    last_fold_failure: Option<LastFoldFailure>,
+    pub last_fold_failure: Option<LastFoldFailure>,
     /// Events refused for exceeding the per-event cap.
     pub oversized_events: u64,
     /// Folds stopped at their byte budget.
@@ -261,7 +261,7 @@ pub struct ChannelCounters {
 /// Which side of the fold boundary caused a failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum FoldFailureClass {
+pub enum FoldFailureClass {
     /// This device's transport, timeout, unanswered request, or local I/O failed.
     Ours,
     /// The sender supplied content that failed verification.
@@ -279,13 +279,13 @@ impl FoldFailureClass {
 
 /// The latest failed fold, retained only until that same device next folds successfully.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct LastFoldFailure {
-    device: String,
-    seq: u64,
+pub struct LastFoldFailure {
+    pub device: String,
+    pub seq: u64,
     /// This device's clock when the failure was recorded, unix milliseconds.
-    at: u64,
-    reason: String,
-    class: FoldFailureClass,
+    pub at: u64,
+    pub reason: String,
+    pub class: FoldFailureClass,
 }
 
 impl ChannelCounters {

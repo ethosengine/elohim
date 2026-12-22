@@ -32,6 +32,8 @@ mod arrival;
 mod arrival_work;
 mod capacity;
 pub(crate) use capacity::{build_role_path, follow_build_role, BuildRole};
+#[cfg(all(test, feature = "peer"))]
+pub(crate) use capacity::{read_offer, write_offer, Availability, DeviceOfferRecord};
 pub(crate) mod declaration;
 mod layout;
 mod limits_view;
