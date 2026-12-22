@@ -15,8 +15,9 @@ import {
 const nothingDelivered = {
   base: 'b'.repeat(40),
   tip: 'a'.repeat(40),
+  device: 'did:key:zReleaser',
   changes: [],
-  unplaced: 0,
+  unplacedInLedger: 0,
 };
 
 function fixture(t, tool) {
@@ -194,7 +195,7 @@ test('nativeEvidence admits only a verified green bound to this signer, step and
   assert.throws(() => probe(note), /ENOENT.*ark.json/);
 });
 
-test('a release lists what was delivered since the last one, and reports it apart from its tests', t => {
+test('a release lists what this ledger delivered since the last one, apart from its tests', t => {
   const { dir, evidence } = fixture(t, 'epr');
   const [base, tip] = ['b'.repeat(40), 'a'.repeat(40)];
   const entry = (fulfilment, status) => ({
@@ -208,7 +209,8 @@ test('a release lists what was delivered since the last one, and reports it apar
   const reads = [];
   const read = answer => (cwd, command, args) => {
     reads.push([cwd, command, ...args]);
-    return JSON.stringify(answer);
+    const standing = { device: 'did:key:zReleaser' };
+    return JSON.stringify(args[0] === 'actor' ? { standing } : answer);
   };
   const report = {
     base,
@@ -229,6 +231,7 @@ test('a release lists what was delivered since the last one, and reports it apar
       '--root',
       '/ledger',
     ],
+    ['/ledger', 'epr', 'actor', 'current', '--device', '--json', '--root', '/ledger'],
   ]);
   assert.deepEqual(
     delivered.changes.map(change => change.fulfilment),
@@ -236,7 +239,13 @@ test('a release lists what was delivered since the last one, and reports it apar
   );
   const release = describe('epr', dir, delivered, evidence);
   assert.deepEqual(release.changes, delivered.changes);
-  assert.deepEqual(release.changelog, { base, tip, unplaced: 1 });
+  // The release names the one ledger it read, so nobody takes it for every device's work.
+  assert.deepEqual(release.changelog, {
+    base,
+    tip,
+    ledgers: ['did:key:zReleaser'],
+    unplacedInLedger: 1,
+  });
   assert.equal(release.provenanceGap, false);
   assert.deepEqual(release.tests, evidence.tests);
 

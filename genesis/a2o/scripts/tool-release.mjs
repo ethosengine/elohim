@@ -35,8 +35,9 @@ const tools = {
 const triple = 'x86_64-unknown-linux-gnu';
 const read = path => JSON.parse(readFileSync(path));
 const record = value => recordCid(encode(value));
+// A changelog of a long range passes Node's default limit of 1 MiB of output.
 const runCommand = (cwd, command, args) =>
-  execFileSync(command, args, { cwd, encoding: 'utf8' }).trim();
+  execFileSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).trim();
 
 function descriptor(tool) {
   assert(Object.hasOwn(tools, tool), 'unknown tool');
@@ -140,15 +141,21 @@ export function nativeEvidence(tool, repo, methods, dir, run = runCommand) {
   };
 }
 
-// The fulfilled commitments that landed after the previous release, up to this one. The native
-// verb places each fulfilment by the commit it names and refuses a tip that has not landed. The
-// range covers the whole repository: it says what was delivered, not what changed inside one tool.
+// The commitments whose fulfilment is in this device's ledger and landed after the previous
+// release, up to this one. Another device's fulfilments cross only as station records, which the
+// verb does not read, so they are absent and the release names the device whose ledger it read.
+// The native verb places each fulfilment by the commit it names and refuses a tip that has not
+// landed. The range covers the whole repository: it says what was delivered, not what changed
+// inside one tool.
 export function landedChangelog(root, base, commit, run = runCommand) {
   const range = base + '..' + commit;
   const args = ['flow', 'changelog', '--all', range, '--json', '--root', root];
   const report = JSON.parse(run(root, 'epr', args));
   assert.equal(report.tip, commit, 'the changelog was read for another tip');
   assert.match(report.base, /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+  const actor = ['actor', 'current', '--device', '--json', '--root', root];
+  const device = JSON.parse(run(root, 'epr', actor)).standing?.device;
+  assert.match(String(device), /^did:key:/, 'this device has no standing to name the ledger by');
   const changes = report.entries
     .filter(entry => ['DONE', 'DONE_WITH_CONCERNS'].includes(entry.status))
     .map(({ fulfilment, commitments, satisfies, commitsInRange, status }) => ({
@@ -158,8 +165,10 @@ export function landedChangelog(root, base, commit, run = runCommand) {
       commits: commitsInRange,
       status,
     }));
-  // A fulfilment that names no known commit cannot be placed in or out of the range.
-  return { base: report.base, tip: commit, changes, unplaced: report.unplacedFulfilments.length };
+  // A fulfilment that names no known commit cannot be placed in or out of the range, so this
+  // counts the whole ledger's, not the range's.
+  const unplacedInLedger = report.unplacedFulfilments.length;
+  return { base: report.base, tip: commit, device, changes, unplacedInLedger };
 }
 
 // `delivered` is the changelog above, or for the frozen Brit trial its ledger rows.
@@ -190,7 +199,7 @@ export function describe(tool, dir, delivered, evidence) {
   const source = { repository: 'ethosengine/elohim', commit };
   const keyCid = record({ source, inventory, closure, appliesTo });
   const channelId = 'runtime:tool-binary:private:' + tool + '-trial-' + keyCid;
-  const { base, tip, changes, unplaced } = delivered;
+  const { base, tip, device, changes, unplacedInLedger } = delivered;
   assert.equal(tip, commit, 'the changelog ends at another commit');
   const release = {
     kind: 'release-manifest',
@@ -211,7 +220,7 @@ export function describe(tool, dir, delivered, evidence) {
     },
     adoptionDiscipline: { soakSecs: 0, attestationThreshold: 1, canaryOrder: [] },
     changes,
-    changelog: { base, tip, unplaced },
+    changelog: { base, tip, ledgers: [device], unplacedInLedger },
     provenanceGap: changes.length === 0,
     tests,
   };
