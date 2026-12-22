@@ -1,0 +1,184 @@
+// Station Attest-narrow-cargo-reads, the shadow's own rules: which read each narrowed row keeps, what
+// stays whole and is said, what the recipe reads that the narrowed key omits, and the printed line.
+// The mutation check over the five real gates is in gate-key-moves-read.test.mjs.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+import { gateKeyMaterial, resolveBin } from './gate-evidence.mjs';
+import { formatsPathDependencies, narrowApplies, narrowGlobs } from './gate-input-audit.mjs';
+import { narrowLine, narrowMode, narrowReading, omittedReads } from './gate-read-narrow.mjs';
+
+const CRATE = 'libs/dep';
+
+test('narrowGlobs splits the crate out of a wide glob and keeps every sibling matched', () => {
+  const files = ['libs/Cargo.toml', 'libs/dep/Cargo.toml', 'libs/dep/src/lib.rs', 'libs/dep/tests/t.rs',
+    'libs/other/src/lib.rs', 'libs/deputy/src/lib.rs', 'app/src/main.rs'];
+  const narrowed = narrowGlobs(['app/**', 'libs/**'], { crate: CRATE, files });
+  assert.deepEqual(narrowed, ['app/**', 'libs/Cargo.toml', 'libs/other/**', 'libs/deputy/**', 'libs/dep/src/**', 'libs/dep/Cargo.toml']);
+  assert.deepEqual(narrowGlobs(['libs/dep/**'], { crate: CRATE, files }), ['libs/dep/src/**', 'libs/dep/Cargo.toml']);
+  assert.deepEqual(narrowGlobs(['app/**'], { crate: CRATE, files }), ['app/**'], 'a gate that does not name the crate is unchanged');
+  assert.throws(() => narrowGlobs(['libs/*/tests/**'], { crate: CRATE, files }), /matches libs\/dep\/tests\/t\.rs and cannot be split/,
+    'a glob that reaches the crate another way narrows nothing');
+  assert.throws(() => narrowGlobs(['libs/**'], { crate: CRATE, files: [...files, 'libs/a[1]/x'] }), /cannot be written as a glob/);
+});
+
+test('narrowApplies: only a cargo gate outside the crate that declares it whole', () => {
+  const project = { name: 'app', dir: 'app', run: { cargo: {} } };
+  assert.equal(narrowApplies(project, ['libs/**'], CRATE), true);
+  assert.equal(narrowApplies(project, ['libs/dep/**'], CRATE), true);
+  assert.equal(narrowApplies(project, ['libs/dep/src/**'], CRATE), false);
+  assert.equal(narrowApplies({ ...project, dir: 'libs' }, ['libs/**'], CRATE), false, 'the crate\'s own gate runs its tests');
+  assert.equal(narrowApplies({ ...project, dir: CRATE }, ['libs/dep/**'], CRATE), false);
+  assert.equal(narrowApplies({ ...project, run: {} }, ['libs/**'], CRATE), false);
+});
+
+test('a recipe that formats path dependencies is told apart from one that does not', () => {
+  for (const yes of ['cargo fmt --all -- --check', 'cargo fmt --manifest-path x/Cargo.toml --all --check',
+    'cd x && cargo fmt --check --all', 'cargo fmt \\\n  --all -- --check']) assert.equal(formatsPathDependencies(yes), true, yes);
+  for (const no of ['cargo fmt -- --check', 'cargo fmt --check', 'cargo fmt -- --check && cargo test --all', 'cargo test --all',
+    'cargo fmt --check\ncargo clippy --all', 'cargo fmt --all-files']) assert.equal(formatsPathDependencies(no), false, no);
+});
+
+/** A gate `app` on a path dependency `libs/dep`, whose test joins a format! path and a computed one. */
+function fixture(t, { recipe = 'cargo fmt -- --check', declaration = '// gate-reads(libs-gate): libs/dep/tests/fixtures\n' } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'narrow-fixture-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const put = (path, text) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text); };
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  const vcs = (...args) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
+      cwd: root, encoding: 'utf8', env: { ...env, HOME: root, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  put('justfile', `gate:\n    ${recipe}\n`);
+  put('genesis/orchestrator/run-local-gate.sh', '#!/bin/sh\n');
+  put('app/Cargo.toml', '[package]\nname = "app"\n');
+  put('app/src/lib.rs', 'pub fn app() {}\n');
+  put('libs/Cargo.toml', '[workspace]\n');
+  put('libs/other/src/lib.rs', 'pub fn other() {}\n');
+  put('libs/dep/Cargo.toml', '[package]\nname = "dep"\n');
+  put('libs/dep/README.md', 'dep\n');
+  put('libs/dep/src/lib.rs', 'pub fn dep() {}\n');
+  put('libs/dep/tests/fixtures/a.json', '{}\n');
+  put('libs/dep/tests/reads.rs', `use std::path::Path;
+fn schema(name: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../schemas/{name}.json"));
+    let _ = std::fs::read_to_string(path);
+}
+fn computed(which: &str) {
+    ${declaration}    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(which);
+    let _ = std::fs::read_to_string(path);
+}
+`);
+  put('schemas/a.json', '{}\n');
+  put('build-manifest.json', JSON.stringify({
+    manifestVersion: '1.0', pipeline: 'fx', description: 'fixture',
+    steps: { build: { description: 'b', depends: [], executor: { stage: 's', function: null },
+      outputs: { artifacts: [], verify: 'true' }, inputs: { sources: ['app/**', 'libs/**'], buildProcess: [] } } },
+  }));
+  vcs('init', '-q');
+  vcs('add', '-A');
+  vcs('commit', '-qm', 'base');
+  const project = { name: 'app', dir: 'app', manifestPath: 'build-manifest.json', steps: ['build'],
+    run: { kind: 'root-just', recipe: 'gate', cargo: { workspace: 'app' } } };
+  const britBin = resolveBin('brit', ['BRIT_BIN']);
+  assert.ok(britBin, 'brit not found (set BRIT_BIN or PATH)');
+  const change = path => {
+    const base = vcs('rev-parse', 'HEAD');
+    put(path, `${path} changed\n`);
+    vcs('add', '-A');
+    vcs('commit', '-qm', path);
+    const commit = vcs('rev-parse', 'HEAD');
+    return narrowReading(project, { root, commit, base, changed: [path], env: {}, cargoEnv: {}, britBin, crate: CRATE });
+  };
+  return { root, project, britBin, vcs, change };
+}
+
+const row = (reading, side) => [reading.moved[side].held ? 'held' : 'moved', ...reading.moved[side].rows];
+
+test('the narrowed key moves for src, Cargo.toml and the reads the crate\'s tests make elsewhere, and holds for the rest of the crate', t => {
+  const { change } = fixture(t);
+  const src = change('libs/dep/src/lib.rs');
+  assert.deepEqual(src.narrow.blockers, []);
+  assert.deepEqual(src.narrow.outside, []);
+  assert.deepEqual(row(src, 'narrowed'), ['moved', 'reads', 'steps']);
+  assert.deepEqual(src.moved.files, ['libs/dep/src/lib.rs']);
+  assert.deepEqual(row(change('libs/dep/Cargo.toml'), 'narrowed'), ['moved', 'reads', 'steps']);
+  for (const path of ['libs/dep/tests/reads2.rs', 'libs/dep/README.md', 'libs/dep/tests/fixtures/a.json']) {
+    const outside = change(path);
+    assert.deepEqual(row(outside, 'real'), ['moved', 'reads', 'steps'], path);
+    assert.deepEqual(row(outside, 'narrowed'), ['held'], path);
+    assert.deepEqual(outside.moved.files, [], path);
+  }
+  // Beside the crate, nothing is lost: a sibling directory's glob was split, never dropped.
+  assert.deepEqual(row(change('libs/other/src/lib.rs'), 'narrowed'), ['moved', 'steps']);
+  // No dependency test is excluded: what the crate's test reads through a format! join still keys the gate.
+  const schema = change('schemas/a.json');
+  assert.deepEqual(row(schema, 'narrowed'), ['moved', 'reads']);
+  assert.deepEqual(schema.moved.files, ['schemas/a.json']);
+});
+
+test('a computed read with no declaration keeps the whole crate in the narrowed key and is named', t => {
+  const { change } = fixture(t, { declaration: '' });
+  const reading = change('libs/dep/README.md');
+  assert.ok(reading.narrow.blockers.length > 0);
+  for (const { file, path } of reading.narrow.blockers) assert.deepEqual([file, path], ['libs/dep/tests/reads.rs', 'libs/dep']);
+  assert.deepEqual(row(reading, 'narrowed'), ['moved', 'reads']);
+  assert.match(narrowLine('app', reading, CRATE), /NOT NARROWED: libs\/dep\/tests\/reads\.rs:\d+ reads libs\/dep/);
+});
+
+test('a declaration for this gate keeps the declared read, said as outside the narrowed one', t => {
+  const { change } = fixture(t, { declaration: '// gate-reads(app): libs/dep/tests/fixtures\n' });
+  const reading = change('libs/dep/tests/fixtures/a.json');
+  assert.deepEqual(reading.narrow.blockers, []);
+  assert.deepEqual(reading.narrow.outside, ['libs/dep/tests/fixtures']);
+  assert.deepEqual(row(reading, 'narrowed'), ['moved', 'reads']);
+});
+
+test('the real key is untouched by a narrowed reading, and the temporary manifest is removed', t => {
+  const { root, project, britBin, vcs } = fixture(t);
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'narrow-tmp-')));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const commit = vcs('rev-parse', 'HEAD');
+  const options = { root, commit, env: {}, cargoEnv: {}, britBin };
+  const alone = gateKeyMaterial(project, options);
+  assert.ok(alone.key, alone.line);
+  assert.equal('narrow' in alone, false);
+  const held = process.env.TMPDIR;
+  process.env.TMPDIR = scratch;
+  let beside;
+  try {
+    beside = narrowReading(project, { ...options, crate: CRATE, expect: alone.key });
+  } finally {
+    if (held === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = held;
+  }
+  assert.equal(beside.real, alone.key);
+  assert.match(beside.narrowed, /^[0-9a-f]{64}$/);
+  assert.notEqual(beside.narrowed, alone.key);
+  assert.deepEqual(readdirSync(scratch), []);
+  assert.equal(vcs('status', '--porcelain'), '');
+  assert.match(narrowReading(project, { ...options, crate: CRATE, expect: 'another' }).why, /real key was not reproduced/);
+});
+
+test('a recipe that formats every path dependency: the omitted files are found and the line calls the key unsound', t => {
+  const { change } = fixture(t, { recipe: 'cargo fmt --all -- --check' });
+  const reading = change('libs/dep/tests/extra.rs');
+  assert.deepEqual(row(reading, 'narrowed'), ['held'], 'a stand-in on this key would not see the file the gate formats');
+  assert.deepEqual(reading.omits, ['extra', 'reads'].map(name => ({ path: `libs/dep/tests/${name}.rs`, by: 'cargo fmt --all' })));
+  assert.match(narrowLine('app', reading, CRATE), /OMITS 2 files this gate reads \(tests\/extra\.rs, tests\/reads\.rs; cargo fmt --all\), so this narrowed key is unsound for it \| decides nothing$/);
+  const plain = fixture(t);
+  assert.deepEqual(omittedReads(plain.project, { root: plain.root, commit: 'HEAD', crate: CRATE }), []);
+});
+
+test('the knob has no on, and a missing narrowed key is one line with its cause', () => {
+  assert.equal(narrowMode({}), 'shadow');
+  assert.equal(narrowMode({ GATE_READ_NARROW: 'off' }), 'off');
+  assert.equal(narrowMode({ GATE_READ_NARROW: 'on' }), 'shadow');
+  assert.equal(narrowLine('app', { why: 'no brit\nmore' }), '[gate] app read-narrow (shadow): no reading (no brit)');
+});

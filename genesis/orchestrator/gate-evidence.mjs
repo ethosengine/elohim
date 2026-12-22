@@ -32,10 +32,11 @@ export { COMPILER_GATE_INPUTS, SIBLING_REUSE_GOVERNANCE_PATHS, isSiblingGovernan
 import { nativeGateKey, nativeGateState, usesNativeClosure } from './gate-source-state.mjs';
 import { spawnSync } from 'child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'crypto';
-import { accessSync, constants, readFileSync, statSync } from 'fs';
+import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'path';
 import { ciGlobMatch } from './graph-walker.mjs';
-import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, declaresDeviceEpr, deviceEprReaders, globCovers, isReadPattern, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
+import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, declaresDeviceEpr, deviceEprReaders, globCovers, isReadPattern, narrowApplies, narrowGlobs, narrowReadSet, readCovers, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
 import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory, TREE_TSX_ENV, treeLoaderDigest } from './suite-inventory.mjs';
 import {
   WRITER_BUILD_EPOCH, britWriterEnv, buildNotesRef, commitBound, expectedRefusal, heldNotes, misplacedLine, misplacedNotes, newerNoteThan, noteEpoch,
@@ -300,6 +301,8 @@ function stepInputs(project, root, commit, spawn) {
 // These scans exceed two seconds on the larger Rust gates. Retain only process-local
 // results, partitioned by repository, project and commit (and tree for moving refs).
 const readSets = new Map();
+// The real audit's rows behind a retained read set, for the narrowing shadow alone (narrowedReadsAt).
+const readRows = new Map();
 
 const defaultClock = () => process.hrtime.bigint();
 
@@ -323,6 +326,22 @@ function readSetsAt(project, root, commit, sources, extra, tree, spawn, variants
   }
   if (!project.run.cargo || !sources || UNAUDITED_RECIPE_PROJECTS.includes(project.name)) {
     return { sets: new Map(variants.map(({ name }) => [name, null])), timing: emptyTiming() };
+  }
+  const narrowed = variants.filter(({ variant }) => variant.narrowCrate);
+  if (narrowed.length) {
+    // The narrowing shadow starts from the real audit's rows, so the real variant is read with it.
+    const others = variants.filter(({ variant }) => !variant.narrowCrate);
+    const base = readSetsAt(project, root, commit, sources, extra, tree, spawn,
+      [...others, { name: 'narrow-base', variant: {} }], clock);
+    base.timing.sharedMs += base.timing.variantMs['narrow-base'] || 0;
+    delete base.timing.variantMs['narrow-base'];
+    const rowsKey = JSON.stringify([resolve(root), project.name, commit, tree]);
+    for (const { name, variant } of narrowed) {
+      const started = clock();
+      base.sets.set(name, narrowedReadsAt(project, root, commit, spawn, readRows.get(rowsKey), variant.narrowCrate));
+      base.timing.variantMs[name] = elapsedMs(clock, started);
+    }
+    return base;
   }
   const keyOf = variant => JSON.stringify([resolve(root), project.name, commit, tree,
     variant.excludeDependencyTests === true, variant.resolveFormatJoin === true]);
@@ -367,6 +386,10 @@ function readSetsAt(project, root, commit, sources, extra, tree, spawn, variants
     });
     for (const { name, variant } of missing) {
       const read = audited.sets.get(name);
+      if (!variant.excludeDependencyTests && !variant.resolveFormatJoin) {
+        readRows.set(JSON.stringify([resolve(root), project.name, commit, tree]),
+          { rows: audited.rows.get(name), extra: paths });
+      }
       readSets.set(keyOf(variant), paths.length
         ? { ...read, paths: [...new Set([...read.paths, ...paths])].sort() } : read);
     }
@@ -377,6 +400,71 @@ function readSetsAt(project, root, commit, sources, extra, tree, spawn, variants
   } catch {
     for (const { variant } of missing) readSets.set(keyOf(variant), null);
     return { sets: new Map(variants.map(({ name, variant }) => [name, readSets.get(keyOf(variant)) ?? null])), timing };
+  }
+}
+
+/** Every tracked path at `commit`, or null. */
+function trackedPaths(root, commit, spawn) {
+  return gitRead(root, ['ls-tree', '-r', '--name-only', '-z', commit], spawn)?.split('\0').filter(Boolean) ?? null;
+}
+
+/** narrowReadSet at `commit` from the real audit's rows, with the gate-only inputs; null without them. */
+function narrowedReadsAt(project, root, commit, spawn, held, crate) {
+  const files = held && trackedPaths(root, commit, spawn);
+  if (!files) return null;
+  const tracked = new Set(files);
+  try {
+    const read = narrowReadSet({
+      root, project, rows: held.rows, files, crate,
+      readFile: path => {
+        const rel = relative(root, path).split('\\').join('/');
+        if (!tracked.has(rel)) throw Object.assign(new Error(`absent at ${commit}: ${rel}`), { code: 'ENOENT' });
+        const text = gitRead(root, ['show', `${commit}:${rel}`], spawn);
+        if (text === null) throw new Error(`unreadable at ${commit}: ${rel}`);
+        return text;
+      },
+    });
+    const wide = held.extra.filter(path => !isReadPattern(path) && readCovers(path, crate));
+    return {
+      ...read, paths: [...new Set([...read.paths, ...held.extra])].sort(),
+      narrow: { ...read.narrow, blockers: [...read.narrow.blockers, ...wide.map(path => ({ file: project.manifestPath, line: 0, path }))] },
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The step-input row with `crate` narrowed (narrowGlobs), from brit itself: the manifest on disk, which
+ * is the one stepFingerprints hands brit, is written with the narrowed globs beside a `.git` pointer in a
+ * temporary directory and fingerprinted at `commit`. No checkout, ref, index or manifest is touched.
+ * `{ fingerprints, globs }` or `{ error }`.
+ */
+export function narrowedStepFingerprints(project, commit, { britBin, root, spawn = spawnSync, inputs = LEGACY_ALL, crate }) {
+  let dir = null;
+  try {
+    const files = trackedPaths(root, commit, spawn);
+    const gitDir = gitRead(root, ['rev-parse', '--absolute-git-dir'], spawn)?.trim();
+    if (!files || !gitDir) return { error: 'the tracked paths or the git directory could not be read' };
+    const manifest = JSON.parse(readFileSync(resolve(root, project.manifestPath), 'utf8'));
+    const globs = new Set();
+    for (const step of project.steps) {
+      const declared = manifest.steps[step].inputs;
+      for (const field of ['sources', 'buildProcess']) {
+        if (!Array.isArray(declared[field])) continue;
+        declared[field] = narrowGlobs(declared[field], { crate, files });
+        for (const glob of declared[field]) globs.add(glob);
+      }
+    }
+    dir = mkdtempSync(join(tmpdir(), 'gate-read-narrow-'));
+    writeFileSync(join(dir, '.git'), `gitdir: ${gitDir}\n`);
+    writeFileSync(join(dir, 'build-manifest.json'), JSON.stringify(manifest));
+    const fp = stepFingerprints({ ...project, manifestPath: join(dir, 'build-manifest.json') }, commit, { britBin, root, spawn, inputs });
+    return fp.error ? { error: fp.error } : { fingerprints: fp.fingerprints, globs: [...globs] };
+  } catch (error) {
+    return { error: String(error?.message || error).split('\n')[0] };
+  } finally {
+    if (dir) rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -1595,10 +1683,24 @@ export function gateKeyMaterials(project, {
     }
   }
   const results = variants.map(entry => {
-    const { reads, scope } = byVariant.get(entry.name);
+    const { read, reads, scope } = byVariant.get(entry.name);
+    // The narrowing shadow (no decision asks for it): both rows that name the crate, or no key at all.
+    const crate = entry.variant.narrowCrate;
+    let fingerprints = suiteNamed ? [] : common.fp.fingerprints;
+    let narrow = null;
+    if (crate) {
+      const refused = why => ({ ...entry, closure: { line: `unavailable (narrowed read: ${why})` } });
+      if (!narrowApplies(project, common.sources, crate)) return refused(`this gate does not declare ${crate} whole`);
+      if (!read?.narrow) return refused('the audited reads could not be narrowed');
+      const steps = timed('fingerprintingMs', () => narrowedStepFingerprints(project, commit,
+        { britBin, root, spawn, inputs: inputs?.cls ?? LEGACY_ALL, crate }));
+      if (steps.error) return refused(steps.error);
+      fingerprints = steps.fingerprints;
+      narrow = { ...read.narrow, globs: steps.globs, paths: read.paths };
+    }
     const at = clock();
     const material = closureMaterial({
-      project, fingerprints: suiteNamed ? [] : common.fp.fingerprints,
+      project, fingerprints,
       manifestBlob: common.blob, cargoEnv, nativeKey: common.nativeKey,
       recipeFile: common.recipe.blob, compilerTools: common.compilerTools,
       runner: common.runner, dirTree: common.dirTree, cargoConfig: common.cargoConfig,
@@ -1614,7 +1716,8 @@ export function gateKeyMaterials(project, {
       ...entry,
       closure: {
         project: project.name, key, material, britBin,
-        fingerprints: suiteNamed ? [] : common.fp.fingerprints,
+        fingerprints,
+        ...(narrow ? { narrow } : {}),
         nativeKey: common.nativeKey,
         // Include patterns themselves in the dirty check so a new, untracked match vetoes reuse.
         sources: common.sources && [...common.sources, ...common.extra], steps: common.steps, recipePath: common.recipe.path,

@@ -33,6 +33,7 @@ import { deviceEpr, deviceHead } from './device-epr.mjs';
 import { recipeKeyShadow, gateMachineryInventoryAt } from './gate-recipe-key.mjs';
 import { recipeSelectMode, recipeSelectProjects } from './gate-recipe-select.mjs';
 import { enrichmentsIn, gradeLine, gradeMode, gradeOf, gradeStep, rawModes } from './gate-grade.mjs';
+import { narrowLine, narrowMode, narrowProject, narrowReading } from './gate-read-narrow.mjs';
 import {
   fenceScopeLine, fenceScopeMode, pushFenceReading, fenceScopeStep,
 } from './gate-fence-scope.mjs';
@@ -1069,6 +1070,12 @@ function shadowBudgetMs(value, fallback = 15_000) {
 const GRADE_BUDGET_MS = 5_000;
 function gradeBudget(env, clock) {
   return crateShadowBudget({ GATE_CRATE_SHADOW_BUDGET_MS: shadowBudgetMs(env.GATE_GRADE_BUDGET_MS, GRADE_BUDGET_MS) }, clock);
+}
+
+/** GATE_READ_NARROW's own bound per gate, GATE_READ_NARROW_BUDGET_MS (default 12000; a reading has cost 2.6 to 7.2 s). */
+const NARROW_BUDGET_MS = 12_000;
+function narrowBudget(env, clock) {
+  return crateShadowBudget({ GATE_CRATE_SHADOW_BUDGET_MS: shadowBudgetMs(env.GATE_READ_NARROW_BUDGET_MS, NARROW_BUDGET_MS) }, clock);
 }
 
 function crateShadowBudget(env, clock, initialSpent = 0) {
@@ -2548,6 +2555,29 @@ export function runProject(project, printOnly, namesOnly, {
       dropFenceScope(project.name, error, fenceScopeRecordState, write);
     }
   };
+  // GATE_READ_NARROW=shadow (default; `off` adds no read, spawn or write; there is no `on`): beside the
+  // real key of a gate that declares elohim/eprfs/device-runtime whole, what its key would be with that
+  // crate read as src/** and Cargo.toml, and which files of it the recipe reads that such a key omits
+  // (gate-read-narrow.mjs). Called only after `complete`, on its own budget per gate; it writes one line.
+  const runNarrow = narrowMode(env) !== 'off' && evidence.key && narrowProject(project, { root }) ? () => {
+    const budget = narrowBudget(env, clock);
+    let started = false;
+    try {
+      budget.check('read-narrow');
+      budget.begin();
+      started = true;
+      const reading = narrowReading(project, {
+        root, commit: gateCommit, env: childEnv, cargoEnv: cargoEnvOf(childEnv), inputs, expect: evidence.key,
+        spawn: (command, args, options) => budget.spawn(spawn, 'read-narrow', command, args, options),
+      });
+      budget.check('read-narrow');
+      write(`${narrowLine(project.name, reading)}\n`);
+    } catch (error) {
+      write(`${narrowLine(project.name, { why: error?.message || 'unavailable' })}\n`);
+    } finally {
+      if (started) budget.end();
+    }
+  } : () => {};
   // GATE_GRADE=shadow (default; `off` adds no read, spawn or write; there is no `on`): after this
   // gate's seconds, evidence and cycle are recorded, say what evidence this device holds for the
   // closure and how it would read under the PROPOSED graded table (gate-grade.mjs). It has its own
@@ -2678,6 +2708,7 @@ export function runProject(project, printOnly, namesOnly, {
     runReadShadow('reused', 'green');
     recordFenceScope('reused', 'green');
     runGrade('reused', 'green', sibling ? 'reuse sibling' : 'reuse own');
+    runNarrow();
     // Sampling begins only after the reuse verdict, cycle observation and reading are complete.
     // In particular, detached process creation is outside every recorded gate timer.
     startEnrichSample({ project, gateCommit, closure: evidence.key, decision, root, env, childEnv, write }, {
@@ -2883,6 +2914,7 @@ export function runProject(project, printOnly, namesOnly, {
     runReadShadow('reused', 'green');
     recordFenceScope('reused', 'green');
     runGrade('reused', 'green', 'reuse derivation');
+    runNarrow();
     return completed;
   }
   const crateShadowStarted = clock();
@@ -3035,6 +3067,7 @@ export function runProject(project, printOnly, namesOnly, {
   runReadShadow('ran', status === 0 ? 'green' : 'red');
   recordFenceScope('ran', status === 0 ? 'green' : 'red');
   runGrade('ran', status === 0 ? 'green' : 'red', `ran ${status === 0 ? 'green' : 'red'}`);
+  runNarrow();
   return completed;
 }
 
@@ -3110,6 +3143,7 @@ function usage() {
   console.error('  env: GATE_RECIPE_SELECT=shadow|add|on|off (default shadow): recipe-scopes a root justfile change; add enforces additions only, on also drops recipe-unchanged gates and awaits the steward ruling');
   console.error('  env: GATE_READ_SHADOW=off (default on) · GATE_READ_SHADOW_BUDGET_MS (default 15000 once per push with GATE_READ_SHADOW_LEDGER, otherwise per invocation): after recorded timing, compares closure movement under two read-audit fixes; it decides nothing, and enablement requires proof for #[path]-included tests/** support, format! joins with variable suffixes, absent paths, and eprfs running and blocking on the same push');
   console.error('  env: GATE_JENKINS_SHADOW=off|shadow (default shadow): compare harvested Jenkins evidence without admitting it for reuse');
+  console.error('  env: GATE_READ_NARROW=off|shadow (default shadow; there is no on): for a cargo gate that declares elohim/eprfs/device-runtime whole, one line after the gate is recorded gives its real key, the key it would have with that crate read as src/** and Cargo.toml, and any file of the crate the recipe reads that the narrowed key omits; it has its own budget, GATE_READ_NARROW_BUDGET_MS per gate (default 12000), and decides nothing');
   console.error('  env: GATE_GRADE=off|shadow (default shadow; there is no on): after a gate is recorded, one line says what evidence this device holds for its closure (its own execution apart, signature-checked independent executions, sibling claims with the signature unchecked, a carrier\'s result apart, what was not counted, any disagreement) and what the PROPOSED graded table would say for the class of the change (yes, no, or unexamined: <what>); it has its own budget, GATE_GRADE_BUDGET_MS per gate (default 5000), and decides nothing');
   console.error('  env: GATE_READING=off (default on): suppress collection and the one bounded `epr flow reading append` call; the shadow reading never changes selection, reuse, keys or exit status');
   console.error('  env: GATE_RUN_KIND=carried: retain the live log, build note and verdict crossing; omit cycle findings, readings and enrichment');

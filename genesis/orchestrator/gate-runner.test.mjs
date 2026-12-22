@@ -3200,7 +3200,7 @@ test('ark CLI and workspace lock are eprfs gate-owned inputs, not pipeline dispa
 // ── GATE_GRADE (gate-grade.mjs): the Attest-grade shadow ─────────────────────────────────────
 // One fixture gate driven through runProject with every subprocess stood in, so each test reads
 // the calls the runner really made: evidence arguments, cycle arguments, recorded seconds.
-function gradeFixture(t) {
+function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
   const root = mkdtempSync(resolve(tmpdir(), 'gate-grade-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(resolve(root, 'fixture'), { recursive: true });
@@ -3210,7 +3210,7 @@ function gradeFixture(t) {
   writeFileSync(resolve(root, 'genesis/orchestrator/run-local-gate.sh'), '#!/bin/sh\nexit 0\n');
   writeFileSync(resolve(root, 'genesis/agentic/pool-policy.json'), JSON.stringify({ gate_reuse: { projects: ['fixture'] } }));
   writeFileSync(resolve(root, 'build-manifest.json'), JSON.stringify({ pipeline: 'fixture-pipeline', steps: {
-    build: { inputs: { sources: ['fixture/**'] } },
+    build: { inputs: { sources } },
   } }));
   const brit = resolve(root, 'brit');
   const buildRef = resolve(root, 'brit-build-ref');
@@ -3218,7 +3218,7 @@ function gradeFixture(t) {
   writeFileSync(buildRef, '', { mode: 0o755 });
   const project = {
     name: 'fixture', dir: 'fixture', manifestPath: 'build-manifest.json', steps: ['build'],
-    run: { kind: 'just', recipe: 'gate' },
+    run: { kind: 'just', recipe: 'gate', ...(cargo ? { cargo } : {}) },
   };
   const self = 'a'.repeat(64);
   const current = 'a'.repeat(40);
@@ -3296,7 +3296,7 @@ function gradeFixture(t) {
           clockNs += 2_000_000_000n;
           return ok('export const fixtureJudge = true;\n');
         }
-        return ok(JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
+        return ok(JSON.stringify({ steps: { build: { inputs: { sources } } } }));
       }
       if (command === 'git' && args[0] === 'ls-tree') return ok('');
       if (command === 'git' && args[0] === 'status') return ok('');
@@ -3304,7 +3304,7 @@ function gradeFixture(t) {
       if (command === 'git' && args[0] === 'rev-parse' && args.includes('--git-common-dir')) return ok(`${root}/.git\n`);
       if (command === 'git' && args[0] === 'rev-parse') return ok('blob1\n');
       if (command === 'rustc') return ok('rustc fixture');
-      if (command === 'bash') { clockNs += 5_000_000_000n; return { status: gateExit, stdout: '', stderr: '' }; }
+      if (command === 'bash') { clockNs += 5_000_000_000n; return { status: typeof gateExit === 'function' ? gateExit(args) : gateExit, stdout: '', stderr: '' }; }
       return ok('');
     };
     const status = runProject(project, false, false, {
@@ -3605,6 +3605,42 @@ test('grade shadow: over budget drops with one line, no row and no subprocess', 
   const roomy = run({ budget: '5000', siblings: [{ success: true }] });
   assert.equal(roomy.gradeRows.length, 1, 'with budget the same scene yields its row');
   assert.doesNotMatch(roomy.output, /skipped for budget/);
+});
+
+test('read-narrow shadow: a gate that declares device-runtime whole prints one line after its record, and every decision is the off one', t => {
+  const { run } = gradeFixture(t, { sources: ['fixture/**', 'elohim/eprfs/device-runtime/**'], cargo: { workspace: 'fixture' } });
+  const lines = result => result.output.split('\n').filter(line => / read-narrow \(shadow\)/.test(line));
+  const same = (on, off, scene) => {
+    for (const field of ['status', 'gateRuns', 'reused', 'evidenceArgs', 'cycleArgs', 'evidenceSeconds', 'gateSeconds', 'gradeLines']) {
+      assert.deepEqual(on[field], off[field], `${scene}: ${field}`);
+    }
+    const untimed = rows => rows.map(({ at: _at, started_at: _from, ended_at: _to, ...row }) => row);
+    assert.deepEqual(untimed(on.rows), untimed(off.rows), `${scene}: readings`);
+    assert.equal(on.output.replace(/^.* read-narrow \(shadow\).*\n/gm, ''), off.output, `${scene}: every other printed byte`);
+  };
+  run(); // The audited reads of a commit are memoised per process: fill them, so call lists compare.
+  for (const [scene, options] of Object.entries({
+    ran: {}, red: { gateExit: args => (String(args[0]).endsWith('rust-style.sh') ? 0 : 3) }, reused: { evidence: 'reuse', local: [{ success: true }] },
+  })) {
+    const off = run({ ...options, env: { GATE_READ_NARROW: 'off' } });
+    assert.deepEqual(lines(off), [], scene);
+    const on = run(options);
+    same(on, off, scene);
+    assert.equal(lines(on).length, 1, scene);
+    // This fixture's Git holds no tree, so no read set can be narrowed: said, never guessed.
+    assert.match(lines(on)[0], /^\[gate\] fixture read-narrow \(shadow\): no reading \(unavailable \(narrowed read: /, scene);
+    const listed = calls => calls.map(({ command, args }) => [command, args.map(arg => String(arg).replace(/gate-slot-wait-\w+/, 'gate-slot-wait'))]);
+    assert.deepEqual(listed(on.calls.slice(0, off.calls.length)), listed(off.calls),
+      `${scene}: nothing it spawns comes before the gate's own calls`);
+    assert.ok(on.calls.length > off.calls.length, `${scene}: the shadow really read`);
+    const starved = run({ ...options, env: { GATE_READ_NARROW_BUDGET_MS: '0' } });
+    same(starved, off, `${scene}, no budget`);
+    assert.equal(starved.calls.length, off.calls.length, `${scene}: no budget, no subprocess`);
+    assert.match(lines(starved)[0], /no reading \(budget 0 ms exhausted in read-narrow\)$/);
+    same(run({ ...options, env: { GATE_READ_NARROW: 'on' } }), off, `${scene}: on is not a value`);
+  }
+  const elsewhere = gradeFixture(t, { cargo: { workspace: 'fixture' } }).run();
+  assert.deepEqual(lines(elsewhere), [], 'a gate that does not declare the crate prints nothing');
 });
 
 test('grade shadow: a spent read-shadow budget still leaves one grade beside each reuse, and the decisions are the grade-off ones', t => {

@@ -150,6 +150,7 @@
       {"file": "gate-inputs.test.mjs", "reads": ["**/build-manifest.json", ".ci-ignore", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
       {"file": "gate-machinery-coverage.test.mjs", "tree": "reads every manifest-selected gate recipe and its inputs at the repository commit, including Git object stores and just"},
       {"file": "gate-bootstrap-inventory.test.mjs", "tree": "copies the production gate bootstrap and its committed inputs into temporary Git histories to check its lookup inventory"},
+      {"file": "gate-read-narrow.test.mjs", "tree": "keys a fixture gate over temporary Git histories it makes and removes, with git, brit and rustc"},
       {"file": "gate-key-moves-read.test.mjs", "tree": "computes the real reuse key of every gate_reuse project at HEAD and at a commit beside it that changes one read outside the gate's declared inputs (loose objects in this repository's store, no ref), and keys the native-closure gates in a scratch linked worktree under genesis/local-dev that it removes; runs git, brit, epr, rustc and pnpm"},
       {"file": "gate-recipe-key.test.mjs", "tree": "runs just and git over temporary repositories and drives runProject; just is not a probed tool of the view"},
       {"file": "just-admission.test.mjs", "tree": "runs the just on PATH (or JUST_PROBE_BIN) over temporary justfiles to check the behaviour the recipe key admits; just is not a probed tool of the view"},
