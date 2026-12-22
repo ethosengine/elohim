@@ -6,9 +6,10 @@
 #
 #   ark-deliver.sh <landing-commit>
 #
-# Run from the checkout root by .husky/pre-push.bash after a green `elohim-ark` gate, in the
-# gate's own cargo slot (`cargo-pool key`), so only the crate that names the source commit
-# recompiles.
+# Run from the checkout root by .husky/pre-push.bash after a green `elohim-ark` gate, through
+# `gate-runner.mjs --target elohim-ark --recipe _ark-deliver`: the gate's own slot and pinned
+# toolchain, so only the crate that names the source commit recompiles and the rest is what the
+# gate tested. By hand, run that same command.
 #
 # The release names the commit that last changed ark's sources, not the landing: `epr bin
 # source-state` reads it, ARK_SOURCE_COMMIT carries it into `ark --version`, and the store
@@ -60,10 +61,7 @@ source_commit="$(field "$state" head)"
   skip "release not registered" "ark's sources are dirty in this checkout"
 
 target="${CARGO_TARGET_DIR:-}"
-if [[ -z "$target" ]]; then
-  target="$(cd "$repo/elohim/ark" && bash "$repo/genesis/agentic/bin/cargo-pool" key 2>/dev/null | sed -n 's/^slot_dev=//p')"
-fi
-[[ -n "$target" ]] || skip "release not registered" "this host resolves no cargo slot"
+[[ -n "$target" ]] || skip "release not registered" "no gate slot: run it through gate-runner.mjs --recipe _ark-deliver"
 
 # The build's environment, and with it what the offer can say about its C.
 triple="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
@@ -77,7 +75,7 @@ for name, value in (target.get("env") or {}).items():
     print(f"{name}={value}")' "$repo/$policy" "$triple" 2>/dev/null)"
 target_args=()
 recorded=(--env "ARK_SOURCE_COMMIT=$source_commit")
-export CARGO_TARGET_DIR="$target" RUSTFLAGS="" ARK_SOURCE_COMMIT="$source_commit"
+export RUSTFLAGS="" ARK_SOURCE_COMMIT="$source_commit"
 if [[ -n "$declared" ]]; then
   mapfile -t lines <<<"$declared"
   target_args=(--target-isa "${lines[0]}" --target-cflags "${lines[1]}")
@@ -93,6 +91,12 @@ mkdir -p "$out" || skip "release not registered" "$out cannot be created"
 (cd "$repo/elohim" && cargo build --locked -p elohim-ark --bin ark --message-format=json) \
   >"$out/build-messages.json" 2>"$out/build.err" ||
   skip "release not registered" "the build failed: $(tail -n 1 "$out/build.err" | cut -c1-240)"
+# The build read the tree for minutes: an edit or another HEAD meanwhile, and the bytes are no
+# clean build of the commit they name.
+after="$("$epr" bin --tool ark source-state --repo "$repo" 2>&1)"
+[[ "$(field "$after" clean)" == true && "$(field "$after" head)" == "$source_commit" &&
+  "$(git rev-parse HEAD 2>/dev/null)" == "$landing" ]] ||
+  skip "release not registered" "ark's sources or HEAD changed while it was built"
 bytes="$target/debug/ark"
 ingested="$("$epr" bin --tool ark ingest "$bytes" --source-commit "$source_commit" --tree-clean true \
   --gate-run "${GATE_RUN_KIND:-pre-push}" --repo "$repo" 2>"$out/ingest.err")" ||

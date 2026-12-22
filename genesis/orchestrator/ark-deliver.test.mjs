@@ -24,7 +24,8 @@ const STUB_EPR = `#!/usr/bin/env node
 ${LOG}
 if (args[3] === 'source-state') {
   if (process.env.STUB_NO_ARK) { console.error('REFUSED tool-unknown: ark'); process.exit(2); }
-  console.log(JSON.stringify({ head: '${SOURCE}', clean: !process.env.STUB_DIRTY }));
+  console.log(JSON.stringify({ head: '${SOURCE}', clean: !process.env.STUB_DIRTY
+    && !require('node:fs').existsSync(process.env.STUB_LOG + '.edited') }));
 } else if (args[3] === 'ingest') {
   if (process.env.STUB_STORE_REFUSES) { console.error('REFUSED source-mismatch: another commit'); process.exit(2); }
   console.log(JSON.stringify({ cid: '${RELEASE}' }));
@@ -37,6 +38,9 @@ ${LOG}
 if (process.env.STUB_BUILD_FAILS) { console.error('error: could not compile'); process.exit(101); }
 mkdirSync(process.env.CARGO_TARGET_DIR + '/debug', { recursive: true });
 writeFileSync(process.env.CARGO_TARGET_DIR + '/debug/ark', 'ark');
+if (process.env.STUB_EDITED_IN_BUILD) writeFileSync(process.env.STUB_LOG + '.edited', '');
+if (process.env.STUB_COMMIT_IN_BUILD) require('node:child_process').execFileSync('git', ['-c', 'user.name=t',
+  '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--allow-empty', '-m', 'next']);
 `;
 
 function deliver(t, { workspaces = ['elohim/eprfs'], env = {}, landing } = {}) {
@@ -113,6 +117,9 @@ for (const [name, options, said] of [
   ['a device whose epr knows no ark tool', { env: { STUB_NO_ARK: '1' } }, 'tool-unknown: ark'],
   ['dirty sources', { env: { STUB_DIRTY: '1' } }, 'dirty'],
   ['a failed build', { env: { STUB_BUILD_FAILS: '1' } }, 'could not compile'],
+  ['an edit while it was built', { env: { STUB_EDITED_IN_BUILD: '1' } }, 'changed while it was built'],
+  ['another HEAD while it was built', { env: { STUB_COMMIT_IN_BUILD: '1' } }, 'changed while it was built'],
+  ['a run outside the gate slot', { env: { CARGO_TARGET_DIR: '' } }, 'no gate slot'],
   ['a store that refuses it', { env: { STUB_STORE_REFUSES: '1' } }, 'source-mismatch'],
   ['a HEAD that is not the landing', { landing: 'd'.repeat(40) }, 'HEAD is not the landing commit'],
   ['the leg turned off', { env: { ARK_PRODUCER: 'off' } }, 'ARK_PRODUCER=off'],
@@ -124,3 +131,14 @@ for (const [name, options, said] of [
     assert.ok(lines[0].startsWith('[ark] release not registered (') && lines[0].includes(said), lines[0]);
   });
 }
+
+// The gate's slot and pinned toolchain come from gate-runner alone: a second way to find a slot is
+// how the registered bytes stopped being the tested ones in a linked worktree.
+test('the landing runs it as a recipe of the ark gate', () => {
+  const hook = readFileSync(join(HERE, '../../.husky/pre-push.bash'), 'utf8');
+  const block = hook.slice(hook.indexOf('# ── Ark release ──'), hook.indexOf('# ── Ark release: end'));
+  assert.match(block, /gate-runner\.mjs --target elohim-ark --recipe _ark-deliver/);
+  assert.doesNotMatch(block, /bash genesis\/orchestrator\/ark-deliver\.sh/);
+  assert.doesNotMatch(readFileSync(join(HERE, 'ark-deliver.sh'), 'utf8'), /cargo-pool|pool-lib/);
+  assert.match(readFileSync(join(HERE, '../../justfile'), 'utf8'), /\n_ark-deliver:\n {4}bash genesis\/orchestrator\/ark-deliver\.sh /);
+});

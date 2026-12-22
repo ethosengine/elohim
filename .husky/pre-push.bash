@@ -3659,8 +3659,12 @@ fi
 if [ -n "$DEV_LOCAL_SHA" ] && echo " $PROJECTS " | grep -q " elohim-ark "; then
   READING_STARTED_S=$SECONDS
   READING_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
-  GATE_RUN_KIND=pre-push bash genesis/orchestrator/ark-deliver.sh "$DEV_LOCAL_SHA" ||
-    echo "[ark] release not registered (ark-deliver.sh exited $?)"
+  if [ "$(git rev-parse HEAD)" != "$DEV_LOCAL_SHA" ]; then
+    echo "[ark] release not registered (HEAD is not the landing commit $DEV_LOCAL_SHA)"
+  else
+    GATE_RUN_KIND=pre-push node genesis/orchestrator/gate-runner.mjs --target elohim-ark --recipe _ark-deliver ||
+      echo "[ark] release not registered (its recipe exited $?)"
+  fi
   gate_step_reading 0 ark-release ran \
     "$((SECONDS - READING_STARTED_S))" "$READING_STARTED_AT" "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
 fi

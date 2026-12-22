@@ -711,6 +711,12 @@ _gate-elohim-ark:
       ::: test -- cargo test --no-fail-fast -p elohim-ark-core -p elohim-ark-supervisor -p elohim-ark --all-targets \
       ::: test-doc -- cargo test --no-fail-fast -p elohim-ark-core --doc
 
+# Build ark at HEAD in the ark gate's slot, register it as this device's release and offer it to
+# this person's other devices. Pre-push runs this (`gate-runner.mjs --target elohim-ark --recipe
+# _ark-deliver`); the script reads the landing from HEAD and a refusal prints one line.
+_ark-deliver:
+    bash genesis/orchestrator/ark-deliver.sh "$(git rev-parse HEAD)"
+
 # Private sensor, consultation and delivery contracts; no live model calls.
 _gate-dialogue-stasis:
     python3 -m unittest discover -s genesis/agentic -p 'stasis*_test.py'
