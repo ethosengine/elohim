@@ -481,6 +481,20 @@ pub struct ServingHealth {
     /// shows and what the status code means cannot drift apart.
     #[serde(rename = "rolesDiscovered", skip_serializing_if = "Option::is_none")]
     pub roles_discovered: Option<usize>,
+    /// Whether the app pool holds at least one live session to its conductor
+    /// right now.
+    ///
+    /// `roles_discovered` cannot answer this: discovery fills the role map once
+    /// and a conductor restart does not empty it, so on the household
+    /// (2026-11-08, 2026-12-22) a doorway with no session at all answered 200
+    /// for the whole restart and a deploy would have written into it.
+    /// `Some(false)` is a 503, on the same terms `/health` reports
+    /// `conductor.connected`.
+    ///
+    /// `None` is "not observed here", never a verdict: the breaker-only form, a
+    /// read replica, and a doorway that runs no worker pool.
+    #[serde(rename = "conductorConnected", skip_serializing_if = "Option::is_none")]
+    pub conductor_connected: Option<bool>,
     /// True when the warmup finished a pass having produced NOTHING, so this
     /// doorway is serving an empty projection while it waits to re-warm.
     ///
@@ -573,6 +587,7 @@ impl ServingHealth {
             // real third answer ("not observed here"), never a silent zero —
             // a zero would 503 every caller of the breaker-only form.
             roles_discovered: None,
+            conductor_connected: None,
         }
     }
 
@@ -595,6 +610,12 @@ impl ServingHealth {
         // here" — and is never 503'd for an empty map it was never meant to fill.
         health.roles_discovered = if state.args.projection_writer {
             Some(state.zome_configs.len())
+        } else {
+            None
+        };
+        // The live half of the same question, under the same writer-only scope.
+        health.conductor_connected = if state.args.projection_writer {
+            state.pool.as_ref().map(|pool| pool.is_healthy())
         } else {
             None
         };
@@ -909,12 +930,14 @@ fn build_serving_response(
     // 503 on ANY regime that stops this doorway answering: an open circuit
     // (cannot serve), a non-zero error streak (serving, but riding upstream
     // timeouts — the 20s-page regime), or a CONDUCTOR-BLIND doorway (empty role
-    // map, so every zome call and every hosted registration fails). The third
+    // map, or no live session to the conductor, so every zome call and every
+    // hosted registration fails). The third
     // was added 2026-08-21: a doorway that booted before its conductor answered
     // /health with conductor.connected=true and /health/serving with 200 while
     // every registration returned HTTP 500 AGENT_KEY_ERROR — the same
     // nothing-carries-a-bad-status-code hole this endpoint exists to close.
-    let conductor_blind = serving.roles_discovered == Some(0);
+    let conductor_blind =
+        serving.roles_discovered == Some(0) || serving.conductor_connected == Some(false);
     // A doorway whose warmup produced nothing serves an empty projection — every
     // content route answers from a projection with no rows, and `/` burns the
     // full shell-fetch budget for a bundle that was never stocked. Added
@@ -1532,6 +1555,110 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&body).expect("serving json");
         assert_eq!(json["storageServing"]["status"], "unreachable");
         assert!(json["storageServing"].get("httpStatus").is_none());
+    }
+
+    /// A stand-in conductor on `addr`: accepts WebSocket sessions and holds
+    /// them open. Aborting the returned task ends every session at once and
+    /// frees the port, which is what a doorway sees when its conductor stops.
+    async fn hold_sessions(addr: &str) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .expect("bind the stand-in conductor");
+        let local = listener.local_addr().expect("stand-in address");
+        let task = tokio::spawn(async move {
+            let mut sessions = tokio::task::JoinSet::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                sessions.spawn(async move {
+                    if let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await {
+                        while futures_util::StreamExt::next(&mut ws).await.is_some() {}
+                    }
+                });
+            }
+        });
+        (local, task)
+    }
+
+    async fn serving_status_becomes(
+        state: &Arc<AppState>,
+        want: StatusCode,
+        within: Duration,
+    ) -> bool {
+        let deadline = Instant::now() + within;
+        loop {
+            if serving_check(Arc::clone(state)).await.status() == want {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// The household failure this closes (app-delivery-refuses-fast station 2,
+    /// 2026-11-08 and 2026-12-22): every conductor restarted, the doorway had
+    /// no app session for about 13 s, and `/health/serving` answered 200
+    /// throughout, because the role map it counted was filled at first
+    /// discovery and a restart does not empty it.
+    #[tokio::test]
+    async fn serving_probe_follows_the_conductor_down_and_back() {
+        let (addr, conductor) = hold_sessions("127.0.0.1:0").await;
+        let pool = crate::worker::WorkerPool::new(crate::worker::PoolConfig {
+            worker_count: 4,
+            conductor_url: format!("ws://{addr}"),
+            ..Default::default()
+        })
+        .await
+        .expect("pool");
+        let args = Args::parse_from(["doorway", "--listen", "127.0.0.1:0", "--dev-mode"]);
+        let state = Arc::new(AppState::with_pool(args, None, None, Arc::new(pool), None));
+        discover_role(&state, "imagodei");
+        assert!(
+            serving_status_becomes(&state, StatusCode::OK, Duration::from_secs(5)).await,
+            "a doorway with live sessions and a role map serves"
+        );
+
+        conductor.abort();
+        assert!(
+            serving_status_becomes(
+                &state,
+                StatusCode::SERVICE_UNAVAILABLE,
+                Duration::from_secs(6)
+            )
+            .await,
+            "with no session to its conductor the doorway cannot take a write, however many \
+             roles it once discovered"
+        );
+        assert_eq!(
+            state.zome_configs.len(),
+            1,
+            "the role map outlives the conductor"
+        );
+        let response = serving_check(Arc::clone(&state)).await;
+        assert!(response.headers().contains_key("Retry-After"));
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("json");
+        assert_eq!(
+            json["conductorConnected"], false,
+            "the body names the reason"
+        );
+        assert_eq!(json["rolesDiscovered"], 1);
+        assert_eq!(
+            health_check(Arc::clone(&state)).status(),
+            StatusCode::OK,
+            "liveness must not follow the conductor, or a restart would kill the doorway"
+        );
+
+        let (_, _conductor) = hold_sessions(&addr.to_string()).await;
+        assert!(
+            serving_status_becomes(&state, StatusCode::OK, Duration::from_secs(20)).await,
+            "the window closes on its own once the conductor is back"
+        );
     }
 
     /// A read replica (`--projection-writer=false`) never dials a conductor —

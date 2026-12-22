@@ -16,7 +16,8 @@
 #   1. GET /health/serving — the doorway's status-bearing serving probe
 #      (doorway routes/health.rs `serving_check`). NOT READY when the body says
 #      shedding / degrading, storageServing.status is refused / unreachable,
-#      no conductor role is discovered (rolesDiscovered 0 — cell-not-running),
+#      no conductor role is discovered (rolesDiscovered 0) or no session to the
+#      conductor is live (conductorConnected false) — both cell-not-running,
 #      the warmup is empty, or the probe answers 503 for any other reason.
 #   2. GET /db/content/<sentinel> with `x-federation-hop: 1` — a local-only read
 #      on the route family a deploy's declaration uses (POST /db/content/<slug>/
@@ -171,6 +172,7 @@ if (op === "health") {
     if (s === "unreachable") say("NOT storage-unreachable");
   }
   if (own(o, "rolesDiscovered") && o.rolesDiscovered === 0) say("NOT cell-not-running");
+  if (own(o, "conductorConnected") && o.conductorConnected === false) say("NOT cell-not-running");
   if (own(o, "warmupEmpty") && o.warmupEmpty === true) say("NOT warmup-empty");
   if (status === "503") say("NOT not-serving");
   if (typeof o.shedding !== "boolean" || typeof o.degrading !== "boolean") say("BAD");
