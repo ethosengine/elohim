@@ -816,7 +816,7 @@ pub fn write_persistence_declaration(
 }
 
 /// Lowercase hex only; anything else (odd length, upper case, non-hex) is `None`.
-fn hex_decode_lower(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn hex_decode_lower(text: &str) -> Option<Vec<u8>> {
     if !text.len().is_multiple_of(2)
         || !text
             .bytes()

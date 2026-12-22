@@ -26,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { COMPILER_GATE_INPUTS, gateKeyMaterial, resolveBin } from './gate-evidence.mjs';
 import { RECIPE_PROGRAMS } from './gate-governance-paths.mjs';
 import { SUITE_READ_LISTS, isReadPattern } from './gate-input-audit.mjs';
+import { narrowProject, narrowReading } from './gate-read-narrow.mjs';
 import { gateChildEnv } from './gate-runner.mjs';
 import { usesNativeClosure } from './gate-source-state.mjs';
 import { envelopeDeclaration } from './suite-env.mjs';
@@ -290,6 +291,23 @@ export function runCheck(project, options) {
   return step.finish(step.key(step.mutated));
 }
 
+/**
+ * Station Attest-narrow-cargo-reads: the gate's real and shadow-narrowed key (gate-read-narrow.mjs) at
+ * `commit` against a commit that changes one file of the narrowed crate. `{ file: reading.moved, omits }`.
+ */
+function checkNarrowed(project, { root, commit, scratch, spawn, files }) {
+  const env = gateChildEnv(project, process.env, root, { warn: () => {} });
+  const cargoEnv = JSON.parse(env.GATE_CARGO_ENV || '{}');
+  const moved = {};
+  let head = null;
+  for (const file of files) {
+    head = narrowReading(project, { root, env, cargoEnv, spawn, base: commit, commit: mutatedCommit(root, commit, file, scratch), changed: [file] });
+    if (!head.moved) return { gate: project.name, why: head.why || head.baseWhy };
+    moved[file] = head.moved;
+  }
+  return { gate: project.name, moved, blockers: head.narrow.blockers, omits: head.omits.map(row => row.path) };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Worker: one process per batch of gates, so the real key computations run side by side.
 
@@ -301,6 +319,7 @@ function workerMain() {
   const results = [];
   for (const name of job.gates) {
     try {
+      if (job.narrow) { results.push(checkNarrowed(registry.get(name), { ...job, spawn, files: job.narrow })); continue; }
       results.push(runCheck(registry.get(name), { root: job.root, commit: job.commit, scratch: job.scratch,
         spawn, shared, checkout: job.checkout }));
     } catch (error) {
@@ -419,6 +438,40 @@ if (WORKER) {
       if (byGate.get(name)?.status === 'moved') reds.push(`${name}: listed in EXPECTED_HELD but its key moved; remove the entry`);
     }
     assert.deepEqual(reds, [], `a reuse key did not move for a read outside its inputs:\n${reds.join('\n')}`);
+  });
+
+  // Station Attest-narrow-cargo-reads (shadow): a file inside the narrowed read moves the narrowed key
+  // through BOTH rows that name the crate, and one no gate reads holds that key while the real key moves.
+  // One row left whole, in either place, reds the last part; one dropped reds the first. The bridges'
+  // `cargo fmt --all` formats the crate's tests, so there a test file moves the narrowed key as well.
+  test('the narrowed key of each gate that declares device-runtime moves inside src and holds outside it', async t => {
+    const crate = 'elohim/eprfs/device-runtime';
+    const inside = `${crate}/src/lib.rs`;
+    const formatted = `${crate}/tests/boundary.rs`;
+    const outside = `${crate}/seam-registry.yaml`;
+    const registry = loadGateRegistry(REPO);
+    const gates = [...registry.values()].filter(project => narrowProject(project, { root: REPO })).map(project => project.name).sort();
+    assert.deepEqual(gates, ['cargo-bridge', 'elohim-ark', 'elohim-storage', 'jenkins-bridge', 'steward-node']);
+    const commit = git(REPO, ['rev-parse', 'HEAD^{commit}']).trim();
+    const scratch = join(REPO, 'genesis', 'local-dev', 'gate-key-moves-read');
+    mkdirSync(scratch, { recursive: true });
+    const results = await pool(gates.map(name => () => runWorker({ root: REPO, commit, scratch, gates: [name], narrow: [inside, formatted, outside] })), JOBS);
+    const side = ({ held, rows }) => (held ? 'held' : `moved ${rows.join(',')}`);
+    for (const row of results) {
+      assert.ok(row.moved, `${row.gate}: ${row.why || row.line}`);
+      t.diagnostic(`${row.gate}: ${Object.entries(row.moved).map(([file, m]) => `${file}: real ${side(m.real)}, narrowed ${side(m.narrowed)}`).join('; ')}`
+        + `${row.omits.length ? `; OMITS ${row.omits.join(' ')}` : ''}`);
+      assert.deepEqual(row.blockers, [], `${row.gate}: a read still names the whole crate`);
+      assert.deepEqual([side(row.moved[inside].real), side(row.moved[inside].narrowed)], ['moved reads,steps', 'moved reads,steps'], row.gate);
+      assert.deepEqual(row.moved[inside].files, [inside], row.gate);
+      assert.deepEqual([side(row.moved[outside].real), side(row.moved[outside].narrowed)], ['moved reads,steps', 'held'], row.gate);
+      // A gate that leaves this list, or joins it, changes what its narrowed key must hold.
+      const formats = ['cargo-bridge', 'jenkins-bridge'].includes(row.gate);
+      assert.deepEqual([side(row.moved[formatted].real), side(row.moved[formatted].narrowed)],
+        ['moved reads,steps', formats ? 'moved reads,steps' : 'held'], row.gate);
+      assert.deepEqual(row.moved[formatted].files, formats ? [formatted] : [], row.gate);
+      assert.deepEqual(row.omits, [], `${row.gate}: a file its recipe reads is in neither row`);
+    }
   });
 
   // The station's Verify: the check fails for a gate whose key ignores a declared read.

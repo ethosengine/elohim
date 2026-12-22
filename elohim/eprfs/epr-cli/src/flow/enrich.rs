@@ -1,10 +1,19 @@
 //! `epr flow enrich` — append one local attestation about re-executing an existing gate verdict.
 //!
 //! The enriched verdict remains immutable. This writer names its exact event CID, copies the
-//! project, closure and commit from that event, and appends a separate `Cite`. In shadow the new
-//! measure is read by nothing and is absent from the peer crossing allow-list.
+//! project, closure and commit from that event, and appends a separate `Cite`. The gate's grade shadow
+//! (`genesis/orchestrator/gate-grade.mjs`) reads the measure and lists it without checking its
+//! signature; no gate decision reads it, and it is absent from the peer crossing allow-list.
 //!
-//! What the record is not. It is unsigned and stays on this device, so it carries no authority: a
+//! Beside each new enrichment the writer appends its signature: a second event naming the
+//! enrichment's CID, signed by this device's key ([`enrichment_signing_message`]). A second record,
+//! never a field, for the reason `elohim_epr_rea::RecordSignature` gives: a signature cannot sit
+//! inside the bytes it signs, and a new field would re-address every enrichment already written.
+//! Enrichments written before this one signed stay as they are and read as unsigned; replaying one
+//! never signs it after the fact. [`read_enrichments`] verifies on read.
+//!
+//! What the record is not. Its signature says which device key wrote it, not that the device is
+//! admitted or that the outcome is true, and it stays on this device, so it carries no authority: a
 //! reader may count it, never obey it. Its outcome and method are the caller's assertion; this verb
 //! checks only that the verdict it names exists in the fold and has the gate-verdict shape, not that
 //! the caller re-executed anything. It lives in the flow sidecar (`.eprfs/status/flows.jsonl`), and
@@ -12,7 +21,7 @@
 //! from this device is written once.
 
 use crate::flow::ledger_view::LocalFlowStore;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use cid::Cid;
@@ -24,6 +33,197 @@ use super::{head_commit_provenance, repository_agent, repository_scope, FlowErro
 
 const ENRICHMENT_MEASURE: &str = "attestation-enrichment@1";
 const GATE_VERDICT_MEASURE: &str = "gate-verdict@1";
+/// Slot 0 of the event that carries an enrichment's signature. It names no measure, so the
+/// crossing allow-list (keyed by measure, default deny) never admits it.
+const SIGNATURE_TAG: &str = "enrichment:signature";
+const SIGNATURE_UNIT: &str = "signatures";
+/// Ahead of the signed CID, so this signature cannot be replayed as one over an actor record or
+/// anything else that signs a bare CID.
+const SIGNING_DOMAIN: &str = "elohim:flow-enrichment-signature:v1:";
+
+/// The exact bytes a device signs for an enrichment: the domain tag, then the record's CID.
+#[must_use]
+pub fn enrichment_signing_message(enrichment: &Cid) -> Vec<u8> {
+    format!("{SIGNING_DOMAIN}{enrichment}").into_bytes()
+}
+
+/// What the signature events in the fold say about one enrichment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "standing", rename_all = "kebab-case")]
+pub enum SignatureStanding {
+    /// The device the enrichment names signed its CID.
+    Signed { signer: String },
+    /// No signature names it, as for every enrichment written before the writer signed.
+    Unsigned,
+    /// Signatures name it and none is valid under the device it names.
+    Invalid { reason: String },
+}
+
+/// One enrichment as read back, with its signature checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnrichmentRow {
+    pub cid: String,
+    pub verdict: String,
+    pub kind: Option<String>,
+    pub outcome: Option<String>,
+    pub project: Option<String>,
+    pub closure: Option<String>,
+    pub device: Option<String>,
+    pub signature: SignatureStanding,
+}
+
+/// Every enrichment in the local fold, in record order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnrichmentReading {
+    pub enrichments: Vec<EnrichmentRow>,
+    /// CIDs that a signature names and no enrichment in the fold has: the signed record was
+    /// removed, or altered and re-addressed.
+    pub orphaned: Vec<String>,
+}
+
+impl EnrichmentReading {
+    /// No invalid signature and no orphaned one. An unsigned enrichment is clean.
+    #[must_use]
+    pub fn is_clean(&self) -> bool {
+        self.orphaned.is_empty()
+            && !self
+                .enrichments
+                .iter()
+                .any(|row| matches!(row.signature, SignatureStanding::Invalid { .. }))
+    }
+
+    pub fn render(&self) {
+        for row in &self.enrichments {
+            let standing = match &row.signature {
+                SignatureStanding::Signed { signer } => format!("signed by {signer}"),
+                SignatureStanding::Unsigned => "unsigned".to_string(),
+                SignatureStanding::Invalid { reason } => format!("INVALID signature: {reason}"),
+            };
+            println!(
+                "enrich   {} {} of verdict {} ({}): {standing}",
+                short(&row.cid),
+                row.outcome.as_deref().unwrap_or("no outcome"),
+                short(&row.verdict),
+                row.project.as_deref().unwrap_or("no project"),
+            );
+        }
+        for cid in &self.orphaned {
+            println!("enrich   ORPHANED signature: no enrichment {cid} is in this fold");
+        }
+        if self.enrichments.is_empty() && self.orphaned.is_empty() {
+            println!("enrich   no enrichment in this fold");
+        }
+    }
+}
+
+/// Read every enrichment in this checkout's local fold and verify its signature. Appends nothing.
+///
+/// # Errors
+///
+/// When the flow log cannot be read, which includes any line whose bytes do not match its CID.
+pub fn read_enrichments(root: &Path) -> FlowResult<EnrichmentReading> {
+    let records = LocalFlowStore::open(root)?.records()?;
+    let mut held = BTreeSet::new();
+    let mut enrichments = Vec::new();
+    for (cid, record) in &records {
+        let Some(event) = enrichment_event(record) else {
+            continue;
+        };
+        if !held.insert(*cid) {
+            continue;
+        }
+        let value = |name: &str| one_slot(event, &format!("env:{name}=")).map(str::to_string);
+        enrichments.push(EnrichmentRow {
+            cid: cid.to_string(),
+            verdict: event.resource.to_string(),
+            kind: value("kind"),
+            outcome: value("outcome"),
+            project: value("project"),
+            closure: value("closure"),
+            device: value("device"),
+            signature: signature_standing(&records, cid, event),
+        });
+    }
+    let orphaned: BTreeSet<String> = records
+        .iter()
+        .filter_map(|(_, record)| signature_event(record))
+        .filter(|event| !held.contains(&event.resource))
+        .map(|event| event.resource.to_string())
+        .collect();
+    Ok(EnrichmentReading {
+        enrichments,
+        orphaned: orphaned.into_iter().collect(),
+    })
+}
+
+fn enrichment_event(record: &FlowRecord) -> Option<&FlowEvent> {
+    match record {
+        FlowRecord::Event(event)
+            if event.action == ReaVerb::Cite
+                && one_slot(event, "measure:") == Some(ENRICHMENT_MEASURE) =>
+        {
+            Some(event)
+        }
+        _ => None,
+    }
+}
+
+fn signature_event(record: &FlowRecord) -> Option<&FlowEvent> {
+    match record {
+        FlowRecord::Event(event)
+            if event.classified_as.first().map(String::as_str) == Some(SIGNATURE_TAG) =>
+        {
+            Some(event)
+        }
+        _ => None,
+    }
+}
+
+/// One valid signature by the named device settles it: anyone who can append here could add a bad
+/// signature beside it, and that must not take a good one away.
+fn signature_standing(
+    records: &[(Cid, FlowRecord)],
+    cid: &Cid,
+    enrichment: &FlowEvent,
+) -> SignatureStanding {
+    let mut standing = SignatureStanding::Unsigned;
+    for event in records
+        .iter()
+        .filter_map(|(_, record)| signature_event(record))
+        .filter(|event| event.resource == *cid)
+    {
+        match verified_signer(event, cid, enrichment) {
+            Ok(signer) => return SignatureStanding::Signed { signer },
+            Err(reason) => {
+                standing = SignatureStanding::Invalid {
+                    reason: reason.to_string(),
+                }
+            }
+        }
+    }
+    standing
+}
+
+fn verified_signer(
+    event: &FlowEvent,
+    cid: &Cid,
+    enrichment: &FlowEvent,
+) -> Result<String, &'static str> {
+    let signer = one_slot(event, "signer:").ok_or("it does not name one signer")?;
+    if one_slot(enrichment, "env:device=") != Some(signer) || enrichment.provider.0 != signer {
+        return Err("its signer is not the device the enrichment names");
+    }
+    let signature = one_slot(event, "signature:")
+        .and_then(crate::device_key::hex_decode_lower)
+        .ok_or("its signature is not lowercase hex")?;
+    if crate::device_key::verify(signer, &enrichment_signing_message(cid), &signature) {
+        Ok(signer.to_string())
+    } else {
+        Err("it does not verify under its signer's key")
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnrichmentKind {
@@ -110,6 +310,7 @@ pub struct EnrichmentReceipt {
     pub project: String,
     pub closure: String,
     pub device: String,
+    pub signature: SignatureStanding,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -218,7 +419,11 @@ pub fn enrich(root: &Path, request: &EnrichmentRequest<'_>) -> FlowResult<Enrich
         closure: request.closure,
         from_device: request.from_device,
     };
-    let (records, resolved) = resolve_target_with_records(root, &target)?;
+    let ResolvedTarget {
+        records,
+        receipt: resolved,
+        device_key,
+    } = resolve_target_with_records(root, &target)?;
     let verdict: Cid = resolved.verdict.parse().map_err(|_| {
         FlowError::InvalidArguments("resolved gate verdict is not a content identifier".into())
     })?;
@@ -228,8 +433,19 @@ pub fn enrich(root: &Path, request: &EnrichmentRequest<'_>) -> FlowResult<Enrich
         commit: resolved.commit,
     };
     let device = resolved.device;
+    let receipt = |appended: bool, cid: Cid, signature: SignatureStanding| EnrichmentReceipt {
+        appended,
+        cid: cid.to_string(),
+        verdict: verdict.to_string(),
+        kind: kind.as_str().to_string(),
+        outcome: outcome.as_str().to_string(),
+        project: fields.project.clone(),
+        closure: fields.closure.clone(),
+        device: device.clone(),
+        signature,
+    };
 
-    if let Some((cid, _)) = records.iter().find(|(_, record)| {
+    if let Some((cid, FlowRecord::Event(event))) = records.iter().find(|(_, record)| {
         same_enrichment(
             record,
             &verdict,
@@ -241,7 +457,9 @@ pub fn enrich(root: &Path, request: &EnrichmentRequest<'_>) -> FlowResult<Enrich
         )
     }) {
         return Ok(receipt(
-            false, *cid, verdict, kind, outcome, &fields, device,
+            false,
+            *cid,
+            signature_standing(&records, cid, event),
         ));
     }
 
@@ -282,29 +500,62 @@ pub fn enrich(root: &Path, request: &EnrichmentRequest<'_>) -> FlowResult<Enrich
         env.into_iter()
             .map(|(key, value)| format!("env:{key}={value}")),
     );
+    let receiver = repository_agent(root)?;
+    let in_scope_of = repository_scope(root)?;
     let record = FlowRecord::Event(FlowEvent {
         action: ReaVerb::Cite,
         provider: AgentRef(device.clone()),
-        receiver: repository_agent(root)?,
+        receiver: receiver.clone(),
         resource: verdict,
         quantity: Magnitude::Count {
             value: 1.0,
             unit: super::note::NOTE_UNIT.to_string(),
         },
         process: None,
-        in_scope_of: repository_scope(root)?,
+        in_scope_of,
         fulfills: Vec::new(),
         satisfies: Vec::new(),
-        occurred_at,
+        occurred_at: occurred_at.clone(),
         classified_as,
     });
     let cid = record.cid()?;
+    let signature = FlowRecord::Event(FlowEvent {
+        action: ReaVerb::Cite,
+        provider: AgentRef(device.clone()),
+        receiver,
+        resource: cid,
+        quantity: Magnitude::Count {
+            value: 1.0,
+            unit: SIGNATURE_UNIT.to_string(),
+        },
+        process: None,
+        in_scope_of,
+        fulfills: Vec::new(),
+        satisfies: Vec::new(),
+        occurred_at,
+        classified_as: vec![
+            SIGNATURE_TAG.to_string(),
+            format!("signer:{device}"),
+            format!(
+                "signature:{}",
+                eprfs_meta::hex_lower(&device_key.sign(&enrichment_signing_message(&cid)))
+            ),
+        ],
+    });
     // Target selection and tuple lookup use the store's shared read. The exclusive transaction is
     // acquired only for the append, so a large fold never blocks unrelated readers while it is
     // being scanned.
     let mut store = LocalFlowStore::open(root)?.transaction()?;
-    store.append(record)?;
-    Ok(receipt(true, cid, verdict, kind, outcome, &fields, device))
+    // One batch, the enrichment first: a write cut short leaves it unsigned, never a signature over
+    // a record that is not there.
+    store.append_batch(vec![record, signature])?;
+    Ok(receipt(
+        true,
+        cid,
+        SignatureStanding::Signed {
+            signer: device.clone(),
+        },
+    ))
 }
 
 /// Resolve the immutable gate verdict a sampler will re-execute without appending anything.
@@ -312,14 +563,21 @@ pub fn resolve_target(
     root: &Path,
     request: &EnrichmentTargetRequest<'_>,
 ) -> FlowResult<EnrichmentTargetReceipt> {
-    let (_, receipt) = resolve_target_with_records(root, request)?;
-    Ok(receipt)
+    Ok(resolve_target_with_records(root, request)?.receipt)
+}
+
+/// A resolved target with what the writer then needs: the records it was read from, and this
+/// device's key.
+struct ResolvedTarget {
+    records: Vec<(Cid, FlowRecord)>,
+    receipt: EnrichmentTargetReceipt,
+    device_key: crate::device_key::DeviceKey,
 }
 
 fn resolve_target_with_records(
     root: &Path,
     request: &EnrichmentTargetRequest<'_>,
-) -> FlowResult<(Vec<(Cid, FlowRecord)>, EnrichmentTargetReceipt)> {
+) -> FlowResult<ResolvedTarget> {
     let selector = enrichment_target(request)?;
     let key_path = crate::device_key::resolve_path().map_err(|error| {
         FlowError::InvalidArguments(format!(
@@ -348,7 +606,11 @@ fn resolve_target_with_records(
         commit: fields.commit,
         device,
     };
-    Ok((records, receipt))
+    Ok(ResolvedTarget {
+        records,
+        receipt,
+        device_key,
+    })
 }
 
 enum EnrichmentTarget<'a> {
@@ -509,27 +771,6 @@ fn same_enrichment(
         && one_slot(event, "env:verdict=") == Some(verdict_text.as_str())
         && one_slot(event, "env:device=") == Some(device)
         && optional_slot(event, "env:run=") == Some(run)
-}
-
-fn receipt(
-    appended: bool,
-    cid: Cid,
-    verdict: Cid,
-    kind: EnrichmentKind,
-    outcome: EnrichmentOutcome,
-    fields: &VerdictFields,
-    device: String,
-) -> EnrichmentReceipt {
-    EnrichmentReceipt {
-        appended,
-        cid: cid.to_string(),
-        verdict: verdict.to_string(),
-        kind: kind.as_str().to_string(),
-        outcome: outcome.as_str().to_string(),
-        project: fields.project.clone(),
-        closure: fields.closure.clone(),
-        device,
-    }
 }
 
 fn one_slot<'a>(event: &'a FlowEvent, prefix: &str) -> Option<&'a str> {

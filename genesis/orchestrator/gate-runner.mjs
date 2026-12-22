@@ -10,7 +10,7 @@ import { resolve, dirname, basename, join, relative } from 'path';
 import { fileURLToPath } from 'url';
 import { loadManifests } from './manifest-utils.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
-import { projectsFromStale, staleSteps, walkGraph } from './graph-walker.mjs';
+import { ciGlobMatch, projectsFromStale, staleSteps, walkGraph } from './graph-walker.mjs';
 import {
   LEGACY_ALL, SOURCES, anyProcessFileTouched, endShadow, inShadowBudget, oracleFilesFor, processFileTouched, resolveGateInputs,
   selectionShadowLine,
@@ -33,6 +33,7 @@ import { deviceEpr, deviceHead } from './device-epr.mjs';
 import { recipeKeyShadow, gateMachineryInventoryAt } from './gate-recipe-key.mjs';
 import { recipeSelectMode, recipeSelectProjects } from './gate-recipe-select.mjs';
 import { enrichmentsIn, gradeLine, gradeMode, gradeOf, gradeStep, rawModes } from './gate-grade.mjs';
+import { narrowLine, narrowMode, narrowProject, narrowReading } from './gate-read-narrow.mjs';
 import {
   fenceScopeLine, fenceScopeMode, pushFenceReading, fenceScopeStep,
 } from './gate-fence-scope.mjs';
@@ -40,9 +41,9 @@ import { sponsoredReceipt, jenkinsLine, jenkinsShadowMode } from './gate-jenkins
 import { readCommitNote } from './scripts/brit-attest.mjs';
 import { CLAIMED_EXIT_CODE, runAttested } from './gate-attest.mjs';
 import { affectedPackages, loadMetadata, metadataToolchain } from './cargo-affected.mjs';
-import { declaredReadSelection, DEVICE_EPR_MARKER, isReadPattern, SUITE_READ_LISTS, readSet } from './gate-input-audit.mjs';
+import { declaredReadSelection, DEVICE_EPR_MARKER, isReadPattern, SUITE_READ_LISTS, readCovers, readSet } from './gate-input-audit.mjs';
 import { DEVICE_EPR_READS_ENV, storeOf } from './device-epr.mjs';
-import { crateAttestations, crateKeys, EPRFS_RECIPE_STEP_COVERAGE } from './crate-keys.mjs';
+import { crateAttestations, crateKeys, EPRFS_RECIPE_STEP_COVERAGE, recipeBinaries } from './crate-keys.mjs';
 import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, outlook, resolveSession, selfOwner, stopRequested } from './gate-live.mjs';
 import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
 import { prepareTask, readTaskStatus, sourceViewMode, taskAnswer, taskEnabled } from './gate-task.mjs';
@@ -1054,10 +1055,27 @@ class ShadowBudgetExhausted extends Error {
   }
 }
 
-function shadowBudgetMs(value) {
+function shadowBudgetMs(value, fallback = 15_000) {
   const declared = String(value ?? '').trim();
   const configured = declared ? Number(declared) : Number.NaN;
-  return Number.isFinite(configured) && configured >= 0 ? Math.floor(configured) : 15_000;
+  return Number.isFinite(configured) && configured >= 0 ? Math.floor(configured) : fallback;
+}
+
+/**
+ * GATE_GRADE's own bound: one per graded gate, GATE_GRADE_BUDGET_MS (default 5000; a grade has cost
+ * 0.8 s at the median and 1.9 s at most). It is per gate and keeps no push ledger on purpose: a push
+ * of many reuses must not spend at its first gates what its last ones need, or a reuse prints no
+ * grade again. The cost of that is a bound per push of this figure times the gates graded.
+ */
+const GRADE_BUDGET_MS = 5_000;
+function gradeBudget(env, clock) {
+  return crateShadowBudget({ GATE_CRATE_SHADOW_BUDGET_MS: shadowBudgetMs(env.GATE_GRADE_BUDGET_MS, GRADE_BUDGET_MS) }, clock);
+}
+
+/** GATE_READ_NARROW's own bound per gate, GATE_READ_NARROW_BUDGET_MS (default 12000; a reading has cost 2.6 to 7.2 s). */
+const NARROW_BUDGET_MS = 12_000;
+function narrowBudget(env, clock) {
+  return crateShadowBudget({ GATE_CRATE_SHADOW_BUDGET_MS: shadowBudgetMs(env.GATE_READ_NARROW_BUDGET_MS, NARROW_BUDGET_MS) }, clock);
 }
 
 function crateShadowBudget(env, clock, initialSpent = 0) {
@@ -1125,15 +1143,16 @@ function readShadowLedgerSpent(path, budgetMs, readFile = readFileSync) {
 }
 
 /**
- * One budget for the observational shadows beside or after a gate (fence-scope, read-shadow and
- * GATE_GRADE and Jenkins), shared by this process and by a hook push when its ledger is set. With all four
- * knobs off there is no budget and no ledger I/O.
+ * One budget for the observational shadows beside or after a gate (read-shadow and Jenkins; the
+ * fence-scope passes its own settings and ledger), shared by this process and by a hook push when its
+ * ledger is set. With those three knobs off there is no budget and no ledger I/O. GATE_GRADE does not
+ * draw on it (gradeBudget): a read-shadow that spent it all left reuses with no grade.
  */
 export function readShadowPushBudget(env, clock, {
   readFile = readFileSync, appendFile = appendFileSync, removeFile = rmSync,
 } = {}) {
-  if (env.GATE_READ_SHADOW === 'off' && gradeMode(env) === 'off'
-      && fenceScopeMode(env) === 'off' && jenkinsShadowMode(env) === 'off') return null;
+  if (env.GATE_READ_SHADOW === 'off' && fenceScopeMode(env) === 'off'
+      && jenkinsShadowMode(env) === 'off') return null;
   const budgetMs = shadowBudgetMs(env.GATE_READ_SHADOW_BUDGET_MS);
   const hasLedger = Object.hasOwn(env, 'GATE_READ_SHADOW_LEDGER');
   const ledger = hasLedger ? String(env.GATE_READ_SHADOW_LEDGER) : null;
@@ -1501,6 +1520,75 @@ export function appendGateReadings(rows, {
   }
 }
 
+/**
+ * The repo path of the workspace manifest the package at `dir` inherits from, or null when it takes nothing
+ * from one (`key.workspace = true`): the root `package.workspace` names, else the nearest ancestor with a
+ * `[workspace]` table, its own manifest included. Throws when it inherits and none is found.
+ */
+function inheritedManifestOf(dir, textAt) {
+  const text = textAt(`${dir}/Cargo.toml`);
+  if (text === null || !/["']?\bworkspace["']?\s*=\s*true\b/.test(text)) return null;
+  const named = /^\s*workspace\s*=\s*["']([^"']+)["']/m.exec(text)?.[1];
+  if (named) return join(dir, named, 'Cargo.toml');
+  for (let at = dir; ; at = dirname(at)) {
+    const path = join(at, 'Cargo.toml');
+    if (/^\s*\[\s*workspace\s*[\].]/m.test(textAt(path) ?? '')) return path;
+    if (at === '.') throw new Error(`no workspace manifest above ${dir}, which inherits from one`);
+  }
+}
+
+/**
+ * The repo directories of every path package `cargo build -p <package> --bin <bin>` can compile: the package
+ * and its normal and build path dependencies, optional ones included. `--no-deps` metadata is read, which
+ * needs no registry; `metadata` answers for the packages it already holds.
+ */
+function binaryPackages({ manifest, binary, metadata, repoPath, loadPackages }) {
+  const held = new Map();
+  const hold = packages => {
+    for (const pkg of packages) if (pkg.source == null) held.set(repoPath(dirname(pkg.manifest_path)), pkg);
+  };
+  hold(metadata.packages);
+  const own = loadPackages(manifest);
+  hold(own);
+  const start = own.find(pkg => pkg.name === binary.package
+    && pkg.targets?.some(target => target.kind.includes('bin') && target.name === binary.bin));
+  if (!start) throw new Error(`the recipe builds ${binary.package} (${binary.bin}), which ${manifest} does not hold`);
+  const dirs = new Set();
+  const visit = dir => {
+    if (dirs.has(dir)) return;
+    dirs.add(dir);
+    if (!held.has(dir)) hold(loadPackages(join(dir, 'Cargo.toml')));
+    const pkg = held.get(dir);
+    if (!pkg) throw new Error(`no package at ${dir}, which ${binary.package} depends on`);
+    for (const dep of pkg.dependencies || []) if (dep.path && dep.kind !== 'dev') visit(repoPath(dep.path));
+  };
+  visit(repoPath(dirname(start.manifest_path)));
+  return [...dirs].sort();
+}
+
+/** Every tracked file at `commit` that a step of the gate declares as a source, with its mode and object. */
+function declaredFiles({ project, textAt, commit, run, root }) {
+  if (!project.manifestPath) return [];
+  const manifest = JSON.parse(textAt(relative(root, resolve(root, project.manifestPath)).split('\\').join('/')));
+  const globs = (project.steps || []).flatMap(step => manifest.steps[step].inputs?.sources || [])
+    .filter(glob => !glob.startsWith('!'));
+  if (!globs.length) return [];
+  // The literal head of each glob bounds the listing; the glob itself decides.
+  const heads = [...new Set(globs.map(glob => {
+    const parts = glob.split('/');
+    const wild = parts.findIndex(part => /[*?[{]/.test(part));
+    return (wild < 0 ? parts : parts.slice(0, wild)).join('/') || '.';
+  }))];
+  const listing = run('crate context', 'git', ['ls-tree', '-r', '-z', commit, '--', ...heads],
+    { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (listing?.status !== 0) throw new Error('the declared inputs could not be listed');
+  return String(listing.stdout || '').split('\0').filter(Boolean).flatMap(entry => {
+    const tab = entry.indexOf('\t');
+    const path = entry.slice(tab + 1);
+    return globs.some(glob => ciGlobMatch(path, glob)) ? [{ path, entry: entry.slice(0, tab) }] : [];
+  });
+}
+
 function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, readsOf, spawn, budget }) {
   if (!metadata || !metadataToolchain(metadata)) return null;
   budget.check('crate context');
@@ -1517,11 +1605,25 @@ function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, rea
     .map(pkg => repoPath(dirname(pkg.manifest_path)));
   if (members.length !== memberIds.size) return null;
   const workspaceDir = (cargo.workspace || project.dir).replace(/\/$/, '');
-  const status = run('crate context', 'git', ['status', '--porcelain', '--untracked-files=all', '--', workspaceDir, ...members], {
-    cwd: root, encoding: 'utf8',
-  });
-  if (status?.status !== 0 || String(status.stdout || '').trim()) return null;
-  const objectAt = (path, phase = 'crate context') => {
+  // Every path package a key binds must be clean too, not the members alone.
+  const clean = dirs => {
+    const status = run('crate context', 'git', ['status', '--porcelain', '--untracked-files=all', '--', ...dirs], {
+      cwd: root, encoding: 'utf8',
+    });
+    return status?.status === 0 && !String(status.stdout || '').trim();
+  };
+  const pathPackages = (metadata.packages || []).filter(pkg => pkg.source == null)
+    .map(pkg => repoPath(dirname(pkg.manifest_path)));
+  if (!clean([...new Set([workspaceDir, ...members, ...pathPackages])])) return null;
+  // The commit is fixed, so one answer per path serves every phase and crate.
+  const once = read => {
+    const held = new Map();
+    return (path, ...rest) => {
+      if (!held.has(path)) held.set(path, read(path, ...rest));
+      return held.get(path);
+    };
+  };
+  const objectAt = once((path, phase = 'crate context') => {
     const result = run(phase, 'git', ['rev-parse', '--verify', '--quiet', `${commit}:${path}`], {
       cwd: root, encoding: 'utf8',
     });
@@ -1530,7 +1632,13 @@ function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, rea
     const oid = String(result.stdout || '').trim();
     if (!oid) throw new Error(`git object read returned no oid for ${path}`);
     return oid;
-  };
+  });
+  const textAt = once(path => {
+    if (objectAt(path) === null) return null;
+    const result = run('crate context', 'git', ['show', `${commit}:${path}`], { cwd: root, encoding: 'utf8' });
+    if (result?.status !== 0) throw new Error(`git show failed for ${path}`);
+    return String(result.stdout || '');
+  });
   const workspace = cargo.workspace || project.dir;
   const workspaceRepoDir = repoPath(workspace.replace(/\/$/, ''));
   const repoFile = (dir, path) => dir === '.' ? path : `${dir}/${path}`;
@@ -1542,12 +1650,15 @@ function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, rea
     '.cargo/config.toml', '.cargo/config', 'clippy.toml', '.clippy.toml',
     'rustfmt.toml', '.rustfmt.toml', 'rust-toolchain', 'rust-toolchain.toml',
   ];
-  const configDirs = [];
-  for (let dir = workspaceRepoDir; ; dir = dirname(dir)) {
-    if (dir.startsWith('..')) throw new Error(`workspace is outside the repository: ${workspace}`);
-    configDirs.push(dir);
-    if (dir === '.') break;
-  }
+  // Cargo and rustup look upward from the workspace; rustfmt and clippy upward from each member's own files.
+  const configDirs = [...new Set([workspaceRepoDir, ...members].flatMap(start => {
+    const above = [];
+    for (let dir = start; ; dir = dirname(dir)) {
+      if (dir.startsWith('..')) throw new Error(`workspace is outside the repository: ${workspace}`);
+      above.push(dir);
+      if (dir === '.') return above;
+    }
+  }))];
   const digestObjects = paths => createHash('sha256').update(JSON.stringify(paths.map(path => ({
     path,
     oid: objectAt(path),
@@ -1568,17 +1679,61 @@ function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, rea
     'genesis/orchestrator/cargo-lint.mjs',
     'genesis/orchestrator/run-local-gate.sh',
   ]);
+  const inside = (dir, path) => path === dir || path.startsWith(`${dir}/`);
   const readPaths = new Set();
+  const memberReads = new Map();
   for (const member of members) {
     budget.check('read set');
     const reads = readsOf
       ? readsOf(member)
       : readSet({ root, project, sources: [`${member}/**`] }).paths;
-    for (const path of reads || []) {
-      const normalized = String(path).replace(/^\.\//, '').replace(/\\/g, '/');
-      if (!members.some(dir => normalized === dir || normalized.startsWith(`${dir}/`))) readPaths.add(normalized);
-    }
+    const normalized = [...new Set((reads || []).map(path => String(path).replace(/^\.\//, '').replace(/\\/g, '/')))].sort();
+    memberReads.set(member, normalized);
+    for (const path of normalized) if (!members.some(dir => inside(dir, path))) readPaths.add(path);
   }
+  // A package's own inputs beyond its tree: the workspace manifest it inherits from (a member's is in
+  // workspaceConfigDigest), and what a member reads in another member's tree.
+  const inheritedManifest = once(dir => inheritedManifestOf(dir, textAt));
+  const treeOf = once(dir => {
+    const tree = objectAt(dir, 'crate keys');
+    if (!tree) return null;
+    const manifest = members.includes(dir) ? null : inheritedManifest(dir);
+    const across = (memberReads.get(dir) || [])
+      .filter(path => !inside(dir, path) && members.some(member => inside(member, path)))
+      .map(path => ({ path, oid: objectAt(path) }));
+    return JSON.stringify({ tree, manifest: manifest && { path: manifest, oid: objectAt(manifest) }, across });
+  });
+  const testBinaries = recipeBinaries(textAt('genesis/orchestrator/gate-eprfs.sh')).map(binary => {
+    const manifest = join(workspaceRepoDir, binary.manifest);
+    const dirs = binaryPackages({ manifest, binary, metadata, repoPath,
+      loadPackages: path => {
+        const env = { ...childEnv, ...cargoEnvOf(childEnv), RUSTC_WRAPPER: '' };
+        delete env.CARGO_TARGET_DIR;
+        const result = run('metadata', 'cargo',
+          ['metadata', '--no-deps', '--format-version', '1', '--manifest-path', resolve(root, path)],
+          { cwd: root, encoding: 'utf8', env, maxBuffer: 32 * 1024 * 1024 });
+        if (result?.status !== 0) throw new Error(`cargo metadata failed for ${path}`);
+        return JSON.parse(result.stdout).packages;
+      } });
+    const lock = join(dirname(manifest), 'Cargo.lock');
+    if (!clean([...dirs, manifest, lock])) throw new Error(`the sources of ${binary.bin} are not clean`);
+    // Which crates can run it: those whose committed files, or a file they are audited to read, name it.
+    // A program that finds it under another name is not seen here; a binary with no exported name keys all.
+    let runBy = () => true;
+    if (binary.names.length) {
+      const found = run('crate context', 'git', ['grep', '-l', '-z', '-F', ...binary.names.flatMap(name => ['-e', name]), commit, '--',
+        ...new Set([...members, ...pathPackages]), ...[...readPaths].map(path => isReadPattern(path) ? `:(glob)${path}` : `:(literal)${path}`)],
+      { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+      if (![0, 1].includes(found?.status)) throw new Error(`the crates that name ${binary.bin} could not be read`);
+      const naming = String(found.stdout || '').split('\0').filter(Boolean).map(line => line.slice(commit.length + 1));
+      runBy = at => {
+        const dir = repoPath(at);
+        return naming.some(path => inside(dir, path) || (memberReads.get(dir) || []).some(read => readCovers(read, path)));
+      };
+    }
+    return { runBy, dirs, digest: digestObjects([manifest, lock]) + createHash('sha256')
+      .update(JSON.stringify(dirs.map(dir => [dir, treeOf(dir)]))).digest('hex') };
+  });
   const outside = [...readPaths].sort().map(path => ({
     path,
     oid: isReadPattern(path)
@@ -1586,12 +1741,19 @@ function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, rea
         (command, args, options) => run('crate context', command, args, options))
       : objectAt(path),
   }));
-  const outsideReadsDigest = createHash('sha256').update(JSON.stringify(outside)).digest('hex');
+  // What the gate's step declares and no package holds (a hook a test script installs) is read by a crate
+  // no audit names, so every crate is keyed on it.
+  const packageDirs = [...new Set([workspaceRepoDir, ...members, ...pathPackages, ...testBinaries.flatMap(row => row.dirs)])];
+  const boundManifests = new Set(packageDirs.map(dir => members.includes(dir) || dir === workspaceRepoDir ? null : inheritedManifest(dir)));
+  const declared = declaredFiles({ project, textAt, commit, run, root })
+    .filter(({ path }) => !boundManifests.has(path) && !packageDirs.some(dir => inside(dir, path)));
+  const outsideReadsDigest = createHash('sha256').update(JSON.stringify([outside, declared])).digest('hex');
   budget.check('crate context');
   const rustflags = Object.hasOwn(cargo, 'rustflags') ? cargo.rustflags : (childEnv.RUSTFLAGS ?? null);
   return {
     metadata,
-    treeOf: dir => objectAt(repoPath(dir), 'crate keys'),
+    treeOf: dir => treeOf(repoPath(dir)),
+    testBinaries,
     toolchain: metadataToolchain(metadata),
     lockDigest,
     outsideReadsDigest,
@@ -2353,7 +2515,7 @@ export function runProject(project, printOnly, namesOnly, {
   // `[gate] <project> admit (shadow[, own]): admit|refuse <reason> [<ms> ms]` inside the admit
   // shadow's OWN budget (own asks 1 s each, 2 s per gate process; the first sibling ask 12 s outside
   // that total; gate-grant.mjs ADMIT_SHADOW_BUDGET), never the budget the
-  // read-shadow, fence-scope and grade share (a spent budget, or an epr that predates the command, is
+  // read-shadow and Jenkins shadow share (a spent budget, or an epr that predates the command, is
   // one stop line per process and no more asks); its span is taken out of the gate's timed span, and the
   // decision is unchanged. An enforced ask (`on` and `on-own` on the sibling path, `on-own` on the own
   // path) has its own 20 s bound (CARRY_ADMIT_TIMEOUT_MS) and no budget: the green stands in only when the
@@ -2536,24 +2698,45 @@ export function runProject(project, printOnly, namesOnly, {
       dropFenceScope(project.name, error, fenceScopeRecordState, write);
     }
   };
+  // GATE_READ_NARROW=shadow (default; `off` adds no read, spawn or write; there is no `on`): beside the
+  // real key of a gate that declares elohim/eprfs/device-runtime whole, what its key would be with that
+  // crate read as src/** and Cargo.toml, and which files of it the recipe reads that such a key omits
+  // (gate-read-narrow.mjs). Called only after `complete`, on its own budget per gate; it writes one line.
+  const runNarrow = narrowMode(env) !== 'off' && evidence.key && narrowProject(project, { root }) ? () => {
+    const budget = narrowBudget(env, clock);
+    let started = false;
+    try {
+      budget.check('read-narrow');
+      budget.begin();
+      started = true;
+      const reading = narrowReading(project, {
+        root, commit: gateCommit, env: childEnv, cargoEnv: cargoEnvOf(childEnv), inputs, expect: evidence.key,
+        spawn: (command, args, options) => budget.spawn(spawn, 'read-narrow', command, args, options),
+      });
+      budget.check('read-narrow');
+      write(`${narrowLine(project.name, reading)}\n`);
+    } catch (error) {
+      write(`${narrowLine(project.name, { why: error?.message || 'unavailable' })}\n`);
+    } finally {
+      if (started) budget.end();
+    }
+  } : () => {};
   // GATE_GRADE=shadow (default; `off` adds no read, spawn or write; there is no `on`): after this
   // gate's seconds, evidence and cycle are recorded, say what evidence this device holds for the
-  // closure and how it would read under the PROPOSED graded table (gate-grade.mjs). It draws on the
-  // shadow budget shared with the read-shadow, every subprocess it starts receives the remaining
-  // bound, and an overrun or any failure is one line and no row. It is called only after
+  // closure and how it would read under the PROPOSED graded table (gate-grade.mjs). It has its own
+  // budget per gate (gradeBudget), so a spent read-shadow budget never leaves a reuse ungraded; every
+  // subprocess it starts receives the remaining bound, and an overrun or any failure is one line and no row. It is called only after
   // `complete`, so nothing it does reaches a decision, a record or the exit status.
   const runGrade = gradeOn ? (outcome, status, today) => {
     const gradeState = { dropped: false };
     let gradeStarted = false;
-    let spentBefore = 0;
+    const budget = gradeBudget(env, clock);
     try {
-      sharedReadShadowBudget ||= readShadowPushBudget(env, clock);
-      sharedReadShadowBudget.check('grade');
-      spentBefore = sharedReadShadowBudget.spentMs();
-      sharedReadShadowBudget.begin();
+      budget.check('grade');
+      budget.begin();
       gradeStarted = true;
-      const bounded = (command, args, options) => sharedReadShadowBudget.spawn(spawn, 'grade', command, args, options);
-      const check = () => sharedReadShadowBudget.check('grade');
+      const bounded = (command, args, options) => budget.spawn(spawn, 'grade', command, args, options);
+      const check = () => budget.check('grade');
       const unread = [];
       const range = withModes(pushRange({ root, gateCommit, spawn: bounded }), bounded);
       check();
@@ -2606,7 +2789,7 @@ export function runProject(project, printOnly, namesOnly, {
       });
       write(`${gradeLine(project.name, grade, today)}\n`);
       const at = wallClock();
-      const seconds = Math.max(0, (sharedReadShadowBudget.spentMs() - spentBefore) / 1000);
+      const seconds = Math.max(0, budget.spentMs() / 1000);
       // gate-step-reading@1 refuses unknown fields, so the grade is a sibling row kind, as the
       // crate and read shadows are: its class, count and reading ride in the step name.
       emitGateReading({
@@ -2620,8 +2803,7 @@ export function runProject(project, printOnly, namesOnly, {
     } finally {
       if (gradeStarted) {
         try {
-          sharedReadShadowBudget.end();
-          sharedReadShadowBudget.recordSpent(sharedReadShadowBudget.spentMs() - spentBefore);
+          budget.end();
         } catch { /* a shadow is never a red */ }
       }
     }
@@ -2669,6 +2851,7 @@ export function runProject(project, printOnly, namesOnly, {
     runReadShadow('reused', 'green');
     recordFenceScope('reused', 'green');
     runGrade('reused', 'green', sibling ? 'reuse sibling' : 'reuse own');
+    runNarrow();
     // Sampling begins only after the reuse verdict, cycle observation and reading are complete.
     // In particular, detached process creation is outside every recorded gate timer.
     startEnrichSample({ project, gateCommit, closure: evidence.key, decision, root, env, childEnv, write }, {
@@ -2874,6 +3057,7 @@ export function runProject(project, printOnly, namesOnly, {
     runReadShadow('reused', 'green');
     recordFenceScope('reused', 'green');
     runGrade('reused', 'green', 'reuse derivation');
+    runNarrow();
     return completed;
   }
   const crateShadowStarted = clock();
@@ -3026,6 +3210,7 @@ export function runProject(project, printOnly, namesOnly, {
   runReadShadow('ran', status === 0 ? 'green' : 'red');
   recordFenceScope('ran', status === 0 ? 'green' : 'red');
   runGrade('ran', status === 0 ? 'green' : 'red', `ran ${status === 0 ? 'green' : 'red'}`);
+  runNarrow();
   return completed;
 }
 
@@ -3101,7 +3286,8 @@ function usage() {
   console.error('  env: GATE_RECIPE_SELECT=shadow|add|on|off (default shadow): recipe-scopes a root justfile change; add enforces additions only, on also drops recipe-unchanged gates and awaits the steward ruling');
   console.error('  env: GATE_READ_SHADOW=off (default on) · GATE_READ_SHADOW_BUDGET_MS (default 15000 once per push with GATE_READ_SHADOW_LEDGER, otherwise per invocation): after recorded timing, compares closure movement under two read-audit fixes; it decides nothing, and enablement requires proof for #[path]-included tests/** support, format! joins with variable suffixes, absent paths, and eprfs running and blocking on the same push');
   console.error('  env: GATE_JENKINS_SHADOW=off|shadow (default shadow): compare harvested Jenkins evidence without admitting it for reuse');
-  console.error('  env: GATE_GRADE=off|shadow (default shadow; there is no on): after a gate is recorded, one line says what evidence this device holds for its closure (its own execution apart, signature-checked independent executions, sibling claims with the signature unchecked, a carrier\'s result apart, what was not counted, any disagreement) and what the PROPOSED graded table would say for the class of the change (yes, no, or unexamined: <what>); it shares the read-shadow budget and decides nothing');
+  console.error('  env: GATE_READ_NARROW=off|shadow (default shadow; there is no on): for a cargo gate that declares elohim/eprfs/device-runtime whole, one line after the gate is recorded gives its real key, the key it would have with that crate read as src/**, Cargo.toml and the files the recipe\'s own cargo fmt --all formats, and any file the recipe reads that the narrowed key omits; it has its own budget, GATE_READ_NARROW_BUDGET_MS per gate (default 12000), and decides nothing');
+  console.error('  env: GATE_GRADE=off|shadow (default shadow; there is no on): after a gate is recorded, one line says what evidence this device holds for its closure (its own execution apart, signature-checked independent executions, sibling claims with the signature unchecked, a carrier\'s result apart, what was not counted, any disagreement) and what the PROPOSED graded table would say for the class of the change (yes, no, or unexamined: <what>); it has its own budget, GATE_GRADE_BUDGET_MS per gate (default 5000), and decides nothing');
   console.error('  env: GATE_READING=off (default on): suppress collection and the one bounded `epr flow reading append` call; the shadow reading never changes selection, reuse, keys or exit status');
   console.error('  env: GATE_RUN_KIND=carried: retain the live log, build note and verdict crossing; omit cycle findings, readings and enrichment');
   console.error('  env: GATE_RECORD=off (default on): execute without build notes, verdict/cycle/readings, carry/handover, live-run or ark derivation records');

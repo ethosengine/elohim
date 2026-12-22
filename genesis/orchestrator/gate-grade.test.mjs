@@ -146,7 +146,7 @@ test('a misplaced note (an @3 note signed for another commit) is read and not co
   assert.doesNotMatch(grade.would.why || '', /unverifiable/, 'a moved note is not read as a possible red');
 });
 
-test('an unsigned enrichment is read, listed and not counted; its red is shown', () => {
+test('an enrichment is read, listed as unchecked and not counted; its red is shown', () => {
   const slots = (outcome, extra = []) => JSON.stringify({ cid: 'bafy', record: { kind: 'event', classifiedAs: [
     'run:observation', '.', 'reason:re-executed', 'measure:attestation-enrichment@1', 'value:1',
     `env:closure=${KEY}`, `env:device=${SIBLING}`, 'env:kind=re-executed', `env:outcome=${outcome}`,
@@ -160,8 +160,8 @@ test('an unsigned enrichment is read, listed and not counted; its red is shown',
   assert.equal(rows.length, 2, 'a crossed row and a malformed line are not enrichments this writer made');
   const result = tally({ local: [local(true)], enrichments: rows });
   assert.equal(result.claims, 0, 'the enrichment adds no execution and no claim');
-  assert.ok(result.ignored.some(entry => /an unsigned re-executed enrichment green/.test(entry)));
-  assert.ok(result.disagreements.some(entry => /re-executed enrichment red \(unsigned/.test(entry)));
+  assert.ok(result.ignored.some(entry => /a re-executed enrichment green, signature not checked here/.test(entry)));
+  assert.ok(result.disagreements.some(entry => /re-executed enrichment red \(signature not checked here/.test(entry)));
 });
 
 test('the class comes from the paths the push touches, strictest row first', () => {
@@ -273,4 +273,32 @@ test('checked sibling counts once across repeats and a sponsored result', () => 
   assert.equal(checked.independent, 1);
   assert.equal(checked.claims, 0);
   assert.equal(checked.carried.length, 1);
+});
+
+// The station's two named fixtures, asserted on the printed line and not only on the tally.
+const printed = line => {
+  const m = /independent, signature-checked: (\d+) \(device-bound computed results only\); sibling claims, signature unchecked: (\d+)/.exec(line);
+  assert.ok(m, `no counts on the line: ${line}`);
+  return { independent: Number(m[1]), claims: Number(m[2]) };
+};
+
+test('the printed line: a sibling\'s green beside a sponsored runner\'s green for one key prints a count of one', () => {
+  const signed = sibling(true);
+  const runner = jenkins(true, { closure: KEY });
+  const checked = lineOf({ siblings: [signed], carriers: [runner], checkedSibling: row => row === signed });
+  assert.deepEqual(printed(checked.line), { independent: 1, claims: 0 });
+  assert.match(checked.line, /; carrier: jenkins green;/, 'the runner\'s green is listed apart, not added');
+  // With the sibling's signature unchecked the same pair is one claim and no independent execution.
+  assert.deepEqual(printed(lineOf({ siblings: [signed], carriers: [runner] }).line), { independent: 0, claims: 1 });
+  assert.deepEqual(printed(lineOf({ carriers: [runner] }).line), { independent: 0, claims: 0 });
+});
+
+test('the printed line: two greens from the same device print one', () => {
+  const first = sibling(true);
+  const second = { ...sibling(true), commit: 'e'.repeat(40), seconds: 4 };
+  assert.deepEqual(printed(lineOf({ siblings: [first, second], checkedSibling: () => true }).line), { independent: 1, claims: 0 });
+  assert.deepEqual(printed(lineOf({ siblings: [first, second] }).line), { independent: 0, claims: 1 });
+  const other = sibling(true, { device: SIBLING_2 });
+  assert.deepEqual(printed(lineOf({ siblings: [first, other], checkedSibling: () => true }).line), { independent: 2, claims: 0 },
+    'the count follows devices: another device is another execution');
 });
