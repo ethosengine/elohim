@@ -71,8 +71,18 @@ fn fixture_epr() -> &'static std::path::Path {
     })
 }
 
+// The audit follows what the fixture and berth import and each `REPO / '<path>'` they name. What the
+// fixture reaches another way (a directory, a loop, the script it writes) is declared here, once for
+// the three statements that run it: a key holds every declaration of the file.
 fn run_fixture_stage(base: &std::path::Path, stage: &str) {
     // gate-reads: genesis/agentic/session_envelope_test.py
+    // gate-reads: .epr-meta/elohim/lenses
+    // gate-reads: .epr-meta/elohim/algorithms/recall-contract.json
+    // gate-reads: .epr-meta/collective.json
+    // gate-reads: .eprfs/status/affiliations.jsonl
+    // gate-reads: .claude/hooks/_observation.py
+    // gate-reads: .claude/hooks/load-project-context.py
+    // gate-reads: .claude/hooks/run-projection.py
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let result = std::process::Command::new("python3")
         .arg(root.join("genesis/agentic/session_envelope_test.py"))

@@ -7,6 +7,7 @@ import { spawnSync } from 'child_process';
 import { readFileSync } from 'fs';
 import { dirname, matchesGlob, posix, relative, resolve } from 'path';
 import { fileURLToPath } from 'url';
+import { pythonReads } from './gate-python-reads.mjs';
 import { recipeBody, recipeReader } from './gate-read-recipe.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
 
@@ -842,6 +843,7 @@ function auditFile(root, file, text, crate, projectName = null, variant = {}, pa
  * Literal chains, local bindings and one-level local helpers are interpreted.
  * Mutation/ancestor searches and other data-derived paths require declarations or review of the printed
  * unresolved roots; this audit is not a proof of an arbitrary Rust read closure.
+ * A named Python program adds the files it loads (how: 'program').
  */
 function scanVariants({
   root, sources, project = null, readFile = readFileSync, listFiles = repositoryFiles,
@@ -892,6 +894,29 @@ function scanVariants({
         for (const row of rows) found.get(name).set(JSON.stringify(row), row);
       });
     }
+  }
+  // A test that runs a repository program reads what the program loads: a named Python program brings the
+  // files its text names (gate-python-reads.mjs, which says what it cannot follow and a declaration must).
+  const programText = path => {
+    try { return cachedRead(resolve(root, path), 'utf8'); }
+    catch (error) {
+      if (['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error.code)) return null;
+      throw error;
+    }
+  };
+  const programs = new Map();
+  for (const [name, rows] of found) {
+    measureVariant(name, () => {
+      for (const { path, how } of [...rows.values()]) {
+        // Only a name a Python program can have is opened: `.py`, or no extension at all (a shebang decides).
+        if (how === 'unresolved' || isReadPattern(path) || path === '.' || !/(?:^|\/)(?:[^/.]+|[^/]+\.py)$/.test(path)) continue;
+        if (!programs.has(path)) programs.set(path, pythonReads(path, programText));
+        for (const { file, line, path: loaded } of programs.get(path)) {
+          const row = { file, line, path: loaded, how: 'program' };
+          rows.set(JSON.stringify(row), row);
+        }
+      }
+    });
   }
   return new Map([...found].map(([name, rows]) => [name, [...rows.values()]]));
 }

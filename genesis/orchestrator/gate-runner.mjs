@@ -1741,8 +1741,10 @@ function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, rea
         (command, args, options) => run('crate context', command, args, options))
       : objectAt(path),
   }));
-  // What the gate's step declares and no package holds (a hook a test script installs) is read by a crate
-  // no audit names, so every crate is keyed on it.
+  // What the gate's step declares outside the workspace directory and every package (a hook a test script
+  // installs) is read by a crate no audit names, so every crate is keyed on it. packageDirs includes the
+  // workspace directory, so a declared file under it that belongs to no member (elohim/eprfs/README.md)
+  // keys no crate here: a crate that reads one is keyed on it only where the audit names the read.
   const packageDirs = [...new Set([workspaceRepoDir, ...members, ...pathPackages, ...testBinaries.flatMap(row => row.dirs)])];
   const boundManifests = new Set(packageDirs.map(dir => members.includes(dir) || dir === workspaceRepoDir ? null : inheritedManifest(dir)));
   const declared = declaredFiles({ project, textAt, commit, run, root })

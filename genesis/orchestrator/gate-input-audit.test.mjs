@@ -518,6 +518,64 @@ let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("local");
   assert.deepEqual(rows, []);
 });
 
+// A Rust test that runs a Python program reads what the program loads (2026-12-22: renaming a function in
+// .claude/scripts/_lib/session.py turned eprfs-peer's berth test red while no eprfs key moved).
+test('a named Python program brings what it imports and each file it builds from its own path', () => {
+  const extra = {
+    'tools/run': `#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+import runpy
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+from _pkg import (  # two names, one of them a module
+    first as one,
+    absent)
+from _pkg.second import resolve; import beside
+def later():
+    from _pkg import lazy
+    text = "from _pkg import quoted"  # import commented
+    f'{ROOT}/data/formatted.json'
+    return (Path(__file__).resolve().parents[1] / 'data/table.json').read_text()
+DATA = os.path.join(ROOT, 'data')
+runpy.run_path(os.path.join(DATA, "..", "scripts", "child.py"))
+ROOTLESS = os.path.join(os.environ['ANY'], 'data/env.json')
+TWICE = os.path.join(ROOT, 'data', 'one.json')
+TWICE = os.environ['ANY']
+open(TWICE)
+`,
+    'tools/beside.py': 'from . import sibling\n',
+    'tools/sibling.py': '',
+    'lib/_pkg/__init__.py': '',
+    'lib/_pkg/first.py': 'from .third import x\n',
+    'lib/_pkg/second.py': "PEER = Path(__file__).with_name('spare.py')\n",
+    'lib/_pkg/third.py': 'import _pkg.first\n',
+    'lib/_pkg/lazy.py': '',
+    'lib/_pkg/quoted.py': '',
+    'lib/_pkg/commented.py': '',
+    'lib/_pkg/spare.py': '',
+    'lib/unrelated.py': '',
+    'scripts/child.py': "import first\nHERE = Path(__file__).parent\n(HERE / 'child.txt').read_text()\n",
+    'scripts/child.txt': '',
+    'data/table.json': '{}',
+    'data/one.json': '{}',
+    'data/env.json': '{}',
+    'data/formatted.json': '{}',
+    'data/program': '#!/bin/sh\nimport beside\n',
+  };
+  const run = path => readSet(fixture(`fn reads() {
+    // gate-reads: ${path}
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    Command::new("python3").arg(root.join(input));
+  }`, undefined, extra));
+  assert.deepEqual(run('tools/run'), { unresolved: [], paths: [
+    'data/one.json', 'data/table.json', 'lib/_pkg/__init__.py', 'lib/_pkg/first.py', 'lib/_pkg/lazy.py', 'lib/_pkg/second.py',
+    'lib/_pkg/spare.py', 'lib/_pkg/third.py', 'scripts/child.py', 'scripts/child.txt', 'tools/beside.py', 'tools/run', 'tools/sibling.py',
+  ] });
+  // A directory, a program in another language and a file that is not there bring nothing.
+  for (const path of ['tools', 'data/program', 'tools/gone.py']) assert.deepEqual(run(path).paths, [path]);
+});
+
 test('Rust files outside the declared sources are not scanned', () => {
   assert.deepEqual(audit('', ['crates/example/**'], {
     'another/src/lib.rs': 'include_str!("../../undeclared.json");',
@@ -683,12 +741,16 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // held elohim/sdk/schemas/v1. Computed against dev 6a4374f0cd: each read set differs from that
   // dev's by that one path, nothing was removed and nothing is unresolved; elohim-storage,
   // steward-node and elohim-ark did not move.
+  // 2026-12-22 (Python programs): cargo-bridge and jenkins-bridge each gained 28 reads, the files loaded by
+  // the Python programs epr-cli's and eprfs-peer's tests run (berth, session_envelope_test.py) and the lens
+  // directory and hooks session_envelope.rs now declares. Each read set without those 28 equals the digest
+  // it had; elohim-storage, steward-node and elohim-ark did not move.
   const expected = new Map([
     ['elohim-storage', '150b352d60a5074db3026f0858799024c245523a00519c7bbab237af40b62192'],
     ['steward-node', 'fdcca772b017218c3844469fe9caaecef8f8ea839a60c99acf4f2ab90ed5698c'],
     ['elohim-ark', '9391ec9f8eebaacca2cfad5c23e7e0e3af6a0d3d3fc6ae60d6763dc1b7b5d9fd'],
-    ['cargo-bridge', '1f90ccaf8f3ab0cb551f0e4b36cc9465298050145578b6580c3103cdc1c1e3c9'],
-    ['jenkins-bridge', 'dd4ddf819be863947b00f2fb147690971a21adcf17c47b8c498a1de02e6db121'],
+    ['cargo-bridge', '0e27aa0b555cf3725aea9532e98b72d8c6674a649fd0c90c19ccd0a3858a9cb9'],
+    ['jenkins-bridge', '0fc3dc2f66ad5007eb911030da66680699060bb44fae11f36a2a6fd39615d4ac'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
@@ -711,6 +773,42 @@ test('REAL eprfs names its governance walk as the .epr-meta file kind, not the w
   for (const name of ['recall-contract', 'recall-semantic-index', 'recall-lexical-index']) {
     assert.ok(result.paths.includes(`.epr-meta/elohim/algorithms/${name}.json`));
   }
+});
+
+// Live key hole, closed 2026-12-22: each of these was opened by an eprfs test while a change to it moved
+// neither the workspace key nor a crate key. The first list is what the audit follows from the program the
+// test runs; the second is what the program reaches in a way it cannot follow, declared in session_envelope.rs.
+test('REAL eprfs keys what the Python programs its tests run load', () => {
+  const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const covers = (paths, file) => paths.some(read => readCovers(read, file));
+  const berth = ['genesis/agentic/bin/berth', '.claude/scripts/_lib/deadline.py', '.claude/scripts/_lib/session.py',
+    '.claude/scripts/_lib/epr_client.py', '.claude/hooks/_observation.py', 'genesis/agentic/shift_lease.py'];
+  const fixtureReads = [...berth, '.claude/hooks/memory-index-projection.py', '.claude/hooks/capability-tier-gate.py',
+    '.claude/hooks/berth-session.py', '.claude/scripts/_lib/epr_meta.py', '.husky/prepare-commit-msg', 'justfile',
+    'genesis/agentic/commit-attribution.py', 'genesis/agentic/compute/stage/stage-runner.template.sh'];
+  const declared = ['.epr-meta/elohim/lenses/any-new-lens.json', '.epr-meta/elohim/algorithms/recall-contract.json',
+    '.epr-meta/collective.json', '.eprfs/status/affiliations.jsonl',
+    '.claude/hooks/load-project-context.py', '.claude/hooks/run-projection.py'];
+  const project = loadGateRegistry(repo).get('eprfs');
+  const member = name => repoReadSet({ root: repo, project, sources: [`elohim/eprfs/${name}/**`] });
+  for (const [name, { paths, unresolved }, files] of [
+    ['the workspace', realReadSet('eprfs'), [...fixtureReads, ...declared]],
+    ['epr-cli', member('epr-cli'), [...fixtureReads, ...declared]],
+    ['eprfs-peer', member('eprfs-peer'), berth],
+  ]) {
+    assert.deepEqual(unresolved, [], name);
+    assert.deepEqual(files.filter(file => !covers(paths, file)), [], `${name} does not key on them`);
+    for (const file of ['.claude/scripts/_lib/ci_trigger.py', '.claude/hooks/jenkinsfile-method-size.py', 'genesis/agentic/berth_test.py']) {
+      assert.ok(!covers(paths, file), `${name} keys on ${file}, which nothing it runs loads`);
+    }
+  }
+  // Every repository path the fixture spells after REPO or its script's root argument is one of them.
+  const text = readFileSync(resolve(repo, 'genesis/agentic/session_envelope_test.py'), 'utf8');
+  const spelled = [...text.matchAll(/(?:REPO\s*\/\s*|sys\.argv\[1\]\+)'\/?([^'\n]+)'/g)].map(m => m[1]).filter(path => existsSync(resolve(repo, path)));
+  assert.ok(spelled.length >= 10, 'the fixture no longer spells its reads this way: read it again');
+  const { paths } = member('epr-cli');
+  assert.deepEqual([...new Set(spelled)].filter(path => path !== '.claude/hooks' && !covers(paths, path)), [],
+    'declare it above the statement that runs the fixture (elohim/eprfs/epr-cli/tests/session_envelope.rs)');
 });
 
 test('exhaust promise rejects sources, recipe references and audited reads, including future files', () => {
