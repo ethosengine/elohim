@@ -67,8 +67,8 @@ pub(crate) struct Row {
     pub(crate) session: Option<String>,
     pub(crate) from: Option<String>,
     pub(crate) to: Option<String>,
-    /// `ready`, `not-ready`, `failed`, `skipped`, `refused` (before anything stopped) or
-    /// `carried` (handed to a user unit, `reason` naming it).
+    /// `ready`, `fell-back` (a new ark did not come up, the one before it runs), `not-ready`,
+    /// `failed`, `skipped`, `refused` (before anything stopped) or `carried` (handed to a user unit, `reason` naming it).
     pub(crate) outcome: String,
     /// Why a restart was skipped or did not come up.
     #[serde(default, skip_serializing_if = "Option::is_none")]

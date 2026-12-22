@@ -4767,3 +4767,253 @@ fn a_deferral_unit_with_nothing_to_restart_says_why() {
         "{row}"
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// The supervisor follows its own tool: `bin:ark` decides which ark holds the device.
+// ---------------------------------------------------------------------------------------------
+
+/// Commit a change and ingest a copy of `program` (made new bytes by `tag`) as an ark release of
+/// it: the commit and the release.
+fn next_ark(fx: &Fixture, tag: &str, program: &Path) -> (String, String) {
+    let commit = commit_source(&fx.repo, tag);
+    let source = fx.base.join(format!("ark-{tag}/ark"));
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    let mut bytes = fs::read(program).unwrap();
+    bytes.extend_from_slice(format!("\n# ark {tag}\n").as_bytes());
+    fs::write(&source, bytes).unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o755)).unwrap();
+    let registry = manifest_store::registry(&manifest_store::workspace_base().unwrap()).unwrap();
+    let release = Store::new(fx.base.join("bins/ark"), "ark", &registry)
+        .unwrap()
+        .with_runner(std::sync::Arc::new(SourceHead(commit.clone())))
+        .ingest(
+            &source,
+            &IngestOptions {
+                source_commit: Some(commit.clone()),
+                tree_clean: Some(true),
+                gate_run: Some("fixture".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    (commit, release.cid)
+}
+
+/// Answers `--version` as an ark built from this commit does.
+struct SourceHead(String);
+impl Runner for SourceHead {
+    fn run(&self, _command: &CommandSpec) -> Result<CommandOutput, Refusal> {
+        Ok(CommandOutput {
+            success: true,
+            stdout: format!("ark fixture\nsource HEAD: {}\n", self.0),
+            stderr: String::new(),
+        })
+    }
+}
+
+/// Elect `cid` as the device's `bin:ark` and restart as a follow does that a process under the
+/// ark itself asked for: after the asker has exited, by a worker that names no ark of its own.
+/// `epr bin land` runs the release for its source commit first, which a copy of whatever ark
+/// this device built cannot answer for; the store's own tests cover that refusal.
+fn follow_ark(fx: &Fixture, cid: &str) -> Value {
+    let store = fx.base.join("bins/ark");
+    let link = store.join("current");
+    let _ = fs::remove_file(&link);
+    symlink(cid, &link).unwrap();
+    fs::write(
+        store.join("current.json"),
+        json!({ "cid": cid }).to_string(),
+    )
+    .unwrap();
+    let restarted = fx.epr_with(
+        &[
+            "bin",
+            "restart-after",
+            "--tool",
+            "ark",
+            "--cid",
+            cid,
+            "--repo",
+            fx.repo.to_str().unwrap(),
+            "--wait-pid",
+            &exited_pid(),
+            "--wait-start",
+            "1",
+        ],
+        &[("ARK_BIN", OsStr::new(""))],
+    );
+    let said = text(&restarted);
+    assert_eq!(restarted.status.code(), Some(0), "{said}");
+    let mut report: Value = serde_json::from_slice(&restarted.stdout)
+        .unwrap_or_else(|e| panic!("stdout is the restart's report ({e}): {said}"));
+    assert_eq!(report["to"], cid, "{said}");
+    report["said"] = json!(said);
+    report
+}
+
+/// `epr device supervise` with `ARK_BIN` as given (empty: unset), and what it said.
+fn supervise_with(fx: &Fixture, ark: &OsStr) -> String {
+    let output = fx.epr_with(&["device", "supervise"], &[("ARK_BIN", ark)]);
+    let said = text(&output);
+    assert!(output.status.success(), "{said}");
+    said
+}
+
+/// A landed ark takes over from the one that landed it, with every child, and stays the device's
+/// ark: a later supervise finds it current, and a stop and a start choose it again.
+#[test]
+fn a_landed_ark_release_takes_over_the_device() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    let (ark1, child1) = ready_child(fx, "the resident under the first ark");
+    let (_, release) = next_ark(fx, "next", &fx.ark);
+
+    let record = follow_ark(fx, &release);
+    let said = record["said"].as_str().unwrap();
+    assert_eq!(record["outcome"], "ready", "{said}");
+    assert!(said.contains("the ark runs "), "{said}");
+    let (ark2, child2) = ready_child(fx, "the resident under the landed ark");
+    assert_eq!(running_release(ark2), release);
+    assert!(!alive(ark1) && !alive(child1), "nothing of the old ark");
+    assert_eq!(running_release(child2), lane.x, "the child's own release");
+    let written = rows(fx);
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert_eq!(written[0]["outcome"], "ready");
+    assert_eq!(written[0]["trigger"], "follow");
+    assert_eq!(written[0]["to"], release.as_str());
+
+    let again = supervise_with(fx, OsStr::new(""));
+    assert!(again.contains("at current manifest"), "{again}");
+    assert_eq!(fx.status()["pid"].as_u64(), Some(ark2));
+
+    fx.ok(&["device", "supervise", "--stop"]);
+    let started = supervise_with(fx, OsStr::new(""));
+    assert!(
+        started.contains("the device's current bin:ark release"),
+        "{started}"
+    );
+    let (ark3, _) = ready_child(fx, "the resident after a stop");
+    assert_eq!(running_release(ark3), release);
+}
+
+/// A landed ark that does not start leaves the device on the one before it: the row says so, the
+/// failed release is not tried again by itself, and the next release is followed.
+#[test]
+fn an_ark_that_does_not_start_gives_way_to_the_one_before_it() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    // An executable that rejects ark's arguments and exits.
+    let (_, broken) = next_ark(fx, "broken", &std::env::current_exe().unwrap());
+
+    let record = follow_ark(fx, &broken);
+    let said = record["said"].as_str().unwrap();
+    assert_eq!(record["outcome"], "fell-back", "{said}");
+    assert!(
+        said.contains(&format!(
+            "bin:ark {broken} did not come up; the ark that ran before it runs again"
+        )),
+        "{said}"
+    );
+    let (ark, _) = ready_child(fx, "the resident under the ark before");
+    assert_eq!(
+        fs::read_link(format!("/proc/{ark}/exe")).unwrap(),
+        fx.ark.canonicalize().unwrap()
+    );
+    let status = fx.status();
+    assert_eq!(status["setAside"]["release"], broken.as_str(), "{status}");
+    assert!(status["setAside"]["failed"].is_string(), "{status}");
+    assert_eq!(rows(fx).last().unwrap()["outcome"], "fell-back");
+    assert_eq!(rows(fx).last().unwrap()["to"], broken.as_str());
+
+    let again = supervise_with(fx, OsStr::new(""));
+    assert!(again.contains("at current manifest"), "{again}");
+    // Nor after a stop: the ark that is known to start is the one that starts.
+    fx.ok(&["device", "supervise", "--stop"]);
+    let started = supervise_with(fx, OsStr::new(""));
+    assert!(started.contains("is set aside"), "{started}");
+    ready_child(fx, "the resident after a stop");
+    assert!(fx.status()["setAside"]["failed"].is_string());
+
+    let (_, good) = next_ark(fx, "good", &fx.ark);
+    let record = follow_ark(fx, &good);
+    assert_eq!(record["outcome"], "ready", "{record}");
+    let (ark, _) = ready_child(fx, "the resident under the next release");
+    assert_eq!(running_release(ark), good);
+    assert_eq!(fx.status()["setAside"], Value::Null);
+}
+
+/// An ark that runs and brings nothing up is not the device's ark either.
+#[test]
+fn an_ark_under_which_no_child_gets_ready_gives_way_to_the_one_before_it() {
+    let lane = lane(None, Some((4_000, 2_000)));
+    let fx = &lane.fx;
+    let (_, barren) = next_ark(fx, "barren", &fx.ark);
+    // The resident's berth refuses under that release, as `never_serves` refuses an epr's.
+    let berth = lane.lsp.join("genesis/agentic/bin/berth");
+    let next = berth.with_extension("next");
+    fs::write(
+        &next,
+        format!(
+            "#!/bin/sh\nPATH=/usr/bin:/bin\n[ \"$1\" = claim ] || exit 0\npid=$PPID\n\
+             while [ \"$pid\" -gt 1 ]; do\n\
+             case \"$(readlink /proc/$pid/exe)\" in */{barren}/*) exit 1;; esac\n\
+             pid=$(sed 's/.*) . //; s/ .*//' /proc/$pid/stat)\ndone\nexit 0\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&next, fs::Permissions::from_mode(0o755)).unwrap();
+    exec_settle::settle_exec(&next, &["--exec-probe"]);
+    fs::rename(&next, &berth).unwrap();
+
+    let record = follow_ark(fx, &barren);
+    let said = record["said"].as_str().unwrap();
+    assert_eq!(record["outcome"], "fell-back", "{said}");
+    let (ark, _) = ready_child(fx, "the resident under the ark before");
+    assert_eq!(
+        fs::read_link(format!("/proc/{ark}/exe")).unwrap(),
+        fx.ark.canonicalize().unwrap()
+    );
+    assert_eq!(fx.status()["setAside"]["release"], barren.as_str());
+}
+
+/// The way back is one command: a hand supervise that names an ark restarts onto it although
+/// everything is current, and the device stays there until `bin:ark` moves again.
+#[test]
+fn a_hand_supervise_that_names_an_ark_goes_back_to_it() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    let (_, release) = next_ark(fx, "next", &fx.ark);
+    follow_ark(fx, &release);
+    ready_child(fx, "the resident under the landed ark");
+
+    let said = supervise_with(fx, fx.ark.as_os_str());
+    assert!(said.contains("the ark runs"), "{said}");
+    let (back, _) = ready_child(fx, "the resident under the named ark");
+    assert_eq!(
+        fs::read_link(format!("/proc/{back}/exe")).unwrap(),
+        fx.ark.canonicalize().unwrap()
+    );
+    let row = rows(fx).pop().unwrap();
+    assert_eq!(
+        (&row["trigger"], &row["outcome"]),
+        (&json!("hand"), &json!("ready"))
+    );
+    assert_eq!(fx.status()["setAside"], json!({ "release": release }));
+
+    let again = supervise_with(fx, OsStr::new(""));
+    assert!(again.contains("at current manifest"), "{again}");
+    // An epr landing restarts the same ark, not the release set aside.
+    let (c2, y) = lane.next("y");
+    let args = lane.land_args(&y, &c2, &lane.x, &fx.repo);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let landed = fx.epr_with(&args, &[("ARK_BIN", OsStr::new(""))]);
+    assert!(landed.status.success(), "{}", text(&landed));
+    let (after, child) = ready_child(fx, "the resident on Y");
+    assert_ne!(after, back);
+    assert_eq!(running_release(child), y);
+    assert_eq!(
+        fs::read_link(format!("/proc/{after}/exe")).unwrap(),
+        fx.ark.canonicalize().unwrap()
+    );
+    assert_eq!(fx.status()["setAside"]["release"], release.as_str());
+}

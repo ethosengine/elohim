@@ -781,9 +781,10 @@ fn a_deferred_worker_is_a_child_of_ark_scoped_or_not() {
             data_root.path(),
             &ark,
             Some(named.clone().into_os_string()),
+            None,
         )
         .unwrap();
-        assert_eq!(chosen, recorded, "scoped={scoped}");
+        assert_eq!(chosen.path, recorded, "scoped={scoped}");
         assert!(
             said.as_deref()
                 .is_some_and(|s| s.contains("ARK_BIN=") && s.contains("ignored")),
@@ -2258,9 +2259,10 @@ fn a_landing_restart_from_under_ark_ignores_ark_bin_and_says_so() {
         data_root.path(),
         &ark,
         Some(named.clone().into_os_string()),
+        None,
     )
     .unwrap();
-    assert_eq!(chosen, recorded);
+    assert_eq!(chosen.path, recorded);
     assert_eq!(
         said.as_deref(),
         Some(
@@ -2280,9 +2282,10 @@ fn a_landing_restart_from_under_ark_ignores_ark_bin_and_says_so() {
         data_root.path(),
         &ark,
         Some(named.clone().into_os_string()),
+        None,
     )
     .unwrap();
-    assert_eq!((chosen, said), (named, None));
+    assert_eq!((chosen.path, said), (named, None));
     // The hand path is unchanged: a child naming ARK_BIN is refused.
     assert!(refuse_from_under_ark(below.path(), &ark, Decline::default(), true, false).is_err());
 }
@@ -3070,4 +3073,68 @@ fn preflight_keeps_an_existing_head_with_unusable_shedding_available() {
     };
     assert!(head.check_declared_envelope(None).is_err());
     preflight(&head).unwrap();
+}
+
+/// Which ark a start runs: the one named by hand, else the device's `bin:ark` release unless
+/// the last start set that very release aside, else what a device without a release always ran.
+#[test]
+fn the_current_ark_release_is_chosen_until_it_is_set_aside() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let executable = |name: &str| {
+        let path = dir.path().join(name);
+        fs::write(&path, b"\x7fELF").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let (recorded, released, named) = (
+        executable("recorded"),
+        executable("released"),
+        executable("named"),
+    );
+    let record = |set_aside: Option<&str>| {
+        write_record(
+            dir.path(),
+            &Started {
+                ark: recorded.clone(),
+                set_aside: set_aside.map(|release| SetAside {
+                    release: release.to_owned(),
+                    failed: Some("it exited".to_owned()),
+                }),
+                ..Started::default()
+            },
+        )
+        .unwrap();
+    };
+    let release = || Some(("new".to_owned(), released.clone()));
+    let choose = |explicit: Option<&Path>, release| {
+        let choice = ark_bin_from(
+            dir.path(),
+            explicit.map(|p| p.as_os_str().to_owned()),
+            release,
+        )
+        .unwrap();
+        (choice.path, choice.rule)
+    };
+
+    record(None);
+    assert_eq!(
+        choose(None, None),
+        (recorded.clone(), "recorded in supervise.json"),
+        "a device with no ark release works as before"
+    );
+    assert_eq!(
+        choose(None, release()),
+        (released.clone(), "the device's current bin:ark release")
+    );
+    assert_eq!(choose(Some(&named), release()), (named.clone(), "ARK_BIN"));
+
+    record(Some("new"));
+    assert_eq!(choose(None, release()), (recorded.clone(), RULE_SET_ASIDE));
+    record(Some("older"));
+    assert_eq!(
+        choose(None, release()),
+        (released.clone(), "the device's current bin:ark release"),
+        "bin:ark moved on"
+    );
 }
