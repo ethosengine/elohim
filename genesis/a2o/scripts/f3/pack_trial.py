@@ -16,8 +16,9 @@ No mode sends tip notes. In a live trial each listed signer would send its own t
 own session, one for each required project once that project's gate has passed on that exact tip.
 
 The receiver signs what it settles with its own repository key: the base with the challenge, before the
-challenge is sent, and each kept tip with the request it answers. The hook checks the base's signature
-before it asks anything, and never signs. Only verify and reconcile look past the challenge's expiry.
+challenge is sent, and each kept tip with the request it answers. The hook is in place before the
+challenge is sent. It checks all three signatures before it asks anything, and never signs. A trial
+stopped partway refuses every later step and cannot be resumed: keep it and start another. Only verify and reconcile look past the challenge's expiry.
 """
 import base64
 from concurrent.futures import ThreadPoolExecutor
@@ -154,6 +155,21 @@ def seed(repo, nonce):
     return tree, base
 
 
+def install_hook(root):
+    """From here on, every push to this peer asks guard. Nothing the pusher sets reaches it: env -i."""
+    peer = root / 'peer'
+    hook = peer / 'hooks/pre-receive'
+    env = dict(PATH=roles(root)['path'], HOME=str(peer),
+               XDG_DATA_HOME=os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local/share'))
+    if os.environ.get('BIN_STORE'):
+        env['BIN_STORE'] = os.environ['BIN_STORE']
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text('#!/bin/sh\nexec /usr/bin/env -i ' + shlex.join(
+        [*(f'{key}={value}' for key, value in env.items()),
+         sys.executable, '-B', str(Path(__file__).resolve()), 'guard', str(root)]) + '\n')
+    hook.chmod(0o700)
+
+
 def advertise(root, private=False, authority=LIVE):
     root.mkdir(mode=0o700)
     unique(root / 'authority', authority)
@@ -163,6 +179,7 @@ def advertise(root, private=False, authority=LIVE):
     for ref in REFS:
         plumbing(repo, 'update-ref', ref, base)
     shutil.copytree(repo, root / 'offline')
+    install_hook(root)  # Before any offer can exist, so no candidate finds an open door.
     body = f'F3-head@2 {nonce} {SCOPE} {base} {int(time.time()) + TTL}'
     if private:
         body = body.replace('head@2', 'head@3') + ' ' + private_pack.identity(root)
@@ -398,6 +415,7 @@ def ask(who, ref, tip, deadline, signer, project, closure, grant):
 
 def guard(root, lines):
     roles(root)
+    require((root / 'accepted').exists(), 'nothing accepted')
     state = json.loads((root / 'accepted').read_text())
     head = json.loads((root / 'challenge').read_text())
     request, tips, _ = unpack(root, head, state['notes'])
@@ -410,6 +428,9 @@ def guard(root, lines):
     require(ref in REFS and ((old == base and new in (left, right))
                              or (old in (left, right) and new == merge)), 'private edge refused')
     check_head_note(root, base, head)
+    # A crash can keep the tips and not sign them. Neither may then be moved to, nor built on.
+    for tip in (left, right):
+        check_head_note(root, tip, tip_text(head, request))
     admit_update(root, state['notes'], ref, new)
 
 
@@ -447,7 +468,7 @@ def accept(root, notes):
 
 
 def retain(root, notes, request, tips, staged):
-    """Consume the challenge, install the hook and keep both tips. Moves no branch: each push asks."""
+    """Consume the challenge and keep both tips. Moves no branch: each push asks."""
     who = roles(root)
     head = json.loads((root / 'challenge').read_text())
     nonce = head.split()[1]
@@ -466,16 +487,6 @@ def retain(root, notes, request, tips, staged):
     staged.rename(source)
     other = root / 'other'
     shutil.copytree(source, other)
-    hook = peer / 'hooks/pre-receive'
-    # env -i: nothing the pusher sets reaches the check.
-    env = dict(PATH=who['path'], HOME=str(peer),
-               XDG_DATA_HOME=os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local/share'))
-    if os.environ.get('BIN_STORE'):
-        env['BIN_STORE'] = os.environ['BIN_STORE']
-    hook.write_text('#!/bin/sh\nexec /usr/bin/env -i ' + shlex.join(
-        [*(f'{key}={value}' for key, value in env.items()),
-         sys.executable, '-B', str(Path(__file__).resolve()), 'guard', str(root)]) + '\n')
-    hook.chmod(0o700)
     rejected = push(source, peer, REFS[0], base, 'left')
     require(b'pre-receive hook declined' in rejected.stderr or not rejected.returncode,
             f'the push failed before the hook could refuse: {rejected.stderr.decode()}')
