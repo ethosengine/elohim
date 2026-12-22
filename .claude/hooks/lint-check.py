@@ -100,13 +100,34 @@ def detect_project(file_path: str) -> str | None:
 # ESLINT RUNNERS
 # ============================================================================
 
+def installed_tool(name: str, cwd: str) -> str | None:
+    """`name` from the nearest node_modules/.bin between `cwd` and the checkout root. Not npx: it
+    asks the registry about a missing tool, even with --no-install."""
+    here = Path(cwd)
+    for d in (here, *here.parents):
+        tool = d / 'node_modules' / '.bin' / name
+        if os.access(tool, os.X_OK):
+            return str(tool)
+        if d == Path(PROJECT):
+            break
+    return None
+
+
+def not_installed(name: str, cwd: str) -> str:
+    return (f"  not checked: {name} is not installed for {cwd}. "
+            f"Cure: `pnpm install --frozen-lockfile` in that workspace")
+
+
 def run_eslint(file_path: str, cwd: str = APP_DIR) -> str:
     """Run ESLint on a TypeScript/HTML file."""
     if not project_root_exists(cwd):
         return ''
+    eslint = installed_tool('eslint', cwd)
+    if eslint is None:
+        return not_installed('eslint', cwd)
     try:
         result = subprocess.run(
-            ['npx', 'eslint', file_path, '--format', 'stylish', '--no-error-on-unmatched-pattern'],
+            [eslint, file_path, '--format', 'stylish', '--no-error-on-unmatched-pattern'],
             capture_output=True,
             text=True,
             timeout=30,
@@ -136,9 +157,12 @@ def run_stylelint(file_path: str) -> str:
     """Run Stylelint on a CSS/SCSS file."""
     if not project_root_exists(APP_DIR):
         return ''
+    stylelint = installed_tool('stylelint', APP_DIR)
+    if stylelint is None:
+        return not_installed('stylelint', APP_DIR)
     try:
         result = subprocess.run(
-            ['npx', 'stylelint', file_path, '--formatter', 'string'],
+            [stylelint, file_path, '--formatter', 'string'],
             capture_output=True,
             text=True,
             timeout=30,

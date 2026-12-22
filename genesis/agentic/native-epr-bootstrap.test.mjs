@@ -146,6 +146,48 @@ test("bootstrap unreadable declaration grants no trust and prints the cures", (t
   );
 });
 
+test("bootstrap with the pinned toolchain absent says the cure on stdout and queues nothing", (t) => {
+  const f = fixture(t);
+  const bin = join(f.base, "bin");
+  mkdirSync(join(f.root, "genesis/agentic"), { recursive: true });
+  writeFileSync(
+    join(f.root, "genesis/agentic/pool-policy.json"),
+    JSON.stringify({
+      cargo_env_overrides: { "*": { RUSTUP_TOOLCHAIN: "1.2.3" } },
+    }),
+  );
+  const flocked = join(f.base, "flocked");
+  const stub = (name, body) =>
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  stub("flock", `: > '${flocked}'`);
+  const run = (listed) => {
+    stub("rustup", `echo '${listed}'`);
+    return spawnSync(process.execPath, [script, f.root], {
+      env: {
+        ...process.env,
+        PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+        HOME: join(f.base, "home"),
+      },
+      encoding: "utf8",
+    });
+  };
+  const absent = run("no installed toolchains");
+  assert.equal(absent.status, 0, absent.stderr);
+  assert.match(absent.stdout, /rustup toolchain install 1\.2\.3 /);
+  assert.doesNotMatch(absent.stderr, /bootstrapping/);
+  assert.match(
+    readFileSync(
+      join(f.root, "genesis/local-dev/native-epr-bootstrap/bootstrap.log"),
+      "utf8",
+    ),
+    /rustup toolchain install 1\.2\.3 /,
+  );
+  assert.equal(existsSync(flocked), false);
+  const present = run("1.2.3-x86_64-unknown-linux-gnu (active)");
+  assert.equal(present.stdout, "");
+  assert.match(present.stderr, /native evaluator bootstrapping/);
+});
+
 test("hookless launcher queues the existing bootstrap and returns EX_TEMPFAIL", async function hooklessLauncherQueuesTheExistingBootstrap(t) {
   // The launcher beside the candidate epr, as the epr-follows-head steps find it.
   const candidate = process.env.EPR_BIN ?? "/tmp/eprfs-gate-target/debug/epr";

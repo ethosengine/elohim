@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // One transitional caller of the native store, removed once pre-native devices have arrived.
 // No store records are interpreted here. A failed build/landing leaves installation untouched.
-import { mkdirSync, openSync, closeSync, readFileSync, realpathSync, existsSync } from 'node:fs';
+import { appendFileSync, mkdirSync, openSync, closeSync, readFileSync, realpathSync, existsSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { resolve, join, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateChildEnv, worktreeTargetDir } from '../orchestrator/gate-runner.mjs';
+import { pinMissing } from '../orchestrator/gate-rustup-guard.mjs';
 
 const root = realpathSync(resolve(process.argv[2]));
 const script = fileURLToPath(import.meta.url);
@@ -25,9 +26,34 @@ function trustFile(env) {
   if (!config) throw new Error('device config unavailable: set HOME or absolute XDG_CONFIG_HOME');
   return join(config, 'elohim/device/trusted-checkouts');
 }
+function buildEnv() {
+  const manifest = JSON.parse(readFileSync(join(root, 'elohim/eprfs/build-manifest.json')));
+  const project = { name: 'eprfs', ...manifest.gate.projects.eprfs };
+  const base = gateChildEnv(project, process.env, root);
+  return { project, env: { ...base, ...JSON.parse(base.GATE_CARGO_ENV || '{}'),
+    RUSTFLAGS: project.run.cargo.rustflags,
+  } };
+}
+// The declared pin when rustup shows it absent. What cannot be read here is the worker's to report.
+function absentPin() {
+  try {
+    const { env } = buildEnv();
+    return pinMissing(env.RUSTUP_TOOLCHAIN, env) ? env.RUSTUP_TOOLCHAIN : null;
+  } catch {
+    return null;
+  }
+}
 const state = join(root, 'genesis/local-dev/native-epr-bootstrap');
 mkdirSync(state, { recursive: true });
-if (!process.argv.includes('--worker')) {
+const worker = process.argv.includes('--worker');
+// The build never downloads a toolchain, and the worker's refusal would reach only its log. So this is
+// said on stdout, which a SessionStart hook shows, and logged, because the launcher discards both streams.
+const absent = worker ? null : absentPin();
+if (absent) {
+  const said = `[device] epr is not installed and cannot be built: Rust toolchain ${absent} is not installed. Run: rustup toolchain install ${absent} --profile minimal --component clippy,rustfmt; then start a new session.\n`;
+  process.stdout.write(said);
+  appendFileSync(join(state, 'bootstrap.log'), said);
+} else if (!worker) {
   const log = openSync(join(state, 'bootstrap.log'), 'a');
   const child = spawn('flock', ['-n', join(state, 'worker.lock'), process.execPath, script, root, '--worker'], {
     cwd: root, detached: true, stdio: ['ignore', log, log],
@@ -38,12 +64,7 @@ if (!process.argv.includes('--worker')) {
   process.stderr.write('native evaluator bootstrapping\n');
 } else {
   try {
-    const manifest = JSON.parse(readFileSync(join(root, 'elohim/eprfs/build-manifest.json')));
-    const project = { name: 'eprfs', ...manifest.gate.projects.eprfs };
-    const base = gateChildEnv(project, process.env, root);
-    const env = { ...base, ...JSON.parse(base.GATE_CARGO_ENV || '{}'),
-      RUSTFLAGS: project.run.cargo.rustflags,
-    };
+    const { project, env } = buildEnv();
     const declaration = trustFile(env);
     let trusted = false;
     try { trusted = readFileSync(declaration, 'utf8').split(/\r?\n/).includes(root); }

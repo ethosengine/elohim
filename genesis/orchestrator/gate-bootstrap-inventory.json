@@ -75,7 +75,7 @@
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "9630399e195ebdc0e5292ff7b06cb68bd0710cf0faccbd3032a1799ea218cea2",
+      "sha256": "216b45e45f2e5c0d2a30eda0a4acd701a4ea62232d1df5ca5280b9d2175ed2f1",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -85,7 +85,7 @@
     },
     "genesis/agentic/native-epr-bootstrap.mjs": {
       "mode": "100644",
-      "sha256": "198ec7038bf80fa306e3a0eb72772a5c7c5b2b20f114ff4cb5e8b90858056054",
+      "sha256": "abf73afa4bb241b5faa64f6c7f2a954baef7ea52f283997624eb087c8ebcf41f",
       "site": "legacy local native-epr installation fallback; not part of a carried launch"
     },
     "genesis/orchestrator/attested-list.mjs": {
@@ -100,7 +100,7 @@
     },
     "genesis/orchestrator/cargo-affected.mjs": {
       "mode": "100644",
-      "sha256": "af014f382752f6277e9f469e7a959d631c47ebd2feb47012147865b7bcff79ce",
+      "sha256": "53032c9badd92a86a3bdc1ac2c93f6b675e3b3990626cc07c2589d5b6f1b4676",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/cargo-lint.mjs": {
@@ -185,7 +185,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "f0cc273ec146fffc0fd535518e4105a300d00c638b036281dcb36e13311292f9",
+      "sha256": "826afece73aa92175936d6ba4b1b5281931da914fc85f98fb375d3a5e0e2e7b1",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -240,7 +240,7 @@
     },
     "genesis/orchestrator/gate-preflight.mjs": {
       "mode": "100644",
-      "sha256": "683ac7b8bb4d300a30072a4ababd15323890dc1d6105b3b00d11efb73ff3899b",
+      "sha256": "bc1e2f1f8b12c997dc1a36d69b284a190479eda68645577d36db5f1d47fe2535",
       "site": "literal fleet, document, station-tick and station-check imports; registry, attested list and policy data"
     },
     "genesis/orchestrator/gate-python-reads.mjs": {
@@ -255,7 +255,7 @@
     },
     "genesis/orchestrator/gate-read-recipe.mjs": {
       "mode": "100644",
-      "sha256": "567cce2fd8bd02700d86462d9a95b1adbf35c717412342436aa29c4c85b69280",
+      "sha256": "72cebd3551eae94eaccda7cbd24de80338f1f951e999a98ff12213e243c9b541",
       "site": "opt-in selector only: read working-tree recipes and Cargo metadata --offline --no-deps, absent from target execution"
     },
     "genesis/orchestrator/gate-tree-view.mjs": {
@@ -275,7 +275,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "e7e408bc7a33953a4e48156435dd00ea09c6623b99b3bfdae5b0bfd1666b151d",
+      "sha256": "1dbe12bbd20db7fdbca60112618fa16dd0d0d237f780bf64c9d172612c86002d",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -285,7 +285,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "0ed2009740750f3a6302e044e8bdcf729578a67acf87353f021b28bf214e07ff",
+      "sha256": "d11ae282355d4f4eb7b0ed9c747a7dbc63ff93354ef1a3eb19ebe6f1f77875cd",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
@@ -293,9 +293,14 @@
       "sha256": "68ca6cd10204064b71560f3f10a5b350ced760db71844f58943aa8d1d3a48af3",
       "site": "relative runtime import from the shared gate bootstrap"
     },
+    "genesis/orchestrator/gate-rustup-guard.mjs": {
+      "mode": "100644",
+      "sha256": "200de26922fb4584bf25ea511adc3c690540aced149f8ec61c6e8a1777c14426",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
     "genesis/orchestrator/gate-source-state.mjs": {
       "mode": "100644",
-      "sha256": "54088d76819aec3b97e3b3ebc688d7a65ad0d7a6ba2c069876c3c1dc920ccef0",
+      "sha256": "930427519154c1b72cfdddeb65da61ef812f17c594b6d09af2461d79e3d7df46",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-steps.sh": {
@@ -315,7 +320,7 @@
     },
     "genesis/orchestrator/gate-task.mjs": {
       "mode": "100644",
-      "sha256": "26e713fc0a9bc0058d367bea94068d140c046eda0d9d27bd76bb3998a8f75506",
+      "sha256": "293df73f2b1087dd526331c324db766639e2b79ad92d6e78967304ee995b9679",
       "site": "Ark or direct dispatch, pool source at 120, committed suite registry and source-root capture"
     },
     "genesis/orchestrator/graph-walker.mjs": {
@@ -350,7 +355,7 @@
     },
     "genesis/orchestrator/rust-style.sh": {
       "mode": "100755",
-      "sha256": "f9402010ce2719af9f8ba80b37ec1f16c629dab17c7948e64b62de319ca99bf9",
+      "sha256": "6de354fd0d20158b9b6b8b48eec886e50e8a1006096ddab6422012ae5d9b60be",
       "site": "style build environment, pool policy, native checker and lockfile"
     },
     "genesis/orchestrator/rust-style/Cargo.lock": {
@@ -445,7 +450,7 @@
     },
     "genesis/orchestrator/suite-env.mjs": {
       "mode": "100644",
-      "sha256": "75bb317c8cc50b46611b22cd6f41da286f24f816f27243b73503c630f8d5348c",
+      "sha256": "c6fa1350caf54af932057428d131a05192940ee0bb32a21e4845d9f39eba6a09",
       "site": "orchestrator-tree envelope: declared tools (keyed by identity), values, the epr identity and the run directory, read from suite-reads.json"
     },
     "genesis/orchestrator/suite-inventory.mjs": {
@@ -618,6 +623,9 @@
           "RUSTUP_HOME",
           "CARGO_TARGET_POOL_ROOT"
         ],
+        "only": {
+          "RUSTUP_AUTO_INSTALL": "0"
+        },
         "runnerSet": [
           "CARGO_TARGET_DIR",
           "RUSTC_WRAPPER"
@@ -628,7 +636,7 @@
           "RUSTUP_TOOLCHAIN"
         ],
         "pinned": "RUSTUP_TOOLCHAIN",
-        "site": "A cargo, rustc, rustdoc or rustup setting in the launch environment selects configuration, wrappers, flags or a toolchain outside the committed machinery. Effective is the launch environment as run-local-gate.sh leaves it: RUSTC_WRAPPER cleared, RUSTFLAGS set when the project declares rustflags, CARGO_TARGET_DIR from the pool slot, then the declared cargo environment (pool-policy cargo_env_overrides and declared_targets, the project's run.cargo.env), whose values are machinery rows. Of the rest only the device's homes and pool root may be set. A declared name must be one of `declared` or the C flags declared_targets derives; the declared environment must pin RUSTUP_TOOLCHAIN, so rustup ignores toolchain files and its default.",
+        "site": "A cargo, rustc, rustdoc or rustup setting in the launch environment selects configuration, wrappers, flags or a toolchain outside the committed machinery. Effective is the launch environment as run-local-gate.sh leaves it: RUSTC_WRAPPER cleared, RUSTFLAGS set when the project declares rustflags, CARGO_TARGET_DIR from the pool slot, then the declared cargo environment (pool-policy cargo_env_overrides and declared_targets, the project's run.cargo.env), whose values are machinery rows. Of the rest only the device's homes and pool root may be set, and a name in `only` at exactly that value: RUSTUP_AUTO_INSTALL=0 selects nothing, it stops rustup downloading an absent toolchain. A declared name must be one of `declared` or the C flags declared_targets derives; the declared environment must pin RUSTUP_TOOLCHAIN, so rustup ignores toolchain files and its default.",
         "external": "Device compiler selection (CC, CXX, AR, linker names, LD_LIBRARY_PATH, PKG_CONFIG_PATH, OPENSSL_*, SCCACHE_* and their flags) is trusted like PATH. This rule closes only the cargo, rustc, rustdoc and rustup families above; it is not a closed allow-list for other names, which pass it unenumerated. What closes a carried launch environment is the watcher's keep-list (held-tool-watch CARRY_WATCH_KEEP), which carries none of them. The lander's inventory run (gate-evidence.mjs execRootRefusal, under gitEnv()) verifies the committed machinery, not the carrier's effective environment, which is the carrier's own statement."
       }
     },
@@ -808,7 +816,7 @@
     },
     "genesis/orchestrator/eprfs-produce.sh": {
       "mode": "100644",
-      "sha256": "8bafdd406204e7f85f915428955c313324e20c5a7316fb76b3803bdefe890c91",
+      "sha256": "ecd6ecf7c69ad8a79d3210aeded5ad37d6ff490b89078ebcc375a43272bfa2cd",
       "interpreter": "bash from PATH, set -uo pipefail",
       "cwd": "inherited: the checkout root; here=its own directory",
       "cwds": [],
@@ -822,7 +830,7 @@
       ],
       "carried": "never run: eprfs-ingest.sh exits before it under GATE_RUN_KIND=carried; its bytes are still a machinery row",
       "resolutions": [
-        "ordinary runs only: rustc -vV, node c-baseline.mjs (pinned), python3 -c from the checkout root (lookup.python root .), timeout, git, and the debug/epr the gate built"
+        "ordinary runs only: rustc -vV, node c-baseline.mjs (pinned), python3 -c from the checkout root (lookup.python root .), timeout, env, git, and the debug/epr the gate built"
       ]
     },
     "scripts/ci/publish_eprfs.py": {

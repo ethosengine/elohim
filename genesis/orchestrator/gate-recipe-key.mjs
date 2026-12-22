@@ -1622,7 +1622,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       const runner = NAMED_SUITE.path, list = NAMED_SUITE.list;
       readPrograms([runner, list]);
       dispatch = sha(sources.get(runner) ?? '') === 'aabd22670bf5802019746ef19f220e3fecb7f8c59e49a809a4b384c427121f36' &&
-        sha(sources.get(list) ?? '') === 'e62b2273d8c0b21f62b20755741c15bb3a1e91440953a974d0ecf73de3ed65a5';
+        sha(sources.get(list) ?? '') === '476f4fab72ff2eae22f219989b2059d74ab21b29e00e22f7de120ae47a29e0a7';
       if (!dispatch) unresolved.add(named ? 'gate: named suite dispatch remains unaudited' : 'test-suite-tree: unreviewed dispatch');
       else {
         const listText = sources.get(list);

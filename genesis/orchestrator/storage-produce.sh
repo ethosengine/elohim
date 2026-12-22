@@ -28,8 +28,11 @@ floor=$(node -p "require('./$policy').sysroot")
 rust='--cfg getrandom_backend="custom"'
 storage_artifact() {
   local -a private_tools=()
+  # `describe` runs first and asks the pinned rustc and cargo, so an absent pin refuses here instead
+  # of downloading. The later verbs refuse a RUST* variable the method does not record.
+  if [[ $1 == describe ]]; then private_tools=(RUSTUP_AUTO_INSTALL=0); fi
   if [[ -v EPR_STORAGE_BINUTILS ]]; then
-    private_tools=("EPR_STORAGE_BINUTILS=$EPR_STORAGE_BINUTILS")
+    private_tools+=("EPR_STORAGE_BINUTILS=$EPR_STORAGE_BINUTILS")
   fi
   env -i "${private_tools[@]}" HOME="$HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" XDG_DATA_HOME="$XDG_DATA_HOME" \
     XDG_CACHE_HOME="$XDG_CACHE_HOME" RUSTUP_HOME="$RUSTUP_HOME" CARGO_HOME="$CARGO_HOME" \

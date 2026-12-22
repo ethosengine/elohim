@@ -24,7 +24,8 @@ Contracts are derived from what each project already declares, never imposed:
                through `edition.workspace`), formatted with the pinned toolchain
                (genesis/agentic/pool-policy.json `cargo_env_overrides["*"].RUSTUP_TOOLCHAIN`) and
                the nearest committed rustfmt.toml/.rustfmt.toml (or an explicit empty config, so
-               a home-directory config cannot interfere).
+               a home-directory config cannot interfere). The toolchain is read from rustup's home
+               on disk; rustup itself is never run, because it would download an absent one.
   * Prettier — a file matched by the `prettier --check <globs>` in the `format:check` script of an
                ancestor package.json (`!` globs exclude, as in the CLI), with that package's own
                installed Prettier and .editorconfig. `--config <file>` names the config (else the
@@ -43,11 +44,13 @@ import dataclasses
 import hashlib
 import json
 import os
+import platform
 import posixpath
 import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import queue
@@ -90,6 +93,7 @@ EMPTY_RUSTFMT_REL = ".epr-format/empty-rustfmt.toml"
 WORKER = Path(__file__).resolve().parent / "epr_format_prettier.mjs"
 
 CURE_RUSTFMT = "rustup component add rustfmt --toolchain {pin}"
+CURE_PIN = f"restore cargo_env_overrides[\"*\"].RUSTUP_TOOLCHAIN in {POOL_POLICY_REL}"
 CURE_NODE = ("install the repository's declared Node toolchain, then `pnpm install "
              "--frozen-lockfile` at the repository root")
 CURE_PRETTIER = "`pnpm install --frozen-lockfile` at the repository root"
@@ -760,6 +764,15 @@ def pinned_toolchain(tree: Tree) -> str | None:
         return None
 
 
+def host_triples() -> tuple[str, ...]:
+    """The rustup host names this machine can run. On Linux the C library is not guessed."""
+    arch = platform.machine().lower()
+    arch = {"arm64": "aarch64", "amd64": "x86_64"}.get(arch, arch)
+    if sys.platform == "darwin":
+        return (f"{arch}-apple-darwin",)
+    return (f"{arch}-unknown-linux-gnu", f"{arch}-unknown-linux-musl")
+
+
 class Rustfmt:
     def __init__(self, pin: str | None):
         self.pin = pin
@@ -781,21 +794,46 @@ class Rustfmt:
                 self._missing = e
                 raise
 
+    def _installed(self) -> str:
+        """The pinned toolchain's bin/rustfmt on disk (the rule of `toolchain_fact` in epr-cli's
+        device/arrival.rs). A read: rustup is never run, so an absent toolchain is never fetched."""
+        home = os.environ.get("RUSTUP_HOME")
+        if not home and os.environ.get("HOME"):
+            home = os.path.join(os.environ["HOME"], ".rustup")
+        if not home:
+            raise MissingTool("neither RUSTUP_HOME nor HOME is set, so the pinned rustfmt cannot "
+                              "be found", self.cure())
+        # Absolute, because rustfmt later runs from another directory.
+        toolchains = os.path.join(os.path.abspath(home), "toolchains")
+        # Without a readable pin there is no toolchain to look for; the active one is not the
+        # contract, so it is not used in its place.
+        if not self.pin or "/" in self.pin or self.pin in (".", ".."):
+            raise MissingTool(f"{POOL_POLICY_REL} names no usable toolchain pin, so no rustfmt "
+                              f"under {toolchains} can be chosen", CURE_PIN)
+        # rustup reads a bare version as <version>-<host>, so the exact name counts only when no
+        # host directory exists; otherwise the gates could use a different rustfmt from this one.
+        names = [name for name in (f"{self.pin}-{host}" for host in host_triples())
+                 if os.path.isdir(os.path.join(toolchains, name))] or [self.pin]
+        found = [path for path in (os.path.join(toolchains, name, "bin", "rustfmt") for name in names)
+                 if os.path.isfile(path) and os.access(path, os.X_OK)]
+        if len(found) > 1:
+            raise MissingTool(f"toolchain {self.pin} is installed for more than one host this "
+                              f"machine may be ({', '.join(found)})",
+                              "remove the one that is not this machine's: "
+                              + " or ".join(f"`rustup toolchain uninstall {name}`" for name in names))
+        if not found:
+            try:
+                os.listdir(toolchains)
+                why = "no executable bin/rustfmt for this host"
+            except OSError as e:
+                why = e.strerror or str(e)
+            raise MissingTool(f"rustfmt is not installed for toolchain {self.pin}: looked in "
+                              f"{toolchains} ({why})", self.cure())
+        return found[0]
+
     def _resolve(self) -> tuple[str, str]:
         if self._binary is None:
-            args = ["rustup", "which", "rustfmt"] + (["--toolchain", self.pin] if self.pin else [])
-            try:
-                proc = subprocess.run(args, capture_output=True, text=True, timeout=15)
-            except FileNotFoundError as e:
-                raise MissingTool("rustup is not on PATH, so the pinned rustfmt cannot be "
-                                  "resolved", self.cure()) from e
-            except subprocess.TimeoutExpired as e:
-                raise MissingTool("`rustup which rustfmt` timed out", self.cure()) from e
-            path = proc.stdout.strip()
-            if proc.returncode != 0 or not path or not os.access(path, os.X_OK):
-                raise MissingTool(f"rustfmt is not installed for toolchain "
-                                  f"{self.pin or '(active)'}: "
-                                  f"{(proc.stderr or proc.stdout).strip()[:200]}", self.cure())
+            path = self._installed()
             try:
                 ver = subprocess.run([path, "--version"], capture_output=True, text=True,
                                      timeout=15)

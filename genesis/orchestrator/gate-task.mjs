@@ -49,6 +49,8 @@ export const TASK_ENV = [
   // The file the runner observes reads of the device head epr in (finding 6, per run), and the
   // store overrides, so a Task child resolves the store the runner compares its reads against.
   'GATE_DEVICE_EPR_READS', 'EPR_STORE', 'BIN_STORE',
+  // gateChildEnv's guard against a toolchain download, which ark's scrub would otherwise drop.
+  'RUSTUP_AUTO_INSTALL',
 ];
 
 /** The settings GATE_ADMIT has; anything else is no setting yet and reaches ark as `off`. */

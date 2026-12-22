@@ -214,6 +214,9 @@ test('F3 finding 4: cargo, rustc and rustup settings in the launch environment w
     const found = read({ [name]: 'x' });
     assert.deepEqual(found.unresolved, [`bootstrap cargo setting in the launch environment: ${name}`], name);
   }
+  // The hooks' and gate children's own RUSTUP_AUTO_INSTALL=0 is allowed at that value and no other.
+  assert.equal(read({ RUSTUP_AUTO_INSTALL: '0' }).digest, read({}).digest);
+  assert.deepEqual(read({ RUSTUP_AUTO_INSTALL: '1' }).unresolved, ['bootstrap cargo setting in the launch environment: RUSTUP_AUTO_INSTALL']);
   // RUSTFLAGS reaches cargo unchanged when the project declares no rustflags of its own.
   const inherited = { ...cargo, run: { ...cargo.run, cargo: { workspace: 'elohim/ark/cli' } } };
   assert.deepEqual(bootstrapInventoryAt(root, commit, { project: inherited, env: { RUSTFLAGS: '--cfg x' } }).unresolved,

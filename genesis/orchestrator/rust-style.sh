@@ -19,6 +19,8 @@ style_target="$(slot_path "$style_family" genesis__orchestrator__rust-style dev)
 style_toolchain="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["cargo_env_overrides"]["*"]["RUSTUP_TOOLCHAIN"])' "$style_root/genesis/agentic/pool-policy.json")"
 export CARGO_TARGET_DIR="$style_target" RUSTFLAGS="" CARGO_BUILD_JOBS=1
 export RUSTUP_TOOLCHAIN="$style_toolchain"
+# A check never downloads the pin. CI installs its own in rust-style-ci.sh, which does not come here.
+export RUSTUP_AUTO_INSTALL=0
 style_binary="$style_target/debug/epr-rust-style"
 if [[ "${1:-}" == "--hook" ]]; then
   shift

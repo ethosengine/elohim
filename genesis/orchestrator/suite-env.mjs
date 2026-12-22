@@ -50,6 +50,7 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { deviceHead, storeOf, toolWrapper, wrappedTool } from './device-epr.mjs';
+import { RUSTUP_GUARD } from './gate-rustup-guard.mjs';
 
 import { checkCarriedPackages, TREE_TSX_ENV, treeLoaderDigest, usesTreeTsx } from './suite-inventory.mjs';
 
@@ -81,10 +82,11 @@ export const REFUSAL_PREFIX = 'envelope cannot be satisfied on this device';
 /**
  * PATH from any tool directories, node's directory (unless `nodeDir` is false) and the system
  * directories; then the values. The tree envelope passes `nodeDir: false`: node is one of its tool
- * directory's wrappers, so nothing else beside node is reachable.
+ * directory's wrappers, so nothing else beside node is reachable. RUSTUP_GUARD is in every one: it is
+ * this code's constant, neither a declared variable nor in the key's envelope row.
  */
 export function constructEnv({ execPath = process.execPath, toolDirs = [], fixed = {}, carry = {}, nodeDir = true } = {}) {
-  return { PATH: [...new Set([...toolDirs, ...(nodeDir ? [dirname(execPath)] : []), ...SYSTEM_PATH])].join(':'), ...carry, ...fixed };
+  return { PATH: [...new Set([...toolDirs, ...(nodeDir ? [dirname(execPath)] : []), ...SYSTEM_PATH])].join(':'), ...carry, ...fixed, ...RUSTUP_GUARD };
 }
 
 /**
@@ -95,6 +97,7 @@ export function constructEnv({ execPath = process.execPath, toolDirs = [], fixed
  *   LANG, TZ                 C.UTF-8 and UTC, so text tools and dates behave the same on every device
  *   GIT_CEILING_DIRECTORIES  the scratch, so git in the view finds no enclosing repository
  *   GIT_CONFIG_NOSYSTEM      1, so /etc/gitconfig is not read
+ *   RUSTUP_AUTO_INSTALL      0: HOME is empty here, so a rustup proxy would otherwise download
  * Nothing else passes: no COMPUTE_*, GATE_*, EPR_BIN, NODE_OPTIONS or CI variable reaches a test.
  */
 export function namedEnv(scratch, { execPath = process.execPath, eprReads = null } = {}) {

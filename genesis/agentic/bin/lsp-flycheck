@@ -67,6 +67,8 @@ root="${fields[3]}"
 workspace="${fields[4]}"
 export CARGO_TARGET_DIR="$(worktree_slot_path "$(detect_family "$root")" "$workspace" lsp "$root")"
 export CARGO_BUILD_JOBS=1
+# A saved file never starts a toolchain download: an absent pin refuses and rustup names the cure.
+export RUSTUP_AUTO_INSTALL=0
 case "$workspace/" in
   elohim/holochain/dna/*) unset RUSTUP_TOOLCHAIN ;;
   *)

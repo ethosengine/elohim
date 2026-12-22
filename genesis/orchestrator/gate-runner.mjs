@@ -46,6 +46,7 @@ import { DEVICE_EPR_READS_ENV, storeOf } from './device-epr.mjs';
 import { crateAttestations, crateKeys, EPRFS_RECIPE_STEP_COVERAGE, recipeBinaries } from './crate-keys.mjs';
 import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, outlook, resolveSession, selfOwner, stopRequested } from './gate-live.mjs';
 import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
+import { RUSTUP_GUARD, pinMissing } from './gate-rustup-guard.mjs';
 import { prepareTask, readTaskStatus, sourceViewMode, taskAnswer, taskEnabled } from './gate-task.mjs';
 import { SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
 import { ENVELOPE_LISTS, ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, TREE_ENV_MARKER, gateEnvelope } from './suite-env.mjs';
@@ -692,6 +693,8 @@ export function gateChildEnv(project, baseEnv, root = ROOT, { warn = defaultTarg
   delete childEnv.GATE_ADMIT;
   // Only the outer runner reports to the sampler. Recipes can run nested gates.
   delete childEnv.GATE_SAMPLE_RESULT;
+  // No gate child acquires a toolchain, whatever the caller or an envelope set.
+  Object.assign(childEnv, RUSTUP_GUARD);
   if (declared && Object.keys(declared).length > 0) {
     childEnv.GATE_CARGO_ENV = JSON.stringify(declared);
   } else {
@@ -836,16 +839,7 @@ export function slotlessBlockReason(childEnv, spawn = spawnSync) {
   let declared = {};
   try { declared = JSON.parse(childEnv?.GATE_CARGO_ENV || '{}') || {}; } catch { declared = {}; }
   const pin = declared.RUSTUP_TOOLCHAIN ?? childEnv?.RUSTUP_TOOLCHAIN;
-  if (pin) {
-    const env = { ...childEnv };
-    delete env.RUSTUP_TOOLCHAIN;
-    delete env.GATE_CARGO_ENV;
-    try {
-      const listed = spawn('rustup', ['toolchain', 'list'], { encoding: 'utf8', env, timeout: 10000 });
-      const names = listed.status === 0 ? String(listed.stdout).split('\n').map(line => line.split(/\s+/)[0]).filter(Boolean) : null;
-      if (names && !names.some(name => name === pin || name.startsWith(`${pin}-`))) return `toolchain pin ${pin} not installed`;
-    } catch { /* fall through to the BLOCKED line */ }
-  }
+  if (pinMissing(pin, childEnv, spawn)) return `toolchain pin ${pin} not installed`;
   return 'see the BLOCKED line above';
 }
 

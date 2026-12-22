@@ -3,6 +3,7 @@
 
 import { spawnSync } from 'child_process';
 import { basename, dirname, relative, resolve } from 'path';
+import { RUSTUP_GUARD } from './gate-rustup-guard.mjs';
 import { isReadPattern, readCovers } from './gate-input-audit.mjs';
 
 const metadataToolchains = new WeakMap();
@@ -14,7 +15,7 @@ export function metadataToolchain(metadata) {
 
 /** Metadata resolves dependencies but never builds; failed discovery cannot narrow a gate. */
 export function loadMetadata({ root, workspaceDir, spawn = spawnSync }) {
-  const env = { ...process.env };
+  const env = { ...process.env, ...RUSTUP_GUARD };
   delete env.CARGO_TARGET_DIR;
   const options = { cwd: root, encoding: 'utf8', env, timeout: 60_000, maxBuffer: 32 * 1024 * 1024 };
   try {

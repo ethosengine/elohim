@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
+import { RUSTUP_GUARD } from './gate-rustup-guard.mjs';
 
 // A single monotonic deadline covers discovery, metadata for every package and
 // gate selection. Each child gets at most the remaining time.
@@ -59,7 +60,7 @@ export function checkSource(root, path, mode) {
 function cargoMetadata(root, path, cargo, timeoutMs) {
   const args = ['metadata', '--locked', '--offline', '--no-deps', '--format-version', '1', '--manifest-path', path];
   const result = spawnSync(cargo, args, {
-    cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: timeoutMs, killSignal: 'SIGKILL',
+    cwd: root, env: { ...process.env, ...RUSTUP_GUARD }, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: timeoutMs, killSignal: 'SIGKILL',
   });
   const fail = (reason, cure) => { throw new Error(`cannot examine ${path}: ${reason} (${cure})`); };
   if (result.error?.code === 'ENOENT') fail('cargo is unavailable', 'install Cargo and put it on PATH');

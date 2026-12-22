@@ -234,7 +234,7 @@ test('a refused envelope carries no refusal line inherited from its caller, and 
 
 test('the named environment is still the one constructor\'s: nothing ambient reaches a test', () => {
   const env = namedEnv('/s', { execPath: '/opt/node/bin/node' });
-  assert.deepEqual(Object.keys(env).sort(), ['GIT_CEILING_DIRECTORIES', 'GIT_CONFIG_NOSYSTEM', 'HOME', 'LANG', 'PATH', 'TMPDIR', 'TZ']);
+  assert.deepEqual(Object.keys(env).sort(), ['GIT_CEILING_DIRECTORIES', 'GIT_CONFIG_NOSYSTEM', 'HOME', 'LANG', 'PATH', 'RUSTUP_AUTO_INSTALL', 'TMPDIR', 'TZ']);
   assert.equal(env.PATH, '/opt/node/bin:/usr/local/bin:/usr/bin:/bin');
 });
 

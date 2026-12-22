@@ -64,7 +64,6 @@ BASE_ENV.update({
     "GIT_COMMITTER_NAME": "F", "GIT_COMMITTER_EMAIL": "f@example.test",
     "EPR_BIN": str(TMP / "no-native-epr"),  # native evaluator absent unless a case stubs it
 })
-RUSTUP_DIR = os.path.dirname(shutil.which("rustup") or "/nonexistent/rustup")
 NODE_DIR = os.path.dirname(shutil.which("node") or "/nonexistent/node")
 
 
@@ -85,7 +84,9 @@ def _prettier_dir() -> Path | None:
 
 
 PRETTIER = _prettier_dir()
-HAVE_RUSTFMT = bool(shutil.which("rustup"))
+# Read apart from the lookup under test, so a broken lookup fails these cases and never skips them.
+HAVE_RUSTFMT = any(path for name in (PIN, f"{PIN}-*") for path in
+                   (Path(BASE_ENV["RUSTUP_HOME"]) / "toolchains").glob(f"{name}/bin/rustfmt"))
 HAVE_NODE = bool(shutil.which("node"))
 
 # Husky v9's shim runner, verbatim in behaviour (the generated .husky/_/h is not tracked).
@@ -383,7 +384,7 @@ if HAVE_RUSTFMT:
     git(d, "update-index", "--add", "--cacheinfo", f"160000,{head(sub)},rs/clean/vendored")
     r = commit(d)
     check("a gitlink is not a formatting subject", r.returncode == 0, r.stderr)
-    proc = subprocess.run([shutil.which("rustup"), "run", PIN, "rustfmt", "--check"],
+    proc = subprocess.run([epr_format.Rustfmt(PIN).binary()[0], "--check"],
                           input=b"fn main(){let a=1;}\n", capture_output=True)
     m = epr_format.Rustfmt(PIN).measure(
         epr_format.DiskTree(d), "rs/clean/src/lib.rs", b"fn main(){let a=1;}\n",
@@ -415,12 +416,13 @@ if HAVE_RUSTFMT:
     d2 = fixture("rust-missing")
     write(d2, "rs/clean/src/lib.rs", RS_CLEAN + "// touched\n")
     git(d2, "add", "rs/clean/src/lib.rs")
-    nopath = env_with(PATH=path_without(RUSTUP_DIR))
-    r = commit(d2, "m", nopath)
+    empty_rustup = TMP / "rustup-empty"
+    empty_rustup.mkdir()
+    r = commit(d2, "m", env_with(RUSTUP_HOME=str(empty_rustup)))
     check("missing rustfmt REFUSES with the install cure",
           r.returncode != 0 and f"rustup component add rustfmt --toolchain {PIN}" in r.stderr,
           r.stderr)
-    r = commit(d2, "m", env_with(PATH=path_without(RUSTUP_DIR), EPR_META_ACK="1"))
+    r = commit(d2, "m", env_with(RUSTUP_HOME=str(empty_rustup), EPR_META_ACK="1"))
     check("…and EPR_META_ACK=1 acknowledges a missing tool (ask-class, witnessed)",
           r.returncode == 0, r.stderr)
     ledger = d2 / ".claude/data/governance-findings.jsonl"
@@ -440,7 +442,116 @@ if HAVE_RUSTFMT:
     check("a native PERMIT never clears a formatting deny (and records no disagreement)",
           r.returncode != 0 and "DISAGREEMENT" not in r.stderr, r.stderr)
 else:
-    print("  ⚠ SKIP rustfmt cases: rustup not on PATH")
+    print("  ⚠ SKIP rustfmt cases: the pinned rustfmt is not installed")
+
+# ════════════════════════════════════════════════════════════════════════════════════════════════
+print("The pinned rustfmt is read from rustup's home; rustup is never run")
+# Needs no installed Rust: the toolchains are stubs, and a rustup first on PATH records any call.
+s = fixture("rust-lookup", prettier=False)
+stubbin = TMP / "rustup-stub"
+marker = TMP / "rustup-was-run"
+CURE = f"rustup component add rustfmt --toolchain {PIN}"
+HOSTS = epr_format.host_triples()
+
+
+def script(path: Path, body: str):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    os.chmod(path, 0o755)
+
+
+def toolchain(home: Path, name: str, body="cat"):
+    """A stub toolchain whose rustfmt reports its input as formatted, unless `body` differs."""
+    script(home / "toolchains" / name / "bin/rustfmt",
+           f'[ "$1" = --version ] && {{ echo "rustfmt stub"; exit 0; }}\n{body}')
+
+
+def lookup(label, home, admitted, *says, unset=False, **kw):
+    """One commit of a formatted .rs through the real hook, with rustup's home at `home`."""
+    write(s, "rs/clean/src/lookup.rs", RS_CLEAN + f"// {label}\n")
+    git(s, "add", "rs/clean/src/lookup.rs")
+    env = env_with(PATH=f"{stubbin}:{BASE_ENV['PATH']}", RUSTUP_HOME=str(home), **kw)
+    if unset:
+        del env["RUSTUP_HOME"]
+    before = head(s)
+    marker.unlink(missing_ok=True)
+    r = commit(s, "lookup", env)
+    check(label, (r.returncode == 0) == admitted and (head(s) != before) == admitted
+          and all(x in r.stderr for x in says) and not marker.exists(),
+          f"{r.stderr}\nrustup was run: {marker.exists()}")
+
+
+script(stubbin / "rustup", f'echo "$@" >> "{marker}"\nexit 1')
+bare = TMP / "rustup-bare"
+bare.mkdir()
+lookup("an absent toolchain REFUSES with its cure and the directory read; rustup is not run",
+       bare, False, CURE, str(bare / "toolchains"))
+check("…and rustup's home is still empty", not any(bare.iterdir()))
+elsewhere = TMP / "rustup-elsewhere"
+toolchain(elsewhere, f"{PIN}-{HOSTS[0]}")
+lookup("RUSTUP_HOME set elsewhere is where the pin is read", elsewhere, True)
+wiped = TMP / "home-with-rustup"
+toolchain(wiped / ".rustup", f"{PIN}-{HOSTS[0]}")
+lookup("RUSTUP_HOME unset: HOME/.rustup is read", bare, True, unset=True, HOME=str(wiped))
+lookup("an empty RUSTUP_HOME counts as unset", "", True, HOME=str(wiped))
+lookup("RUSTUP_HOME unset and HOME wiped REFUSES with the cure", bare, False, CURE,
+       str(TMP / "home-wiped/.rustup/toolchains"), unset=True, HOME=str(TMP / "home-wiped"))
+FOREIGN = "riscv64gc-unknown-linux-gnu"
+toolchain(elsewhere, f"{PIN}-{FOREIGN}", "exit 9")
+toolchain(elsewhere, f"{PIN}0-{HOSTS[0]}", "exit 9")
+lookup("two hosts present: this machine's is used", elsewhere, True)
+foreign = TMP / "rustup-foreign"
+toolchain(foreign, f"{PIN}-{FOREIGN}")
+lookup("only another host's toolchain REFUSES", foreign, False, CURE)
+linked = TMP / "rustup-linked"
+toolchain(TMP / "custom", "built")
+(linked / "toolchains").mkdir(parents=True)
+os.symlink(TMP / "custom/toolchains/built", linked / "toolchains" / PIN)
+lookup("a linked toolchain under the exact name is used when no host directory exists", linked, True)
+toolchain(linked, f"{PIN}-{HOSTS[0]}", "exit 9")
+lookup("…and never in place of the host's, which is what rustup resolves", linked, False, "exited 9")
+plain = TMP / "rustup-not-executable"
+toolchain(plain, PIN)
+os.chmod(plain / "toolchains" / PIN / "bin/rustfmt", 0o644)
+lookup("a rustfmt that is not executable REFUSES", plain, False, CURE, "no executable bin/rustfmt")
+if len(HOSTS) > 1:
+    both = TMP / "rustup-both"
+    for h in HOSTS:
+        toolchain(both, f"{PIN}-{h}")
+    lookup("two toolchains this machine may run REFUSE as ambiguous, and the cure removes one", both,
+           False, "more than one host", *(f"rustup toolchain uninstall {PIN}-{h}" for h in HOSTS))
+write(s, "genesis/agentic/pool-policy.json", "{}\n")
+git(s, "add", "genesis/agentic/pool-policy.json")
+lookup("no pin in the pool policy REFUSES; the active toolchain does not stand in", elsewhere, False,
+       "names no usable toolchain pin", str(elsewhere / "toolchains"), epr_format.CURE_PIN)
+
+
+def direct(label, pin, says, **env):
+    """The lookup alone, run from TMP, for homes no commit is needed to judge."""
+    code = ("import sys; sys.path.insert(0, sys.argv[1])\nfrom _lib import epr_format as f\n"
+            "try: print(f.Rustfmt(sys.argv[2]).binary()[0])\n"
+            "except f.MissingTool as e: print('MISSING', e, '|', e.cure)")
+    r = run(TMP, sys.executable, "-c", code, str(REPO / ".claude/scripts"), pin,
+            env={"PATH": f"{stubbin}:{BASE_ENV['PATH']}", **env})
+    check(label, r.returncode == 0 and says in r.stdout and not marker.exists(), r.stdout + r.stderr)
+
+
+marker.unlink(missing_ok=True)
+direct("a relative RUSTUP_HOME resolves to an absolute path, because rustfmt runs elsewhere", PIN,
+       f"{elsewhere}/toolchains/{PIN}-{HOSTS[0]}/bin/rustfmt", RUSTUP_HOME=elsewhere.name)
+direct("neither RUSTUP_HOME nor HOME set REFUSES", PIN, "neither RUSTUP_HOME nor HOME is set")
+for bad in ("../x", ".", ".."):
+    direct(f"a pin that is a path ({bad}) REFUSES", bad, "names no usable toolchain pin",
+           RUSTUP_HOME=str(elsewhere))
+folder = TMP / "rustup-directory"
+(folder / "toolchains" / PIN / "bin/rustfmt").mkdir(parents=True)
+direct("a directory named rustfmt REFUSES", PIN, "no executable bin/rustfmt", RUSTUP_HOME=str(folder))
+if os.geteuid() != 0:   # root reads a mode-000 directory
+    sealed = TMP / "rustup-sealed"
+    toolchain(sealed, f"{PIN}-{HOSTS[0]}")
+    os.chmod(sealed / "toolchains", 0)
+    direct("an unreadable toolchains directory REFUSES", PIN, "Permission denied", RUSTUP_HOME=str(sealed))
+    os.chmod(sealed / "toolchains", 0o755)
 
 # ════════════════════════════════════════════════════════════════════════════════════════════════
 print("Prettier ratchet (ESM and CJS packages)")
@@ -730,7 +841,7 @@ if HAVE_RUSTFMT:
     check("…and with the Rust file formatted, EPR_META_ACK=1 acknowledges only the unmeasured "
           "Prettier file", r.returncode == 0 and head(m) != before, r.stderr)
 else:
-    print("  ⚠ SKIP mixed missing-tool case: rustup not on PATH")
+    print("  ⚠ SKIP mixed missing-tool case: the pinned rustfmt is not installed")
 
 # ════════════════════════════════════════════════════════════════════════════════════════════════
 print("Failure modes refuse; nothing degrades to success")
@@ -871,8 +982,8 @@ LINT = REPO / ".claude/hooks/lint-check.py"
 a = fixture("advisory")
 
 
-def lint(path):
-    r = run(a, sys.executable, str(LINT), env=env_with(CLAUDE_PROJECT_DIR=str(a)),
+def lint(path, **kw):
+    r = run(a, sys.executable, str(LINT), env=env_with(CLAUDE_PROJECT_DIR=str(a), **kw),
             input=json.dumps({"tool_input": {"file_path": str(path)}}))
     ctx = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"] if r.stdout.strip() else ""
     return r.returncode, ctx
@@ -893,6 +1004,25 @@ if HAVE_NODE and PRETTIER:
           code == 0 and "[Format] ok.ts" in ctx and "prettier" in ctx, ctx)
 code, ctx = lint(a / "docs/readme.md")
 check("a file outside every contract gets nothing and exits 0", code == 0 and ctx == "", ctx)
+# ESLint and Stylelint: the installed tool or a visible line, never npx (it asks the registry).
+npx_marker = TMP / "npx-was-run"
+script(TMP / "npx-stub/npx", f'echo "$@" >> "{npx_marker}"')
+app = a / "app/elohim-app"
+write(app, "src/x.spec.ts", TS_CLEAN)
+write(app, "src/x.css", "a {\n}\n")
+npx_path = f"{TMP / 'npx-stub'}:{BASE_ENV['PATH']}"
+outside = a.parent / "node_modules/.bin"   # above the checkout root, so not this checkout's tool
+for rel, tool in (("src/x.spec.ts", "eslint"), ("src/x.css", "stylelint")):
+    script(outside / tool, "echo '  1:1  error  Outside finding  stub-rule'")
+    code, ctx = lint(app / rel, PATH=npx_path)
+    (outside / tool).unlink()
+    check(f"{tool} not installed: said in the advisory, exit 0, npx not run",
+          code == 0 and f"{tool} is not installed" in ctx and "pnpm install" in ctx
+          and not npx_marker.exists(), ctx)
+    script(app / "node_modules/.bin" / tool, "echo '  1:1  error  Stub finding  stub-rule'")
+    code, ctx = lint(app / rel, PATH=npx_path)
+    check(f"{tool} installed: the package's own tool runs",
+          code == 0 and "Stub finding" in ctx and not npx_marker.exists(), ctx)
 check("clippy is gone from the edit path", "cargo', 'clippy" not in LINT.read_text())
 
 # ════════════════════════════════════════════════════════════════════════════════════════════════

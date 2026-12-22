@@ -47,6 +47,7 @@ child = subprocess.Popen(['sleep', '30']) if os.environ.get('CARGO_CHILD') else 
 lease_file = pathlib.Path(os.environ['BERTH_DIR']) / 'leases.json'
 row = dict(argv=sys.argv[1:], cwd=os.getcwd(), pid=os.getpid(), child=child.pid if child else None,
            env={k: os.environ.get(k) for k in ('RUSTUP_TOOLCHAIN', 'CARGO_BUILD_JOBS', 'CARGO_TARGET_DIR', 'RUSTFLAGS', 'ELOHIM_LSP_FLYCHECK')},
+           auto_install=os.environ.get('RUSTUP_AUTO_INSTALL'),
            leases=json.loads(lease_file.read_text()) if lease_file.exists() else {})
 pathlib.Path(os.environ['CARGO_CAPTURE']).write_text(json.dumps(row))
 print(json.dumps({'reason': 'build-finished', 'success': True}), flush=True)
@@ -67,7 +68,7 @@ sys.exit(int(os.environ.get('CARGO_EXIT', '0')))
                     'CARGO_TARGET_POOL_ROOT': str(self.root / 'pool'),
                     'CARGO_TARGET_POOL_FAMILY': 'test-family',
                     'CARGO_GUARD_PROC_DIR': str(self.proc_dir),
-                    'RUSTUP_TOOLCHAIN': 'inherited-pin', 'RUSTFLAGS': '--cfg unwanted-native-flag'}
+                    'RUSTUP_TOOLCHAIN': 'inherited-pin', 'RUSTUP_AUTO_INSTALL': '1', 'RUSTFLAGS': '--cfg unwanted-native-flag'}
         self.saved = self.package('crates/demo')
         self.flycheck = BIN / 'lsp-flycheck'
 
@@ -168,6 +169,7 @@ def running_heavy():
             proc.communicate(timeout=5)
         row = json.loads(self.capture.read_text())
         self.assertEqual(row['argv'], ['check', '--workspace', '--message-format=json', '--all-targets'])
+        self.assertEqual(row['auto_install'], '0', 'a check never downloads a toolchain')
         self.assertEqual(row['cwd'], str(self.saved.parents[2]))
         self.assertEqual(row['env'], {
             'RUSTUP_TOOLCHAIN': '1.100.0', 'CARGO_BUILD_JOBS': '1', 'RUSTFLAGS': '',
@@ -240,6 +242,7 @@ def running_heavy():
                 self.assertEqual(result.returncode, code, result.stderr)
                 row = json.loads(self.capture.read_text())
                 self.assertEqual(row['argv'], ['check', '--message-format=json', '-p', 'example', '--all-targets'])
+                self.assertEqual(row['auto_install'], '0', 'a check never downloads a toolchain')
                 self.assertEqual(row['cwd'], str(self.saved.parents[1]))
                 self.assertEqual(row['env'], {
                     'RUSTUP_TOOLCHAIN': '1.100.0', 'CARGO_BUILD_JOBS': '1', 'RUSTFLAGS': '',

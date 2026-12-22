@@ -6575,6 +6575,7 @@ class SupervisedCarryWatchTest(CarryWatchFixture):
             self.assertEqual(argv[argv.index("--restart-after") + 1], str(os.getpid()))
             self.assertEqual(follow["cwd"], str(self.store_root))
             self.assertGreaterEqual(follow["timeout"], 3600, "native budgets bound a build, not 60 s")
+            self.assertEqual(follow["env"].get("RUSTUP_AUTO_INSTALL"), "0", "a follow downloads no toolchain")
         said = [i for i, line in enumerate(lines) if "carry-watch: follow " in line]
         ready = lines.index(f"held-tool-watch carry-watch: ready under grant {GRANT}")
         passed = next(i for i, line in enumerate(lines) if " pass E=" in line)

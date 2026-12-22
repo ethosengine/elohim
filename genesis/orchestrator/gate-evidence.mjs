@@ -29,6 +29,7 @@ import { rawModes } from './gate-grade.mjs';
 import { tsGates, tsInventory, tsMatcher } from './gate-typescript.mjs';
 import { COMPILER_GATE_INPUTS, RECIPE_PROGRAMS, isManifestPath, isSiblingGovernancePath, manifestsAt } from './gate-governance-paths.mjs';
 export { COMPILER_GATE_INPUTS, SIBLING_REUSE_GOVERNANCE_PATHS, isSiblingGovernancePath } from './gate-governance-paths.mjs';
+import { RUSTUP_GUARD, pinMissing } from './gate-rustup-guard.mjs';
 import { nativeGateKey, nativeGateState, usesNativeClosure } from './gate-source-state.mjs';
 import { spawnSync } from 'child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'crypto';
@@ -71,7 +72,7 @@ const gateVerdictCapabilities = new Map();
 
 /** Trusted process environment for carry-only Cargo/rustc evaluation outside a candidate tree. */
 export function carryExecutionEnv(env, cargoEnv, cargoHome) {
-  const fenced = { ...env, ...cargoEnv, CARGO_HOME: cargoHome };
+  const fenced = { ...env, ...cargoEnv, CARGO_HOME: cargoHome, ...RUSTUP_GUARD };
   for (const key of ['RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER',
     'CARGO_BUILD_RUSTC', 'CARGO_BUILD_RUSTC_WRAPPER']) {
     delete fenced[key];
@@ -559,7 +560,9 @@ export function rustcHash(project, root, env, cargoEnv, spawn, execution = null)
   try {
     const options = execution
       ? { cwd: execution.cwd, encoding: 'utf8', env: execution.env }
-      : { cwd: resolve(root, project.dir), encoding: 'utf8', env: { ...env, ...cargoEnv } };
+      : { cwd: resolve(root, project.dir), encoding: 'utf8', env: { ...env, ...cargoEnv, ...RUSTUP_GUARD } };
+    // This read runs before run-local-gate.sh refuses an uninstalled pin, so it asks first.
+    if (pinMissing(options.env?.RUSTUP_TOOLCHAIN, options.env, spawn)) return null;
     const r = spawn('rustc', ['-vV'], {
       ...options,
     });
@@ -1609,8 +1612,11 @@ export function gateKeyMaterials(project, {
         ? options
         : { ...options, cwd: execution.cwd, env: execution.env })
       : spawn;
-    const native = usesNativeClosure(project)
-      ? nativeGateState(project, { root, env, run: nativeRun, toolchain: cargoEnv?.RUSTUP_TOOLCHAIN, commit }) : undefined;
+    // The evaluator runs rustc and cargo under the pin, so an absent pin is named before it starts.
+    const pin = cargoEnv?.RUSTUP_TOOLCHAIN;
+    const native = !usesNativeClosure(project) ? undefined
+      : pinMissing(pin, env, nativeRun) ? { miss: `toolchain pin ${pin} is not installed; run: rustup toolchain install ${pin}` }
+        : nativeGateState(project, { root, env, run: nativeRun, toolchain: pin, commit });
     if (native?.miss) return { error: `unavailable (${native.miss})`, dirty: true };
     const fp = gateOnly ? { fingerprints: [] }
       : stepFingerprints(project, commit, { britBin, root, spawn, inputs: inputs?.cls ?? LEGACY_ALL });

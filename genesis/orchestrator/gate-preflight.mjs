@@ -30,6 +30,7 @@ import { appendEvent } from './gate-live.mjs';
 import { applicableTargets, checkCBaseline, hostTripleOf, readDeclaredTargets } from './c-baseline.mjs';
 // gate-runner imports this module too; the cycle is safe because neither calls the other while loading.
 import { gateChildEnv, projectsForChanges } from './gate-runner.mjs';
+import { RUSTUP_GUARD } from './gate-rustup-guard.mjs';
 // Loaded so that a module that fails to load still gives a row, not a stack trace (fleetRollRows).
 let fleetGuard = null;
 let fleetGuardError = null;
@@ -534,7 +535,7 @@ export function checkCargoDeny({ root, projects, spawn = spawnSync, changed = nu
     return row('cargo-deny-bans', 'WARN', 'cargo-deny is not installed, so the deny.toml boundary is not checked on this device (CI still checks it)',
       'cargo install --locked cargo-deny');
   }
-  const r = spawn('cargo', ['deny', '--manifest-path', 'elohim/Cargo.toml', 'check', 'bans'], { cwd: root, encoding: 'utf8' });
+  const r = spawn('cargo', ['deny', '--manifest-path', 'elohim/Cargo.toml', 'check', 'bans'], { cwd: root, encoding: 'utf8', env: { ...process.env, ...RUSTUP_GUARD } });
   if (r.status === 0) return row('cargo-deny-bans', 'ok');
   const tail = String(r.stderr || r.stdout).trim().split('\n').filter(Boolean).slice(-2).join(' | ');
   return row('cargo-deny-bans', 'REFUSED', `deny.toml boundary violation — ${tail}`, 'see deny.toml; cargo deny --manifest-path elohim/Cargo.toml check bans');
@@ -607,7 +608,7 @@ export function checkCargoLocks({ root, projects, spawn = spawnSync, env = proce
   for (const ws of [...workspaces].sort()) {
     const manifest = join(root, ws, 'Cargo.toml');
     const r = spawn('cargo', ['metadata', '--locked', '--offline', '--format-version', '1', '--manifest-path', manifest],
-      { cwd: root, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], env: { ...env, RUSTFLAGS: '', ...(toolchain ? { RUSTUP_TOOLCHAIN: toolchain } : {}) } });
+      { cwd: root, encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], env: { ...env, RUSTFLAGS: '', ...(toolchain ? { RUSTUP_TOOLCHAIN: toolchain } : {}), ...RUSTUP_GUARD } });
     const name = `cargo-lock:${ws}`;
     if (r.status === 0) { rows.push(row(name, 'ok')); continue; }
     const err = String(r.stderr || r.error?.message || '').trim();

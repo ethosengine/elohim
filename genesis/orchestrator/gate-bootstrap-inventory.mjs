@@ -173,7 +173,7 @@ function cargoEnvironmentRows(env, project, declared, unresolved) {
     ...(Object.hasOwn(project.run.cargo, 'rustflags') ? ['RUSTFLAGS'] : [])]);
   for (const [name, value] of Object.entries(env)) {
     if (value == null || value === '' || !pattern.test(name)) continue;
-    if (spec.device.includes(name) || runner.has(name)) continue;
+    if (spec.device.includes(name) || runner.has(name) || spec.only?.[name] === value) continue;
     unresolved.add(`bootstrap cargo setting in the launch environment: ${name}`);
   }
   if (!declared[spec.pinned]) unresolved.add(`bootstrap declared cargo environment does not pin ${spec.pinned}`);

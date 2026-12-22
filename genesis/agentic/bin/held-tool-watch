@@ -522,6 +522,13 @@ def run_command_grouped(argv, timeout=60, cwd=None, env=None, binary=False):
     return run_command(argv, timeout=timeout, cwd=cwd, env=env, group=True, binary=binary)
 
 
+def follow_env():
+    """The follow's environment. It may build under the declared toolchain pin with nobody watching,
+    so an absent pin refuses and is named instead of being downloaded. Only the follow gets this: the
+    launch environment a carried gate is judged on stays the keep-list's (carry_watch_env)."""
+    return {**os.environ, "RUSTUP_AUTO_INSTALL": "0"}
+
+
 def run_follow(argv, timeout, cwd, env, waiting, every=None):
     """(returncode, stdout, stderr) of one `epr bin follow` (F1), which may build for an hour. The
     child leads its own process group; every `every` seconds it still runs, `waiting(seconds)` is
@@ -4608,7 +4615,7 @@ class CarryWatch:
                 sys.stdout.flush()
             try:
                 # --repo names R; the call itself runs in S, as every native call of this watcher does.
-                code, out, err = run_follow(argv, CARRY_FOLLOW_TIMEOUT_S, self.store, dict(os.environ), waiting)
+                code, out, err = run_follow(argv, CARRY_FOLLOW_TIMEOUT_S, self.store, follow_env(), waiting)
             except (OSError, subprocess.SubprocessError) as error:
                 code, out, err = None, "", f"{type(error).__name__}: {_one_line(error)}"
             outcome, kind, detail, record = follow_answer(code, out, err)
@@ -4685,8 +4692,7 @@ class CarryWatch:
                 self.line(f"pre-F1 follow of {each}: waiting ({seconds} s); no carry meanwhile")
                 sys.stdout.flush()
             try:
-                code, out, err = run_follow(argv, CARRY_FOLLOW_TIMEOUT_S, self.store, dict(os.environ),
-                                            waiting)
+                code, out, err = run_follow(argv, CARRY_FOLLOW_TIMEOUT_S, self.store, follow_env(), waiting)
             except (OSError, subprocess.SubprocessError) as error:
                 code, out, err = None, "", f"{type(error).__name__}: {_one_line(error)}"
             followed.append(each)

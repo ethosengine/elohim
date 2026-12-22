@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { RUSTUP_GUARD } from './gate-rustup-guard.mjs';
 import { rawCid } from './scripts/brit-attest.mjs';
 
 export function usesNativeClosure(project) {
@@ -29,7 +30,7 @@ function evaluatorMiss(bin, result) {
  * the tree, never of a device's mode. Every other variable still passes (no allow-list here yet).
  */
 export function sourceStateEnv(env, toolchain) {
-  const out = { ...env, RUSTUP_TOOLCHAIN: toolchain };
+  const out = { ...env, RUSTUP_TOOLCHAIN: toolchain, ...RUSTUP_GUARD };
   delete out.EPR_FOLLOW_SIBLING;
   return out;
 }

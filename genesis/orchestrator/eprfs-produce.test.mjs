@@ -38,6 +38,7 @@ const STUB_EPR = `#!/usr/bin/env node
 const { appendFileSync, writeFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify(['epr', ...args]) + '\\n');
+appendFileSync(process.env.STUB_LOG + '.guard', args.slice(0, 2).join(' ') + '=' + (process.env.RUSTUP_AUTO_INSTALL ?? 'unset') + '\\n');
 const value = flag => args[args.indexOf(flag) + 1];
 if (args[0] === 'bin' && args[3] === 'source-state') {
   appendFileSync(process.env.STUB_LOG + '.readers', require('node:fs').realpathSync(process.argv[1]) + '\\n');
@@ -82,6 +83,7 @@ const { appendFileSync, copyFileSync, chmodSync, mkdirSync, writeFileSync } = re
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify(['cargo', ...args]) + '\\n');
+appendFileSync(process.env.STUB_LOG + '.guard', 'cargo ' + args[0] + '=' + (process.env.RUSTUP_AUTO_INSTALL ?? 'unset') + '\\n');
 if (process.env.STUB_CARGO_FAIL) process.exit(101);
 if (args[0] === 'build' && args.includes('--message-format=json')) {
   // The producer's replay: fresh units, one compiler-artifact line per bin, nothing rebuilt.
@@ -284,6 +286,21 @@ function assertOffered(f, r, target = null) {
 test("build_mode_offers_the_gate_bytes_of_both_bins_with_release_and_cross", (t) => {
   const f = fixture(t);
   assertOffered(f, run(f, "build"));
+});
+
+// Row 133: nothing here downloads a toolchain. `artifact key` and `put` refuse a RUST* variable the
+// method does not record, and recording it would move every sibling's derivation key.
+test("the_toolchain_guard_reaches_cargo_and_describe_and_never_the_method_key_or_put", (t) => {
+  const f = fixture(t);
+  const r = run(f, "build", { RUSTUP_AUTO_INSTALL: "0" });
+  assertOffered(f, r);
+  assert.ok(!r.calls.flat().some((a) => a.startsWith("RUSTUP_AUTO_INSTALL")), "the method does not record it");
+  const seen = readFileSync(f.log + ".guard", "utf8").trim().split("\n");
+  const of = (name) => [...new Set(seen.filter((l) => l.startsWith(name + "=")))];
+  assert.deepEqual(of("cargo build"), ["cargo build=0"]);
+  assert.deepEqual(of("artifact describe"), ["artifact describe=0"]);
+  assert.deepEqual(of("artifact key"), ["artifact key=unset"]);
+  assert.deepEqual(of("artifact put"), ["artifact put=unset"]);
 });
 
 test("test_mode_builds_both_bins_after_the_tests_and_offers_them", (t) => {

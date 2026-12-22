@@ -30,6 +30,8 @@
 # override prints one `[gate] epr producer C baseline check overridden: ...` line. The reason is
 # the checker's stdout; its stderr goes to the gate log.
 set -uo pipefail
+# This script's own rustc, cargo and `describe` never download a toolchain.
+export RUSTUP_AUTO_INSTALL=0
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 tested_head="${1:-}"
@@ -151,7 +153,7 @@ fi
 recorded=()
 while IFS= read -r name; do
   case "$name" in
-    CARGO_HOME | RUSTUP_HOME | CARGO_TARGET_DIR | CARGO_BUILD_JOBS | RUST_TEST_THREADS | RUST_BACKTRACE | RUST_LOG) ;;
+    CARGO_HOME | RUSTUP_HOME | CARGO_TARGET_DIR | CARGO_BUILD_JOBS | RUST_TEST_THREADS | RUST_BACKTRACE | RUST_LOG | RUSTUP_AUTO_INSTALL) ;;
     RUSTFLAGS) ;;
     CARGO_* | RUST*) recorded+=(--env "$name=${!name}") ;;
     CFLAGS_x86_64_unknown_linux_gnu | CXXFLAGS_x86_64_unknown_linux_gnu) recorded+=(--env "$name=${!name}") ;;
@@ -187,6 +189,11 @@ if [[ -z "$head_before_keys" || "$head_before_keys" != "$tested_head" ]]; then
   annotate_release=false
 fi
 
+# RUSTUP_AUTO_INSTALL changes no byte, so the method does not record it and every sibling keeps the
+# same derivation key. `key` and `put` refuse an unrecorded RUST* variable, so they run without it;
+# the pin has just answered rustc and `describe` under the guard.
+unguarded=(env -u RUSTUP_AUTO_INSTALL)
+
 declare -A input
 for bin in "${bins[@]}"; do
   method="$out/method-$bin.json"
@@ -195,7 +202,7 @@ for bin in "${bins[@]}"; do
   said="$("$epr" artifact describe --project eprfs --bin "$bin" "${bin_features[@]}" --rustflags "${RUSTFLAGS-}" \
     --sources "$sources" --crate "${crate[$bin]}" --repo "$repo" --out "$method" \
     "${declared[@]}" "${recorded[@]}" 2>&1)" || skip "describe $bin refused: $(reason_of "$said")"
-  said="$("$epr" artifact key --method "$method" --repo "$repo" --print input 2>"$out/key-$bin.err")" \
+  said="$("${unguarded[@]}" "$epr" artifact key --method "$method" --repo "$repo" --print input 2>"$out/key-$bin.err")" \
     || skip "key $bin refused: $(reason_of "$said
 $(cat "$out/key-$bin.err")")"
   input[$bin]="$(tail -n 1 <<<"$said")"
@@ -224,7 +231,7 @@ fi
 
 declare -A output
 for bin in "${bins[@]}"; do
-  said="$(timeout 600 "$epr" artifact put --method "$out/method-$bin.json" --input "${input[$bin]}" \
+  said="$(timeout 600 "${unguarded[@]}" "$epr" artifact put --method "$out/method-$bin.json" --input "${input[$bin]}" \
     --bytes "$target/debug/$bin" --project eprfs --commit "$tested_head" \
     --release "$release" --release-bin "$bin" "${evidence[@]}" --cross --repo "$repo" --json \
     2>"$out/put-$bin.err")" \

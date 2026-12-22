@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { basename, dirname, posix, resolve } from 'node:path';
+import { RUSTUP_GUARD } from './gate-rustup-guard.mjs';
 
 const hash = text => createHash('sha256').update(text).digest('hex');
 
@@ -90,7 +91,7 @@ export function recipeReader(root, read, hasModule) {
       // About 0.03 s on a quiet device; 5 s ran out on a loaded one. The hook bounds the whole
       // selector at 60 s, so one stuck cargo still leaves time to report what is missing.
       const result = spawnSync('cargo', ['metadata', '--offline', '--no-deps', '--format-version', '1'], {
-        cwd: resolve(root, cwd), encoding: 'utf8', timeout: 30_000, maxBuffer: 8 * 1024 * 1024,
+        cwd: resolve(root, cwd), env: { ...process.env, ...RUSTUP_GUARD }, encoding: 'utf8', timeout: 30_000, maxBuffer: 8 * 1024 * 1024,
       });
       workspaces.set(cwd, result.status === 0 ? { graph: JSON.parse(result.stdout) }
         : { cause: result.error?.code || 'exit ' + (result.status ?? result.signal) });

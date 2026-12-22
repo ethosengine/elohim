@@ -360,6 +360,8 @@ PNPM_HOME="${PNPM_HOME:-/nix/xdg/cache/pnpm}"
 if [ -d "$HOME/.cargo/bin" ] && [[ ":$PATH:" != *":$HOME/.cargo/bin:"* ]]; then
   export PATH="$HOME/.cargo/bin:$PATH"
 fi
+# No check here acquires a toolchain: a rustup proxy whose pin is absent refuses instead of downloading.
+export RUSTUP_AUTO_INSTALL=0
 
 
 ZERO_SHA="0000000000000000000000000000000000000000"
@@ -2563,15 +2565,21 @@ if echo "$CHANGED" | grep -qE "^\.claude/scripts/"; then
     # git exports GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE/GIT_PREFIX into hooks; a harness that
     # spawns git inside a temp repo would then act on THIS repo (epr_habits_test red only under
     # the hook, 2026-09-11) — the same scrub gate-runner.mjs applies to gate children.
+    # Each test writes to its own file, so a red one can show its last lines. A file, not a pipe: a
+    # process a test leaves behind must not hold this leg open. -u keeps a traceback after the output
+    # printed before it.
+    lib_out=$(mktemp -d) || lib_out=""
     if [ "${#lib_parallel_tests[@]}" -gt 0 ]; then
       if ! lib_failed=$(printf '%s\0' "${lib_parallel_tests[@]}" |
         xargs -0 -n 1 -P "${HARNESS_JOBS:-4}" bash -c '
-          lib_test=$1
-          if ! env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX python3 "$lib_test" >/dev/null 2>&1; then
+          lib_test=$2
+          lib_log=${1:+$1/${lib_test##*/}}
+          if ! env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX python3 -u "$lib_test" >"${lib_log:-/dev/null}" 2>&1; then
             printf "%s\n" "$lib_test"
           fi
-        ' _); then
+        ' _ "$lib_out"); then
         echo "[pre-push] ERROR: agentic-library harness workers could not complete."
+        [ -z "$lib_out" ] || rm -rf -- "$lib_out"
         READING_ENDED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
         gate_step_reading 1 agentic-library-harnesses ran \
           "$((SECONDS - READING_STARTED_S))" "$READING_STARTED_AT" "$READING_ENDED_AT"
@@ -2579,7 +2587,8 @@ if echo "$CHANGED" | grep -qE "^\.claude/scripts/"; then
       fi
     fi
     for lib_test in "${lib_serial_tests[@]}"; do
-      if ! env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX python3 "$lib_test" >/dev/null 2>&1; then
+      lib_log=${lib_out:+$lib_out/${lib_test##*/}}
+      if ! env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX python3 -u "$lib_test" >"${lib_log:-/dev/null}" 2>&1; then
         lib_failed="$lib_failed $lib_test"
       fi
     done
@@ -2590,10 +2599,11 @@ if echo "$CHANGED" | grep -qE "^\.claude/scripts/"; then
       echo "!! AGENTIC-LIBRARY HARNESS FAILED:"
       for lib_t in $lib_failed; do
         echo "!!   $lib_t"
+        [ -z "$lib_out" ] || tail -n 15 -- "$lib_out/${lib_t##*/}" 2>/dev/null | cut -c1-240 | sed 's/^/!!     | /'
       done
       echo "!! These guard the governance instruments themselves — the resolver"
       echo "!! cascade, the seam census, the habit register, the measure vocabulary."
-      echo "!! Re-run one for its output:  python3 <path>"
+      echo "!! Re-run one for its whole output:  python3 <path>"
       echo "!!============================================================!!"
       echo ""
       leg_red agentic-library-harnesses "$(printf '%s ' $lib_failed)"
@@ -2606,6 +2616,7 @@ if echo "$CHANGED" | grep -qE "^\.claude/scripts/"; then
     else
       echo "[pre-push] agentic-library harnesses ✓ ($lib_tests_ran green)"
     fi
+    [ -z "$lib_out" ] || rm -rf -- "$lib_out"
     READING_STATUS=0
     [ -z "$lib_failed" ] && [ "$lib_tests_ran" -ne 0 ] || READING_STATUS=1
     READING_ENDED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
