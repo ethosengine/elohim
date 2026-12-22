@@ -69,6 +69,11 @@ def run(repo, *args, data=b'', check=True):
                GIT_AUTHOR_NAME='F3', GIT_COMMITTER_NAME='F3',
                GIT_AUTHOR_EMAIL='f3@example.invalid', GIT_COMMITTER_EMAIL='f3@example.invalid',
                GIT_AUTHOR_DATE='1700000000 +0000', GIT_COMMITTER_DATE='1700000000 +0000')
+    # An installed brit is a launcher that finds its store through HOME, which is
+    # the fixture here. Name the real store, or brit refuses before it runs.
+    env['XDG_DATA_HOME'] = os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local/share')
+    if os.environ.get('BIN_STORE'):
+        env['BIN_STORE'] = os.environ['BIN_STORE']
     return subprocess.run(args, cwd=repo, input=data, capture_output=True, check=check,
                           timeout=30, env=env)
 
@@ -294,6 +299,8 @@ def receive(root, notes):
         [sys.executable, '-B', str(Path(__file__).resolve()), 'guard', str(root)]) + '\n')
     hook.chmod(0o700)
     rejected = push(source, peer, REFS[0], base, 'left')
+    require(b'pre-receive hook declined' in rejected.stderr or not rejected.returncode,
+            f'the push failed before the hook could refuse: {rejected.stderr.decode()}')
     require(rejected.returncode and b'pre-receive hook declined' in rejected.stderr
             and objects(peer) == before and read_ref(peer, REFS[0]) == base, 'missing retention accepted')
     clean(peer)
