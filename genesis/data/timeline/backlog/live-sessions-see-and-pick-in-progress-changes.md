@@ -105,7 +105,11 @@ One way to read this is three surfaces over the same records, outside the text i
 3. **A version history**, like the one in Google Docs, for everyone else: named agreed versions, who
    took part, open one, go back to the room.
 
-Suggestions for the health bar:
+**The health bar stays, for live sessions.** The operator confirmed it after the fork ideas below: "I
+still like the health bar for live-sessions.. we shouldn't lose that". Its home is the live room, where
+people share one line and want to know at a glance whether they are keeping up with it.
+
+Suggestions for how it behaves:
 
 - **It measures drift, not age.** A file nobody has changed for a year is at full health. It drops as
   agreed changes to this artifact arrive that you do not have, and drops faster when they touch lines
@@ -127,13 +131,14 @@ The operator then widened it:
 > rediscover a map from what it is we're looking at.. to subjectively similar territory that could be
 > searched from the known network commons..."
 
-This corrects the health bar above. A bar assumes one line that everyone should be on. There can be
-many rooms, each with its own agreed head, and none is the top one. So the first question the frame
-answers is **where am I?**, and only then **am I keeping up here?**
+This adds to the health bar and does not replace it. The bar works inside a room, where there is one
+line to keep up with. Between rooms there is no such line: there can be many, each with its own agreed
+head, and none is the top one. So the frame answers two questions: **where am I?** and, in a live
+session, **am I keeping up here?**
 
 - **Place.** Which room or fork this is, whose agreement settles it, and where it parted from the
   others. A fork that has long since parted can be fully settled in its own right.
-- **Keeping up.** The health bar measures drift only from the line the reader chose to follow.
+- **Keeping up.** In a live session, the health bar measures drift from that room's own line.
   Distance from another fork is shown as distance, in neutral terms, and never drains it.
 - **Leaving on purpose.** Starting a fork is an ordinary act with its own look. It is not a warning.
 - **The map.** One button goes from the artifact in view to its surroundings, of two kinds that must
