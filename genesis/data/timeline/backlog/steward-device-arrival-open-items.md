@@ -5017,3 +5017,10 @@ A landing trap for each renewal: `genesis/orchestrator/data/**` is a source of E
 `deploy-manifests` step, so an untagged renewal selects an Edge build and its deploy step even while
 the worker is paused. The 2026-11-16 renewal did (`elohim-edge/dev` #1900, dispatched by
 `elohim-orchestrator/dev` #2343); that run found every pod template unchanged and restarted none.
+
+## Row 29, delta 2 (2026-12-22): the elohim lock holds cc 1.11.1
+
+Item 2 of the four changes above is done with the change that lets a device follow ark:
+`elohim/Cargo.lock` holds cc 1.11.1 and blake3 1.8.5, and `declared_targets` lists the `elohim`
+workspace, because ark is now offered to siblings from it. `c-baseline-pin.test.mjs` holds both.
+Items 1, 3 and 4 are still undone.
