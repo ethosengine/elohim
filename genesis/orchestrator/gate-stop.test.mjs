@@ -88,7 +88,14 @@ function fakeGate(dir, { stubborn = false, seconds = 300 } = {}) {
 
 function scratch(t, prefix) {
   const dir = mkdtempSync(resolve(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => {
+    // After-hooks run in the order they were added, so what a fixture let escape is ended here, while
+    // the directory still holds its pid. One left running outlives the suite, and ark refuses the task.
+    for (const file of ['escaped', 'pids/escaped']) {
+      try { process.kill(readPid(resolve(dir, file)), 'SIGKILL'); } catch { /* none, or gone */ }
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
   return dir;
 }
 
@@ -710,7 +717,6 @@ describe('an escaped child does not hang the run', () => {
       `touch "${pids}/marker"`,
       'exit 0',
     ].join('\n') });
-    t.after(() => { try { process.kill(readPid(resolve(fx.pids, 'escaped')), 'SIGKILL'); } catch { /* gone */ } });
     const stopper = stopperFor(fx.run, fx.pids, { immediate: true, marker: 'marker', afterMs: 300 });
     t.after(() => stopper.kill());
     let output = '';
@@ -732,7 +738,6 @@ describe('an escaped child does not hang the run', () => {
       `touch "${dir}/leader-done"`,
       'exit 1',
     ].join('\n'), { mode: 0o755 });
-    t.after(() => { try { process.kill(readPid(resolve(dir, 'escaped')), 'SIGKILL'); } catch { /* gone */ } });
     const { path: run } = openRun({ root: dir, sha: '4'.repeat(40), target: 'test' });
     const { done } = startTap(run, script);
     assert.ok(await waitFor(() => existsSync(resolve(dir, 'leader-done'))));
@@ -758,7 +763,6 @@ describe('an escaped child does not hang the run', () => {
       `echo $$ > "${dir}/leader"`,
       'sleep 300',
     ].join('\n'), { mode: 0o755 });
-    t.after(() => { try { process.kill(readPid(resolve(dir, 'escaped')), 'SIGKILL'); } catch { /* gone */ } });
     const { path: run } = openRun({ root: dir, sha: '2'.repeat(40), target: 'test' });
     const { done } = startTap(run, script, { GATE_STOP_GRACE_MS: '500' });
     assert.ok(await waitFor(() => existsSync(resolve(dir, 'escaped')) && existsSync(resolve(dir, 'leader'))));
