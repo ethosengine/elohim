@@ -4974,3 +4974,17 @@ the selection is incomplete. Settle this before `add` may become the default.
   (`features/dataplane/operator-answers-pain.feature`); whether those alone would mark the run is not known.
 - Next: read the steward that alpha's DNA names and compare it with the binding fixture. Changing the DNA or
   reinstalling is the operator's act.
+
+## Row 36, delta (2026-12-22): the grant is renewed a day before its deadline
+
+The steward was told that the grant expires at 2026-12-23T16:00:00Z and was offered withdrawal or a
+30-day renewal. They answered "Yes take those approvals..", then "Renew the grants as needed please".
+The declaration now runs 2026-12-22T04:25:00Z to 2027-01-21T04:25:00Z with everything else
+unchanged (`genesis/agentic/compute/operations.md` says why it opens now). The next expiry is
+2027-01-21T04:25:00Z. Still owed: the warning some days ahead, in
+`runner-grant-expiry-native-pre-expiry-sense`.
+
+A landing trap for each renewal: `genesis/orchestrator/data/**` is a source of Edge's
+`deploy-manifests` step, so an untagged renewal selects an Edge build and its deploy step even while
+the worker is paused. The 2026-11-16 renewal did (`elohim-edge/dev` #1900, dispatched by
+`elohim-orchestrator/dev` #2343); that run found every pod template unchanged and restarted none.

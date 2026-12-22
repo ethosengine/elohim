@@ -58,4 +58,8 @@ part of the native elohim harness".
 
 ## Next expiry to beat
 
-adam G2 runner grant: **2026-11-23T16:00:00Z**.
+adam G2 runner grant: **2027-01-21T04:25:00Z**.
+
+Delta 2026-12-22: the window that ended 2026-12-23T16:00:00Z was replaced a day early, on the
+steward's words "Renew the grants as needed please". It was raised by a session that was asking
+them about other approvals, not by a sense, so this item stays open.

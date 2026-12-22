@@ -511,6 +511,17 @@ from 7 to 30, because the bootstrap validator refuses a window longer than that 
 `genesis/orchestrator/data/adam-compute-worker.json` and is issued natively by the Edge deploy
 of the landing that carries it; its native action hash is not yet captured.
 
+On 2026-12-22, the day before that window's end, Matthew was offered withdrawal or a 30-day
+renewal. They answered "Yes take those approvals..", then "Renew the grants as needed please". The
+declaration now runs **2026-12-22 04:25:00 UTC through 2027-01-21 04:25:00 UTC** with the same
+parties, scope, reach, rate and bounds. It opens when it was written, and not at the old window's
+end, because the bootstrap validator refuses a declaration whose `issuedAt` or `validFrom` is still
+ahead, and `rotation_ttl_days: 30` allows no window longer than 30 days. The worker is paused
+(`enabled: false`), so the Adam manifest renders byte-identical and no native grant is issued from
+this declaration until the worker is re-enabled and deployed. On the same day they gave the word to
+land it: "you can land the renewal of Adam's runner grant". It lands alone with CI
+told to skip that commit, so nothing is dispatched and nothing deploys; its own gates ran locally.
+
 There is **no automatic renewal**. Before expiry, either disable the Jenkins profile
 and worker through a reviewed deploy-only commit, or explicitly review and replace the
 finite declaration, deploy, capture the new native action hash, then update the profile.
