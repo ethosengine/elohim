@@ -13,7 +13,7 @@
 # The release names the commit that last changed ark's sources, not the landing: `epr bin
 # source-state` reads it, ARK_SOURCE_COMMIT carries it into `ark --version`, and the store
 # refuses an ark that names another. Moving the device's head is not done here: the commit is
-# published only once this push completes, so the next `epr bin follow --tool ark` lands it.
+# published only once this push completes, so the device's next arrival lands it.
 #
 # Nothing here fails a push. Every refusal prints one line
 #   [ark] <what was not done> (<reason>)
@@ -100,7 +100,7 @@ ingested="$("$epr" bin --tool ark ingest "$bytes" --source-commit "$source_commi
 $(cat "$out/ingest.err")")"
 release="$(field "$ingested" cid)"
 [[ -n "$release" ]] || skip "release not registered" "ingest named no release"
-echo "[ark] release $release registered, built from ${source_commit:0:12}; \`epr bin follow --tool ark\` lands it once ${landing:0:12} is on dev"
+echo "[ark] release $release registered, built from ${source_commit:0:12}; the next arrival lands it once ${landing:0:12} is on dev (by hand: \`epr bin follow --tool ark\`, or \`bootstrap\` for the first)"
 
 not_offered="release $release not offered to this person's other devices"
 [[ -n "$declared" ]] ||
@@ -113,6 +113,9 @@ while IFS= read -r name; do
     CARGO_* | RUST*) recorded+=(--env "$name=${!name}") ;;
   esac
 done < <(compgen -e | LC_ALL=C sort)
+# describe resolves the whole workspace offline, and building ark alone fetched only ark's crates.
+(cd "$repo/elohim" && cargo fetch --locked --target "$triple") >"$out/fetch.err" 2>&1 ||
+  skip "$not_offered" "cargo fetch failed: $(tail -n 1 "$out/fetch.err" | cut -c1-240)"
 said="$("$epr" artifact describe --project elohim-ark --bin ark --rustflags "" \
   --sources "elohim/ark/build-manifest.json#gate-ark" --crate elohim/ark/cli --repo "$repo" \
   --out "$out/method.json" "${target_args[@]}" "${recorded[@]}" 2>&1)" ||
