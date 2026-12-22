@@ -1246,7 +1246,13 @@ fn note_with_claim_guard_with_runner(
     // A review, an appointment or an acceptance of another device's commitment, or an appointment
     // here of another device's seat, crosses attributed (`station-record@2`): it names the seat's
     // registered claim, its session and the independence criterion it meets.
-    let household = super::station_crossing::household::read(root);
+    // Only those acts read the household: the read costs a pass over the whole ledger under its
+    // lock, and every other note (each berth message and heartbeat) uses none of it.
+    let household = if judges_across_devices(kind, options) {
+        super::station_crossing::household::read(root)
+    } else {
+        std::rc::Rc::default()
+    };
     let foreign = (!records
         .iter()
         .any(|(cid, record)| cid == &resource && matches!(record, FlowRecord::Commitment(_))))
@@ -1470,6 +1476,16 @@ fn note_with_claim_guard_with_runner(
         store.append(record)?;
     }
     Ok(outcome)
+}
+
+/// Whether this note can concern another device's commitment or seat: a verdict, an appointment, an
+/// acceptance or a seat binding. Every other note keeps this device's own records as its whole
+/// world and never reads the household.
+fn judges_across_devices(kind: NoteKind, options: &super::acceptance::AcceptanceOptions) -> bool {
+    kind == NoteKind::Verdict
+        || options.appoint.is_some()
+        || options.purpose.is_some()
+        || options.bind_actor.is_some()
 }
 
 fn resolve_commit_oid(root: &Path, commit: &str) -> Option<String> {
@@ -2901,5 +2917,42 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn only_an_act_across_devices_reads_the_household() {
+        use super::super::station_crossing::household::was_read;
+        let (dir, _keys, _key_file) = witnessed_fixture();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".eprfs/status")).unwrap();
+        let actor = NoteActor {
+            as_ref: Some("agent:scribe@opus-5".into()),
+            session: None,
+        };
+        note(
+            root,
+            "assertion.md",
+            "observation",
+            "a plain note",
+            None,
+            None,
+            &actor,
+        )
+        .expect("a plain note is recorded");
+        assert!(!was_read(root), "a plain note read the household");
+
+        // A verdict on a commitment this device does not hold looks for it in the household.
+        let elsewhere = super::super::atom_cid(&"another device's commitment".to_string()).unwrap();
+        note(
+            root,
+            &elsewhere.to_string(),
+            "verdict",
+            "a review",
+            None,
+            Some("approved"),
+            &actor,
+        )
+        .expect_err("no device here holds that commitment");
+        assert!(was_read(root), "a verdict did not read the household");
     }
 }
