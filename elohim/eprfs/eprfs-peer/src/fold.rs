@@ -804,7 +804,7 @@ fn fold_events_admitted(
             outcome.refused_cids.push(*cid);
             if let Some((measure, kind)) = crossing_kind(event) {
                 outcome.refused_crossings.push(RefusedCrossing {
-                    validated_station: measure == "station-record@1"
+                    validated_station: matches!(measure, "station-record@1" | "station-record@2")
                         && allow
                             .registry()
                             .get(measure)

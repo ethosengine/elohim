@@ -24,10 +24,19 @@ use serde::{Deserialize, Serialize};
 use super::stations::{self, intent_for, slot};
 use super::{FlowError, FlowResult};
 
+pub mod household;
+
 pub(super) mod posting;
 
 /// The crossing measure (§3).
 pub const MEASURE: &str = "station-record@1";
+/// The attributed crossing measure (§13 as ruled again on 2026-12-21): a verdict, an appointment
+/// or an acceptance that one device's seat recorded across devices, carrying who recorded it, in
+/// which session, under which independence criterion. Every record `station-record@1` carried
+/// keeps its bytes: only a record whose note states an `independence:` criterion crosses as @2.
+pub const MEASURE_V2: &str = "station-record@2";
+/// The three kinds the attributed measure carries.
+pub const KINDS_V2: [&str; 3] = ["verdict", "appoint", "accept"];
 /// Slot 0 of a crossing event.
 pub const TAG: &str = "station:record";
 /// Slot 0 of a store incarnation record (§5).
@@ -56,10 +65,11 @@ pub fn is_crossing_envelope(event: &FlowEvent) -> bool {
     let first = event.classified_as.first().map(String::as_str);
     first == Some(TAG)
         || first == Some(INCARNATION_TAG)
-        || event
-            .classified_as
-            .iter()
-            .any(|slot| slot == &format!("measure:{MEASURE}") || slot == "measure:feedback-claim@1")
+        || event.classified_as.iter().any(|slot| {
+            slot == &format!("measure:{MEASURE}")
+                || slot == &format!("measure:{MEASURE_V2}")
+                || slot == "measure:feedback-claim@1"
+        })
 }
 
 /// Whether `record` is an envelope (see [`is_crossing_envelope`]).
@@ -115,8 +125,41 @@ const SLOTS: [(&str, bool); 12] = [
     ("prose:", false),
 ];
 
-/// Check `event` against the closed schema of `station-record@1` (§3). A folded copy carries a
-/// `via:` slot its receiver added; it is set aside before the check.
+/// The attribution slots `station-record@2` adds to [`SLOTS`], with whether each is required on
+/// every @2 kind. Which of the optional ones a kind carries is checked by kind.
+const SLOTS_V2: [(&str, bool); 11] = [
+    ("actor-claim:", true),
+    ("session:", true),
+    ("independence:", true),
+    ("appoint:", false),
+    ("appointment:", false),
+    ("fulfillment:", false),
+    ("review:", false),
+    ("report-path:", false),
+    ("report-cid:", false),
+    ("scope-cid:", false),
+    ("steward:", false),
+];
+
+/// The note slot a seat's verdict or appointment on another device's commitment is recorded with:
+/// the home device's current fulfilment it judged, fixed when the note is written from the bound,
+/// chain-ordered prefix of that device's crossed records. It crosses as the envelope's
+/// `evidence:`; the note keeps it, so every later repair derives the same pin.
+pub const JUDGED_SLOT: &str = "judged:";
+
+/// The @2 slots only an acceptance carries, all required on it.
+const ACCEPT_SLOTS: [&str; 6] = [
+    "appointment:",
+    "fulfillment:",
+    "review:",
+    "report-path:",
+    "report-cid:",
+    "scope-cid:",
+];
+
+/// Check `event` against the closed schema of `station-record@1`, or of `station-record@2` when
+/// its measure says so (§3). A folded copy carries a `via:` slot its receiver added; it is set
+/// aside before the check.
 ///
 /// # Errors
 ///
@@ -162,9 +205,17 @@ pub fn validate(event: &FlowEvent) -> Result<(), String> {
     subject
         .parse::<Cid>()
         .map_err(|_| "slot 1 is not a station intent CID".to_string())?;
+    let attributed = rest
+        .iter()
+        .any(|slot| *slot == format!("measure:{MEASURE_V2}"));
+    let schema: Vec<(&str, bool)> = if attributed {
+        SLOTS.iter().chain(SLOTS_V2.iter()).copied().collect()
+    } else {
+        SLOTS.to_vec()
+    };
     let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
     for slot in rest {
-        let Some((prefix, value)) = SLOTS
+        let Some((prefix, value)) = schema
             .iter()
             .find_map(|(prefix, _)| slot.strip_prefix(prefix).map(|value| (*prefix, value)))
         else {
@@ -174,17 +225,21 @@ pub fn validate(event: &FlowEvent) -> Result<(), String> {
             return Err(format!("slot `{prefix}` appears twice"));
         }
     }
-    for (prefix, required) in SLOTS {
-        if required && !seen.contains_key(prefix) {
+    for (prefix, required) in &schema {
+        if *required && !seen.contains_key(prefix) {
             return Err(format!("slot `{prefix}` is missing"));
         }
     }
-    if seen.get("measure:") != Some(&MEASURE) {
-        return Err(format!("the measure is not `{MEASURE}`"));
+    let measure = if attributed { MEASURE_V2 } else { MEASURE };
+    if seen.get("measure:") != Some(&measure) {
+        return Err(format!("the measure is not `{measure}`"));
     }
     let kind = seen["reason:"];
     if !KINDS.contains(&kind) {
         return Err(format!("`{kind}` is not a station-record kind"));
+    }
+    if attributed {
+        validate_attribution(kind, &seen)?;
     }
     for prefix in [
         "store:",
@@ -193,6 +248,13 @@ pub fn validate(event: &FlowEvent) -> Result<(), String> {
         "prev:",
         "evidence:",
         "supersedes:",
+        "actor-claim:",
+        "appoint:",
+        "appointment:",
+        "fulfillment:",
+        "review:",
+        "report-cid:",
+        "scope-cid:",
     ] {
         if let Some(value) = seen.get(prefix) {
             value
@@ -224,10 +286,42 @@ pub fn validate(event: &FlowEvent) -> Result<(), String> {
     Ok(())
 }
 
+/// The by-kind rules of `station-record@2`: only a verdict, an appointment or an acceptance is
+/// attributed; an appointment names whom it appoints; an acceptance carries every link the home
+/// device replays; nothing carries a slot its kind does not use; no attribution value is empty.
+fn validate_attribution(kind: &str, seen: &BTreeMap<&str, &str>) -> Result<(), String> {
+    if !KINDS_V2.contains(&kind) {
+        return Err(format!("a `{kind}` is never attributed ({MEASURE_V2})"));
+    }
+    for (prefix, _) in SLOTS_V2 {
+        if seen
+            .get(prefix)
+            .is_some_and(|value| value.trim().is_empty())
+        {
+            return Err(format!("slot `{prefix}` is empty"));
+        }
+    }
+    match (kind, seen.contains_key("appoint:")) {
+        ("appoint", false) => return Err("an appointment needs `appoint:`".into()),
+        ("verdict" | "accept", true) => return Err(format!("a `{kind}` carries no `appoint:`")),
+        _ => {}
+    }
+    for prefix in ACCEPT_SLOTS {
+        match (kind == "accept", seen.contains_key(prefix)) {
+            (true, false) => return Err(format!("an acceptance needs `{prefix}`")),
+            (false, true) => return Err(format!("a `{kind}` carries no `{prefix}`")),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// The shape registry `epr` builds every crossing allow-list with (§4).
 #[cfg(feature = "peer")]
 pub fn shape_registry() -> eprfs_peer::ShapeRegistry {
-    let registry = eprfs_peer::ShapeRegistry::none().with(MEASURE, validate);
+    let registry = eprfs_peer::ShapeRegistry::none()
+        .with(MEASURE, validate)
+        .with(MEASURE_V2, validate);
     #[cfg(feature = "feedback-readings")]
     let registry = registry.with("feedback-claim@1", crate::feedback::summary::validate);
     registry
@@ -254,6 +348,23 @@ pub struct StationRecord {
     pub receiver: AgentRef,
     pub in_scope_of: Cid,
     pub occurred_at: String,
+    /// The `station-record@2` attribution slots, whole (`actor-claim:<cid>`, …), in the order
+    /// [`SLOTS_V2`] lists them. Empty for every record that crosses as `station-record@1`.
+    pub attribution: Vec<String>,
+}
+
+/// The attribution a note carries for `station-record@2`: present only when the note states an
+/// `independence:` criterion (a seat acting across devices wrote it), and then every slot of
+/// [`SLOTS_V2`] the note holds, in that order. `None` when the note states no criterion, or states
+/// one without the claim and session it must name (such a note never crosses attributed).
+fn attribution_of(classified_as: &[String]) -> Option<Vec<String>> {
+    slot(classified_as, "independence:")?;
+    let slots: Vec<String> = SLOTS_V2
+        .iter()
+        .filter_map(|(prefix, _)| slot(classified_as, prefix).map(|v| format!("{prefix}{v}")))
+        .collect();
+    let has = |prefix: &str| slots.iter().any(|s| s.starts_with(prefix));
+    (has("actor-claim:") && has("session:")).then_some(slots)
 }
 
 /// The station a claim's own bytes name: its slot 1 is an address whose intent it satisfies. Read
@@ -274,11 +385,21 @@ pub fn claim_station(commitment: &Commitment) -> Option<(String, Cid)> {
 pub(super) struct Reader {
     claims: HashMap<Cid, (String, Cid)>,
     fulfilled: HashMap<Cid, Cid>,
+    /// Claims another device's store crossed here, by commitment: the station each names, as its
+    /// envelope labels it. Read from folded envelopes earlier in this store, so a seat's verdict,
+    /// appointment or acceptance on one crosses back attributed; never local evidence.
+    crossed: HashMap<Cid, (String, Cid)>,
 }
 
 impl Reader {
     /// The station record `(cid, record)` is, if it is one, given the records before it.
     pub(super) fn read(&mut self, cid: &Cid, record: &FlowRecord) -> Option<StationRecord> {
+        if let FlowRecord::Event(e) = record {
+            if is_folded(e) && e.classified_as.first().map(String::as_str) == Some(TAG) {
+                self.learn_crossed(e);
+                return None;
+            }
+        }
         match record {
             FlowRecord::Commitment(c) => {
                 let (address, intent) = claim_station(c)?;
@@ -299,6 +420,7 @@ impl Reader {
                     receiver: c.receiver.clone(),
                     in_scope_of: c.in_scope_of,
                     occurred_at: c.valid_from.clone().unwrap_or_default(),
+                    attribution: Vec::new(),
                 })
             }
             FlowRecord::Event(e) if !is_folded(e) && !is_crossing_envelope(e) => {
@@ -308,8 +430,45 @@ impl Reader {
         }
     }
 
+    /// Note a claim another device's store crossed here (its first copy wins; copies of one
+    /// origin envelope carry the same station).
+    fn learn_crossed(&mut self, e: &FlowEvent) {
+        let s = &e.classified_as;
+        if slot(s, "reason:") != Some("claim") || validate(e).is_err() {
+            return;
+        }
+        let (Some(commitment), Some(intent), Some(address)) = (
+            cid_slot(s, "commitment:"),
+            s.get(1).and_then(|v| v.parse::<Cid>().ok()),
+            slot(s, "address:"),
+        ) else {
+            return;
+        };
+        self.crossed
+            .entry(commitment)
+            .or_insert_with(|| (address.to_string(), intent));
+    }
+
     fn read_event(&mut self, cid: &Cid, e: &FlowEvent) -> Option<StationRecord> {
         let tag = e.classified_as.first().map(String::as_str);
+        // A note that states an independence criterion is a seat's act across devices: it crosses
+        // attributed (`station-record@2`), on a claim of this store or on one crossed here.
+        let attribution = (e.action == ReaVerb::Cite)
+            .then(|| attribution_of(&e.classified_as))
+            .flatten();
+        if attribution.is_none()
+            && e.action == ReaVerb::Cite
+            && slot(&e.classified_as, "independence:").is_some()
+        {
+            return None;
+        }
+        let foreign = e.action == ReaVerb::Cite
+            && !self.claims.contains_key(&e.resource)
+            && attribution.is_some()
+            && self.crossed.contains_key(&e.resource);
+        if foreign {
+            return self.read_foreign(cid, e, tag, attribution.unwrap_or_default());
+        }
         let (kind, commitment, evidence) = if e.action == ReaVerb::Produce {
             let commitment = *e.fulfills.iter().find(|c| self.claims.contains_key(c))?;
             self.fulfilled.insert(commitment, *cid);
@@ -362,6 +521,67 @@ impl Reader {
             receiver: e.receiver.clone(),
             in_scope_of: e.in_scope_of,
             occurred_at: e.occurred_at.clone(),
+            attribution: if kind == "fulfil" {
+                Vec::new()
+            } else {
+                attribution.unwrap_or_default()
+            },
+        })
+    }
+
+    /// A seat's verdict, appointment or acceptance on a claim another device's store crossed here.
+    /// It always crosses attributed. A verdict or an appointment names as its `evidence:` the home
+    /// device's fulfilment it judged: the [`JUDGED_SLOT`] pin its note was recorded with, which
+    /// `epr flow note` takes from the bound, chain-ordered prefix it resolved the target from. It
+    /// is carried, never re-derived here, so neither the order envelopes arrived in nor a later
+    /// repair can move it (review of 627ffe224a07, E2); a note without the pin crosses with none.
+    /// An acceptance names its review, as a local one does, and its `fulfillment:` pin.
+    fn read_foreign(
+        &self,
+        cid: &Cid,
+        e: &FlowEvent,
+        tag: Option<&str>,
+        attribution: Vec<String>,
+    ) -> Option<StationRecord> {
+        let purpose = slot(&e.classified_as, "purpose:");
+        let judged = cid_slot(&e.classified_as, JUDGED_SLOT);
+        let (kind, evidence) = match (tag, purpose) {
+            (Some("run:verdict"), Some("acceptance")) => {
+                ("accept", cid_slot(&e.classified_as, "review:"))
+            }
+            (Some("run:verdict"), None) => ("verdict", judged),
+            (Some("run:ruling"), _) if slot(&e.classified_as, "appoint:").is_some() => {
+                ("appoint", judged)
+            }
+            _ => return None,
+        };
+        let verdict = matches!(kind, "verdict" | "accept")
+            .then(|| slot(&e.classified_as, "verdict:").map(str::to_string))
+            .flatten();
+        if matches!(kind, "verdict" | "accept")
+            && !matches!(verdict.as_deref(), Some("approved" | "changes-requested"))
+        {
+            return None;
+        }
+        let (address, intent) = self.crossed.get(&e.resource)?.clone();
+        Some(StationRecord {
+            kind,
+            record: *cid,
+            commitment: e.resource,
+            intent,
+            address,
+            evidence,
+            verdict,
+            supersedes: (kind == "accept")
+                .then(|| cid_slot(&e.classified_as, "supersedes:"))
+                .flatten(),
+            wording: None,
+            prose: slot(&e.classified_as, "reason:").map(clip_prose),
+            provider: e.provider.clone(),
+            receiver: e.receiver.clone(),
+            in_scope_of: e.in_scope_of,
+            occurred_at: e.occurred_at.clone(),
+            attribution,
         })
     }
 }
@@ -378,10 +598,15 @@ fn clip_prose(text: &str) -> String {
 /// is immutable, so the same record always derives the same bytes.
 pub fn crossing_event(record: &StationRecord, store: &Cid, prev: Option<&Cid>) -> FlowEvent {
     let build = |prose: Option<&String>| {
+        let measure = if record.attribution.is_empty() {
+            MEASURE
+        } else {
+            MEASURE_V2
+        };
         let mut classified_as = vec![
             TAG.to_string(),
             record.intent.to_string(),
-            format!("measure:{MEASURE}"),
+            format!("measure:{measure}"),
             format!("reason:{}", record.kind),
             format!("store:{store}"),
             format!("record:{}", record.record),
@@ -403,6 +628,7 @@ pub fn crossing_event(record: &StationRecord, store: &Cid, prev: Option<&Cid>) -
             classified_as.push(format!("wording:{wording}"));
         }
         classified_as.push(format!("address:{}", record.address));
+        classified_as.extend(record.attribution.iter().cloned());
         if let Some(prose) = prose {
             classified_as.push(format!("prose:{prose}"));
         }
@@ -927,9 +1153,14 @@ pub fn ledger_len(root: &Path) -> u64 {
 
 /// Whether a station record was appended at or after byte `before` of the store at `root`. When the
 /// store cannot be read, the answer is yes: the repair pass then says why.
+///
+/// The read is the raw ledger, envelopes included, exactly as the repair pass reads it: the
+/// [`Reader`] learns another device's claims only from the envelopes folded here, so a seat's
+/// verdict, appointment or acceptance on a crossed commitment is a station record only in that
+/// view (review of eaaa1163b570, finding E1).
 #[cfg(feature = "peer")]
 fn appended_station_record(root: &Path, before: u64) -> bool {
-    let Ok(prefix) = super::ledger_view::LocalFlowStore::open(root)
+    let Ok(prefix) = super::ledger_view::open_raw_for_crossing(root)
         .and_then(|store| store.records_with_offsets())
     else {
         return true;
@@ -1393,6 +1624,14 @@ struct Crossed {
     verdict: Option<String>,
     supersedes: Option<Cid>,
     wording: Option<String>,
+    /// The station address as the envelope labels it.
+    address: String,
+    evidence: Option<Cid>,
+    receiver: String,
+    in_scope_of: Cid,
+    occurred_at: String,
+    /// The `station-record@2` slots, whole; empty for `station-record@1`.
+    attribution: Vec<String>,
 }
 
 impl Crossed {
@@ -1405,7 +1644,21 @@ impl Crossed {
         origin.classified_as.retain(|slot| !slot.starts_with(VIA));
         let cid = FlowRecord::Event(origin).cid().ok()?;
         let s = &e.classified_as;
+        let attribution = if slot(s, "measure:") == Some(MEASURE_V2) {
+            SLOTS_V2
+                .iter()
+                .filter_map(|(prefix, _)| slot(s, prefix).map(|v| format!("{prefix}{v}")))
+                .collect()
+        } else {
+            Vec::new()
+        };
         Some(Crossed {
+            address: slot(s, "address:").unwrap_or_default().to_string(),
+            evidence: cid_slot(s, "evidence:"),
+            receiver: e.receiver.0.clone(),
+            in_scope_of: e.in_scope_of,
+            occurred_at: e.occurred_at.clone(),
+            attribution,
             provider: e.provider.0.clone(),
             cid,
             device,
@@ -1942,7 +2195,11 @@ fn replay(prefix: &[Crossed]) -> State {
             continue;
         }
         if !claims.contains(&crossed.commitment) {
-            state.unjoined += 1;
+            // An attributed record on another store's claim is that claim's home device's to
+            // judge (Review-crosses): it neither joins this chain's state nor reads as unjoined.
+            if crossed.attribution.is_empty() {
+                state.unjoined += 1;
+            }
             continue;
         }
         if Some(crossed.commitment) != current {

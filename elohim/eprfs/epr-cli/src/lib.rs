@@ -36,6 +36,7 @@ pub mod payload;
 pub mod peer;
 pub mod policy_reason;
 pub mod process;
+pub mod prose;
 pub mod ready;
 pub mod report;
 pub mod repository_validators;

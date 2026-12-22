@@ -1,0 +1,12 @@
+{
+  "id": "prose-sentence-shape",
+  "version": 1,
+  "kind": "sentence-shape",
+  "title": "Sentence and paragraph length (test fixture)",
+  "reason_clause": "short sentences and paragraphs are easier to follow",
+  "weight": 2,
+  "sources": [{"name": "epr-cli test fixture", "licence": "Apache-2.0", "url": ""}],
+  "established_by": "prose engine fixture",
+  "max_sentence_words": 25,
+  "max_paragraph_sentences": 5
+}

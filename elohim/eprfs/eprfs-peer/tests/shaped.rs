@@ -43,7 +43,10 @@ fn station_event(kind: &str, shaped: bool) -> FlowEvent {
 
 #[test]
 fn the_station_measure_is_shaped_only() {
-    assert_eq!(SHAPED_ONLY, ["station-record@1", "feedback-claim@1"]);
+    assert_eq!(
+        SHAPED_ONLY,
+        ["station-record@1", "station-record@2", "feedback-claim@1"]
+    );
 }
 
 #[test]

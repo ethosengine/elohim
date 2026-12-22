@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "epr:schema:prose-rule",
+  "title": "ProseRuleAtom",
+  "description": "Source of truth: this schema defines the five kinds of advice the prose checker can give. The atom id matches the filename stem.",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "required": ["id", "version", "kind", "title", "reason_clause", "weight", "sources", "established_by"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^prose-[a-z0-9-]+$" },
+    "version": { "type": "integer", "minimum": 1 },
+    "title": { "$ref": "#/$defs/text" },
+    "reason_clause": { "$ref": "#/$defs/text" },
+    "weight": { "type": "integer", "minimum": 1, "maximum": 10 },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "licence", "url"],
+        "properties": {
+          "name": { "$ref": "#/$defs/text" },
+          "licence": { "$ref": "#/$defs/text" },
+          "url": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "established_by": { "$ref": "#/$defs/text" }
+  },
+  "oneOf": [
+    {
+      "required": ["entries"],
+      "properties": {
+        "kind": { "const": "substitution" },
+        "entries": { "$ref": "#/$defs/entries" }
+      }
+    },
+    {
+      "required": ["entries", "gloss_markers"],
+      "properties": {
+        "kind": { "const": "term-needs-gloss" },
+        "entries": {
+          "$ref": "#/$defs/entries",
+          "items": { "properties": { "omit": { "const": false } } }
+        },
+        "gloss_markers": { "$ref": "#/$defs/strings", "minItems": 1 }
+      }
+    },
+    {
+      "required": ["frequency_ref", "floor_permille", "min_len"],
+      "properties": {
+        "kind": { "const": "rare-word" },
+        "frequency_ref": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "cid"],
+          "properties": {
+            "path": { "$ref": "#/$defs/text" },
+            "cid": { "$ref": "#/$defs/text" }
+          }
+        },
+        "floor_permille": { "type": "integer", "minimum": 0, "description": "Zipf frequency multiplied by 1000." },
+        "min_len": { "$ref": "#/$defs/positive" }
+      }
+    },
+    {
+      "required": ["max_sentence_words", "max_paragraph_sentences"],
+      "properties": {
+        "kind": { "const": "sentence-shape" },
+        "max_sentence_words": { "$ref": "#/$defs/positive" },
+        "max_paragraph_sentences": { "$ref": "#/$defs/positive" }
+      }
+    },
+    {
+      "required": ["benchmark_ref", "note", "z", "slack_per_1k", "min_count", "min_words", "min_shape_words", "min_benchmark_words", "function_words", "candour_phrases"],
+      "properties": {
+        "kind": { "const": "style-benchmark" },
+        "benchmark_ref": {
+          "description": "A benchmark file (written by epr prose fingerprint --benchmark-out) and the CID its bytes must have.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "cid"],
+          "properties": {
+            "path": { "$ref": "#/$defs/text" },
+            "cid": { "$ref": "#/$defs/text" }
+          }
+        },
+        "note": { "$ref": "#/$defs/text", "description": "How to read what the rule reports, printed once above it." },
+        "z": { "type": "integer", "minimum": 0, "maximum": 100, "description": "A feature is over when its rate exceeds the benchmark's highest chunk and its mean + z standard deviations, by more than slack_per_1k. A word shape or function word must also pass the count expected at that limit by z times its square root. Whole numbers: the CID recipe refuses floats." },
+        "slack_per_1k": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "Occurrences per 1,000 words." },
+        "min_count": { "$ref": "#/$defs/positive", "description": "A feature seen fewer times in the document is not reported." },
+        "min_words": { "$ref": "#/$defs/positive", "description": "A document with fewer words of prose is not judged." },
+        "min_shape_words": { "$ref": "#/$defs/positive", "description": "A document with fewer words of prose has its word shapes and function words left unjudged." },
+        "min_benchmark_words": { "$ref": "#/$defs/positive", "description": "Word shapes and function words are judged only against a benchmark of at least this many words." },
+        "function_words": {
+          "description": "The words measured one by one and kept in a word shape, where every other word becomes _.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 150,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z']*$" }
+        },
+        "candour_phrases": {
+          "description": "Phrases that announce honesty, counted together as the feature `candour`.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z'-]*(?: [a-z][a-z'-]*)*$" }
+        },
+        "named": {
+          "description": "Plain names for features, by mark id, function word or word shape.",
+          "type": "object",
+          "propertyNames": { "anyOf": [
+            { "enum": ["em-dash", "semicolon", "colon", "parentheses", "exclamation-mark", "question-mark", "italic", "bold", "hyphen-chain", "candour"] },
+            { "pattern": " " },
+            { "pattern": "^[a-z][a-z']*$" }
+          ] },
+          "additionalProperties": { "$ref": "#/$defs/text" }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "positive": { "type": "integer", "minimum": 1 },
+    "strings": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/text" } },
+    "entries": {
+      "description": "Each lowercase phrase must occur once. Check uniqueness by phrase separately from whole-entry uniqueness.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["phrase", "suggest", "omit"],
+        "properties": {
+          "phrase": { "type": "string", "pattern": "^[a-z0-9]+(?:[ '-][a-z0-9]+)*$" },
+          "suggest": { "$ref": "#/$defs/strings" },
+          "omit": { "type": "boolean" },
+          "reviewed": { "type": "boolean", "default": false, "description": "Only in a term-needs-gloss rule: a person has reviewed this gloss. Text output shows a gloss only when true; JSON carries it as suggestedGloss either way." }
+        },
+        "if": { "properties": { "omit": { "const": false } } },
+        "then": { "properties": { "suggest": { "minItems": 1 } } }
+      }
+    }
+  }
+}

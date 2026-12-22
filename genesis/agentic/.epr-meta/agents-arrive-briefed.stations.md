@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: agents-arrive-briefed
-version: 31
+version: 32
 ---
 
 - **GS-1b** — each memory contribution carries a scope marker that records where it sits (this device, the steward's space, the collective's space, personal, stale) and what its author said about sharing it
@@ -155,3 +155,9 @@ version: 31
   After: Cross-live-proof
 
   Verify: in the household fixture, A fulfils and B (one session) reviews and accepts; after one fold, A reads accepted, and the acceptance names the independence criterion it met (another admitted device of the same steward). It is refused for an unadmitted or revoked sender, a reviewer device whose statement lists A's store, self-appointment, a missing or reordered prefix, a contested chain, or a superseded commitment. Live: a station fulfilled on one device is accepted by a seat on another.
+
+- **Crossed-acceptance-reads** — a station accepted on its home device through a sibling's acceptance reads accepted in every admitted device's roll-up, on the home device's judgment and never on the accepting device's own record
+
+  After: Review-crosses
+
+  Verify: in the household fixture, after A reads work/A accepted through B's acceptance, the sprint roll-up on B and on a third device reads it accepted with the criterion it met; when A stops reading it accepted (the reviewer's statement lists A's store, or its sender is no longer admitted) they stop within one fold; an acceptance the home device has not judged reads accepted on no device.

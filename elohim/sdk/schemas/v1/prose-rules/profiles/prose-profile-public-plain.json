@@ -1,0 +1,30 @@
+{
+  "id": "prose-profile-public-plain",
+  "version": 3,
+  "title": "Plain writing for the public",
+  "audience": "Anyone who meets the project for the first time and reads it in a second language, on a phone, or in a hurry.",
+  "guide": "genesis/docs/writing-style-guide.md",
+  "rules": [
+    {
+      "rule": "prose-insider-terms@1",
+      "off": false
+    },
+    {
+      "rule": "prose-plain-words@1",
+      "off": false
+    },
+    {
+      "rule": "prose-rare-words@1",
+      "off": false
+    },
+    {
+      "rule": "prose-sentence-shape@1",
+      "off": false
+    },
+    {
+      "rule": "prose-style-benchmark@2",
+      "off": false
+    }
+  ],
+  "established_by": "genesis/docs/writing-style-guide.md"
+}

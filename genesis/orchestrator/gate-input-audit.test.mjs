@@ -675,12 +675,20 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // ../flow/station_files.rs and ../flow/sprint.rs for the station roll-up. Diffing each
   // read set against dev 6679558ca3: those four added, nothing removed, no unresolved
   // reads; the other three sets did not move.
+  // 2026-12-22 (prose checker): cargo-bridge and jenkins-bridge each gained one read, the directory
+  // elohim/eprfs/epr-cli/tests/fixtures/prose-rules, which epr-cli's src/prose/mod.rs test module
+  // loads (fixture_rules and fixture_profiles: the fixture rule atoms, profiles and benchmark).
+  // elohim/eprfs/epr-cli was already in both sets, so it adds no key cost. The live rules that
+  // src/prose/tests.rs reads, elohim/sdk/schemas/v1/prose-rules, add no path: both sets already
+  // held elohim/sdk/schemas/v1. Computed against dev 6a4374f0cd: each read set differs from that
+  // dev's by that one path, nothing was removed and nothing is unresolved; elohim-storage,
+  // steward-node and elohim-ark did not move.
   const expected = new Map([
     ['elohim-storage', '150b352d60a5074db3026f0858799024c245523a00519c7bbab237af40b62192'],
     ['steward-node', 'fdcca772b017218c3844469fe9caaecef8f8ea839a60c99acf4f2ab90ed5698c'],
     ['elohim-ark', '9391ec9f8eebaacca2cfad5c23e7e0e3af6a0d3d3fc6ae60d6763dc1b7b5d9fd'],
-    ['cargo-bridge', '318814266dd6cd1f6808b8277aa2f951b11649ee199089115b648df5aa9cd294'],
-    ['jenkins-bridge', '4c748cb8eb30e47dd20d3a76bc7cabff1e1ff959c3ee23c5320f9a0830ad73cb'],
+    ['cargo-bridge', '1f90ccaf8f3ab0cb551f0e4b36cc9465298050145578b6580c3103cdc1c1e3c9'],
+    ['jenkins-bridge', 'dd4ddf819be863947b00f2fb147690971a21adcf17c47b8c498a1de02e6db121'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));

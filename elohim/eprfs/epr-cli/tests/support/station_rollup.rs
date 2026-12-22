@@ -168,6 +168,7 @@ mod household {
                 receiver: AgentRef(REPOSITORY.into()),
                 in_scope_of: flow::habits::habit_resource("tend").unwrap(),
                 occurred_at: "2026-12-13T00:00:00Z".into(),
+                attribution: Vec::new(),
             };
             let mut prev = None;
             for kind in ["claim", "fulfil"] {

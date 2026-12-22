@@ -79,6 +79,7 @@ fn folded_envelope(promise: cid::Cid) -> FlowRecord {
         receiver: AgentRef("repo:fixture/standalone".into()),
         in_scope_of: flow::body_cid("The intended feature"),
         occurred_at: "2026-12-13T00:00:00Z".into(),
+        attribution: Vec::new(),
     };
     let mut event = crossing_event(&record, &flow::body_cid("a sibling store"), None);
     assert_eq!(event.resource, promise);

@@ -1,11 +1,13 @@
 //! Appointed experiential acceptance: additive notes, with shared admission/read validation.
 //! These local claims establish accountability, not cryptographic peer qualification.
 use std::path::Path;
+use std::rc::Rc;
 
 use cid::Cid;
 use elohim_epr_rea::{ActorStore, Commitment, FlowEvent, FlowRecord, ReaVerb};
 use serde::Deserialize;
 
+use super::station_crossing::household::{CrossedCommitment, Household};
 use super::{body_cid_of_file, confine_under, rel_to_root, FlowError, FlowResult};
 
 /// Optional slots on existing notes. Empty options preserve the historical encoding.
@@ -278,6 +280,63 @@ pub trait EvidenceResources {
         let text = self.read_text(super::repository::DECLARATION)?;
         super::repository::parse_repository_agent(Path::new(super::repository::DECLARATION), &text)
     }
+    /// What admitted siblings recorded on this device's commitments (Review-crosses). A captured
+    /// view reads none: it never falls back to device files.
+    fn household(&self) -> Option<Rc<Household>> {
+        None
+    }
+    /// The device a crossed actor claim was recorded on; `None` for a claim of this device.
+    fn actor_device(&self, _id: &Cid) -> Option<String> {
+        None
+    }
+}
+
+/// Evidence resources with the household's crossed actor claims beside the local ones: a claim
+/// registered here answers from here; a claim an admitted sibling's bound record names answers
+/// from that record, and says which device it came from.
+pub(super) struct WithHousehold<'a, R: ?Sized> {
+    inner: &'a R,
+    household: &'a Household,
+}
+
+impl<'a, R: EvidenceResources + ?Sized> WithHousehold<'a, R> {
+    pub(super) fn new(inner: &'a R, household: &'a Household) -> Self {
+        WithHousehold { inner, household }
+    }
+}
+
+impl<R: EvidenceResources + ?Sized> EvidenceResources for WithHousehold<'_, R> {
+    fn read_text(&self, path: &str) -> FlowResult<String> {
+        self.inner.read_text(path)
+    }
+    fn actor_identity(&self, id: &Cid) -> FlowResult<String> {
+        self.inner.actor_identity(id).or_else(|error| {
+            self.household
+                .actor(id)
+                .map(|actor| actor.identity.clone())
+                .ok_or(error)
+        })
+    }
+    fn actor_session(&self, id: &Cid) -> FlowResult<String> {
+        self.inner.actor_session(id).or_else(|error| {
+            self.household
+                .actor(id)
+                .map(|actor| actor.session.clone())
+                .ok_or(error)
+        })
+    }
+    fn feedback_entry(&self, id: &Cid) -> FlowResult<elohim_epr_rea::feedback::Entry> {
+        self.inner.feedback_entry(id)
+    }
+    fn repository_agent(&self) -> FlowResult<elohim_epr_rea::AgentRef> {
+        self.inner.repository_agent()
+    }
+    fn actor_device(&self, id: &Cid) -> Option<String> {
+        if self.inner.actor_identity(id).is_ok() {
+            return None;
+        }
+        self.household.actor(id).map(|actor| actor.device.clone())
+    }
 }
 
 impl EvidenceResources for Path {
@@ -314,6 +373,9 @@ impl EvidenceResources for Path {
                 ))
             })
     }
+    fn household(&self) -> Option<Rc<Household>> {
+        Some(super::station_crossing::household::read(self))
+    }
 }
 
 impl EvidenceResources for std::path::PathBuf {
@@ -326,6 +388,21 @@ impl EvidenceResources for std::path::PathBuf {
     fn feedback_entry(&self, id: &Cid) -> FlowResult<elohim_epr_rea::feedback::Entry> {
         self.as_path().feedback_entry(id)
     }
+    fn household(&self) -> Option<Rc<Household>> {
+        self.as_path().household()
+    }
+}
+
+/// The pin a seat's verdict or appointment on another device's commitment is recorded with: the
+/// commitment's current fulfilment as the household reads it, from the bound, gap-free prefix of
+/// its home device's chain and in that chain's order, never in the order its envelopes arrived
+/// (review of 627ffe224a07, E2).
+fn judged(target: &CrossedCommitment) -> String {
+    format!(
+        "{}{}",
+        super::station_crossing::JUDGED_SLOT,
+        target.fulfilment
+    )
 }
 
 fn independent_actor(
@@ -338,9 +415,11 @@ fn independent_actor(
     let (implementer, _) = implementer_attribution(root, records, target)?;
     let identity = root.actor_identity(actor)?;
     let implementer_identity = root.actor_identity(&implementer)?;
+    // Across devices the role title is not consulted (ruling of 2026-12-21): the criterion the
+    // crossed record met stands in for it (`household::CRITERION_IN_FORCE`).
     if implementer_identity != promise.provider.0
         || implementer == *actor
-        || identity == promise.provider.0
+        || (identity == promise.provider.0 && root.actor_device(actor).is_none())
     {
         return Err(refused(
             "acceptor must be independent of the attributed implementer",
@@ -479,7 +558,10 @@ impl AcceptanceOptions {
             if kind != "run:ruling" || has_acceptance {
                 return Err(refused("--appoint belongs only to a ruling"));
             }
-            independent_actor(root, records, target, &cid(actor)?)?;
+            // The appointee may be a seat of another admitted device (Review-crosses).
+            let household = super::station_crossing::household::read(root);
+            let resources = WithHousehold::new(root, &household);
+            independent_actor(&resources, records, target, &cid(actor)?)?;
             let mut slots = vec![format!("appoint:{actor}")];
             if let (_, Some(witness)) = implementer_attribution(root, records, target)? {
                 slots.push(format!("implementer-binding:{witness}"));
@@ -517,6 +599,148 @@ impl AcceptanceOptions {
             "scope-cid:{}",
             commitment(records, target)?.in_scope_of
         ));
+        if let Some(previous) = &self.supersedes {
+            cid(previous)?;
+            slots.push(format!("supersedes:{previous}"));
+        }
+        Ok(slots)
+    }
+
+    /// The slots of an appointment or an acceptance a seat here records on another device's
+    /// commitment (Review-crosses, S2). Only what this device holds is checked here: the
+    /// appointee is not the seat itself; the acceptance examines the commitment's current
+    /// fulfilment as it crossed, an approved review and an appointment of this seat (each recorded
+    /// here or crossed bound), and a report pinned here that pins the fulfilment's resource. The
+    /// commitment's home device judges the whole replay when the record crosses back.
+    /// The slots a note on another device's commitment carries beyond its kind's own. A verdict
+    /// or an appointment is pinned to the fulfilment it judged ([`judged`]); an acceptance pins its
+    /// links, each checked against what this device holds.
+    pub(crate) fn foreign_slots(
+        &self,
+        root: &Path,
+        records: &[(Cid, FlowRecord)],
+        target: &CrossedCommitment,
+        household: &Household,
+        seat: &Cid,
+        kind: &str,
+    ) -> FlowResult<Vec<String>> {
+        let has_acceptance = self.purpose.is_some()
+            || self.appointment.is_some()
+            || self.fulfillment.is_some()
+            || self.review.is_some()
+            || self.report.is_some()
+            || self.supersedes.is_some();
+        if self.wording.is_some() || self.bind_actor.is_some() {
+            return Err(refused(
+                "a ruling on another device's commitment belongs to its home device",
+            ));
+        }
+        if let Some(actor) = &self.appoint {
+            if kind != "run:ruling" || has_acceptance {
+                return Err(refused("--appoint belongs only to a ruling"));
+            }
+            if cid(actor)? == *seat {
+                return Err(refused("acceptor cannot appoint itself"));
+            }
+            return Ok(vec![format!("appoint:{actor}"), judged(target)]);
+        }
+        if !has_acceptance {
+            return Ok(if kind == "run:verdict" {
+                vec![judged(target)]
+            } else {
+                vec![]
+            });
+        }
+        if kind != "run:verdict" || self.purpose.as_deref() != Some("acceptance") {
+            return Err(refused(
+                "acceptance metadata needs --kind verdict --purpose acceptance",
+            ));
+        }
+        let pinned = |name: &str, value: &Option<String>| -> FlowResult<Cid> {
+            cid(value
+                .as_deref()
+                .ok_or_else(|| refused(format!("missing --{name}")))?)
+        };
+        let appointment = pinned("appointment", &self.appointment)?;
+        let fulfillment = pinned("fulfillment", &self.fulfillment)?;
+        let review = pinned("review", &self.review)?;
+        if fulfillment != target.fulfilment {
+            return Err(refused(format!(
+                "fulfillment is not the commitment's current fulfilment on its home device ({})",
+                target.fulfilment
+            )));
+        }
+        // A linked record is looked up by its full CID here and among what siblings crossed bound.
+        // Not found is said apart from found and wrong (review of eaaa1163b570, T1): both refuse,
+        // but an unobserved record may still cross, while a mismatch never will.
+        let local = |id: &Cid| {
+            records.iter().find_map(|(c, r)| match r {
+                FlowRecord::Event(e) if c == id => Some(e),
+                _ => None,
+            })
+        };
+        let crossed = |id: &Cid| household.attributed_record(id);
+        let unobserved = |name: &str, id: &Cid| {
+            refused(format!(
+                "the {name} {id} is not observed on this device yet: it is neither recorded here \
+                 nor crossed here bound from an admitted sibling; fold its device's channel, then \
+                 record again"
+            ))
+        };
+        let approved_review = match (local(&review), crossed(&review)) {
+            (Some(e), _) => {
+                e.resource == target.commitment
+                    && e.classified_as.first().map(String::as_str) == Some("run:verdict")
+                    && slot(e, "verdict:") == Some("approved")
+                    && slot(e, "purpose:").is_none()
+            }
+            (None, Some(a)) => {
+                a.commitment == target.commitment
+                    && a.kind == "verdict"
+                    && a.verdict.as_deref() == Some("approved")
+            }
+            (None, None) => return Err(unobserved("review", &review)),
+        };
+        if !approved_review {
+            return Err(refused(
+                "review must be an approved technical verdict on the commitment",
+            ));
+        }
+        let seat_text = seat.to_string();
+        let appoints_seat = match (local(&appointment), crossed(&appointment)) {
+            (Some(e), _) => {
+                e.resource == target.commitment
+                    && e.classified_as.first().map(String::as_str) == Some("run:ruling")
+                    && slot(e, "appoint:") == Some(seat_text.as_str())
+            }
+            (None, Some(a)) => {
+                a.commitment == target.commitment && a.kind == "appoint" && a.appoint == Some(*seat)
+            }
+            (None, None) => return Err(unobserved("appointment", &appointment)),
+        };
+        if !appoints_seat {
+            return Err(refused(
+                "appointment does not appoint this actor to this commitment",
+            ));
+        }
+        let evidence = target
+            .evidence
+            .ok_or_else(|| refused("the fulfilment crossed without its resource"))?;
+        let report = self
+            .report
+            .as_deref()
+            .ok_or_else(|| refused("missing --report"))?;
+        let (path, report_cid) = pinned_file(root, report, None)?;
+        validate_report(root, &path, &report_cid.to_string(), &evidence)?;
+        let mut slots = vec![
+            "purpose:acceptance".to_string(),
+            format!("appointment:{appointment}"),
+            format!("fulfillment:{fulfillment}"),
+            format!("review:{review}"),
+            format!("report-path:{path}"),
+            format!("report-cid:{report_cid}"),
+            format!("scope-cid:{}", target.in_scope_of),
+        ];
         if let Some(previous) = &self.supersedes {
             cid(previous)?;
             slots.push(format!("supersedes:{previous}"));
@@ -605,7 +829,13 @@ pub fn validate_structure(
                 ))
             }
         }
-        if identity == current.provider.0 || slot(current, "actor-claim:") == Some(actor) {
+        // The same claim never appoints itself; on one device, neither does the same actor. Across
+        // devices the role title is not consulted.
+        let same_device =
+            root.actor_device(&cid(actor)?) == slot(current, "via:").map(str::to_string);
+        if (identity == current.provider.0 && same_device)
+            || slot(current, "actor-claim:") == Some(actor)
+        {
             return Err(refused("acceptor cannot appoint itself"));
         }
         return Ok(());
@@ -715,7 +945,7 @@ fn station_acceptance(
     let review_actor = root
         .actor_identity(&review_claim)
         .map_err(|_| unmeasured())?;
-    if review_actor == actor {
+    if review_actor == actor && root.actor_device(&review_claim).is_none() {
         return Err(self_review());
     }
     let (Ok(fulfilling_session), Ok(reviewing_session)) = (

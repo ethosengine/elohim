@@ -1,0 +1,17 @@
+{
+  "id": "prose-insider-terms",
+  "version": 1,
+  "kind": "term-needs-gloss",
+  "title": "Insider terms (test fixture)",
+  "reason_clause": "explain an insider term the first time you use it",
+  "weight": 3,
+  "sources": [{"name": "epr-cli test fixture", "licence": "Apache-2.0", "url": ""}],
+  "established_by": "prose engine fixture",
+  "entries": [
+    {"phrase": "substrate", "suggest": ["the shared foundation"], "omit": false},
+    {"phrase": "attestation", "suggest": ["a signed statement"], "omit": false},
+    {"phrase": "notarized", "suggest": ["recorded and witnessed"], "omit": false},
+    {"phrase": "epr", "suggest": ["a shared record"], "omit": false}
+  ],
+  "gloss_markers": [" is ", " means ", "(", ", a ", ", the "]
+}

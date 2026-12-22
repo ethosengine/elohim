@@ -3494,7 +3494,8 @@ fn peer_intents_on_a_non_device_lists_own_intents_only() {
 }
 
 /// Station-records-cross design §4 and §10 (policy pin): `station-record@1` is listed under
-/// `berth.channel.shaped` with its five kinds and its shape, never under `crosses`, and the
+/// `berth.channel.shaped` with its five kinds and its shape, and `station-record@2` (§13, ruled
+/// again 2026-12-21) with its three attributed kinds, neither under `crosses`, and the
 /// repository's allow-list built with `epr`'s registry has no missing shape.
 #[test]
 fn the_station_record_measure_is_shaped_and_never_listed_under_crosses() {
@@ -3520,10 +3521,18 @@ fn the_station_record_measure_is_shaped_and_never_listed_under_crosses() {
         allow.shape_enabled("feedback-claim@1"),
         cfg!(feature = "feedback-readings")
     );
+    assert!(channel["crosses"].get("station-record@2").is_none());
+    assert_eq!(
+        channel["shaped"]["station-record@2"],
+        serde_json::json!({
+            "kinds": ["verdict", "appoint", "accept"],
+            "shape": "station-record@2"
+        })
+    );
     assert!(!allow
         .missing_shapes()
         .iter()
-        .any(|(name, _)| name == "station-record@1"));
+        .any(|(name, _)| name == "station-record@1" || name == "station-record@2"));
     let none = CrossingAllowList::from_policy_file(&path, &eprfs_peer::ShapeRegistry::none())
         .expect("policy");
     assert_eq!(
@@ -3533,6 +3542,10 @@ fn the_station_record_measure_is_shaped_and_never_listed_under_crosses() {
             (
                 "station-record@1".to_string(),
                 "station-record@1".to_string()
+            ),
+            (
+                "station-record@2".to_string(),
+                "station-record@2".to_string()
             )
         ]
     );
@@ -3578,6 +3591,7 @@ fn folded_station(extra: Vec<FlowEvent>) -> (TempDir, Device, String, HeadTable,
         receiver: AgentRef("repo:ethosengine/elohim".into()),
         in_scope_of: claim_id,
         occurred_at: "2026-12-13T10:00:00Z".into(),
+        attribution: Vec::new(),
     };
     let event = crossing::crossing_event(&record, &store, None);
     let list = CrossingAllowList::from_policy(
@@ -4570,4 +4584,1248 @@ fn standing_readers_are_explicit_even_within_one_roster() {
     let status: serde_json::Value =
         serde_json::from_slice(&call(&host, &["status"]).stdout).unwrap();
     assert_eq!(status["offeredSlots"], 0);
+}
+
+// --- Review-crosses (agents-arrive-briefed/Review-crosses): review, appointment and acceptance
+// --- recorded on one admitted device count for a station fulfilled on another. ---------------
+
+/// One device's seat in the cross-device acceptance fixture: its checkout carries the station
+/// declaration, and every act runs as `epr` with the device's own key.
+fn seat_run(device: &Device, args: &[&str]) -> serde_json::Value {
+    let out = device
+        .command()
+        .current_dir(device.checkout.path())
+        .env("EPR_UNDER_TEST", "1")
+        .env_remove("CODEX_THREAD_ID")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}{}",
+        String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn seat_refused(device: &Device, args: &[&str]) -> String {
+    let out = device
+        .command()
+        .current_dir(device.checkout.path())
+        .env("EPR_UNDER_TEST", "1")
+        .env_remove("CODEX_THREAD_ID")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "{args:?} was admitted: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// Declare and commit station `work/A` in a device's checkout.
+fn declare_work_station(root: &Path) {
+    for (rel, text) in [
+        (".claude/epr-meta/recipes.yaml", "version: 1\nrecipes:\n  - id: fixture\n    version: 1\n    description: Fixture\n    stages:\n      - {name: plan, artifactKind: 'doc:plan', paths: ['plans/*.md']}\n    edges: []\n"),
+        (".epr-meta/work.habit.md", "---\nepr-habit-version: 1\nid: work\nstatus: red\nactive: true\ninvariant: Work together\nretire-when: Done\nchecks: [echo fixture]\n---\n"),
+        (".epr-meta/work.stations.md", "---\nepr-stations-version: 1\nhabit: work\nversion: 1\n---\n\n- **A** — work together\n\n  Verify: it holds.\n"),
+        ("reports/a.md", "# A\n\nDone.\n"),
+    ] {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        git(root, &["add", rel]);
+    }
+    git(root, &["commit", "-qm", "station fixture"]);
+}
+
+/// Cross `from`'s own station envelopes into `to`, as a fold of `from`'s channel would, and cache
+/// `from`'s serve statement on `to` listing `from`'s store (and `extra_stores`).
+fn cross(from: &Device, to: &Device, chain_root: &Device, extra_stores: &[String]) {
+    cross_in(from, to, chain_root, extra_stores, &|_| false);
+}
+
+/// [`cross`], with the envelopes `later` picks held back to a second fetch: one fetch is sorted
+/// into the sender's order, but a fetch truncated before an earlier event folds a later one first
+/// (`eprfs_peer` fold.rs, `order_sender_events`).
+fn cross_in(
+    from: &Device,
+    to: &Device,
+    chain_root: &Device,
+    extra_stores: &[String],
+    later: &dyn Fn(&ChannelEvent) -> bool,
+) {
+    use elohim_epr_cli::flow::station_crossing as crossing;
+    let from_root = from.checkout.path();
+    let to_root = to.checkout.path();
+    let did = from.key.did_key();
+    crossing::repair_at(from_root, &did, crossing::Mode::Write).unwrap();
+    let raw = SidecarFlowStore::open(from_root)
+        .unwrap()
+        .records()
+        .unwrap();
+    let store = crossing::incarnation_of(&raw).unwrap().1;
+    let events: Vec<ChannelEvent> = raw
+        .into_iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(event)
+                if crossing::is_crossing_envelope(&event) && !crossing::is_folded(&event) =>
+            {
+                Some(ChannelEvent {
+                    cid: atom_cid(&event).unwrap(),
+                    event,
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    let (held, first): (Vec<ChannelEvent>, Vec<ChannelEvent>) =
+        events.into_iter().partition(|e| later(e));
+    let list = checked_in_allow_list();
+    for batch in [first, held] {
+        fold_events(
+            &SidecarFlowStore::open(to_root).unwrap(),
+            &did,
+            &batch,
+            &list,
+        )
+        .unwrap();
+    }
+    let mut stores = vec![store.to_string()];
+    stores.extend(extra_stores.iter().cloned());
+    let signed = crossing::Statement {
+        version: crossing::STATEMENT_VERSION.into(),
+        device: did.clone(),
+        chain_root: chain_root.key.did_key(),
+        repository: "repo:ethosengine/elohim".into(),
+        stores,
+        lane_v1: None,
+        lane_ready_v1: None,
+        awareness_v1: None,
+    }
+    .sign(|bytes| from.key.sign(bytes));
+    let seq = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as u64;
+    crossing::cache_statement(
+        to_root,
+        &did,
+        seq,
+        "root",
+        &signed.to_bytes(),
+        Some((
+            &to_root.join(format!(".eprfs/status/participants/{HANDLE}.jsonl")),
+            &chain_root.key.did_key(),
+        )),
+    )
+    .unwrap();
+}
+
+/// What the cross-device fixture leaves: A fulfilled `work/A`; B's one session reviewed it by
+/// CID; A's one session appointed B's seat; B's seat accepted. Each act was crossed to the other
+/// device as a fold would carry it.
+struct CrossDevice {
+    _keys: TempDir,
+    a: Device,
+    b: Device,
+    commitment: String,
+    review: String,
+    appointment: String,
+    acceptance: String,
+}
+
+/// Declare the station on a device and record its checkout as the store its peer serves, so each
+/// station verb there crosses its own record at once (the after-verb pass), as on a live device.
+fn serving_device(device: &Device) {
+    declare_work_station(device.checkout.path());
+    save_served_table(device, device.checkout.path(), None);
+}
+
+/// The kinds and records of a device's own attributed envelopes, read straight after a verb.
+fn attributed_now(device: &Device) -> Vec<(String, String)> {
+    own_attributed(device)
+        .iter()
+        .map(|e| {
+            let slot = |prefix: &str| {
+                e.classified_as
+                    .iter()
+                    .find_map(|s| s.strip_prefix(prefix))
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            (slot("reason:"), slot("record:"))
+        })
+        .collect()
+}
+
+/// `args` with the value after `flag` replaced.
+fn with_flag(mut args: Vec<String>, flag: &str, value: &str) -> Vec<String> {
+    let at = args.iter().position(|a| a == flag).unwrap() + 1;
+    args[at] = value.to_string();
+    args
+}
+
+fn cross_device_acceptance() -> CrossDevice {
+    let (keys, a, b) = household();
+    serving_device(&a);
+    serving_device(&b);
+
+    // A: one session claims and fulfils.
+    let implementer = seat_run(
+        &a,
+        &[
+            "actor",
+            "claim",
+            "--as",
+            "agent:implementer@fixture",
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    )["recordCid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let claim = seat_run(
+        &a,
+        &[
+            "flow",
+            "claim",
+            "--on",
+            "work/A",
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    );
+    let commitment = claim["commitment_cid"].as_str().unwrap().to_string();
+    let done = seat_run(
+        &a,
+        &[
+            "flow",
+            "fulfill",
+            "--on",
+            "work/A",
+            "--report",
+            "reports/a.md",
+            "--status",
+            "DONE",
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    );
+    let fulfillment = done["record_cid"].as_str().unwrap().to_string();
+    let resource = done["evidence"].as_str().unwrap().to_string();
+    cross(&a, &b, &a, &[]);
+
+    // B: one session, the same role title as A's seat, reviews A's commitment by its CID.
+    let seat = seat_run(
+        &b,
+        &[
+            "actor",
+            "claim",
+            "--as",
+            "agent:implementer@fixture",
+            "--session",
+            "seat-b",
+            "--json",
+        ],
+    )["recordCid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(seat, implementer);
+    let review = seat_run(
+        &b,
+        &[
+            "flow",
+            "note",
+            "--on",
+            &commitment,
+            "--kind",
+            "verdict",
+            "--verdict",
+            "approved",
+            "--reason",
+            "technical review passed",
+            "--session",
+            "seat-b",
+            "--json",
+        ],
+    )["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // The verb itself crossed it, attributed, before any repair (review of eaaa1163b570, E1).
+    assert_eq!(
+        attributed_now(&b),
+        [("verdict".to_string(), review.clone())]
+    );
+    cross(&b, &a, &a, &[]);
+
+    // A appoints B's seat; the appointment crosses attributed.
+    let appointment = seat_run(
+        &a,
+        &[
+            "flow",
+            "note",
+            "--on",
+            &commitment,
+            "--kind",
+            "ruling",
+            "--reason",
+            "appoint the sibling's seat",
+            "--appoint",
+            &seat,
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    )["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        attributed_now(&a),
+        [("appoint".to_string(), appointment.clone())]
+    );
+
+    // B accepts, with a report pinning the fulfilment's resource.
+    let report = serde_json::json!({
+        "intent": "the station does what it says", "revision": "fixture",
+        "environment": "household fixture", "actions": ["read the report"],
+        "observations": ["it holds"], "limitations": [],
+        "evidence": [{"path": "reports/a.md", "cid": resource}],
+    });
+    for device in [&a, &b] {
+        std::fs::write(
+            device.checkout.path().join("acceptance.json"),
+            serde_json::to_vec_pretty(&report).unwrap(),
+        )
+        .unwrap();
+    }
+    let accept = |fulfillment: &str| {
+        vec![
+            "flow".to_string(),
+            "note".into(),
+            "--on".into(),
+            commitment.clone(),
+            "--kind".into(),
+            "verdict".into(),
+            "--verdict".into(),
+            "approved".into(),
+            "--reason".into(),
+            "used it against its intent".into(),
+            "--purpose".into(),
+            "acceptance".into(),
+            "--appointment".into(),
+            appointment.clone(),
+            "--fulfillment".into(),
+            fulfillment.to_string(),
+            "--review".into(),
+            review.clone(),
+            "--report".into(),
+            "acceptance.json".into(),
+            "--session".into(),
+            "seat-b".into(),
+            "--json".into(),
+        ]
+    };
+    let refuse = |args: Vec<String>| {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        seat_refused(&b, &args)
+    };
+    // Before A's appointment has crossed to B, an acceptance naming it is refused as not observed
+    // here yet, not as a wrong appointment (review of eaaa1163b570, T1).
+    let unobserved = refuse(accept(&fulfillment));
+    assert!(
+        unobserved.contains(&format!(
+            "the appointment {appointment} is not observed on this device yet"
+        )),
+        "{unobserved}"
+    );
+    cross(&a, &b, &a, &[]);
+    // A review that names no record here is unobserved; one that is observed and wrong says so.
+    let unobserved = refuse(with_flag(accept(&fulfillment), "--review", &resource));
+    assert!(
+        unobserved.contains(&format!(
+            "the review {resource} is not observed on this device yet"
+        )),
+        "{unobserved}"
+    );
+    let wrong = refuse(with_flag(accept(&fulfillment), "--appointment", &review));
+    assert!(
+        wrong.contains("appointment does not appoint this actor to this commitment"),
+        "{wrong}"
+    );
+    let wrong = refuse(with_flag(accept(&fulfillment), "--review", &appointment));
+    assert!(
+        wrong.contains("review must be an approved technical verdict on the commitment"),
+        "{wrong}"
+    );
+    // Refused on B before anything is written: a fulfilment that is not the current one.
+    assert!(refuse(accept(&review)).contains("current fulfilment"));
+    // B's seat cannot appoint itself.
+    let mut own = accept(&fulfillment);
+    own.truncate(4);
+    own.extend(
+        [
+            "--kind",
+            "ruling",
+            "--reason",
+            "appoint myself",
+            "--appoint",
+            &seat,
+            "--session",
+            "seat-b",
+        ]
+        .map(String::from),
+    );
+    assert!(refuse(own).contains("appoint itself"));
+    let args = accept(&fulfillment);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let acceptance = seat_run(&b, &args)["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        attributed_now(&b),
+        [
+            ("verdict".to_string(), review.clone()),
+            ("accept".to_string(), acceptance.clone())
+        ]
+    );
+    cross(&b, &a, &a, &[]);
+    CrossDevice {
+        _keys: keys,
+        a,
+        b,
+        commitment,
+        review,
+        appointment,
+        acceptance,
+    }
+}
+
+/// B's own acts on A's commitment as B's store crosses them: attributed, naming A's commitment and
+/// station, the seat's claim, its session and the criterion.
+fn own_attributed(device: &Device) -> Vec<FlowEvent> {
+    SidecarFlowStore::open(device.checkout.path())
+        .unwrap()
+        .events()
+        .unwrap()
+        .into_iter()
+        .map(|(_, e)| e)
+        .filter(|e| {
+            elohim_epr_cli::flow::station_crossing::is_crossing_envelope(e)
+                && !elohim_epr_cli::flow::station_crossing::is_folded(e)
+                && e.classified_as
+                    .iter()
+                    .any(|s| s == "measure:station-record@2")
+        })
+        .collect()
+}
+
+#[test]
+fn a_sibling_seat_records_on_a_crossed_commitment_and_its_acts_cross_attributed() {
+    let fx = cross_device_acceptance();
+    let slot = |e: &FlowEvent, prefix: &str| {
+        e.classified_as
+            .iter()
+            .find_map(|s| s.strip_prefix(prefix))
+            .map(str::to_string)
+    };
+    let on_b = own_attributed(&fx.b);
+    let kinds: Vec<_> = on_b.iter().map(|e| slot(e, "reason:").unwrap()).collect();
+    assert_eq!(kinds, ["verdict", "accept"]);
+    for e in &on_b {
+        assert_eq!(slot(e, "commitment:"), Some(fx.commitment.clone()));
+        assert_eq!(slot(e, "address:").as_deref(), Some("work/A"));
+        assert_eq!(slot(e, "session:").as_deref(), Some("seat-b"));
+        assert_eq!(slot(e, "independence:").as_deref(), Some("device@1"));
+    }
+    assert_eq!(slot(&on_b[0], "record:"), Some(fx.review.clone()));
+    assert_eq!(slot(&on_b[1], "record:"), Some(fx.acceptance.clone()));
+    assert_eq!(slot(&on_b[1], "appointment:"), Some(fx.appointment.clone()));
+    // A's appointment of B's seat crosses attributed too; A's claim and fulfilment stay @1.
+    let on_a = own_attributed(&fx.a);
+    assert_eq!(on_a.len(), 1);
+    assert_eq!(slot(&on_a[0], "reason:").as_deref(), Some("appoint"));
+    assert_eq!(slot(&on_a[0], "record:"), Some(fx.appointment.clone()));
+}
+
+fn store_of(device: &Device) -> String {
+    let raw = SidecarFlowStore::open(device.checkout.path())
+        .unwrap()
+        .records()
+        .unwrap();
+    elohim_epr_cli::flow::station_crossing::incarnation_of(&raw)
+        .unwrap()
+        .1
+        .to_string()
+}
+
+/// The commitment's evidence as `epr flow context` reads it on its home device.
+fn evidence_of(device: &Device, commitment: &str) -> serde_json::Value {
+    let context = serde_json::to_value(
+        elohim_epr_cli::flow::context::context(
+            device.checkout.path(),
+            ".epr-meta/work.stations.md",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    fn find(value: &serde_json::Value, commitment: &str) -> Option<serde_json::Value> {
+        match value {
+            serde_json::Value::Object(map) => {
+                if map.get("commitment").and_then(|c| c.as_str()) == Some(commitment)
+                    && map.contains_key("acceptance")
+                {
+                    return Some(value.clone());
+                }
+                map.values().find_map(|v| find(v, commitment))
+            }
+            serde_json::Value::Array(items) => items.iter().find_map(|v| find(v, commitment)),
+            _ => None,
+        }
+    }
+    find(&context, commitment).unwrap_or_else(|| panic!("no evidence for {commitment}: {context}"))
+}
+
+#[test]
+fn a_sibling_review_and_acceptance_count_on_the_home_device_with_their_criterion() {
+    let fx = cross_device_acceptance();
+    let (a, b, commitment) = (&fx.a, &fx.b, &fx.commitment);
+    let read = evidence_of(a, commitment);
+    assert!(
+        read["technical_reviews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == &serde_json::json!(fx.review)),
+        "{read}"
+    );
+    // B's own replay of A's chain never reads accepted: the acceptance lives in B's chain, on a
+    // claim B's chain does not hold, and only A judges it.
+    {
+        use elohim_epr_cli::flow::{station_crossing as crossing, stations};
+        let root = b.checkout.path();
+        let raw = SidecarFlowStore::open(root).unwrap().records().unwrap();
+        let readings = crossing::readings(root, &raw, &stations::declared(root));
+        let of_a: Vec<_> = readings.iter().filter(|r| r.address == "work/A").collect();
+        assert!(!of_a.is_empty());
+        for reading in of_a {
+            assert_ne!(
+                reading.recorded_state,
+                Some("accepted"),
+                "{:?}",
+                reading.lines
+            );
+        }
+    }
+    assert_eq!(read["acceptance"], "accepted", "{read}");
+    assert!(
+        read["independence"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("device@1")),
+        "{read}"
+    );
+    assert!(
+        read["acceptance_records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == &serde_json::json!(fx.acceptance)),
+        "{read}"
+    );
+
+    // B's statement now lists A's store: B is no longer another device for A's records.
+    cross(b, a, a, &[store_of(a)]);
+    let read = evidence_of(a, commitment);
+    assert_ne!(read["acceptance"], "accepted", "{read}");
+    assert!(
+        read["crossed"]
+            .to_string()
+            .contains("also lists this device's store"),
+        "{read}"
+    );
+    // Restored, it counts again; then B's statement is gone from A's cache and nothing counts.
+    cross(b, a, a, &[]);
+    assert_eq!(evidence_of(a, commitment)["acceptance"], "accepted");
+    let cache = a
+        .checkout
+        .path()
+        .join(".eprfs/status/crossing-binding.json");
+    let mut held: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    held["devices"]
+        .as_object_mut()
+        .unwrap()
+        .remove(&b.key.did_key());
+    std::fs::write(&cache, serde_json::to_vec(&held).unwrap()).unwrap();
+    let read = evidence_of(a, commitment);
+    assert_ne!(read["acceptance"], "accepted", "{read}");
+    assert!(
+        read["crossed"].to_string().contains("no serve statement"),
+        "{read}"
+    );
+}
+
+/// Review of eaaa1163b570, finding E2, end to end: B requests changes on A's first fulfilment; A
+/// folds that and fulfils again; B approves and accepts the second. A reads accepted: the red on
+/// the first fulfilment is not later than an acceptance of the second. Then B requests changes on
+/// the second: a genuine later red, and A no longer reads accepted.
+#[test]
+fn a_sibling_red_on_an_earlier_fulfilment_recovers_and_a_later_red_still_counts() {
+    let (_keys, a, b) = household();
+    serving_device(&a);
+    serving_device(&b);
+    let seat_of = |device: &Device, session: &str| {
+        seat_run(
+            device,
+            &[
+                "actor",
+                "claim",
+                "--as",
+                "agent:implementer@fixture",
+                "--session",
+                session,
+                "--json",
+            ],
+        )["recordCid"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    seat_of(&a, "seat-a");
+    let commitment = seat_run(
+        &a,
+        &[
+            "flow",
+            "claim",
+            "--on",
+            "work/A",
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    )["commitment_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // The fulfil verb by address; on a fulfilled commitment it appends nothing and reports the
+    // report's evidence address.
+    let fulfil = |on: &str| {
+        seat_run(
+            &a,
+            &[
+                "flow",
+                "fulfill",
+                "--on",
+                on,
+                "--report",
+                "reports/a.md",
+                "--status",
+                "DONE",
+                "--session",
+                "seat-a",
+                "--json",
+            ],
+        )
+    };
+    let first_done = fulfil("work/A");
+    let first = first_done["record_cid"].as_str().unwrap().to_string();
+    cross(&a, &b, &a, &[]);
+    let seat = seat_of(&b, "seat-b");
+    let verdict = |value: &str| {
+        seat_run(
+            &b,
+            &[
+                "flow",
+                "note",
+                "--on",
+                &commitment,
+                "--kind",
+                "verdict",
+                "--verdict",
+                value,
+                "--reason",
+                "read against the station",
+                "--session",
+                "seat-b",
+                "--json",
+            ],
+        )["record_cid"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let red_on_first = verdict("changes-requested");
+    cross(&b, &a, &a, &[]);
+
+    // A addresses the request: the report changes on both checkouts, and A fulfils again.
+    for device in [&a, &b] {
+        let root = device.checkout.path();
+        std::fs::write(root.join("reports/a.md"), "# A\n\nDone, with the change.\n").unwrap();
+        git(root, &["commit", "-qam", "address the requested change"]);
+    }
+    // The verb never fulfils a fulfilled commitment again, but the ledger holds several
+    // productions on one commitment (a production by another means, or a restored record): the
+    // second is A's first fulfilment with the changed report's address, appended as it would be.
+    let done = fulfil(&commitment);
+    assert_eq!(done["appended"], false, "{done}");
+    let resource = done["evidence"].as_str().unwrap().to_string();
+    let old_resource = first_done["evidence"].as_str().unwrap().to_string();
+    assert_ne!(resource, old_resource);
+    let mut store = SidecarFlowStore::open(a.checkout.path()).unwrap();
+    let Some(FlowRecord::Event(mut production)) = store
+        .records()
+        .unwrap()
+        .into_iter()
+        .find(|(cid, _)| cid.to_string() == first)
+        .map(|(_, record)| record)
+    else {
+        panic!("no first fulfilment {first}")
+    };
+    production.resource = resource.parse().unwrap();
+    for slot in production.classified_as.iter_mut() {
+        *slot = slot.replace(&old_resource, &resource);
+    }
+    production.occurred_at = rfc3339(now_unix_s() + 1);
+    let second = store
+        .append(FlowRecord::Event(production))
+        .unwrap()
+        .to_string();
+    assert_ne!(first, second);
+    cross(&a, &b, &a, &[]);
+    let review = verdict("approved");
+    cross(&b, &a, &a, &[]);
+    let appointment = seat_run(
+        &a,
+        &[
+            "flow",
+            "note",
+            "--on",
+            &commitment,
+            "--kind",
+            "ruling",
+            "--reason",
+            "appoint the sibling's seat",
+            "--appoint",
+            &seat,
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    )["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    cross(&a, &b, &a, &[]);
+    let report = serde_json::json!({
+        "intent": "the station does what it says", "revision": "fixture",
+        "environment": "household fixture", "actions": ["read the report"],
+        "observations": ["it holds"], "limitations": [],
+        "evidence": [{"path": "reports/a.md", "cid": resource}],
+    });
+    for device in [&a, &b] {
+        std::fs::write(
+            device.checkout.path().join("acceptance.json"),
+            serde_json::to_vec_pretty(&report).unwrap(),
+        )
+        .unwrap();
+    }
+    let acceptance = seat_run(
+        &b,
+        &[
+            "flow",
+            "note",
+            "--on",
+            &commitment,
+            "--kind",
+            "verdict",
+            "--verdict",
+            "approved",
+            "--reason",
+            "used it against its intent",
+            "--purpose",
+            "acceptance",
+            "--appointment",
+            &appointment,
+            "--fulfillment",
+            &second,
+            "--review",
+            &review,
+            "--report",
+            "acceptance.json",
+            "--session",
+            "seat-b",
+            "--json",
+        ],
+    )["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    cross(&b, &a, &a, &[]);
+
+    let red_line = |record: &str| format!("subsequent evidence requires revalidation: {record}");
+    let read = evidence_of(&a, &commitment);
+    assert_eq!(read["acceptance"], "accepted", "{read}");
+    for counted in [&red_on_first, &review] {
+        assert!(
+            read["technical_reviews"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r == &serde_json::json!(counted)),
+            "{read}"
+        );
+    }
+    assert!(
+        read["acceptance_records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == &serde_json::json!(acceptance)),
+        "{read}"
+    );
+    assert!(
+        !read.to_string().contains(&red_line(&red_on_first)),
+        "{read}"
+    );
+
+    // B now requests changes on the second fulfilment: later in B's chain than its acceptance.
+    let red_on_second = verdict("changes-requested");
+    cross(&b, &a, &a, &[]);
+    let read = evidence_of(&a, &commitment);
+    assert_ne!(read["acceptance"], "accepted", "{read}");
+    assert!(
+        read.to_string().contains(&red_line(&red_on_second)),
+        "{read}"
+    );
+    assert!(
+        !read.to_string().contains(&red_line(&red_on_first)),
+        "{read}"
+    );
+}
+
+/// Start B's peer serving B's checkout under `policy`, on a fresh port; the peer address to fold
+/// from, and the channel root B now serves.
+async fn serve_b(a: &Device, b: &Device, policy: &Path) -> (PeerDaemon, String, String) {
+    let shapes = elohim_epr_cli::flow::station_crossing::shape_registry();
+    let allow = CrossingAllowList::from_policy_file(policy, &shapes).unwrap();
+    let rules = eprfs_peer::Rules::from_policy_file(policy, &shapes).unwrap();
+    let b_store = SidecarFlowStore::open(b.checkout.path()).unwrap();
+    let root = project_channel(&b_store, &allow)
+        .unwrap()
+        .root()
+        .to_string();
+    let port = free_port();
+    let b_signer = DeviceKey::load(&b.key_file).unwrap();
+    let daemon = PeerDaemon::start(PeerConfig {
+        key: PeerKey::load_or_generate(&b.peer_dir()).unwrap(),
+        device: b.key.did_key(),
+        chain_root: a.key.did_key(),
+        flow_root: b.checkout.path().to_path_buf(),
+        roster: b
+            .checkout
+            .path()
+            .join(format!(".eprfs/status/participants/{HANDLE}.jsonl")),
+        state_dir: b.peer_dir(),
+        rules,
+        policy: Some(policy.to_path_buf()),
+        relay: None,
+        listen: Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)),
+        peers: Vec::new(),
+        signer: Arc::new(move |m: &[u8]| b_signer.sign(m)),
+        verifier: Arc::new(|d: &str, m: &[u8], s: &[u8]| device_key::verify(d, m, s)),
+        log: Arc::new(|_: &str| {}),
+        payload_store: None,
+        install: Default::default(),
+        shapes,
+        binding: Default::default(),
+    })
+    .await
+    .unwrap();
+    // The daemon projects on its first tick.
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    (daemon, format!("{}@127.0.0.1:{port}", b.node_id()), root)
+}
+
+/// Review of eaaa1163b570, finding T3: a real two-binary run. `EPR_OLD_RECEIVER` names a released
+/// `epr` that registers `station-record@1` and not `station-record@2`; device A folds B's channel
+/// with that binary as its `epr flow fold`, while B's sender is this build. (a) B's tail is one
+/// attributed `station-record@2` verdict; (b) a `station-record@1` claim follows it. Then this
+/// build folds the same, unchanged head on A. Without `EPR_OLD_RECEIVER` the test says so and
+/// passes without running anything: it is a probe for a named binary, not a simulation of one.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_receiver_refuses_attributed_records_and_this_build_folds_them_after() {
+    let Some(old) = std::env::var_os("EPR_OLD_RECEIVER") else {
+        eprintln!("two-binary probe: SKIPPED, EPR_OLD_RECEIVER is not set; nothing was run");
+        return;
+    };
+    let version = Command::new(&old).arg("--version").output().unwrap();
+    assert!(version.status.success());
+    eprintln!(
+        "two-binary probe: RAN, old receiver {} reports {}",
+        std::path::Path::new(&old).display(),
+        String::from_utf8_lossy(&version.stdout).trim()
+    );
+    let (keys, a, b) = household();
+    serving_device(&a);
+    serving_device(&b);
+    let policy = keys.path().join("pool-policy.json");
+    std::fs::write(
+        &policy,
+        r#"{"berth": {"channel": {"crosses": {}, "shaped": {
+            "station-record@1": {"kinds": ["claim", "fulfil", "verdict", "appoint", "accept"], "shape": "station-record@1"},
+            "station-record@2": {"kinds": ["verdict", "appoint", "accept"], "shape": "station-record@2"}
+        }}}}"#,
+    )
+    .unwrap();
+    for (device, session) in [(&a, "seat-a"), (&b, "seat-b")] {
+        seat_run(
+            device,
+            &[
+                "actor",
+                "claim",
+                "--as",
+                "agent:implementer@fixture",
+                "--session",
+                session,
+                "--json",
+            ],
+        );
+    }
+    let commitment = seat_run(
+        &a,
+        &[
+            "flow",
+            "claim",
+            "--on",
+            "work/A",
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    )["commitment_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    seat_run(
+        &a,
+        &[
+            "flow",
+            "fulfill",
+            "--on",
+            "work/A",
+            "--report",
+            "reports/a.md",
+            "--status",
+            "DONE",
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    );
+    cross(&a, &b, &a, &[]);
+    seat_run(
+        &b,
+        &[
+            "flow",
+            "note",
+            "--on",
+            &commitment,
+            "--kind",
+            "verdict",
+            "--verdict",
+            "approved",
+            "--reason",
+            "read against the station",
+            "--session",
+            "seat-b",
+            "--json",
+        ],
+    );
+    let attributed = own_attributed(&b);
+    assert_eq!(attributed.len(), 1);
+    let attributed = atom_cid(&attributed[0]).unwrap().to_string();
+
+    let b_did = b.key.did_key();
+    let policy_arg = policy.to_str().unwrap().to_string();
+    let fold = |program: &std::ffi::OsStr, peer: &str, root: &str| {
+        let template = a.command();
+        let mut command = Command::new(program);
+        for (key, value) in template.get_envs() {
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
+        }
+        let out = command
+            .args([
+                "flow",
+                "fold",
+                "--from",
+                &b_did,
+                "--root",
+                root,
+                "--repo",
+                a.root(),
+                "--peer",
+                peer,
+                "--policy",
+                &policy_arg,
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(out.status.success(), "{stderr}");
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        (json, stderr)
+    };
+    let folded_from_b = || -> Vec<String> {
+        SidecarFlowStore::open(a.checkout.path())
+            .unwrap()
+            .events()
+            .unwrap()
+            .into_iter()
+            .filter(|(_, e)| via_device(e) == Some(b_did.as_str()))
+            .map(|(_, e)| {
+                e.classified_as
+                    .iter()
+                    .find(|s| s.starts_with("measure:"))
+                    .cloned()
+                    .unwrap_or_default()
+            })
+            .collect()
+    };
+    let refused_on_a = || -> Vec<String> {
+        HeadTable::load(&a.peer_dir())
+            .unwrap()
+            .nacks
+            .get(&b_did)
+            .map(|n| n.refused.iter().cloned().collect())
+            .unwrap_or_default()
+    };
+
+    // (a) The old receiver, B's tail only the attributed verdict: refused, named, nothing folded.
+    let (daemon, peer, root_a) = serve_b(&a, &b, &policy).await;
+    let (json, stderr) = fold(&old, &peer, &root_a);
+    eprintln!("(a) old receiver: {json} {stderr}");
+    assert_eq!(json["appended"], 0, "{json}");
+    assert_eq!(json["refused"], 1, "{json}");
+    assert!(stderr.contains("station-record@2"), "{stderr}");
+    assert!(folded_from_b().is_empty());
+    assert_eq!(refused_on_a(), std::slice::from_ref(&attributed));
+    daemon.shutdown().await;
+
+    // (b) B claims its own station after the verdict: a station-record@1 follows the @2.
+    let stations = b.checkout.path().join(".epr-meta/work.stations.md");
+    let mut text = std::fs::read_to_string(&stations).unwrap();
+    text.push_str("\n- **B** — work together too\n\n  Verify: it holds.\n");
+    std::fs::write(&stations, text).unwrap();
+    git(b.checkout.path(), &["commit", "-qam", "a second station"]);
+    seat_run(
+        &b,
+        &[
+            "flow",
+            "claim",
+            "--on",
+            "work/B",
+            "--session",
+            "seat-b",
+            "--json",
+        ],
+    );
+    let (daemon, peer, root_b) = serve_b(&a, &b, &policy).await;
+    assert_ne!(root_a, root_b);
+    let (json, stderr) = fold(&old, &peer, &root_b);
+    eprintln!("(b) old receiver: {json} {stderr}");
+    assert_eq!(json["appended"], 1, "{json}");
+    assert_eq!(json["refused"], 1, "{json}");
+    assert_eq!(folded_from_b(), ["measure:station-record@1"]);
+
+    // This build, on A, folds the same unchanged head: the verdict it refused now folds.
+    let (json, stderr) = fold(env!("CARGO_BIN_EXE_epr").as_ref(), &peer, &root_b);
+    eprintln!("upgraded receiver: {json} {stderr}");
+    assert_eq!(json["appended"], 1, "{json}");
+    assert_eq!(json["refused"], 0, "{json}");
+    assert!(!stderr.contains("station-record@2"), "{stderr}");
+    let mut folded = folded_from_b();
+    folded.sort();
+    assert_eq!(
+        folded,
+        ["measure:station-record@1", "measure:station-record@2"]
+    );
+    // The one-shot fold records refusals and never retires one, so A's table still lists the
+    // verdict's envelope; the serving daemon retires a refusal whose original now folds under its
+    // allow-list (`recheck_held`, on restart or relist), which this probe does not run.
+    assert_eq!(refused_on_a(), [attributed]);
+    daemon.shutdown().await;
+}
+
+/// Review of 627ffe224a07, E2: the fulfilment a seat judged is pinned when `epr flow note` records
+/// its verdict, from the bound prefix of the home device's chain in that chain's order. B folds A's
+/// records as claim, F2, F1 for A's chain claim -> F1 -> F2: B's red names F2 on its note and on its
+/// envelope, and a later repair emits the same pin.
+#[test]
+fn a_seat_pins_the_fulfilment_it_judged_by_chain_order_not_arrival() {
+    use elohim_epr_cli::flow::station_crossing as crossing;
+    let (_keys, a, b) = household();
+    serving_device(&a);
+    serving_device(&b);
+    for (device, session) in [(&a, "seat-a"), (&b, "seat-b")] {
+        seat_run(
+            device,
+            &[
+                "actor",
+                "claim",
+                "--as",
+                "agent:implementer@fixture",
+                "--session",
+                session,
+                "--json",
+            ],
+        );
+    }
+    let commitment = seat_run(
+        &a,
+        &[
+            "flow",
+            "claim",
+            "--on",
+            "work/A",
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    )["commitment_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let first = seat_run(
+        &a,
+        &[
+            "flow",
+            "fulfill",
+            "--on",
+            "work/A",
+            "--report",
+            "reports/a.md",
+            "--status",
+            "DONE",
+            "--session",
+            "seat-a",
+            "--json",
+        ],
+    )["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // A second production on the commitment, as in the end-to-end E2 test: the verb never fulfils
+    // a fulfilled commitment again, so it is appended as the ledger would hold it.
+    let mut store = SidecarFlowStore::open(a.checkout.path()).unwrap();
+    let Some(FlowRecord::Event(mut production)) = store
+        .records()
+        .unwrap()
+        .into_iter()
+        .find(|(cid, _)| cid.to_string() == first)
+        .map(|(_, record)| record)
+    else {
+        panic!("no first fulfilment {first}")
+    };
+    production.occurred_at = rfc3339(now_unix_s() + 1);
+    let (was, now) = (
+        production.resource.to_string(),
+        elohim_epr_cli::flow::body_cid("a second production"),
+    );
+    production.resource = now;
+    for slot in production.classified_as.iter_mut() {
+        *slot = slot.replace(&was, &now.to_string());
+    }
+    let second = store
+        .append(FlowRecord::Event(production))
+        .unwrap()
+        .to_string();
+    crossing::repair_at(a.checkout.path(), &a.key.did_key(), crossing::Mode::Write).unwrap();
+    // B receives F2 before F1: F1 is held back to a second fetch.
+    let slot = |e: &ChannelEvent| {
+        e.event
+            .classified_as
+            .iter()
+            .find_map(|s| s.strip_prefix("record:"))
+            .unwrap_or_default()
+            .to_string()
+    };
+    cross_in(&a, &b, &a, &[], &|e| slot(e) == first);
+    let arrived: Vec<String> = SidecarFlowStore::open(b.checkout.path())
+        .unwrap()
+        .events()
+        .unwrap()
+        .into_iter()
+        .filter_map(|(_, e)| {
+            e.classified_as
+                .iter()
+                .find_map(|s| s.strip_prefix("record:"))
+                .map(str::to_string)
+        })
+        .filter(|r| *r == first || *r == second)
+        .collect();
+    assert_eq!(arrived, [second.clone(), first.clone()]);
+    let red = seat_run(
+        &b,
+        &[
+            "flow",
+            "note",
+            "--on",
+            &commitment,
+            "--kind",
+            "verdict",
+            "--verdict",
+            "changes-requested",
+            "--reason",
+            "read against the station",
+            "--session",
+            "seat-b",
+            "--json",
+        ],
+    )["record_cid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let note_slots = SidecarFlowStore::open(b.checkout.path())
+        .unwrap()
+        .events()
+        .unwrap()
+        .into_iter()
+        .find(|(cid, _)| cid.to_string() == red)
+        .map(|(_, e)| e.classified_as)
+        .unwrap();
+    assert!(
+        note_slots.contains(&format!("{}{second}", crossing::JUDGED_SLOT)),
+        "{note_slots:?}"
+    );
+    let evidence = || {
+        own_attributed(&b)
+            .iter()
+            .find(|e| e.classified_as.contains(&format!("record:{red}")))
+            .and_then(|e| {
+                e.classified_as
+                    .iter()
+                    .find_map(|s| s.strip_prefix("evidence:"))
+                    .map(str::to_string)
+            })
+    };
+    assert_eq!(evidence(), Some(second.clone()));
+    let again =
+        crossing::repair_at(b.checkout.path(), &b.key.did_key(), crossing::Mode::Write).unwrap();
+    assert_eq!((again.appended, again.divergent), (0, 0), "{again:?}");
+    assert_eq!(evidence(), Some(second));
 }

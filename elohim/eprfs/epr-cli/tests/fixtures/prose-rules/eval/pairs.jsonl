@@ -1,0 +1,3 @@
+{"id": "fixture-1", "source": "epr-cli test fixture", "licence": "Apache-2.0", "before": "We utilize the substrate in order to leverage a number of very peculiar attestation flows.", "after": "We use the shared base to move signed records."}
+{"id": "fixture-2", "source": "epr-cli test fixture", "licence": "Apache-2.0", "before": "Prior to joining, everyone reads the page.", "after": "Before joining, everyone reads the page."}
+{"id": "fixture-3", "source": "epr-cli test fixture", "licence": "Apache-2.0", "before": "People share things.", "after": "People share things."}
