@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-22 (ThinkPad, F3-authority, RED preserved). Commits f40233d59..86a5a301e are on dev. On disposable refs two receivers, on one host with loopback only, each refused an expired grant, a revoked signer and an untested candidate before any ref or object changed, then settled their own offers and verified the signed predecessor and both tips from a new process. ThinkPad passed 44 of 46 Python tests in 403 s; the other two cannot run there. Shem reports all 46 in 630 s and every selected gate green, `eprfs` included. No gate runs those 46 tests. No live ref may use `epr flow carry admit-update` before backlog `steward-device-arrival-open-items` Row 276 closes, a revoked grant is not seen by a sibling (Row 272), and a signer's own green is enough. Review of the fulfilment, acceptance and F3-recovery remain open, and no live switch was made. See ThinkPad genesis/a2o/reports/recovery/f3-authority/f3-authority-report.md.
-    evidence-fingerprint: sha256:66919f7000970307
-    evidence-bytes: 148150
-    evidence-entries: 203
+      DELTA 2026-12-22 (ThinkPad, F3-recovery rehearsed, RED preserved). C, C-ark-reuse and F3-authority are accepted, F3-authority for disposable refs only. Commits a4a0f578 and 6388441f are on dev. On two simulated devices on one host, both landings survived a partition, a winner killed after its dev moved kept its commit, a conflicting mirror refused and the mirror then fast-forwarded to the merge. 2 scenarios and 37 steps passed in 602 s; Shem reports the same in 895 s. Ten simulated holds had a p90 of 3.40 s. F3-recovery stays open: no real landing was timed and GitHub was never unreachable. After the crash the landing was settled by hand, the mirror rule is fixture code, and about 2 of 16 earlier kill and restart cycles did not resume the exchange, cause unknown. No live switch was made. See ThinkPad genesis/a2o/reports/recovery/f3-recovery/f3-recovery-report.md.
+    evidence-fingerprint: sha256:c83d843cafa01a2c
+    evidence-bytes: 149027
+    evidence-entries: 204
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
