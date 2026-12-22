@@ -592,6 +592,23 @@ for Rollup-cost's profile to say.
 
 Least sure: the parameters of §10a (sample size, how it grows with reliance, what closes a disagreement), and whether the household's System 1 is its habits or its devices.
 
+### Added 2026-12-22: from a steward asking how the epic was going
+
+The steward's direction: "I like that you have granularity on the not started -> acceptance -> habits
+dimension those should be views/folds over the same work/valueflows". The read built from this design
+already is that fold: `epr flow stations --sprint --on <plan>` gave the CI/CD plan's 40 stations, both
+readings and each habit in under five seconds. Three gaps showed in use:
+
+- **The session asked did not know the read exists.** It joined three sources by hand, counted every
+  station of the plan's six habits, and answered 141 where the plan has 40. The `station-keeping` and
+  `valueflow-authoring` skills do not name the command, and neither does the arrival line's help for
+  this question. This is an `agents-arrive-briefed` failure and not a missing fold.
+- **The scope's own history is not shown.** The plan went from 33 stations to 40, and the steward read
+  that as a shifted baseline. The read should say what was added, split or retired since a named
+  revision, so that growth in the plan is not mistaken for lost progress.
+- **The answer depends on the checkout's age, quietly.** From a checkout behind `dev` the same command
+  counted 33 stations. It prints `working tree`; it should say when the plan it read is behind.
+
 ## 13. Review and ruling
 
 Reviewed by Codex astra 6.3 on 2026-12-20; its report and the prompt it answered are kept, untracked, in the main checkout at `genesis/local-dev/station-rollup/`. A second check of this revision by an Opus seat the same day found §11 out of step with the reworded stations and the household states undefined against what crossed records establish; both are corrected here. The verdict was FIX FIRST on four items.
