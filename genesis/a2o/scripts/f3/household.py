@@ -11,8 +11,15 @@ then the household is also the only writable directory. Without bwrap, `unshare 
 the rest of the disk stays writable. The supervisor looks at the namespace it is in and starts
 nothing unless loopback is its only interface. It stops the daemons by the pids it started.
 
-No fixture grant exists yet: see Household.grant.
+Each device's checkout belongs to a disposable collective whose first Steward is that made-up
+person, recorded as standing. The steward of the real repository allowed this on 2026-12-21, for a
+collective that exists only under the temporary directory: epr refuses a Fixture as steward of
+record, so nothing less lets a real clause be recorded and expire. See Household.grant for who may
+run it.
 """
+import base64
+import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -31,6 +38,8 @@ HANDLE = 'f3-fixture'
 PROJECT = 'f3-fixture'
 OTHER_PROJECT = 'f3-fixture-other'
 ROSTER = Path('.eprfs/status/participants') / f'{HANDLE}.jsonl'
+COLLECTIVE = '.epr-meta/collective.json'
+SESSION = 'f3-steward'
 MEASURES = Path(__file__).resolve().parents[4] / '.claude/epr-meta/measures.yaml'
 SYSTEM_PATH = '/usr/bin:/bin'
 CROSSES = {'gate-verdict@1': ['verdict'], 'dev-landing@1': ['grant']}
@@ -48,6 +57,48 @@ def binary():
 def executable(path, body):
     path.write_text('#!/bin/sh\n' + body + '\n')
     path.chmod(0o700)
+
+
+def cbor(value):
+    """Canonical dag-cbor for the shapes an affiliation holds: maps, text, whole numbers and null."""
+    def head(major, n):
+        if n < 24:
+            return bytes([major << 5 | n])
+        size = 1 if n < 256 else 2
+        return bytes([major << 5 | 23 + size]) + n.to_bytes(size, 'big')
+    if value is None:
+        return b'\xf6'
+    if isinstance(value, int):
+        return head(0, value)
+    if isinstance(value, str):
+        return head(3, len(value.encode())) + value.encode()
+    pairs = sorted(value.items(), key=lambda pair: (len(pair[0]), pair[0]))
+    return head(5, len(pairs)) + b''.join(cbor(k) + cbor(v) for k, v in pairs)
+
+
+def cid(codec, body):
+    raw = bytes([1, codec, 0x12, 32]) + hashlib.sha256(body).digest()
+    return 'b' + base64.b32encode(raw).decode().lower().rstrip('=')
+
+
+def found_collective(checkout):
+    """A collective of this checkout alone, and its founding Steward line. epr has no command for that
+    first line, because every other one needs a sponsor; it checks the identifier when it reads."""
+    declaration = checkout / COLLECTIVE
+    declaration.write_text(json.dumps(dict(
+        version=1, id='collective:f3/fixture', displayName='F3 disposable household',
+        charter='Exists only while the F3 trial runs. Its people are made up.',
+        participation='registered-local-session', supersedes=[],
+        registry=dict(catalog='none', constitutionalParentId='none', governanceLayer='workplace', reach='private'),
+        sourceRules=[dict(path='.epr-meta', maxLocality='workspace')])))
+    record = dict(version=1, member=f'human:{HANDLE}', memberKind='Person', role='Steward', standing='Standing',
+                  collective=dict(cid=cid(0x55, declaration.read_bytes()), path=COLLECTIVE),
+                  sponsor=None, actsFor=None, withdrawn=None,
+                  since=datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%dT%H:%M:%SZ'))
+    status = checkout / '.eprfs/status'
+    status.mkdir(parents=True)
+    (status / 'affiliations.jsonl').write_text(
+        json.dumps(dict(cid=cid(0x71, cbor(record)), record=record, signature='unsigned')) + '\n')
 
 
 def confined(base, *command):
@@ -111,20 +162,27 @@ class Device:
                 Path(env[key]).mkdir(mode=0o700)
         # env -i: no variable of the caller's reaches epr, whoever runs the wrapper.
         env.update(PATH=home.path, EPR_BIN=str(home.epr), EPR_PEER_RELAYS='off', LC_ALL='C')
-        words = [f'{key}={value}' for key, value in env.items()]
-        executable(self.epr, 'exec /usr/bin/env -i ' + shlex.join([*words, str(home.epr)]) + ' "$@"')
+        def wrapper(path, env):
+            words = [f'{key}={value}' for key, value in env.items()]
+            executable(path, 'exec /usr/bin/env -i ' + shlex.join([*words, str(home.epr)]) + ' "$@"')
+
+        wrapper(self.epr, env)
+        # The steward's own session, the one place that must be moored to record a grant.
+        self.steward = self.dir / 'epr-steward'
+        wrapper(self.steward, env | {'BERTH_BIN': str(home.bin / 'berth-moored')})
 
         (self.checkout / '.epr-meta').mkdir()
         (self.checkout / '.epr-meta/repository.yaml').write_text('version: 1\nagent: repo:f3/fixture\n')
         (self.checkout / 'README').write_text('F3 fixture\n')
+        found_collective(self.checkout)
         run(self.checkout, 'git', 'init', '-q')
         run(self.checkout, 'git', 'add', '-A')
         run(self.checkout, 'git', 'commit', '-q', '-m', 'F3 fixture')
-        (self.checkout / '.eprfs/status/participants').mkdir(parents=True)
+        (self.checkout / '.eprfs/status/participants').mkdir()
         (self.checkout / '.eprfs/status/flows.jsonl').touch()
 
-    def run(self, *args, check=True):
-        result = subprocess.run([self.epr, *map(str, args)], cwd=self.checkout, text=True,
+    def run(self, *args, check=True, epr=None):
+        result = subprocess.run([epr or self.epr, *map(str, args)], cwd=self.checkout, text=True,
                                 capture_output=True, timeout=60)
         require(not check or result.returncode == 0,
                 f'epr {shlex.join(map(str, args))} on {self.name} exited '
@@ -137,6 +195,12 @@ class Device:
 
     def json(self, *args):
         return json.loads(self.at(*args, '--json').stdout)
+
+    def covenant(self, kind, quote, *args):
+        """Record one clause of the made-up steward's in this checkout."""
+        return json.loads(self.run(
+            'covenant', 'record', '--repo', self.checkout, '--session', SESSION, '--kind', kind,
+            '--party', f'human:{HANDLE}', '--quote', quote, *args, '--json', epr=self.steward).stdout)
 
 
 def role(device):
@@ -160,8 +224,15 @@ class Household:
         # Nothing here may ask berth. The stand-in records the question and refuses it.
         self.calls = self.base / 'berth-calls'
         executable(self.bin / 'berth', f'echo "$*" >>{shlex.quote(str(self.calls))}\nexit 1')
+        mooring = dict(session=SESSION, runtime='claude-code', model='fixture', task='fixture grant',
+                       writes=[], seenS=0)
+        status = json.dumps(dict(moorings=[mooring], siblings=[], devices=[], unavailable=[]))
+        executable(self.bin / 'berth-moored', '# status-json@1\n[ "$*" = "status --json" ] || exit 1\n'
+                   f'echo {shlex.quote(status)}')
+        self.grants = []
         # An installed brit is a launcher that finds its store through XDG_DATA_HOME.
-        words = ['XDG_DATA_HOME=' + (os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local/share'))]
+        # It also runs whatever BRIT_BUILD_REF_BIN names, which here would be this wrapper again.
+        words = ['-u', 'BRIT_BUILD_REF_BIN', 'XDG_DATA_HOME=' + (os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local/share'))]
         if os.environ.get('BIN_STORE'):
             words.append('BIN_STORE=' + os.environ['BIN_STORE'])
         for tool in ('brit', 'brit-build-ref'):
@@ -207,15 +278,19 @@ class Household:
         dict(device=<did>, grant=<commitment CID>, until=<validUntil, epoch seconds>).
         It covers PROJECT and OTHER_PROJECT.
 
-        Not written, because the CLI refuses it for a fixture person. The clause first needs an
-        affirmsStewardOfRecord by an active Steward of the checkout's collective whose standing is
-        not Fixture (epr-cli/src/flow/memory/import.rs, steward_refusal), and a collective's first
-        Steward is never a Fixture. Calling this made-up person a real Steward would pass that
-        check by a false record. A spawned agent may not record a clause at all. The steward
-        decides how a disposable household gets a grant; nothing here stands in for one.
+        epr records it through its ordinary checks; only the berth mooring is a stand-in. Running
+        this records covenant clauses, which a spawned agent may not do: a main session or a person
+        runs the tests that need it.
         """
-        raise ValueError('no fixture grant: epr covenant refuses a Fixture steward, '
-                         'and the steward has not ruled on another way')
+        if device not in self.grants:
+            device.at('actor', 'claim', '--as', f'human:{HANDLE}', '--session', SESSION)
+            device.covenant('affirmsStewardOfRecord', 'fixture: yes, I stand')
+        self.grants.append(device)
+        until = int(time.time()) + seconds
+        stamp = datetime.datetime.fromtimestamp(until, datetime.UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+        clause = device.covenant('grantsCarry', f'fixture: carry these branches, {len(self.grants)}',
+                                 '--valid-until', stamp, '--project', PROJECT, OTHER_PROJECT, '--ref', *refs)
+        return dict(device=device.did, grant=clause['commitment'], until=until)
 
     def verdict(self, device, commit, closure, success=True, project=PROJECT):
         """One gate verdict in this device's own log. Returns the row a sibling should come to hold."""
