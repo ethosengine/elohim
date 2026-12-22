@@ -320,12 +320,19 @@ fn advice_lists_only_what_an_edit_adds_and_is_empty_for_a_clean_edit() {
         )
         .expect("the document checks");
     let block = report::advice(&file, ADVICE_LIMIT);
-    assert!(block.starts_with("prose advice for doc.md ("), "{block}");
+    assert!(block.starts_with("prose advice: "), "{block}");
     assert!(block.contains("  L2 score "), "{block}");
     assert!(
-        block.contains("substitution \"utilize\" → use [prose-plain-words]"),
+        block.contains("substitution \u{2192} use [prose-plain-words]"),
         "{block}"
     );
+    assert!(!block.contains("utilize"), "{block}");
+    let quoted = report::quoted(&file, ADVICE_LIMIT);
+    assert!(quoted["worst"][0]["findings"]
+        .as_array()
+        .expect("its findings")
+        .iter()
+        .any(|f| f["text"] == "utilize" && f["suggest"][0] == "use"));
     let same = engine
         .check_text(
             "doc.md",
@@ -755,7 +762,8 @@ fn advice_names_a_style_habit_only_when_the_edit_adds_to_it() {
     assert_eq!(advise(&format!("{prior}We sat down.\n")), "");
     let block = advise(&format!("{prior}We sat \u{2014} down.\n"));
     assert!(block.contains("dashes used as asides"), "{block}");
-    assert!(block.contains("L91 \"We sat \u{2014} down.\""), "{block}");
+    assert!(block.contains("; L91 ["), "{block}");
+    assert!(!block.contains("We sat"), "{block}");
 }
 
 #[test]
@@ -792,15 +800,15 @@ fn text_output_shows_a_gloss_only_once_it_is_reviewed() {
     let mut file = engine
         .check_text("d.md", text, DocKind::Markdown, None, 5, None)
         .expect("the document checks");
-    let shown = report::advice(&file, ADVICE_LIMIT);
+    let report = engine.report(vec![file.clone()], None);
+    let shown = report.text();
     assert!(
-        shown
-            .contains("\"substrate\" \u{2192} explain it where it first appears, or link its home"),
+        shown.contains(
+            "term-needs-gloss \u{2192} explain it where it first appears, or link its home"
+        ),
         "{shown}"
     );
-    let report = engine.report(vec![file.clone()], None);
     assert!(!shown.contains("the shared foundation"), "{shown}");
-    assert!(!report.text().contains("the shared foundation"));
     let json: serde_json::Value = serde_json::from_str(&report.json()).expect("it parses");
     assert_eq!(
         json["files"][0]["findings"][0]["suggestedGloss"],
@@ -809,7 +817,7 @@ fn text_output_shows_a_gloss_only_once_it_is_reviewed() {
 
     let gloss = file.findings[0].suggested_gloss.as_mut();
     gloss.expect("a gloss").reviewed = true;
-    let shown = report::advice(&file, ADVICE_LIMIT);
+    let shown = engine.report(vec![file], None).text();
     assert!(
         shown.contains("(reviewed gloss: the shared foundation)"),
         "{shown}"
@@ -872,7 +880,7 @@ fn the_validator_reference_reaches_the_policy_and_its_pin_is_checked() {
     let ValidatorOutcome::Classified { reason, evidence } = judge(None) else {
         panic!("the live profile must judge");
     };
-    assert!(reason.contains("\"utilize\" → use"), "{reason}");
+    assert!(reason.contains("prose-plain-words"), "{reason}");
     let live = evidence["profile"]["ref"].as_str().expect("its CID");
     assert!(matches!(
         judge(Some(live)),
