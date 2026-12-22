@@ -83,6 +83,38 @@ tell the colours apart can still read it. This is not part of the first slice. I
 requirement on it: every shared change must name the agreed head it was made against, or there is
 nothing to draw it on.
 
+### Which head am I looking at? (ideas)
+
+Asked what the page shows when a device holds an older agreed head, the operator offered ideas, not
+rulings:
+
+> "I'm kind of thinking that the agree head would be a contextual question.. that stays outside the
+> editor.. that sort of warns you that you've left the room/live scope and are now looking at a
+> historical artifact... This could be a gradient that sort of picks up on general staleness.. oh like
+> a health bar in a video game..  also kept track of in an scm viewer like were familiar with on vs
+> code, and maybe a simplified version of this like doc/version history we might see on Google
+> docs/sheets/slides."
+
+One way to read this is three surfaces over the same records, outside the text itself:
+
+1. **The frame around the editor** says whether you are in the live room or looking at a historical
+   version, and carries the health bar.
+2. **A source-control panel**, like the one in VS Code, for people who want heads, sessions,
+   overlaps and rungs in full.
+3. **A version history**, like the one in Google Docs, for everyone else: named agreed versions, who
+   took part, open one, go back to the room.
+
+Suggestions for the health bar:
+
+- **It measures drift, not age.** A file nobody has changed for a year is at full health. It drops as
+  agreed changes to this artifact arrive that you do not have, and drops faster when they touch lines
+  you are editing.
+- **Unknown is not empty and not full.** With no peer reachable, the bar says it cannot tell. The
+  sync-state contract already keeps caught-up, behind and unknown apart.
+- **Old on purpose is not unhealthy.** Someone who opens last month's version sees "historical", not
+  a drained bar.
+- **It says what would restore it**, for example "3 agreed changes to take in, 1 touches your lines".
+
 ## What happened
 
 On the night of 2026-12-21 to 22, three sessions on three devices worked on one epic.
@@ -180,7 +212,9 @@ second store, is the first design question.
    together? Does the covenant say?
 9. How does a line keep its rung when text above it moves, or when only part of it is edited?
 
-10. What does the page show when a reader's device holds an older agreed head than its sibling's?
+10. What puts someone outside the live room: opening an old version, losing every peer, falling behind
+    by some amount, or leaving the branch's audience? Should each look different?
+11. What feeds the health bar, and does a higher-stakes artifact drain faster for the same drift?
 
 This involves synced data, so the `p2p-design-gate` and `local-first` readings come before any
 design.
