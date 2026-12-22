@@ -118,6 +118,19 @@ impl Store {
         let clean = options
             .tree_clean
             .unwrap_or_else(|| state.as_ref().is_some_and(|s| s["clean"] == true));
+        // Whose sources the bytes were built from is checked against what the tool answers, so
+        // a clean tree is claimed for a full commit only. An adopted binary, whose source nobody
+        // knows, says `unknown` and claims no clean tree.
+        if clean && self.names_its_source() && !is_full_commit(&commit) {
+            return Err(Refusal::new(
+                "source-commit-invalid",
+                format!(
+                    "{commit:?} is not a full commit id, so {} --version cannot answer for it; \
+                     name the commit it was built from, or --tree-clean false",
+                    self.tool
+                ),
+            ));
+        }
         #[cfg(test)]
         if let Some(observer) = &self.before_ingest_lock {
             observer();
@@ -470,8 +483,7 @@ impl Store {
             }
             Ok(identity["version"].as_str().map(str::to_owned))
         } else if self.names_its_source() {
-            if commit.len() == 40
-                && commit.bytes().all(|b| b.is_ascii_hexdigit())
+            if is_full_commit(commit)
                 && !out
                     .stdout
                     .lines()
@@ -689,4 +701,9 @@ fn append_adoption_event(
         files::sync_parent(events)?;
     }
     Ok(())
+}
+
+/// A full Git object id, SHA-1 or SHA-256: the only spelling a tool prints for its source.
+fn is_full_commit(commit: &str) -> bool {
+    matches!(commit.len(), 40 | 64) && commit.bytes().all(|b| b.is_ascii_hexdigit())
 }

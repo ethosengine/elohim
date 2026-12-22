@@ -97,6 +97,8 @@ struct State {
     build_timeout: bool,
     /// `cargo build` writes the epr release fixture and succeeds.
     build_success: bool,
+    /// Somebody edits the tool's sources while `cargo build` runs.
+    edited_in_build: bool,
     identity_spawn_errno: Option<i32>,
     identity_spawn_failures: usize,
     /// Checkouts whose `git status` reads dirty, whatever `dirty` says of the rest.
@@ -203,6 +205,7 @@ impl Runner for Fake {
                         ),
                     ));
                 }
+                s.dirty |= s.edited_in_build;
                 if s.build_success {
                     let debug = self.root.join("target/debug");
                     fs::create_dir_all(&debug)?;
@@ -5152,7 +5155,7 @@ fn f2_ingest_deadline_releases_mutation_lock_after_fork() {
     atomic_bytes(&bad, b"#!/bin/sh\nsleep 60 &\nexit 0\n", 0o755).unwrap();
     let options = IngestOptions {
         source_commit: Some("fixture".into()),
-        tree_clean: Some(true),
+        tree_clean: Some(false),
         ..Default::default()
     };
     let error = store.ingest(&bad, &options).unwrap_err();
@@ -6366,6 +6369,49 @@ fn the_store_refuses_an_ark_built_from_another_commit_than_the_one_named() {
         );
     }
     assert!(f.store.head("current").is_none());
+}
+
+/// The tool answers for a full commit only, so nothing shorter may claim a clean tree. An
+/// adopted binary, whose source nobody knows, claims none.
+#[test]
+fn a_clean_source_is_named_by_its_full_commit() {
+    let source = "c".repeat(40);
+    let f = ark_fixture(&"b".repeat(40), &source);
+    let binary = f.tmp.path().join("ark");
+    atomic_bytes(&binary, &ark_script("unknown"), 0o755).unwrap();
+    let ingest = |commit: &str, clean| {
+        let options = IngestOptions {
+            source_commit: Some(commit.into()),
+            tree_clean: Some(clean),
+            gate_run: Some("test".into()),
+            ..Default::default()
+        };
+        f.store.ingest(&binary, &options)
+    };
+    for commit in ["unknown", &source[..12], &format!("{source} "), ""] {
+        assert_eq!(
+            ingest(commit, true).unwrap_err().kind,
+            "source-commit-invalid",
+            "{commit:?}"
+        );
+    }
+    let adopted = ingest("unknown", false).unwrap();
+    assert!(!adopted.provenance.tree_clean);
+}
+
+/// The build reads the tree for minutes. One whose sources were edited meanwhile is no build of
+/// the clean commit it began at.
+#[test]
+fn an_edit_during_the_build_registers_nothing() {
+    let source = "c".repeat(40);
+    let f = ark_fixture(&"b".repeat(40), &source);
+    f.state.lock().unwrap().edited_in_build = true;
+    let refusal = f
+        .store
+        .build_release(f.tmp.path(), &source, "test", &mut Vec::new(), &|_| None)
+        .unwrap_err();
+    assert_eq!(refusal.kind, "source-changed");
+    assert!(f.store.records().is_empty());
 }
 
 #[test]

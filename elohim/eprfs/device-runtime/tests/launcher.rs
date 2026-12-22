@@ -39,7 +39,7 @@ fn setup(tool: &str, binary: &Path) -> (tempfile::TempDir, Store, std::path::Pat
             binary,
             &IngestOptions {
                 source_commit: Some("fixture".into()),
-                tree_clean: Some(true),
+                tree_clean: Some(false),
                 ..Default::default()
             },
         )
