@@ -1,6 +1,9 @@
 #!/bin/sh
 # Pre-native launchers cannot call device arrive: queue the shared bootstrap first.
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd) || exit 0
+# Arrival's detached worker and the bootstrap can run cargo under the pinned toolchain. When that is
+# not installed they refuse; opening a session never downloads one.
+export RUSTUP_AUTO_INSTALL=0
 # With no argument this is the SessionStart hook, unchanged: everything after the --full block.
 # With --full, run by hand after a workspace start (and, once one restart has exercised it, by the
 # devfile's postStart): the conditions a restart wipes, then arrival without opening a session;

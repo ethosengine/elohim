@@ -239,6 +239,21 @@ class DeviceArriveFullTest(unittest.TestCase):
         self.assertFalse(self.step_log.exists())
         self.assertEqual(self.epr_calls(), ["bin status --tool epr --json", "device arrive", "session open"])
 
+    def test_nothing_the_hook_starts_may_download_a_toolchain(self):
+        # Arrival's detached worker can run cargo, and inherits this environment.
+        guard_log = self.tmp / "guard.log"
+        stub = '#!/bin/sh\nprintf "%s\\n" "${RUSTUP_AUTO_INSTALL-unset}" >> "$GUARD_LOG"\nexit "${STUB_EXIT:-0}"\n'
+        for path in (self.epr, self.node):
+            path.write_text(stub)
+        for args in ((), ("--full",)):
+            for epr_exit in ("0", "1"):  # 1: no usable epr, so the hook queues the bootstrap build
+                with self.subTest(args=args, epr_exit=epr_exit):
+                    guard_log.unlink(missing_ok=True)
+                    self.run_full(args=args, extra={
+                        "GUARD_LOG": str(guard_log), "STUB_EXIT": epr_exit, "RUSTUP_AUTO_INSTALL": "1",
+                    })
+                    self.assertEqual(set(guard_log.read_text().split()), {"0"})
+
     def test_unknown_argument_is_refused_with_usage(self):
         result = self.run_full(args=("--bogus",))
 
