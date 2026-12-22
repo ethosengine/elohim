@@ -4,7 +4,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { blob, publishRelease } from './brit-private-release.mjs';
-import { describe, retrieve, verifyProduction, nativeEvidence } from './tool-release.mjs';
+import {
+  describe,
+  landedChangelog,
+  retrieve,
+  verifyProduction,
+  nativeEvidence,
+} from './tool-release.mjs';
+
+const nothingDelivered = {
+  base: 'b'.repeat(40),
+  tip: 'a'.repeat(40),
+  changes: [],
+  unplaced: 0,
+};
 
 function fixture(t, tool) {
   const dir = mkdtempSync(join(tmpdir(), 'private-tools-'));
@@ -36,7 +49,7 @@ function fixture(t, tool) {
       attestation: 'fixture',
     },
   };
-  const release = describe(tool, dir, [], evidence);
+  const release = describe(tool, dir, nothingDelivered, evidence);
   const draw = (target = release.appliesTo) => retrieve(store, dest, release, target);
   return { dir, store, dest, evidence, release, draw };
 }
@@ -47,13 +60,13 @@ for (const tool of ['ark', 'epr']) {
     for (const key of ['input', 'method', 'compiler', 'keyCid', 'output']) {
       const bad = structuredClone(evidence);
       delete bad.inventory[0][key];
-      assert.throws(() => describe(tool, dir, [], bad));
+      assert.throws(() => describe(tool, dir, nothingDelivered, bad));
     }
     evidence.tests.status = 'failed';
-    assert.throws(() => describe(tool, dir, [], evidence));
+    assert.throws(() => describe(tool, dir, nothingDelivered, evidence));
     evidence.tests.status = 'passed';
     writeFileSync(join(dir, tool), 'other');
-    assert.throws(() => describe(tool, dir, [], evidence));
+    assert.throws(() => describe(tool, dir, nothingDelivered, evidence));
   });
   test(
     tool + ' refuses duplicates, conflicting heads, incompatible targets and partial retrieval',
@@ -179,4 +192,55 @@ test('nativeEvidence admits only a verified green bound to this signer, step and
     assert.throws(() => probe({ ...note, ...change }), /missing verified green/);
   // Only a matching row reaches the independent method read.
   assert.throws(() => probe(note), /ENOENT.*ark.json/);
+});
+
+test('a release lists what was delivered since the last one, and reports it apart from its tests', t => {
+  const { dir, evidence } = fixture(t, 'epr');
+  const [base, tip] = ['b'.repeat(40), 'a'.repeat(40)];
+  const entry = (fulfilment, status) => ({
+    fulfilment,
+    status,
+    commitments: ['promise-' + fulfilment],
+    satisfies: [['station', 'habit/' + fulfilment]],
+    commitsInRange: [tip],
+    linkedUses: [],
+  });
+  const reads = [];
+  const read = answer => (cwd, command, args) => {
+    reads.push([cwd, command, ...args]);
+    return JSON.stringify(answer);
+  };
+  const report = {
+    base,
+    tip,
+    entries: [entry('one', 'DONE'), entry('two', 'DONE_WITH_CONCERNS'), entry('three', 'BLOCKED')],
+    unplacedFulfilments: ['four'],
+  };
+  const delivered = landedChangelog('/ledger', base, tip, read(report));
+  assert.deepEqual(reads, [
+    [
+      '/ledger',
+      'epr',
+      'flow',
+      'changelog',
+      '--all',
+      base + '..' + tip,
+      '--json',
+      '--root',
+      '/ledger',
+    ],
+  ]);
+  assert.deepEqual(
+    delivered.changes.map(change => change.fulfilment),
+    ['one', 'two']
+  );
+  const release = describe('epr', dir, delivered, evidence);
+  assert.deepEqual(release.changes, delivered.changes);
+  assert.deepEqual(release.changelog, { base, tip, unplaced: 1 });
+  assert.equal(release.provenanceGap, false);
+  assert.deepEqual(release.tests, evidence.tests);
+
+  // A changelog for another commit never describes this release.
+  assert.throws(() => landedChangelog('/ledger', base, tip, read({ ...report, tip: base })));
+  assert.throws(() => describe('epr', dir, { ...delivered, tip: base }, evidence));
 });

@@ -1,4 +1,5 @@
-//! An unsigned reading of an intent's fulfilled commitments in a fetched landing range.
+//! An unsigned reading of the commitments fulfilled in a fetched landing range, for one intent or
+//! (`--all`, the form a release reads) for every intent in the store.
 
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,8 @@ use super::{
 #[serde(rename_all = "camelCase")]
 struct Entry<'a> {
     commitments: Vec<String>,
+    /// The classification of each intent those commitments satisfy: which station or plan item.
+    satisfies: BTreeSet<&'a [String]>,
     fulfilment: String,
     commits_in_range: BTreeSet<String>,
     status: Option<&'a str>,
@@ -42,8 +45,11 @@ struct Draw<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Changelog<'a> {
-    intent: String,
-    classification: &'a [String],
+    /// Absent when the range was read for every intent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    intent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    classification: Option<&'a [String]>,
     base: String,
     tip: String,
     entries: Vec<Entry<'a>>,
@@ -76,24 +82,37 @@ fn place(root: &Path, name: &str, base: &str, tip: &str) -> Placement {
 
 fn project<'a>(
     records: &'a [(Cid, FlowRecord)],
-    intent: Cid,
+    intent: Option<Cid>,
     base: String,
     tip: String,
     mut place_commit: impl FnMut(&str) -> Placement,
 ) -> FlowResult<Changelog<'a>> {
-    let classification = records
+    let intents: BTreeMap<Cid, &[String]> = records
         .iter()
-        .find_map(|(cid, r)| match r {
-            FlowRecord::Intent(i) if *cid == intent => {
-                Some(i.resource_spec.classified_as.as_slice())
+        .filter_map(|(cid, r)| match r {
+            FlowRecord::Intent(i) if intent.is_none_or(|wanted| wanted == *cid) => {
+                Some((*cid, i.resource_spec.classified_as.as_slice()))
             }
             _ => None,
         })
-        .ok_or_else(|| FlowError::UnknownResource(format!("no intent {intent} in this store")))?;
-    let commitments: BTreeSet<Cid> = records
+        .collect();
+    let classification = match intent {
+        Some(wanted) => Some(*intents.get(&wanted).ok_or_else(|| {
+            FlowError::UnknownResource(format!("no intent {wanted} in this store"))
+        })?),
+        None => None,
+    };
+    let commitments: BTreeMap<Cid, BTreeSet<&[String]>> = records
         .iter()
         .filter_map(|(cid, r)| match r {
-            FlowRecord::Commitment(c) if c.satisfies.contains(&intent) => Some(*cid),
+            FlowRecord::Commitment(c) => {
+                let satisfied: BTreeSet<_> = c
+                    .satisfies
+                    .iter()
+                    .filter_map(|i| intents.get(i).copied())
+                    .collect();
+                (!satisfied.is_empty()).then_some((*cid, satisfied))
+            }
             _ => None,
         })
         .collect();
@@ -120,8 +139,8 @@ fn project<'a>(
         let fulfilled: BTreeSet<_> = event
             .fulfills
             .iter()
-            .filter(|c| commitments.contains(*c))
-            .map(ToString::to_string)
+            .filter(|c| commitments.contains_key(*c))
+            .copied()
             .collect();
         if fulfilled.is_empty() {
             continue;
@@ -165,7 +184,13 @@ fn project<'a>(
         entries.insert(
             *cid,
             Entry {
-                commitments: fulfilled.into_iter().collect(),
+                satisfies: fulfilled
+                    .iter()
+                    .filter_map(|c| commitments.get(c))
+                    .flatten()
+                    .copied()
+                    .collect(),
+                commitments: fulfilled.iter().map(ToString::to_string).collect(),
                 fulfilment: cid.to_string(),
                 commits_in_range,
                 status: event
@@ -182,7 +207,7 @@ fn project<'a>(
         );
     }
     Ok(Changelog {
-        intent: intent.to_string(),
+        intent: intent.map(|i| i.to_string()),
         classification,
         base,
         tip,
@@ -195,12 +220,18 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, rest) = parse_global(args)?;
     let [intent, range] = rest.as_slice() else {
         return Err(FlowError::InvalidArguments(
-            "usage: epr flow changelog <intent-cid> <base>..<tip> [--json] [--root DIR]".into(),
+            "usage: epr flow changelog <intent-cid>|--all <base>..<tip> [--json] [--root DIR]"
+                .into(),
         ));
     };
-    let intent = intent
-        .parse::<Cid>()
-        .map_err(|_| FlowError::InvalidArguments("expected an intent CID".into()))?;
+    let intent =
+        if intent == "--all" {
+            None
+        } else {
+            Some(intent.parse::<Cid>().map_err(|_| {
+                FlowError::InvalidArguments("expected an intent CID, or --all".into())
+            })?)
+        };
     let (base, tip) = station_check::parse_range(range)?;
     let base = station_check::resolve(&opts.root, base)?;
     let tip = station_check::resolve(&opts.root, tip)?;
@@ -229,7 +260,7 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
             report.entries.len(),
             base,
             tip,
-            intent
+            intent.map_or_else(|| "every intent".to_string(), |i| i.to_string())
         );
         for entry in &report.entries {
             println!(
@@ -238,6 +269,9 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
                 entry.commitments.join(", "),
                 entry.fulfilment
             );
+            for classification in &entry.satisfies {
+                println!("    satisfies {}", classification.join(" · "));
+            }
             println!(
                 "    commits {} · resource {} · quantity {}",
                 entry

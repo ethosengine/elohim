@@ -66,11 +66,44 @@ fn the_landed_fulfilment_and_its_explicit_draw_reproduce_in_any_store_order() {
     let mut outside = event.clone();
     outside.classified_as = vec!["commit:bbbbbbb".into()];
     store.append(FlowRecord::Event(outside)).unwrap();
+    let other_event = event.clone();
     let mut unrelated = event;
     unrelated.fulfills = vec![scope];
     store.append(FlowRecord::Event(unrelated)).unwrap();
 
-    let render = |records: &[(Cid, FlowRecord)]| {
+    // A second promise, delivered in the same range.
+    let mut other_spec = ResourceSpec {
+        classified_as: vec!["other".into()],
+        quantity: None,
+    };
+    let other_intent = store
+        .append(FlowRecord::Intent(Intent {
+            action: ReaVerb::Produce,
+            resource_spec: other_spec.clone(),
+            in_scope_of: scope,
+            raised_by: AgentRef("human:fixture".into()),
+        }))
+        .unwrap();
+    other_spec.classified_as.push("claimed".into());
+    let other_commitment = store
+        .append(FlowRecord::Commitment(Commitment {
+            action: ReaVerb::Produce,
+            provider: AgentRef("human:fixture".into()),
+            receiver: AgentRef("human:fixture".into()),
+            resource_spec: other_spec,
+            in_scope_of: scope,
+            valid_from: None,
+            valid_until: None,
+            state: CommitmentState::Active,
+            satisfies: vec![other_intent],
+            bound: None,
+        }))
+        .unwrap();
+    let mut other = other_event;
+    other.fulfills = vec![other_commitment];
+    let other = store.append(FlowRecord::Event(other)).unwrap();
+
+    let render = |records: &[(Cid, FlowRecord)], intent: Option<Cid>| {
         let report = project(
             records,
             intent,
@@ -86,12 +119,15 @@ fn the_landed_fulfilment_and_its_explicit_draw_reproduce_in_any_store_order() {
         serde_json::to_value(report).unwrap()
     };
     let mut records = store.records().unwrap();
-    let report = render(&records);
+    let report = render(&records, Some(intent));
+    let all = render(&records, None);
     records.reverse();
-    assert_eq!(report, render(&records));
+    assert_eq!(report, render(&records, Some(intent)));
+    assert_eq!(all, render(&records, None));
     let entries = report["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["fulfilment"], produce.to_string());
+    assert_eq!(entries[0]["satisfies"], serde_json::json!([["fixture"]]));
     assert_eq!(entries[0]["status"], "DONE_WITH_CONCERNS");
     assert_eq!(entries[0]["commitsInRange"], serde_json::json!(["landed"]));
     assert_eq!(entries[0]["resource"], output.to_string());
@@ -101,4 +137,23 @@ fn the_landed_fulfilment_and_its_explicit_draw_reproduce_in_any_store_order() {
         report["unplacedFulfilments"],
         serde_json::json!([unplaced.to_string()])
     );
+
+    // The whole range holds both promises, names each, and claims no single intent. The event that
+    // fulfils no commitment stays out.
+    assert!(all.get("intent").is_none() && all.get("classification").is_none());
+    let mut delivered: Vec<_> = all["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["fulfilment"].clone(), e["satisfies"].clone()))
+        .collect();
+    delivered.sort_by_key(|(_, satisfies)| satisfies.to_string());
+    assert_eq!(
+        delivered,
+        [
+            (produce.to_string().into(), serde_json::json!([["fixture"]])),
+            (other.to_string().into(), serde_json::json!([["other"]])),
+        ]
+    );
+    assert_eq!(all["unplacedFulfilments"], report["unplacedFulfilments"]);
 }

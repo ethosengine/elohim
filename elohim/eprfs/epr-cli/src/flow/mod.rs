@@ -3792,7 +3792,7 @@ fn usage() -> String {
      reads the native home FIRST and the kit path second, so an adopted record is read from its \
      new home while the old copy is still on disk. Idempotent; orphans whose doc is gone are \
      reported and NOT adopted)\n  \
-     | changelog <intent-cid> <base>..<tip> [--json] [--root DIR]\n  \
+     | changelog <intent-cid>|--all <base>..<tip> [--json] [--root DIR]\n  \
      | walk <path> [--json] [--root DIR]\n  \
      | status [--root DIR] [--json]\n  \
      | seal <file> --on <upstream> \

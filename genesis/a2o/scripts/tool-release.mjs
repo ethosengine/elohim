@@ -140,8 +140,31 @@ export function nativeEvidence(tool, repo, methods, dir, run = runCommand) {
   };
 }
 
-export function describe(tool, dir, rows, evidence) {
-  if (tool === 'brit') return manifest(dir, project(rows));
+// The fulfilled commitments that landed after the previous release, up to this one. The native
+// verb places each fulfilment by the commit it names and refuses a tip that has not landed. The
+// range covers the whole repository: it says what was delivered, not what changed inside one tool.
+export function landedChangelog(root, base, commit, run = runCommand) {
+  const range = base + '..' + commit;
+  const args = ['flow', 'changelog', '--all', range, '--json', '--root', root];
+  const report = JSON.parse(run(root, 'epr', args));
+  assert.equal(report.tip, commit, 'the changelog was read for another tip');
+  assert.match(report.base, /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+  const changes = report.entries
+    .filter(entry => ['DONE', 'DONE_WITH_CONCERNS'].includes(entry.status))
+    .map(({ fulfilment, commitments, satisfies, commitsInRange, status }) => ({
+      fulfilment,
+      commitments,
+      satisfies,
+      commits: commitsInRange,
+      status,
+    }));
+  // A fulfilment that names no known commit cannot be placed in or out of the range.
+  return { base: report.base, tip: commit, changes, unplaced: report.unplacedFulfilments.length };
+}
+
+// `delivered` is the changelog above, or for the frozen Brit trial its ledger rows.
+export function describe(tool, dir, delivered, evidence) {
+  if (tool === 'brit') return manifest(dir, project(delivered));
   const { files, isa, gate } = descriptor(tool);
   const { commit, inventory, builderAgent, tests } = evidence;
   assert.equal(tests.step, 'gate:' + gate);
@@ -167,7 +190,8 @@ export function describe(tool, dir, rows, evidence) {
   const source = { repository: 'ethosengine/elohim', commit };
   const keyCid = record({ source, inventory, closure, appliesTo });
   const channelId = 'runtime:tool-binary:private:' + tool + '-trial-' + keyCid;
-  const changes = project(rows, commit);
+  const { base, tip, changes, unplaced } = delivered;
+  assert.equal(tip, commit, 'the changelog ends at another commit');
   const release = {
     kind: 'release-manifest',
     manifestVersion: '2.0',
@@ -187,6 +211,7 @@ export function describe(tool, dir, rows, evidence) {
     },
     adoptionDiscipline: { soakSecs: 0, attestationThreshold: 1, canaryOrder: [] },
     changes,
+    changelog: { base, tip, unplaced },
     provenanceGap: changes.length === 0,
     tests,
   };
@@ -261,11 +286,9 @@ export function retrieve(store, destination, expected, target, signal) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [tool, repo, methods, dir, ledger, store, destination] = process.argv.slice(2);
-  const rows = readFileSync(ledger, 'utf8')
-    .split('\n')
-    .filter(Boolean)
-    .map(line => JSON.parse(line));
+  // `ledger` is the checkout whose ledger records the fulfilments, and `base` the commit of the
+  // previous release. The frozen Brit trial takes a ledger file and no base.
+  const [tool, repo, methods, dir, ledger, store, destination, base] = process.argv.slice(2);
   const report = {
     tool,
     tests: 'unmeasured',
@@ -275,16 +298,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   };
   let phase = 'tests';
   try {
-    const expected = describe(
-      tool,
-      dir,
-      rows,
-      tool === 'brit' ? null : nativeEvidence(tool, repo, methods, dir)
-    );
+    const evidence = tool === 'brit' ? null : nativeEvidence(tool, repo, methods, dir);
+    const delivered = evidence
+      ? landedChangelog(ledger, base, evidence.commit)
+      : readFileSync(ledger, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map(line => JSON.parse(line));
+    const expected = describe(tool, dir, delivered, evidence);
     Object.assign(report, {
       tests: expected.tests,
       closure: expected.closure,
       changes: expected.changes,
+      changelog: expected.changelog,
       provenanceGap: expected.provenanceGap,
     });
     phase = 'publication';
