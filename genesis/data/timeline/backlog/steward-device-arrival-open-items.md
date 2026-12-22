@@ -4875,3 +4875,19 @@ Checked in code at `7f0908b64`; not run between two devices.
 
 Closes when a grant revoked on one device makes `admit-verdict` on another admitted device refuse
 `grant-revoked` for a run that exited after it, before the grant's own expiry.
+
+## Row 274 — a bridge's key holds Python programs only a dependency's tests run (OPEN; owner: unassigned; 2026-12-22)
+
+Found by the independent review of `ccb5dd419`; a cost, not a false green.
+
+- **What happens.** The audit counts the reads of a path dependency's own tests. Since `bda63ff60` it
+  also follows the Python programs those tests name, so the `cargo-bridge` and `jenkins-bridge` keys hold
+  28 more files each: hooks, `.claude/scripts/_lib` modules and the lens directory.
+- **Why it is waste.** The bridge recipes run no dependency's tests, so a change to one of those files
+  makes a bridge pay again for nothing.
+- **Beside it.** The same two keys, and `k8s-bridge`'s, also hold every file `cargo fmt --all` reads in
+  the path dependencies. That part is owed while the recipes say `--all`; dropping `--all` would shrink
+  the keys and would also change what those gates check.
+
+Closes when a gate's key leaves out programs that only another project's tests run, with a test that a
+changed lens file holds a bridge key and still moves the `eprfs` key.
