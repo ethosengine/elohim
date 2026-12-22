@@ -159,10 +159,13 @@ export function narrowApplies(project, globs, crate = NARROW_CRATE) {
 /**
  * `globs` with `crate` narrowed to narrowKeep. A `<crate>/**` glob is replaced; a wider `<dir>/**` is
  * written out as `dir`'s other entries at that commit (`files`, every tracked path), so everything beside
- * the crate stays matched. Throws, narrowing nothing, for a glob it cannot split exactly.
+ * the crate stays matched. `also` are the crate's files the gate's recipe reads besides (exact paths).
+ * Throws, narrowing nothing, for a glob it cannot split exactly.
  */
-export function narrowGlobs(globs, { crate = NARROW_CRATE, files }) {
-  const keep = narrowKeep(crate);
+export function narrowGlobs(globs, { crate = NARROW_CRATE, files, also = [] }) {
+  const unwritable = also.find(path => /[*?[\]{}!\\]/.test(path));
+  if (unwritable) throw new Error(`the file ${unwritable} cannot be written as a glob`);
+  const keep = [...narrowKeep(crate), ...also];
   const all = [...files];
   const inCrate = all.filter(file => file.startsWith(`${crate}/`));
   const out = new Set();
@@ -907,8 +910,9 @@ export function scan({ root, sources, project = null, readFile = readFileSync, l
  *
  * `narrow.blockers` names each read that still covers the whole crate (its row stays, so the key is not
  * narrowed); `narrow.outside` each read of the crate outside narrowKeep, which stays in the read set too.
+ * `also` are the crate's files the gate's recipe itself reads, beside what the audit of its sources finds.
  */
-export function narrowReadSet({ root, project, rows, files, readFile, crate = NARROW_CRATE }) {
+export function narrowReadSet({ root, project, rows, files, readFile, crate = NARROW_CRATE, also = [] }) {
   const crateRows = scan({
     root, project, readFile, listFiles: () => files, sources: [`${crate}/**`],
     variant: { resolveFormatJoin: true, declaredCrateRoot: crate },
@@ -919,12 +923,13 @@ export function narrowReadSet({ root, project, rows, files, readFile, crate = NA
   const blockers = all.filter(row => (row.how === 'unresolved') || (!isReadPattern(row.path) && readCovers(row.path, crate)));
   const outside = named.filter(row => row.path.startsWith(`${crate}/`) && !keep.some(glob => globCovers(glob, row.path)));
   return {
-    paths: [...new Set([...named.map(row => row.path), ...keep.map(glob => glob.replace(/\/\*\*$/, ''))])].sort(),
+    paths: [...new Set([...named.map(row => row.path), ...keep.map(glob => glob.replace(/\/\*\*$/, '')), ...also])].sort(),
     unresolved: all.filter(row => row.how === 'unresolved').map(({ file, line, path }) => ({ file, line, expr: path })),
     narrow: {
       crate,
       blockers: blockers.map(({ file, line, path }) => ({ file, line, path })),
       outside: [...new Set(outside.map(row => row.path))].sort(),
+      formatted: [...also],
     },
   };
 }

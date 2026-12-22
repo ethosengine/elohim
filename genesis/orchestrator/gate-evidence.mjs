@@ -36,7 +36,7 @@ import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'path';
 import { ciGlobMatch } from './graph-walker.mjs';
-import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, declaresDeviceEpr, deviceEprReaders, globCovers, isReadPattern, narrowApplies, narrowGlobs, narrowReadSet, readCovers, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
+import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, declaresDeviceEpr, deviceEprReaders, formatsPathDependencies, globCovers, isReadPattern, narrowApplies, narrowGlobs, narrowKeep, narrowReadSet, readCovers, readSetVariants, suiteReadSet } from './gate-input-audit.mjs';
 import { closureDigest, dirtyInView, gitEnv, packageClosure, suiteInventory, TREE_TSX_ENV, treeLoaderDigest } from './suite-inventory.mjs';
 import {
   WRITER_BUILD_EPOCH, britWriterEnv, buildNotesRef, commitBound, expectedRefusal, heldNotes, misplacedLine, misplacedNotes, newerNoteThan, noteEpoch,
@@ -408,6 +408,29 @@ function trackedPaths(root, commit, spawn) {
   return gitRead(root, ['ls-tree', '-r', '--name-only', '-z', commit], spawn)?.split('\0').filter(Boolean) ?? null;
 }
 
+/**
+ * The files of `crate` this gate's recipe reads and its proposed narrower read leaves out, at `commit`:
+ * `[{ path, by }]`. Only the one reader found is looked for, `cargo fmt --all` in the recipe or in a
+ * program it names; an empty answer is not a proof that no other step reads the crate. It formats every
+ * target of a path dependency and each module one names, by the rustfmt configuration beside them, so
+ * every Rust file counts: one that is no target today costs a move, a missed one a false hold.
+ */
+export function recipeCrateReads(project, { root, commit, spawn = spawnSync, crate, files = null }) {
+  const show = path => {
+    const text = gitRead(root, ['show', `${commit}:${path}`], spawn);
+    if (text === null) throw new Error(`${path} could not be read while reading the recipe`);
+    return text;
+  };
+  const programs = project.run.kind === 'root-just' ? RECIPE_PROGRAMS[project.run.recipe] || [] : [];
+  if (!formatsPathDependencies([recipeBody(project, show), ...programs.map(show)].join('\n'))) return [];
+  const tracked = files ?? trackedPaths(root, commit, spawn);
+  if (!tracked) throw new Error('the tracked paths could not be read');
+  const keep = narrowKeep(crate);
+  return [...tracked].filter(path => path.startsWith(`${crate}/`)
+      && (path.endsWith('.rs') || /\/\.?rustfmt\.toml$/.test(path)) && !keep.some(glob => ciGlobMatch(path, glob)))
+    .sort().map(path => ({ path, by: 'cargo fmt --all' }));
+}
+
 /** narrowReadSet at `commit` from the real audit's rows, with the gate-only inputs; null without them. */
 function narrowedReadsAt(project, root, commit, spawn, held, crate) {
   const files = held && trackedPaths(root, commit, spawn);
@@ -416,6 +439,7 @@ function narrowedReadsAt(project, root, commit, spawn, held, crate) {
   try {
     const read = narrowReadSet({
       root, project, rows: held.rows, files, crate,
+      also: recipeCrateReads(project, { root, commit, spawn, crate, files }).map(row => row.path),
       readFile: path => {
         const rel = relative(root, path).split('\\').join('/');
         if (!tracked.has(rel)) throw Object.assign(new Error(`absent at ${commit}: ${rel}`), { code: 'ENOENT' });
@@ -448,11 +472,12 @@ export function narrowedStepFingerprints(project, commit, { britBin, root, spawn
     if (!files || !gitDir) return { error: 'the tracked paths or the git directory could not be read' };
     const manifest = JSON.parse(readFileSync(resolve(root, project.manifestPath), 'utf8'));
     const globs = new Set();
+    const also = recipeCrateReads(project, { root, commit, spawn, crate, files }).map(row => row.path);
     for (const step of project.steps) {
       const declared = manifest.steps[step].inputs;
       for (const field of ['sources', 'buildProcess']) {
         if (!Array.isArray(declared[field])) continue;
-        declared[field] = narrowGlobs(declared[field], { crate, files });
+        declared[field] = narrowGlobs(declared[field], { crate, files, also });
         for (const glob of declared[field]) globs.add(glob);
       }
     }

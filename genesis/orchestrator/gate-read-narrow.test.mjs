@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { gateKeyMaterial, resolveBin } from './gate-evidence.mjs';
+import { gateKeyMaterial, recipeCrateReads, resolveBin } from './gate-evidence.mjs';
 import { formatsPathDependencies, narrowApplies, narrowGlobs } from './gate-input-audit.mjs';
 import { narrowLine, narrowMode, narrowReading, omittedReads } from './gate-read-narrow.mjs';
 
@@ -166,14 +166,35 @@ test('the real key is untouched by a narrowed reading, and the temporary manifes
   assert.match(narrowReading(project, { ...options, crate: CRATE, expect: 'another' }).why, /real key was not reproduced/);
 });
 
-test('a recipe that formats every path dependency: the omitted files are found and the line calls the key unsound', t => {
+test('a recipe that formats every path dependency: the files it formats move both rows of the narrowed key', t => {
   const { change } = fixture(t, { recipe: 'cargo fmt --all -- --check' });
-  const reading = change('libs/dep/tests/extra.rs');
-  assert.deepEqual(row(reading, 'narrowed'), ['held'], 'a stand-in on this key would not see the file the gate formats');
-  assert.deepEqual(reading.omits, ['extra', 'reads'].map(name => ({ path: `libs/dep/tests/${name}.rs`, by: 'cargo fmt --all' })));
-  assert.match(narrowLine('app', reading, CRATE), /OMITS 2 files this gate reads \(tests\/extra\.rs, tests\/reads\.rs; cargo fmt --all\), so this narrowed key is unsound for it \| decides nothing$/);
+  // A test target, a module of one, a target directory and the crate's own rustfmt configuration.
+  for (const path of ['libs/dep/tests/extra.rs', 'libs/dep/tests/common/mod.rs', 'libs/dep/examples/demo/main.rs', 'libs/dep/rustfmt.toml']) {
+    const reading = change(path);
+    assert.deepEqual(row(reading, 'narrowed'), ['moved', 'reads', 'steps'], path);
+    assert.deepEqual(reading.moved.files, [path]);
+    assert.ok(reading.narrow.formatted.includes(path) && reading.narrow.paths.includes(path) && reading.narrow.globs.includes(path), path);
+    assert.deepEqual(reading.omits, [], path);
+  }
+  for (const path of ['libs/dep/README.md', 'libs/dep/tests/fixtures/a.json']) {
+    const outside = change(path);
+    assert.deepEqual([row(outside, 'real'), row(outside, 'narrowed')], [['moved', 'reads', 'steps'], ['held']], path);
+  }
+  assert.match(narrowLine('app', change('libs/dep/tests/reads.rs'), CRATE), /read as src\/\*\*, Cargo\.toml and the 5 files cargo fmt --all formats in the reads/);
   const plain = fixture(t);
-  assert.deepEqual(omittedReads(plain.project, { root: plain.root, commit: 'HEAD', crate: CRATE }), []);
+  assert.deepEqual(recipeCrateReads(plain.project, { root: plain.root, commit: 'HEAD', crate: CRATE }), []);
+});
+
+test('a file the recipe reads that either row leaves out is named, and the line calls the key unsound', t => {
+  const { root, project, change } = fixture(t, { recipe: 'cargo fmt --all -- --check' });
+  const reading = change('libs/dep/tests/extra.rs');
+  const omits = narrow => omittedReads(project, { root, commit: 'HEAD', crate: CRATE, narrow });
+  const both = ['extra', 'reads'].map(name => ({ path: `libs/dep/tests/${name}.rs`, by: 'cargo fmt --all' }));
+  const without = list => list.filter(path => !path.startsWith('libs/dep/tests/'));
+  assert.deepEqual(omits(reading.narrow), []);
+  assert.deepEqual(omits({ ...reading.narrow, paths: without(reading.narrow.paths) }), both);
+  assert.deepEqual(omits({ ...reading.narrow, globs: without(reading.narrow.globs) }), both);
+  assert.match(narrowLine('app', { ...reading, omits: both }, CRATE), /OMITS 2 files this gate reads \(tests\/extra\.rs, tests\/reads\.rs; cargo fmt --all\), so this narrowed key is unsound for it \| decides nothing$/);
 });
 
 test('the knob has no on, and a missing narrowed key is one line with its cause', () => {

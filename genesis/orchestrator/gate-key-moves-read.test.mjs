@@ -441,19 +441,21 @@ if (WORKER) {
   });
 
   // Station Attest-narrow-cargo-reads (shadow): a file inside the narrowed read moves the narrowed key
-  // through BOTH rows that name the crate, and one outside it holds that key while the real key moves.
-  // One row left whole, in either place, reds the second half; one dropped reds the first.
+  // through BOTH rows that name the crate, and one no gate reads holds that key while the real key moves.
+  // One row left whole, in either place, reds the last part; one dropped reds the first. The bridges'
+  // `cargo fmt --all` formats the crate's tests, so there a test file moves the narrowed key as well.
   test('the narrowed key of each gate that declares device-runtime moves inside src and holds outside it', async t => {
     const crate = 'elohim/eprfs/device-runtime';
     const inside = `${crate}/src/lib.rs`;
-    const outside = `${crate}/tests/boundary.rs`;
+    const formatted = `${crate}/tests/boundary.rs`;
+    const outside = `${crate}/seam-registry.yaml`;
     const registry = loadGateRegistry(REPO);
     const gates = [...registry.values()].filter(project => narrowProject(project, { root: REPO })).map(project => project.name).sort();
     assert.deepEqual(gates, ['cargo-bridge', 'elohim-ark', 'elohim-storage', 'jenkins-bridge', 'steward-node']);
     const commit = git(REPO, ['rev-parse', 'HEAD^{commit}']).trim();
     const scratch = join(REPO, 'genesis', 'local-dev', 'gate-key-moves-read');
     mkdirSync(scratch, { recursive: true });
-    const results = await pool(gates.map(name => () => runWorker({ root: REPO, commit, scratch, gates: [name], narrow: [inside, outside] })), JOBS);
+    const results = await pool(gates.map(name => () => runWorker({ root: REPO, commit, scratch, gates: [name], narrow: [inside, formatted, outside] })), JOBS);
     const side = ({ held, rows }) => (held ? 'held' : `moved ${rows.join(',')}`);
     for (const row of results) {
       assert.ok(row.moved, `${row.gate}: ${row.why || row.line}`);
@@ -463,9 +465,12 @@ if (WORKER) {
       assert.deepEqual([side(row.moved[inside].real), side(row.moved[inside].narrowed)], ['moved reads,steps', 'moved reads,steps'], row.gate);
       assert.deepEqual(row.moved[inside].files, [inside], row.gate);
       assert.deepEqual([side(row.moved[outside].real), side(row.moved[outside].narrowed)], ['moved reads,steps', 'held'], row.gate);
-      // Held is not the same as sound: the bridges' `cargo fmt --all` formats this very file, and the
-      // shadow says so. A gate that leaves this list, or joins it, changes what the narrowing may claim.
-      assert.equal(row.omits.includes(outside), ['cargo-bridge', 'jenkins-bridge'].includes(row.gate), `${row.gate}: omitted reads`);
+      // A gate that leaves this list, or joins it, changes what its narrowed key must hold.
+      const formats = ['cargo-bridge', 'jenkins-bridge'].includes(row.gate);
+      assert.deepEqual([side(row.moved[formatted].real), side(row.moved[formatted].narrowed)],
+        ['moved reads,steps', formats ? 'moved reads,steps' : 'held'], row.gate);
+      assert.deepEqual(row.moved[formatted].files, formats ? [formatted] : [], row.gate);
+      assert.deepEqual(row.omits, [], `${row.gate}: a file its recipe reads is in neither row`);
     }
   });
 
