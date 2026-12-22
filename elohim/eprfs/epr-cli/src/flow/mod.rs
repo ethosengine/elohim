@@ -876,6 +876,11 @@ fn run_claim(args: &[String]) -> FlowResult<ExitCode> {
 }
 
 const ADMIT_VERDICT_USAGE: &str = "epr flow carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--json] [--root DIR]";
+#[cfg(not(feature = "peer"))]
+const ADMIT_UPDATE_USAGE: &str =
+    "epr flow carry admit-update (absent: this epr was built without the `peer` feature)";
+#[cfg(feature = "peer")]
+const ADMIT_UPDATE_USAGE: &str = "epr flow carry admit-update --device <did> --grant <commitment-cid> --project P --closure K --commit C --ref refs/heads/NAME [--json] [--root DIR]";
 const CARRY_RECORD_USAGE: &str = "epr flow carry record <carry-claim-commitment> --project P --closure K [--inputs-hash H] --commit C [--built-at T] [--agent-id A] --machinery candidate|exec-root [--exec-root-commit X] --exit-status N --exited-at T [--stopped yield|switch-off|deadline|supervision] [--not-published no-stage|end-check|publish-failed] [--grant G] [--json] [--root DIR]";
 
 /// `epr flow carry verify-grant` — read the complete local grant audit; effects require the
@@ -892,6 +897,8 @@ fn run_carry(args: &[String]) -> FlowResult<ExitCode> {
         return run_carry_record(&args[1..]);
     }
     match args.first().map(String::as_str) {
+        #[cfg(feature = "peer")]
+        Some("admit-update") => return carry::update::run(&args[1..]),
         Some("answerer") => return carry::watcher::run_answerer(&args[1..]),
         Some("observe") => return carry::watcher::run_observe(&args[1..]),
         Some("watch") => return carry::watcher::run_watch(&args[1..]),
@@ -899,7 +906,7 @@ fn run_carry(args: &[String]) -> FlowResult<ExitCode> {
     }
     if args.first().map(String::as_str) != Some("verify-grant") {
         return Err(FlowError::InvalidArguments(format!(
-            "usage: epr flow carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       epr flow carry verify-grant <commitment-cid> --jenkins-runner <did> --json [--root DIR]\n       epr flow carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       {CARRY_RECORD_USAGE}\n       {ADMIT_VERDICT_USAGE}\n       {}\n       {}\n       {}\n       {}",
+            "usage: epr flow carry verify-grant <commitment-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       epr flow carry verify-grant <commitment-cid> --jenkins-runner <did> --json [--root DIR]\n       epr flow carry verify-grant --clause <clause-cid> [--void-on-failure --session S] [--json] [--root DIR]\n       {CARRY_RECORD_USAGE}\n       {ADMIT_VERDICT_USAGE}\n       {ADMIT_UPDATE_USAGE}\n       {}\n       {}\n       {}\n       {}",
             carry::proposal::USAGE,
             carry::watcher::ANSWERER_USAGE,
             carry::watcher::OBSERVE_USAGE,
