@@ -541,6 +541,7 @@ const PUSH_RANGE = 'genesis/orchestrator/push-changed-files.sh';
 const NESTED_SHELLS = new Map([
   ['genesis/orchestrator/attested-list.test.mjs', [PRE_PUSH]],
   ['genesis/orchestrator/cargo-affected.test.mjs', ['genesis/orchestrator/run-local-gate.sh']],
+  ['genesis/orchestrator/ark-deliver.test.mjs', ['genesis/orchestrator/ark-deliver.sh']],
   ['genesis/orchestrator/brit-helper.test.mjs', ['genesis/orchestrator/scripts/brit-helper.sh']],
   // The test resolves the reader via import.meta.url and also launches it through Bash.
   ['genesis/orchestrator/runner-gate-keys.test.mjs', [
@@ -1622,7 +1623,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       const runner = NAMED_SUITE.path, list = NAMED_SUITE.list;
       readPrograms([runner, list]);
       dispatch = sha(sources.get(runner) ?? '') === 'aabd22670bf5802019746ef19f220e3fecb7f8c59e49a809a4b384c427121f36' &&
-        sha(sources.get(list) ?? '') === '476f4fab72ff2eae22f219989b2059d74ab21b29e00e22f7de120ae47a29e0a7';
+        sha(sources.get(list) ?? '') === '1cdc95da45ae0753a86ff366eefed4ffbff8f3ca7318fed2be705f6f863dceb4';
       if (!dispatch) unresolved.add(named ? 'gate: named suite dispatch remains unaudited' : 'test-suite-tree: unreviewed dispatch');
       else {
         const listText = sources.get(list);
