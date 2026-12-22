@@ -519,6 +519,18 @@ _raw = {"decision": "refuse", "ruleId": _LIST}
 check("_readable drops the bad field from a copy and leaves the payload alone",
       _mod._readable(_raw)["ruleId"] is None and _raw == {"decision": "refuse", "ruleId": _LIST})
 
+# The mirror: a native permit over a Python deny, with a field the hook cannot read. Before
+# `_readable` a list for `reason` made the hook exit 1 here (a ThinkPad grid, 2026-12-22).
+for _name, _bad in [("reason a list", {"reason": _LIST}), ("reason null", {"reason": None}),
+                    ("ruleId a list", {"ruleId": _LIST}), ("winningClass a list", {"winningClass": _LIST}),
+                    ("referReason a list", {"referReason": _LIST}), ("evaluator null", {"evaluator": None}),
+                    ("actor a list", {"actor": _LIST})]:
+    _code, _out = _native_case("epr:validator-prose-style", deny=True,
+                               override=lambda p: {**p, **_bad})
+    check(f"a native permit over a Python deny exits 0 and stays the authority: {_name}",
+          _code == 0 and "permissionDecision" not in _out
+          and "EVALUATOR DISAGREEMENT" in _out.get("additionalContext", ""))
+
 _code, _out = _native_case("epr:validator-prose-style", deny=True)
 check("a well-formed native permit is still the authority over a Python deny",
       _code == 0 and "permissionDecision" not in _out
