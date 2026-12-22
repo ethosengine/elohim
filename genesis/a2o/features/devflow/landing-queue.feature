@@ -244,6 +244,8 @@ Feature: The landing queue — each change is checked once, against the dev it w
     mirror past it, but the other cannot know of it and may mirror its own landing alone. A commit
     with no Change-Id also lands, and neither device records it, so the rule cannot see it at all. The rule
     also assumes that a broken link stops both directions.
+    An intent that a person withdrew or dismissed does not stop the mirror, because most of those never
+    moved dev. If one of them had moved dev already, the mirror goes past it and leaves its commit behind.
   - Not observed here, and proven by unit tests of the queue's ordering instead: the device leg of
     the tie (one device has one identity), all arrival orders of the three-intent example above,
     and the limit of 4 intents (five live intents would take
