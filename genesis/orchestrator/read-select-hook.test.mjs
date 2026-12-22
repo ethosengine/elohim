@@ -8,11 +8,13 @@
 // `gate-runner.mjs --list`); any failure adds nothing, prints one stderr line, and is exactly off.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { inLanes } from "./test-lanes.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const ZERO = "0".repeat(40);
@@ -33,14 +35,29 @@ const exe = (path, text) => {
   chmodSync(path, 0o755);
 };
 
-function fixture(t) {
+const newDir = t => {
   const dir = mkdtempSync(join(tmpdir(), "read-select-hook-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...a) => {
-    const r = spawnSync("git", a, { cwd: dir, env: cleanEnv, encoding: "utf8" });
-    assert.equal(r.status, 0, r.stderr);
-    return r.stdout.trim();
-  };
+  return dir;
+};
+const gitIn = dir => (...a) => {
+  const r = spawnSync("git", a, { cwd: dir, env: cleanEnv, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+};
+
+// The pushes of one case are independent, so they run in lanes. A push leaves its log in its
+// repository, so each lane owns one: a byte copy of the committed fixture, with the same commits.
+const LANES = 6;
+const lanes = (t, fx) => [fx, ...Array.from({ length: LANES - 1 }, () => {
+  const dir = newDir(t);
+  cpSync(fx.dir, dir, { recursive: true, preserveTimestamps: true });
+  return { dir, git: gitIn(dir) };
+})];
+
+function fixture(t) {
+  const dir = newDir(t);
+  const git = gitIn(dir);
   git("init", "-q", "-b", "main");
   git("config", "user.email", "t@example.invalid");
   git("config", "user.name", "t");
@@ -138,12 +155,10 @@ process.exit(a[0] === "--projects" ? Number(process.env.STUB_PREFLIGHT_RC || 0) 
   return { dir, git };
 }
 
-function push(fx, from, env, dest = "refs/heads/topic") {
+async function push(fx, from, env, dest = "refs/heads/topic") {
   const head = fx.git("rev-parse", "HEAD");
-  const r = spawnSync("bash", [join(fx.dir, ".husky/pre-push.bash"), "origin", "https://example.invalid/r.git"], {
+  const child = spawn("bash", [join(fx.dir, ".husky/pre-push.bash"), "origin", "https://example.invalid/r.git"], {
     cwd: fx.dir,
-    input: `refs/heads/topic ${head} ${dest} ${from}\n`,
-    encoding: "utf8",
     timeout: 90000,
     env: {
       ...cleanEnv,
@@ -157,6 +172,11 @@ function push(fx, from, env, dest = "refs/heads/topic") {
       ...env,
     },
   });
+  const r = { stdout: "", stderr: "" };
+  for (const stream of ["stdout", "stderr"]) child[stream].setEncoding("utf8").on("data", text => { r[stream] += text; });
+  child.stdin.on("error", () => {}); // a hook that refuses before reading its refs closes this pipe
+  child.stdin.end(`refs/heads/topic ${head} ${dest} ${from}\n`);
+  [r.status, r.signal] = await once(child, "close");
   const logPath = join(fx.dir, "stub.log");
   const log = existsSync(logPath) ? readFileSync(logPath, "utf8") : "";
   rmSync(logPath, { force: true });
@@ -206,14 +226,16 @@ for (const [scenario, paths, dest, ordinary] of [
   ["a range with an ordinary selection", ["src/visible.txt"], "refs/heads/topic", "beta"],
   ["a hand-over", [IGNORED], "refs/heads/self/topic", ""],
 ]) {
-  test(`union: ${scenario} under add equals off with the addition ordinarily selected`, t => {
+  test(`union: ${scenario} under add equals off with the addition ordinarily selected`, async t => {
     const fx = fixture(t);
     const from = commit(fx, paths);
+    const fxs = lanes(t, fx);
     // Off, arranged so the ORDINARY selector names alpha (a visible path where the range is all-ignored).
     const asOrdinary = { GATE_READ_SELECT: "off", STUB_CI_IGNORE: "none", STUB_ORDINARY: `${ordinary} alpha`.trim() };
-    for (const [verdict, env] of VERDICTS) {
-      const add = push(fx, from, { GATE_READ_SELECT: "add", STUB_ORDINARY: ordinary, ...env }, dest);
-      const off = push(fx, from, { ...asOrdinary, ...env }, dest);
+    await inLanes(VERDICTS, LANES, async ([verdict, env], lane) => {
+      const fx = fxs[lane];
+      const add = await push(fx, from, { GATE_READ_SELECT: "add", STUB_ORDINARY: ordinary, ...env }, dest);
+      const off = await push(fx, from, { ...asOrdinary, ...env }, dest);
       same(add, off, `${scenario}, ${verdict}`);
       assert.match(add.log, /^SELECT add$/m, add.log);
       assert.doesNotMatch(add.log, /^ORDINARY add$/m, `the ordinary selector is asked with add off\n${add.log}`);
@@ -230,22 +252,22 @@ for (const [scenario, paths, dest, ordinary] of [
       }
       // Off with nothing ordinarily selected is what add would be without the addition.
       if (verdict === "green" && !ordinary && !dest.includes("/self/")) {
-        const bare = push(fx, from, { GATE_READ_SELECT: "off", ...env }, dest);
+        const bare = await push(fx, from, { GATE_READ_SELECT: "off", ...env }, dest);
         assert.deepEqual(bare.gates, [], bare.log);
         assert.equal(bare.status, 0, bare.out);
       }
-    }
+    });
   });
 }
 
-test("union: duplicates collapse, and an addition already selected changes nothing", t => {
+test("union: duplicates collapse, and an addition already selected changes nothing", async t => {
   const fx = fixture(t);
   const from = commit(fx, ["src/visible.txt"]);
-  const dup = push(fx, from, { GATE_READ_SELECT: "add", STUB_SELECT: "duplicates" });
-  same(dup, push(fx, from, { GATE_READ_SELECT: "off", STUB_ORDINARY: "alpha" }), "duplicates");
+  const dup = await push(fx, from, { GATE_READ_SELECT: "add", STUB_SELECT: "duplicates" });
+  same(dup, await push(fx, from, { GATE_READ_SELECT: "off", STUB_ORDINARY: "alpha" }), "duplicates");
   assert.deepEqual(dup.gates, ["alpha"], dup.log);
-  const already = push(fx, from, { GATE_READ_SELECT: "add", STUB_ORDINARY: "alpha beta" });
-  same(already, push(fx, from, { GATE_READ_SELECT: "off", STUB_ORDINARY: "alpha beta" }), "already selected");
+  const already = await push(fx, from, { GATE_READ_SELECT: "add", STUB_ORDINARY: "alpha beta" });
+  same(already, await push(fx, from, { GATE_READ_SELECT: "off", STUB_ORDINARY: "alpha beta" }), "already selected");
   assert.deepEqual(already.gates, ["alpha", "beta"], already.log);
 });
 
@@ -254,42 +276,42 @@ for (const [scenario, paths, focused] of [
   ["a focused-only range", [IGNORED, FOCUSED], true],
   ["a range with an ordinary selection", ["src/visible.txt"], false],
 ]) {
-  test(`${scenario}: shadow, and a failed or untrusted selector, are exactly off`, t => {
+  test(`${scenario}: shadow, and a failed or untrusted selector, are exactly off`, async t => {
     const fx = fixture(t);
     const from = commit(fx, paths);
+    const fxs = lanes(t, fx);
     // beta is the ordinary selection wherever off consults it; a focused-only push never does.
     const base = { STUB_ORDINARY: "beta" };
-    const off = push(fx, from, { GATE_READ_SELECT: "off", ...base });
+    const off = await push(fx, from, { GATE_READ_SELECT: "off", ...base });
     assert.equal(off.status, 0, off.out);
     assert.doesNotMatch(off.log, /^(SELECT|LIST) /m, off.log);
     assert.equal(off.log.includes("PNPM run elohim-agent:test"), focused, off.log);
     assert.deepEqual(off.gates, paths.includes("src/visible.txt") ? ["beta"] : [], off.log);
     // A caller's exported FOCUSED_ONLY is not the hook's: off selects as before.
-    same(push(fx, from, { GATE_READ_SELECT: "off", FOCUSED_ONLY: "1", ...base }), off, "off with FOCUSED_ONLY exported");
+    same(await push(fx, from, { GATE_READ_SELECT: "off", FOCUSED_ONLY: "1", ...base }), off, "off with FOCUSED_ONLY exported");
 
-    const shadow = push(fx, from, { GATE_READ_SELECT: "shadow", ...base });
+    const shadow = await push(fx, from, { GATE_READ_SELECT: "shadow", ...base });
     same(shadow, off, "shadow");
     assert.match(shadow.log, /^SELECT shadow$/m, shadow.log);
     assert.equal([...shadow.stderr.matchAll(LINE)].length, 0, shadow.stderr);
 
     if (focused) {
       // A focused-only push's ordinary selection is the focused check; the addition joins it.
-      const add = push(fx, from, { GATE_READ_SELECT: "add", ...base });
+      const add = await push(fx, from, { GATE_READ_SELECT: "add", ...base });
       assert.equal(add.status, 0, add.out);
       assert.deepEqual(add.gates, ["alpha"], add.log);
       assert.ok(add.log.includes("PNPM run elohim-agent:test"), add.log);
     }
 
-    for (const mode of ["shadow", "add"]) {
-      for (const [how, env, code] of FAILURES) {
-        const r = push(fx, from, { GATE_READ_SELECT: mode, STUB_SELECT: how, ...base, ...env });
-        const what = `${mode}/${how}${env.STUB_LIST ? `/list-${env.STUB_LIST}` : ""}`;
-        assert.match(r.log, new RegExp(`^SELECT ${mode}$`, "m"), `${what}: the selector was asked\n${r.log}`);
-        same(r, off, what);
-        const lines = [...r.stderr.matchAll(LINE)];
-        assert.equal(lines.length, 1, `${what}: one line on stderr\n${r.stderr}`);
-        if (code !== null) assert.equal(lines[0][1], code, `${what}: the line names the exit\n${r.stderr}`);
-      }
-    }
+    const failures = ["shadow", "add"].flatMap(mode => FAILURES.map(failure => [mode, ...failure]));
+    await inLanes(failures, LANES, async ([mode, how, env, code], lane) => {
+      const r = await push(fxs[lane], from, { GATE_READ_SELECT: mode, STUB_SELECT: how, ...base, ...env });
+      const what = `${mode}/${how}${env.STUB_LIST ? `/list-${env.STUB_LIST}` : ""}`;
+      assert.match(r.log, new RegExp(`^SELECT ${mode}$`, "m"), `${what}: the selector was asked\n${r.log}`);
+      same(r, off, what);
+      const lines = [...r.stderr.matchAll(LINE)];
+      assert.equal(lines.length, 1, `${what}: one line on stderr\n${r.stderr}`);
+      if (code !== null) assert.equal(lines[0][1], code, `${what}: the line names the exit\n${r.stderr}`);
+    });
   });
 }

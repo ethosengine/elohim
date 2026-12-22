@@ -7,12 +7,15 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { gateMachineryInventoryAt, recipeProgramInventoryAt } from './gate-recipe-key.mjs';
+import { runLegs } from './gate-machinery-leg.mjs';
+import { recipeProgramInventoryAt } from './gate-recipe-key.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
 import { blobAt, git, gitEnv, SUITE_DIR, SUITE_LIST, suiteInventory } from './suite-inventory.mjs';
 import { loadSuite, namedPlan, runSteps } from './suite-run.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
+// Gates inventoried at a time. The legs share nothing but this repository's object store.
+const LANES = 6;
 
 // Check the actual runner argv as well as the committed inventory. Each test
 // and reporter must be in the view the carrier holds to its execution root.
@@ -87,7 +90,7 @@ test('F3b named dispatch filters files before constructing reporter options', ()
   assert.throws(() => namedPlan(suite, { ...options, only: '--test' }), /not a named file/);
 });
 
-test('every registered local gate has a recipe inventory or an explicit coverage gap', t => {
+test('every registered local gate has a recipe inventory or an explicit coverage gap', async t => {
   const env = gitEnv();
   const head = spawnSync('git', ['rev-parse', '--verify', 'HEAD^{commit}'], { cwd: root, env, encoding: 'utf8' });
   assert.equal(head.status, 0, head.stderr);
@@ -96,21 +99,25 @@ test('every registered local gate has a recipe inventory or an explicit coverage
   let local = 0;
   let attested = 0;
   const complete = [];
+  const legs = [];
   for (const project of registry.values()) {
     const { kind, recipe } = project.run;
     if (kind === 'attested') { attested++; continue; }
     assert.ok(['just', 'root-just'].includes(kind) && recipe, project.name + ' needs a declared recipe reader');
     local++;
     const file = kind === 'just' ? join(project.dir, 'justfile') : 'justfile';
-    const options = { project, file, env };
-    const inventory = recipeProgramInventoryAt(root, commit, recipe, options);
+    legs.push({ kind: 'registered', name: project.name, root, commit, recipe, options: { project, file, env } });
+  }
+  const answers = await runLegs(legs, LANES);
+  assert.equal(answers.length, local);
+  for (const [index, project] of legs.entries()) {
+    const { inventory, machinery } = answers[index];
     if (!inventory.digest) {
       assert.ok(inventory.unresolved.some(reason => typeof reason === 'string' && reason.length), project.name);
       continue;
     }
     assert.deepEqual(inventory.unresolved, [], project.name);
     // A resolved recipe can support equality only when the complete shared runner is readable here.
-    const machinery = gateMachineryInventoryAt(root, commit, recipe, options);
     assert.equal(machinery.programs.digest, inventory.digest, project.name);
     assert.equal(Boolean(machinery.digest), !machinery.unavailable && !machinery.unresolved.length, project.name);
     if (machinery.digest) {
@@ -139,6 +146,7 @@ const COVERED_FLOOR = [
 function watcherRun(t, commit) {
   const program = [
     'import json, os, runpy, sys',
+    'from concurrent.futures import ThreadPoolExecutor',
     'from unittest import mock',
     'W = runpy.run_path(sys.argv[1])',
     'root, commit, projects = sys.argv[2], sys.argv[3], json.loads(sys.argv[4])',
@@ -146,20 +154,21 @@ function watcherRun(t, commit) {
     'with mock.patch.dict(os.environ, W["carry_watch_env"](os.environ, pycache), clear=True):',
     '    env = W["_carry_gate_env"](os.path.join(root, ".no-device-head-epr"))',
     'env.update({"GATE_CARRY_GRANT": "bafyreigrant", "GATE_CARRY_COMMITMENT": "bafyreicommitment"})',
-    'answers = {}',
-    'for project in projects:',
+    'def expectation(project):',
     '    child = dict(env)',
     '    child.update({"HELD_TOOL_CARRY_PROJECT": project, "HELD_TOOL_CARRY_TRUSTED_ROOT": root,',
     '                  "HELD_TOOL_CARRY_CANDIDATE_COMMIT": commit, "HELD_TOOL_CARRY_EXEC_ROOT": commit})',
     '    try:',
-    '        answers[project] = W["_json_call"](W["run_command"], W["_node_eval_argv"](W["_EXEC_ROOT_PROGRAM"]),',
-    '                                           timeout=600, cwd=root, env=child)',
+    '        return W["_json_call"](W["run_command"], W["_node_eval_argv"](W["_EXEC_ROOT_PROGRAM"]),',
+    '                               timeout=600, cwd=root, env=child)',
     '    except RuntimeError as error:',
-    '        answers[project] = {"ok": False, "why": str(error)}',
+    '        return {"ok": False, "why": str(error)}',
+    'with ThreadPoolExecutor(int(sys.argv[5])) as pool:',
+    '    answers = dict(zip(projects, pool.map(expectation, projects)))',
     'print(json.dumps({"env": env, "pycache": pycache, "answers": answers, "left": sorted(os.listdir(pycache))}))',
   ].join('\n');
   const r = spawnSync('python3', ['-I', '-c', program, join(root, 'genesis/agentic/bin/held-tool-watch'), root, commit,
-    JSON.stringify(COVERED_FLOOR)], { encoding: 'utf8', env: process.env, maxBuffer: 1 << 26 });
+    JSON.stringify(COVERED_FLOOR), String(LANES)], { encoding: 'utf8', env: process.env, maxBuffer: 1 << 26 });
   assert.equal(r.status, 0, r.stderr);
   const out = JSON.parse(r.stdout.trim().split('\n').pop());
   t.after(() => rmSync(out.pycache, { recursive: true, force: true }));
@@ -171,7 +180,6 @@ function watcherRun(t, commit) {
 }
 
 test('the coverage floor: each floor gate has a complete machinery inventory and a COVERED expectation at HEAD, as the watcher reads it and in gitEnv()', async t => {
-  const { execRootExpectation } = await import('./gate-evidence.mjs');
   const head = spawnSync('git', ['rev-parse', '--verify', 'HEAD^{commit}'], { cwd: root, env: gitEnv(), encoding: 'utf8' });
   assert.equal(head.status, 0, head.stderr);
   const commit = head.stdout.trim();
@@ -182,15 +190,20 @@ test('the coverage floor: each floor gate has a complete machinery inventory and
     assert.equal(answer?.ok, true, `the watcher's expectation call, ${name}: ${answer?.why}`);
     assert.equal(answer.execRoot, commit);
   }
+  const legs = [];
   for (const [label, env] of [['the watcher\'s carried environment', watcher.env], ['gitEnv()', gitEnv()]]) {
     for (const name of COVERED_FLOOR) {
       const project = registry.get(name);
       assert.ok(project, `${name} is registered`);
       const file = project.run.kind === 'just' ? join(project.dir, 'justfile') : 'justfile';
-      const machinery = gateMachineryInventoryAt(root, commit, project.run.recipe, { project, file, env, fresh: true });
-      assert.match(machinery.digest || '', /^[0-9a-f]{64}$/, `${label}, ${name}: ${machinery.unavailable || machinery.unresolved.join('; ')}`);
-      const answer = execRootExpectation({ root, execRoot: commit, commit, project: name, env });
-      assert.equal(answer.ok, true, `${label}, ${name}: ${answer.why}`);
+      legs.push({ kind: 'floor', label, name, root, commit, recipe: project.run.recipe, options: { project, file, env } });
     }
+  }
+  const answers = await runLegs(legs, LANES);
+  assert.equal(answers.length, 2 * COVERED_FLOOR.length);
+  for (const [index, { label, name }] of legs.entries()) {
+    const { machinery, expectation } = answers[index];
+    assert.match(machinery.digest || '', /^[0-9a-f]{64}$/, `${label}, ${name}: ${machinery.unavailable || machinery.unresolved.join('; ')}`);
+    assert.equal(expectation.ok, true, `${label}, ${name}: ${expectation.why}`);
   }
 });
