@@ -141,7 +141,10 @@ mod tests {
 
     #[test]
     fn legacy_label_cannot_make_the_signer_independent() {
-        use super::super::{classify, ResolvedEntry, SOAK_DISCRIMINATOR};
+        use super::super::{
+            attestation_content_id, classify, ResolvedEntry, RIDDEN_ATTESTATION_KIND,
+            SOAK_DISCRIMINATOR,
+        };
         let (head, bytes) = fixture("user@host", false, false);
         let bound = discipline()
             .for_signed_release("channel", &head, &bytes)
@@ -150,15 +153,16 @@ mod tests {
         let cid = head.head_action_hash.0;
         let vote = |agent: &str| {
             classify(
-                agent,
-                Some(&ResolvedEntry {
-                    author_id: Some(agent.to_owned()),
+                &ResolvedEntry {
+                    id: attestation_content_id(RIDDEN_ATTESTATION_KIND, agent, &cid),
+                    kind: RIDDEN_ATTESTATION_KIND.into(),
+                    issuer: agent.to_owned(),
                     subject_cid: cid.clone(),
                     release_cid: Some(cid.clone()),
                     discriminator: Some(SOAK_DISCRIMINATOR.into()),
                     outcome: Some("pass".into()),
                     ..Default::default()
-                }),
+                },
                 &cid,
                 &bound,
             )
