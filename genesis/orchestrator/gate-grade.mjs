@@ -16,8 +16,8 @@
 // A device counts once however many records it holds. A sponsored runner's result (a harvested
 // `ci:<pipeline>` note, whatever key signed it) is a carrier's result: it counts zero and is listed
 // apart. A record for another closure or project, a record whose closure cannot be read, a note
-// brit could not verify, a signer that resolves to no admitted device, and an unsigned enrichment
-// are each listed and count for nothing. A red of any provenance is shown and never netted out.
+// brit could not verify, a signer that resolves to no admitted device, and an enrichment (its
+// signature is not checked here) are each listed and count for nothing. A red of any provenance is shown and never netted out.
 //
 // The words on the line are "would suffice under the proposed table", "would not", or
 // `unexamined: <what>` when the row asks for evidence this reader did not examine. A grade is a
@@ -194,10 +194,10 @@ export function countExecutions({
     const closure = closureOf(row.closure);
     if (!closure) { ignored.push('an enrichment whose closure cannot be read'); continue; }
     if (closure !== key || row.project !== project) { ignored.push(`an enrichment for another closure or project (${row.project || '?'} ${short(closure)})`); continue; }
-    // attestation-enrichment@1 is unsigned and stays on the device that wrote it (enrich.rs): no
-    // reader can verify who re-executed, so a green counts for nothing. Its red is still shown.
-    if (row.outcome === 'red') disagreements.push(`re-executed enrichment red (unsigned, ${shortDevice(row.device)})`);
-    ignored.push(`an unsigned re-executed enrichment ${row.outcome === 'green' ? 'green' : row.outcome === 'red' ? 'red' : 'with no outcome'} (${shortDevice(row.device)})`);
+    // `epr flow enrich` signs what it writes now, and older rows carry no signature (enrich.rs). This
+    // reader checks neither, so a green counts for nothing here. Its red is still shown.
+    if (row.outcome === 'red') disagreements.push(`re-executed enrichment red (signature not checked here, ${shortDevice(row.device)})`);
+    ignored.push(`a re-executed enrichment ${row.outcome === 'green' ? 'green' : row.outcome === 'red' ? 'red' : 'with no outcome'}, signature not checked here (${shortDevice(row.device)})`);
   }
   for (const row of carriers) {
     const name = row?.name || 'carrier';
@@ -284,7 +284,8 @@ export function gradeOf({ range, isGovernance, ...records }) {
 
 /**
  * The `re-executed` enrichments in a flow log's text, as written by `epr flow enrich` on this
- * device. Only lines that name the measure are parsed; a line of any other shape is skipped. A row
+ * device. The signature event beside each is not read here, so nothing below says one was checked.
+ * Only lines that name the measure are parsed; a line of any other shape is skipped. A row
  * that arrived from another device (a `via:` slot) is not one this writer makes and is dropped.
  */
 export function enrichmentsIn(text) {

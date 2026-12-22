@@ -146,7 +146,7 @@ test('a misplaced note (an @3 note signed for another commit) is read and not co
   assert.doesNotMatch(grade.would.why || '', /unverifiable/, 'a moved note is not read as a possible red');
 });
 
-test('an unsigned enrichment is read, listed and not counted; its red is shown', () => {
+test('an enrichment is read, listed as unchecked and not counted; its red is shown', () => {
   const slots = (outcome, extra = []) => JSON.stringify({ cid: 'bafy', record: { kind: 'event', classifiedAs: [
     'run:observation', '.', 'reason:re-executed', 'measure:attestation-enrichment@1', 'value:1',
     `env:closure=${KEY}`, `env:device=${SIBLING}`, 'env:kind=re-executed', `env:outcome=${outcome}`,
@@ -160,8 +160,8 @@ test('an unsigned enrichment is read, listed and not counted; its red is shown',
   assert.equal(rows.length, 2, 'a crossed row and a malformed line are not enrichments this writer made');
   const result = tally({ local: [local(true)], enrichments: rows });
   assert.equal(result.claims, 0, 'the enrichment adds no execution and no claim');
-  assert.ok(result.ignored.some(entry => /an unsigned re-executed enrichment green/.test(entry)));
-  assert.ok(result.disagreements.some(entry => /re-executed enrichment red \(unsigned/.test(entry)));
+  assert.ok(result.ignored.some(entry => /a re-executed enrichment green, signature not checked here/.test(entry)));
+  assert.ok(result.disagreements.some(entry => /re-executed enrichment red \(signature not checked here/.test(entry)));
 });
 
 test('the class comes from the paths the push touches, strictest row first', () => {

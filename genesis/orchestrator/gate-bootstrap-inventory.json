@@ -200,7 +200,7 @@
     },
     "genesis/orchestrator/gate-grade.mjs": {
       "mode": "100644",
-      "sha256": "9a25b4954ea998dd7d9eb424c0992f125f7c01e3f202ecf0908eb8da831ab9cd",
+      "sha256": "63ce04a5b118778a87bc0031d657c763b3305d3b9744ec5d657901cd1b1c2a76",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grant.mjs": {

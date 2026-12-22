@@ -1,8 +1,9 @@
 //! `epr flow enrich` — append one local attestation about re-executing an existing gate verdict.
 //!
 //! The enriched verdict remains immutable. This writer names its exact event CID, copies the
-//! project, closure and commit from that event, and appends a separate `Cite`. In shadow the new
-//! measure is read by nothing and is absent from the peer crossing allow-list.
+//! project, closure and commit from that event, and appends a separate `Cite`. The gate's grade shadow
+//! (`genesis/orchestrator/gate-grade.mjs`) reads the measure and lists it without checking its
+//! signature; no gate decision reads it, and it is absent from the peer crossing allow-list.
 //!
 //! Beside each new enrichment the writer appends its signature: a second event naming the
 //! enrichment's CID, signed by this device's key ([`enrichment_signing_message`]). A second record,
