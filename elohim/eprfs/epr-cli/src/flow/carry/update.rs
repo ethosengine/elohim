@@ -19,7 +19,8 @@
 //!    grant's Commitment, no revocation clause here names its words;
 //! 4. the signer is another device, this device's view of it is complete (it refused and
 //!    quarantined nothing of the signer's and has folded the last head of the signer's that reached
-//!    it), and this device's clock has not gone back behind that fold;
+//!    it) both before and after the flow log is read, on the same channel root, and this device's
+//!    clock has not gone back behind that fold;
 //! 5. the signer's own folded grant `Cite` covers the project and the ref now;
 //! 6. no verdict from this device or an admitted one is red for the commit under any project, or for
 //!    the project and closure under any commit or none;
@@ -62,6 +63,12 @@
 //!   is missed.
 //! - Completeness is asked of the signer alone. A void, revocation or red that another device
 //!   recorded, and this one refused or has not folded yet, is not reported.
+//! - The head table is read before the flow log and again after it, so a head the daemon has
+//!   announced to the table while the log was read refuses. A head the daemon began to fold before it
+//!   saved that announcement is not noticed: closing that is the daemon's part (save, then fold).
+//! - Only the ref's name is judged. Where that name is a symbolic ref in the receiving repository, the
+//!   branch it points to is the one that moves, `dev` or `main` included, and this answer does not
+//!   notice. A caller resolves and refuses symbolic refs itself before it moves anything.
 //! - The only clock is this device's. One set back is noticed only when it reads earlier than the
 //!   last fold from the signer; one set forward is not noticed.
 //! - The answer is for the moment it is given. A contest, void or red recorded between it and the
@@ -74,6 +81,7 @@ use std::process::ExitCode;
 use chrono::{DateTime, Utc};
 use cid::Cid;
 use elohim_epr_rea::{FlowEvent, FlowRecord};
+use eprfs_peer::DeviceHead;
 use serde::Serialize;
 
 use super::admit::{
@@ -265,7 +273,11 @@ fn decide(records: &[(Cid, FlowRecord)], request: &UpdateRequest<'_>) -> Result<
             "the ref is refs/heads/<branch>",
         ));
     };
-    if SHARED_BRANCHES.contains(&branch) {
+    // Without case: where branch names are files on a case-blind filesystem, `Dev` is `dev`.
+    if SHARED_BRANCHES
+        .iter()
+        .any(|shared| shared.eq_ignore_ascii_case(branch))
+    {
         return Err(refusal(
             UpdateReason::TargetRefused,
             "the ref is not dev or main",
@@ -693,22 +705,46 @@ fn read_clauses(
     })
 }
 
-/// `epr flow carry admit-update`. The clock is read last, after every record it is held against.
-pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
-    let (global, rest) = parse_global(args)?;
-    let options = Options::parse(&rest)?;
-    let fold = DeviceFold::read(&global.root);
-    // A missing table loads as an empty one, so `None` is a table that could not be read. The fold
-    // then falls back to the caller's checkout, whose log and roster may be older than the served
-    // store's.
+/// The served fold, or an error where the head table cannot be read. A missing table loads as an
+/// empty one, so `None` is a table that could not be read. The fold then falls back to the caller's
+/// checkout, whose log and roster may be older than the served store's.
+fn read_fold(root: &Path) -> FlowResult<DeviceFold> {
+    let fold = DeviceFold::read(root);
     if fold.heads.is_none() {
         return Err(FlowError::Unavailable(
             "the peer head table cannot be read, so the log and roster to judge from are unknown"
                 .into(),
         ));
     }
-    let records = read_records(&fold.root)?;
-    let clauses = read_clauses(&fold.root, &records, &options.grant, fold.me.as_deref())?;
+    Ok(fold)
+}
+
+/// When the signer's head was last folded, if the view of it was complete on both sides of the log
+/// read and names one channel root; `None` otherwise. A head whose root moved between the two may
+/// have been folded in part when the log was read, a green before the red beside it. A head announced
+/// again on an unchanged root names the same events, so it is no reason to refuse.
+fn unmoved(before: Option<&DeviceHead>, after: Option<&DeviceHead>) -> Option<u64> {
+    let (before, after) = (before?, after?);
+    (before.root == after.root).then_some(after.folded_at)
+}
+
+/// `epr flow carry admit-update`. The clock is read last, after every record it is held against.
+pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
+    let (global, rest) = parse_global(args)?;
+    let options = Options::parse(&rest)?;
+    let before = read_fold(&global.root)?;
+    let records = read_records(&before.root)?;
+    let clauses = read_clauses(&before.root, &records, &options.grant, before.me.as_deref())?;
+    // Read again: the daemon folds while this runs, and the roster may have changed too.
+    let fold = read_fold(&global.root)?;
+    let signer_folded_at = (fold.root == before.root)
+        .then(|| {
+            unmoved(
+                before.station_head(options.signer),
+                fold.station_head(options.signer),
+            )
+        })
+        .flatten();
     let decision = admit_update(
         &records,
         &UpdateRequest {
@@ -720,7 +756,7 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
             git_ref: options.git_ref,
             me: fold.me.as_deref(),
             admits: &|device: &str| fold.admits(device),
-            signer_folded_at: fold.station_head(options.signer).map(|head| head.folded_at),
+            signer_folded_at,
             clauses,
             now: Utc::now(),
         },
@@ -980,6 +1016,58 @@ mod tests {
             let grant = vec![cite(FROM, UNTIL)];
             let answer = answer_with(grant, at("11"), folded_at, ClauseReading::NotHeld);
             assert_eq!(answer.reason, reason, "{answer:?}");
+        }
+    }
+
+    /// The daemon may fold part of the signer's next head while the log is read.
+    #[test]
+    fn a_view_that_moved_while_the_log_was_read_is_not_complete() {
+        let head = |seq: u64, root: &[u8], folded_at: u64| DeviceHead {
+            seq,
+            root: eprfs_core::BlobCid::compute(root),
+            at: 1,
+            folded: BTreeMap::new(),
+            folded_at,
+            events_folded: 1,
+            nack: eprfs_peer::NackLeaf::default(),
+            coverage: None,
+        };
+        let first = head(7, b"one root", 100);
+        assert_eq!(unmoved(Some(&first), Some(&first)), Some(100));
+        // Announced again on the same root: the same events, folded later.
+        let again = head(8, b"one root", 200);
+        assert_eq!(unmoved(Some(&first), Some(&again)), Some(200));
+        // A new root, or a view incomplete on either side of the read.
+        let next = head(8, b"another root", 200);
+        assert_eq!(unmoved(Some(&first), Some(&next)), None);
+        assert_eq!(unmoved(Some(&first), None), None);
+        assert_eq!(unmoved(None, Some(&next)), None);
+    }
+
+    #[test]
+    fn a_ref_is_one_plainly_spelled_branch() {
+        for name in ["self/x", "self/x-1_2.3+4", "Dev-notes"] {
+            let git_ref = format!("refs/heads/{name}");
+            assert_eq!(branch_name(&git_ref), Some(name));
+        }
+        for name in [
+            "self/x/",
+            "self//x",
+            "/self/x",
+            "-self/x",
+            "self/-x",
+            ".self/x",
+            "self/x.",
+            "self/x.lock",
+            "self.lock/x",
+            "self/x..y",
+            "self/x y",
+            "self/x\ny",
+            "self/x@{1}",
+            "self/\u{430}",
+        ] {
+            let git_ref = format!("refs/heads/{name}");
+            assert_eq!(branch_name(&git_ref), None, "{name:?}");
         }
     }
 

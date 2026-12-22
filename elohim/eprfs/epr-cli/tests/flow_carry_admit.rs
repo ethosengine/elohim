@@ -3592,6 +3592,18 @@ fn admit_update_answers_each_closed_reason_and_writes_nothing() {
             "target-refused",
         ),
         (
+            "dev in another case",
+            vec![live(), green()],
+            to("refs/heads/Dev"),
+            "target-refused",
+        ),
+        (
+            "main in another case",
+            vec![live(), green()],
+            to("refs/heads/MAIN"),
+            "target-refused",
+        ),
+        (
             "a bare branch name",
             vec![live(), green()],
             to("self/carry-test"),
@@ -4337,6 +4349,76 @@ fn a_green_the_signers_own_carrier_record_disputes_is_refused() {
     }
 }
 
+/// One disputed green refuses, whatever stands beside it and in either order.
+#[test]
+fn a_disputed_green_is_not_outvoted_and_a_green_names_one_grant() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    let ask = Ask::of(&signer, &grant);
+    b.hears(&signer);
+    let built = DateTime::parse_from_rfc3339(OBSERVED)
+        .unwrap()
+        .with_timezone(&Utc);
+    let record = agreeing(&a, built + TimeDelta::seconds(5)).built(built);
+    let carried = naming(
+        verdict(Some(&grant), Some(OBSERVED), Some(&signer)),
+        &carried_claim(),
+    );
+    let late = restated(carried.clone(), "observedAt", "2026-11-28T11:00:00Z");
+    let two_grants = with_slot(carried.clone(), format!("env:grant={}", carried_claim()));
+    let unpublished = with_slot(record.event(), "env:notPublished=end-check".into());
+    for (name, events, reason, cause) in [
+        (
+            "one clean green",
+            vec![carried.clone(), record.event()],
+            "admitted",
+            "",
+        ),
+        (
+            "a disputed green after a clean one",
+            vec![carried.clone(), late.clone(), record.event()],
+            "candidate-disputed",
+            "",
+        ),
+        (
+            "a disputed green before a clean one",
+            vec![late, carried.clone(), record.event()],
+            "candidate-disputed",
+            "",
+        ),
+        (
+            "a green naming two grants",
+            vec![two_grants, record.event()],
+            "candidate-disputed",
+            "name one grant",
+        ),
+        (
+            "a run the carrier did not publish",
+            vec![carried, unpublished],
+            "candidate-disputed",
+            "did not publish",
+        ),
+    ] {
+        let mut held = vec![live_grant(&signer)];
+        held.extend(events);
+        b.holds(held);
+        let answer = b.admit_update(&ask);
+        assert_eq!(answer["reason"], reason, "{name}: {answer:#}");
+        let stated = checks(&answer).join("; ");
+        assert!(stated.contains(cause), "{name}: {answer:#}");
+    }
+}
+
+#[test]
+fn a_grant_cite_that_names_no_words_is_not_verified() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    b.hears(&signer);
+    b.holds(vec![unstated(live_grant(&signer), "words"), green(&signer)]);
+    let answer = b.admit_update(&Ask::of(&signer, &grant));
+    assert_eq!(answer["reason"], "grant-not-verified", "{answer:#}");
+}
+
 /// Pinned limit: a carried green is held to its carrier's record, never to the grant it was carried
 /// under. `admit-verdict` refuses this one because that grant is voided.
 #[test]
@@ -4553,6 +4635,10 @@ fn admit_update_usage_errors_and_an_unreadable_log_exit_2() {
         },
         Ask {
             commit: "0123456",
+            ..ask
+        },
+        Ask {
+            commit: "0123456789ABCDEF0123456789ABCDEF01234567",
             ..ask
         },
         Ask {
