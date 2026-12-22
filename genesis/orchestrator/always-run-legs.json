@@ -150,6 +150,10 @@
       "class": "selection",
       "guard": "! echo \" $PROJECTS \" | grep -q \" eprfs \""
     },
+    "ark-release": {
+      "class": "selection",
+      "guard": "echo \" $PROJECTS \" | grep -q \" elohim-ark \""
+    },
     "brit-advisory": {
       "class": "path",
       "guard": "git diff --name-only \"$BRIT_BASE\" HEAD -- elohim/brit .brit"
