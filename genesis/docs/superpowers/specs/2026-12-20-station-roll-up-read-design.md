@@ -819,11 +819,70 @@ Missing nodes, each a general fact and none a view's need:
    needed after all (P13). There is no such record today.
 4. **Left to the commons.** What others use or tend, by reach and by who else has taken it up.
 
-**Boundaries.** The attention reading belongs to the person it is about, stays on their device, and
-crosses to others only as its effect ("reachable now", "ready for tomorrow"), never the reason. It counts
-what the system asked and never how long the person looked, how fast they answered or when they were
-away. It is there to protect the person. It is never a target, and agents may not use it to win more of
-their attention. The same reading must work for any steward and for many at once.
+**Boundaries, and the assumption they first carried.** The first draft of this paragraph said the attention
+reading "stays on their device" and that agents may not use it to win more attention. The steward's
+caution: "What I'm doing here is developing collaborative primitives by modeling with you over three
+different workspaces, and potentially multiple sessions with different models. Devices give us our compute,
+token, energy, primitives, and my stewardship of those devices (in the physical world) couple me to my
+embodied stewardship of supporting this work with ram upgrades, electricity bills, replacing hard-drives
+ecetera.. So there's a big seam here.. that if you're thinking like a dev in the last decade, you're going
+to miss."
+
+The draft took its picture from the last decade: one user, one screen, and software that wants something
+from them, so the best design is a fence. Three things in it were wrong.
+
+1. **One person is not one device.** A steward is whole across every device and session they tend. The
+   reading belongs to the person, and is whole wherever they are, among the devices they have admitted.
+   "On their device" would cut it in three.
+2. **A device is not a privacy fence with a screen.** It is where the physical world carries this work. Someone
+   bought it, pays for its power, adds memory and replaces its disks. That is stewardship, and it is
+   embodied: it takes money, hands, a room and a day.
+3. **The elohim are not a feed to be defended against.** They are participants in one work, and part of what
+   the balance is for is that they know what carries them and tend it: use less, waste less, say early that a
+   disk is failing, and take on what they can.
+
+#### The seam: embodied stewardship and the work it carries
+
+`care for a device (money, power, parts, hands) → **missing: what that care makes possible** → compute and
+inference → acts → what the commons gains`
+
+The ends of this chain exist and the join does not. The records count events, verdicts, edits and seconds.
+None carries energy, tokens, money, a repair or a part. So the largest thing a person gives here is invisible
+in the account of the work, while each session that runs on it is counted. An account like that would
+credit the agents and forget who keeps the lights on.
+
+The vision already asks for the join. The daily-life epic: "These tools use electricity, storage,
+maintenance, and people's time", with who is contributing "money, equipment, or care" there to be seen "when
+a decision needs them". The glossary says the digital owes what it recovers to "the harder
+socio-ecological floor (land, water, ecology, embodied provision)".
+
+In REA terms nothing exotic is needed. A device is a resource with a steward. Power, a part, a subscription
+and an hour of repair are flows into it, given by someone. Compute and inference are flows out of it, into
+acts. Then the work can be read back to what carried it, and forward to what it gave. A fourth reading joins
+the three above:
+
+| Reading | Asks | Warns when |
+|---|---|---|
+| Embodied provision | What keeps this running, who gives it, and does it hold? | the work grows and the care for what carries it is unseen, falls on one person, or cannot last |
+
+**Not a software factory.** The common view of many agents is one operator over many machines, watching
+output. It has two parties, a boss and workers, and it measures throughput. This has people, elohim, the
+devices and places that carry them, and a commons that all of it is for. The steward is inside the picture as
+a giver and a receiver, and not above it as its operator. More agents at work is not by itself a good
+result. The question is whether people and the commons are better held, and whether what holds them can
+last.
+
+**Limits that remain**, for better reasons than the first draft gave:
+
+- A person is never priced in compute. The provision reading makes a gift visible. It does not turn care
+  into a wage, a debt or a score, and a person may give without having it counted.
+- What was asked of the person is counted. How long they looked, and how fast they answered, is not.
+- Others see what the person chooses to show, at the reach they choose. A household or a collective sharing
+  the care of its devices will want to see it together, and that is theirs to decide.
+- Costs that cannot be measured yet are printed as unknown and never as zero.
+
+This is a seam to design with the steward and with shefa, where value and provision live. It is recorded
+here because the roll-up is where its absence shows.
 
 ## 13. Review and ruling
 
