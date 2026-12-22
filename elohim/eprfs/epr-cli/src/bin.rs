@@ -654,7 +654,7 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
 }
 
 /// The committed current the store records, if any.
-fn current_cid(store: &Store) -> Option<String> {
+pub(crate) fn current_cid(store: &Store) -> Option<String> {
     std::fs::read(store.root().join("current.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -1032,28 +1032,18 @@ pub(crate) mod sibling {
         })
     }
 
-    /// One sibling's landed release for a commit: every bin of [`BINS`] by output CID.
+    /// One sibling's landed release for a commit: every one of its tool's bins by output CID.
     #[cfg(feature = "peer")]
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub(crate) struct Offer {
         pub device: String,
         pub release: String,
+        /// The tool's bins in its registry's order, the first being the tool itself.
+        pub bins: Vec<String>,
         pub outputs: std::collections::BTreeMap<String, String>,
         /// What each bin's Produce stated it needs, read before anything is fetched.
         pub requires: std::collections::BTreeMap<String, Stated>,
         pub at: String,
-    }
-
-    #[cfg(feature = "peer")]
-    impl Offer {
-        /// Its bins, the one the store ingests first.
-        fn bins(&self) -> Vec<&str> {
-            if self.outputs.contains_key(BINS[0]) {
-                BINS.to_vec()
-            } else {
-                self.outputs.keys().map(String::as_str).collect()
-            }
-        }
     }
 
     /// One bin's statement of what it needs: the `env:requires` CID and the document itself
@@ -1129,14 +1119,15 @@ pub(crate) mod sibling {
         rows: &[crate::peer::SiblingArtifact],
         me: &str,
         commit: &str,
-        bins: &[&str],
+        bins: &[impl AsRef<str>],
     ) -> Vec<Offer> {
+        let bins: Vec<String> = bins.iter().map(|bin| bin.as_ref().to_owned()).collect();
         let mut offers = std::collections::BTreeMap::<(String, String), Offer>::new();
         for row in rows {
             let (Some(release), Some(bin)) = (&row.release, &row.release_bin) else {
                 continue;
             };
-            if row.device == me || row.commit != commit || !bins.contains(&bin.as_str()) {
+            if row.device == me || row.commit != commit || !bins.contains(bin) {
                 continue;
             }
             // The release names a directory under `incoming`. It comes from a sibling's record,
@@ -1149,6 +1140,7 @@ pub(crate) mod sibling {
                 .or_insert_with(|| Offer {
                     device: row.device.clone(),
                     release: release.clone(),
+                    bins: bins.clone(),
                     outputs: std::collections::BTreeMap::new(),
                     requires: std::collections::BTreeMap::new(),
                     at: String::new(),
@@ -1172,7 +1164,7 @@ pub(crate) mod sibling {
         }
         let mut complete: Vec<Offer> = offers
             .into_values()
-            .filter(|offer| bins.iter().all(|bin| offer.outputs.contains_key(*bin)))
+            .filter(|offer| bins.iter().all(|bin| offer.outputs.contains_key(bin)))
             .collect();
         // Newest first; among equally new, the lower release CID first, as before.
         complete.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.release.cmp(&b.release)));
@@ -1379,28 +1371,45 @@ pub(crate) mod sibling {
             };
             return Err(Draw::Gap(format!("no-offer: {why}")));
         }
-        let payload_dir = crate::peer::payload_store_dir(&crate::peer::Options::default())
-            .map_err(|e| Draw::Gap(format!("payload-store: {e}")))?;
-        let payload_format = crate::payload::existing_format(&payload_dir)
-            .map_err(|e| Draw::Gap(format!("payload-store: {e}")))?;
+        on_this_device(repo, store.tool(), |judges| {
+            answered.extend(
+                offers
+                    .iter()
+                    .filter(|offer| admissible(offer, judges.payload_format, judges.admit).is_ok())
+                    .map(|offer| offer.device.clone()),
+            );
+            answered.sort();
+            answered.dedup();
+            draw_first(store, repo, commit, incoming, &offers, judges)
+        })
+        .map_err(Draw::Gap)?
+    }
+
+    /// Run `judge` with this device's own judges for `tool`: its observed host, its peer daemon's
+    /// fetch, and, for epr, the payload store a release must be able to open.
+    #[cfg(feature = "peer")]
+    pub(crate) fn on_this_device<T>(
+        repo: &Path,
+        tool: &str,
+        judge: impl FnOnce(&Judges<'_>) -> T,
+    ) -> Result<T, String> {
+        let payload_format = if tool == "epr" {
+            crate::peer::payload_store_dir(&crate::peer::Options::default())
+                .map_err(|e| e.to_string())
+                .and_then(|dir| crate::payload::existing_format(&dir).map_err(|e| e.to_string()))
+                .map_err(|e| format!("payload-store: {e}"))?
+        } else {
+            None
+        };
         let host = ark_supervisor::host::observe_host();
-        let judges = Judges {
+        Ok(judge(&Judges {
             payload_format,
             admit: &|_bin, document| admit_on(&host, document),
             fetch: &|output, dest| {
                 crate::artifact::fetch_output(repo, output, dest).map_err(|e| e.to_string())
             },
             staged: &|bin, bytes| staged_admit(&host, bin, bytes),
-        };
-        answered.extend(
-            offers
-                .iter()
-                .filter(|offer| admissible(offer, judges.payload_format, judges.admit).is_ok())
-                .map(|offer| offer.device.clone()),
-        );
-        answered.sort();
-        answered.dedup();
-        draw_first(store, repo, commit, incoming, &offers, &judges)
+        }))
     }
 
     #[cfg(feature = "peer")]
@@ -1594,7 +1603,7 @@ pub(crate) mod sibling {
         admit: &Admit<'_>,
     ) -> Result<(), String> {
         payload_store_admits(offer, payload_format)?;
-        for bin in offer.bins() {
+        for bin in offer.bins.iter().map(String::as_str) {
             let stated = offer.requires.get(bin).cloned().unwrap_or_default();
             let Some(cid) = stated.cid else {
                 return Err(format!(
@@ -1693,6 +1702,9 @@ pub(crate) mod sibling {
                 offer.device
             )));
         }
+        let Some(primary) = offer.bins.first() else {
+            return Err(Draw::Gap("no-offer: the tool declares no bin".into()));
+        };
         // Concurrent prep and the detached arrival worker must never remove each other's bytes.
         std::fs::create_dir_all(incoming)
             .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", incoming.display())))?;
@@ -1740,13 +1752,12 @@ pub(crate) mod sibling {
             // Row 29.2: before ingest executes either bin, the staged epr runs its own bundled C.
             // A signal death (an instruction this CPU lacks), a timeout or any non-zero exit (a
             // release from before the exercise has no such verb) leaves nothing ingested.
-            // Another tool has no such verb: ingest runs it once, to name its source.
-            let first = offer.bins().first().copied().unwrap_or_default();
-            let program = dir.join(first);
-            if first == BINS[0] {
+            // The exercise is a verb of epr's own; any other tool is run first by ingest.
+            let program = dir.join(primary);
+            if primary == "epr" {
                 crate::exercise::judge(&program, crate::exercise::TIMEOUT).map_err(|verdict| {
                     Draw::Gap(format!(
-                        "exercise-failed: {first} of release {} from {}: the staged bytes' \
+                        "exercise-failed: {primary} of release {} from {}: the staged bytes' \
                          {verdict}; nothing was ingested; cure: {ISA_C_CURE}",
                         offer.release, offer.device
                     ))
@@ -1801,7 +1812,7 @@ pub(crate) mod sibling {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -2172,7 +2183,7 @@ mod tests {
     }
 
     #[cfg(feature = "peer")]
-    fn row(
+    pub(crate) fn row(
         device: &str,
         commit: &str,
         release: &str,
@@ -2264,7 +2275,7 @@ mod tests {
     }
 
     #[cfg(feature = "peer")]
-    fn two_bin_store(root: &Path) -> Store {
+    pub(crate) fn two_bin_store(root: &Path) -> Store {
         let registry: Registry = serde_json::from_value(json!({"version":1,"tools":{"epr":{
             "bins":["epr","bin-launch"],"aliases":{},"longRunning":[],
             "candidateEnv":{"epr":["EPR_BIN"]}}}}))
@@ -2275,7 +2286,7 @@ mod tests {
     }
 
     #[cfg(feature = "peer")]
-    fn sibling_bins(dir: &Path, launcher: &str) {
+    pub(crate) fn sibling_bins(dir: &Path, launcher: &str) {
         sibling_bins_with(dir, "#!/bin/sh\n# sibling epr\n", launcher);
     }
 
@@ -2296,6 +2307,7 @@ mod tests {
         sibling::Offer {
             device: "did:key:z6MkSibling".into(),
             release: release.into(),
+            bins: sibling::BINS.map(str::to_owned).to_vec(),
             outputs: [("bin-launch", "out-launch"), ("epr", "out-epr")]
                 .into_iter()
                 .map(|(b, o)| (b.to_string(), o.to_string()))
@@ -2308,7 +2320,7 @@ mod tests {
     /// A requirement document asking for glibc at least `min`, as `put` would record it: the
     /// `env:requires` CID and the inline `env:requires-doc` slot value.
     #[cfg(feature = "peer")]
-    fn glibc_at_least(min: &[u32]) -> sibling::Stated {
+    pub(crate) fn glibc_at_least(min: &[u32]) -> sibling::Stated {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
         use host_contract::{names::axis, AxisId, Clause, ClauseSource, Predicate, Requires};
         // As `put` records it: arch and os always (admission demands both), then the floor.
@@ -2359,7 +2371,7 @@ mod tests {
 
     /// An x86_64 Linux host that observed glibc `version`.
     #[cfg(feature = "peer")]
-    fn host_with_glibc(version: &[u32]) -> host_contract::Provides {
+    pub(crate) fn host_with_glibc(version: &[u32]) -> host_contract::Provides {
         use host_contract::{names::axis, AxisId, AxisValue, Version};
         let mut host = linux_host();
         host.observe(
