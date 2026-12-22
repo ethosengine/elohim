@@ -874,8 +874,16 @@ last.
 
 **Limits that remain**, for better reasons than the first draft gave:
 
-- A person is never priced in compute. The provision reading makes a gift visible. It does not turn care
-  into a wage, a debt or a score, and a person may give without having it counted.
+- A person is never priced in compute. The provision reading makes care visible. It does not turn care into
+  a wage, a debt or a score, and a person may give without having it counted.
+- "Gift" must not hide a cost. The steward: "right now.. it is a gift, because we don't sit within a network
+  that honors that as any "wage"", and "the goal is to build a network that doesn't NEED a wage, where we
+  can re-establish all those embodied primitives that meet the deepest vison of human life well lived".
+  So two different things share the word. Today it is a gift because nothing gives back, and the giver's
+  living has to come from somewhere else. In the network this is for, it is a gift because the giver is
+  already held: fed, housed, rested, cared for and among people. The reading must be able to tell them
+  apart. It asks whether care is also reaching the person who gives it, and by what path, and it says so
+  plainly when none is recorded.
 - What was asked of the person is counted. How long they looked, and how fast they answered, is not.
 - Others see what the person chooses to show, at the reach they choose. A household or a collective sharing
   the care of its devices will want to see it together, and that is theirs to decide.
