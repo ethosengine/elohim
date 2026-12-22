@@ -16,6 +16,8 @@
 //     repository; the tests get the gate's, checked again. It is a per-run path and is not keyed.
 //   - XDG_STATE_HOME and XDG_CACHE_HOME belong to this run. A test recorder
 //     cannot fill the developer's gap queue or suppress their first observation.
+//   - pnpm alone keeps the device's cache directory (pnpmCacheDir), by its own setting's name, so
+//     it finds the repository's pinned release without asking the registry on every run. Not keyed.
 //   - The runner's names (`runner`) reach the launcher only; the tests get the `launcher` names. Each
 //     is an exact name with its reason: no pattern passes a family of variables.
 //   - Every other variable is absent, every mode switch included (EPR_FOLLOW_SIBLING among them). A
@@ -338,6 +340,20 @@ function headEnv(env) {
 }
 
 /**
+ * The directory pnpm caches registry metadata in for a caller with `base`: its own setting, else
+ * pnpm's Linux default; null when none can be named. A pnpm that is not the release package.json
+ * pins resolves that release before it prints even a version, from this metadata. In a directory made
+ * for the run that is a registry request every time, and one dropped request waits out pnpm's 10 s
+ * first retry, which is the whole version probe (observed 2026-12-22: eight requests cold, none warm).
+ * A device whose own cache lacks an entry still asks the registry for it.
+ */
+export function pnpmCacheDir(base) {
+  if (isAbsolute(base.pnpm_config_cache_dir || '')) return base.pnpm_config_cache_dir;
+  if (isAbsolute(base.XDG_CACHE_HOME || '')) return join(base.XDG_CACHE_HOME, 'pnpm');
+  return isAbsolute(base.HOME || '') ? join(base.HOME, '.cache', 'pnpm') : null;
+}
+
+/**
  * The tree half's envelope over `base`. `stage` 'gate' is what gate-runner hands the launcher (and keys):
  * the declared variables, the runner's own `runner` names, and the tool directory's marker. 'tests' is
  * what suite-run hands the tests: the declared variables and the `launcher` names the gate's launcher
@@ -404,6 +420,8 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
   carry.TMPDIR = join(top, 'tmp');
   carry.XDG_STATE_HOME = join(top, 'state');
   carry.XDG_CACHE_HOME = join(top, 'cache');
+  const pnpmCache = decl.tools.includes('pnpm') ? pnpmCacheDir(base) : null;
+  if (pnpmCache) carry.pnpm_config_cache_dir = pnpmCache;
   // A refusal line inherited from a caller is never carried on.
   delete carry[ENVELOPE_REFUSED_ENV];
   if (stage !== 'gate') delete carry[TREE_ENV_MARKER];
