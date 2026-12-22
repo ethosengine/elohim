@@ -713,13 +713,13 @@ pub const PLANE_DEBT: &[PlaneDebt] = &[
                      deterministic custody id",
     },
     // Release adoption's tick: one carry / re-adopt page per tick while a
-    // cutover is open, the seal, and the `get_content_by_id` read whose healing
-    // fallback commits. A page with nothing left to carry should write nothing.
+    // cutover is open, and the seal. A page with nothing left to carry should
+    // write nothing.
     PlaneDebt {
         writer: WriterKind::ReleaseAdoption,
         retired_by: "plane-separation §12 row 1, follow-up: `ChangeWitness::value_moves` from \
                      the carry receipt's cursor (a page is offered only when the cursor \
-                     advanced), and §6.1 for the attestation read that heals by committing",
+                     advanced)",
     },
     // The soak attestation is authored when a soak window ends, which is a
     // period close — but nothing reads whether THIS release already has this
@@ -728,7 +728,7 @@ pub const PLANE_DEBT: &[PlaneDebt] = &[
         writer: WriterKind::ReleaseSoak,
         retired_by: "plane-separation §5.2 and §11 (a first-class soak attestation kind at the \
                      recast): `ChangeWitness::period_closed` from the soak window's end and a \
-                     `get_attestations_for_subject` read for this issuer",
+                     `get_proven_attestations_for_subject` read for this issuer",
     },
 ];
 
@@ -1257,7 +1257,7 @@ fn mark_dispatched() {
 /// It was a prefix rule, and the prefix rule was WRONG on the hottest extern in
 /// the crate: `content_store::get_content_by_id` has a healing fallback that
 /// does `create_entry(&EntryTypes::Content(..))` + `create_id_to_content_link`
-/// (`elohim/holochain/dna/elohim/zomes/content_store/src/lib.rs:7283-7284`). A
+/// (`heal_content_from_v1` in the zome's `src/healing_integration.rs`). A
 /// name that reads like a read committed unserialized on every v2 miss, so the
 /// class this module exists to close survived — and, worse, the resulting loss
 /// read as an EXTERNAL race and inflated the retry counter that claims to prove
@@ -1290,12 +1290,12 @@ fn mark_dispatched() {
 /// this extern write?" — see [`READ_FNS`].
 const CRATE_READ_FNS: &[&str] = &[
     // --- elohim / content_store -------------------------------------------
-    "get_attestations_for_subject",
     "get_canonical_election_evidence",
     "get_content",
     "get_content_lineage",
     "get_feedback_signal_record",
     "get_feedback_signal_refs_for_target",
+    "get_proven_attestations_for_subject",
     "get_rea_commitment",
     "get_rea_economic_event",
     "get_record_for_action",
@@ -2016,7 +2016,8 @@ mod tests {
 
         // The defect this table exists for: a name that reads like a read and
         // commits. `content_store::get_content_by_id` heals a v2 miss with
-        // `create_entry` + `create_id_to_content_link` (lib.rs:7283-7284).
+        // `create_entry` + `create_id_to_content_link` (`heal_content_from_v1` in
+        // healing_integration.rs).
         assert!(
             is_chain_write("content_store", "get_content_by_id"),
             "get_content_by_id COMMITS via its healing fallback — classifying it \

@@ -78,26 +78,31 @@
 //! projected attestations on `jessica` named the local issuer. Historical rows
 //! can still carry that attribution after upgrading.
 //!
-//! The reader goes to the conductor for BOTH halves and cross-checks them:
+//! The reader makes one call to its own conductor,
+//! `content_store::get_proven_attestations_for_subject(release_cid)`. It walks the
+//! `AttestationToSubject` links and returns the content of each attestation whose
+//! named issuer created it. The coordinator checks that against the signed create
+//! actions.
 //!
-//! 1. `content_store::get_attestations_for_subject(release_cid)` walks the
-//!    `AttestationToSubject` links and yields the AUTHENTICATED `(cid, issuer)`
-//!    pairs — the links are only ever created inside `issue_attestation`, so a
-//!    re-authored copy has no link and cannot appear here.
-//! 2. `content_store::get_content_by_id("attest-{kind}-{issuer}-{subject}")`
-//!    yields the full `Content` — `author_id` plus `metadata_json` with the
-//!    context. The subject-bearing key prevents one release from shadowing
-//!    another release by the same issuer and kind.
-//! 3. The two must AGREE (`content.author_id == link issuer`) and the entry's
-//!    own `subject_cid` / `proof_evidence.releaseCid` must both name the
-//!    release under test.
+//! The coordinator returns the content it checked, so no second read by content id
+//! is needed.
 //!
-//! Step 3 keeps the reader **fail-closed**: a laundered copy fails the author
-//! check, and stale/legacy entries that resolve to a different release fail the
-//! release check. Neither can inflate a count; both can only deflate one — which is why
-//! [`QualifyingEvidence`] reports `provenance_mismatched` and `unresolved`
-//! alongside `qualifying`, so a caller can never read an under-count as a real
-//! evidence deficit.
+//! This module then checks what a proven entry says. A vote must be of
+//! [`RIDDEN_ATTESTATION_KIND`], carry the content id `issue_attestation` gives that
+//! issuer and this release, and name this release in `proof_evidence.releaseCid`.
+//! A copy that an older storage version re-authored under the local key carries the
+//! id of its first issuer, so it is not counted.
+//!
+//! One issuer has one vote: its newest soak report by its own chain order, after
+//! its own revocations are applied. Other health rows the issuer wrote about the
+//! same subject share that content id and do not replace the report.
+//!
+//! What the coordinator withholds is reported as `unresolved`, and a copy under
+//! another issuer's id as `provenance_mismatched`. Both explain a short count;
+//! neither changes one that is met.
+//!
+//! A conductor on an older coordinator lacks the extern. The call then fails and
+//! the threshold stays unchecked; there is no fallback to the unproven read.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -126,16 +131,6 @@ pub const BUILD_DISCRIMINATOR: &str = "release-build";
 /// The `health_metric` a soak window reports on the ridden kind's metadata
 /// schema. `availability` is the enum member that means "did it stay up".
 const SOAK_HEALTH_METRIC: &str = "availability";
-
-/// Ceiling on the per-issuer entry resolves one threshold read will make.
-///
-/// A `call_zome` cannot be cancelled — a caller-side timeout abandons the call
-/// while the conductor keeps executing it, still holding the read permit. So
-/// the work is SIZED before any call is made: attesters beyond this ceiling are
-/// reported as `unresolved` (an honest partial, never a failure) and the next
-/// sweep picks them up. A release's canary set is single-digit by design
-/// (spec §5 head-plane cost), so this ceiling is slack, not a cap on ambition.
-const MAX_RESOLVES_PER_SWEEP: usize = 32;
 
 // ---------------------------------------------------------------------------
 // Typed refusals (spec §6 step 5 — every arm carries a typed reason)
@@ -504,11 +499,13 @@ pub struct QualifyingEvidence {
     pub builder_excluded: u32,
     /// Attestations that failed their soak. Not a deficit — evidence.
     pub failed: u32,
-    /// Link-walk issuer disagreed with the entry's `author_id`: a re-authored /
-    /// laundered copy. Never counted; surfaced so the deficit is legible.
+    /// Issuers whose only attestations here carry an id that names another
+    /// issuer or subject: a re-authored copy. Never counted.
     pub provenance_mismatched: u32,
-    /// The link walk named an attestation this conductor could not resolve to a
-    /// release-bearing entry (id collision, or not yet gossiped in).
+    /// Linked attestations that could not be read as this release's evidence:
+    /// the issuer is not proven on this conductor (its action may not have
+    /// arrived yet), the coordinator left the entry unread at a limit, or the
+    /// entry names another release.
     pub unresolved: u32,
     /// The threshold this evidence was measured against.
     pub threshold: u32,
@@ -557,10 +554,15 @@ impl QualifyingEvidence {
     pub fn threshold_met(&self) -> bool {
         self.refused.is_none() && self.qualifying >= self.threshold
     }
-    /// True when the count is provably incomplete — the honest signal that a
-    /// "not enough evidence" verdict may be a substrate problem, not a real one.
+    /// True when the count is short and some attestations could not be counted,
+    /// so "not enough evidence" may be a substrate problem and not a real one.
+    ///
+    /// Never true of a count that is met, because evidence from further issuers
+    /// can only add voices. The exception is an issuer already counted: its newer
+    /// failing report or revocation lowers the count, but only once it has reached
+    /// this conductor. Until then its older pass counts and this stays false.
     pub fn is_degraded(&self) -> bool {
-        self.provenance_mismatched > 0 || self.unresolved > 0
+        !self.threshold_met() && (self.provenance_mismatched > 0 || self.unresolved > 0)
     }
 }
 
@@ -854,9 +856,8 @@ impl From<AttestationOutputWire> for AttestationRef {
 /// `format!("attest-{kind}-{issuer}-{subject}")`
 /// (`content_store/src/attestation.rs`).
 ///
-/// Reproduced here because it is the ONLY handle by which a context-bearing
-/// attestation entry can be read back through an existing extern — the link
-/// walk yields an `EntryHash` and no extern resolves a `Content` from one.
+/// Reproduced here to recognise a re-authored copy, whose id names an issuer
+/// other than its author. The id is never used to find an entry.
 fn attestation_content_id(kind: &str, issuer_cid: &str, subject_cid: &str) -> String {
     format!("attest-{kind}-{issuer_cid}-{subject_cid}")
 }
@@ -1022,18 +1023,23 @@ pub async fn author_soak_attestation(
 // Reading — the threshold arm
 // ---------------------------------------------------------------------------
 
-/// One attestation as the link walk reports it: an AUTHENTICATED `(cid, issuer)`
-/// pair. The `AttestationToSubject` link is only ever created inside
-/// `issue_attestation`, so a re-authored copy cannot appear here.
+/// Local mirror of `content_store::attestation::ProvenAttestation`: an
+/// attestation the coordinator proved its named issuer created.
 #[derive(Debug, Clone, Deserialize)]
-struct SubjectAttestationWire {
-    #[serde(rename = "cid")]
-    _cid: String,
-    #[serde(rename = "attestation_kind")]
-    _attestation_kind: String,
-    #[serde(rename = "subject_cid")]
-    _subject_cid: String,
+struct ProvenAttestationWire {
+    cid: String,
+    content_id: String,
+    attestation_kind: String,
     issuer_cid: String,
+    metadata_json: String,
+    issued_seq: u32,
+}
+
+/// Local mirror of `content_store::attestation::ProvenAttestations`.
+#[derive(Debug, Clone, Deserialize)]
+struct ProvenAttestationsWire {
+    attestations: Vec<ProvenAttestationWire>,
+    unproven: u32,
 }
 
 /// How one candidate attestation was classified. Every non-`Qualifies` variant
@@ -1046,10 +1052,9 @@ enum Verdict {
     Excluded,
     /// A real, well-formed attestation whose soak did not pass.
     Failed,
-    /// The entry's `author_id` disagreed with the link walk's issuer — a
-    /// re-authored / laundered copy.
+    /// The entry's id names another issuer or subject: a re-authored copy.
     ProvenanceMismatch,
-    /// Could not be resolved to a release-bearing entry on this conductor.
+    /// The issuer is not proven here, or the entry names another release.
     Unresolved,
     /// Resolved, but it is not release evidence at all (a genuine
     /// device-health row, or a `release-build` attestation, which never counts
@@ -1060,26 +1065,20 @@ enum Verdict {
 /// Classify one resolved candidate. PURE — the entire decision surface of the
 /// threshold reader lives here, so it is unit-testable without a conductor.
 ///
-/// `entry` is the `Content` the conductor resolved for the issuer's attestation
-/// id; `link_issuer` is the authenticated issuer the link walk reported.
-fn classify(
-    link_issuer: &str,
-    entry: Option<&ResolvedEntry>,
-    release_cid: &str,
-    discipline: &AdoptionDiscipline,
-) -> Verdict {
-    let Some(entry) = entry else {
-        return Verdict::Unresolved;
-    };
+/// `entry` is one the coordinator proved its issuer created.
+fn classify(entry: &ResolvedEntry, release_cid: &str, discipline: &AdoptionDiscipline) -> Verdict {
+    let issuer = entry.issuer.as_str();
 
-    // Provenance FIRST: a laundered copy must never be read for its content.
-    if entry.author_id.as_deref() != Some(link_issuer) {
+    // Only an entry of this kind is a soak report.
+    if entry.kind != RIDDEN_ATTESTATION_KIND {
+        return Verdict::NotReleaseSoakEvidence;
+    }
+    if !entry.has_own_id(release_cid) {
         return Verdict::ProvenanceMismatch;
     }
 
-    // The resolved entry must actually be about THIS release — on both the
-    // entry's own subject and the attested payload. This also fails closed for
-    // legacy entries authored before ids became subject-bearing.
+    // The entry must be about THIS release, on both its own subject and the
+    // attested payload.
     if entry.subject_cid != release_cid || entry.release_cid.as_deref() != Some(release_cid) {
         return Verdict::Unresolved;
     }
@@ -1088,11 +1087,11 @@ fn classify(
         return Verdict::NotReleaseSoakEvidence;
     }
 
-    if entry.revoked {
+    if entry.revocation.is_some() {
         return Verdict::NotReleaseSoakEvidence;
     }
 
-    if discipline.excludes(link_issuer) {
+    if discipline.excludes(issuer) {
         return Verdict::Excluded;
     }
 
@@ -1101,7 +1100,7 @@ fn classify(
     }
 
     Verdict::Qualifies {
-        agent: link_issuer.to_string(),
+        agent: issuer.to_string(),
         archetype: entry
             .device_archetype
             .clone()
@@ -1109,45 +1108,121 @@ fn classify(
     }
 }
 
-/// The fields the reader needs out of a resolved `Content` entry, decoded once.
+/// The fields the reader needs out of a proven attestation, decoded once.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct ResolvedEntry {
-    author_id: Option<String>,
+    cid: String,
+    id: String,
+    kind: String,
+    issuer: String,
+    issued_seq: u32,
     subject_cid: String,
     release_cid: Option<String>,
     discriminator: Option<String>,
     outcome: Option<String>,
     device_archetype: Option<String>,
-    revoked: bool,
+    revocation: Option<Revocation>,
 }
 
-impl ResolvedEntry {
-    /// Decode from the entry's `metadata_json` + `author_id`. PURE.
-    fn from_metadata(author_id: Option<String>, metadata_json: &str) -> Self {
-        let meta: serde_json::Value = serde_json::from_str(metadata_json).unwrap_or_default();
-        let pe = meta.get("proof_evidence");
-        let s = |v: Option<&serde_json::Value>, k: &str| {
-            v.and_then(|o| o.get(k))
-                .and_then(|x| x.as_str())
-                .map(str::to_string)
-        };
+/// What a revoking entry says it revokes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Revocation {
+    supersedes_cid: Option<String>,
+}
+
+impl From<&ProvenAttestationWire> for ResolvedEntry {
+    fn from(wire: &ProvenAttestationWire) -> Self {
+        let meta: serde_json::Value = serde_json::from_str(&wire.metadata_json).unwrap_or_default();
+        let s = |object: &serde_json::Value, key: &str| object[key].as_str().map(str::to_string);
+        let pe = &meta["proof_evidence"];
+        let revocation = &meta["revocation"];
         Self {
-            author_id,
-            subject_cid: meta
-                .get("subject_cid")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
+            cid: wire.cid.clone(),
+            id: wire.content_id.clone(),
+            kind: wire.attestation_kind.clone(),
+            issuer: wire.issuer_cid.clone(),
+            issued_seq: wire.issued_seq,
+            subject_cid: s(&meta, "subject_cid").unwrap_or_default(),
             release_cid: s(pe, "releaseCid"),
             discriminator: s(pe, "kind"),
             outcome: s(pe, "outcome"),
             device_archetype: s(pe, "deviceArchetype"),
-            revoked: meta
-                .get("revocation")
-                .map(|r| !r.is_null())
-                .unwrap_or(false),
+            revocation: (!revocation.is_null()).then(|| Revocation {
+                supersedes_cid: s(revocation, "supersedes_cid"),
+            }),
         }
     }
+}
+
+impl ResolvedEntry {
+    /// Whether the entry carries the id `issue_attestation` gives its issuer.
+    fn has_own_id(&self, release_cid: &str) -> bool {
+        self.id == attestation_content_id(RIDDEN_ATTESTATION_KIND, &self.issuer, release_cid)
+    }
+
+    /// Whether the entry reports a soak of this release, passing or not.
+    fn is_soak_report(&self, release_cid: &str) -> bool {
+        self.discriminator.as_deref() == Some(SOAK_DISCRIMINATOR)
+            && self.release_cid.as_deref() == Some(release_cid)
+    }
+}
+
+/// The entry that speaks for one issuer: its newest soak report by its own chain
+/// order that it has not revoked. PURE.
+///
+/// The issuer's other health rows about the same subject share the content id, so
+/// they speak only when it has no such report.
+///
+/// A re-authored copy speaks only when the issuer has nothing under its own id,
+/// so that [`classify`] can report it. `None` when everything is revoked.
+fn standing_entry<'a>(
+    entries: &[&'a ResolvedEntry],
+    release_cid: &str,
+) -> Option<&'a ResolvedEntry> {
+    let own: Vec<&'a ResolvedEntry> = entries
+        .iter()
+        .copied()
+        .filter(|entry| entry.has_own_id(release_cid))
+        .collect();
+    if own.is_empty() {
+        return entries.iter().copied().max_by_key(|entry| entry.issued_seq);
+    }
+    let revoked: Vec<&str> = own
+        .iter()
+        .copied()
+        .filter_map(|entry| entry.revocation.as_ref()?.supersedes_cid.as_deref())
+        .collect();
+    own.into_iter()
+        .filter(|entry| entry.revocation.is_none() && !revoked.contains(&entry.cid.as_str()))
+        .max_by_key(|entry| (entry.is_soak_report(release_cid), entry.issued_seq))
+}
+
+/// Turn one coordinator read into verdicts: one per issuer, plus one
+/// `Unresolved` for each linked entry the coordinator could not prove. PURE.
+fn judge(
+    read: &ProvenAttestationsWire,
+    release_cid: &str,
+    discipline: &AdoptionDiscipline,
+) -> Vec<Verdict> {
+    let entries: Vec<ResolvedEntry> = read
+        .attestations
+        .iter()
+        .filter(|wire| wire.attestation_kind == RIDDEN_ATTESTATION_KIND)
+        .map(ResolvedEntry::from)
+        .collect();
+    let mut by_issuer: BTreeMap<&str, Vec<&ResolvedEntry>> = BTreeMap::new();
+    for entry in &entries {
+        by_issuer
+            .entry(entry.issuer.as_str())
+            .or_default()
+            .push(entry);
+    }
+    by_issuer
+        .values()
+        .filter_map(|entries| standing_entry(entries, release_cid))
+        .map(|entry| classify(entry, release_cid, discipline))
+        .chain((0..read.unproven).map(|_| Verdict::Unresolved))
+        .collect()
 }
 
 /// One resolver's reading of the passing records: the principal count and its
@@ -1264,19 +1339,19 @@ fn tally(
 /// Count the attestations that qualify `release_cid` for promotion under
 /// `discipline`.
 ///
-/// Reads through THIS peer's own conductor (I1: never adopt from a payload) in
-/// two legs — the authenticated link walk, then a context-bearing entry read
-/// per attester — and cross-checks them. See the module docs for why the local
-/// SQL projection is not the source, and what the cross-check protects against.
+/// Reads through THIS peer's own conductor (I1: never adopt from a payload), in
+/// one zome call. See the module docs for why the local SQL projection is not
+/// the source, and for what is checked where.
 ///
-/// Bounded: `1 + N` zome calls per read, `N` = attesters for this release.
 /// Admitted as [`AdmissionClass::Background`] — a controller sweep must never
-/// occupy the lane a person is standing in.
+/// occupy the lane a person is standing in. The call cannot be cancelled, so the
+/// coordinator bounds how many entries it reads, how long it goes on, and the size
+/// of its answer.
 ///
 /// The T3 (verify) call site: gate promotion on
 /// [`QualifyingEvidence::threshold_met`], and treat
-/// [`QualifyingEvidence::is_degraded`] as "this count is provably incomplete" —
-/// a reason to retry the sweep, never to promote.
+/// [`QualifyingEvidence::is_degraded`] as "short, and possibly incomplete": a
+/// reason to retry the sweep, never to promote.
 pub async fn count_qualifying_attestations(
     ctx: &ReleaseAttestationCtx,
     discipline: &AdoptionDiscipline,
@@ -1286,82 +1361,23 @@ pub async fn count_qualifying_attestations(
         return Err(TypedRefusal::ReleaseCidEmpty);
     }
 
-    // Leg 1 — the authenticated (cid, issuer) set from the link walk.
     let payload = rmp_serde::to_vec_named(&release_cid.to_string())
         .map_err(|e| TypedRefusal::WireDecodeFailed(format!("encode subject_cid: {e}")))?;
     let bytes = ctx
         .hc
         .call_zome_timed(
             ZOME_NAME,
-            "get_attestations_for_subject",
+            "get_proven_attestations_for_subject",
             payload,
             AdmissionClass::Background,
         )
         .await
         .map(|(b, _timing)| b)
         .map_err(|e| TypedRefusal::ConductorUnavailable(e.to_string()))?;
-    let linked: Vec<SubjectAttestationWire> = rmp_serde::from_slice(&bytes).map_err(|e| {
-        TypedRefusal::WireDecodeFailed(format!("decode Vec<AttestationOutput>: {e}"))
-    })?;
+    let read: ProvenAttestationsWire = rmp_serde::from_slice(&bytes)
+        .map_err(|e| TypedRefusal::WireDecodeFailed(format!("decode ProvenAttestations: {e}")))?;
 
-    // Leg 2 — resolve each attester's entry for its context, once per issuer.
-    let mut issuers: Vec<String> = Vec::new();
-    for l in &linked {
-        if !issuers.contains(&l.issuer_cid) {
-            issuers.push(l.issuer_cid.clone());
-        }
-    }
-
-    // Size the work BEFORE any resolve: a conductor call cannot be cancelled,
-    // so the bound has to be on how many we start, never on abandoning one.
-    let (resolvable, deferred) = if issuers.len() > MAX_RESOLVES_PER_SWEEP {
-        let (head, tail) = issuers.split_at(MAX_RESOLVES_PER_SWEEP);
-        tracing::warn!(
-            release_cid = %release_cid,
-            attesters = issuers.len(),
-            ceiling = MAX_RESOLVES_PER_SWEEP,
-            "release attestation attesters exceed the per-sweep resolve ceiling — \
-             remainder reported as unresolved and picked up next sweep"
-        );
-        (head.to_vec(), tail.len())
-    } else {
-        (issuers.clone(), 0)
-    };
-
-    let mut verdicts = Vec::with_capacity(issuers.len());
-    for _ in 0..deferred {
-        verdicts.push(Verdict::Unresolved);
-    }
-    for issuer in &resolvable {
-        let id = attestation_content_id(RIDDEN_ATTESTATION_KIND, issuer, release_cid);
-        // `get_content_by_id` is classified a WRITE: its healing fallback commits
-        // an id link on a v2 miss. Here that commit is release adoption's.
-        let resolved = match crate::chain_write_gate::as_writer(
-            crate::chain_write_gate::WriterKind::ReleaseAdoption,
-            crate::services::conductor_writes::get_content_by_id(&ctx.hc, &id),
-        )
-        .await
-        {
-            Ok(Some(out)) => Some(ResolvedEntry::from_metadata(
-                out.content.author_id.clone(),
-                &out.content.metadata_json,
-            )),
-            Ok(None) => None,
-            Err(e) => {
-                // A single unreadable entry deflates the count; it must never
-                // fail the whole sweep, or one cold entry blocks every release.
-                tracing::warn!(
-                    release_cid = %release_cid,
-                    issuer = %issuer,
-                    error = %e,
-                    "release attestation entry unreadable — counted as unresolved"
-                );
-                None
-            }
-        };
-        verdicts.push(classify(issuer, resolved.as_ref(), release_cid, discipline));
-    }
-
+    let verdicts = judge(&read, release_cid, discipline);
     let evidence = discipline.tally(verdicts);
     let shadow = evidence.standing_shadow.as_ref();
     tracing::info!(
@@ -1420,9 +1436,25 @@ mod tests {
         .for_release("release-abc", builder.to_owned())
     }
 
-    /// An entry as it would decode from a genuine attestation by `issuer`.
-    fn entry(issuer: &str, release: &str, outcome: &str, archetype: &str) -> ResolvedEntry {
-        let meta = serde_json::json!({
+    /// An attestation as the coordinator returns it for `issuer`.
+    fn proven(
+        issuer: &str,
+        cid: &str,
+        seq: u32,
+        meta: &serde_json::Value,
+    ) -> ProvenAttestationWire {
+        ProvenAttestationWire {
+            cid: cid.to_string(),
+            content_id: attestation_content_id(RIDDEN_ATTESTATION_KIND, issuer, "release-abc"),
+            attestation_kind: RIDDEN_ATTESTATION_KIND.to_string(),
+            issuer_cid: issuer.to_string(),
+            metadata_json: meta.to_string(),
+            issued_seq: seq,
+        }
+    }
+
+    fn soak(release: &str, outcome: &str, archetype: &str) -> serde_json::Value {
+        serde_json::json!({
             "attestation_kind": RIDDEN_ATTESTATION_KIND,
             "subject_cid": release,
             "subject_kind": "content",
@@ -1433,8 +1465,147 @@ mod tests {
                 "deviceArchetype": archetype,
                 "outcome": outcome,
             },
+        })
+    }
+
+    /// `soak`, as `revoke_attestation` re-issues it.
+    fn revoking(supersedes_cid: &str) -> serde_json::Value {
+        let mut meta = soak("release-abc", "pass", "home-server");
+        meta["revocation"] = serde_json::json!({
+            "reason": "probe was wrong",
+            "supersedes_cid": supersedes_cid,
         });
-        ResolvedEntry::from_metadata(Some(issuer.to_string()), &meta.to_string())
+        meta
+    }
+
+    /// An entry as it would decode from a genuine attestation by `issuer`.
+    fn entry(issuer: &str, release: &str, outcome: &str, archetype: &str) -> ResolvedEntry {
+        ResolvedEntry::from(&proven(issuer, "e", 1, &soak(release, outcome, archetype)))
+    }
+
+    /// The count over what one coordinator read returned.
+    fn counted_from(
+        attestations: Vec<ProvenAttestationWire>,
+        unproven: u32,
+        threshold: u32,
+    ) -> QualifyingEvidence {
+        let read = ProvenAttestationsWire {
+            attestations,
+            unproven,
+        };
+        let discipline = discipline(threshold, "uhCAkBuilder");
+        discipline.tally(judge(&read, "release-abc", &discipline))
+    }
+
+    // ---- what one coordinator read may count -------------------------------
+
+    #[test]
+    fn the_coordinators_wire_shape_decodes() {
+        let bytes = rmp_serde::to_vec_named(&serde_json::json!({
+            "attestations": [{
+                "cid": "uhCEk1",
+                "content_id": "id",
+                "attestation_kind": RIDDEN_ATTESTATION_KIND,
+                "issuer_cid": "uhCAkPeer",
+                "metadata_json": "{}",
+                "issued_seq": 12,
+            }],
+            "unproven": 3,
+        }))
+        .expect("encode");
+        let read: ProvenAttestationsWire = rmp_serde::from_slice(&bytes).expect("decode");
+        assert_eq!(read.attestations[0].issued_seq, 12);
+        assert_eq!(read.unproven, 3);
+    }
+
+    #[test]
+    fn an_entry_of_another_kind_is_never_a_vote() {
+        let mut ordinary = proven(
+            "uhCAkPeer",
+            "ordinary",
+            9,
+            &soak("release-abc", "pass", "home-server"),
+        );
+        ordinary.attestation_kind = "concept".to_string();
+        assert_eq!(
+            classify(
+                &ResolvedEntry::from(&ordinary),
+                "release-abc",
+                &discipline(1, "uhCAkBuilder")
+            ),
+            Verdict::NotReleaseSoakEvidence
+        );
+        let ev = counted_from(vec![ordinary.clone()], 0, 1);
+        assert_eq!((ev.qualifying, ev.total), (0, 0));
+
+        // The report beside it is read as before.
+        let failed = proven(
+            "uhCAkPeer",
+            "report",
+            4,
+            &soak("release-abc", "fail", "home-server"),
+        );
+        let ev = counted_from(vec![ordinary, failed], 0, 1);
+        assert_eq!((ev.qualifying, ev.failed), (0, 1));
+    }
+
+    #[test]
+    fn an_issuers_newest_report_is_its_vote_in_any_order() {
+        let pass = proven("p", "old", 3, &soak("release-abc", "pass", "x"));
+        let fail = proven("p", "new", 8, &soak("release-abc", "fail", "x"));
+        for read in [vec![pass.clone(), fail.clone()], vec![fail, pass]] {
+            let ev = counted_from(read, 0, 1);
+            assert_eq!((ev.qualifying, ev.failed, ev.total), (0, 1, 1));
+        }
+    }
+
+    #[test]
+    fn a_later_health_row_does_not_replace_the_issuers_soak_report() {
+        // The shape the infrastructure zome writes when a doorway is probed.
+        let probe = serde_json::json!({
+            "attestation_kind": RIDDEN_ATTESTATION_KIND,
+            "subject_cid": "release-abc",
+            "subject_kind": "device",
+            "proof_evidence": { "class": "witness", "operator_agent": "p" },
+        });
+        let probed = proven("p", "probe", 9, &probe);
+        for (outcome, expected) in [("pass", (1, 0)), ("fail", (0, 1))] {
+            let report = proven("p", "report", 3, &soak("release-abc", outcome, "x"));
+            let ev = counted_from(vec![report, probed.clone()], 0, 1);
+            assert_eq!((ev.qualifying, ev.failed), expected);
+        }
+        assert_eq!(counted_from(vec![probed], 0, 1).qualifying, 0);
+    }
+
+    #[test]
+    fn a_revoked_vote_and_its_revocation_both_stop_counting() {
+        let vote = proven("p", "vote", 3, &soak("release-abc", "pass", "x"));
+        let revocation = proven("p", "revocation", 5, &revoking("vote"));
+        let ev = counted_from(vec![vote.clone(), revocation.clone()], 0, 1);
+        assert_eq!((ev.qualifying, ev.total), (0, 0));
+
+        // The revocation cancels what it names and nothing else.
+        let again = proven("p", "again", 4, &soak("release-abc", "pass", "x"));
+        let ev = counted_from(vec![vote.clone(), again, revocation], 0, 1);
+        assert_eq!(ev.qualifying, 1);
+
+        // Another issuer's revocation cancels nothing here.
+        let foreign = proven("q", "foreign", 9, &revoking("vote"));
+        assert_eq!(counted_from(vec![vote, foreign], 0, 1).qualifying, 1);
+    }
+
+    #[test]
+    fn unproven_links_explain_a_short_count_and_leave_a_met_one_met() {
+        let vote = |issuer: &str| proven(issuer, issuer, 1, &soak("release-abc", "pass", "x"));
+        let short = counted_from(vec![vote("a")], 1, 2);
+        assert_eq!((short.qualifying, short.unresolved), (1, 1));
+        assert!(!short.threshold_met());
+        assert!(short.is_degraded());
+
+        let met = counted_from(vec![vote("a"), vote("b")], 40, 2);
+        assert_eq!((met.qualifying, met.unresolved), (2, 40));
+        assert!(met.threshold_met());
+        assert!(!met.is_degraded());
     }
 
     // ---- authoring shape -------------------------------------------------
@@ -1591,10 +1762,7 @@ mod tests {
     fn the_builders_own_attestation_never_qualifies() {
         let d = discipline(2, "uhCAkBuilder");
         let e = entry("uhCAkBuilder", "release-abc", "pass", "builder-node");
-        assert_eq!(
-            classify("uhCAkBuilder", Some(&e), "release-abc", &d),
-            Verdict::Excluded
-        );
+        assert_eq!(classify(&e, "release-abc", &d), Verdict::Excluded);
     }
 
     // ---- classification --------------------------------------------------
@@ -1604,7 +1772,7 @@ mod tests {
         let d = discipline(2, "uhCAkBuilder");
         let e = entry("uhCAkPeer", "release-abc", "pass", "home-server");
         assert_eq!(
-            classify("uhCAkPeer", Some(&e), "release-abc", &d),
+            classify(&e, "release-abc", &d),
             Verdict::Qualifies {
                 agent: "uhCAkPeer".to_string(),
                 archetype: "home-server".to_string()
@@ -1613,16 +1781,33 @@ mod tests {
     }
 
     #[test]
-    fn a_laundered_copy_is_refused_before_its_content_is_read() {
-        // The measured defect: a receiving peer re-authors the attestation
-        // under its own key. The link walk still names the REAL issuer, so the
-        // disagreement is detectable — and must never be counted.
+    fn a_re_authored_copy_is_refused_before_its_content_is_read() {
+        // An older storage version re-authored the attestation under the local
+        // key. The id still names the first issuer.
         let d = discipline(2, "uhCAkBuilder");
-        let laundered = entry("uhCAkLocalPeer", "release-abc", "pass", "workstation");
+        let mut copy = proven(
+            "uhCAkLocalPeer",
+            "copy",
+            6,
+            &soak("release-abc", "pass", "workstation"),
+        );
+        copy.content_id =
+            attestation_content_id(RIDDEN_ATTESTATION_KIND, "uhCAkRealIssuer", "release-abc");
         assert_eq!(
-            classify("uhCAkRealIssuer", Some(&laundered), "release-abc", &d),
+            classify(&ResolvedEntry::from(&copy), "release-abc", &d),
             Verdict::ProvenanceMismatch
         );
+        assert_eq!(counted_from(vec![copy.clone()], 0, 1).qualifying, 0);
+
+        // The local peer's own report still counts beside it.
+        let own = proven(
+            "uhCAkLocalPeer",
+            "own",
+            2,
+            &soak("release-abc", "pass", "workstation"),
+        );
+        let ev = counted_from(vec![copy, own], 0, 1);
+        assert_eq!((ev.qualifying, ev.provenance_mismatched), (1, 0));
     }
 
     #[test]
@@ -1631,29 +1816,14 @@ mod tests {
         // legacy rows and stale conductors still require a fail-closed check.
         let d = discipline(2, "uhCAkBuilder");
         let other = entry("uhCAkPeer", "release-OTHER", "pass", "home-server");
-        assert_eq!(
-            classify("uhCAkPeer", Some(&other), "release-abc", &d),
-            Verdict::Unresolved
-        );
-    }
-
-    #[test]
-    fn a_missing_entry_is_unresolved() {
-        let d = discipline(2, "uhCAkBuilder");
-        assert_eq!(
-            classify("uhCAkPeer", None, "release-abc", &d),
-            Verdict::Unresolved
-        );
+        assert_eq!(classify(&other, "release-abc", &d), Verdict::Unresolved);
     }
 
     #[test]
     fn a_failing_soak_is_evidence_but_never_qualifies() {
         let d = discipline(2, "uhCAkBuilder");
         let e = entry("uhCAkPeer", "release-abc", "fail", "home-server");
-        assert_eq!(
-            classify("uhCAkPeer", Some(&e), "release-abc", &d),
-            Verdict::Failed
-        );
+        assert_eq!(classify(&e, "release-abc", &d), Verdict::Failed);
     }
 
     #[test]
@@ -1663,12 +1833,9 @@ mod tests {
             "subject_cid": "release-abc",
             "proof_evidence": { "class": "witness" },
         });
-        let e = ResolvedEntry::from_metadata(Some("uhCAkPeer".into()), &meta.to_string());
+        let e = ResolvedEntry::from(&proven("uhCAkPeer", "e", 1, &meta));
         // No releaseCid at all → not about this release.
-        assert_eq!(
-            classify("uhCAkPeer", Some(&e), "release-abc", &d),
-            Verdict::Unresolved
-        );
+        assert_eq!(classify(&e, "release-abc", &d), Verdict::Unresolved);
     }
 
     #[test]
@@ -1683,9 +1850,9 @@ mod tests {
                 "outcome": "pass",
             },
         });
-        let e = ResolvedEntry::from_metadata(Some("uhCAkPeer".into()), &meta.to_string());
+        let e = ResolvedEntry::from(&proven("uhCAkPeer", "e", 1, &meta));
         assert_eq!(
-            classify("uhCAkPeer", Some(&e), "release-abc", &d),
+            classify(&e, "release-abc", &d),
             Verdict::NotReleaseSoakEvidence
         );
     }
@@ -1693,19 +1860,10 @@ mod tests {
     #[test]
     fn a_revoked_attestation_stops_counting() {
         let d = discipline(2, "uhCAkBuilder");
-        let meta = serde_json::json!({
-            "subject_cid": "release-abc",
-            "revocation": { "reason": "probe was wrong", "supersedes_cid": "uhCEkx" },
-            "proof_evidence": {
-                "class": "witness",
-                "kind": SOAK_DISCRIMINATOR,
-                "releaseCid": "release-abc",
-                "outcome": "pass",
-            },
-        });
-        let e = ResolvedEntry::from_metadata(Some("uhCAkPeer".into()), &meta.to_string());
+        let meta = revoking("uhCEkx");
+        let e = ResolvedEntry::from(&proven("uhCAkPeer", "e", 1, &meta));
         assert_eq!(
-            classify("uhCAkPeer", Some(&e), "release-abc", &d),
+            classify(&e, "release-abc", &d),
             Verdict::NotReleaseSoakEvidence
         );
     }

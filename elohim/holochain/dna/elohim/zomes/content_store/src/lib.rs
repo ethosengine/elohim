@@ -20,8 +20,8 @@ pub use manifest::*;
 pub mod attestation;
 pub mod governance_action;
 pub use attestation::{
-    AttestationOutput as ConsolidatedAttestationOutput, IssueAttestationInput,
-    RevokeAttestationInput,
+    AttestationOutput as ConsolidatedAttestationOutput, IssueAttestationInput, ProvenAttestation,
+    ProvenAttestations, RevokeAttestationInput,
 };
 pub use governance_action::{
     GovernanceActionOutput, GovernanceActionWithChildren, ProposeGovernanceActionInput,
@@ -2400,6 +2400,14 @@ pub fn create_content(input: CreateContentInput) -> ExternResult<ContentOutput> 
 /// Used by batch import when caller has already verified IDs don't exist.
 /// This avoids O(n) existence checks when processing import chunks.
 fn create_content_unchecked(input: CreateContentInput) -> ExternResult<ContentOutput> {
+    // Attestations are issued by `issue_attestation`.
+    if input.content_type.starts_with("attestation:") {
+        return Err(wasm_error!(WasmErrorInner::Guest(format!(
+            "create_content: '{}' is an attestation; issue it with issue_attestation",
+            input.id
+        ))));
+    }
+
     // Gate check: wisdom-as-auth invariant — fires BEFORE any DHT commit.
     // Must come before the Content{} construction that partially moves `input`.
     // DevContext: always Allow.  Phase 8+: bridges to elohim-agent-service.
@@ -7999,39 +8007,12 @@ pub fn get_content(action_hash: ActionHash) -> ExternResult<Option<ContentOutput
 #[hdk_extern]
 pub fn get_content_by_id(input: QueryByIdInput) -> ExternResult<Option<ContentOutput>> {
     // Use healing-aware retrieval - will fallback to v1 if not found in v2
-    let content = healing_integration::get_content_by_id_with_healing(&input.id)?;
+    let found = healing_integration::get_content_by_id_with_healing(&input.id)?;
 
-    match content {
-        Some(content) => {
+    match found {
+        Some((action_hash, content)) => {
             // Get the entry hash for output
             let entry_hash = hash_entry(&EntryTypes::Content(content.clone()))?;
-
-            // Get the action hash - use existing anchor/link method
-            let anchor = StringAnchor::new("content_id", &input.id);
-            let anchor_hash = hash_entry(&EntryTypes::StringAnchor(anchor))?;
-            let query = LinkQuery::try_new(anchor_hash, LinkTypes::IdToContent)?;
-            let links = get_links(query, GetStrategy::default())?;
-
-            let action_hash = if let Some(link) = latest_id_to_content_link(links) {
-                ActionHash::try_from(link.target.clone()).map_err(|_| {
-                    wasm_error!(WasmErrorInner::Guest(
-                        "Invalid action hash in link".to_string()
-                    ))
-                })?
-            } else {
-                // Newly healed entry, cache it with a new link. Best-effort: a failed
-                // index link just means the next read re-runs the same healing path
-                // (see healing_integration.rs) rather than hitting the v2 cache — it
-                // does not lose the entry just created above.
-                let new_hash = create_entry(&EntryTypes::Content(content.clone()))?;
-                if let Err(e) = create_id_to_content_link(&content.id, &new_hash) {
-                    error!(
-                        "content id-to-content link failed after healing cache write for {} — {:?}",
-                        content.id, e
-                    );
-                }
-                new_hash
-            };
 
             Ok(Some(ContentOutput {
                 action_hash,
@@ -17802,13 +17783,22 @@ pub fn vote_on_governance_action(
 /// Query all attestations issued against a given subject CID.
 ///
 /// Walks the `AttestationToSubject` links from the StringAnchor keyed by `subject_cid`
-/// (mirroring the link-creation pattern in `issue_attestation`) and returns all
-/// Content entries found at the link targets.
+/// (mirroring the link-creation pattern in `issue_attestation`) and returns the
+/// linked attestations whose named issuer created them; the others are withheld and logged.
 #[hdk_extern]
 pub fn get_attestations_for_subject(
     subject_cid: String,
 ) -> ExternResult<Vec<ConsolidatedAttestationOutput>> {
     attestation::get_attestations_for_subject(subject_cid)
+}
+
+/// The same attestations with the content that was checked, so that a caller needs
+/// no second read by content id.
+#[hdk_extern]
+pub fn get_proven_attestations_for_subject(
+    subject_cid: String,
+) -> ExternResult<ProvenAttestations> {
+    attestation::get_proven_attestations_for_subject(&subject_cid)
 }
 
 /// Query a governance action Content entry and all of its child vote attestations.

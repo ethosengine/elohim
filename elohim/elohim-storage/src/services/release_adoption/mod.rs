@@ -777,8 +777,8 @@ pub enum RefusalReason {
     ThresholdUnchecked,
     /// The threshold was read and is not met yet. The ordinary staging state.
     ThresholdUnmet,
-    /// The threshold count is provably incomplete (`is_degraded`): a reason to
-    /// sweep again, never to promote.
+    /// The threshold count is short and may be incomplete (`is_degraded`): a
+    /// reason to sweep again, never to promote.
     ThresholdEvidenceDegraded,
     /// This peer has no conductor to resolve through. Unreachable, never
     /// absence — a topology fact about us, not a fact about the channel.
