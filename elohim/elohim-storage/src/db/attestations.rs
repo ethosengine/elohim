@@ -73,25 +73,70 @@ pub fn list_by_parent_governance_action(
         })
 }
 
-/// Count vote-children of a governance action (parent CID).
+/// The latest child of each issuer that is not revoked, newest first.
+///
+/// An issuer whose latest child is a revocation has none.
+pub fn standing_votes(children: &[AttestationRow]) -> Vec<&AttestationRow> {
+    let mut newest_first: Vec<&AttestationRow> = children.iter().collect();
+    newest_first.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    let mut seen = std::collections::HashSet::new();
+    newest_first.retain(|row| seen.insert(row.issuer_cid.as_str()) && row.revoked_at.is_none());
+    newest_first
+}
+
+/// Count the issuers whose standing vote approves a governance action.
 ///
 /// Used by the recovery-flow projector to recompute `current_votes` after each
-/// vote-child upsert. Because the underlying `attestations` row is keyed on
-/// `id` (the vote's content CID), redelivering the same signal idempotently
-/// replaces the same row — the count never double-counts.
-pub fn count_by_parent_governance_action_cid(
+/// vote-child upsert, so redelivering the same signal gives the same count.
+pub fn count_approvals(conn: &mut SqliteConnection, parent_cid: &str) -> Result<i32, StorageError> {
+    let children = list_by_parent_governance_action(conn, parent_cid)?;
+    let approvals = standing_votes(&children)
+        .iter()
+        .filter(|vote| vote.vote_value.as_deref() == Some("approve"))
+        .count();
+    Ok(i32::try_from(approvals).unwrap_or(i32::MAX))
+}
+
+/// What an author recheck reads of one row.
+#[derive(Debug, Clone, Queryable)]
+pub struct IssuerOfRow {
+    pub id: String,
+    pub issuer_cid: String,
+    pub dht_anchor_hash: Vec<u8>,
+}
+
+/// One page of the rows whose issuer should have authored the action, by id after
+/// `after`. A gate decision names the deciding elohim instead, so it is left out.
+pub fn issuers_page(
     conn: &mut SqliteConnection,
-    parent_cid: &str,
-) -> Result<i64, StorageError> {
+    after: &str,
+    limit: i64,
+) -> Result<Vec<IssuerOfRow>, StorageError> {
     attestations::table
-        .filter(attestations::parent_governance_action_cid.eq(parent_cid))
-        .count()
-        .get_result::<i64>(conn)
-        .map_err(|e| {
-            StorageError::Internal(format!(
-                "Failed to count attestation children of {parent_cid}: {e}"
-            ))
-        })
+        .filter(attestations::attestation_kind.ne(GATE_DECISION_KIND))
+        .filter(attestations::id.gt(after))
+        .order_by(attestations::id.asc())
+        .limit(limit)
+        .select((
+            attestations::id,
+            attestations::issuer_cid,
+            attestations::dht_anchor_hash,
+        ))
+        .load::<IssuerOfRow>(conn)
+        .map_err(|e| StorageError::Internal(format!("Failed to page attestation issuers: {e}")))
+}
+
+/// Remove a row from the projection, unless it has been replaced since it was read.
+pub fn withdraw(conn: &mut SqliteConnection, row: &IssuerOfRow) -> Result<bool, StorageError> {
+    diesel::delete(
+        attestations::table
+            .filter(attestations::id.eq(&row.id))
+            .filter(attestations::issuer_cid.eq(&row.issuer_cid))
+            .filter(attestations::dht_anchor_hash.eq(&row.dht_anchor_hash)),
+    )
+    .execute(conn)
+    .map(|removed| removed > 0)
+    .map_err(|e| StorageError::Internal(format!("Failed to withdraw attestation {}: {e}", row.id)))
 }
 
 /// List all attestations issued by a given issuer CID.
@@ -559,27 +604,40 @@ mod tests {
     }
 
     #[test]
-    fn count_by_parent_governance_action_cid_dedupes_on_upsert() {
+    fn approvals_count_one_standing_vote_for_each_issuer() {
         let mut conn = setup();
-        let mut vote = make_row("vote-A", "subj-A", "attestation:recovery-approval");
-        vote.parent_governance_action_cid = Some("gov-parent-X".to_string());
-        upsert(&mut conn, &vote).unwrap();
-        // Re-upserting the same id must not bump the count.
-        upsert(&mut conn, &vote).unwrap();
-        upsert(&mut conn, &vote).unwrap();
-        assert_eq!(
-            count_by_parent_governance_action_cid(&mut conn, "gov-parent-X").unwrap(),
-            1
-        );
-
-        // A distinct vote increments the count.
-        let mut vote2 = make_row("vote-B", "subj-B", "attestation:recovery-approval");
-        vote2.parent_governance_action_cid = Some("gov-parent-X".to_string());
-        upsert(&mut conn, &vote2).unwrap();
-        assert_eq!(
-            count_by_parent_governance_action_cid(&mut conn, "gov-parent-X").unwrap(),
-            2
-        );
+        let vote = |id: &str, issuer: &str, value: Option<&str>, minute: u8| AttestationRow {
+            parent_governance_action_cid: Some("gov-parent-X".to_string()),
+            issuer_cid: issuer.to_string(),
+            vote_value: value.map(str::to_string),
+            created_at: format!("2026-05-12T10:{minute:02}:00Z"),
+            ..make_row(id, "subj", "attestation:recovery-approval")
+        };
+        let revoked = AttestationRow {
+            revoked_at: Some("2026-05-12T11:00:00Z".to_string()),
+            ..vote("d-1", "dan", Some("approve"), 1)
+        };
+        for (row, count) in [
+            (vote("a-1", "alice", Some("approve"), 1), 1),
+            // Redelivered.
+            (vote("a-1", "alice", Some("approve"), 1), 1),
+            // The same issuer again, under another id.
+            (vote("a-2", "alice", Some("approve"), 2), 1),
+            (vote("b-1", "bob", Some("approve"), 1), 2),
+            (vote("c-1", "carol", Some("reject"), 1), 2),
+            (vote("e-1", "erin", None, 1), 2),
+            (revoked, 2),
+            // Bob's latest vote speaks for him.
+            (vote("b-2", "bob", Some("reject"), 2), 1),
+        ] {
+            upsert(&mut conn, &row).unwrap();
+            assert_eq!(
+                count_approvals(&mut conn, "gov-parent-X").unwrap(),
+                count,
+                "after {}",
+                row.id
+            );
+        }
     }
 
     #[test]

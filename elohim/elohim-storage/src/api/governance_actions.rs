@@ -4,7 +4,7 @@
 //! - `GET  /api/v1/governance-actions`               — list by subjectCid or open
 //! - `GET  /api/v1/governance-actions/{id}`          — fetch parent + children + tally
 //! - `GET  /api/v1/governance-actions/{id}/tally`    — fetch tally only
-//! - `POST /api/v1/governance-actions/{id}/vote`     — record a vote (upsert attestation + recompute tally)
+//! - `POST /api/v1/governance-actions/{id}/vote`     — record the caller's vote (upsert attestation + recompute tally)
 //!
 //! Source of truth: Holochain DHT (Category A for governance-actions and attestation votes).
 //! The tally is Category C (operational local projection) — recomputable from parent + children.
@@ -17,10 +17,12 @@
 //! upserts (e.g. during signal replay or recovery).
 
 use bytes::Bytes;
+use diesel::sqlite::SqliteConnection;
 use http_body_util::Full;
 use hyper::{body::Incoming, Method, Request, Response};
 use serde::{Deserialize, Serialize};
 
+use crate::db::models::{AttestationRow, GovernanceActionTallyRow};
 use crate::db::{
     attestations as attestation_db, governance_action_tally, governance_actions, AppContext, DbPool,
 };
@@ -77,6 +79,9 @@ struct GovernanceActionDetailView {
 // Input for casting a vote
 // ---------------------------------------------------------------------------
 
+/// The kind of a vote recorded by this route.
+const HTTP_VOTE_KIND: &str = "attestation:governance-vote";
+
 /// Input for `POST /api/v1/governance-actions/{id}/vote`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,8 +90,8 @@ struct VoteInput {
     pub id: String,
     /// ActionHash (hex) of the DHT entry for this vote attestation.
     pub dht_anchor_hash: String,
-    /// Issuing agent CID.
-    pub issuer_cid: String,
+    /// The issuer is the caller. A caller may repeat it here; any other is refused.
+    pub issuer_cid: Option<String>,
     /// "approve" | "reject" | "abstain".
     pub vote_value: String,
     /// Optional vote weight as decimal string.
@@ -101,6 +106,71 @@ struct VoteInput {
     pub manifest_ref: String,
     /// Human-readable vote title.
     pub title: String,
+}
+
+/// Records `issuer`'s vote on `parent_id` and recomputes the tally.
+fn record_vote(
+    conn: &mut SqliteConnection,
+    parent_id: &str,
+    issuer: &str,
+    input: VoteInput,
+) -> Result<GovernanceActionTallyRow, StorageError> {
+    if input
+        .issuer_cid
+        .as_deref()
+        .is_some_and(|named| named != issuer)
+    {
+        return Err(StorageError::Forbidden(
+            "issuerCid is not the caller; a vote is cast by the caller".to_string(),
+        ));
+    }
+
+    // Verify parent governance action exists.
+    governance_actions::get_by_id(conn, parent_id)?.ok_or_else(|| {
+        StorageError::NotFound(format!("Governance action {} not found", parent_id))
+    })?;
+
+    // The id comes from the body, so it may name only a vote of the same issuer.
+    if attestation_db::get_by_id(conn, &input.id)?
+        .is_some_and(|row| row.issuer_cid != issuer || row.attestation_kind != HTTP_VOTE_KIND)
+    {
+        return Err(StorageError::Forbidden(format!(
+            "attestation {} is not a vote by the caller",
+            input.id
+        )));
+    }
+
+    // Decode hex dht_anchor_hash back to Vec<u8>.
+    let dht_anchor_hash = hex::decode(&input.dht_anchor_hash)
+        .map_err(|e| StorageError::InvalidInput(format!("Invalid dhtAnchorHash hex: {e}")))?;
+
+    // Upsert the vote attestation into the projection.
+    let vote_row = AttestationRow {
+        id: input.id,
+        dht_anchor_hash,
+        attestation_kind: HTTP_VOTE_KIND.to_string(),
+        subject_cid: parent_id.to_string(),
+        subject_kind: "governance-action".to_string(),
+        issuer_cid: issuer.to_string(),
+        parent_governance_action_cid: Some(parent_id.to_string()),
+        vote_value: Some(input.vote_value),
+        vote_weight: input.vote_weight,
+        proof_class: input.proof_class,
+        proof_evidence_json: input.proof_evidence_json,
+        evidence_json: "{}".to_string(),
+        expires_at: None,
+        supersedes_cid: None,
+        revocation_reason: None,
+        revoked_at: None,
+        created_at: input.created_at,
+        manifest_ref: input.manifest_ref,
+        title: input.title,
+        description: None,
+    };
+    attestation_db::upsert(conn, &vote_row)?;
+
+    // Recompute tally after vote lands.
+    tally_projector::recompute(conn, parent_id)
 }
 
 // ---------------------------------------------------------------------------
@@ -188,46 +258,17 @@ pub async fn handle(
             let parent_id = extract_id(without_vote).ok_or_else(|| {
                 StorageError::InvalidInput("Governance action CID required".to_string())
             })?;
+            // The issuer is whoever sent the request. The body does not decide it.
+            let caller = {
+                let mut conn = get_conn(pool)?;
+                super::account::resolve_account_caller(&req, &mut conn)?
+            };
+            let Some(caller) = caller.filter(|caller| !caller.is_empty()) else {
+                return Ok(super::account::unauthorized_no_caller(&req));
+            };
             let input: VoteInput = parse_body(req).await?;
             let mut conn = get_conn(pool)?;
-
-            // Verify parent governance action exists.
-            governance_actions::get_by_id(&mut conn, parent_id)?.ok_or_else(|| {
-                StorageError::NotFound(format!("Governance action {} not found", parent_id))
-            })?;
-
-            // Decode hex dht_anchor_hash back to Vec<u8>.
-            let dht_anchor_hash = hex::decode(&input.dht_anchor_hash).map_err(|e| {
-                StorageError::InvalidInput(format!("Invalid dhtAnchorHash hex: {e}"))
-            })?;
-
-            // Upsert the vote attestation into the projection.
-            let vote_row = crate::db::models::AttestationRow {
-                id: input.id.clone(),
-                dht_anchor_hash,
-                attestation_kind: "attestation:governance-vote".to_string(),
-                subject_cid: parent_id.to_string(),
-                subject_kind: "governance-action".to_string(),
-                issuer_cid: input.issuer_cid,
-                parent_governance_action_cid: Some(parent_id.to_string()),
-                vote_value: Some(input.vote_value),
-                vote_weight: input.vote_weight,
-                proof_class: input.proof_class,
-                proof_evidence_json: input.proof_evidence_json,
-                evidence_json: "{}".to_string(),
-                expires_at: None,
-                supersedes_cid: None,
-                revocation_reason: None,
-                revoked_at: None,
-                created_at: input.created_at,
-                manifest_ref: input.manifest_ref,
-                title: input.title,
-                description: None,
-            };
-            attestation_db::upsert(&mut conn, &vote_row)?;
-
-            // Recompute tally after vote lands.
-            let tally = tally_projector::recompute(&mut conn, parent_id)?;
+            let tally = record_vote(&mut conn, parent_id, &caller, input)?;
             Ok(response::ok(&GovernanceActionTallyView::from(tally)))
         }
 
@@ -241,7 +282,7 @@ pub async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::models::{AttestationRow, GovernanceActionRow};
+    use crate::db::models::GovernanceActionRow;
     use diesel::prelude::*;
     use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
@@ -293,6 +334,75 @@ mod tests {
             manifest_ref: "mishpat".to_string(),
             title: "Vote".to_string(),
             description: None,
+        }
+    }
+
+    fn vote_input(id: &str, issuer: Option<&str>) -> VoteInput {
+        let mut body = serde_json::json!({
+            "id": id,
+            "dhtAnchorHash": "",
+            "voteValue": "approve",
+            "proofClass": "self-attest",
+            "proofEvidenceJson": "{}",
+            "createdAt": "2026-05-12T10:01:00Z",
+            "manifestRef": "mishpat",
+            "title": "Vote",
+        });
+        if let Some(issuer) = issuer {
+            body["issuerCid"] = serde_json::json!(issuer);
+        }
+        serde_json::from_value(body).expect("vote body")
+    }
+
+    #[test]
+    fn a_vote_is_recorded_for_the_caller() {
+        let mut conn = setup();
+        governance_actions::upsert(&mut conn, &make_gov_row("gov-1", "s")).unwrap();
+        for named in [None, Some("caller")] {
+            let tally =
+                record_vote(&mut conn, "gov-1", "caller", vote_input("vote-1", named)).unwrap();
+            assert_eq!(tally.current_approve_count, 1);
+        }
+        let row = attestation_db::get_by_id(&mut conn, "vote-1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.issuer_cid, "caller");
+    }
+
+    #[test]
+    fn a_vote_that_names_another_issuer_is_refused() {
+        let mut conn = setup();
+        governance_actions::upsert(&mut conn, &make_gov_row("gov-1", "s")).unwrap();
+        let refused = record_vote(
+            &mut conn,
+            "gov-1",
+            "caller",
+            vote_input("vote-1", Some("another")),
+        );
+        assert!(matches!(refused, Err(StorageError::Forbidden(_))));
+        assert!(attestation_db::get_by_id(&mut conn, "vote-1")
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn a_vote_does_not_replace_a_row_that_is_not_the_callers_vote() {
+        let mut conn = setup();
+        governance_actions::upsert(&mut conn, &make_gov_row("gov-1", "s")).unwrap();
+        let by_another = make_vote_row("vote-1", "gov-1", "another", "reject");
+        let other_kind = AttestationRow {
+            attestation_kind: "attestation:humanness".to_string(),
+            ..make_vote_row("vote-2", "gov-1", "caller", "reject")
+        };
+        for row in [by_another, other_kind] {
+            attestation_db::upsert(&mut conn, &row).unwrap();
+            let refused = record_vote(&mut conn, "gov-1", "caller", vote_input(&row.id, None));
+            assert!(matches!(refused, Err(StorageError::Forbidden(_))));
+            let kept = attestation_db::get_by_id(&mut conn, &row.id)
+                .unwrap()
+                .unwrap();
+            assert_eq!(kept.issuer_cid, row.issuer_cid);
+            assert_eq!(kept.vote_value, row.vote_value);
         }
     }
 

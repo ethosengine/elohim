@@ -302,7 +302,7 @@ fn project_key_revocation_open(
 /// `AttestationRow` is upserted first — keyed on `signal.id` (the vote's
 /// content CID), so redelivering the same signal lands the same row. The
 /// flow's `current_votes` is then *recomputed* from
-/// `attestations::count_by_parent_governance_action_cid`, not incremented.
+/// `attestations::count_approvals`, not incremented.
 /// Replay of the same signal yields the same count.
 ///
 /// Transition rule: `Open → Quorum` only when `current_votes >= required_votes`.
@@ -331,7 +331,7 @@ fn project_recovery_vote(
     attestations::upsert(conn, &vote_row)?;
 
     // Recompute the count from the attestations table — never increment.
-    let new_count = attestations::count_by_parent_governance_action_cid(conn, parent_cid)? as i32;
+    let new_count = attestations::count_approvals(conn, parent_cid)?;
 
     let Some(parent) = recovery_flows::get_by_id(conn, parent_cid)? else {
         debug!(
@@ -401,7 +401,7 @@ fn project_revocation_vote(
     let vote_row = build_attestation_row(signal, &metadata)?;
     attestations::upsert(conn, &vote_row)?;
 
-    let new_count = attestations::count_by_parent_governance_action_cid(conn, parent_cid)? as i32;
+    let new_count = attestations::count_approvals(conn, parent_cid)?;
 
     let Some(parent) = key_revocations::get_by_id(conn, parent_cid)? else {
         debug!(
@@ -527,9 +527,19 @@ mod tests {
             entry_hash: format!("entry_hash_for_{id}"),
             metadata_json: metadata_json.to_string(),
             author_id: Some("initiator-cid-001".to_string()),
+            action_author: Some("initiator-cid-001".to_string()),
             title: "Recovery request".to_string(),
             description: String::new(),
             created_at: "2026-05-15T10:00:00Z".to_string(),
+        }
+    }
+
+    /// The same signal, issued by `issuer`.
+    fn by(issuer: &str, signal: ElohimContentSignal) -> ElohimContentSignal {
+        ElohimContentSignal {
+            author_id: Some(issuer.to_string()),
+            action_author: Some(issuer.to_string()),
+            ..signal
         }
     }
 
@@ -706,7 +716,7 @@ mod tests {
                 "vote_value": "approve"
             }"#,
         );
-        handle_content_signal(&mut conn, &vote1).unwrap();
+        handle_content_signal(&mut conn, &by("contact-1", vote1)).unwrap();
 
         let after_one = recovery_flows::get_by_id(&mut conn, "parent-flow-100")
             .unwrap()
@@ -729,7 +739,7 @@ mod tests {
                 "vote_value": "approve"
             }"#,
         );
-        handle_content_signal(&mut conn, &vote2).unwrap();
+        handle_content_signal(&mut conn, &by("contact-2", vote2)).unwrap();
 
         let after_two = recovery_flows::get_by_id(&mut conn, "parent-flow-100")
             .unwrap()
@@ -773,7 +783,7 @@ mod tests {
                 "vote_value": "approve"
             }"#,
         );
-        handle_content_signal(&mut conn, &vote1).unwrap();
+        handle_content_signal(&mut conn, &by("contact-1", vote1)).unwrap();
 
         let after_one = key_revocations::get_by_id(&mut conn, "rev-parent-200")
             .unwrap()
@@ -793,7 +803,7 @@ mod tests {
                 "vote_value": "approve"
             }"#,
         );
-        handle_content_signal(&mut conn, &vote2).unwrap();
+        handle_content_signal(&mut conn, &by("contact-2", vote2)).unwrap();
 
         let after_two = key_revocations::get_by_id(&mut conn, "rev-parent-200")
             .unwrap()
